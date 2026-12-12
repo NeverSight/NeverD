@@ -869,9 +869,14 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
       LLVMFunc->setCallingConv(*ABI);
   if (HaveTypes)
     for (auto &Argument : LLVMFunc->args())
-      if (Argument.getArgNo() < Func.TypedParams.size())
-        writeLLVMSourcePointerParameter(
-            Argument, Func.TypedParams[Argument.getArgNo()].Type);
+      if (Argument.getArgNo() < Func.TypedParams.size()) {
+        const auto &Type = Func.TypedParams[Argument.getArgNo()].Type;
+        if (PreserveUnknownSourceValues && Func.SourceParametersBound &&
+            Func.SourceTypeHint)
+          writeLLVMSourceScalarParameter(Argument, Type);
+        else
+          writeLLVMSourcePointerParameter(Argument, Type);
+      }
   if (DispatchFrame)
     LLVMFunc->setCallingConv(llvm::CallingConv::Win64);
   // Recovered parameters are ordered by independent ABI register banks, then

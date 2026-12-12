@@ -349,10 +349,16 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
                                      "sleep_stack_data"))}};
   } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
     Hint.ReturnType = U32;
-  } else if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitch) {
-    Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("rq"));
-    Hint.Parameters = {
-        {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitch ||
+             ABI == AArch64LinuxRoutineABI::FinishTaskSwitchWithRQ) {
+    const auto RQ = NdType::makePtr(NdType::makeNamedRecord("rq"));
+    Hint.ReturnType = RQ;
+    if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitchWithRQ) {
+      Hint.ReturnType = NdType::makeVoid();
+      Hint.Parameters.push_back({"rq", RQ});
+    }
+    Hint.Parameters.push_back(
+        {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))});
   } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect ||
              ABI == AArch64LinuxRoutineABI::CPUIdleSelectLegacy) {
     Hint.ReturnType = NdType::makeInt(4, true);
@@ -367,9 +373,26 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
         {"timer", NdType::makePtr(NdType::makeNamedRecord("hrtimer"))}};
-  } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch) {
+  } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch ||
+             ABI == AArch64LinuxRoutineABI::SchedulePreempt) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"preempt", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::Schedule ||
+             ABI == AArch64LinuxRoutineABI::ScheduleSignedMode) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"sched_mode", ABI == AArch64LinuxRoutineABI::Schedule
+                                          ? U32
+                                          : NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::RCUContextSwitchCPU) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"cpu", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueuePrivate) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"warn_cpu_offline", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::WarnSlowpathFormat ||
+             ABI == AArch64LinuxRoutineABI::WarnSlowpathFormatTaint) {
+    // The format determines each call's variable tail, not the entry.
+    return std::nullopt;
   } else if (ABI == AArch64LinuxRoutineABI::TLBRemoveTable) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {

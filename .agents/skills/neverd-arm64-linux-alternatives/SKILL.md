@@ -114,6 +114,11 @@ warning flag and retain the immediate in both C projections. Use paired
 fixtures with matching BRK encodings and different flags. Check that the
 BUG path cannot lend argument reads to the next basic block and that the
 WARN path still resumes. [arm64 BUG and WARN definitions](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/bug.h)
+Text-only kallsyms can omit both table bounds. Check the entire verbose
+table against all aligned BUG breaks, including unordered sites. Validate
+the two historical bases of the file displacement separately. Break a
+different record in the negative fixture: even the intact site must keep
+its continuation. Never turn all BRK instructions into terminal traps.
 When the original Image branches unconditionally into a BUG, look for a
 `__jump_table` record for that branch before proving the callee cannot return.
 Kernel patching can replace the branch with a NOP. Reassemble both C routes
@@ -159,6 +164,11 @@ and size with `_edata` and EOF. Never zero over a certificate. If a text-only
 table lacks BSS bounds, check the final writable section's file and virtual
 coordinates against the flat Image. Mismatched allocation sizes, truncated
 payloads and unexplained suffixes must not create a zero-fill segment.
+For a zero-size header, compare the linked table before
+[`__mmap_switched`](https://github.com/torvalds/linux/blob/v3.16/arch/arm64/kernel/head.S)
+with its ADR, paired load and clearing loop. Verify both bounds and corrupt
+the store in a negative control. Test an indexed access past EOF on raw
+and EFI loads. Do not admit an isolated page fragment as a data address.
 
 In `debug_kinfo_probe`, distinguish the indirect load of the kallsyms
 base from direct address formation for `_text` and `_einittext`. Inspect
@@ -276,6 +286,18 @@ In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
 Both take no arguments and return void. Check the conditional path after
 the context switch with x0 undefined, including the flattened Image.
 
+Compare `__schedule`, `finish_task_switch` and `rcu_note_context_switch`
+at the same release. Check the 3.18/3.19 change in the
+[run queue argument](https://github.com/torvalds/linux/blob/v3.19/kernel/sched/core.c),
+then the preempt flag and mode transitions. Check signedness on declarations
+as well as definitions. On text-only builds, compare the numeric banner
+to the release, version and machine in the UTS record; neither a string
+literal nor the filename establishes the ABI. Keep decimal ThinLTO suffixes
+distinct from arbitrary clones. Trace nested PHIs before counting a callback
+argument: compare a clobbered arm with a real w2 write after the call.
+For an exposed frame record verify the saved caller FP, not just the
+address of the new frame. Include unoptimized LLVM C.
+
 Trace the idle calls through both the main loop and split cold blocks.
 The idle tick and deferred RCU wakeup helpers, `cpuhp_report_idle_dead`
 and `default_idle_call` take no arguments and return void. Check
@@ -284,6 +306,12 @@ private implementation through 5.18 takes `warn_cpu_offline`. The public
 wrapper from [5.19](https://github.com/torvalds/linux/blob/v5.19/kernel/smp.c)
 takes no arguments. Exercise both forms on
 flat and linked inputs, including LLVM C at O0.
+For the [older warning helpers](https://github.com/torvalds/linux/blob/v3.16/kernel/panic.c)
+check the void variadic declaration, signed line number and format slot
+with and without a taint argument. Vary the number of conversions down
+to zero without changing the surrounding register writes. Do not
+forward the WARN_ONCE page or flag as printf arguments. An unknown format
+does not justify dropping a trailing argument.
 
 For `cpuidle_select`, compare the two-argument
 [4.16](https://github.com/torvalds/linux/blob/v4.16/drivers/cpuidle/cpuidle.c)

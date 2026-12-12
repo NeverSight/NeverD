@@ -53,5 +53,8 @@ inline constexpr llvm::StringLiteral LLVMSourcePointerParameter =
 void writeLLVMSourcePointerParameter(llvm::Argument &Argument,
                                      const TypeRef &Type);
 TypeRef readLLVMSourcePointerParameter(const llvm::Argument &Argument);
+/// Annotate a fresh parameter from a bound scalar declaration.
+void writeLLVMSourceScalarParameter(llvm::Argument &Argument,
+                                    const TypeRef &Type);
 } // namespace neverd
 #endif

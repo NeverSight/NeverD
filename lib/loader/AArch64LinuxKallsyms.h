@@ -42,6 +42,8 @@ struct KernelSymbols {
   std::optional<va_t> JumpTable;
   std::optional<va_t> JumpTableEnd;
   std::optional<va_t> VersionBanner;
+  std::optional<va_t> RodataStart, RodataEnd;
+  bool TextOnly = false;
   std::optional<va_t> BSSStart, BSSStop, EData;
   std::optional<va_t> ReadOnlyStart, ReadOnlyEnd;
   std::optional<va_t> HypPhysvirtOffset;

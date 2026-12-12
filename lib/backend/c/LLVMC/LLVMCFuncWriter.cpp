@@ -11189,7 +11189,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           return Tag;
       }
     }
-    return typeToCLLVM(Arg.getType());
+    return sourceScalarType(
+        Arg.getType(),
+        Fn.getAttributes().hasParamAttr(ParamIdx, LLVMSourceSignedParameter));
   };
 
   // The typedef a prototype names a parameter's or the result's type by

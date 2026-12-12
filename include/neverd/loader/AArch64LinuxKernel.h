@@ -133,7 +133,15 @@ enum class AArch64LinuxRoutineABI {
   MemoryCopy,
   MemorySet,
   SwitchMemoryContextCPU,
-  CPUIdleSelectLegacy
+  CPUIdleSelectLegacy,
+  Schedule,
+  SchedulePreempt,
+  ScheduleSignedMode,
+  FlushSMPCallQueuePrivate,
+  WarnSlowpathFormat,
+  WarnSlowpathFormatTaint,
+  RCUContextSwitchCPU,
+  FinishTaskSwitchWithRQ
 };
 
 constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
@@ -227,6 +235,8 @@ struct AArch64LinuxKernelMetadata {
   va_t BootEnd = 0;
   /// Half-open interval populated at boot before becoming read-only.
   std::pair<va_t, va_t> ReadOnlyAfterInit{};
+  /// Linker-delimited constant data in a flat Image or mixed EFI mapping.
+  std::pair<va_t, va_t> ReadOnlyData{};
   /// The kallsyms address base may be relocated at boot.
   std::optional<va_t> KallsymsRelativeBase;
   /// The nVHE s64 translation offset is initialized outside that interval.

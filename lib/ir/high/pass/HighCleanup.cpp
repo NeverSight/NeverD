@@ -208,6 +208,13 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     });
   if (SavesEntryValue)
     walkStmts(Func.Body, [&](const HighStmt &S) {
+      // Publishing a frame record's address makes its incoming FP observable
+      // even if no load in this body walks the link.
+      if (TargetArch == Arch::AArch64 && S.Kind == StmtKind::Store &&
+          S.StoreVal && S.StoreVal->Kind != ExprKind::Const)
+        if (const auto At = high_detail::frameAddressOffset(
+                forceInlineExpr(S.StoreVal), Func, TargetArch, FrameBudget))
+          FrameReads.push_back({*At, TRI.PointerSize, std::nullopt});
       const HighExpr *Restore = S.Kind == StmtKind::Assign && S.Dst &&
                                         S.Dst->Kind == ExprKind::Var &&
                                         S.Dst->Var.Kind == MedVar::Reg &&

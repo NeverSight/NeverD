@@ -1243,9 +1243,8 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           if (Result->Kind == NdTypeKind::Int && Result->IsSigned)
             Declaration->addFnAttr(LLVMSourceSignedResult);
           for (auto &Argument : Declaration->args())
-            if (Argument.getType()->isPointerTy())
-              writeLLVMSourcePointerParameter(
-                  Argument, Bindings[Argument.getArgNo()].Type);
+            writeLLVMSourceScalarParameter(Argument,
+                                           Bindings[Argument.getArgNo()].Type);
         }
         Callable = Declaration;
       }
@@ -1646,8 +1645,18 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       if (IsKnownVarArg && !CalleeName.empty()) {
         Callee = Mod->getFunction(CalleeName);
         if (!Callee) {
+          // A source prefix keeps its return type and fixed parameters,
+          // even for an omitted local function with no import name.
+          const auto *Prefix = CI && CI->SourceCalleeType &&
+                                       CI->SourceCalleeType->FunctionVariadic
+                                   ? CI->SourceCalleeType.get()
+                                   : nullptr;
           std::vector<llvm::Type *> FixedTypes;
           for (unsigned I = 0; I < NumFixed && I < Args.size(); ++I) {
+            if (Prefix) {
+              FixedTypes.push_back(mapNdtype(Prefix->ParamTypes[I]));
+              continue;
+            }
             const auto Kind =
                 libc::varArgFixedParamKind(CalleeName, I, TargetLibC);
             if (IsStructurallyRecoveredVarArg ||
@@ -1661,12 +1670,17 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             }
           }
           llvm::Type *VarRetTy =
-              IsObjCMessageStub
+              Prefix ? mapNdtype(Prefix->RetType)
+              : IsObjCMessageStub
                   ? RetTy
                   : (IsStructurallyRecoveredVarArg ? DefaultRetTy : I32Ty);
           auto *VarFT = llvm::FunctionType::get(VarRetTy, FixedTypes, true);
           Callee = llvm::Function::Create(
               VarFT, llvm::GlobalValue::ExternalLinkage, CalleeName, Mod);
+          if (Prefix)
+            for (auto &Arg : Callee->args())
+              writeLLVMSourceScalarParameter(
+                  Arg, Prefix->ParamTypes[Arg.getArgNo()]);
           Callee->setCallingConv(llvm::CallingConv::C);
         }
         for (unsigned I = 0;

@@ -968,6 +968,104 @@ def check_kallsyms_layouts(neverd, folder):
         assert "kallsyms" not in subprocess.check_output([neverd, "info", *opts], text=True)
 
 
+def check_legacy_bss(neverd, folder):
+    start, base = 0x1000, 0x530000
+    path = folder / "legacy.Image"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    data = make_image(start, version="3.16.0", text_only=True, layout="absolute")
+    link = 0xFFFF800012000000
+    table, size = 0x270, 0x3000
+    code = table + 7 * 8
+    struct.pack_into("<QQQ", data, table, link + code, link + len(data), link + len(data) + size)
+    # ADR x3, table+8; LDP the BSS limits, clear in eight-byte steps.
+    struct.pack_into("<6I", data, code, 0x10FFFE83, 0xA8C11C66, 0xEB0700DF,
+                     0x54000062, 0xF80084DF, branch(code + 20, code + 8))
+    for corrupt in (None, table, table + 8, table + 16, code, code + 16):
+        image = bytearray(data)
+        if corrupt is not None:
+            image[corrupt] ^= 1
+        path.write_bytes(image)
+        segments = json.loads(subprocess.check_output(
+            [neverd, "segments", *opts, "--json"], text=True))
+        if corrupt is None:
+            assert len(segments) == 2 and segments[1]["name"] == ".bss", segments
+            assert int(segments[1]["va"], 16) == base + len(data), segments
+            assert int(segments[1]["size"], 16) == size, segments
+        else:
+            assert len(segments) == 1, segments
+
+
+def check_text_only_contracts(neverd, folder):
+    start, base = 0x1000, 0x580000
+    path, output = folder / "text.Image", folder / "text.c"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    schedule, rcu, idle = start + 0xC0, start + 0xE0, start + 0x100
+    fatal, warning = start + 0x140, start + 0x160
+    symbols = [(schedule, "t__schedule"), (rcu, "Trcu_note_context_switch"),
+               (idle, "tdo_idle.llvm.123"), (fatal, "Tbug_site"), (warning, "Twarn_site")]
+    routes = ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"])
+
+    def source(at, route):
+        subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + at:#x}",
+                        "-o", str(output)], check=True, capture_output=True)
+        return output.read_text()
+
+    for version, parameter, rcu_arg in (
+        ("3.18.0", "void", "int32_t cpu"), ("3.19.0", "void", "void"),
+        ("4.3.0", "void", "void"), ("4.4.0", "uint8_t preempt", "void"),
+        ("4.11.0", "uint8_t preempt", "void"),
+        ("4.12.0", "uint8_t preempt", "uint8_t preempt"),
+        ("5.14.0", "uint8_t preempt", "uint8_t preempt"),
+        ("5.15.0", "uint32_t sched_mode", "uint8_t preempt"),
+        ("6.11.0", "uint32_t sched_mode", "uint8_t preempt"),
+        ("6.12.0", "int32_t sched_mode", "uint8_t preempt"),
+    ):
+        data = make_image(start, version=version, contexts=True, text_only=True,
+                          extra_symbols=symbols)
+        struct.pack_into("<65s65s65s65s65s65s", data, 0x200, b"Linux", b"node",
+                         version.encode(), b"(fixture)", b"aarch64", b"domain")
+        # Weak and final banners can have different build strings.
+        struct.pack_into("<64s", data, BANNER_OFFSET, f"Linux version {version} (weak)\n".encode())
+        struct.pack_into("<64s", data, 0x400, f"Linux version {version} (fixture)\n".encode())
+        for at in (schedule, rcu, idle):
+            struct.pack_into("<III", data, at, BTI, 0x52800020, RET)
+        path.write_bytes(data)
+        for route in routes:
+            for at, decl in ((schedule, f"__schedule({parameter})"),
+                             (rcu, f"rcu_note_context_switch({rcu_arg})"),
+                             (idle, "do_idle_llvm_123(void)")):
+                text = source(at, route)
+                assert (f"void {decl} " in text or
+                        f"void {decl.replace('(void)', '()')} " in text), (version, route, text)
+
+    for offset in (0x200 + 2 * 65, 0x400 + len("Linux version ")):
+        bad = bytearray(data)
+        bad[offset] ^= 1
+        path.write_bytes(bad)
+        assert "void __schedule(" not in source(schedule, [])
+
+    # The only BRKs in the text-only fixture. Order differs from code order.
+    struct.pack_into("<IIII", data, fatal, BTI, 0xD4210000, 0xD2800520, RET)
+    struct.pack_into("<IIII", data, warning, BTI, 0xD4210000, 0xD2800560, RET)
+    filename, table = start + 0x700, start + 0x800
+    struct.pack_into("<32s", data, filename, b"kernel/test.c")
+    for file_base in (0, 4):
+        for field, site, flags in ((table, warning, 1), (table + 12, fatal, 0)):
+            struct.pack_into("<iiHH", data, field, site + 4 - field,
+                             filename - field - file_base, 12, flags)
+        path.write_bytes(data)
+        for route in routes:
+            dead, live = source(fatal, route), source(warning, route)
+            assert "brk #0x800" in dead and "__builtin_unreachable()" in dead, dead
+            assert "brk #0x800" in live and "__builtin_unreachable()" not in live, live
+            assert re.search(r"\breturn\s+(?:43|0x2B)\b", live, re.I), live
+    for offset in (table, table + 4, table + 8, table + 12):
+        bad = bytearray(data)
+        struct.pack_into("<I", bad, offset, 0)
+        path.write_bytes(bad)
+        assert "__builtin_unreachable()" not in source(fatal, [])
+
+
 def check_boot_page(neverd, folder):
     # The early boot header has no image_size and the referenced page is
     # outside the file. Preserve its page address, not a fabricated load.
@@ -1570,6 +1668,97 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
         assert call and re.search(rf"\*\(u?int64_t \*\){call[1]}\b", switched[call.end():]), switched
 
 
+def check_legacy_calls(neverd, folder):
+    start, base = 0x1000, 0x530000
+    path, output = folder / "old.Image", folder / "old.c"
+    caller, warning, finish, switch, frame = (
+        start + n for n in (0xC0, 0x100, 0x120, 0x140, 0x180))
+    filename, fmt = start + 0x200, start + 0x220
+
+    def adr(reg, pc, target):
+        delta = (target - pc) & 0x1FFFFF
+        return 0x10000000 | (delta & 3) << 29 | (delta >> 2) << 5 | reg
+
+    def source(at, route):
+        subprocess.run([neverd, "decompile", str(path), "--loader=binary",
+                        "--processor=aarch64", f"--load-base={base:#x}", *route,
+                        f"--func={base + at:#x}", "-o", str(output)],
+                       check=True, capture_output=True)
+        return output.read_text()
+
+    for tainted, spec, count in ((False, b"no arguments", 3), (False, b"cpu %d", 4),
+                                 (False, b"%d: %d", 5), (True, b"cpu %d", 5),
+                                 (False, b"%", 8)):
+        name = "warn_slowpath_fmt" + ("_taint" if tainted else "")
+        symbols = [(caller, "Tcall_warning"), (warning, "T" + name),
+                   (finish, "tfinish_task_switch"), (switch, "Tswitch_tasks"),
+                   (frame, "Tpublish_frame"), (filename, "R__start_rodata"),
+                   (fmt + 32, "R__end_rodata")]
+        data = make_image(start, contexts=True, version="3.16.0",
+                          extra_symbols=symbols, layout="absolute")
+        struct.pack_into("<32s32s", data, filename, b"kernel/test.c", spec)
+        # Set all of x0..x7 locally. Only the format tells which slots the
+        # warning actually reads. A malformed format proves no such bound.
+        ops = [BTI, PUSH_LR, adr(0, caller + 8, filename), 0x528000E1,
+               0x52800042, 0x52800063, 0x52800084, 0x52800025,
+               0x528000C6, 0x528000E7, branch(caller + 40, warning) | 1 << 31,
+               0x52800000, POP_LR, RET]
+        slot = 3 if tainted else 2
+        ops[2 + slot] = adr(slot, caller + (2 + slot) * 4, fmt)
+        struct.pack_into(f"<{len(ops)}I", data, caller, *ops)
+        # Save the unnamed register tail and pass the save area onward.
+        struct.pack_into("<8I", data, warning, 0xA9BC7BFD,
+                         NOP if tainted else 0xF9000FE3, 0xA90217E4, 0xA9031FE6,
+                         0x910083E4 if tainted else 0x910063E3,
+                         0xD63F0100, 0xA8C47BFD, RET)
+        struct.pack_into("<II", data, finish, BTI, RET)
+        struct.pack_into("<7I", data, switch, BTI, PUSH_LR, 0x52800020,
+                         0x52800041, branch(switch + 16, finish) | 1 << 31, POP_LR, RET)
+        # Save fp/lr and publish the record before calling an observer.
+        # Its first word holds the caller's FP, not this frame or an unknown.
+        struct.pack_into("<8I", data, frame, BTI, 0xA9BE7BFD, 0x910003FD,
+                         0xF900001D, 0xF9400408, 0xD63F0100, 0xA8C27BFD, RET)
+        path.write_bytes(data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            call = source(caller, route)
+            prefix = re.search(rf"(?m)^(?:extern )?void {name}\((.*), \.\.\.\);", call)
+            assert prefix and len(prefix[1].split(",")) == slot + 1, (spec, call)
+            assert prefix[1].split(",")[1].strip() == "int32_t", (spec, call)
+            args = re.search(rf"(?m)^ +(?:\w+ = )?{name}\((.*)\);", call)
+            assert args and args[1].count(",") + 1 == count, (spec, call)
+            if count == 4:
+                changed = source(switch, route)
+                assert re.search(r"void finish_task_switch\(rq\*[^,]*, task_struct\*", changed), changed
+                saved = source(frame, route)
+                assert "__builtin_frame_address(1)" in saved and "__builtin_trap" not in saved, saved
+
+    # A callback sees two nested joins for x2. A clobber at the inner join
+    # is not a third argument. Rewriting w2 after the void call supplies it.
+    # A callback loaded in x2 is not itself an extra argument when a
+    # clobbered x3 had initially made that slot look like a gap.
+    for supplied, target_in_x2 in ((False, False), (True, False), (False, True)):
+        prior = start + 0x170
+        data = make_image(start, contexts=True, version="4.19.0",
+                          extra_symbols=[(caller, "Ttest_callback"),
+                                         (prior, "Ttick_nohz_idle_exit")])
+        reg = 3 if target_in_x2 else 2
+        invoke = (0xF9400262, 0xD63F0040) if target_in_x2 else (0xD63F0260,)
+        ops = (BTI, 0xA9BE7BFD, 0xA90153F3, 0xAA0003F3, 0xAA0103F4,
+               0x37000094, branch(caller + 24, prior) | 1 << 31,
+               0x52800082 if supplied else NOP, 0x14000002, 0x52800040 | reg,
+               0x36080054, 0x52800060 | reg, 0x52800020, 0x52800041, *invoke,
+               0xA94153F3, 0xA8C27BFD, RET)
+        struct.pack_into(f"<{len(ops)}I", data, caller, *ops)
+        struct.pack_into("<III", data, prior, BTI, 0xD5384100 | reg, RET)
+        path.write_bytes(data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            text = source(caller, route)
+            assert "__builtin_trap" not in text, text
+            call = re.search(r"(?m)^ +.*__neverd_aarch64_raw_call\(.*\)\("
+                             r"(?:\(int64_t\))?1, (?:\(int64_t\))?2(, [^,;]+)?\);", text)
+            assert call and bool(call[1]) == supplied, text
+
+
 def check_idle_calls(neverd, folder, start, base, *, elf=False):
     caller = start + 0xC0
     names = ("arch_cpu_idle_enter", "tick_nohz_idle_enter",
@@ -1649,9 +1838,11 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 assert f"void {name}(void);" in source, source
                 assert re.search(rf"(?m)^ +{name}\(\);", source), source
             if not public:
-                # The raw loader leaves the private helper untyped.
-                queue = "flush_smp_call_function_queue" if elf else f"sub_{base + helpers[-1][0]:X}"
-                assert re.search(rf"\b{queue}\((?:\(u?int\d+_t\))?1\);", source), source
+                # Without release evidence the raw loader cannot select a prototype.
+                queue = (f"sub_{base + helpers[-1][0]:X}" if not elf and version == "unknown"
+                         else "flush_smp_call_function_queue")
+                assert re.search(rf"\b{queue}\((?:\(u?int\d+_t\))?(?:\(\(int8_t\)1\)|1)\);",
+                                 source), source
 
 
 def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
@@ -1852,6 +2043,7 @@ def check_alternatives(neverd):
 
 def check_calls(neverd):
     with tempfile.TemporaryDirectory() as directory:
+        check_legacy_calls(neverd, Path(directory))
         check_cold_fragment(neverd, Path(directory), 0x220, 0x530000)
         check_stripped_nvhe(neverd, Path(directory), 0x140)
         check_register_state(neverd, Path(directory), 0x140, 0)
@@ -1881,6 +2073,8 @@ def main():
         with tempfile.TemporaryDirectory() as directory:
             check_raw_kernel_platform(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
+            check_legacy_bss(args.neverd, Path(directory))
+            check_text_only_contracts(args.neverd, Path(directory))
             check_boot_page(args.neverd, Path(directory))
             for elf in (False, True):
                 check_boot_transfer(args.neverd, Path(directory), elf=elf)

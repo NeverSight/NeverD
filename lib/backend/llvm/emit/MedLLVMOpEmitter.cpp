@@ -25,6 +25,7 @@
 #include "neverd/backend/llvm/X86RegistrationSEHThread.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/libc/LibCNames.h"
@@ -1171,12 +1172,20 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // remove unobservable saves from the generated private frame.
     if (Op.PrologueSave && (!CurMedFunc || !CurMedFunc->RegistrationStates))
       return;
-    const bool FrameAddress = Read != AArch64ReturnProtectionAddressReads.end();
+    // An observable save of the entry FP keeps the caller's frame link.
+    // It differs from publishing this frame's address after setting up FP.
+    const bool CallerFrame =
+        PreserveUnknownSourceValues && TargetArch == Arch::AArch64 &&
+        CurMedFunc && Op.NumInputs >= 2 && Op.Inputs[1].Kind == MedVar::Reg &&
+        Op.Inputs[1].Size == 8 && Op.Inputs[1].RegOff == a64reg::X29 &&
+        isEntryLiveInValue(*CurMedFunc, Op.Inputs[1], a64reg::X29);
+    const bool FrameAddress =
+        CallerFrame || Read != AArch64ReturnProtectionAddressReads.end();
     llvm::Value *Val;
     if (FrameAddress) {
-      auto *Frame =
-          Builder.CreateIntrinsic(llvm::Intrinsic::frameaddress,
-                                  {Builder.getPtrTy()}, {Builder.getInt32(0)});
+      auto *Frame = Builder.CreateIntrinsic(
+          llvm::Intrinsic::frameaddress, {Builder.getPtrTy()},
+          {Builder.getInt32(CallerFrame ? 1 : 0)});
       llvm_value_provenance::markSemanticProducer(*Frame);
       Val = Builder.CreatePtrToInt(Frame, Builder.getInt64Ty());
     } else {

@@ -4973,15 +4973,19 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     return true;
   if (IID == llvm::Intrinsic::returnaddress ||
       IID == llvm::Intrinsic::frameaddress) {
-    if (Call.arg_size() != 1 ||
-        !llvm::isa<llvm::ConstantInt>(Call.getArgOperand(0)) ||
-        !llvm::cast<llvm::ConstantInt>(Call.getArgOperand(0))->isZero())
+    const auto *Depth =
+        Call.arg_size() == 1
+            ? llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0))
+            : nullptr;
+    if (!Depth || (!Depth->isZero() &&
+                   !(Opts.TheArch == Arch::AArch64 &&
+                     IID == llvm::Intrinsic::frameaddress && Depth->isOne())))
       throw std::runtime_error("unsupported frame/return-address depth");
     emitIndent(Indent);
     OS << getName(&Call) << " = "
        << (IID == llvm::Intrinsic::returnaddress ? "__builtin_return_address"
                                                  : "__builtin_frame_address")
-       << "(0);\n";
+       << "(" << Depth->getZExtValue() << ");\n";
     return true;
   }
   if (IID == llvm::Intrinsic::addressofreturnaddress) {
