@@ -337,6 +337,18 @@ class ObjectInspector(unittest.TestCase):
                          hashlib.sha256(struct.pack("<2f", 1, 2)).hexdigest())
         self.assertEqual(source.read_bytes(), data)
 
+    def test_extraction_checks_the_written_binary_before_publication(self):
+        payload = bytes(range(256)) * 257 + b"\x00\x1a\r\n"
+        archive = self.root / "binary.a"
+        archive.write_bytes(ar_archive("data.bin", payload))
+        destination = self.root / "data.bin"
+        report = self.cli("objdump", archive, "--member=0", "--extract", "-o", destination)
+        self.assertTrue(report["published"])
+        self.assertEqual(report["bytes_written"], len(payload))
+        self.assertEqual(report["output_sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(destination.read_bytes(), payload)
+        self.assertEqual(set(self.root.iterdir()), {archive, destination})
+
     def test_stored_archive_and_mobile_member_coordinates(self):
         payload = object_file()
         archive = self.root / "package.a"
