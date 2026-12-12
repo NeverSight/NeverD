@@ -1258,17 +1258,25 @@ Open, in order:
   SEH regions (the CRT startup's) print as `__try`, which Clang compiles for
   a MinGW target only with `-fms-extensions` and GCC not at all; the unit
   does not say so.
-- **Rust beyond x86-64 Linux.** The Darwin and AArch64 Linux Rust probes lower
-  in both views, and their whole-image C compiles (AArch64 Linux for its
-  target; Darwin against Linux headers of its architecture, as no Apple SDK
-  is here), but none has run translated; Windows MSVC Rust uses the MSVC
-  tables (see the MSVC bridge above). The MSVC probes' whole-image LLVM C
-  still prints `try` and `throw`, the unlowered /Od FH4 flow, which C does
-  not compile; their HighC compiles against MinGW headers.
-- **macOS arm64 Rust `panic=abort`.** Run 48922832031 passed the LLVM C
-  abort route and all unwind fixtures. HighC's link of the abort fixture
-  lost the mangled symbol of a `core::ptr::drop_in_place<T>` instantiation
-  also named by a vtable. Native requalification is in progress.
+- **Rust beyond x86-64 Linux.** The Linux arm64 unwind and abort fixtures
+  ran through both C views under QEMU. Native Linux arm64 execution remains
+  open. On Windows 10 the optimized x64 MSVC fixture matched both C routes.
+  On native macOS arm64 both routes matched the three unwind fixtures and
+  the three execution paths of the abort fixture recorded below.
+  Whole-image syntax checks covered additional Linux arm64 and Darwin corpus
+  probes. The earlier MSVC `/Od` whole-image LLVM C check found unlowered
+  `try` and `throw` constructs. The individual fixture runs above qualify the
+  selected entries they exercised.
+- **macOS arm64 Rust `panic=abort`.** Run 48922832031 passed LLVM C and
+  exposed a HighC link failure when a call and a vtable named different
+  `core::ptr::drop_in_place<T>` instances. HighC preserves each mangled
+  symbol, keeps the AArch64 X8 helper local to its unit, and shares the
+  original image storage and relocated vtable entries across selected units.
+  Native macOS 15.8.3 arm64 ran the Rust 1.93.1 original and both linked C
+  programs with no argument, `callee`, and `here`. All three programs
+  printed the same bytes and exited zero on the normal path. Both panic
+  paths printed the hook once and ended with SIGABRT in each program.
+  [Native replay and nine execution receipts](https://github.com/NeverSight/NeverD/actions/runs/48927997887)
 - **LLVM C: an unwind action no symbol names.** In a single function's unit
   LLVM C refuses an FH4 destructor-object action whose function the unit
   does not define and no stated symbol names (`the unwind action at ... is
