@@ -436,7 +436,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               Pred != Blocks->end())
             Writes = Pred->second;
       }
-      const bool ARMPair = WantPair && TargetArch == Arch::ARM;
+      const bool ARMPair = WantPair && TargetArch == Arch::ARM &&
+                           TargetFormat == BinaryFormat::ELF;
+      bool CanInheritPair = ARMPair;
       std::set<int> Seen;
       size_t End = Writes == &Blk ? &Op - Blk.Ops.data() : Writes->Ops.size();
       for (;;) {
@@ -444,7 +446,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           // ARM guards can separate either word from the epilogue. Keep
           // each newest definition and follow only an unambiguous edge
           // for the missing word. The scalar fallback would lose R1.
-          if (!ARMPair || (RetVar && HiVar))
+          if (!CanInheritPair || (RetVar && HiVar))
             break;
           if (!SawReturnView)
             if (const auto *Phi = aggregateReturnPhi(*Writes, IntRetOff)) {
@@ -471,10 +473,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           continue;
         }
         const auto *RIt = &Writes->Ops[--End];
-        if ((Writes != &Blk || ARMPair) &&
-            (RIt->Opcode == NdOp::CALL || RIt->Opcode == NdOp::INDIR_CALL ||
-             !RIt->IntrinsicOutputs.empty()))
-          break;
+        if (RIt->Opcode == NdOp::CALL || RIt->Opcode == NdOp::INDIR_CALL ||
+            !RIt->IntrinsicOutputs.empty()) {
+          // A local call may itself define the result register. It cannot
+          // justify reaching into an earlier block for a missing word.
+          if (Writes != &Blk)
+            break;
+          CanInheritPair = false;
+        }
         if (RIt->Output.Kind != MedVar::Reg || RIt->Output.Size == 0)
           continue;
 
@@ -502,7 +508,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             RetVar = &RIt->Output;
         }
         if (WantPair && RIt->Output.RegOff == HiRetOff &&
-            (!ARMPair || !HiVar)) {
+            (!ARMPair || Writes == &Blk || !HiVar)) {
           // A SUBBYTES that extracts the high PointerSize bytes (e.g. ARM
           // `vmov rLo,rHi,dN` lowers the high register to SUBBYTES(d,4)) is a
           // genuine high half; only a sub-register narrowing at another
