@@ -1958,12 +1958,27 @@ private slots:
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
-    for (const auto &[name, role] :
-         {std::pair{"imports", "RowIconList"},
-          std::pair{"type_struct", "RowIconNavigation"},
-          std::pair{"bookmark", "RowIconEdit"},
-          std::pair{"search_text", "RowIconSearch"},
-          std::pair{"patched_bytes", "RowIconTransform"}}) {
+    static const struct {
+      const char *name;
+      const char *commandTone;
+      const char *rowTone;
+    } cases[] = {{"functions", "List", "List"},
+                 {"imports", "List", "Navigation"},
+                 {"exports", "List", "Transform"},
+                 {"segment", "List", "Library"},
+                 {"data_item", "List", "Library"},
+                 {"strings", "List", "Search"},
+                 {"string_item", "List", "Search"},
+                 {"names", "List", "Transform"},
+                 {"xrefs", "List", "Navigation"},
+                 {"local_types", "List", "Navigation"},
+                 {"type_libraries", "List", "Library"},
+                 {"type_struct", "Navigation", "Navigation"},
+                 {"type_typedef", "List", "Library"},
+                 {"bookmark", "Edit", "Edit"},
+                 {"search_text", "Search", "Search"},
+                 {"patched_bytes", "Transform", "Transform"}};
+    for (const auto &[name, commandTone, rowTone] : cases) {
       const auto command = icon(QLatin1String(name));
       const auto row = rowIcon(QLatin1String(name));
       for (auto mode :
@@ -1972,12 +1987,20 @@ private slots:
         theme.setMode(mode);
         const auto full = command.pixmap(64, 64);
         const auto repeated = row.pixmap(64, 64);
-        const auto tone = theme.chrome(QLatin1String(role));
+        const auto tone =
+            theme.chrome(QStringLiteral("RowIcon") + QLatin1String(rowTone));
         QVERIFY(tone.isValid());
+        QCOMPARE(
+            describe(solidColors(full)),
+            theme.chrome(QStringLiteral("Icon") + QLatin1String(commandTone))
+                .name());
         QCOMPARE(describe(solidColors(repeated)), tone.name());
         QCOMPARE(full.toImage().createAlphaMask(),
                  repeated.toImage().createAlphaMask());
-        QCOMPARE(full.toImage() == repeated.toImage(), theme.highContrast());
+        // High contrast uses the full tone of the row's own group.
+        QCOMPARE(tone == theme.chrome(QStringLiteral("Icon") +
+                                      QLatin1String(rowTone)),
+                 theme.highContrast());
         QCOMPARE(describe(solidColors(row.pixmap(64, 64, QIcon::Selected))),
                  tone.name());
       }

@@ -243,11 +243,17 @@ judge each change in the real window.
   the lists left after those took the same rule.
 - Use `rowIcon()` for repeated glyphs in lists, type pickers, jump results
   and waypoints. It shares the command's SVG, not its pixmap cache key.
-  Keep the group's hue (`RowIconList`, `RowIconNavigation`, `RowIconSearch`,
-  `RowIconEdit` or `RowIconTransform`) and restore its full tone in high
-  contrast. Use `icon()` for commands, tabs, library functions, thunks and
-  entry points. Let `ChooserMetadata` put addresses, segment labels, lengths
-  and ordinals behind names in emphasis, without dimming selected text.
+  Judge the first screen beside Functions: two columns of quiet teal read
+  as one. Keep that teal for ordinary function cubes. Use blue for imports
+  and cross references, amber for exports, cyan for segments and data, and
+  peach for strings. Keep a symbol's hue in Names and jump results. Pick the
+  `RowIcon...` group with `NEVERD_ICON_ROW_TONE` in `IconSet.def` when it
+  differs from the command. In standard themes give these strokes more
+  contrast than the function cubes and less than names; in high contrast
+  use the row group's full tone. Check both resting and selected rows.
+  Use `icon()` for commands, tabs, library functions, thunks and entry
+  points. Let `ChooserMetadata` put addresses, segment labels, lengths and
+  ordinals behind names in emphasis, without dimming selected text.
 - The code views fold the includes and declarations (`PreludeRegion`) and an
   LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
   triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`

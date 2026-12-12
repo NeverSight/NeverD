@@ -14,7 +14,7 @@ namespace neverd::gui {
 /// Unknown names yield a null icon.
 QIcon icon(const QString &name);
 
-/// A repeated list glyph. It uses the same SVG as its command but a quieter
+/// A repeated list glyph. It shares the command's SVG but can have its own
 /// tone. Use icon() for exceptional rows such as a library function or thunk.
 QIcon rowIcon(const QString &name);
 

@@ -255,8 +255,11 @@ The workbench opens with the default desktop:
   icon, Segments, Imports, Exports (an export, or an entry point the loader
   names) and Type libraries theirs, and a list whose rows have no icon of
   their own, such as String references, Cross references, Search results,
-  Bookmarks and Patched bytes, its own icon on each row. In the standard
-  themes, repeated icons, addresses and lengths are quieter than names.
+  Bookmarks and Patched bytes, its own icon on each row. Next to the teal
+  function cubes, imports are blue, exports amber, segments and data cyan,
+  and strings orange. The same symbols keep their colors in Names and jump
+  results. In the standard themes, repeated icons, addresses and lengths
+  are quieter than names.
   Library functions, thunks and entry points keep their distinctive icons.
   A selected row in a list or table has a cool gray background, stronger
   than hover. The highlight runs through the tree indentation and across

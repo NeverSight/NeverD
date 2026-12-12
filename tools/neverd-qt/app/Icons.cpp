@@ -20,18 +20,22 @@ namespace {
 constexpr char IconPrefix[] = ":/neverd/icons/";
 constexpr qreal DisabledOpacity = 0.35;
 
-/// The name of the ChromeColors.def role that colors the bundled icon \p name:
-/// the tone IconSet.def gives it, else its group's.  The Chrome, Glyph and
-/// Brand groups have no role, as their icons keep their own colors.
-QString toneRole(const QString &name) {
-  static const QHash<QString, QString> roles = [] {
-    QHash<QString, QString> map;
-#define NEVERD_ICON_COLOR(Hex, Use)
-#define NEVERD_ICON_SOFT_LINE(Name, Why)
-#define NEVERD_ICON(Name, Group, Source)                                       \
-  map.insert(QStringLiteral(Name), QStringLiteral("Icon" #Group));
+struct IconRoles {
+  QString command;
+  QString row;
+};
+
+/// Rows inherit the command's tone unless IconSet.def assigns a row tone.
+IconRoles toneRoles(const QString &name) {
+  static const QHash<QString, IconRoles> roles = [] {
+    QHash<QString, IconRoles> map;
+#define NEVERD_ICON(Name, Group, Source) NEVERD_ICON_TONE(Name, Group)
 #define NEVERD_ICON_TONE(Name, Tone)                                           \
-  map.insert(QStringLiteral(Name), QStringLiteral("Icon" #Tone));
+  map.insert(QStringLiteral(Name),                                             \
+             IconRoles{QStringLiteral("Icon" #Tone),                           \
+                       QStringLiteral("RowIcon" #Tone)});
+#define NEVERD_ICON_ROW_TONE(Name, Tone)                                       \
+  map[QStringLiteral(Name)].row = QStringLiteral("RowIcon" #Tone);
 #include "IconSet.def"
     return map;
   }();
@@ -176,10 +180,9 @@ QIcon bundledIcon(const QString &name, bool row) {
   // constructing the workbench. Imported files still validate at their
   // boundary.
   if (QFile::exists(path)) {
-    const QString role = toneRole(name);
-    result = QIcon(
-        new SvgIconEngine(row ? QStringLiteral("row:") + name : name, path,
-                          row ? QStringLiteral("Row") + role : role));
+    const auto roles = toneRoles(name);
+    result = QIcon(new SvgIconEngine(row ? QStringLiteral("row:") + name : name,
+                                     path, row ? roles.row : roles.command));
   }
   cache.insert(name, result);
   return result;

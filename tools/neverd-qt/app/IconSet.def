@@ -58,6 +58,11 @@
 #ifndef NEVERD_ICON_TONE
 #define NEVERD_ICON_TONE(Name, Tone)
 #endif
+// A repeated row can use another RowIcon... role without recoloring the
+// same drawing in a tab, a command or an exceptional row.
+#ifndef NEVERD_ICON_ROW_TONE
+#define NEVERD_ICON_ROW_TONE(Name, Tone)
+#endif
 
 // The colors of the icons that keep their own: marks on a checked control's
 // accent fill, the control chrome of each theme and the quick start's glyphs.
@@ -298,6 +303,20 @@ NEVERD_ICON_TONE("message_information", Navigation)
 NEVERD_ICON_TONE("message_warning", Warning)
 NEVERD_ICON_TONE("message_critical", Error)
 
+// List commands share teal. In the lists, reserve the quiet teal for
+// functions. A symbol keeps its color in Names and in jump results.
+NEVERD_ICON_ROW_TONE("imports", Navigation)
+NEVERD_ICON_ROW_TONE("exports", Transform)
+NEVERD_ICON_ROW_TONE("segment", Library)
+NEVERD_ICON_ROW_TONE("data_item", Library)
+NEVERD_ICON_ROW_TONE("strings", Search)
+NEVERD_ICON_ROW_TONE("string_item", Search)
+NEVERD_ICON_ROW_TONE("names", Transform)
+NEVERD_ICON_ROW_TONE("xrefs", Navigation)
+NEVERD_ICON_ROW_TONE("local_types", Navigation)
+NEVERD_ICON_ROW_TONE("type_typedef", Library)
+NEVERD_ICON_ROW_TONE("type_libraries", Library)
+
 // Lines between two pixels that the set keeps because its sources draw them
 // so: Microsoft's drawings, which Visual Studio Code paints the same way,
 // and the outlines of a font.
@@ -362,3 +381,4 @@ NEVERD_ICON_SOFT_LINE("xrefs_to", "Microsoft's drawing, kept as published")
 #undef NEVERD_ICON
 #undef NEVERD_ICON_SOFT_LINE
 #undef NEVERD_ICON_TONE
+#undef NEVERD_ICON_ROW_TONE
