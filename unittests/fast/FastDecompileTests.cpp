@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/fast/FastExplore.h"
+#include "../../lib/fast/FastGraph.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/Limits.h"
@@ -2258,6 +2259,49 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
   EXPECT_NE(functionText(Text, "nine").find("return 9;"), std::string::npos)
       << Text;
+}
+
+// The entry and the two direct jumps name instruction indices 2, 4 and
+// 0, which become blocks 1, 2 and 0. A missing destination has no edge.
+TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
+  fast::ExploredFunction Function;
+  Function.Entry = 0x1008;
+  auto &Code = Function.Instructions;
+  Code.resize(6);
+  for (size_t I = 0; I < Code.size(); ++I) {
+    Code[I].Address = 0x1000 + 4 * I;
+    Code[I].Size = 4;
+  }
+  Code[1].Leaves = fast::Transfer::ConditionalJump;
+  Code[1].Target = 0x1010;
+  Code[3].Leaves = fast::Transfer::Jump;
+  Code[3].Target = 0x1000;
+  Code[4].Leaves = fast::Transfer::ConditionalJump;
+  Code[4].Target = 0x1100;
+  Code[5].Leaves = fast::Transfer::Jump;
+  Code[5].Target = Function.Entry;
+  Code[5].LeavesFunction = true;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 4u);
+  EXPECT_EQ(Graph.Entry, 1u);
+  EXPECT_EQ(Graph.Blocks[0].Taken, 2u);
+  EXPECT_EQ(Graph.Blocks[0].Next, 1u);
+  EXPECT_EQ(Graph.Blocks[1].Taken, 0u);
+  EXPECT_EQ(Graph.Blocks[2].Taken, fast::NoBlock);
+  EXPECT_EQ(Graph.Blocks[2].Next, 3u);
+  EXPECT_EQ(Graph.Blocks[3].Taken, fast::NoBlock);
+
+  // Reuse the same storage for a function without any direct jumps.
+  Code.resize(2);
+  Code.back().Leaves = fast::Transfer::Return;
+  Code.back().Target = InvalidVA;
+  Function.Entry = Code.front().Address;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 1u);
+  EXPECT_EQ(Graph.Entry, 0u);
+  EXPECT_EQ(Graph.Blocks.front().Taken, fast::NoBlock);
+  EXPECT_TRUE(Graph.Preds.empty());
 }
 
 // One execution unit may be split into guarded parts. The retained

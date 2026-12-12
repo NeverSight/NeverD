@@ -16373,6 +16373,9 @@ The walk storage test expands a full set of inputs and a three-input
 atomic operation back to LowIR after replacing the lifter's scratch data.
 It checks address ownership, memory ordering, operand edits, offsets across
 chunks and reuse for a second function.
+The graph test checks a non-leading entry, a forward jump, a loop back to
+the first instruction and destinations outside the function. A second
+build reuses the graph for a function with no jumps.
 Alternating ARM stores under opposite conditions
 must still form two arms of one test when the walk crosses a chunk boundary.
 The tests also check that the text is the same for any number
