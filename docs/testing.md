@@ -28455,8 +28455,14 @@ Run `NeverDPipelineOutcomeTests`, `NeverDSessionCAPITests`,
 source-failure propagation, inferred extents, synthetic tail-call exclusion,
 raw address disassembly and listing ownership. `FunctionDisasmSize` checks
 adjacent and separated entries with unordered recovered blocks.
-`NeverDWorkerConstantBranch` also recovers a callee before its caller and
-checks that their shared tail keeps its declared, proven owner.
+`NeverDWorkerConstantBranch` also recovers an AArch64 callee before its
+caller. The first listing request must show the new entry as an instruction.
+Later pages must keep the shared tail with its caller and retain the owner
+of saved code fragments. At the end of an unaligned gap, the test compares
+two identical call displacements. An ADD that falls through a run of NOPs
+leaves the unmarked destination without an entry boundary. With `BTI c` at
+the destination, the listing must show the entry and the preceding NOPs
+as instructions.
 `CImageObjects.DeclaredObjectsHoldTheImageBytes` compiles and executes UTF-16
 image declarations without requiring `uchar.h`, which macOS SDKs lack.
 
@@ -29741,14 +29747,27 @@ and the source test binaries on Windows x64 and macOS arm64. Dispatch with
 Each platform uploads a `native-source-eh-<runner>` artifact with the
 discovered test names, XML results and qualification records. A skipped
 selected case fails qualification. The Windows job also retains the
-original EXE and PDB for any failing MSVC comparison.
+original EXE and PDB for any failing MSVC comparison. The [Windows x64
+job in run 48943633644](https://github.com/NeverSight/NeverD/actions/runs/48943633644/job/150534222585)
+passed six MSVC C++ tests, one Rust unwind test and three Go tests without
+skips. The Windows 10 comparisons in the table are separate replays.
+
+For single-function navigation, build `NeverDSessionLLVMTests` as well as
+the CLI. That test links the private session implementation, including
+the MSVC callback selection used by both C views. In a real worker, request
+the same address in `c` and `llvmc` pages, switch views and page sizes,
+then compare the reassembled text and instruction anchors. For the scalar
+fixture in issue #2995, retrieve the files in the `neverd.support` note via
+`support_files` and compile the paged C without comments. On Linux x86-64
+both views at both optimization levels produced the original sequence
+`cleanup`, `normal = 0`, `cleanup`, `caught 42`, `exception = 42` and exit 0.
 
 | Lane | Language and runtime | Toolchain | Suite | Status |
 | --- | --- | --- | --- | --- |
 | Linux x86-64 ELF | C++, Itanium, libstdc++ | Clang 18, GCC 13 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Rust and Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | In [run 48936353473](https://github.com/NeverSight/NeverD/actions/runs/48936353473), all 24 selected C++ and Rust tests and both Go tests in that revision passed. Both C views matched the panic hook and SIGABRT on the Rust abort paths. |
+| macOS arm64 Mach-O | C++, Rust and Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | In [run 48943633644](https://github.com/NeverSight/NeverD/actions/runs/48943633644/job/150534222295), all 24 selected C++ and Rust tests and all three Go tests passed. Both C views matched the panic hook and SIGABRT on the Rust abort paths. |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC 14.52.37025 at /Od and /O2, Clang C | `NeverDMsvcSourceEHTests` | Six fixtures, four compiler profiles and two C routes matched the original exit status and output in 48 Windows 10 executions with Microsoft VC runtime 14.44.35211. The replay used the EXE/PDB pairs from [run 48924124207](https://github.com/NeverSight/NeverD/actions/runs/48924124207) and Clang-compiled fixture dependencies. |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc`, opt-level 2 | `NeverDMsvcSourceEHTests` | The original and both C routes exited successfully and printed the same 88 bytes on Windows 10 with the Microsoft VC runtime. |
 | Windows x64 PE | Go | Go 1.26.5, Microsoft static UCRT | `NeverDGoSourceEHTests` | Twelve profiles ran on Windows 10. The normal output matched after newline normalization. An unrecovered panic produced the original first diagnostic line and exit code 2 in every profile. |

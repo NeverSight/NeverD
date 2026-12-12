@@ -1102,8 +1102,8 @@ the objects the program links by symbol (type_info, its name, vtables, VTTs,
 copied objects; `collectLinkedDataObjects`) by that symbol in both views.
 Open, in order:
 
-- **Qualify the remaining C++ lanes.** Apple Clang's macOS arm64 C++
-  fixtures passed on the native runner in run 48715108557. On Linux arm64
+- **Qualify the remaining C++ lanes.** The macOS arm64 runner passed all
+  24 C++ and Rust tests and all three Go tests in run 48943633644. On Linux arm64
   hardware, run 48937701578 matched all 48 C++ and 14 Rust traces.
   On Intel macOS, run 48939203490 matched all 48 C++ traces after
   format recovery began using Mach-O section attributes inside `__TEXT`.
@@ -1138,7 +1138,9 @@ Open, in order:
   Compare such outputs with temporaries' numbers normalized: one early change
   renumbers a whole unit. The armv7 Linux C++ probes' output is
   unchecked: no arm-linux-gnueabihf sysroot is here.
-- **Windows exception-source qualification.** Windows 10 ran the 24
+- **Windows exception-source qualification.** The x64 job in run
+  48943633644 passed six MSVC C++ tests, one Rust unwind test and three
+  Go tests, including the fatal control. Windows 10 separately ran the 24
   MSVC-built FH3/FH4 programs from run 48924124207 against both C views.
   All 48 traces matched with the Microsoft VC runtime. Both views of the
   optimized Rust MSVC panic fixture also matched the original. Earlier Go
