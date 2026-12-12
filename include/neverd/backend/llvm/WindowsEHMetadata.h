@@ -38,6 +38,9 @@ inline constexpr llvm::StringLiteral
 /// its calls in states through neverd_eh_msvc_invoke (emitSourceMsvcCxx).
 inline constexpr llvm::StringLiteral
     MsvcSourceLowered("neverd.source.msvc-eh-lowered");
+/// The establisher-frame parameter of the invoke trampoline. Catch and
+/// cleanup funclets can use any slot of the parent frame through it.
+inline constexpr unsigned MsvcSourceInvokeFrameOperand = 5;
 /// Source-only, on a function with Microsoft C++ tables: why printed C keeps
 /// their readable form.
 inline constexpr llvm::StringLiteral

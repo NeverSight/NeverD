@@ -14,6 +14,7 @@
 
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/debug/DebugContext.h"
 
 #include "llvm/AsmParser/Parser.h"
@@ -120,6 +121,54 @@ TEST(LLVMCFrameAccess, EqualWidthIntegerAccessesPreserveFrameRecordBytes) {
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Program,
                                               {Level, "-fno-strict-aliasing"});
+}
+
+TEST(LLVMCFrameAccess, MsvcInvokeCanReadBeyondTheLocalAtItsFrameAddress) {
+  FrameRecordDebug Debug;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i32 @neverd_eh_msvc_invoke(ptr, ptr, ptr, i64, i64, ptr, ptr)
+    define i32 @read_parent_frame(i32 %word) {
+      %frame = alloca [64 x i8], align 16
+      %frame_end = getelementptr i8, ptr %frame, i64 40
+      %rsp_init = ptrtoint ptr %frame_end to i64
+      %at = add i64 %rsp_init, -16
+      %parent = inttoptr i64 %at to ptr
+      %slot = getelementptr i8, ptr %frame, i64 48
+      store i32 %word, ptr %slot
+      %result = call i32 @neverd_eh_msvc_invoke(ptr null, ptr null, ptr null,
+                                                i64 0, i64 0, ptr %parent, ptr null)
+      ret i32 %result
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Function = Module->getFunction("read_parent_frame");
+  rewrite_source::setOriginalVA(*Function, 0x140001000);
+  Function->addFnAttr(windows_eh_md::MsvcSourceLowered);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(
+      LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Function));
+  // The debug record spans sixteen bytes. The funclet reads another slot
+  // twenty-four bytes from the frame address.
+  ASSERT_EQ(Source.find(", &record,"), std::string::npos) << Source;
+  const std::string Program = Source + R"(
+    uint32_t neverd_eh_msvc_invoke(void *thunk, void *call, void *table,
+                                   uint64_t state, uint64_t floor,
+                                   void *frame, void *continuation) {
+      uint32_t word;
+      __builtin_memcpy(&word, (char *)frame + 24, sizeof(word));
+      return word;
+    }
+    int main(void) { return read_parent_frame(0x1234abcd) != 0x1234abcd; }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
 }
 
 TEST(LLVMCFrameAccess, DeclaredMembersKeepLoadCarriersAcrossMutation) {

@@ -3439,6 +3439,13 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     auto Bounded = [&](const LLVMCAnalysisState::FrameAddressEscape &Escape,
                        int64_t Offset) {
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Escape.User)) {
+        // A debug local at the frame address does not bound the slots
+        // accessed by the Microsoft C++ runtime and its funclets.
+        const llvm::Function *Callee = Call->getCalledFunction();
+        if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceLowered) && Callee &&
+            Callee->getName() == "neverd_eh_msvc_invoke" &&
+            Escape.Operand == windows_eh_md::MsvcSourceInvokeFrameOperand)
+          return false;
         if (const TypeRef Expected = expectedCallArgType(*Call, Escape.Operand);
             Expected && Expected->Pointee && Expected->Pointee->Size)
           return true;
