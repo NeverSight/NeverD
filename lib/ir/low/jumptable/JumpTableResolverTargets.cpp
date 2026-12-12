@@ -25,6 +25,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
 
 #include "llvm/Support/Debug.h"
@@ -370,16 +371,15 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
     if (!TargetOpt)
       return {};
     va_t Target = *TargetOpt;
-    if (Info.ThumbRelativeExchange) {
-      // BX reads bit zero of the sum, not of a signed table entry.
-      // Only a uniform, independently bounded Thumb table can pass its
-      // mode on to recursive descent with just one mode per branch.
-      if (!Bounded || !(Target & 1u))
+    if (const auto Mode = Info.boundedExchangeMode()) {
+      // BX and A32 ALUWritePC select the state from the sum, not the
+      // displacement. A mixed table cannot carry one mode per branch.
+      const auto Canonical = armExchangeTarget(Img, Target, *Mode);
+      if (!Canonical)
         return {};
-      Target = normalizeCodeAddress(Target, Img.Arch, InstructionMode::Thumb);
-      if (Img.instructionModeAt(Target, InstructionMode::Thumb) !=
-          InstructionMode::Thumb)
-        return {};
+      Target = *Canonical;
+    } else if (Info.RelativeExchangeMode == InstructionMode::Thumb) {
+      return {};
     } else if (!Info.IsRelative && !Info.HasTargetBase) {
       std::optional<va_t> Canonical =
           canonicalizeAbsoluteTableCodeTarget(Img, Target);

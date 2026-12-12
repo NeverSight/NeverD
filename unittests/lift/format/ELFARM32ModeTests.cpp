@@ -25,6 +25,7 @@
 #include "llvm/Support/Error.h"
 
 #include <cstring>
+#include <string_view>
 
 namespace {
 
@@ -116,7 +117,8 @@ protected:
   /// the imports remain.
   llvm::Expected<BinaryImage>
   loadStrippedSharedAssembly(const std::string &Name, const std::string &Source,
-                             bool StripSections = false) {
+                             bool StripSections = false,
+                             bool WithStart = false) {
     const auto Assembly = tmpFile(Name + ".s");
     std::ofstream(Assembly) << Source;
     const auto Object = tmpFile(Name + ".o");
@@ -127,9 +129,12 @@ protected:
     if (!Compiled.ok())
       return llvm::make_error<llvm::StringError>(
           Compiled.err, llvm::inconvertibleErrorCode());
-    const auto LinkedOk =
-        exec("ld.lld", {"-m", "armelf_linux_eabi", "-shared", "--strip-all",
-                        Object.string(), "-o", Library.string()});
+    std::vector<std::string> Args{
+        "-m", "armelf_linux_eabi", "-shared", "--strip-all", Object.string(),
+        "-o", Library.string()};
+    if (WithStart)
+      Args.insert(Args.end(), {"-e", "_start"});
+    const auto LinkedOk = exec("ld.lld", Args);
     if (!LinkedOk.ok())
       return llvm::make_error<llvm::StringError>(
           LinkedOk.err, llvm::inconvertibleErrorCode());
@@ -1666,6 +1671,470 @@ caller:
   EXPECT_EQ(Image->instructionModeAt(Body), InstructionMode::ARM);
   EXPECT_TRUE(Image->ARMVeneerTargets.count(Body));
   EXPECT_FALSE(Image->ARMVeneerTargets.count(Body + 8));
+}
+
+TEST_F(ELFARM32ModeTest, GuardedARMCallsRequireTheSameSpilledIndex) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  for (bool SameSlot : {true, false}) {
+    const std::string Load = SameSlot ? "  ldr r1, [sp]" : "  ldr r1, [sp, #4]";
+    auto Image = loadStrippedSharedAssembly(
+        SameSlot ? "same_slot" : "different_slot", R"(
+.syntax unified
+.text
+.arm
+.globl dispatch
+.type dispatch,%function
+dispatch:
+  push {r4, lr}
+  sub sp, sp, #8
+  str r0, [sp]
+  cmp r0, #1
+  bhi .Ldone
+)" + Load + R"(
+  add r0, pc, #4
+  ldr r1, [r0, r1, lsl #2]
+  add pc, r0, r1
+.Ltable:
+  .word .La - .Ltable, .Lb - .Ltable
+.La:
+  bl .Lcallee
+  b .Ldone
+.Lb:
+  mov r0, #1
+.Ldone:
+  add sp, sp, #8
+  pop {r4, pc}
+.Lcallee:
+  mov r0, #7
+  bx lr
+)");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Entry = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "dispatch")
+        Entry = Exp.Addr;
+    ASSERT_NE(Entry, InvalidVA);
+    const va_t Callee = Entry + 16 * sizeof(uint32_t);
+    EXPECT_FALSE(Image->instructionModeAt(Entry + 9 * sizeof(uint32_t)));
+    if (SameSlot)
+      EXPECT_EQ(Image->instructionModeAt(Callee), InstructionMode::ARM);
+    else
+      EXPECT_FALSE(Image->instructionModeAt(Callee));
+  }
+}
+
+TEST_F(ELFARM32ModeTest, GuardedThumbCasesReachCallsBeyondTheInlineTable) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const auto Load = [&](const std::string &Name, std::string Compare,
+                        std::string Tag) {
+    return loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl dispatch
+.type dispatch,%function
+.thumb_func
+dispatch:
+  push {r4, lr}
+)" + Compare + R"(
+  bhi .Ldefault
+  adr r2, .Ltable
+  ldr.w r3, [r2, r3, lsl #2]
+  add r2, r3
+  bx r2
+.p2align 2
+.Ltable:
+  .word .La + 1 - .Ltable
+  .word .Lb + )" + Tag + R"( - .Ltable
+.La:
+  bl .Lcallee
+  b .Ldefault
+.Lb:
+  movs r0, #1
+.Ldefault:
+  pop {r4, pc}
+.p2align 2
+.globl anchor
+.type anchor,%function
+.thumb_func
+anchor:
+  bx lr
+.Lcallee:
+  movs r0, #7
+  bx lr
+)");
+  };
+  for (const auto &Name : {"valid", "other_index", "mixed"}) {
+    SCOPED_TRACE(Name);
+    auto Image = Load(Name,
+                      std::string_view(Name) == "other_index" ? "  cmp r1, #1"
+                                                              : "  cmp r3, #1",
+                      std::string_view(Name) == "mixed" ? "0" : "1");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Callee = InvalidVA, Table = InvalidVA;
+    for (const auto &Exp : Image->Exports) {
+      if (Exp.Name == "anchor")
+        Callee = clearThumbBit(Exp.Addr) + 2;
+      if (Exp.Name == "dispatch")
+        Table = clearThumbBit(Exp.Addr) + 16;
+    }
+    ASSERT_NE(Callee, InvalidVA);
+    ASSERT_NE(Table, InvalidVA);
+    EXPECT_FALSE(Image->instructionModeAt(Table));
+    if (std::string_view(Name) == "valid") {
+      EXPECT_EQ(Image->instructionModeAt(Callee), InstructionMode::Thumb);
+      EXPECT_EQ(Image->instructionModeAt(Callee + 2), InstructionMode::Thumb);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Callee));
+    }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, StartupCallIdentifiesOnlyTheGOTWordPassedAsMain) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const auto Load = [&](std::string Name, std::string Call) {
+    return loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  ldr.w r10, .Lbase
+  adr r3, .Lbase
+  add r10, r3
+  mov.w r3, #0
+  ldr r0, .Lindex
+  ldr.w r0, [r10, r0]
+)" + Call + R"(
+  udf #0
+.p2align 2
+.Lbase:
+  .word .Lslots - .Lbase
+.Lindex:
+  .word 4
+.arm
+.globl anchor
+.type anchor,%function
+anchor:
+  .fnstart
+  bx lr
+  .cantunwind
+  .fnend
+.Lmain:
+  push {r4, lr}
+  bl .Lcallee
+  pop {r4, pc}
+.Lcallee:
+  bx lr
+.Lother:
+  bx lr
+.section .got,"aw",%progbits
+.p2align 2
+.Lslots:
+  .word .Lother, .Lmain
+)",
+                                      false, true);
+  };
+  for (const auto &[Name, Call] :
+       {std::pair{"startup", "  blx __libc_start_main"},
+        std::pair{"unrelated", "  blx other"},
+        std::pair{"clobber", "  movs r0, #0\n  blx __libc_start_main"}}) {
+    SCOPED_TRACE(Name);
+    auto Image = Load(Name, Call);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Anchor = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "anchor")
+        Anchor = Exp.Addr;
+    ASSERT_NE(Anchor, InvalidVA);
+    if (std::string_view(Name) == "startup") {
+      EXPECT_EQ(Image->instructionModeAt(Anchor + 4), InstructionMode::ARM);
+      EXPECT_EQ(Image->instructionModeAt(Anchor + 16), InstructionMode::ARM);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Anchor + 4));
+      EXPECT_FALSE(Image->instructionModeAt(Anchor + 16));
+    }
+    EXPECT_FALSE(Image->instructionModeAt(Anchor + 20));
+  }
+}
+
+TEST_F(ELFARM32ModeTest, ASecondPICCallbackStartsAfterTheIndexedReturn) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const auto Load = [&](const std::string &Name, const std::string &Exit) {
+    return loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.arm
+.globl caller
+.type caller,%function
+caller:
+  ldr r0, .Lone
+.Lfirst:
+  add r0, pc, r0
+  str r0, [r1, #4]
+  ldr r0, .Ltwo
+.Lsecond:
+  add r0, pc, r0
+  str r0, [r1]
+  bx lr
+.Lone:
+  .word .Lcallback - (.Lfirst + 8)
+.Ltwo:
+  .word .Lnext - (.Lsecond + 8)
+.Lcallback:
+  .fnstart
+  push {r11, lr}
+  mov r11, sp
+)" + Exit + R"(
+  .cantunwind
+  .fnend
+.Lnext:
+  push {r11, lr}
+  mov r11, sp
+  pop {r11, pc}
+)");
+  };
+  for (bool Adjacent : {true, false}) {
+    auto Image = Load(Adjacent ? "after_return" : "after_literal",
+                      Adjacent ? "  mov r0, #3\n  pop {r11, pc}"
+                               : "  pop {r11, pc}\n  .word 0xe8bd8800");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Caller = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "caller")
+        Caller = Exp.Addr;
+    ASSERT_NE(Caller, InvalidVA);
+    const va_t First = Caller + 9 * sizeof(uint32_t);
+    const va_t Next = First + 4 * sizeof(uint32_t);
+    ASSERT_EQ(Image->instructionModeAt(First), InstructionMode::ARM);
+    if (Adjacent) {
+      EXPECT_EQ(Image->instructionModeAt(Next), InstructionMode::ARM);
+      EXPECT_TRUE(Image->ARMVeneerTargets.count(Next));
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Next));
+      EXPECT_FALSE(Image->ARMVeneerTargets.count(Next));
+    }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, OnlyAnIndexedARMAddressTakenByPICStatesItsMode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("indexed_pic", R"(
+.syntax unified
+.text
+.arm
+.globl caller
+.type caller,%function
+caller:
+  ldr r0, .Lcallback
+.Lfirst:
+  add r0, pc, r0
+  ldr r1, .Lother
+.Lsecond:
+  add r1, r1, pc
+  bx lr
+.Lcallback:
+  .word .Lbody - (.Lfirst + 8)
+.Lother:
+  .word .Lunindexed - (.Lsecond + 8)
+.Lbody:
+  .fnstart
+  mov r0, #3
+  bx lr
+  .cantunwind
+  .fnend
+.Lunindexed:
+  mov r0, #4
+  bx lr
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  va_t Caller = InvalidVA;
+  for (const auto &Exp : Image->Exports)
+    if (Exp.Name == "caller")
+      Caller = Exp.Addr;
+  ASSERT_NE(Caller, InvalidVA);
+  const va_t Body = Caller + 7 * sizeof(uint32_t);
+  EXPECT_EQ(Image->instructionModeAt(Body), InstructionMode::ARM);
+  EXPECT_EQ(Image->instructionModeAt(Body + 4), InstructionMode::ARM);
+  EXPECT_FALSE(Image->ARMVeneerTargets.count(Body));
+  EXPECT_FALSE(Image->instructionModeAt(Body + 8));
+}
+
+TEST_F(ELFARM32ModeTest, RelocatedClassVTableEntriesCanShareAnUnwindRecipe) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("class_slots", R"(
+.syntax unified
+.text
+.arm
+.globl anchor
+.type anchor,%function
+anchor:
+  .fnstart
+  bx lr
+  .cantunwind
+  .fnend
+.Lfirst:
+  mov r0, #1
+  bx lr
+.Lsecond:
+  mov r0, #2
+  bx lr
+.Lother:
+  mov r0, #3
+  bx lr
+.Lanother:
+  mov r0, #4
+  bx lr
+.section .data.rel.ro,"aw",%progbits
+.p2align 2
+.Lclass:
+  .word _ZTVN10__cxxabiv117__class_type_infoE + 8, .Lname
+.Lpointer:
+  .word _ZTVN10__cxxabiv119__pointer_type_infoE + 8, .Lname
+  .word 0, .Lclass, .Lfirst, .Lsecond
+  .word 0, .Lpointer, .Lother, .Lanother
+.section .rodata
+.Lname:
+  .asciz "1A"
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  va_t Anchor = InvalidVA;
+  for (const auto &Exp : Image->Exports)
+    if (Exp.Name == "anchor")
+      Anchor = Exp.Addr;
+  ASSERT_NE(Anchor, InvalidVA);
+  EXPECT_EQ(Image->instructionModeAt(Anchor + 4), InstructionMode::ARM);
+  EXPECT_EQ(Image->instructionModeAt(Anchor + 12), InstructionMode::ARM);
+  EXPECT_FALSE(Image->instructionModeAt(Anchor + 20));
+  EXPECT_FALSE(Image->instructionModeAt(Anchor + 28));
+}
+
+TEST_F(ELFARM32ModeTest, ASpilledARMSelectorCarriesModeDuringTableDiscovery) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("arm_spill", R"(
+.syntax unified
+.text
+.arm
+.Lfallback:
+  add sp, sp, #8
+  bx lr
+.globl dispatch
+.type dispatch,%function
+dispatch:
+  sub sp, sp, #8
+  mov r0, #5
+  str r0, [sp, #4]
+  ldr r0, [sp, #4]
+  sub r0, r0, #1
+  str r0, [sp]
+  cmp r0, #4
+  bhi .Lfallback
+  ldr r1, [sp]
+  add r0, pc, #4
+  ldr r1, [r0, r1, lsl #2]
+  add pc, r0, r1
+.Ltable:
+  .word .La - .Ltable, .La - .Ltable, .Lb - .Ltable
+  .word .Lc - .Ltable, .Ld - .Ltable
+.La:
+  mov r0, #1
+  b .Ldone
+.Lb:
+  mov r0, #2
+  b .Ldone
+.Lc:
+  mov r0, #3
+  b .Ldone
+.Ld:
+  mov r0, #4
+.Ldone:
+  add sp, sp, #8
+  bx lr
+.size dispatch, .-dispatch
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  va_t Entry = InvalidVA;
+  for (const auto &Exp : Image->Exports)
+    if (Exp.Name == "dispatch")
+      Entry = Exp.Addr;
+  ASSERT_NE(Entry, InvalidVA);
+  ASSERT_FALSE(Image->instructionModeAt(Entry + 23 * sizeof(uint32_t)));
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  CFGBuilder Builder;
+  const auto F = Builder.build(*Image, Dec, Entry);
+  EXPECT_TRUE(F.DecodeFailureAddresses.empty());
+  EXPECT_GT(Builder.maxCandidateFixedPointExplorationTargetCountForTesting(),
+            0u);
+}
+
+TEST_F(ELFARM32ModeTest, BoundedARMDisplacementsCarryTheirModeInStrippedCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("arm_dispatch", R"(
+.syntax unified
+.text
+.arm
+.p2align 2
+.globl dispatch
+.type dispatch,%function
+dispatch:
+  cmp r0, #3
+  bhi .Ldefault
+  add r2, pc, #4
+  ldr r1, [r2, r0, lsl #2]
+  add pc, r2, r1
+.Ltable:
+  .word .La - .Ltable, .Lb - .Ltable, .Lc - .Ltable, .Ld - .Ltable
+.La:
+  mov r0, #1
+  bx lr
+.Lb:
+  mov r0, #2
+  bx lr
+.Lc:
+  mov r0, #3
+  bx lr
+.Ld:
+  mov r0, #4
+.Ldefault:
+  bx lr
+.size dispatch, .-dispatch
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  va_t Entry = InvalidVA;
+  for (const auto &Exp : Image->Exports)
+    if (Exp.Name == "dispatch")
+      Entry = Exp.Addr;
+  ASSERT_NE(Entry, InvalidVA);
+  const va_t Table = Entry + 5 * sizeof(uint32_t);
+  const va_t First = Table + 4 * sizeof(uint32_t);
+  ASSERT_FALSE(Image->instructionModeAt(First));
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto F = CFGBuilder().build(*Image, Dec, Entry);
+  ASSERT_EQ(F.JumpTables.size(), 1u);
+  EXPECT_EQ(F.JumpTables.front().Targets.size(), 4u);
+  EXPECT_TRUE(F.DecodeFailureAddresses.empty());
+
+  Image->ARMCodeModeEntries[First] = InstructionMode::Thumb;
+  EXPECT_TRUE(CFGBuilder().build(*Image, Dec, Entry).JumpTables.empty());
+  Image->ARMCodeModeEntries.erase(First);
+  for (uint8_t LowBits : {1, 2}) {
+    const uint8_t Offset = static_cast<uint8_t>(First - Table) | LowBits;
+    ASSERT_TRUE(Image->writeVA(Table, &Offset, sizeof(Offset)));
+    EXPECT_TRUE(CFGBuilder().build(*Image, Dec, Entry).JumpTables.empty());
+  }
 }
 
 TEST_F(ELFARM32ModeTest, BoundedThumbWordsAndUnguardedARMDisplacements) {

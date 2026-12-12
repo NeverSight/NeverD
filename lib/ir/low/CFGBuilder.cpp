@@ -2729,8 +2729,8 @@ CFGBuilder::branchMode(const InsnRecord &Source) const {
     return std::nullopt;
   case LowInstructionTargetMode::FromTargetBit0: {
     auto Table = ResolvedTableInfo.find(Source.Addr);
-    if (Table != ResolvedTableInfo.end() && Table->second.ThumbRelativeExchange)
-      return InstructionMode::Thumb;
+    if (Table != ResolvedTableInfo.end())
+      return Table->second.boundedExchangeMode();
     return std::nullopt;
   }
   }
@@ -5722,7 +5722,7 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
         for (va_t T : Exploration->second.Targets) {
           MadeProgress |= BlockStarts.insert(T).second;
           if (!ExploredAddrs.count(T)) {
-            explore(Img, Dec, T);
+            explore(Img, Dec, T, Exploration->second.ExchangeMode);
             MadeProgress = true;
           }
         }

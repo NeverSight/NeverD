@@ -1999,9 +1999,15 @@ private:
   };
 
   struct JumpTableInfo {
-    /// The word added to the table base gives BX a serialized Thumb
-    /// pointer. The decoded targets retain its mode separately from the VA.
-    bool ThumbRelativeExchange = false;
+    /// A bounded table can pass a single exchange mode to recursive
+    /// descent only when every computed pointer agrees with that mode.
+    InstructionMode RelativeExchangeMode = InstructionMode::Default;
+    std::optional<InstructionMode> boundedExchangeMode() const {
+      if (RelativeExchangeMode == InstructionMode::Default ||
+          (!MaxEntries && RuntimeSlotIndices.empty()))
+        return std::nullopt;
+      return RelativeExchangeMode;
+    }
     va_t BaseAddr = 0;
     bool HasBaseAddr = false;
     void setBaseAddr(va_t Address) {
@@ -3251,6 +3257,7 @@ private:
     std::vector<va_t> Targets;
     bool RequiresGraphGrowth = false;
     bool CompleteDenseRuntimeCoordinates = false;
+    std::optional<InstructionMode> ExchangeMode;
   };
   mutable std::map<va_t, CandidateFixedPointExploration>
       CandidateFixedPointExplorationTargets;

@@ -311,9 +311,9 @@ struct BinaryImage {
   /// When reachability supplies the only interval evidence, the file-level
   /// mode does not establish a mode for instruction bytes outside those spans.
   bool ARMReachabilityConstrained = false;
-  /// Exact executable targets of decoded ARM literal branch veneers. They
-  /// remain function candidates until the bounded function verifier accepts
-  /// them; a pointer-sized literal alone does not authenticate an entry.
+  /// Targets of ARM literal transfers and paired PIC callbacks separated
+  /// by a decoded return. They remain candidates until the bounded function
+  /// verifier accepts them. A literal alone cannot authenticate an entry.
   std::set<va_t> ARMVeneerTargets;
   BinaryFormat Format = BinaryFormat::Unknown;
   /// The platform a binary file's code was built for, whose conventions it

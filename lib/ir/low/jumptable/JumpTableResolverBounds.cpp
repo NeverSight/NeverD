@@ -1243,6 +1243,7 @@ uint32_t CFGBuilder::inferBoundsFromMaskWithAbsoluteProof(
     // full candidate here would retain and later destroy every dynamic proof
     // vector before any fixed-point evidence charge.
     JumpTableInfo Physical;
+    Physical.RelativeExchangeMode = Info.RelativeExchangeMode;
     Physical.BaseAddr = Info.BaseAddr;
     Physical.HasBaseAddr = Info.HasBaseAddr;
     Physical.EntrySize = Info.EntrySize;
@@ -1596,7 +1597,8 @@ uint32_t CFGBuilder::inferBoundsFromMaskWithAbsoluteProof(
             CandidateFixedPointExplorationTargets.emplace(
                 Rec.Addr, CandidateFixedPointExploration{
                               std::move(CombinedTargets), NeedsGraphGrowth,
-                              CompleteDenseRuntimeCoordinates});
+                              CompleteDenseRuntimeCoordinates,
+                              Physical.boundedExchangeMode()});
           else {
             Existing->second.Targets = std::move(CombinedTargets);
             Existing->second.RequiresGraphGrowth |= NeedsGraphGrowth;
@@ -5368,6 +5370,7 @@ bool CFGBuilder::inferBoundsFromModulo(
       // layout projection; its runtime-domain vectors intentionally stay
       // empty.
       JumpTableInfo Physical;
+      Physical.RelativeExchangeMode = Info.RelativeExchangeMode;
       Physical.BaseAddr = Info.BaseAddr;
       Physical.HasBaseAddr = Info.HasBaseAddr;
       Physical.EntrySize = Info.EntrySize;
@@ -5603,7 +5606,8 @@ bool CFGBuilder::inferBoundsFromModulo(
                 CandidateFixedPointExplorationTargets.emplace(
                     Rec.Addr, CandidateFixedPointExploration{
                                   std::move(CombinedTargets), NeedsGraphGrowth,
-                                  CompleteDenseRuntimeCoordinates});
+                                  CompleteDenseRuntimeCoordinates,
+                                  Physical.boundedExchangeMode()});
               else {
                 Existing->second.Targets = std::move(CombinedTargets);
                 Existing->second.RequiresGraphGrowth |= NeedsGraphGrowth;

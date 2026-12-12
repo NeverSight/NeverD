@@ -87,6 +87,11 @@ void scanX86HotpatchEntries(BinaryImage &Img,
 /// executable segments at plausible function prologues.
 void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress = {});
 
+/// Canonical destination of an exchange instruction when the computed
+/// pointer's tag, alignment and image evidence all agree with the mode.
+std::optional<va_t> armExchangeTarget(const BinaryImage &Img, va_t Pointer,
+                                      InstructionMode Mode);
+
 /// How an image holds an AArch32 code pointer, which says how much of the
 /// instruction set its bit 0 states.
 enum class ARMCodePointerUse : uint8_t {
@@ -98,9 +103,9 @@ enum class ARMCodePointerUse : uint8_t {
   /// still a Thumb code address, in a section the image marks executable;
   /// clear, it states nothing.
   Stored,
-  /// A stored value that is exactly where the exception index says a
-  /// function starts: a function pointer, whose bit 0 a Thumb function's
-  /// address always has set.  Clear, it is ARM code.
+  /// A pointer to an indexed start or a relocated virtual function.
+  /// The ABI requires bit 0 on a Thumb function pointer, even when the
+  /// linker merges adjacent functions with the same unwind recipe.
   StoredAtFunctionStart,
 };
 
