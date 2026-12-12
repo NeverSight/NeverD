@@ -422,18 +422,37 @@ def run(executable):
         # constant, which reads as UDF #imm, keeps a gap data; NOPs that align
         # nothing are code.
         # The zero words end at 0x400100 and the callees start at 0x400140,
-        # aligned, and 0x400164, which no padding aligns.
+        # aligned, and 0x400164, which no padding aligns. ADD falls through
+        # the NOPs, so an unmarked target there lacks an entry boundary.
         words = ([0xA9BF7BFD, 0x94000031, 0x94000039, 0xB40003E0, 0xA8C17BFD,
                   0xD65F03C0, 0xD2800060, 0xD65F03C0] + [0] * 26
                  + [0xA8C17BFD, 0xD2800040, 0xD65F03C0, 0x00000123] + [0] * 12
-                 + [0xD2800080, 0xD65F03C0, 0x91000421] + [0xD503201F] * 6
-                 + [0xD28000A0, 0xD65F03C0])
+                 + [0xD2800080, 0xD65F03C0, 0x91000421] + [0xD503201F] * 6)
         assert entry + 0x88 == 0x400100 and entry + 0xC8 == 0x400140
-        code = struct.pack("<%dI" % len(words), *words)
-        padded = Path(directory) / "zero-padding.elf"
-        padded_segment = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base,
-                                     120 + len(code), 120 + len(code), 4096)
-        padded.write_bytes(arm64_header + padded_segment + code)
+        assert entry + 4 * len(words) == 0x400164
+
+        def tail_image(name, marker):
+            body = words + marker + [0xD28000A0, 0xD65F03C0]
+            code = struct.pack("<%dI" % len(body), *body)
+            segment = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base,
+                                  120 + len(code), 120 + len(code), 4096)
+            path = Path(directory) / name
+            path.write_bytes(arm64_header + segment + code)
+            return path
+
+        unmarked = tail_image("fallthrough.elf", [])
+        with Client(executable) as client:
+            ok(client, "open", {"path": str(unmarked), "analysis": True,
+                                "warm": False, "step_discovery": True})
+            discovered(client)
+            inventory = ok(client, "functions", {"limit": 64})
+            assert inventory["complete"], inventory
+            starts = {row["address"] for row in inventory["items"]}
+            assert hex(entry + 0xC8) in starts and hex(entry + 0xEC) not in starts, starts
+
+        # BTI c independently identifies the second call target. It leaves
+        # every word of the gap and both call displacements unchanged.
+        padded = tail_image("zero-padding.elf", [0xD503245F])
         with Client(executable) as client:
             ok(client, "open", {"path": str(padded), "analysis": True,
                                 "warm": False, "step_discovery": True})

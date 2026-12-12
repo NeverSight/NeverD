@@ -6507,9 +6507,11 @@ bool Listing::pageWindow(const Json &payload, PageWindow &window) {
         ((item->userCode && !d.functionAtEntry(target)) ||
          item->kind != ItemKind::Instruction || item->looseCode ||
          item->start != target)) {
-      (void)chunkOwner(target);
-      // Discovery can rebuild the function and item indexes even if this
-      // address still has no proven owner.
+      // An exact entry discovered by chunkOwner can return before the
+      // listing sees it. A recovered fragment already has its owner's
+      // instructions in this index and rebuilding would discard them.
+      if (chunkOwner(target) == target && !d.functionAtEntry(target))
+        d.build();
       anchor = d.itemAt(address);
       if (!anchor)
         throw Error("invalid_address", "Address is outside the mapped image");
