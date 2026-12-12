@@ -10,7 +10,6 @@
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
-#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringExtras.h"
 
@@ -37,22 +36,6 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
       return "the ThrowInfo at " + hex(Address) + " names a callback at " +
              hex(Callback) + " with no recovered body or symbol";
   return {};
-}
-
-bool coff_loader::hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
-  if (!EH.GSCookie)
-    return false;
-  const GSCookieInfo &Cookie = *EH.GSCookie;
-  if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
-      Cookie.CookieOffset <= 0 ||
-      (static_cast<uint32_t>(Cookie.CookieOffset) & 7u) != 0 ||
-      !Cookie.HasExceptionHandler || !Cookie.HasUnwindHandler ||
-      Cookie.HasAlignment || Cookie.AlignmentBaseOffset != 0 ||
-      Cookie.Alignment != 0 || Cookie.Payload.size() != sizeof(uint32_t))
-    return false;
-  const uint32_t Expected =
-      static_cast<uint32_t>(Cookie.CookieOffset) | uint32_t(3);
-  return readLE<uint32_t>(Cookie.Payload.data()) == Expected;
 }
 
 std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,

@@ -18,6 +18,7 @@
 #include "neverd/Common.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/ExceptionFunction.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 
@@ -45,7 +46,21 @@ inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
 
 /// The x64 GS wrapper has one aligned slot, an exact payload and both
 /// phases of the language handler enabled. Shared with native validation.
-bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH);
+inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
+  if (!EH.GSCookie)
+    return false;
+  const GSCookieInfo &Cookie = *EH.GSCookie;
+  if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
+      Cookie.CookieOffset <= 0 ||
+      (static_cast<uint32_t>(Cookie.CookieOffset) & 7u) != 0 ||
+      !Cookie.HasExceptionHandler || !Cookie.HasUnwindHandler ||
+      Cookie.HasAlignment || Cookie.AlignmentBaseOffset != 0 ||
+      Cookie.Alignment != 0 || Cookie.Payload.size() != sizeof(uint32_t))
+    return false;
+  const uint32_t Expected =
+      static_cast<uint32_t>(Cookie.CookieOffset) | uint32_t(3);
+  return readLE<uint32_t>(Cookie.Payload.data()) == Expected;
+}
 
 /// A missing dispatch or frame-protection requirement that must still
 /// prevent compiling the plain-C projection after stripping its comments.
