@@ -835,26 +835,23 @@ typed call argument printed.
   and `setallfields` passes `lua_pushinteger` the padding register R1 as
   an argument, both as traps. Resolving such a stub to the routine it
   starts would give these calls the routine's own summary and result.
-- **ARM: a stack canary left in R1 widens the return.** The same Lua's
-  `luaH_getstr` loads its canary into R1 for the check (`ldr r1, [sp,
-  #0x14]; ...; popeq {r7, pc}`), so every return leaves it there and the
-  return contract takes R1 as the high half of a 64-bit result. Its
-  callers keep the low half, so the values hold, but the declaration is
-  `int64_t` where the routine returns a pointer.
-- **ARM: a routine returning a 64-bit integer keeps 32 bits.** With the
-  64-bit divmod helpers modelled (`modelArmDivModCalls`), a clang Thumb
-  Lua's `luaV_mod` and `luaV_idiv` compute their results without traps,
-  but they are declared `int32_t` where `lua_Integer` is 64 bits, though
-  every return of `luaV_mod` sets R1 (`adc`/`movpl r1, r3` after the
-  division, `movs r1, #0` for a divisor of 0 or -1). The ELF TBB in
-  `intarith` now dispatches to its cases, including the tail calls to
-  `luaV_mod` and `luaV_idiv`. Register-pair promotion
-  (`modelWideIntReturns`) starts from a caller that reads R1 after a
-  call, so the recovered declarations still return only the low word.
-- **ARM: `read_line` acquires a 64-bit return type.** In the optimized
-  Thumb Lua with its table branches resolved, `read_line` returns a C
-  `int` but the decompiled signature returns `int64_t`. Inspect how the
-  caller `g_read` attributes reads of R1 to this call.
+- **ARM32 pointer return types in the Lua table lookup routines.** In
+  the optimized Thumb image, `luaH_get` and `luaH_getstr` each return
+  one word. Their declarations still use `int32_t` for the returned
+  pointer.
+- **ARM32 return width for the Lua parser's `statement`.** The source
+  routine returns `void`. On some paths its callers reach another call
+  before an explicit overwrite of R1. The current proof retains a
+  64-bit return. Check whether those callees actually consume R1.
+- **Thumb table branches with an unproved selector range.** In optimized
+  Lua, `propagatemark` and `str_pack` each have a TBH whose selector
+  still lacks a proved domain. The C emitter stops at the indirect branch.
+  Recover the range before enumerating its destinations.
+- **ARM32 variadic stack arguments in Lua's `str_format`.** Several
+  switch cases reach one `snprintf` call with an eight-byte argument
+  on the stack. Depending on the format, that slot holds a floating-point
+  value or a wide integer. Recovering the portable C call requires the
+  argument type and format to agree on each incoming path.
 - **Thumb function discovery decodes IT blocks with its own handles.**
   `FunctionDiscoveryARM` opens its own Capstone handles and does not use
   `Decoder::decodeThumbPhysical`, which spends and replays IT state by
