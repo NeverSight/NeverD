@@ -139,9 +139,13 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
               "preempt_schedule_notrace"},
              ABI::VoidFunction)
-      .Cases({"arch_local_irq_enable", "tick_nohz_idle_stop_tick",
-              "tick_nohz_idle_exit", "flush_smp_call_function_from_idle",
-              "schedule_idle"},
+      .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
+      .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
+              "arch_cpu_idle_exit", "tick_nohz_idle_enter",
+              "tick_nohz_idle_stop_tick", "tick_nohz_idle_restart_tick",
+              "tick_nohz_idle_retain_tick", "tick_nohz_idle_exit",
+              "flush_smp_call_function_from_idle",
+              "rcu_nocb_flush_deferred_wakeup", "schedule_idle"},
              ABI::VoidFunction)
       .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init"},
              ABI::IntFunction)
@@ -333,8 +337,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'a':
           if (!matches("arm64_notify_") && !matches("abort_guest_exit_") &&
-              !matches("arch_cpu_idle_dead") &&
-              !matches("arch_local_irq_enable"))
+              !matches("arch_cpu_idle_") && !matches("arch_local_irq_enable"))
             continue;
           break;
         case 'b':
@@ -344,13 +347,14 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'f':
           if (!matches("fpsimd_") && !matches("finish_ret_to_") &&
               !matches("finish_task_switch") &&
-              !matches("flush_smp_call_function_from_idle") &&
-              !matches("fortify_panic"))
+              !matches("flush_smp_call_function_") && !matches("fortify_panic"))
             continue;
           break;
         case 'r':
           if (!matches("ret_") && !matches("rcu_irq_") &&
-              !matches("rcu_idle_") && !matches("rcu_note_context_switch") &&
+              !matches("rcu_idle_") &&
+              !matches("rcu_nocb_flush_deferred_wakeup") &&
+              !matches("rcu_note_context_switch") &&
               !matches("read_sanitised_ftr_reg") && !matches("reserved_pg_dir"))
             continue;
           break;

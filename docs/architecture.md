@@ -23248,7 +23248,14 @@ the named handler in the image's host-call table determines the input count.
 Linked pointers and AArch64 relative relocations identify the same handlers
 in boot Images. Android common 5.10 uses a version-scoped fallback for Images
 without table symbols. Both C routes pin the proven input prefix and keep the
-first four result registers available. The zero-argument contract for
+first four result registers available.
+
+The idle tick, architecture entry and exit, and deferred RCU wakeup helpers
+take no arguments and return void. This prevents a later helper from
+consuming stale x0 after an idle call. Linux 6.x from 6.1 exposes the
+zero-argument `flush_smp_call_function_queue`. Its private 5.10 and 5.15
+namesake takes a boolean, so the loader checks the release before assigning
+the public signature. The zero-argument contract for
 `cpu_idle_poll` leaves result recovery to the body. A caller-only selection
 uses the bounded call-signature reader and shared return-path proof before
 building register SSA. An ordinary exit that supplies no result can

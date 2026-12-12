@@ -1165,6 +1165,59 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
         assert call and re.search(rf"\*\(u?int64_t \*\){call[1]}\b", switched[call.end():]), switched
 
 
+def check_idle_calls(neverd, folder, start, base, *, elf=False):
+    caller = start + 0xC0
+    names = ("arch_cpu_idle_enter", "tick_nohz_idle_enter",
+             "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
+             "arch_cpu_idle_exit", "rcu_nocb_flush_deferred_wakeup",
+             "flush_smp_call_function_queue")
+    helpers = [(start + 0x180 + i * 16, name) for i, name in enumerate(names)]
+    path = folder / ("wakeup.vmlinux" if elf else "wakeup.Image")
+    options = [] if elf else ["--loader=binary", "--processor=aarch64",
+                              f"--load-base={base:#x}"]
+    output = folder / "wakeup.c"
+    for version, public in (("5.15.164-android13-8", False),
+                            ("unknown", False), ("6.1.93-android14-11", True)):
+        ops = [BTI, PUSH_LR]
+        for at, name in helpers:
+            if name == "flush_smp_call_function_queue" and not public:
+                ops.append(0x52800020)  # mov w0, #1 (warn_cpu_offline)
+            ops.append(branch(caller + 4 * len(ops), at) | 1 << 31)
+        ops.extend((POP_LR, RET))
+        symbols = [(caller, "idle_calls", ops)]
+        # The 5.15 private implementation tests its boolean input before
+        # performing a side effect. A bare ret would consume no arguments.
+        private_queue = (BTI, 0x36000040, DSB, RET)  # tbz w0, #0, .+8
+        for at, name in helpers:
+            private = name == "flush_smp_call_function_queue" and not public
+            symbols.append((at, name, private_queue if private else (BTI, RET)))
+        data = make_image(start, contexts=True, version=version,
+                          indexed_kallsyms=public,
+                          extra_symbols=[(at, "T" + name) for at, name, _ in symbols],
+                          symbol_prefixes=("Tarch_cpu_idle_", "Ttick_nohz_idle_",
+                                           "Trcu_nocb_", "Tflush_smp_call_function_"))
+        for at, _, body in symbols:
+            struct.pack_into("<" + "I" * len(body), data, at, *body)
+        if elf:
+            data = linked_elf(data, start, base, contexts=True, extra_symbols=[
+                (name, 0x12, 1, at, 4 * len(body)) for at, name, body in symbols])
+        path.write_bytes(data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            proc = subprocess.run([neverd, "decompile", str(path), *options, *route,
+                                   f"--func={base + caller:#x}", "-o", str(output)],
+                                  text=True, capture_output=True)
+            assert proc.returncode == 0, proc.stderr
+            source = output.read_text()
+            assert "__builtin_trap" not in source, source
+            for name in names if public else names[:-1]:
+                assert f"void {name}(void);" in source, source
+                assert re.search(rf"(?m)^ +{name}\(\);", source), source
+            if not public:
+                # The raw loader leaves the private helper untyped.
+                queue = "flush_smp_call_function_queue" if elf else f"sub_{base + helpers[-1][0]:X}"
+                assert re.search(rf"\b{queue}\((?:\(u?int\d+_t\))?1\);", source), source
+
+
 def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
     schedule, untyped = start + 0x2A0, start + 0x2B0
     first_poll = start + 0xC0
@@ -1367,6 +1420,8 @@ def main():
         check_cold_fragment(args.neverd, Path(directory), 0x220, 0x530000)
         check_kernel_calls(args.neverd, Path(directory), 0x140, 0)
         check_kernel_calls(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_idle_calls(args.neverd, Path(directory), 0x140, 0)
+        check_idle_calls(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_poll_return_join(args.neverd, Path(directory), 0x140, 0)
         check_idle_poll_return_join(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_poll_shared_graph(args.neverd, Path(directory), 0x140, 0)

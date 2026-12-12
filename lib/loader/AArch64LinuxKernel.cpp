@@ -232,6 +232,7 @@ struct LinuxRelease {
   bool Linux510 = false;
   bool Android12 = false;
   bool AndroidCommon = false;
+  bool VoidSMPCallQueue = false;
 };
 
 LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
@@ -254,7 +255,8 @@ LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
   const bool Common = Banner.consume_front("-android") &&
                       !Banner.consumeInteger(10, Android) &&
                       Banner.starts_with("-");
-  return {Linux510, Linux510 && Common && Android == 12, Common};
+  return {Linux510, Linux510 && Common && Android == 12, Common,
+          Major == 6 && Minor >= 1};
 }
 
 struct KVMHostService {
@@ -989,6 +991,10 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     // Android common 5.10 derives the instruction width from the vCPU.
     if (ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32)
       return Release.Android12;
+    // In 5.10 and 5.15 the same name denotes a private helper taking
+    // warn_cpu_offline. Only bind the public no-argument form on 6.1+.
+    if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueue)
+      return Release.VoidSMPCallQueue;
     // Android common keeps the single mm_struct * argument through 6.18.
     if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext)
       return Release.Linux510 || Release.AndroidCommon;

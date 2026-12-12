@@ -448,6 +448,7 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
              ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
              ABI == AArch64LinuxRoutineABI::KVMCPUReinit ||
              ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
+             ABI == AArch64LinuxRoutineABI::FlushSMPCallQueue ||
              ABI == AArch64LinuxRoutineABI::VoidFunction) {
     Hint.ReturnType = NdType::makeVoid();
   } else if (ABI == AArch64LinuxRoutineABI::FPSIMDContext ||

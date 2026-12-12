@@ -206,6 +206,11 @@ different handler. Keep the existing raw-call contract for an unproved
 selector. Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
+Check the next calls too. The idle tick and deferred RCU wakeup helpers take
+no arguments. Inspect kernel/smp.c before assigning the queue signature.
+The private 5.10 and 5.15 helper takes warn_cpu_offline. Its 6.1 through
+6.18 public namesake takes no arguments. Exercise both forms on the flat
+and linked inputs, including LLVM C at O0.
 Clang and GCC can erase the unused source return. When a GCC clone joins
 several exits, inspect each x0 input to the return PHI. A path that leaves
 the current-task address from SP_EL0 or the operand of a tracepoint test
