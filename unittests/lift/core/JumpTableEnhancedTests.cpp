@@ -14886,6 +14886,20 @@ TEST_F(JTE_ARM32, ELFTableBranchRejectsTargetInMappedData) {
   const auto Low = Builder.build(*Image, Decoder, Entry->Addr, Entry->Name);
   EXPECT_TRUE(Low.JumpTables.empty());
   EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
+  EXPECT_FALSE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
+  auto R = liftToLowIR(tableBranchELFARMObj());
+  ASSERT_EQ(R.exitCode, 0) << R.err;
+  const auto Body = lowFunctionBody(R.out, "elf_tbb_data_target");
+  ASSERT_FALSE(Body.empty()) << R.out;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  for (const char *Name : {"elf_bx_tail", "elf_mov_pc_tail"}) {
+    const auto Tail = lowFunctionBody(R.out, Name);
+    ASSERT_FALSE(Tail.empty()) << Name << "\n" << R.out;
+    EXPECT_NE(Tail.find("INDIR_CALL"), std::string::npos) << Name << "\n"
+                                                          << Tail;
+    EXPECT_NE(Tail.find("RETURN"), std::string::npos) << Name << "\n" << Tail;
+  }
 }
 
 TEST_F(JTE_ARM32, PredicatedMaskDoesNotNarrowTheUntakenPath) {
@@ -14893,7 +14907,8 @@ TEST_F(JTE_ARM32, PredicatedMaskDoesNotNarrowTheUntakenPath) {
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::string Body = lowFunctionBody(R.out, "arm_tbb_predicated_mask");
   ASSERT_FALSE(Body.empty()) << R.out;
-  EXPECT_NE(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x8FC:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x8FD:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x8FE:4"), std::string::npos) << Body;
@@ -14905,7 +14920,8 @@ TEST_F(JTE_ARM32, PredicatedMaskOffsetDoesNotCreateACompleteDomain) {
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::string Body = lowFunctionBody(R.out, "arm_tbb_predicated_offset");
   ASSERT_FALSE(Body.empty()) << R.out;
-  EXPECT_NE(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x906:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x907:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x908:4"), std::string::npos) << Body;
@@ -14917,7 +14933,8 @@ TEST_F(JTE_ARM32, PredicatedMaskTaintSurvivesLowByteExtraction) {
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::string Body = lowFunctionBody(R.out, "arm_tbb_predicated_mask_low8");
   ASSERT_FALSE(Body.empty()) << R.out;
-  EXPECT_NE(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x910:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x911:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x912:4"), std::string::npos) << Body;

@@ -87,8 +87,9 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
     // table identity/quarantine guards still own dispatch classification;
     // this frame condition supplies no callee ABI.
     if (!Rec.IsBranch || !Rec.IsIndirect || Rec.IsCall || Rec.IsRet ||
-        Rec.IsCond || Rec.RejectedScalarBranch || Rec.RejectedComputedTargets ||
-        !Rec.JumpTableTargets.empty() || (NeedsFrameGuard && !Restored(Addr)) ||
+        Rec.IsCond || Rec.IsTableBranch || Rec.RejectedScalarBranch ||
+        Rec.RejectedComputedTargets || !Rec.JumpTableTargets.empty() ||
+        (NeedsFrameGuard && !Restored(Addr)) ||
         EverPublishedJumpTableBranches.count(Addr) ||
         LostValidatedJumpTableBranches.count(Addr) ||
         StackTableEvidenceIncompleteBranches.count(Addr) ||

@@ -1289,6 +1289,9 @@ private:
     bool IsCall = false;
     bool IsRet = false;
     bool IsIndirect = false;
+    /// The instruction itself dispatches through a table, even when its
+    /// targets could not be recovered.
+    bool IsTableBranch = false;
     bool IsOpaqueTerminator = false;
     bool IsResumableTerminator = false;
     bool HasDeferredResume = false;

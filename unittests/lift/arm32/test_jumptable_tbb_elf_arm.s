@@ -80,3 +80,17 @@ elf_tbb_data_target:
     movs r0, #0
     bx lr
     .size elf_tbb_data_target, .-elf_tbb_data_target
+
+    .globl elf_bx_tail
+    .type elf_bx_tail, %function
+    .thumb_func
+elf_bx_tail:
+    bx r3
+    .size elf_bx_tail, .-elf_bx_tail
+
+    .globl elf_mov_pc_tail
+    .type elf_mov_pc_tail, %function
+    .thumb_func
+elf_mov_pc_tail:
+    mov pc, r3
+    .size elf_mov_pc_tail, .-elf_mov_pc_tail
