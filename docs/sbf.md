@@ -1513,10 +1513,16 @@ cannot establish a pointer fragment. A scalar load reads an exact cell. For
 a 1-, 2- or 4-byte load it can also select little-endian bits from one intact
 wider cell on the same address anchor when every stored alternative is a
 literal. Complete copies preserve cell widths, and possibly overlapping writes
-invalidate them through the same typed-memory owner. Parameterized output fields
-carry these narrow numeric facts across calls. The existing 128-cell limit and all
-analysis budgets remain unchanged; the larger map keys consume the retained
-memory estimate. Full-width word counters keep their old meaning; separate
+invalidate them through the same typed-memory owner. Overlap is checked on the
+64-bit address ring, including the final byte of each access. For captures
+with a known relative displacement, the check uses the start of the write as
+the origin. A range spanning the whole address space cannot prove that a cell
+survives. A zero-length write changes no cells.
+
+Parameterized output fields carry these narrow numeric facts across calls.
+The existing 128-cell limit and all analysis budgets remain unchanged; the
+larger map keys consume the retained memory estimate. Full-width word
+counters keep their old meaning; separate
 `input_narrow_scalar_cells`, `output_narrow_scalar_cells` and
 `output_narrow_parameterized_fields` report narrow facts. Applied stored-value
 counts include both widths. These pointwise cells alone do not preserve
