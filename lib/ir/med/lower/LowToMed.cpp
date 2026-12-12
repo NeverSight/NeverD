@@ -1270,6 +1270,7 @@ MedFunc LowToMedConverter::convertFunction(
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
         if (Id == Intrinsic::A64_SveRegisterTransfer ||
+            Id == Intrinsic::A64_SmeStateTransfer ||
             Id == Intrinsic::A64_SvePtrue)
           HasPhysicalSVE = true;
         if (Id == Intrinsic::A64_SveScalarCount ||

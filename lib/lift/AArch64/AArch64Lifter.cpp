@@ -18,6 +18,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SMETransfer.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
@@ -323,17 +324,40 @@ void AArch64Lifter::liftInstruction(const cs_insn *Insn,
   auto *Detail = Insn->detail;
 
   auto &ARM64 = Detail->aarch64;
-  // The lift has no ZA state, and Capstone gives SME forms the ids of the
-  // NEON and SVE instructions they resemble (umlsl, fmla, ld1b, ...), whose
-  // handlers would read a ZA operand as a vector register.  Refuse them even
-  // in permissive mode, before any handler emits operations.
-  for (unsigned I = 0; I < ARM64.op_count; ++I)
-    if (ARM64.operands[I].type == AARCH64_OP_SME)
-      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
   LiftState S(Insn->address, static_cast<uint16_t>(Insn->size), Ops);
   S.ScalarWideImmediate = ScalarWideImmediate;
   S.FollowingWord = FollowingWord;
   S.ControlFlowOnly = ControlFlowOnly;
+
+  // SME borrows ordinary scalar and vector IDs. Keep unmodelled tile
+  // operations out of those handlers, even in permissive and CFG-only lifts.
+  for (unsigned I = 0; I < ARM64.op_count; ++I) {
+    const auto &Op = ARM64.operands[I];
+    const bool Table = Op.type == AARCH64_OP_REG && Op.reg == AARCH64_REG_ZT0;
+    if (Op.type != AARCH64_OP_SME && !Table)
+      continue;
+    const AArch64SMETransfer Transfer{
+        llvm::support::endian::read32le(Insn->bytes)};
+    if (I != 0 || Insn->size != sizeof(uint32_t) || ARM64.op_count != 2 ||
+        ARM64.operands[1].type != AARCH64_OP_MEM ||
+        Insn->id != (Transfer.store() ? AARCH64_INS_STR : AARCH64_INS_LDR) ||
+        !(Table ? Transfer.table() : Transfer.array()))
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+
+    // ZA and ZT0 are physical effects, not scalar SSA values. Both the
+    // pointer and the dynamic W selector must remain live across the loop.
+    const auto Word = NdVar::scalar(Transfer.Word, sizeof(uint32_t));
+    const auto Base = NdVar::reg(
+        Transfer.base() == 31 ? a64reg::SP : a64reg::X0 + Transfer.base() * 8,
+        8);
+    if (Table)
+      S.emitVoidIntrinsic(Intrinsic::A64_SmeStateTransfer, {Word, Base});
+    else
+      S.emitVoidIntrinsic(
+          Intrinsic::A64_SmeStateTransfer,
+          {Word, Base, NdVar::reg(a64reg::X0 + Transfer.selector() * 8, 4)});
+    return;
+  }
 
   bool Handled = liftPAuth(*this, S, Insn, ARM64) ||
                  liftCPA(*this, S, Insn, ARM64) || liftCore(S, Insn, ARM64) ||

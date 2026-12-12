@@ -11,6 +11,7 @@
 #define NEVERD_DECODE_AARCH64_AARCH64DECODESVE_H
 
 #include "neverd/decode/AArch64/AArch64DecodeOperands.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SMETransfer.h"
 
 #include <capstone/capstone.h>
 #include <cstdint>
@@ -83,15 +84,15 @@ inline bool decodeSVEState(uint32_t Word, va_t Addr, cs_insn &Insn,
 }
 
 /// Matrix slice and lookup-table storage have different operand kinds.
-/// In particular ZA is not a Z register. Surface the real SME operand so
-/// an unsupported slice lift remains a refusal, never an ordinary LDR.
+/// ZA has an explicit selector in addition to the base; it is not a Z register.
 inline bool decodeSMETransfer(uint32_t Word, va_t Addr, cs_insn &Insn,
                               cs_detail &Detail) {
-  const bool Table = (Word & 0xffdffc1fu) == 0xe11f8000u;
-  if (!Table && (Word & 0xffdf9c10u) != 0xe1000000u)
+  const AArch64SMETransfer Transfer{Word};
+  const bool Table = Transfer.table();
+  if (!Table && !Transfer.array())
     return false;
-  const bool Store = Word & (1u << 21);
-  const unsigned Offset = Word & 15u;
+  const bool Store = Transfer.store();
+  const unsigned Offset = Transfer.offset();
   auto &A = begin(Insn, Detail, Word, Addr,
                   Store ? AARCH64_INS_STR : AARCH64_INS_LDR);
   A.op_count = 2;
@@ -99,20 +100,17 @@ inline bool decodeSMETransfer(uint32_t Word, va_t Addr, cs_insn &Insn,
   if (Table)
     setReg(Op, AARCH64_REG_ZT0);
   else {
-    // The lift rejection carries the instruction name even without a
-    // rendered listing. Keep the slice itself in the typed operand.
-    setMnem(Insn, Store ? "str" : "ldr");
     if (!Offset)
       setAlias(Insn, Store ? AARCH64_INS_ALIAS_STR : AARCH64_INS_ALIAS_LDR);
     clearOp(Op);
     Op.type = AARCH64_OP_SME;
     Op.sme.type = AARCH64_SME_OP_TILE_VEC;
     Op.sme.tile = AARCH64_REG_ZA;
-    Op.sme.slice_reg = gpr(12 + ((Word >> 13) & 3u), false);
+    Op.sme.slice_reg = gpr(Transfer.selector(), false);
     Op.sme.slice_offset.imm = Offset;
   }
   Op.access = Store ? CS_AC_READ : CS_AC_WRITE;
-  setMem(A.operands[1], gprSP((Word >> 5) & 31u, true), Offset);
+  setMem(A.operands[1], gprSP(Transfer.base(), true), Offset);
   A.operands[1].access = Store ? CS_AC_WRITE : CS_AC_READ;
   return true;
 }

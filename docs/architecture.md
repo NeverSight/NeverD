@@ -3105,6 +3105,14 @@ Unknown inputs, opaque calls, scalable ABI escape and overlapping V/Z use
 remain rejected. Standalone HighIR retains its own representation checks;
 LLVM-to-C rejects scalable carriers explicitly. These local value proofs do
 not establish a scalable calling convention or physical register aliasing.
+
+The physical register-context proof also covers SME ZA array-vector and
+SME2 ZT0 loads and stores. `A64_SmeStateTransfer` keeps the instruction
+word, the base and, for ZA, the W selector. Its side effect includes the
+physical matrix or table and memory. Neither is a Z register or a scalar.
+Only a proven movable context can project these effects as one body; the
+ordinary call ABI cannot carry them. Other ZA tile forms remain unsupported.
+
 Serial and sharded LLVM pipelines both return semantic refusals through the
 pipeline result without publishing a partial module or source map.
 

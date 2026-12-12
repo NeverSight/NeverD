@@ -4,9 +4,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "AArch64_NativeDecodeParityTestsDetail.h"
 #include "gtest/gtest.h"
 
-#include "AArch64_NativeDecodeParityTestsDetail.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 
 namespace {
 
@@ -35,25 +37,36 @@ TEST_F(A64NativeParity, ScalableStateTransfers) {
 }
 
 TEST_F(A64NativeParity, MatrixTransfersRetainTheirOperandClass) {
-  for (uint32_t Base : {0xe1000000u, 0xe1200000u}) {
-    for (uint32_t Slice = 0; Slice < 4; ++Slice)
-      for (uint32_t Offset : {0u, 1u, 15u}) {
-        const uint32_t Word = Base | (Slice << 13) | 0x3e0u | Offset;
-        expectNative(Word);
-        cs_insn Insn{};
-        cs_detail Detail{};
-        ASSERT_TRUE(
-            a64native::tryDecode(Word, kParityOutcomeAddress, Insn, Detail));
-        ASSERT_EQ(Detail.aarch64.operands[0].type, AARCH64_OP_SME);
-        // ZA is not an SVE register. Do not turn a decoding improvement
-        // into a successful but incorrect load or store.
-        std::vector<LowOp> Ops;
-        EXPECT_THROW(nativeLift(Word, kParityOutcomeAddress, Insn, Ops),
-                     UnliftedInstruction);
-        EXPECT_TRUE(Ops.empty());
-      }
-    expectNative(Base | 0x1f83e0u); // ZT0
-  }
+  const auto Check = [&](uint32_t Word, unsigned Rn, unsigned Selector) {
+    SCOPED_TRACE(Word);
+    expectNative(Word);
+    cs_insn Insn{};
+    cs_detail Detail{};
+    ASSERT_TRUE(
+        a64native::tryDecode(Word, kParityOutcomeAddress, Insn, Detail));
+    const bool Table = Selector == 0;
+    ASSERT_EQ(Detail.aarch64.operands[0].type,
+              Table ? AARCH64_OP_REG : AARCH64_OP_SME);
+    std::vector<LowOp> Ops;
+    ASSERT_NO_THROW(nativeLift(Word, kParityOutcomeAddress, Insn, Ops));
+    ASSERT_EQ(Ops.size(), 1u);
+    const auto &Op = Ops.front();
+    ASSERT_EQ(Op.Opcode, NdOp::INTRINSIC);
+    ASSERT_EQ(Op.NumInputs, Table ? 3u : 4u);
+    EXPECT_EQ(Op.Inputs[0].Offset,
+              static_cast<unsigned>(Intrinsic::A64_SmeStateTransfer));
+    EXPECT_EQ(Op.Inputs[1], NdVar::scalar(Word, 4));
+    EXPECT_EQ(Op.Inputs[2], NdVar::reg(Rn == 31 ? a64reg::SP : Rn * 8, 8));
+    if (!Table)
+      EXPECT_EQ(Op.Inputs[3], NdVar::reg(Selector * 8, 4));
+  };
+  for (uint32_t Base : {0xe1000000u, 0xe1200000u})
+    for (unsigned Rn = 0; Rn < 32; ++Rn) {
+      Check(Base | 0x1f8000u | (Rn << 5), Rn, 0); // ZT0
+      for (unsigned Slice = 0; Slice < 4; ++Slice)
+        for (unsigned Offset = 0; Offset < 16; ++Offset)
+          Check(Base | (Slice << 13) | (Rn << 5) | Offset, Rn, 12 + Slice);
+    }
 }
 
 TEST_F(A64NativeParity, VectorCryptoAndPermutations) {
