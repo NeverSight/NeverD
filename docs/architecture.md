@@ -23341,6 +23341,12 @@ Some builds omit `_text` from kallsyms. In that case the boot branch to
 `primary_entry` or `stext` fixes the file offset of `_stext`. Check alignment
 and the entire text span through `_etext`. A legacy absolute table without
 that entry needs a unique aligned origin from the named `linux_banner`.
+For text-only tables that omit the banner symbol, release-dependent
+prototypes require matching release, build version and machine fields in
+`new_utsname`. Multiple banners must agree on the release. An old Image
+with zero `image_size` can still establish its BSS from the linked
+`__mmap_switched` table and the loop that clears it. The loop must start
+at the end of the file and not overlap existing mappings.
 An early boot continuation can address a page outside the file via ADRP.
 An assembler reference to that page does not establish readable storage.
 When the BUG table is absent, a direct call to a known non-returning
@@ -23400,15 +23406,27 @@ including when the replacement contains only a system or memory operation.
 
 The kernel bug table distinguishes terminal BUG entries from resumable WARN
 entries using a flag even though both encode BRK with the same immediate.
-The loader validates the relative records and their instruction words. LowIR
+The loader validates the relative records and their instruction words.
+With text-only kallsyms, a single contiguous verbose table must explain
+every aligned BUG break exactly once. Validate the filenames, line numbers
+and displacements as a unit. Incomplete or ambiguous evidence leaves the
+possible continuation intact. LowIR
 carries the resulting no-return effect through MedIR, and both C projections
 retain the original immediate. Register argument recovery keeps incoming
 AAPCS64 arguments live across shadow stack accesses, which update x18 and can
 define the link register. Kernel ABI hints use verified symbol names for
 source declarations whose arity cannot be determined from the instruction
-bytes alone. In particular, scheduler calls to `hrtimer_cancel` and
-`rcu_note_context_switch` consume one argument each. `finish_task_switch`
-takes the previous task and returns the run queue. Both `preempt_schedule`
+bytes alone. `__schedule` returns void. It takes no arguments in 3.16–4.3,
+a preemption flag from 4.4, an unsigned mode from 5.15 and a signed mode
+from 6.12. `rcu_note_context_switch` changes from a CPU number to no
+arguments in 3.19, then to a preemption flag in 4.12. In HighC, masking
+an 8-bit flag can produce an `int` expression under C integer promotion.
+When the IR argument and declared integer parameter agree on the same
+byte or halfword width, the call casts back to that width. This is not
+permission to truncate a wider IR argument. Before 3.19
+`finish_task_switch` takes the run queue and previous task and returns
+void; later it takes the previous task and returns the run queue.
+Both `preempt_schedule`
 and `preempt_schedule_notrace` have the signature `void (void)`, including
 on the conditional call from `schedule_tail`. The one-argument
 `fortify_panic` ends its block. LLVM C uses a typed declaration's pointee
@@ -23465,7 +23483,12 @@ This prevents a later helper from consuming stale x0 after an idle call.
 Linux releases starting with 5.19 expose a zero-argument function named
 `flush_smp_call_function_queue`. Its private 5.10 and 5.15 namesake takes
 a boolean, so the loader checks the release before assigning the public
-signature. The `cpuidle_select` wrapper forwards its driver and device to
+signature. The old `warn_slowpath_fmt` helpers return void. Their fixed
+prefix includes the filename, line, optional taint and format. Only a
+proven printf format determines the variable argument count. A register
+used to set a warning flag need not be an argument even when set in the
+call block.
+The `cpuidle_select` wrapper forwards its driver and device to
 an indirect governor callback. From 4.17 it also forwards a writable
 `stop_tick` byte pointer. Keeping the third argument exposes the local
 store and reload across this call to
@@ -23480,7 +23503,16 @@ path. A proved resave on a terminal failure edge with no later read cannot
 supply a loop restore.
 
 The zero-argument contract for `cpu_idle_poll` leaves result recovery to
-the body. A caller-only selection uses the bounded call-signature reader
+the body. When every exit supplies a proven word-sized scalar literal,
+restore the signed `int` result for both the definition and its callers.
+A wide literal, unknown exit or incomplete body supplies no such proof.
+A disabled tracepoint can leave the address of the poll's own stack
+frame in x0. An address proven to die with that frame on every return
+is not an integer result. A relocated tracepoint address folded to a
+constant still needs a non-return use and a separate no-value path to
+count as scratch. Both `rcu_idle_exit` and `ct_idle_exit` return
+void, whereas `tick_check_broadcast_expired` returns an integer.
+A caller-only selection uses the bounded call-signature reader
 and shared return-path proof before building register SSA. An ordinary
 exit that supplies no result can establish a void call when the other
 exits leave untyped call state or

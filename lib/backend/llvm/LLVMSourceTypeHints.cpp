@@ -64,6 +64,16 @@ TypeRef readLLVMSourceComplexResult(llvm::Type *Result,
   return NdType::makeComplex(Record->getElementType(0)->isFloatTy() ? 4 : 8);
 }
 
+void writeLLVMSourceScalarParameter(llvm::Argument &Argument,
+                                    const TypeRef &Type) {
+  if (Type && Type->Kind == NdTypeKind::Ptr)
+    writeLLVMSourcePointerParameter(Argument, Type);
+  else if (Type && Type->Kind == NdTypeKind::Int && Type->IsSigned &&
+           Argument.getType()->isIntegerTy(Type->Size * 8))
+    Argument.addAttr(
+        llvm::Attribute::get(Argument.getContext(), LLVMSourceSignedParameter));
+}
+
 void writeLLVMSourcePointerParameter(llvm::Argument &Argument,
                                      const TypeRef &Type) {
   Argument.getParent()->removeParamAttr(Argument.getArgNo(),

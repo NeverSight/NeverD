@@ -3097,7 +3097,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     for (const MedCallInfo &Call : Function.CallInfos)
       if (!Call.IsIndirect) {
         DirectTargets.insert(Call.TargetAddr);
-        if (Call.SourceCallHint)
+        // A register save area in an omitted variadic callee is not a
+        // fixed scalar prototype. Publishing one pads shorter calls with
+        // zeroes, overriding the argument list recovered from the format.
+        if (Call.SourceCallHint || Call.VarArgFixedCount >= 0)
           DeclaredTargets.insert(Call.TargetAddr);
       }
   for (size_t I = 0; I < OmittedCallees.size(); ++I) {
@@ -3161,7 +3164,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         continue;
       auto It = CI.IsIndirect ? SignatureBounds.end()
                               : SignatureBounds.find(CI.TargetAddr);
-      if (It != SignatureBounds.end())
+      if (It != SignatureBounds.end() && CI.VarArgFixedCount < 0)
         boundRecoveredArguments(CI, It->second);
       if (auto Type = SourceCalleeTypes.find(CI.TargetAddr);
           !CI.IsIndirect && !CI.SourceCallHint &&

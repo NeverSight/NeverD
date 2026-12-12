@@ -114,6 +114,11 @@ warning flag and retain the immediate in both C projections. Use paired
 fixtures with matching BRK encodings and different flags. Check that the
 BUG path cannot lend argument reads to the next basic block and that the
 WARN path still resumes. [arm64 BUG and WARN definitions](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/bug.h)
+Text-only kallsyms can omit both table bounds. Check the entire verbose
+table against all aligned BUG breaks, including unordered sites. Validate
+the two historical bases of the file displacement separately. Break a
+different record in the negative fixture: even the intact site must keep
+its continuation. Never turn all BRK instructions into terminal traps.
 When the original Image branches unconditionally into a BUG, look for a
 `__jump_table` record for that branch before proving the callee cannot return.
 Kernel patching can replace the branch with a NOP. Reassemble both C routes
@@ -159,6 +164,11 @@ and size with `_edata` and EOF. Never zero over a certificate. If a text-only
 table lacks BSS bounds, check the final writable section's file and virtual
 coordinates against the flat Image. Mismatched allocation sizes, truncated
 payloads and unexplained suffixes must not create a zero-fill segment.
+For a zero-size header, compare the linked table before
+[`__mmap_switched`](https://github.com/torvalds/linux/blob/v3.16/arch/arm64/kernel/head.S)
+with its ADR, paired load and clearing loop. Verify both bounds and corrupt
+the store in a negative control. Test an indexed access past EOF on raw
+and EFI loads. Do not admit an isolated page fragment as a data address.
 
 In `debug_kinfo_probe`, distinguish the indirect load of the kallsyms
 base from direct address formation for `_text` and `_einittext`. Inspect
@@ -276,14 +286,39 @@ In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
 Both take no arguments and return void. Check the conditional path after
 the context switch with x0 undefined, including the flattened Image.
 
+Compare `__schedule`, `finish_task_switch` and `rcu_note_context_switch`
+at the same release. Check the 3.18/3.19 change in the
+[run queue argument](https://github.com/torvalds/linux/blob/v3.19/kernel/sched/core.c),
+then the preempt flag and mode transitions. Check signedness on declarations
+as well as definitions. Inspect the actual calls as well: a declaration
+and a compilable error expression can hide a missing side effect. Reject
+`bad source call` and check that a masked byte passed from `__schedule` to
+`rcu_note_context_switch` still reaches the helper exactly once. Compare
+the byte before and after C's integer promotions, not just the type of the
+printed arithmetic. On text-only builds, compare the numeric banner
+to the release, version and machine in the UTS record; neither a string
+literal nor the filename establishes the ABI. Keep decimal ThinLTO suffixes
+distinct from arbitrary clones. Trace nested PHIs before counting a callback
+argument: compare a clobbered arm with a real w2 write after the call.
+For an exposed frame record verify the saved caller FP, not just the
+address of the new frame. Include unoptimized LLVM C.
+
 Trace the idle calls through both the main loop and split cold blocks.
 The idle tick and deferred RCU wakeup helpers, `cpuhp_report_idle_dead`
 and `default_idle_call` take no arguments and return void. Check
 `kernel/smp.c` for the signature of `flush_smp_call_function_queue`. Its
 private implementation through 5.18 takes `warn_cpu_offline`. The public
 wrapper from [5.19](https://github.com/torvalds/linux/blob/v5.19/kernel/smp.c)
-takes no arguments. Exercise both forms on
-flat and linked inputs, including LLVM C at O0.
+takes no arguments. Include decimal ThinLTO promotions of the private
+helper in the symbol inventory and verify the boolean input before the
+first call. Exercise both forms on flat and linked inputs, including LLVM C
+at O0. Keep the dotted linker name when the C identifier is sanitized.
+For the [older warning helpers](https://github.com/torvalds/linux/blob/v3.16/kernel/panic.c)
+check the void variadic declaration, signed line number and format slot
+with and without a taint argument. Vary the number of conversions down
+to zero without changing the surrounding register writes. Do not
+forward the WARN_ONCE page or flag as printf arguments. An unknown format
+does not justify dropping a trailing argument.
 
 For `cpuidle_select`, compare the two-argument
 [4.16](https://github.com/torvalds/linux/blob/v4.16/drivers/cpuidle/cpuidle.c)
@@ -309,6 +344,9 @@ Confirm the caller uses it. Add a loop whose zero-trip exit carries the
 scratch value and whose backedge carries scratch or a void call clobber.
 Verify that every forwarding PHI in the loop reaches an origin and that
 the full set of original values proves the void contract. For the integer
+literal case check the signed 32-bit result in the body and the omitted
+caller's declaration. Widen just one of two return literals beyond w0:
+the proof must not narrow that return. For a computed integer
 control, make a void helper overwrite x0 and update a memory counter before
 the poll rewrites w0. Exercise zero, one and several trips, and compare
 the return value and call count with the original instructions.
@@ -320,6 +358,13 @@ After binding a void poll, check that the surrounding tick and scheduler
 calls use their zero-argument declarations. Pack the helper name prefixes
 into multi-character kallsyms tokens in the flat Image fixture to exercise
 the compressed-name filter.
+Compare the RCU and context-tracking forms of idle entry and exit. The
+broadcast-expiry check returns an integer; the idle hooks return void.
+When a disabled tracepoint leaves the poll's own frame in x0, prove the
+frame offset on every return. For a tracepoint range check, distinguish a
+relocated address used by the comparison from a scalar with the same bits.
+Recheck with a subsequent w0 write. Inspect
+both `cpu_idle_poll.isra.N` itself and its caller decompiled in isolation.
 [Linux 6.12 idle loop](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/idle.c) ·
 [Linux idle trace declaration](https://github.com/torvalds/linux/blob/v6.12/include/trace/events/power.h)
 [Arm SMCCC](https://developer.arm.com/documentation/den0028/latest) ·

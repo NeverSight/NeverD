@@ -40,6 +40,13 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       llvm::all_of(Hash, llvm::isHexDigit))
     Name = Base;
   using ABI = AArch64LinuxRoutineABI;
+  // ThinLTO adds a decimal module ID to promoted local definitions.
+  // Do not bind arbitrary clones: their argument lists can differ.
+  if (const auto [Base, Id] = Name.rsplit(".llvm.");
+      (Base == "do_idle" || Base == "__schedule" ||
+       Base == "flush_smp_call_function_queue") &&
+      !Id.empty() && llvm::all_of(Id, llvm::isDigit))
+    Name = Base;
   if (auto Clone = Name; Clone.consume_front("cpu_idle_poll.isra.") &&
                          !Clone.empty() && llvm::all_of(Clone, llvm::isDigit))
     return ABI::CPUIdlePoll;
@@ -152,15 +159,19 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "preempt_schedule_notrace"},
              ABI::VoidFunction)
       .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
+      .Case("__schedule", ABI::Schedule)
+      .Case("warn_slowpath_fmt", ABI::WarnSlowpathFormat)
+      .Case("warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint)
       .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
-              "arch_cpu_idle_exit", "cpuhp_report_idle_dead",
-              "default_idle_call", "tick_nohz_idle_enter",
-              "tick_nohz_idle_stop_tick", "tick_nohz_idle_restart_tick",
-              "tick_nohz_idle_retain_tick", "tick_nohz_idle_exit",
-              "flush_smp_call_function_from_idle",
+              "arch_cpu_idle_exit", "ct_idle_enter", "ct_idle_exit",
+              "cpuhp_report_idle_dead", "default_idle_call",
+              "tick_nohz_idle_enter", "tick_nohz_idle_stop_tick",
+              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
+              "tick_nohz_idle_exit", "flush_smp_call_function_from_idle",
               "rcu_nocb_flush_deferred_wakeup", "schedule_idle"},
              ABI::VoidFunction)
-      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init"},
+      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init",
+              "tick_check_broadcast_expired"},
              ABI::IntFunction)
       .Case("psci_0_2_get_version", ABI::UnsignedFunction)
       .Case("psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter)
@@ -381,6 +392,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::optional<size_t> StartText, EndText, BootEntry;
   std::optional<size_t> JumpStart, JumpEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
+  std::optional<size_t> RodataStart, RodataEnd;
   std::optional<size_t> HypPhysvirtOffset, HypStart, HypEnd;
   std::vector<std::pair<size_t, std::string>> LinkerAddresses;
   std::vector<NamedRoutine> Routines;
@@ -435,8 +447,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'c':
           if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
               !matches("cpuhp_report_idle_dead") &&
-              !matches("cpuidle_select") && !matches("clear_page") &&
-              !matches("check_and_switch_context") &&
+              !matches("cpuidle_select") && !matches("ct_idle_") &&
+              !matches("clear_page") && !matches("check_and_switch_context") &&
               !matches("create_hyp_mappings"))
             continue;
           break;
@@ -520,11 +532,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 't':
           if (!matches("tramp_exit_") && !matches("tramp_pg_dir") &&
               !matches("task_work_run") && !matches("tick_nohz_idle_") &&
+              !matches("tick_check_broadcast_expired") &&
               !matches("trace_cpu_idle") && !matches("tlb_remove_table"))
             continue;
           break;
         case 'w':
-          if (!matches("work_pending"))
+          if (!matches("work_pending") && !matches("warn_slowpath_fmt"))
             continue;
           break;
         case 'l':
@@ -581,6 +594,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         ReadOnlyStart = I;
       else if (Symbol == "__end_ro_after_init")
         ReadOnlyEnd = I;
+      else if (Symbol == "__start_rodata")
+        RodataStart = I;
+      else if (Symbol == "__end_rodata")
+        RodataEnd = I;
       else if (Type == 'D' && Symbol == "__kvm_nvhe_hyp_physvirt_offset")
         HypPhysvirtOffset = I;
       else if (Type == 'D' && Symbol == "__hyp_rodata_start")
@@ -735,6 +752,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.JumpTableEnd = address(*JumpEnd);
   if (Banner)
     Symbols.VersionBanner = address(*Banner);
+  Symbols.TextOnly = !Text && !Banner && !EData && !RodataStart && !RodataEnd &&
+                     !BugStart && !BugEnd;
+  if (RodataStart && RodataEnd) {
+    Symbols.RodataStart = address(*RodataStart);
+    Symbols.RodataEnd = address(*RodataEnd);
+  }
   if (RelaStart)
     Symbols.RelaStart = address(*RelaStart);
   if (RelaEnd)

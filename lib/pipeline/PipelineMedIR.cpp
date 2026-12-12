@@ -349,10 +349,16 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
                                      "sleep_stack_data"))}};
   } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
     Hint.ReturnType = U32;
-  } else if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitch) {
-    Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("rq"));
-    Hint.Parameters = {
-        {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitch ||
+             ABI == AArch64LinuxRoutineABI::FinishTaskSwitchWithRQ) {
+    const auto RQ = NdType::makePtr(NdType::makeNamedRecord("rq"));
+    Hint.ReturnType = RQ;
+    if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitchWithRQ) {
+      Hint.ReturnType = NdType::makeVoid();
+      Hint.Parameters.push_back({"rq", RQ});
+    }
+    Hint.Parameters.push_back(
+        {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))});
   } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect ||
              ABI == AArch64LinuxRoutineABI::CPUIdleSelectLegacy) {
     Hint.ReturnType = NdType::makeInt(4, true);
@@ -367,9 +373,26 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
         {"timer", NdType::makePtr(NdType::makeNamedRecord("hrtimer"))}};
-  } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch) {
+  } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch ||
+             ABI == AArch64LinuxRoutineABI::SchedulePreempt) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"preempt", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::Schedule ||
+             ABI == AArch64LinuxRoutineABI::ScheduleSignedMode) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"sched_mode", ABI == AArch64LinuxRoutineABI::Schedule
+                                          ? U32
+                                          : NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::RCUContextSwitchCPU) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"cpu", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueuePrivate) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"warn_cpu_offline", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::WarnSlowpathFormat ||
+             ABI == AArch64LinuxRoutineABI::WarnSlowpathFormatTaint) {
+    // The format determines each call's variable tail, not the entry.
+    return std::nullopt;
   } else if (ABI == AArch64LinuxRoutineABI::TLBRemoveTable) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
@@ -546,6 +569,35 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   if (!assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error))
     return std::nullopt;
   return std::move(Hint);
+}
+
+// Linux cpu_idle_poll has an int result, but when no caller uses it the
+// compiler can omit the result entirely. Only restore the source width for
+// the retained literal form. Every exit must supply its own proof; a trace
+// call's residue or an unresolved join is not evidence for a result.
+std::optional<SourceFunctionTypeHint>
+idlePollLiteralResult(const LowFunc &Body) {
+  if (Body.AnalysisOnly || !Body.hasCompleteLiftCoverage() ||
+      !Body.UnsafeIndirectBranchAddresses.empty())
+    return std::nullopt;
+  size_t Exits = 0;
+  for (const auto &Block : Body.Blocks)
+    if (Block.Succs.empty()) {
+      if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
+        return std::nullopt;
+      ++Exits;
+    }
+  if (!Exits)
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(Arch::AArch64);
+  const auto Results = lowIntrinsicRegisterConstants(
+      Body, NdVar::reg(TRI.IntReturnReg, TRI.PointerSize),
+      [](const LowOp &Op) { return Op.Opcode == NdOp::RETURN; });
+  if (Results.size() != Exits || !llvm::all_of(Results, [](const auto &R) {
+        return llvm::isUInt<32>(R.second);
+      }))
+    return std::nullopt;
+  return linuxKernelRoutineSignature(AArch64LinuxRoutineABI::IntFunction);
 }
 
 using SourceValueKey = std::tuple<int, int, int>;
@@ -1734,9 +1786,16 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // none in another. A caller-only selection must read the omitted body
   // before its register SSA treats the call as a definition of x0.
   llvm::SmallDenseSet<va_t, 4> PollsToRead;
-  for (const auto &Poll : KernelEntryArguments)
-    if (!SourceCalleeFunctions.contains(Poll.first))
+  for (const auto &Poll : KernelEntryArguments) {
+    const auto Body = SourceCalleeFunctions.find(Poll.first);
+    if (Body == SourceCalleeFunctions.end())
       PollsToRead.insert(Poll.first);
+    else if (auto Hint = idlePollLiteralResult(*Body->second)) {
+      const auto It = SourceEntryHints.emplace(Poll.first, *Hint).first;
+      SourceHints.emplace(Poll.first, &It->second);
+      SourceCalleeHints.emplace(Poll.first, std::move(*Hint));
+    }
+  }
   llvm::SmallVector<va_t, 1> OmittedPolls;
   for (const LowFunc &Caller : Result.LowFuncs) {
     if (PollsToRead.empty())
@@ -1753,6 +1812,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     llvm::SmallVector<va_t, 1> VoidPolls;
     visitOmittedCallSignatureBodies(
         Img, Result, OmittedPolls, [&](const LowFunc &Body) {
+          if (auto Hint = idlePollLiteralResult(Body)) {
+            SourceCalleeHints.emplace(Body.Entry, std::move(*Hint));
+            return;
+          }
           try {
             PipelineResult Probe;
             Probe.CallArgumentSources = Result.CallArgumentSources;

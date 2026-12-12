@@ -3526,6 +3526,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // recovered scalar prototype used by writeForwardDecls owns its argument
     // conversions even when the original source signature is also known.
     if (!Defined && E.SourceCalleeType &&
+        I < E.SourceCalleeType->ParamTypes.size() &&
         (!Callee || !positionalDebugSignature(*Callee, &E))) {
       S += exprStrAsTypedArg(*Op, E.SourceCalleeType->ParamTypes[I]);
       continue;

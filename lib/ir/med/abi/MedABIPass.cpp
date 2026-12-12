@@ -82,12 +82,19 @@ std::optional<size_t> formatIntegerArguments(const BinaryImage &Img,
   const Segment *Seg = Img.getSegmentFor(Address);
   const Section *Sec = Img.getSectionFor(Address);
   const bool Raw = Img.Format == BinaryFormat::Raw;
-  if (!Address || !Seg || !Seg->isReadable() || Seg->isWritable() ||
-      (Sec && Sec->isWritable()))
+  if (!Address || !Seg || !Seg->isReadable())
     return std::nullopt;
   uint64_t Limit =
       limits::loader::kObjCFormattedCallsObjcFormatArgumentTypesFormatSizeLimit;
-  if (!Raw && Img.isCodeAddress(Address)) {
+  const auto *Kernel = Img.AArch64LinuxKernel.get();
+  if (Kernel && Address >= Kernel->ReadOnlyData.first &&
+      Address < Kernel->ReadOnlyData.second) {
+    // Early flat and EFI kernels map code and data together as RWX.
+    // The paired linker bounds, not the mapping, prove the format extent.
+    Limit = std::min(Limit, Kernel->ReadOnlyData.second - Address);
+  } else if (Seg->isWritable() || (Sec && Sec->isWritable())) {
+    return std::nullopt;
+  } else if (!Raw && Img.isCodeAddress(Address)) {
     // An EFI Image can place format strings inside its executable section.
     // Read only the part of the proven data object at and after the format.
     const auto Data = Img.AArch64LinuxKernel
@@ -114,7 +121,8 @@ std::optional<size_t> formatIntegerArguments(const BinaryImage &Img,
       return std::nullopt;
     Units.push_back(*Byte);
   }
-  if (Units.empty())
+  if (Units.empty() ||
+      (Kernel && Img.hasBytePatchIn(Address, Units.size() + 1)))
     return std::nullopt;
   const auto Types =
       objcFormatArgumentTypes(Units, SourceCallTypeHint::FormatSyntax::Printf);
@@ -4395,8 +4403,19 @@ void recoverCallAbi(
           if (IntPartSlots[I] < Known)
             continue;
           const MedVar &Argument = IntPart[I];
-          const bool LeftByCall = callLeftovers().containsForRegister(
-              Argument, IntParamRegs[IntPartSlots[I]]);
+          const uint64_t Register = IntParamRegs[IntPartSlots[I]];
+          // Both the predecessor and gap scans can bring back a nested
+          // PHI. A clobber on one arm cannot establish a trailing argument
+          // of an untyped callback. An explicit write (including a W view)
+          // or a declared input still owns its slot.
+          const bool PartialSetup =
+              UnboundIndirect && TheArch == Arch::AArch64 && !IntegerSummary &&
+              !Op.SourceCallHint && !SetInBlock[IntPartSlots[I]] &&
+              Argument.Kind == MedVar::Reg && DefSites.find(Argument).Phi &&
+              leftGarbageOnSomeWay(Argument, Register);
+          const bool LeftByCall =
+              PartialSetup ||
+              callLeftovers().containsForRegister(Argument, Register);
           // A compiler sets each argument of a call on every way to it, so a
           // direct callee nothing describes reads no register that every way
           // into the call leaves holding only what an earlier call left
@@ -4415,7 +4434,6 @@ void recoverCallAbi(
           // `sqlite3VdbeMemSetNull`, which takes one pointer).  Nor any at or
           // past the first such register of any call of that callee in the
           // run (fixedArityBounds): every call of it passes the same.
-          const uint64_t Register = IntParamRegs[IntPartSlots[I]];
           const bool LeftOnlyGarbage =
               !LeftByCall && !CI.IsIndirect && CalleeRegArgs < 0 &&
               TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
@@ -4510,7 +4528,18 @@ void recoverCallAbi(
                   !PromotedBefore.count(IntPart[J].RegOff))
                 PromoteParams.erase(IntPart[J].RegOff);
             CI.LeftoverRegisterArgIdx = IntPartSlots[I];
-            IntPart.resize(I);
+            // Losing this suffix can expose the callback itself as the
+            // last remaining register. It no longer has a higher argument
+            // to justify passing it as data.
+            size_t Keep = I;
+            if (PartialSetup && I && IntPartSlots[I - 1] >= Known &&
+                Op.NumInputs && !Op.Inputs[0].isConst() &&
+                IntPart[I - 1] == Op.Inputs[0]) {
+              CI.TargetRegisterArgIdx = IntPartSlots[I - 1];
+              --Keep;
+            }
+            IntPart.resize(Keep);
+            IntPartSlots.resize(Keep);
             StackPart.clear();
             StackPartOffsets.clear();
             break;
@@ -4535,20 +4564,36 @@ void recoverCallAbi(
       // call.  What the call's own block sets stays an argument either way:
       // a routine whose last named parameter only looks like a format reads
       // what its caller passes.
-      if (IntRegArgsApply && OpenVariadicArity && Img && CalleeRegArgs > 0 &&
-          static_cast<size_t>(CalleeRegArgs) < IntPart.size() &&
+      // The Linux slowpath helpers have a declared printf contract. Even a
+      // value written in the call block may just be the WARN_ONCE flag, or
+      // the page used to address it. It is not an extra format operand.
+      int WarningPrefix = 0;
+      if (IntRegArgsApply && IntPart.size() >= 3 && Img &&
+          Img->AArch64LinuxKernel && !CI.IsIndirect && !PatchedCallee &&
+          !HeaderVariadic && !PrototypeArguments && !Op.SourceCallHint) {
+        const auto &ABIs = Img->AArch64LinuxKernel->RoutineABIs;
+        if (const auto It = ABIs.find(CI.TargetAddr); It != ABIs.end()) {
+          if (It->second == AArch64LinuxRoutineABI::WarnSlowpathFormat)
+            WarningPrefix = 3;
+          else if (It->second ==
+                   AArch64LinuxRoutineABI::WarnSlowpathFormatTaint)
+            WarningPrefix = 4;
+        }
+      }
+      const int Prefix = WarningPrefix ? WarningPrefix : CalleeRegArgs;
+      if (IntRegArgsApply && (OpenVariadicArity || WarningPrefix) && Img &&
+          Prefix > 0 && static_cast<size_t>(Prefix) < IntPart.size() &&
           StackPart.empty() && FoundFP.empty() &&
-          IntPartSlots[CalleeRegArgs - 1] == CalleeRegArgs - 1) {
+          IntPartSlots[Prefix - 1] == Prefix - 1) {
         std::optional<size_t> Keep;
-        if (const auto Formats =
-                constantsHeld(IntPart[CalleeRegArgs - 1], DefSites)) {
+        if (const auto Formats = constantsHeld(IntPart[Prefix - 1], DefSites)) {
           for (const uint64_t Format : *Formats) {
             const auto Named = formatIntegerArguments(*Img, Format);
             if (!Named) {
               Keep.reset();
               break;
             }
-            Keep = std::max(Keep.value_or(0), CalleeRegArgs + *Named);
+            Keep = std::max(Keep.value_or(0), Prefix + *Named);
           }
         }
         const auto MayHoldLeftover = [&](const MedVar &V) {
@@ -4568,13 +4613,13 @@ void recoverCallAbi(
           }
           return false;
         };
-        if (!Keep)
-          for (size_t I = CalleeRegArgs; I < IntPart.size(); ++I)
+        if (!Keep && !WarningPrefix)
+          for (size_t I = Prefix; I < IntPart.size(); ++I)
             if (!SetInBlock[IntPartSlots[I]] && MayHoldLeftover(IntPart[I])) {
               Keep = I;
               break;
             }
-        if (Keep)
+        if (Keep && !WarningPrefix)
           for (size_t I = *Keep; I < IntPart.size(); ++I)
             if (SetInBlock[IntPartSlots[I]])
               Keep = I + 1;
@@ -4815,7 +4860,24 @@ void recoverCallAbi(
         CI.IndirectResultArgument = !Img || !isGoCode(*Img, Func.Entry);
       }
 
-      if (HeaderVariadic)
+      if (WarningPrefix &&
+          IntPartSlots.size() >= static_cast<size_t>(WarningPrefix) &&
+          IntPartSlots[WarningPrefix - 1] == WarningPrefix - 1) {
+        // A printf prefix is a declaration even when the format itself
+        // is dynamic. In particular, these helpers return no value in x0.
+        const auto Text = NdType::makePtr(NdType::makeInt(1, true));
+        std::vector<TypeRef> Params;
+        Params.reserve(WarningPrefix);
+        Params.push_back(Text);
+        Params.push_back(NdType::makeInt(4, true));
+        if (WarningPrefix == 4)
+          Params.push_back(NdType::makeInt(4, false));
+        Params.push_back(Text);
+        CI.SourceCalleeType = NdType::makeFunc(
+            NdType::makeVoid(), std::move(Params),
+            types::CallingConvention::Unspecified, /*Variadic=*/true);
+        CI.VarArgFixedCount = WarningPrefix;
+      } else if (HeaderVariadic)
         CI.VarArgFixedCount = Op.CalleeVariadicFrom;
       else if (SummarizedVariadicVectors)
         CI.VarArgFixedCount = Op.CalleeVariadicRegisterFrom;
