@@ -2709,7 +2709,35 @@ bool CFGBuilder::prepareCandidateFiniteProofScratch(
   return true;
 }
 
-void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
+std::optional<InstructionMode>
+CFGBuilder::branchMode(const InsnRecord &Source) const {
+  switch (Source.TargetMode) {
+  case LowInstructionTargetMode::ARM:
+    return InstructionMode::ARM;
+  case LowInstructionTargetMode::Thumb:
+    return InstructionMode::Thumb;
+  case LowInstructionTargetMode::MIPSClassic:
+    return InstructionMode::MIPSClassic;
+  case LowInstructionTargetMode::MicroMIPS:
+    return InstructionMode::MicroMIPS;
+  case LowInstructionTargetMode::MIPS16:
+    return InstructionMode::MIPS16;
+  case LowInstructionTargetMode::Preserve:
+    return Source.Mode;
+  case LowInstructionTargetMode::FromMIPS16TargetBit0:
+    return std::nullopt;
+  case LowInstructionTargetMode::FromTargetBit0: {
+    auto Table = ResolvedTableInfo.find(Source.Addr);
+    if (Table != ResolvedTableInfo.end() && Table->second.ThumbRelativeExchange)
+      return InstructionMode::Thumb;
+    return std::nullopt;
+  }
+  }
+  return std::nullopt;
+}
+
+void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
+                         std::optional<InstructionMode> IncomingMode) {
   // Resolver-stage proposal caches are valid only for one immutable decoded
   // graph.  Exploring even one new target can add an alternate predecessor,
   // persistent relocation root, or source occurrence that invalidates a
@@ -2729,28 +2757,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
     const AArch64LinuxAlternative *Replacement = nullptr;
   };
   std::queue<PendingEdge> Worklist;
-  Worklist.push({Addr, std::nullopt, Img.instructionModeAt(Addr)});
-  auto branchMode =
-      [](const InsnRecord &Source) -> std::optional<InstructionMode> {
-    switch (Source.TargetMode) {
-    case LowInstructionTargetMode::ARM:
-      return InstructionMode::ARM;
-    case LowInstructionTargetMode::Thumb:
-      return InstructionMode::Thumb;
-    case LowInstructionTargetMode::MIPSClassic:
-      return InstructionMode::MIPSClassic;
-    case LowInstructionTargetMode::MicroMIPS:
-      return InstructionMode::MicroMIPS;
-    case LowInstructionTargetMode::MIPS16:
-      return InstructionMode::MIPS16;
-    case LowInstructionTargetMode::Preserve:
-      return Source.Mode;
-    case LowInstructionTargetMode::FromMIPS16TargetBit0:
-    case LowInstructionTargetMode::FromTargetBit0:
-      return std::nullopt;
-    }
-    return std::nullopt;
-  };
+  Worklist.push(
+      {Addr, std::nullopt, Img.instructionModeAt(Addr, IncomingMode)});
   // Known entries reached by a conditional branch or by falling through.
   std::vector<std::pair<va_t, std::optional<InstructionMode>>> TailCallEntries;
 
@@ -5701,7 +5709,7 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
         // exploration state answers only whether its bytes need decoding.
         MadeProgress |= BlockStarts.insert(T).second;
         if (!ExploredAddrs.count(T)) {
-          explore(Img, Dec, T);
+          explore(Img, Dec, T, branchMode(It->second));
           MadeProgress = true;
         }
       }

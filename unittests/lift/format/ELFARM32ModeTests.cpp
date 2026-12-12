@@ -10,6 +10,8 @@
 #include "neverd/backend/codegen/BinaryRewriter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -1619,6 +1621,202 @@ untagged:
   EXPECT_EQ(Image->instructionModeAt(ARMConstructor), InstructionMode::ARM);
   EXPECT_EQ(Image->instructionModeAt(ARMConstructor + 4), InstructionMode::ARM);
   EXPECT_FALSE(Image->instructionModeAt(UntaggedSlot));
+}
+
+TEST_F(ELFARM32ModeTest, AnUntaggedLiteralNeedsACallThroughItsRegister) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("blx_pc", R"(
+.syntax unified
+.text
+.arm
+.globl caller
+.type caller,%function
+caller:
+  push {r4, r5, r6, lr}
+  ldr r5, .Lcall
+.Ladd:
+  add r5, pc, r5
+  ldr r4, .Luncalled
+.Lother:
+  add r4, r4, pc
+  bl .Lhelper
+  blx r5
+  pop {r4, r5, r6, pc}
+.Lhelper:
+  bx lr
+.Lcall:
+  .word .Lbody - (.Ladd + 8)
+.Luncalled:
+  .word .Lotherbody - (.Lother + 8)
+.Lbody:
+  mov r0, #3
+  bx lr
+.Lotherbody:
+  mov r0, #4
+  bx lr
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  va_t Caller = InvalidVA;
+  for (const auto &Exp : Image->Exports)
+    if (Exp.Name == "caller")
+      Caller = Exp.Addr;
+  ASSERT_NE(Caller, InvalidVA);
+  const va_t Body = Caller + 11 * sizeof(uint32_t);
+  EXPECT_EQ(Image->instructionModeAt(Body), InstructionMode::ARM);
+  EXPECT_TRUE(Image->ARMVeneerTargets.count(Body));
+  EXPECT_FALSE(Image->ARMVeneerTargets.count(Body + 8));
+}
+
+TEST_F(ELFARM32ModeTest, BoundedThumbWordsAndUnguardedARMDisplacements) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const auto Assembly = tmpFile("dispatch.s");
+  std::ofstream(Assembly) << R"(
+.syntax unified
+.text
+.thumb
+.globl guarded
+.type guarded,%function
+.thumb_func
+guarded:
+  cmp r0, #3
+  bhi .Ldefault
+  adr r2, .Lthumb
+  ldr.w r3, [r2, r0, lsl #2]
+  add r2, r3
+  bx r2
+.p2align 2
+.Lthumb:
+  .word .La + 1 - .Lthumb
+  .word .Lb + 1 - .Lthumb
+  .word .Lc + 1 - .Lthumb
+  .word .Ld + 1 - .Lthumb
+.La:
+  movs r0, #1
+  bx lr
+.Lb:
+  movs r0, #2
+  bx lr
+.Lc:
+  movs r0, #3
+  bx lr
+.Ld:
+  movs r0, #4
+  bx lr
+.Ldefault:
+  bx lr
+.size guarded, .-guarded
+.p2align 2
+.arm
+.globl unguarded
+.type unguarded,%function
+unguarded:
+  add r2, pc, #4
+  ldr r1, [r2, r0, lsl #2]
+  add pc, r2, r1
+.Larm:
+  .word .Lfirst - .Larm
+  .word .Lsecond - .Larm
+  .word .Lfirst - .Larm
+.Lfirst:
+  mov r0, #1
+  bx lr
+.Lsecond:
+  mov r0, #2
+  bx lr
+.size unguarded, .-unguarded
+)";
+  auto Object = tmpFile("dispatch.o");
+  auto Library = tmpFile("dispatch.so");
+  ASSERT_TRUE(
+      exec(NEVERD_TEST_CLANG, {"-target", "armv7-linux-gnueabi", "-c",
+                               Assembly.string(), "-o", Object.string()})
+          .ok());
+  ASSERT_TRUE(exec("ld.lld", {"-m", "armelf_linux_eabi", "-shared",
+                              Object.string(), "-o", Library.string()})
+                  .ok());
+  auto Image = ELFLoader().load(Library);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  va_t Thumb = InvalidVA, Arm = InvalidVA;
+  for (const auto &Exp : Image->Exports) {
+    if (Exp.Name == "guarded")
+      Thumb = clearThumbBit(Exp.Addr);
+    if (Exp.Name == "unguarded")
+      Arm = Exp.Addr;
+  }
+  ASSERT_NE(Thumb, InvalidVA);
+  ASSERT_NE(Arm, InvalidVA);
+  const auto Guarded = CFGBuilder().build(*Image, Dec, Thumb);
+  ASSERT_EQ(Guarded.JumpTables.size(), 1u);
+  ASSERT_EQ(Guarded.JumpTables.front().Targets.size(), 4u);
+  for (va_t Target : Guarded.JumpTables.front().Targets) {
+    EXPECT_EQ(Target & 1u, 0u);
+    EXPECT_EQ(Image->instructionModeAt(Target), InstructionMode::Thumb);
+  }
+  const auto Unguarded = CFGBuilder().build(*Image, Dec, Arm);
+  EXPECT_TRUE(Unguarded.JumpTables.empty());
+  ASSERT_EQ(Unguarded.ValueDispatches.size(), 1u);
+  const auto &Dispatch = Unguarded.ValueDispatches.front();
+  EXPECT_EQ(Dispatch.SlotTableInCode, Arm + 12);
+  EXPECT_EQ(Dispatch.Targets.size(), 2u);
+  EXPECT_TRUE(Dispatch.MutatedUnsafe);
+  EXPECT_TRUE(Unguarded.UnsafeIndirectBranchAddresses.count(Arm + 8));
+}
+
+TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  auto Image = loadStrippedSharedAssembly("shared_recipe", R"(
+.syntax unified
+.text
+.thumb
+.type first,%function
+.thumb_func
+first:
+  .fnstart
+  movs r0, #1
+  bx lr
+.type second,%function
+.thumb_func
+second:
+  movs r0, #2
+  bx lr
+  .cantunwind
+  .fnend
+.data
+.p2align 2
+  .word first
+  .word second
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const Section *Data = Image->getSectionByName(".data");
+  ASSERT_NE(Data, nullptr);
+  const auto *Slots = Image->readVA(Data->VA, 8);
+  ASSERT_NE(Slots, nullptr);
+  const va_t First = readLE<uint32_t>(Slots) & ~1u;
+  const va_t Second = readLE<uint32_t>(Slots + 4) & ~1u;
+  ASSERT_LT(First, Second);
+  const auto *Recipe = Image->ExceptionMetadata.findFunction(Second);
+  ASSERT_NE(Recipe, nullptr);
+  ASSERT_EQ(Recipe->CodeRange.Begin, First);
+  Image->Entry = First;
+  auto detectsSecond = [&]() {
+    Decoder Dec;
+    if (!Dec.init(*Image))
+      return false;
+    return llvm::any_of(FuncDetector().detect(*Image, Dec),
+                        [&](const auto &F) { return F.first == Second; });
+  };
+  EXPECT_TRUE(detectsSecond());
+  // An actual sized function still owns its interior.
+  Image->addSymbol("whole", First, Recipe->CodeRange.size(), true);
+  EXPECT_FALSE(detectsSecond());
 }
 
 // The exception index names where each function starts, and a function's

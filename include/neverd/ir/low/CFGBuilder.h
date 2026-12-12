@@ -1340,7 +1340,9 @@ private:
   mutable std::map<va_t, std::optional<uint32_t>> AnalysisCallPops;
   std::map<va_t, JumpTable> AnalysisTables;
 
-  void explore(const BinaryImage &Img, Decoder &Dec, va_t Addr);
+  void explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
+               std::optional<InstructionMode> IncomingMode = {});
+  std::optional<InstructionMode> branchMode(const InsnRecord &Source) const;
   /// Complete an AArch64 ADRP occurrence whose unmodified page-base register
   /// is subsequently dereferenced at offset zero.  The proof is instruction-
   /// local and use-driven: numeric equality with a symbol or relocation at the
@@ -1997,6 +1999,9 @@ private:
   };
 
   struct JumpTableInfo {
+    /// The word added to the table base gives BX a serialized Thumb
+    /// pointer. The decoded targets retain its mode separately from the VA.
+    bool ThumbRelativeExchange = false;
     va_t BaseAddr = 0;
     bool HasBaseAddr = false;
     void setBaseAddr(va_t Address) {

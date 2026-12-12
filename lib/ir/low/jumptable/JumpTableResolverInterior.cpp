@@ -411,43 +411,46 @@ struct TableReadValue {
 using TableReadKey = std::pair<bool, uint64_t>;
 
 /// The storage a write to \p Value replaces part or all of.
-std::optional<TableReadKey> tableReadStorage(const NdVar &Value) {
+std::optional<TableReadKey> tableReadStorage(const NdVar &Value,
+                                             uint16_t Width) {
   if (Value.isTemp())
     return TableReadKey{false, Value.Offset};
   if (Value.isReg())
-    return TableReadKey{true, Value.Offset & ~uint64_t{7}};
+    return TableReadKey{true, Value.Offset - Value.Offset % Width};
   return std::nullopt;
 }
 
 /// The values a run of LowIR ops computes toward a table read, op by op.
 /// Each value is kept with the size it was written at; a register keeps one
-/// only while all eight bytes of it were written together.  A call keeps
+/// only while all its bytes were written together.  A call keeps
 /// only the registers the callee preserves.
 class TableReadState {
   using K = TableReadValue::Kind;
   std::map<TableReadKey, std::pair<TableReadValue, uint16_t>> Values;
   llvm::function_ref<bool(uint64_t)> Preserved;
+  uint16_t Width;
 
   static bool isConstant(const std::optional<TableReadValue> &Value) {
     return Value && Value->K == K::Constant;
   }
 
 public:
-  explicit TableReadState(llvm::function_ref<bool(uint64_t)> Preserved)
-      : Preserved(Preserved) {}
+  explicit TableReadState(llvm::function_ref<bool(uint64_t)> Preserved,
+                          uint16_t Width = sizeof(uint64_t))
+      : Preserved(Preserved), Width(Width) {}
 
   /// Start with \p Constants in the whole registers they name.
   void seed(const std::map<uint64_t, uint64_t> &Constants) {
     for (const auto &[Register, Constant] : Constants)
       Values[TableReadKey{true, Register}] = {
-          TableReadValue{K::Constant, Constant, 0}, 8};
+          TableReadValue{K::Constant, Constant, 0}, Width};
   }
 
   /// The constants the whole registers hold.
   std::map<uint64_t, uint64_t> constants() const {
     std::map<uint64_t, uint64_t> Result;
     for (const auto &[Key, Value] : Values)
-      if (Key.first && Value.first.K == K::Constant && Value.second == 8)
+      if (Key.first && Value.first.K == K::Constant && Value.second == Width)
         Result.emplace(Key.second, Value.first.Value);
     return Result;
   }
@@ -455,8 +458,8 @@ public:
   std::optional<TableReadValue> valueOf(const NdVar &Value) const {
     if (Value.isConst())
       return TableReadValue{K::Constant, Value.Offset, 0};
-    const auto Key = tableReadStorage(Value);
-    if (!Key || (Value.isReg() && Value.Offset % 8 != 0))
+    const auto Key = tableReadStorage(Value, Width);
+    if (!Key || (Value.isReg() && Value.Offset % Width != 0))
       return std::nullopt;
     const auto It = Values.find(*Key);
     if (It == Values.end() || It->second.second != Value.Size)
@@ -485,7 +488,7 @@ public:
         Result = In(0);
       break;
     case NdOp::INT_ADD: {
-      if (Op.NumInputs != 2 || Op.Output.Size != 8)
+      if (Op.NumInputs != 2 || Op.Output.Size != Width)
         break;
       auto Sum = [&](const std::optional<TableReadValue> &Left,
                      const std::optional<TableReadValue> &Right)
@@ -497,6 +500,10 @@ public:
           return TableReadValue{K::Constant, Left->Value + Right->Value, 0};
         case K::Scaled:
           return TableReadValue{K::SlotAddress, Right->Value, Left->Bytes};
+        case K::Slot:
+          if (Left->Bytes != Width)
+            return std::nullopt;
+          [[fallthrough]];
         case K::ExtendedSlot:
           if (Left->Value == Right->Value) {
             TableReadValue Target = *Left;
@@ -516,7 +523,7 @@ public:
     }
     case NdOp::INT_MULT:
     case NdOp::INT_LEFT: {
-      if (Op.NumInputs != 2 || Op.Output.Size != 8)
+      if (Op.NumInputs != 2 || Op.Output.Size != Width)
         break;
       const auto Left = In(0), Right = In(1);
       if (isConstant(Left) && isConstant(Right)) {
@@ -560,10 +567,10 @@ public:
     default:
       break;
     }
-    if (const auto Key = tableReadStorage(Op.Output)) {
+    if (const auto Key = tableReadStorage(Op.Output, Width)) {
       Values.erase(*Key);
-      if (Result && (Op.Output.isTemp() ||
-                     (Op.Output.Size == 8 && Op.Output.Offset % 8 == 0)))
+      if (Result && (Op.Output.isTemp() || (Op.Output.Size == Width &&
+                                            Op.Output.Offset % Width == 0)))
         Values.emplace(*Key, std::make_pair(*Result, Op.Output.Size));
     }
   }
@@ -575,8 +582,8 @@ public:
 std::optional<TableReadValue>
 tableReadTarget(const LowFunc &Func, const std::vector<size_t> &Chain,
                 const std::map<uint64_t, uint64_t> &Entry,
-                llvm::function_ref<bool(uint64_t)> Preserved) {
-  TableReadState State(Preserved);
+                llvm::function_ref<bool(uint64_t)> Preserved, uint16_t Width) {
+  TableReadState State(Preserved, Width);
   State.seed(Entry);
   for (size_t Index : Chain) {
     const LowBlock &Block = Func.Blocks[Index];
@@ -657,7 +664,7 @@ bool CFGBuilder::codeRefOnlyBasesOwnTables(const BinaryImage &Img,
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   const BinaryFormat Format = Img.abiFormat();
   auto IsPreserved = [&](uint64_t Register) {
-    return TRI.isCallPreserved(Register, sizeof(uint64_t), Format);
+    return TRI.isCallPreserved(Register, TRI.PointerSize, Format);
   };
   // Follow each `lea` straight on, taking the fallthrough past a conditional
   // branch, until the jump it feeds. The address may reach that jump only as
@@ -713,7 +720,9 @@ bool CFGBuilder::codeRefOnlyBasesOwnTables(const BinaryImage &Img,
 
 bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
                                               Decoder &Dec, LowFunc &Func) {
-  if (Img.Arch != Arch::X64 || !CurrentFuncRange)
+  const bool ARM = Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable &&
+                   AuthoritativeCurrentFuncRange.has_value();
+  if ((Img.Arch != Arch::X64 && !ARM) || !CurrentFuncRange)
     return false;
   // The instruction starts of one linear decode of the function, made only
   // when a jump needs them.  They stand only while every instruction
@@ -781,7 +790,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   const BinaryFormat Format = Img.abiFormat();
   auto IsPreserved = [&](uint64_t Register) {
-    return TRI.isCallPreserved(Register, sizeof(uint64_t), Format);
+    return TRI.isCallPreserved(Register, TRI.PointerSize, Format);
   };
   const llvm::function_ref<bool(uint64_t)> Preserved = IsPreserved;
   // A block entered another way than from its predecessors starts with no
@@ -800,7 +809,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   auto ReadTarget =
       [&](size_t B, const EntryState &Entry) -> std::optional<TableReadValue> {
     std::vector<size_t> Chain{B};
-    while (Chain.size() <= limits::kMaxOwnLabelTableReadBlocks) {
+    while (!ARM && Chain.size() <= limits::kMaxOwnLabelTableReadBlocks) {
       const LowBlock &Into = Func.Blocks[Chain.back()];
       if (Into.Preds.size() != 1 || Into.StartAddr == Func.Entry)
         break;
@@ -812,11 +821,16 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       Chain.push_back(static_cast<size_t>(Pred));
     }
     std::reverse(Chain.begin(), Chain.end());
-    const auto Target =
-        tableReadTarget(Func, Chain, Entry[Chain.front()], Preserved);
+    const auto Target = tableReadTarget(Func, Chain, Entry[Chain.front()],
+                                        Preserved, TRI.PointerSize);
     if (!Target || Target->K != TableReadValue::RelativeTarget)
       return std::nullopt;
     return Target;
+  };
+  auto EntryValues = [&]() {
+    // Inline ARM dispatches compute the entire address in the jump block.
+    return ARM ? EntryState(Func.Blocks.size())
+               : blockEntryConstants(Func, Preserved, Root);
   };
   // A dispatch stands only while the graph still reads its table the same
   // way: code its labels reach can enter its blocks another way, with another
@@ -825,7 +839,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   auto Revalidate = [&] {
     for (bool Changed = true; Changed;) {
       Changed = false;
-      const EntryState Entry = blockEntryConstants(Func, Preserved, Root);
+      const EntryState Entry = EntryValues();
       for (size_t B = 0; B < Func.Blocks.size(); ++B) {
         const LowBlock &Block = Func.Blocks[B];
         if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::INDIR_BR)
@@ -879,7 +893,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
           IncompleteBranchMarkerEvidenceIncomplete || Withdrawn.count(Address))
         continue;
       if (!EntryConstants)
-        EntryConstants = blockEntryConstants(Func, Preserved, Root);
+        EntryConstants = EntryValues();
       const auto Target = ReadTarget(B, *EntryConstants);
       if (!Target)
         continue;
@@ -891,7 +905,24 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       const bool InCode = Holder && Holder->isExecutable();
       if (!Holder || Holder->isWritable())
         continue;
-      if (InCode) {
+      // In A32 the branch immediately precedes a mapped data interval.
+      // It bounds the words to inspect, never the runtime index. Dispatch
+      // on the actual loaded displacement and trap on an unknown value.
+      const ARMCodeRegion *Mapping =
+          ARM ? Img.armMappingRegionAt(Base) : nullptr;
+      if (ARM) {
+        if (!InCode || Rec.Mode != InstructionMode::ARM ||
+            Rec.TargetMode != LowInstructionTargetMode::FromTargetBit0 ||
+            Target->SlotReadAddr + sizeof(uint32_t) != Address ||
+            Base != Address + Rec.Size || !Mapping || Mapping->Start != Base ||
+            Mapping->Kind != ARMCodeRegionKind::Data ||
+            Mapping->End > AuthoritativeCurrentFuncRange->second ||
+            Mapping->End > CurrentFuncRange->second || Mapping->End <= Base ||
+            (Mapping->End - Base) % sizeof(uint32_t) ||
+            (Mapping->End - Base) / sizeof(uint32_t) >
+                limits::kMaxJumpTableEntries)
+          continue;
+      } else if (InCode) {
         if (Base <= CurrentFuncRange->first || Base >= CurrentFuncRange->second)
           continue;
         // A `lea` first decoded by an earlier round was never offered as a
@@ -903,7 +934,9 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         OwnTableBaseCodeRefs.insert(Base);
       }
       const std::set<va_t> *Lines = nullptr;
-      if (InCode) {
+      if (ARM) {
+        // The mapping and ISA alignment below identify instruction starts.
+      } else if (InCode) {
         // The code ends where the function's first such table starts: its
         // tables follow its last instruction, one after another.
         const va_t CodeEnd =
@@ -930,6 +963,8 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         if (Slot * sizeof(int32_t) > InvalidVA - sizeof(int32_t) - Base)
           break;
         const va_t At = Base + Slot * sizeof(int32_t);
+        if (ARM && (At >= Mapping->End || Img.hasRelocationProvenanceAt(At)))
+          break;
         if (Img.getSectionFor(At) != Holder ||
             Img.hasRuntimeCallablePointerSlotAt(At))
           break;
@@ -945,13 +980,22 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         std::memcpy(&Offset, Bytes, sizeof(Offset));
         const va_t Label =
             Base + static_cast<uint64_t>(static_cast<int64_t>(Offset));
-        if (!Lines->count(Label) || !isOwnedInteriorTarget(Img, Label))
+        if (ARM ? (Label % sizeof(uint32_t) ||
+                   Img.instructionModeAt(Label) != InstructionMode::ARM ||
+                   Label >= AuthoritativeCurrentFuncRange->second)
+                : !Lines->count(Label))
+          break;
+        if (!isOwnedInteriorTarget(Img, Label))
           break;
         if (Distinct.insert(Label).second)
           Targets.push_back(Label);
       }
       if (Targets.empty())
         continue;
+      if (ARM) {
+        Rec.IsTableBranch = true;
+        OwnTableBaseCodeRefs.insert(Base);
+      }
       Rec.JumpTableTargets = Targets;
       Rec.ValueDispatch = true;
       ResolvedTableInfo.erase(Address);
