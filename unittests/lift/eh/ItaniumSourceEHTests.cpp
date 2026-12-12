@@ -27,6 +27,7 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExceptionInfo.h"
+#include "neverd/sdk/SupportNote.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
@@ -672,21 +673,18 @@ testing::AssertionResult namesHostSupport(llvm::StringRef Translated) {
   return testing::AssertionSuccess();
 }
 
-#ifdef NEVERD_ITANIUM_SOURCE_EH_RUNS
-
-/// The support library's sources a translated program links on this host:
-/// the exception bridge, the trampoline, and the routine that hands AArch64
-/// result storage over in X8 where the CLI wrote it (neverd_abi_aarch64.S).
-std::vector<std::string> hostSupportSources(const std::string &Support) {
-  std::vector<std::string> Sources{Support + "/neverd_eh_itanium.cpp",
-                                   Support + (aarch64Target()
-                                                  ? "/neverd_eh_aarch64.S"
-                                                  : "/neverd_eh_x86_64.S")};
-  if (aarch64Target() &&
-      llvm::sys::fs::exists(Support + "/neverd_abi_aarch64.S"))
-    Sources.push_back(Support + "/neverd_abi_aarch64.S");
+/// The support sources the CLI wrote for this unit. Headers are included
+/// by the sources that use them.
+std::vector<std::string> unitSupportSources(const std::string &Unit,
+                                            const std::string &Support) {
+  std::vector<std::string> Sources;
+  for (const std::string &File : sdk::supportNoteFiles(Unit))
+    if (llvm::sys::path::extension(File) != ".h")
+      Sources.push_back(Support + "/" + File);
   return Sources;
 }
+
+#ifdef NEVERD_ITANIUM_SOURCE_EH_RUNS
 #if defined(__APPLE__)
 constexpr const char *HostCxxLibrary = "-lc++";
 #else
@@ -924,6 +922,9 @@ public:
   /// The C units the CLI wrote, in the order it wrote them.
   const std::vector<std::string> &units() const { return Units; }
 
+  /// The support sources requested by all units translated in this view.
+  const std::set<std::string> &supportSources() const { return SupportSources; }
+
   /// The objects the link needs: those of the C, and those of the image
   /// storage it reads, from the original's segments, with the image's own
   /// addresses in it relocated to it by a constructor, as its provider owes
@@ -997,6 +998,8 @@ private:
     auto Text = llvm::MemoryBuffer::getFile(C);
     ASSERT_TRUE(static_cast<bool>(Text));
     const std::string Translated = (*Text)->getBuffer().str();
+    for (const std::string &File : unitSupportSources(Translated, Support))
+      SupportSources.insert(File);
     // C++ and Rust functions take the C calling convention their callers
     // use: no wrapper is needed, and the unit says none.
     EXPECT_EQ(Translated.find("neverd.callable"), std::string::npos)
@@ -1069,6 +1072,7 @@ private:
   std::map<std::string, std::pair<uint64_t, uint64_t>> Images;
   /// The functions the units say code slots of the storage hold, by slot.
   std::map<uint64_t, std::string> CodeSlots;
+  std::set<std::string> SupportSources;
   std::vector<std::string> Objects;
   std::vector<std::string> Units;
   unsigned Count = 0;
@@ -1198,7 +1202,7 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
         Link.insert(Link.end(), {"-I", Support, Source});
         for (const std::string &Object : Translated.objects())
           Link.push_back(Object);
-        for (const std::string &File : hostSupportSources(Support))
+        for (const std::string &File : Translated.supportSources())
           Link.push_back(File);
         Link.insert(Link.end(), {"-o", Program});
         Linked = run(Compiler, Link, Dir, Output);
@@ -2217,7 +2221,7 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
                                     CxxSource,
                                     Dir.file("rest.o"),
                                     Dir.file("c_frame.o")};
-      for (const std::string &File : hostSupportSources(Support))
+      for (const std::string &File : unitSupportSources(Translated, Support))
         Link.push_back(File);
       Link.insert(Link.end(), {"-o", Program});
       ASSERT_EQ(run(Clang, Link, Dir, Output), 0) << Output;
@@ -2333,8 +2337,8 @@ fn main() {
 /// ends; the original must print \p Expected in the first run. \p Routes
 /// lists the views to translate to: LLVM C (true) and HighC (false).
 /// \p Strategy adds rustc options to both builds, as `-C panic=abort`, whose
-/// functions have no landing pad, call through no support routine and link
-/// no support library.
+/// crate functions keep no landing pad. Translated dependencies, including
+/// functions from the prebuilt standard library, request their own support.
 void expectTranslatedRustRunsAsOriginal(
     const char *Fixture, const std::vector<std::string> &Functions,
     const std::vector<std::vector<std::string>> &Runs,
@@ -2404,11 +2408,9 @@ void expectTranslatedRustRunsAsOriginal(
                 {"--cfg", "translated", Source, "-o", Dir.file("translated")});
     for (const std::string &Object : Translated.objects())
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
-    // The support library the CLI wrote, built as Rust links it: by the C++
-    // driver.
-    for (const std::string &File : hostSupportSources(Support)) {
-      if (!Unwinds)
-        break;
+    // Each translated dependency can require support independently of the
+    // crate's panic strategy.
+    for (const std::string &File : Translated.supportSources()) {
       const std::string Object =
           Dir.file(llvm::sys::path::filename(File).str() + ".o");
       ASSERT_EQ(run(Clang,
@@ -2419,7 +2421,9 @@ void expectTranslatedRustRunsAsOriginal(
           << Output;
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     }
-    if (Unwinds)
+    if (llvm::any_of(Translated.supportSources(), [](const std::string &File) {
+          return llvm::sys::path::extension(File) == ".cpp";
+        }))
       Link.insert(Link.end(),
                   {"-C", std::string("link-arg=") + HostCxxLibrary});
     ASSERT_EQ(run(Rustc, Link, Dir, Output), 0) << Output;

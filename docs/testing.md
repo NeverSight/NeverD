@@ -23699,7 +23699,10 @@ function raises, in both views, each in a process of its own: the hook runs
 and the program aborts with no drop, as the original does. LLVM C's raise
 hands the runtime the payload's vtable in the storage, whose code slots its
 unit names (`neverd.image-code`), and the harness stores those functions
-there and translates the local ones; it stores the symbol the loader binds
+there and translates the local ones. Each view links the support sources
+requested by all its translated functions, including standard-library code
+with landing pads and calls that pass result storage in AArch64 X8. The
+harness stores the symbol the loader binds
 each slot a unit names in `neverd.image-data` to, as an lld-linked AArch64
 image's GOT slot of `_ZTIi`. A run that differs from the original's adds each
 unit's C, the command that linked the program and, on a host with lldb, a
@@ -29711,8 +29714,8 @@ qualified where both views pass on that operating system's own runner.
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
 | macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | open: run 48624205045 (46b0ec2a35) passes all but two fixtures: HighC -O0 `CatchesMatchAsTheOriginalDoes` failed to link on duplicate `_Base_vtable` definitions (the single-function units of `Base`'s constructor and destructor each defined the vtable a Mach-O symbol gives no extent), and the rethrow fixture trapped at -O2 in both views (the landing pad's W21 view of a parameter kept in X21 had no definition); both fixed since; awaits the next run |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open: run 48624205045 passes the payload and `extern "C"` fixtures (fixed by `catch_unwind::cleanup`'s X1 taken in place) and fails `panic=abort`: LLVM C's second run calls a code address that points into the image storage copy (bus error), and a HighC unit applies an asm label after the function's first use |
+| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | qualified for the Apple Clang fixtures in [run 48715108557](https://github.com/NeverSight/NeverD/actions/runs/48715108557/job/149748627623), including catch matching and rethrow in both views at -O0 and -O2. The GNU C++ and x86-64 graph tests skipped on this host. |
+| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | open. [Run 48769499258](https://github.com/NeverSight/NeverD/actions/runs/48769499258/job/149931485764) compiled the `panic=abort` LLVM C units. The final link lacked `neverd_eh_invoke` and `neverd_aarch64_call_with_result` requested by translated standard-library functions. The fixture now links their support sources. Native execution awaits verification. |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |
