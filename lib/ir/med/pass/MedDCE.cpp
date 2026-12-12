@@ -59,6 +59,10 @@ void LowToMedConverter::runDce(MedFunc &Func) {
   };
   bool HasStackPointerPhi = false;
   llvm::SmallVector<const MedOp *, 4> StackWrites;
+  const bool CheckFrameRecord =
+      TargetArch == Arch::AArch64 && SourceReturnProjectionEnabled;
+  size_t FramePointerStores = 0;
+  llvm::SmallDenseSet<uint64_t, 2> LinkCopies;
 
   // Distinct variable ids that name each register offset (its aliases).
   std::map<uint64_t, std::set<int>> RegOffVars;
@@ -68,6 +72,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     for (auto &Op : Blk.Ops) {
       if (DefinesSP(Op.Output))
         StackWrites.push_back(&Op);
+      if (CheckFrameRecord && Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+          Op.Inputs[1].Kind == MedVar::Reg && Op.Inputs[1].Size == 8 &&
+          TRI.isFramePointer(Op.Inputs[1].RegOff))
+        ++FramePointerStores;
+      if (CheckFrameRecord && Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0].Kind == MedVar::Reg &&
+          TRI.isLinkRegister(Op.Inputs[0].RegOff) &&
+          Op.Output.Kind == MedVar::Reg && Op.Output.Size == 8 &&
+          TRI.isCalleeSaveReg(Op.Output.RegOff))
+        LinkCopies.insert(Op.Output.RegOff);
       if (Op.Output.Kind == MedVar::Reg && Op.Output.Id >= 0)
         RegOffVars[Op.Output.RegOff].insert(Op.Output.Id);
       for (uint8_t I = 0; I < Op.NumInputs; ++I) {
@@ -409,6 +423,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     if (HasStackPointerPhi || !StackWrites.empty())
       seedReachingDef(Start, Before, TRI.StackPointer);
   };
+  // A second FP store can publish the signed frame record. Its projection
+  // checks that FP and preserved registers used to hold LR for profiling
+  // are restored on every exit. RETURN itself may name only LR.
+  auto seedPublishedFrame = [&](const MedBlock &Start, int Before) {
+    if (FramePointerStores < 2)
+      return;
+    seedReachingDef(Start, Before, TRI.FramePointer);
+    for (uint64_t Register : LinkCopies)
+      seedReachingDef(Start, Before, Register);
+  };
   // Go's internal ABI returns integer results in RAX, RBX, RCX, RDI, RSI and
   // R8-R11 (goIntegerArgumentRegisters).  Which of them a function returns,
   // only its callers tell, after this pass (materializeGoCallResults): keep
@@ -479,6 +503,8 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         continue;
       seedReachingStackPointer(Blk, static_cast<int>(I) - 1);
       const MedOp &Call = Blk.Ops[I];
+      if (IsTail || Call.IsTailCall)
+        seedPublishedFrame(Blk, static_cast<int>(I) - 1);
       // A dedicated result-buffer register is an implicit call input too.
       // ABI recovery runs later: deleting AArch64's X8 setup here severs
       // aggregate results whenever constant folding triggers register DCE.
@@ -588,6 +614,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         continue;
       const int Before = static_cast<int>(I) - 1;
       seedReachingStackPointer(Blk, Before);
+      seedPublishedFrame(Blk, Before);
       for (uint64_t Slot : X87ReturnSlots)
         seedReachingDef(Blk, Before, Slot);
       // What a return hands back is the newest write of its integer return

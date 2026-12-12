@@ -83,7 +83,8 @@ def branch(site, target):
 
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
                version="5.10.0", contexts=False, recovery=False,
-               modern_kallsyms=False, extra_symbols=(), symbol_prefixes=()):
+               modern_kallsyms=False, indexed_kallsyms=False, bad_sequence=False,
+               extra_symbols=(), symbol_prefixes=()):
     """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -339,7 +340,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                 encoded = bytes([token]) + encoded[len(prefix):]
                 break
         length = len(encoded)
-        if modern_kallsyms and length >= 128:
+        if (modern_kallsyms or indexed_kallsyms) and length >= 128:
             data.extend(bytes([(length & 127) | 128, length >> 7]))
         else:
             data.append(length)
@@ -347,6 +348,14 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     align()
     data.extend(struct.pack(f"<{len(markers)}I", *markers))
     align()
+    if indexed_kallsyms:
+        # A name-sorted permutation of 24-bit big-endian symbol indices.
+        order = sorted(range(len(symbols)), key=lambda i: symbols[i][1][1:])
+        if bad_sequence:
+            order[0] = order[-1]
+        for index in order:
+            data.extend(index.to_bytes(3, "big"))
+        align()
     offsets, dictionary = [], bytearray()
     for i in range(256):
         offsets.append(len(dictionary))
@@ -363,12 +372,19 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
 
 
 def linked_elf(data, start, base, *, merge_table=False, contexts=False,
-               extra_symbols=()):
+               extra_symbols=(), frame_range=None):
     """Map the same instructions in ET_EXEC, with linker bounds and ELF symbols."""
     table = start + (CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
     text_offset, table_size = 0x1000, (1 if contexts else RECORD_COUNT) * 12
     image = bytearray(text_offset)
     image.extend(data[:table + table_size])
+    frame_at = len(image) - text_offset
+    if frame_range:
+        # CIE with LR = x30, CFA = sp, followed by one PC-relative FDE.
+        address, size = frame_range
+        image.extend(struct.pack("<II", 16, 0) + b"\x01zR\0\x01\x7C\x1E\x01\x1B\x0C\x1F\0")
+        image.extend(struct.pack("<IIiII", 16, 24, address - (frame_at + 28), size, 0))
+    mapped_size = len(image) - text_offset
     names, section_names = bytearray(b"\0"), bytearray(b"\0")
     section_headers = [bytes(64)]
 
@@ -418,6 +434,9 @@ def linked_elf(data, start, base, *, merge_table=False, contexts=False,
     image.extend(symbols)
     section(".strtab", 3, 0, 0, len(image), len(names))
     image.extend(names)
+    if frame_range:
+        section(".eh_frame", 1, 2, base + frame_at, text_offset + frame_at,
+                mapped_size - frame_at, align=4)
     section(".shstrtab", 3, 0, 0, len(image), len(section_names) + len(".shstrtab") + 1)
     image.extend(section_names)
     image.extend(bytes(-len(image) % 8))
@@ -425,9 +444,9 @@ def linked_elf(data, start, base, *, merge_table=False, contexts=False,
     image.extend(b"".join(section_headers))
     ident = b"\x7fELF\x02\x01\x01" + bytes(9)
     struct.pack_into("<16sHHIQQQIHHHHHH", image, 0, ident, 2, 183, 1, base + start,
-                     64, shoff, 0, 64, 56, 1, 64, len(section_headers), 5)
+                     64, shoff, 0, 64, 56, 1, 64, len(section_headers), len(section_headers) - 1)
     struct.pack_into("<IIQQQQQQ", image, 64, 1, 5, text_offset, base, base,
-                     table + table_size, table + table_size, 0x1000)
+                     mapped_size, mapped_size, 0x1000)
     return image
 
 
@@ -682,6 +701,35 @@ def check_context_registers(neverd, folder, start, base, *, elf=False):
         skip = source(0x4E0, route)
         assert re.search(r"\b(?:kvm_skip_instr32|sub_[\da-fA-F]+)\([^,)]+,[^,)]+\)", skip), skip
 
+    # Publish FP, the stripped return address and SP to distinct fields.
+    # Only a pointer to the paired FP/LR record names the compiled frame.
+    # A joined variable shift and a MOVK whose upper bytes never escape
+    # trigger register DCE. One arm keeps signed LR in x21 until the join.
+    # Both the x21 and FP restores are implicit uses at the return.
+    shifted = (0xF28000E9, 0xB40000A1,  # movk x9,#7; cbz x1,other
+               0xD2800015, 0xD280002A, 0xD280004B,  # x21=0, x10=1, x11=2
+               0x14000003,  # b join
+               0xD280006A, 0xD280008B,  # other: x10=3, x11=4
+               0x9ACB214A, 0xF9000C0A, 0x79004009)  # lslv, str x10, strh w9
+    for setup, recorded, body in ((0x910043FD, True, ()),
+                                  (0x910043FD, True, shifted),
+                                  (0x910023FD, False, ())):
+        data = make_image(start, contexts=True, version="6.6.0")
+        save = (0xF90013F5, 0xAA1E03F5) if body else ()  # str x21,[sp,#32]; mov x21,lr
+        restore = (0xF94013F5,) if body else ()  # ldr x21,[sp,#32]
+        # sub sp,sp,#64; stp fp,lr,[sp,#16]; add fp,sp,#16 (control: #8)
+        words = (PACIASP, 0xD10103FF, 0xA9017BFD, *save, setup, 0xF900001D,
+                 0xD50320FF, 0xF900041E, 0x910003E8, 0xF9000808,
+                 *body, *restore, 0xA9417BFD, 0x910103FF, AUTIASP, RET)
+        struct.pack_into("<" + "I" * len(words), data, start + 0x240, *words)
+        path.write_bytes(linked_elf(data, start, base, contexts=True) if elf else data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            snapshot = source(0x240, route)
+            assert ("__builtin_frame_address(0)" in snapshot) == recorded, snapshot
+            assert "__builtin_return_address(0)" in snapshot, snapshot
+            assert "__builtin_trap" not in snapshot, snapshot
+            assert "branch-protection=pac-ret+leaf" in snapshot, snapshot
+
 
 
 def check_embedded_address_and_call(neverd, folder, start, base):
@@ -746,6 +794,112 @@ def check_embedded_address_and_call(neverd, folder, start, base):
         void = source(0x7A8, *route)
         assert re.search(r"\bvoid (?:call_void|sub_\w+)\(", void), void
         assert "__builtin_trap" not in void, void
+
+    # A name index can separate the markers from the token dictionary.
+    # Exercise odd/even marker counts, a long name and a rebased pointer.
+    def indexed_image(bad_sequence=False):
+        return make_image(start, percpu=bool(base), recovery=True,
+                          version="6.1.0", indexed_kallsyms=True, bad_sequence=bad_sequence,
+                          extra_symbols=[(start + 0x554, "d" + "long_alias" * 16)])
+
+    path.write_bytes(indexed_image())
+    high = source(0x500)
+    blob = base + start + 0x554
+    assert f"g_{blob:X}_bytes[8]" in high and f"&g_{blob:X}_bytes[4]" in high, high
+    assert "0xEF, 0xBE, 0xAD, 0xDE" in high and "0xDD, 0xCC" not in high, high
+    for route in (["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        text = source(0x500, *route)
+        assert "original loaded image storage" in text, text
+        assert f"0x{start + 0x558:X}ULL" in text, text
+
+    # A duplicated sequence number cannot establish the table layout.
+    path.write_bytes(indexed_image(bad_sequence=True))
+    assert f"g_{blob:X}_bytes" not in source(0x500)
+
+    # Short names fit both encodings. The zero-filled gap before the
+    # name count looks like a legacy table in which every symbol aliases
+    # _text. The offsets after the token index identify separate objects.
+    data = make_image(start, contexts=True, modern_kallsyms=True,
+                      extra_symbols=[(start + 0x200, "Tprobe"),
+                                     (start + 0x210, "Dblob"), (start + 0x218, "Dnext")])
+    if base:
+        struct.pack_into("<Q", data, len(data) - 8, 0)  # zero link base is valid
+    struct.pack_into("<II", data, start + 0x200, 0x100000A0, RET)  # adr x0, blob+4
+    struct.pack_into("<III", data, start + 0x210, 0xDEADBEEF, 0x01020304, 0xAABBCCDD)
+    path.write_bytes(data)
+    blob = base + start + 0x210
+    high = source(0x200)
+    assert f"g_{blob:X}_bytes[8]" in high and f"&g_{blob:X}_bytes[4]" in high, high
+
+
+def check_raw_kernel_platform(neverd, folder):
+    path = folder / "platform.Image"
+    common = [str(path), "--loader=binary", "--processor=aarch64"]
+    start = 0x140
+
+    def info(platform="auto", **options):
+        data = make_image(start, **options)
+        struct.pack_into("<Q", data, 16, 0x3000)
+        # Repeated mrs x0, tpidrro_el0 also occurs in Linux kernel text.
+        struct.pack_into("<8I", data, 0x100, *([0xD53BD060] * 8))
+        path.write_bytes(data)
+        return subprocess.check_output(
+            [neverd, "info", *common, f"--platform={platform}"], text=True)
+
+    detected = info()
+    assert "Platform: sysv " in detected and "kallsyms" in detected, detected
+    # Darwin symbol normalization would drop the first underscore.
+    output = folder / "platform.c"
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        subprocess.run([neverd, "decompile", *common, *route, f"--func={start:#x}",
+                        "-o", str(output)], check=True)
+        text = output.read_text()
+        assert "__dma_clean_area(" in text and "__clean_dcache_area_poc(" in text, text
+    assert "Platform: darwin" in info("darwin")
+    assert "Platform: darwin" in info(magic=False)
+    assert "Platform: darwin" in info(bad_index=True)
+
+
+def check_raw_bss(neverd, folder, start, base):
+    path = folder / "bss.Image"
+    entry, file_end, begin, end = 0x100, 0x2000, 0x3000, 0x3120
+    data = make_image(start, percpu=bool(base), extra_symbols=[
+        (entry, "Tload_bss"), (file_end, "D_edata"), (begin, "D__bss_start"),
+        (begin + 40, "Bcounter"), (begin + 44, "Bnext"), (end, "B__bss_stop")])
+    data.extend(bytes(file_end - len(data)))
+    struct.pack_into("<Q", data, 16, 0x4000)
+    # adrp x8, .bss; ldr w0, [x8, #40]; ret
+    struct.pack_into("<III", data, entry, 0xF0000008, 0xB9402900, RET)
+    common = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+
+    def segments(blob, *options):
+        path.write_bytes(blob)
+        return json.loads(subprocess.check_output(
+            [neverd, "segments", *common, "--json", *options], text=True))
+
+    mapped = segments(data)
+    assert len(mapped) == 2 and int(mapped[0]["size"], 16) == file_end, mapped
+    assert mapped[1]["name"] == ".bss" and mapped[1]["flags"] == "RW-", mapped
+    assert int(mapped[1]["va"], 16) == base + begin, mapped
+    assert int(mapped[1]["size"], 16) == end - begin, mapped
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        output = folder / "bss.c"
+        proc = subprocess.run([neverd, "decompile", *common, *route, f"--func={base + entry:#x}",
+                               "-o", str(output)], text=True, capture_output=True)
+        assert proc.returncode == 0, proc.stderr
+        text = output.read_text()
+        if route:
+            assert "original loaded image storage" in text, text
+            assert f"unk_{base:X} + {begin + 40}" in text, text
+        else:
+            assert f"neverd.image: 0x{base + begin + 40:X}" in text, text
+            assert re.search(rf"\breturn [^;]*\bunk_{base + begin + 40:X}\b", text), text
+
+    # A selected file slice or stale linker/boot bounds cannot grow the mapping.
+    assert len(segments(data + b"x", f"--load-size={file_end:#x}")) == 1
+    assert len(segments(data[:-1])) == 1
+    struct.pack_into("<Q", data, 16, begin)
+    assert len(segments(data)) == 1
 
 
 def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=False):
@@ -901,6 +1055,114 @@ def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=Fal
         assert "arch_cpu_idle_dead();" in dead, dead
         assert "_Noreturn" in dead or "__builtin_unreachable()" in dead, dead
         assert not re.search(r"\breturn\s+(?:43|0x2b)\b", dead, re.I), dead
+
+
+def check_cold_fragment(neverd, folder, start, base):
+    # A separate FDE makes the cold label look like a tail call. Only a
+    # matching non-function label that rejoins the owner continues its CFG.
+    path, output = folder / "split.vmlinux", folder / "split.c"
+    owner, cold = start + 0x240, start + 0xC0
+    data = make_image(start, contexts=True, version="6.18.0")
+    struct.pack_into("<5I", data, owner, BTI, cbz_w1(owner + 4, owner + 16),
+                     add_w0(5), RET, branch(owner + 16, cold))
+    rejoin = branch(cold + 4, owner + 8)
+    for name, kind, final, continuation in (
+        ("split.cold", 0, rejoin, True),
+        ("other.cold", 0, rejoin, False),
+        ("split.cold", 2, rejoin, False),  # STT_FUNC
+        ("split.cold", 0, RET, False),
+        ("split.cold", 0, branch(cold + 4, owner), False),
+    ):
+        struct.pack_into("<II", data, cold, add_w0(37), final)
+        symbols = [("split", 0x12, 1, owner, 20), (name, kind, 1, cold, 8)]
+        path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=symbols,
+                                    frame_range=(cold, 8)))
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            proc = subprocess.run([neverd, "decompile", str(path), "--no-debug", *route,
+                                   f"--func={base + owner:#x}", "-o", str(output)],
+                                  text=True, capture_output=True)
+            assert proc.returncode == 0, proc.stderr
+            text = output.read_text()
+            if continuation:
+                assert ".cold" not in text and "__builtin_trap" not in text, text
+                assert re.search(r"\+ (?:0x25|37)\b", text), text
+            else:
+                assert name in text and name.replace(".", "_") + "(" in text, text
+
+
+def check_kernel_calls(neverd, folder, start, base, *, elf=False):
+    caller, cancel, note, failure, panic = (
+        start + n for n in (0xC0, 0x100, 0x110, 0x120, 0x140))
+    switches, context, finish = (start + n for n in (0x160, 0x1A0, 0x1B0))
+    # Keep unrelated x1/x2 values live at both calls. The int result of
+    # hrtimer_cancel feeds the bool argument of rcu_note_context_switch.
+    instructions = (BTI, PUSH_LR, 0xD2800061, 0xD2800082,
+                    branch(caller + 16, cancel) | 1 << 31,
+                    0x7100001F, 0x1A9F07E0, 0xD28000A1, 0xD28000C2,
+                    branch(caller + 36, note) | 1 << 31, POP_LR, RET)
+    # A non-returning call ends the function before the next entry's data.
+    # Only the name in x0 is an argument to the original fortify_panic.
+    terminal = (BTI, PUSH_LR, 0xD2800061, branch(failure + 12, panic) | 1 << 31)
+    # Save prev in a stack slot across the mm switch. Each call takes only
+    # x0 despite the other live registers. Dereference the returned rq.
+    switch_calls = (BTI, 0xA9BE7BFD, 0xF9000BE1, 0xD2800082,
+                    branch(switches + 16, context) | 1 << 31,
+                    0xF9400BE0, 0xD2800061, 0xD2800082,
+                    branch(switches + 32, finish) | 1 << 31,
+                    0xF9400000, 0xA8C27BFD, RET)
+    symbols = [(caller, "scheduler_calls", instructions),
+               (cancel, "hrtimer_cancel", (BTI, 0xB9400000, RET)),
+               (note, "rcu_note_context_switch", (BTI, RET)),
+               (failure, "checked_failure", terminal),
+               (panic, "fortify_panic", (BTI, 0xD61F0200)),
+               (switches, "switch_calls", switch_calls),
+               (context, "check_and_switch_context", (BTI, RET)),
+               (finish, "finish_task_switch", (BTI, 0xF9400000, RET))]
+    data = make_image(start, contexts=True, version="6.1.93-android14-11-fixture",
+                      indexed_kallsyms=True,
+                      extra_symbols=[(at, "T" + name) for at, name, _ in symbols],
+                      symbol_prefixes=("Thrtimer_", "Trcu_note_context_", "Tfortify_",
+                                       "Tcheck_and_switch_", "Tfinish_task_"))
+    for at, _, ops in symbols:
+        struct.pack_into("<" + "I" * len(ops), data, at, *ops)
+    struct.pack_into("<I", data, failure + len(terminal) * 4, 0xFFFFFFFF)
+    path = folder / ("schedule.vmlinux" if elf else "schedule.Image")
+    options = []
+    if elf:
+        path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=[
+            (name, 0x12, 1, at, 4 * len(ops)) for at, name, ops in symbols]))
+    else:
+        path.write_bytes(data)
+        options = ["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    output = folder / "schedule.c"
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        def decompile(entry):
+            proc = subprocess.run([neverd, "decompile", str(path), *options, *route,
+                                   f"--func={base + entry:#x}", "-o", str(output)],
+                                  text=True, capture_output=True)
+            assert proc.returncode == 0, proc.stderr
+            return output.read_text()
+
+        source = decompile(caller)
+        assert "__builtin_trap" not in source, source
+        assert re.search(r"\bint32_t hrtimer_cancel\(hrtimer\*[^,)]*\);", source), source
+        assert re.search(r"\bvoid rcu_note_context_switch\(uint8_t[^,)]*\);", source), source
+        for name in ("hrtimer_cancel", "rcu_note_context_switch"):
+            assert re.search(rf"(?m)^ +[^;\n]*\b{name}\([^,;\n]+\);", source), source
+        dead = decompile(failure)
+        assert re.search(r"(?m)^ +fortify_panic\([^,;\n]+\);", dead), dead
+        assert "_Noreturn" in dead or "__builtin_unreachable()" in dead, dead
+        assert "__builtin_trap" not in dead, dead
+        switched = decompile(switches)
+        assert "__builtin_trap" not in switched, switched
+        assert re.search(r"\bvoid check_and_switch_context\(mm_struct\*[^,)]*\);", switched), switched
+        assert re.search(r"(?m)^ +check_and_switch_context\([^,;\n]+\);", switched), switched
+        # LLVMC can spell the opaque pointer result as void*. Both routes
+        # must use that result as the address of the following load.
+        result = r"(?:rq|void)" if route else "rq"
+        assert re.search(rf"\b{result}\* finish_task_switch\(task_struct\*[^,)]*\);", switched), switched
+        call = re.search(r"(?m)^ +(\w+) = [^;\n]*\bfinish_task_switch\([^,;\n]+\);", switched)
+        assert call and re.search(rf"\*\(u?int64_t \*\){call[1]}\b", switched[call.end():]), switched
 
 
 def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
@@ -1092,6 +1354,7 @@ def main():
             check(args.neverd, Path(directory), start, base)
             check_context_registers(args.neverd, Path(directory), start, base)
             check_embedded_address_and_call(args.neverd, Path(directory), start, base)
+            check_raw_bss(args.neverd, Path(directory), start, base)
             check_smccc(args.neverd, Path(directory), start, base,
                         idle_result=bool(base), rela=bool(base))
         with tempfile.TemporaryDirectory() as directory:
@@ -1100,6 +1363,10 @@ def main():
             check_smccc(args.neverd, Path(directory), start, base + 0x10000,
                         idle_result=bool(base), elf=True)
     with tempfile.TemporaryDirectory() as directory:
+        check_raw_kernel_platform(args.neverd, Path(directory))
+        check_cold_fragment(args.neverd, Path(directory), 0x220, 0x530000)
+        check_kernel_calls(args.neverd, Path(directory), 0x140, 0)
+        check_kernel_calls(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_poll_return_join(args.neverd, Path(directory), 0x140, 0)
         check_idle_poll_return_join(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_poll_shared_graph(args.neverd, Path(directory), 0x140, 0)
