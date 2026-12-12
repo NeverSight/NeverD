@@ -1777,10 +1777,13 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
   // A landing pad whose first instructions folded away, as a pad entered
   // past another pad's lone branch to it, keeps its label where its code
   // printed: its code may be nested where the jumps around it led.
+  // A catch continuation is also entered directly. Its first instruction
+  // can fold into a later return without an ordinary exception predecessor.
   for (const MedBlock &Block : CurMed->Blocks)
-    if (!Block.ExceptionalPreds.empty() && Block.StartAddr != 0 &&
-        Block.StartAddr != InvalidVA && Block.EndAddr > Block.StartAddr &&
-        !Present.count(Block.StartAddr))
+    if ((!Block.ExceptionalPreds.empty() ||
+         Func.CxxContinuationTargets.count(Block.StartAddr)) &&
+        Block.StartAddr != 0 && Block.StartAddr != InvalidVA &&
+        Block.EndAddr > Block.StartAddr && !Present.count(Block.StartAddr))
       Place(Block, /*Entered=*/true);
   // A local unwind resumes at the start of its target's block, which folding
   // can leave without a statement: the `goto` a `__finally` clause makes of it

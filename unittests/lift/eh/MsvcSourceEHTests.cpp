@@ -327,6 +327,8 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       auto Text = llvm::MemoryBuffer::getFile(C);
       ASSERT_TRUE(static_cast<bool>(Text));
       const std::string Translated = (*Text)->getBuffer().str();
+      ASSERT_FALSE(llvm::StringRef(Translated).contains("neverd.analysis-only"))
+          << Translated;
       if (llvm::is_contained(F.Functions, Function))
         EXPECT_TRUE(llvm::StringRef(Translated)
                         .contains("/* neverd.support: neverd_eh_msvc.c "
