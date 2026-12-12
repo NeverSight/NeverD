@@ -11,6 +11,8 @@
 
 #include "AArch64LinuxKallsyms.h"
 
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -191,11 +193,11 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Cases({"do_idle", "__cpu_suspend_exit", "__stack_chk_fail",
               "rcu_irq_enter_irqson", "rcu_irq_exit_irqson", "schedule",
               "task_work_run", "fpsimd_restore_current_state",
-              "fpsimd_save_and_flush_cpu_state", "mem_cgroup_handle_over_high",
-              "blkcg_maybe_throttle_current", "mte_suspend_enter",
-              "rcu_idle_enter", "rcu_idle_exit", "kvm_arm_init_debug",
-              "kvm_vgic_init_cpu_hardware", "preempt_schedule",
-              "preempt_schedule_notrace"},
+              "fpsimd_save_user_state", "fpsimd_save_and_flush_cpu_state",
+              "mem_cgroup_handle_over_high", "blkcg_maybe_throttle_current",
+              "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
+              "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
+              "preempt_schedule", "preempt_schedule_notrace"},
              ABI::VoidFunction)
       .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
       .Case("__schedule", ABI::Schedule)
@@ -720,10 +722,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   struct NamedRoutine {
     std::string Name;
     size_t Index;
-    AArch64LinuxRoutineABI ABI;
+    std::optional<AArch64LinuxRoutineABI> ABI;
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
-  std::optional<size_t> StartText, CreateTables, EnableMMU;
+  std::optional<size_t> StartText, CreateTables, EnableMMU, NopCallback;
   std::optional<size_t> JumpStart, JumpEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
   const auto FlatEntry = flatBootEntry(Bytes);
@@ -788,7 +790,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'a':
-          if (!matches("arm64_notify_") && !matches("abort_guest_exit_") &&
+          if (!matches("alt_cb_patch_nops") && !matches("arm64_notify_") &&
+              !matches("arm64_serror_panic") && !matches("abort_guest_exit_") &&
               !matches("arch_cpu_idle") && !matches("arch_local_irq_enable"))
             continue;
           break;
@@ -803,7 +806,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'r':
-          if (!matches("ret_") && !matches("rcu_irq_") &&
+          if (!matches("rust_begin_unwind") && !matches("rust_panic") &&
+              !matches("ret_") && !matches("rcu_irq_") &&
               !matches("rcu_idle_") && !matches("rcu_prepare_for_idle") &&
               !matches("rcu_eqs_enter_common") &&
               !matches("rcu_nocb_flush_deferred_wakeup") &&
@@ -826,18 +830,19 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'k':
-          if (!matches("kretprobe_trampoline") && !matches("kallsyms_names") &&
-              !matches("ktime_get") && !matches("kvm_skip_instr32") &&
-              !matches("kvm_vgic_") && !matches("kvm_timer_vcpu_") &&
-              !matches("kvm_arm_init_debug") && !matches("kvm_arm_timer_"))
+          if (!matches("kthread_exit") && !matches("kretprobe_trampoline") &&
+              !matches("kallsyms_names") && !matches("ktime_get") &&
+              !matches("kvm_skip_instr32") && !matches("kvm_vgic_") &&
+              !matches("kvm_timer_vcpu_") && !matches("kvm_arm_init_debug") &&
+              !matches("kvm_arm_timer_"))
             continue;
           break;
         case 'v':
-          if (!matches("vgic_v3_") && !matches("vectors"))
+          if (!matches("vgic_v3_") && !matches("vectors") && !matches("vpanic"))
             continue;
           break;
         case 'u':
-          if (!matches("uao_thread_"))
+          if (!matches("uao_thread_") && !matches("usercopy_abort"))
             continue;
           break;
         case 'i':
@@ -855,7 +860,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'm':
-          if (!matches("mutate_to_vhe") && !matches("move_huge_pmd") &&
+          if (!matches("make_task_dead") && !matches("mutate_to_vhe") &&
+              !matches("move_huge_pmd") &&
               !matches("mem_cgroup_handle_over_high") &&
               !matches("mte_suspend_enter") &&
               !(FlatEntry && matches("map_kernel")))
@@ -923,11 +929,20 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         CreateTables = I;
       else if (Symbol == "__enable_mmu")
         EnableMMU = I;
+      else if (Type == 'T' && Symbol == "alt_cb_patch_nops")
+        NopCallback = I;
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
       if (auto ABI = routineABI(Symbol))
         Routines.push_back({Symbol.str(), I, *ABI});
+      else if ((Type == 'T' && libc::isLinuxKernelNoReturnName(Symbol)) ||
+               ((Symbol.starts_with("_R") || Symbol.starts_with("_ZN") ||
+                 Symbol == "rust_begin_unwind" || Symbol == "rust_panic") &&
+                libc::isNoReturnFunction(Symbol)))
+        // A flat Image has no ELF symbol table. Publish the exact spelling
+        // so indexed and single-call lookups use the same contract.
+        Routines.push_back({Symbol.str(), I, std::nullopt});
     } else if (Type == 'R' || Type == 'r' || Type == 'D' || Type == 'd') {
       if (Symbol == "__alt_instructions")
         AltStart = I;
@@ -1128,6 +1143,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     const auto End = Next < Count ? address(Next) : std::nullopt;
     return {*Begin, End && *End > *Begin ? *End - *Begin : 0};
   };
+  if (NopCallback)
+    Symbols.NopCallback = bounds(*NopCallback);
   if (EnableMMU) {
     va_t Create = InvalidVA;
     if (CreateTables)

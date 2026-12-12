@@ -38,7 +38,9 @@ struct KernelRoutine {
   std::string Name;
   va_t Entry;
   uint64_t Size;
-  AArch64LinuxRoutineABI ABI;
+  // A known runtime symbol can establish termination without prescribing
+  // a C calling convention for its arguments.
+  std::optional<AArch64LinuxRoutineABI> ABI;
 };
 
 enum class KernelAddressKind { Other, Text, Data };
@@ -59,6 +61,7 @@ struct KernelSymbols {
   std::optional<FlatRegions> Regions;
   std::optional<va_t> Alternatives;
   std::optional<va_t> AlternativesEnd;
+  std::pair<va_t, uint64_t> NopCallback{};
   std::optional<va_t> BugTable;
   std::optional<va_t> BugTableEnd;
   std::optional<va_t> JumpTable;

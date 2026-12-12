@@ -16,6 +16,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -635,7 +636,11 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     return {};
   llvm::SmallVector<va_t, 32> Locations;
   va_t End;
-  if (EntryABI) {
+  // A kernel void(void) helper may inline ZA/ZT0 transfers around calls.
+  // Keep the whole machine frame, not a C call assumed to preserve matrix
+  // state. Kallsyms can include the next entry's CFI word in its bound.
+  const bool Matrix = EntryABI == AArch64LinuxRoutineABI::VoidFunction;
+  if (EntryABI && !Matrix) {
     const auto Exit = kernelPhysicalEntryEnd(Image, Low.Entry, *EntryABI);
     if (!Exit)
       return {};
@@ -682,6 +687,16 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     if (Count != Low.DecodedInstructionCount)
       return {};
     End = Next;
+    if (Matrix) {
+      const auto *Symbol = Image.functionNameSymbolAt(Low.Entry);
+      if (!Symbol || End - Low.Entry > Symbol->Size || !Locations.empty() ||
+          Image.functionHasBytePatch(Low.Entry))
+        return {};
+      // The physical writer reproduces alternatives, not static key records.
+      const auto Jumps = aarch64LinuxJumpLabelsFrom(Image, Low.Entry);
+      if (!Jumps.empty() && Jumps.front().Site < End)
+        return {};
+    }
   }
   const size_t Size = End - Low.Entry;
   const auto *Body = Image.readVA(Low.Entry, Size);
@@ -723,7 +738,7 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       OS << I.Raw->mnemonic;
       const bool Call = I.Id == AARCH64_INS_BL;
       if (!writeContextBranch(OS, I, A, Low.Entry, End, Image,
-                              Call || EntryABI.has_value(), {}, Locations))
+                              Call || (EntryABI && !Matrix), {}, Locations))
         return {};
       HasCall |= Call;
       HasBranch |= !Call;
@@ -759,7 +774,10 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
       }
       // The assembler gates names of system registers on target extensions.
       // Keep the encoding alongside its decoded spelling.
-      if (!ReplayMnemonic || I.Id == AARCH64_INS_MRS || I.Id == AARCH64_INS_MSR)
+      const AArch64SMETransfer SME{Word};
+      if (!ReplayMnemonic || I.Id == AARCH64_INS_MRS ||
+          I.Id == AARCH64_INS_MSR || isAArch64SveRegisterTransferWord(Word) ||
+          SME.array() || SME.table())
         OS << ".inst " << llvm::format_hex(Word, 10) << " // ";
       OS << I.Raw->mnemonic;
       if (!Operands.empty())
@@ -778,6 +796,8 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     if (A + Width != End)
       OS << '\n';
   }
+  if (Matrix && FallsThrough)
+    return {};
   const bool Platform = Context.TransfersPlatform && Context.SystemContext &&
                         !HasCall &&
                         (Image.AArch64LinuxKernel ||

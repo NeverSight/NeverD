@@ -50,6 +50,29 @@ static const AsmToCEntry ARMAsmTable[] = {
 
 } // anonymous namespace
 
+static bool isSystemRegisterName(llvm::StringRef Name) {
+  return !Name.empty() && llvm::all_of(Name, [](char C) {
+    return llvm::isAlnum(C) || C == '_';
+  });
+}
+
+static llvm::StringRef mrsRegister(llvm::StringRef Text) {
+  return Text.consume_front("mrs $0, ") && isSystemRegisterName(Text)
+             ? Text
+             : llvm::StringRef();
+}
+
+bool isAArch64SystemRegisterRead(Arch TheArch, const llvm::CallInst &Call) {
+  const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  return TheArch == Arch::AArch64 && Asm && Call.arg_empty() &&
+         Call.getType()->isIntegerTy(64) &&
+         !Call.getFunctionType()->isVarArg() && Asm->hasSideEffects() &&
+         !Asm->isAlignStack() && !Asm->canThrow() &&
+         Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
+         Asm->getConstraintString() == "=r,~{memory}" &&
+         !mrsRegister(Asm->getAsmString()).empty();
+}
+
 bool validateAArch64AddressMemoryCall(Arch TheArch,
                                       const llvm::CallInst &Call) {
   const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
@@ -531,14 +554,8 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
   // An AArch64 system register as ACLE names it: `mrs $0, tpidr_el0` reads
   // __arm_rsr64("tpidr_el0"), and `msr tpidr_el0, $0` writes __arm_wsr64.
   // AArch32's status registers (`mrs $0, apsr`) are no such register.
-  const auto isRegisterName = [](llvm::StringRef Name) {
-    return !Name.empty() && llvm::all_of(Name, [](char C) {
-      return llvm::isAlnum(C) || C == '_';
-    });
-  };
-  if (llvm::StringRef Register = AsmStr;
-      AArch64 && Register.consume_front("mrs $0, ") && Args.empty() &&
-      isRegisterName(Register))
+  if (const auto Register = mrsRegister(AsmStr);
+      AArch64 && Args.empty() && !Register.empty())
     return {(ResultLive && !ResultName.empty() ? ResultName + " = "
                                                : std::string()) +
                 "__arm_rsr64(\"" + Register.str() + "\");\n",
@@ -546,7 +563,7 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
   if (llvm::StringRef Register = AsmStr;
       AArch64 && Register.consume_front("msr ") &&
       Register.consume_back(", $0") && Args.size() == 1 &&
-      isRegisterName(Register))
+      isSystemRegisterName(Register))
     return {"__arm_wsr64(\"" + Register.str() + "\", " + Args[0] + ");\n",
             true};
 

@@ -739,12 +739,29 @@ struct ResolverGraphCacheTestAccess {
       Emit(Address, NdOp::RETURN, {}, {NdVar::cst(99, 4)});
       B.Insns.at(Address).IsRet = true;
     }
-    if (Variant == 7) {
+    if (Variant == 7 || Variant == 9 || Variant == 10) {
       Dispatch.JumpTableTargets = {0x300};
       B.Insns.erase(0x200);
       B.Insns.erase(0x201);
       B.BlockStarts.erase(0x200);
       B.BlockStarts.erase(0x201);
+    }
+    if (Variant == 9 || Variant == 10) {
+      // An earlier test splits the same live-in into differently constrained
+      // paths. They rejoin before the actual bound, unless one bypasses it.
+      B.CurrentFuncEntry = 0x80;
+      B.PersistentCFGRoots = {0x80};
+      B.BlockStarts.insert(0x80);
+      B.BlockStarts.insert(0x81);
+      const NdVar Test = NdVar::tmp(0x100, 1);
+      Emit(0x80, NdOp::INT_EQUAL, Test, {NdVar::reg(8, 4), NdVar::cst(9, 4)});
+      Emit(0x80, NdOp::COND_BR, {}, {NdVar::cst(0x100, PointerSize), Test});
+      B.Insns.at(0x80).IsBranch = B.Insns.at(0x80).IsCond = true;
+      B.Insns.at(0x80).BranchTarget = 0x100;
+      const va_t Target = Variant == 9 ? 0x100 : 0x101;
+      Emit(0x81, NdOp::BRANCH, {}, {NdVar::cst(Target, PointerSize)});
+      B.Insns.at(0x81).IsBranch = true;
+      B.Insns.at(0x81).BranchTarget = Target;
     }
     if (Variant == 8) {
       // Two independent arms apply identical guards. Numerical deduplication
@@ -6298,6 +6315,26 @@ TEST(ResolverGuardPredicates, GuardedBoundsDoNotClaimFiniteJoinOwnership) {
     ASSERT_TRUE(Large.Complete);
     EXPECT_EQ(Large.Values, (std::vector<bool>{true}));
     EXPECT_EQ(Large.Masks, (std::vector<uint64_t>{0}));
+  }
+}
+
+TEST(ResolverGuardPredicates, EarlierFiltersDoNotHideADominatingBound) {
+  auto Image = image();
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  for (unsigned Variant : {9u, 10u}) {
+    SCOPED_TRACE(Variant);
+    CFGBuilder B;
+    auto Q = Access::seedJoinedGuard(B, Image, Variant);
+    Q.Relation = Access::Relation::GuardedUnsignedLessThan;
+    Q.UnsignedUpperBound = kGuardedBoundEnvelope;
+    const auto Answer =
+        Access::batch(B, {Q}, kGuardedBoundBudget, 0, 0, true, true, true);
+    ASSERT_TRUE(Answer.Complete);
+    EXPECT_EQ(Answer.Values, (std::vector<bool>{Variant == 9}));
+    EXPECT_EQ(
+        Access::batch(B, {Q}, kGuardedBoundBudget, 0, 0, true, true, true),
+        Answer);
   }
 }
 

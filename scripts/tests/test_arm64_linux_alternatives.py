@@ -2557,7 +2557,79 @@ def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
                 assert "__builtin_trap" not in with_callees, with_callees
 
 
+def check_kernel_termination(neverd, folder, *, elf):
+    """A terminal call must not decode the next entry's type word."""
+    start, base = 0x240, 0x780000
+    entry, target = start + 0xE0, start + 0x120
+    names = (("panic", True), ("do_exit", True), ("do_exit_helper", False),
+             ("_RNvNtCs123_4core9panicking9panic_fmt", True),
+             ("_RNvNtCs123_4core9panicking10panic_info", False))
+    for name, terminal in names:
+        symbols = [(entry, "Ttest_terminal_call"), (target, "T" + name)]
+        data = make_image(start, contexts=True, version="6.12.0", extra_symbols=symbols)
+        body = [BTI, PUSH_LR, branch(entry + 8, target) | 1 << 31]
+        tail = [0xFFFFFFFF] if terminal else [0xD28005E0, POP_LR, RET]  # mov x0, #47
+        struct.pack_into(f"<{len(body + tail)}I", data, entry, *body, *tail)
+        struct.pack_into("<II", data, target, BTI, 0xD61F0200 if terminal else RET)
+        path = folder / (name + (".vmlinux" if elf else ".Image"))
+        if elf:
+            entries = [("test_terminal_call", 0x12, 1, entry,
+                        4 * (len(body) if terminal else len(body + tail))),
+                       (name, 0x12, 1, target, 8)]
+            path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=entries))
+            opts = [str(path)]
+        else:
+            path.write_bytes(data)
+            opts = [str(path), "--loader=binary", "--processor=aarch64",
+                    f"--load-base={base:#x}"]
+        for text in kernel_sources(neverd, opts, base + entry, folder / "terminal.c"):
+            assert "__builtin_trap" not in text, text
+            assert bool(re.search(r"\b(?:47|0x2F)\b", text, re.I)) == (not terminal), text
+            assert bool(re.search(r"\breturn\b", text)) == (not terminal), text
+
+
+def check_nop_callback(neverd, folder, *, elf):
+    """A capability callback removes a branch; its body is not patch storage."""
+    start, base = 0x240, 0x780000
+    entry, callback = start + 0x60, start + 0x310
+    site, record = entry + 4, start + TABLE_OFFSET + 12
+    name = "alt_cb_patch_nops"
+    for case in ("valid", "unknown", "interior", "no-bit", "nonzero-length", "overlap"):
+        symbol = "other_patch" if case == "unknown" else name
+        data = make_image(start, layout="pc-relative", version="6.12.0",
+                          extra_symbols=[(callback, "T" + symbol),
+                                         (callback + 16, "Tafter_patch")])
+        struct.pack_into("<I", data, site, branch(site, entry + 16))
+        # One-word fixture: mov w8, #0x201f; movk w8, #0xd503, lsl #16; str w8, [x2]; ret.
+        struct.pack_into("<4I", data, callback, 0x528403E8, 0x72BAA068, 0xB9000048, RET)
+        target = callback + (4 if case == "interior" else 0)
+        cap = 27 if case == "no-bit" else 0x801B
+        struct.pack_into("<iiHBB", data, record, site - record, target - (record + 4),
+                         cap, 4, 4 if case == "nonzero-length" else 0)
+        if case == "overlap":
+            struct.pack_into("<i", data, record + 12, site - (record + 12))
+        path = folder / (case + (".vmlinux" if elf else ".Image"))
+        if elf:
+            path.write_bytes(linked_elf(data, start, base, merge_table=True,
+                                        extra_symbols=[(symbol, 0x12, 1, callback, 16)]))
+            opts = [str(path)]
+        else:
+            path.write_bytes(data)
+            opts = [str(path), "--loader=binary", "--processor=aarch64",
+                    f"--load-base={base:#x}"]
+        for text in kernel_sources(neverd, opts, base + entry, folder / "callback.c"):
+            assert ("__alternative_applied" in text) == (case == "valid"), (case, text)
+            if case == "valid":
+                assert re.search(r'"i"\(\s*(?:27|0x0*1b)[uUlL]*\s*\)', text, re.I), text
+                assert re.search(r"\b(?:17|0x11)\b", text, re.I), text
+                assert re.search(r"\b(?:29|0x1d)\b", text, re.I), text
+
+
 def check_alternatives(neverd):
+    with tempfile.TemporaryDirectory() as directory:
+        for elf in (False, True):
+            check_nop_callback(neverd, Path(directory), elf=elf)
+            check_kernel_termination(neverd, Path(directory), elf=elf)
     for start, base in [(0x140, 0), (0x220, 0x510000)]:
         with tempfile.TemporaryDirectory() as directory:
             check(neverd, Path(directory), start, base)

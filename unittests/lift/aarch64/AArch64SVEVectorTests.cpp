@@ -1387,6 +1387,38 @@ TEST(AArch64PhysicalContext, ReservedRegisterLoadKeepsBothLinuxPatchArms) {
   }
 }
 
+TEST(AArch64PhysicalContext, KernelMatrixFrameKeepsCallsAndBackwardExit) {
+  constexpr unsigned Word = sizeof(uint32_t);
+  for (uint32_t Transfer :
+       {0xe1000000u, 0xe1200000u, 0xe11f8000u, 0xe13f8000u}) {
+    // The first RET is not the end, nor does the following type hash belong
+    // to this frame. The machine call must not acquire a C matrix ABI.
+    const uint32_t Text[]{0xa9bf7bfd, 0xb4000080, 0x94000006,
+                          0xa8c17bfd, kCPAReturn, Transfer,
+                          0x17fffffc, 0xdeadbeef, kCPAReturn};
+    auto Image = sveLeafImage(Text);
+    Image.addSymbol("matrix_context", kEntry, 8 * Word, true);
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Image.AArch64LinuxKernel = Kernel;
+    EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+    Kernel->RoutineABIs.emplace(kEntry, AArch64LinuxRoutineABI::VoidFunction);
+    const auto F = liftSVELeaf(Image);
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F)}) {
+      EXPECT_NE(Source.find("bl __neverd_aarch64_code_"), std::string::npos);
+      EXPECT_NE(Source.find("b .-16"), std::string::npos);
+      EXPECT_EQ(Source.find("deadbeef"), std::string::npos);
+      compileSource(Source);
+    }
+    Kernel->JumpLabels.push_back(
+        {kEntry + Word, kEntry + 5 * Word, 0, 0, false});
+    EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+    Kernel->JumpLabels.clear();
+    Image.BaseRelocations.push_back({kEntry + 5 * Word, 0});
+    EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
+  }
+}
+
 TEST(AArch64PhysicalContext, ForkContinuationPreservesPhysicalCallInputs) {
   constexpr unsigned Word = sizeof(uint32_t);
   const uint32_t Words[]{0x94000006, // bl entry+24
