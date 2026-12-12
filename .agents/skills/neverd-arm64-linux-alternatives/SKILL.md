@@ -148,6 +148,21 @@ address and runtime offset independently when executing the result. Include
 a missing boot signature and an unrelated label at the same address to
 exercise refusal of unproved page fragments.
 
+For a boot continuation ending in `br Xn`, verify the page symbol and
+branch in the generated assembly. A linker reservation can prove the
+address but cannot supply bytes for a literal load. A stripped nVHE Image
+can place an independently called PAC frame immediately after a transfer
+to the identity map. Check the direct call target, `.hyp.text` bounds and
+the continuation in the paired ELF. Verify the indirect call still uses
+both the translated address and its arguments. Repeat without the direct
+call evidence and check that normal fallthrough survives.
+
+For a separate `.cold` entry, check the matching owner, incoming jump and
+jump back into its interior. Test the owner and fragment independently.
+Only a linear fragment with both edges proved can replay the live
+registers as a naked continuation. Include a mismatched name, an incoming
+call and a return to the owner's first instruction as negative controls.
+
 ## Compiler-owned arm64 return protection
 
 Use the kernel's `arch/arm64/Makefile`, its build configuration and the
@@ -200,12 +215,29 @@ the instruction. Keep its runtime x0 result and use the service ID shared by
 the direct and patched paths to recover arity. For private KVM calls, inspect the actual
 `host_hcall` table and its named nVHE handlers. Resolve linked pointers or
 relative relocations, then compare how the handlers read the saved host
-registers. The Android common 5.10 ordinal table is a fallback for that
-release. Exercise a newer layout with the same ordinal referring to a
-different handler. Keep the existing raw-call contract for an unproved
+registers. The Android 12 table belongs to 5.10. Android 13 on 5.10 and
+5.15 shares a short setup prefix. Exercise a newer layout with the same
+ordinal referring to a different handler. Include an untyped setup vector
+with a zero first slot and a populated handler index. Reject misaligned
+targets before lookup. `InvalidVA` is also a reserved LLVM DenseMap key,
+so an unchecked lookup can change the result between builds. Keep the existing raw-call contract for an unproved
 selector. Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
+
+For a value live across a list check, compare the exact saves and restores
+of x9 through x15 with `include/linux/list.h` in the matched build.
+`CONFIG_DEBUG_LIST` can change the calling convention. Remove a restore
+in the fixture and require the unknown-state diagnostic to return.
+
+Check arity on the instruction stream and in the paired declarations,
+including `tlb_remove_table`, `get_safe_page`, `move_huge_pmd` and the
+distinct `fortify_panic` and `__fortify_panic` interfaces. After a clobber
+verify every rewritten argument at the call. For a narrow result carried
+through a PHI, compare a low mask and a mask observing an unknown upper
+bit. Test each in HighC, LLVMC and LLVMC O0. A version-zero register
+definition in a later block can dominate an earlier read of its W view.
+Keep the incoming parameter path distinct from that local definition.
 
 In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
 Both take no arguments and return void. Check the conditional path after

@@ -2499,6 +2499,9 @@ MedFunc LowToMedConverter::convertFunction(
         if (ABI != Kernel->RoutineABIs.end() &&
             aarch64LinuxHasPhysicalEntry(ABI->second))
           PhysicalEntryABI = ABI->second;
+        else if (ABI == Kernel->RoutineABIs.end() &&
+                 Kernel->ColdContinuations.contains(Low.Entry))
+          PhysicalEntryABI = AArch64LinuxRoutineABI::TailBranchContinuation;
       }
       if (GeneralBank || SystemContext || PhysicalEntryABI ||
           (HasAArch64ExceptionReturn && Image->AArch64LinuxKernel))

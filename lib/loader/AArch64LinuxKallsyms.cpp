@@ -51,6 +51,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("__sync_icache_dcache", ABI::PageTableEntry)
       .Case("copy_to_user_page", ABI::CopyToUserPage)
       .Case("clear_page", ABI::ClearPage)
+      .Cases({"__memcpy", "__memmove"}, ABI::MemoryCopy)
       .Case("copy_page", ABI::CopyPage)
       .Case("copy_highpage", ABI::CopyHighPage)
       .Case("copy_user_highpage", ABI::CopyUserHighPage)
@@ -78,8 +79,15 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("hrtimer_cancel", ABI::HRTimerCancel)
       .Case("finish_task_switch", ABI::FinishTaskSwitch)
       .Case("rcu_note_context_switch", ABI::RCUNoteContextSwitch)
-      // The newer __fortify_panic takes a reason and two sizes instead.
       .Case("fortify_panic", ABI::FortifyPanic)
+      .Case("__fortify_panic", ABI::FortifyPanicSizes)
+      .Case("tlb_remove_table", ABI::TLBRemoveTable)
+      .Case("get_safe_page", ABI::GetSafePage)
+      .Case("move_huge_pmd", ABI::MoveHugePMD)
+      .Case("__list_add_valid_or_report", ABI::ListAddCheck)
+      .Case("__list_del_entry_valid_or_report", ABI::ListDeleteCheck)
+      .Cases({"cpu_hyp_init_features", "cpu_init_hyp_mode"}, ABI::VoidFunction)
+      .Case("do_task_dead", ABI::NoReturnVoidFunction)
       // include/linux/cpu.h declares the terminal CPU hotplug hook.
       .Case("arch_cpu_idle_dead", ABI::NoReturnVoidFunction)
       .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
@@ -300,6 +308,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::optional<size_t> HypPhysvirtOffset, HypStart, HypEnd;
   std::vector<std::pair<size_t, std::string>> LinkerAddresses;
   std::vector<NamedRoutine> Routines;
+  std::vector<std::pair<size_t, std::string>> ColdParts;
   std::optional<size_t> KVMHostTable, RelaStart, RelaEnd;
   std::vector<std::pair<size_t, std::string>> HostHandlers;
   size_t Position = CountAt + 8;
@@ -326,6 +335,23 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       const auto matches = [&](llvm::StringRef Start) {
         return Prefix.starts_with(Start) || Start.starts_with(Prefix);
       };
+      // Machine split labels are local text. Test the compressed suffix
+      // before expanding a name outside the ordinary routine allowlist.
+      if (First.front() == 't' && Dictionary[Encoded.back()].ends_with("d")) {
+        llvm::StringRef Suffix = ".cold";
+        for (uint8_t Token : llvm::reverse(Encoded)) {
+          auto Bytes = Dictionary[Token];
+          if (!Suffix.consume_back(Bytes.take_back(Suffix.size())))
+            break;
+          if (Suffix.empty()) {
+            KernelName Name;
+            if (expandName(Encoded, Dictionary, Name))
+              ColdParts.emplace_back(I,
+                                     llvm::StringRef(Name).drop_front().str());
+            break;
+          }
+        }
+      }
       if (!Prefix.empty()) {
         switch (Prefix.front()) {
         case '_':
@@ -368,7 +394,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'g':
-          if (!matches("get_timer_map"))
+          if (!matches("get_timer_map") && !matches("get_safe_page"))
             continue;
           break;
         case 'h':
@@ -404,7 +430,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
             continue;
           break;
         case 'm':
-          if (!matches("mutate_to_vhe") &&
+          if (!matches("mutate_to_vhe") && !matches("move_huge_pmd") &&
               !matches("mem_cgroup_handle_over_high") &&
               !matches("mte_suspend_enter"))
             continue;
@@ -418,7 +444,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 't':
           if (!matches("tramp_exit_") && !matches("tramp_pg_dir") &&
               !matches("task_work_run") && !matches("tick_nohz_idle_") &&
-              !matches("trace_cpu_idle"))
+              !matches("trace_cpu_idle") && !matches("tlb_remove_table"))
             continue;
           break;
         case 'w':
@@ -603,6 +629,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       if (const auto [Entry, Size] = bounds(Index); Entry != InvalidVA)
         Symbols.KVMHostHandlers.push_back({std::move(Name), Entry, Size, true});
   }
+  for (auto &[Index, Name] : ColdParts)
+    if (const auto [Entry, Size] = bounds(Index); Size && Entry != InvalidVA)
+      Symbols.ColdParts.push_back({std::move(Name), Entry, Size});
   Symbols.Routines.reserve(Routines.size());
   for (auto &Routine : Routines) {
     if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA)

@@ -48,6 +48,7 @@ struct KernelSymbols {
   std::pair<va_t, va_t> UnnamedHypROData{};
   std::vector<std::pair<va_t, std::string>> LinkerAddresses;
   std::vector<KernelRoutine> Routines;
+  std::vector<Symbol> ColdParts;
   std::optional<Symbol> KVMHostTable;
   std::vector<Symbol> KVMHostHandlers;
   std::optional<va_t> RelaStart, RelaEnd;

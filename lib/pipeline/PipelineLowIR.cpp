@@ -5317,6 +5317,15 @@ bool computeCallRegisterEffects(
           ArgumentFamilies |= GPRFamilyMask(1) << *Family;
     CallRegisterSummaries Summaries = solveCallRegisterEffects(
         Effects, Volatile, ArgumentFamilies, {}, {}, {});
+    if (const auto *Kernel = Img.AArch64LinuxKernel.get()) {
+      // AArch64 GPR families 9..15 survive preserve_most even when the
+      // callee body (including its error paths) was not lifted with us.
+      constexpr GPRFamilyMask Preserved = ((GPRFamilyMask(1) << 7) - 1) << 9;
+      for (va_t Entry : Kernel->PreserveMostEntries)
+        if (!Img.functionHasBytePatch(Entry))
+          Summaries.MayWrite.try_emplace(Entry, ~GPRFamilyMask(0))
+              .first->second &= ~Preserved;
+    }
     Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
     Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);
     if (PublishEntryReads)

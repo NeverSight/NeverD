@@ -159,12 +159,17 @@ private:
 bool simplifyIntegerSlices(llvm::Function &Function, unsigned WorkLimit) {
   using namespace llvm;
   SmallVector<TruncInst *, 32> Slices;
+  SmallVector<BinaryOperator *, 4> MaskedJoins;
   bool HasMissingState = false;
   for (auto &I : instructions(Function)) {
     if (!WorkLimit)
       return false;
     --WorkLimit;
     HasMissingState |= llvm_source_unknown::isValue(&I);
+    if (I.getOpcode() == Instruction::And &&
+        isa<PHINode, SelectInst>(I.getOperand(0)) &&
+        isa<ConstantInt>(I.getOperand(1)) && !I.hasPoisonGeneratingFlags())
+      MaskedJoins.push_back(cast<BinaryOperator>(&I));
     if (auto *Slice = dyn_cast<TruncInst>(&I);
         Slice && !Slice->hasPoisonGeneratingFlags() &&
         Slice->getType()->isIntegerTy() &&
@@ -172,7 +177,26 @@ bool simplifyIntegerSlices(llvm::Function &Function, unsigned WorkLimit) {
             ::neverd::limits::backend::kLLVMCIntegerSliceMaxBits)
       Slices.push_back(Slice);
   }
+  // A low mask after a join is also a slice. At O0 the incoming
+  // carriers can still contain a narrow call result merged with the
+  // unknown upper register. Project only the observed low bits, leaving
+  // any users of the original full-width join alone.
   bool Changed = false;
+  if (HasMissingState)
+    for (auto *And : MaskedJoins) {
+      const APInt &Mask = cast<ConstantInt>(And->getOperand(1))->getValue();
+      const unsigned Width = Mask.getActiveBits();
+      if (!Width || !Mask.isMask() || Width == Mask.getBitWidth() ||
+          Width > ::neverd::limits::backend::kLLVMCIntegerSliceMaxBits)
+        continue;
+      IRBuilder<> Builder(And);
+      auto *Slice = cast<TruncInst>(
+          Builder.CreateTrunc(And->getOperand(0), Builder.getIntNTy(Width)));
+      Slices.push_back(Slice);
+      And->replaceAllUsesWith(Builder.CreateZExt(Slice, And->getType()));
+      And->eraseFromParent();
+      Changed = true;
+    }
   DenseMap<std::pair<Value *, unsigned>, Value *> NarrowJoins;
   for (size_t Index = 0; Index < Slices.size(); ++Index) {
     auto *Slice = Slices[Index];

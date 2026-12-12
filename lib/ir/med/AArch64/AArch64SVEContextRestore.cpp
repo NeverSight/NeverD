@@ -196,6 +196,15 @@ struct GeneralRegisterContext {
 
 std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
                                            AArch64LinuxRoutineABI ABI) {
+  if (const auto *Kernel = Image.AArch64LinuxKernel.get())
+    if (const auto It = Kernel->ColdContinuations.find(Entry);
+        It != Kernel->ColdContinuations.end()) {
+      const auto &Part = It->second;
+      if (Image.hasBytePatchIn(Entry, Part.End - Entry) ||
+          Image.hasBytePatchIn(Part.Owner, Part.OwnerSize))
+        return std::nullopt;
+      return Part.End;
+    }
   const auto *Symbol = Image.functionNameSymbolAt(Entry);
   if (!Symbol || !Symbol->Size || Symbol->Size % Width ||
       Symbol->Size > InvalidVA - Entry || Image.functionHasBytePatch(Entry))
@@ -295,7 +304,12 @@ bool writeContextAddress(llvm::raw_ostream &OS, const DecodedInsn &I,
                          va_t Entry = 0, va_t End = 0,
                          llvm::ArrayRef<va_t> Locations = {}) {
   const auto Target = aarch64::decodePCRelativeAddress(Word, At);
-  if (!Target || !Image.getSegmentFor(*Target))
+  // The boot linker can reserve page directories outside PT_LOAD. Only
+  // the exact linker address is established there, never readable bytes.
+  if (!Target ||
+      (!Image.getSegmentFor(*Target) &&
+       (!Image.AArch64LinuxKernel ||
+        !Image.AArch64LinuxKernel->LinkerAddresses.contains(*Target))))
     return false;
   const llvm::StringRef Operands(I.Raw->op_str);
   OS << ' ' << Operands.take_front(Operands.find(',')) << ", ";
