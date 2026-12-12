@@ -14748,8 +14748,8 @@ TEST_F(JTE_ARM32, NormalizedMergedStatesRequireEveryArmInRange) {
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
   neverd::Decoder Decoder;
   ASSERT_TRUE(Decoder.init(Image->Arch, Image->Mode));
-  for (const char *Name : {"arm_inline_merged_states",
-                           "arm_inline_merged_outside"}) {
+  for (const char *Name :
+       {"arm_inline_merged_states", "arm_inline_merged_outside"}) {
     SCOPED_TRACE(Name);
     const auto *Entry = Image->findSymbol(Name);
     ASSERT_NE(Entry, nullptr);

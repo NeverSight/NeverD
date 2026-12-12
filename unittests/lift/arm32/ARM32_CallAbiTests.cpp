@@ -273,9 +273,9 @@ caller stack_pair_partial,1
 caller stack_pair_tail,0,24
 caller stack_pair_tail_partial,1,24
 )S";
-  const auto Compiled = exec(NEVERD_TEST_CLANG,
-                             {"-target", "thumbv7-linux-gnueabihf", "-c",
-                              Assembly.string(), "-o", Object.string()});
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"-target", "thumbv7-linux-gnueabihf", "-c",
+                               Assembly.string(), "-o", Object.string()});
   ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err;
   const auto Decompiled = decompileToHighC(Object);
   ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
