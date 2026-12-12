@@ -18,6 +18,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/DataSymbolBinding.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -30,6 +31,18 @@
 namespace neverd {
 
 namespace {
+/// Use the same local PLT binding as the source call. Only an exact
+/// executable stub can transfer the proof, never a pointer variable or
+/// the import's name alone. A user override on the stub takes precedence.
+va_t localCallee(const BinaryImage &Img, va_t Target) {
+  if (Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable &&
+      !Img.CodePtrRelocSlots.empty())
+    if (const Import *Imp = Img.findImportStubAt(Target);
+        Imp && !Img.functionHasBytePatch(Target) && !Img.userNoReturnAt(Target))
+      return ownRoutineOfImport(Img, *Imp).value_or(Target);
+  return Target;
+}
+
 /// Whether a call to \p Callee never comes back by what the user states of
 /// it or by its name.
 bool callNeverReturns(const BinaryImage &Img, va_t Callee,
@@ -81,6 +94,7 @@ void InternalNoReturnIndex::trimMemoizedProofs(size_t MaxAnswers) {
 }
 
 bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
+  Target = localCallee(Img, Target);
   if (const auto Stated = Img.userNoReturnAt(Target))
     return *Stated;
   if (aarch64LinuxExceptionReturnToCaller(Img, Target) ||
@@ -121,6 +135,10 @@ bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
 }
 
 bool InternalNoReturnIndex::mayNeverReturn(va_t Target) const {
+  // The stub has no return of its own to screen. Ask for a bounded
+  // proof of the actual body, including its callers' remaining depth.
+  if (localCallee(Img, Target) != Target)
+    return true;
   // A callee whose returns all follow calls that cannot come back is worth
   // the proof: it still holds those returns, but no path reaches them, as
   // where its compiler did not know its callee never returns (DMD's
