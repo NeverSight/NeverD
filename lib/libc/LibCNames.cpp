@@ -320,6 +320,7 @@ struct PrototypeRegistry {
     registerPrototypes(Map, kItaniumRuntimePrototypes);
     registerPrototypes(Map, kFortifyPrototypes);
     registerPrototypes(Map, kWindowsCRTPrototypes);
+    Map.emplace(kDarwinFstatat64.Name, &kDarwinFstatat64);
   }
 };
 
@@ -372,6 +373,13 @@ const char *headerFor(std::string_view Name) {
   if (It == Map.end())
     return nullptr;
   return It->second.c_str();
+}
+
+const char *headerFor(std::string_view Name, BinaryFormat Format) {
+  const auto *Prototype = libcPrototype(Name, Format);
+  if (Prototype && Prototype->Format != BinaryFormat::Unknown)
+    return nullptr;
+  return headerFor(Name);
 }
 
 std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,

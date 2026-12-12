@@ -587,6 +587,17 @@ TEST(HeaderFor, DataObjectsTheirHeadersDeclare) {
   EXPECT_STREQ(typeOfDataObject("program_invocation_name"), "char *");
 }
 
+TEST(HeaderFor, DarwinsPrivateStatEntryAndThreadHandle) {
+  EXPECT_STREQ(headerFor("fstatat64", BinaryFormat::ELF), "sys/stat.h");
+  EXPECT_EQ(headerFor("fstatat64", BinaryFormat::MachO), nullptr);
+  const auto *Prototype = libcPrototype("fstatat64", BinaryFormat::MachO);
+  ASSERT_NE(Prototype, nullptr);
+  EXPECT_EQ(Prototype->ParamCount, 4U);
+  EXPECT_EQ(Prototype->Params[2], "void *");
+  EXPECT_TRUE(isObjectPointerParameter("pthread_kill", 0, LibCVariant::Darwin));
+  EXPECT_FALSE(isObjectPointerParameter("pthread_kill", 0, LibCVariant::GNU));
+}
+
 TEST(HeaderFor, RoutinesTheGnuLibrarysMacrosCall) {
   // The GNU C Library's headers declare the routines their macros and
   // inline functions call, which programs import by these names: getline's

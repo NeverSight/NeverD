@@ -280,6 +280,9 @@ std::string_view largeFileRoutine(std::string_view Name);
 std::string_view largeFileArgumentsRoutine(std::string_view Name,
                                            unsigned WordBytes = 0);
 const char *headerFor(std::string_view Name);
+/// The header that actually declares the routine for this format. A
+/// format-specific runtime entry can have a public header on another target.
+const char *headerFor(std::string_view Name, BinaryFormat Format);
 
 /// If Name is a known variadic C function (printf, fprintf, etc.) of C
 /// library \p Variant, returns the number of fixed parameters before the

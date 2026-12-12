@@ -56,6 +56,7 @@ NEVERD_LIBC_VARIANT_POINTERS(Darwin, "qsort_r", (1 << 0) | (1 << 3), 4,
 NEVERD_LIBC_VARIANT_RESULT(Darwin, "freelocale", Value)
 NEVERD_LIBC_VARIANT_RESULT(Darwin, "setlinebuf", Value)
 NEVERD_LIBC_VARIANT_RESULT(Darwin, "pthread_self", Pointer)
+NEVERD_LIBC_VARIANT_POINTERS(Darwin, "pthread_kill", 1 << 0, -1, "")
 NEVERD_LIBC_VARIANT_RESULT(Darwin, "strerror_r", Value)
 
 // musl: POSIX's strerror_r, a pthread_t that points to the thread, and

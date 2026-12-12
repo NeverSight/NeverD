@@ -2615,7 +2615,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     const bool CopiedRoutine = Defined != DefinedFuncs.end() &&
                                Defined->second &&
                                HeaderRoutineCopies.count(Defined->second) &&
-                               !copiesHeaderRoutine(Name, Opts.Format) &&
+                               (!copiesHeaderRoutine(Name, Opts.Format) ||
+                                externalPrototype(Name)) &&
                                headerRoutineOfStub(*Defined->second) == Name;
     if ((DefinedFuncs.count(Name) ||
          DefinedFunctionsByIdentifier.count(Name)) &&
@@ -2625,7 +2626,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     // another identifier where a header the unit includes declares the C
     // library's routine of the name.
     const bool UserDeclared = userDeclaresCallee(Name);
-    if (libc::isKnownFunction(Name) && !UserDeclared &&
+    if (libc::headerFor(Name, Opts.Format) && !UserDeclared &&
         (!isOwnFunctionName(Name, Funcs) || includesHeaderOf(Name)))
       continue;
     if (CIntrinsicNames.count(Name))
@@ -2644,7 +2645,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     std::string CleanName = Name;
     if (!CleanName.empty() && CleanName[0] == '_')
       CleanName = CleanName.substr(1);
-    if (libc::isKnownFunction(CleanName) && !UserDeclared &&
+    if (libc::headerFor(CleanName, Opts.Format) && !UserDeclared &&
         (!isOwnFunctionName(Name, Funcs) || includesHeaderOf(CleanName)))
       continue;
 

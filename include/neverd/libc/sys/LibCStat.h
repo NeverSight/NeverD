@@ -16,6 +16,15 @@ inline constexpr std::array kSysStatFunctions = {
     "mkdir", "mkdirat", "mkfifo",   "stat",  "statx",   "umask",    "utimensat",
 };
 
+/// libSystem exports this syscall entry on Intel Darwin. Its SDK declares
+/// fstatat but has no declaration for the separate fstatat64 entry point.
+inline constexpr LibCPrototype kDarwinFstatat64 = [] {
+  auto Prototype = makeLibCPrototype("fstatat64", "int",
+                                     {"int", "const char *", "void *", "int"});
+  Prototype.Format = BinaryFormat::MachO;
+  return Prototype;
+}();
+
 /// Fixed arity of the sys/stat.h functions.  {IntArgs, FpArgs}.
 inline constexpr auto kSysStatArity = std::to_array<LibCArityEntry>({
     {"chmod", {2, 0}},

@@ -808,7 +808,11 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
           Known != Definitions.Tags.end() && Known->second ? "union" : "struct";
       if (Held(Tag) || libc::isKnownFunction(Tag) ||
           libc::headerOfDataObject(Tag)) {
+        // A pointer in a prototype and a cast in its caller need the same
+        // tag at file scope.
+        OS << Keyword << " " << Tag << ";\n";
         spellTagUses(Text, Tag, Keyword);
+        Any = true;
         continue;
       }
       OS << "typedef " << Keyword << " " << Tag << " " << Tag << ";\n";
@@ -876,10 +880,18 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   // the text spells by such a name is spelled by its tag, as a header the
   // unit includes may define it (glibc's `struct stat` beside `stat`).
   std::vector<std::string> Declared = Definitions.Identifiers;
-  llvm::append_range(Declared, Spelled);
   llvm::append_range(Declared, Enumerations);
   for (const std::string &Name : Declared)
     if (Held(Name)) {
+      // A system header may declare the very import the unit calls beside
+      // its record of the same name (sigaction, mach_timebase_info).
+      if (Definitions.HeaderRecords.count(Name) && !userDeclaresRoutine(Name) &&
+          (CallableImportSymbols.count(Name) ||
+           DeclaredCalleeNames.count(Name) ||
+           llvm::any_of(FunctionIdentifiers, [&](const auto &Entry) {
+             return Entry.second == Name && Entry.first->isDeclaration();
+           })))
+        continue;
       for (const std::string &Tag : Spelled)
         if (Held(Tag))
           spellTagUses(Text, Tag, Definitions.Tags[Tag] ? "union" : "struct");
@@ -904,9 +916,12 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
                   Definitions.HeaderTypedefs.end());
   DeclareIncomplete(Typedefs);
   for (const std::string &Name : Spelled)
-    if (libc::isKnownFunction(Name) || libc::headerOfDataObject(Name))
-      spellTagUses(Text, Name, Definitions.Tags[Name] ? "union" : "struct");
-    else if (!llvm::is_contained(Definitions.HeaderTypedefs, Name))
+    if (Held(Name) || libc::isKnownFunction(Name) ||
+        libc::headerOfDataObject(Name)) {
+      const char *Keyword = Definitions.Tags[Name] ? "union" : "struct";
+      OS << Keyword << " " << Name << ";\n";
+      spellTagUses(Text, Name, Keyword);
+    } else if (!llvm::is_contained(Definitions.HeaderTypedefs, Name))
       OS << "typedef " << (Definitions.Tags[Name] ? "union " : "struct ")
          << Name << " " << Name << ";\n";
   if (!Definitions.Text.empty())
@@ -1404,7 +1419,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
         if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst); Call) {
           if (const LibraryCallee Library = libraryCallee(*Call)) {
             if (!Library.Prototype)
-              Headers.insert(libc::headerFor(Library.Name));
+              Headers.insert(libc::headerFor(Library.Name, Opts.Format));
             else
               NotePrototype(Library.Prototype);
           } else if (std::string Name =
@@ -1753,7 +1768,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   UserImportIdentifiers.clear();
   UserImportLinkNames.clear();
   auto HeaderDeclares = [&](llvm::StringRef CName) {
-    const char *Header = libc::headerFor(CName);
+    const char *Header = libc::headerFor(CName, Opts.Format);
     return Header && IncludedHeaders.count(Header);
   };
   // A mirrored import initializer can reference a module declaration even
@@ -3094,7 +3109,7 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
       Name = Mapped;
     if (Name.empty())
       return {};
-    if (libc::headerFor(Name))
+    if (libc::headerFor(Name, Opts.Format))
       return {std::move(Name), nullptr};
     // A routine the runtime's tables type is declared from them, as its
     // import is (writeForwardDecls, writeImportCalleeDecls).
@@ -3110,7 +3125,8 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
   // to it would: its header's, or the runtime tables' where the unit
   // declares it from them.
   if (std::string Name = resolveImportCalleeName(Call.getCalledOperand());
-      !Name.empty() && libc::headerFor(Name) && !userDeclaresRoutine(Name))
+      !Name.empty() && libc::headerFor(Name, Opts.Format) &&
+      !userDeclaresRoutine(Name))
     return {std::move(Name), nullptr};
   std::string Name = boundImportCallee(Call);
   if (Name.empty() || FunctionIdentifierNames.count(Name) ||
@@ -3209,7 +3225,7 @@ void LLVMCWriter::writeImportCalleeDecls(llvm::Module &Mod) {
         // is declared as the machine calls it.
         std::string Name = boundImportCallee(*Call);
         if (Name.empty() || FunctionIdentifierNames.count(Name) ||
-            (libc::isKnownFunction(Name) && !userDeclaresRoutine(Name)))
+            (libc::headerFor(Name, Opts.Format) && !userDeclaresRoutine(Name)))
           continue;
         if (const auto *Symbol = llvm::dyn_cast<llvm::GlobalValue>(
                 Call->getCalledOperand()->stripPointerCasts());
@@ -3517,7 +3533,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // its name (writeIncludes).
     const bool UserDeclared =
         Fn.isDeclaration() && userDeclaresRoutine(cNameOfGlobal(RawName, true));
-    if (libc::isKnownFunction(Name) && !UserDeclared)
+    if (libc::headerFor(Name, Opts.Format) && !UserDeclared)
       continue;
     // A routine the runtime's tables type takes their declaration, as its
     // calls take their conversions (libraryCallee).

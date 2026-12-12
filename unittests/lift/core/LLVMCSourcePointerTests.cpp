@@ -264,6 +264,36 @@ define i32 @also_pass_pointer() {
   }
 }
 
+TEST(LLVMCSourcePointers, AHeaderCanDeclareAnImportBesideItsRecordTag) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i32 @inspect(ptr)
+    define i32 @use_inspect(ptr %arg) {
+      %result = call i32 @inspect(ptr %arg)
+      ret i32 %result
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Types;
+    Types.HeaderRecords["inspect"] = false;
+    Types.Tags["inspect"] = false;
+    Types.Identifiers = {"inspect"};
+    Types.Text = "struct inspect { uint64_t word; };\n";
+    return Types;
+  };
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  EXPECT_NE(Source.find("struct inspect {"), std::string::npos);
+  EXPECT_EQ(Source.find("typedef struct inspect inspect"), std::string::npos);
+  source_call_execution_test::checkSyntax(Source, {"-std=c11"});
+}
+
 TEST(LLVMCSourcePointers, StandaloneHeaderBooleanCompilesAsC17) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

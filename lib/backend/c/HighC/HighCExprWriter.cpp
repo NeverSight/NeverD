@@ -3901,7 +3901,7 @@ bool HighCWriter::headerTypeOfCallee(const HighExpr &E,
 }
 
 bool HighCWriter::includesHeaderOf(llvm::StringRef Name) const {
-  const char *Header = libc::headerFor(Name);
+  const char *Header = libc::headerFor(Name, Opts.Format);
   return Header && IncludedHeaders.count(Header);
 }
 
@@ -3984,7 +3984,7 @@ HighCWriter::externalPrototype(const std::string &Name) const {
 std::vector<std::string>
 HighCWriter::calleeHeaders(const std::string &Name) const {
   std::vector<std::string> Headers;
-  if (const char *Header = libc::headerFor(Name))
+  if (const char *Header = libc::headerFor(Name, Opts.Format))
     Headers.push_back(Header);
   // A C library prototype can name a type a header declares.
   if (const libc::LibCPrototype *Prototype = externalPrototype(Name);
