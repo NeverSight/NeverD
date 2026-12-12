@@ -13,6 +13,7 @@
 #include "../CDeferredValue.h"
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
+#include "../OriginalImageSlotNotes.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "LLVMCAtomicOrdering.h"
 #include "LLVMCFrameLayout.h"
@@ -32,7 +33,6 @@
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/TargetRegInfo.h"
-#include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/IntegerLiterals.h"
@@ -744,77 +744,22 @@ LLVMCWriter::storageAddressesTaken(const llvm::GlobalVariable &Storage,
 
 std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
                                             va_t Base) const {
-  // Go code calls through its own closure words, never a slot of the image's
-  // data (sourceGoFuncValue).
+  // Go code calls through its own closure words (sourceGoFuncValue).
   if (!Img || !CurMod || Img->ExceptionMetadata.GoModule)
     return {};
-  std::string Pairs;
-  const unsigned Word = CurMod->getDataLayout().getPointerSize();
-  // Where the image's symbols start, in order, found once.
-  std::vector<va_t> SymbolStarts;
-  for (const va_t Address : storageAddressesTaken(Storage, Base)) {
-    // An object the debug information sizes, starting there. An object it
-    // does not size reaches the next symbol of its section, at most
-    // kLLVMCImageObjectCodeSlotWords words: Rust's vtables are anonymous
-    // constants, which Mach-O names by no symbol (`l_anon`), and a payload's
-    // vtable that `panic_with_hook` calls through held the storage's copy of
-    // each method. A slot of what follows holds its own function too.
-    va_t End = 0;
-    if (const auto Object =
-            Dbg ? Dbg->resolveDataObject(Address) : std::nullopt;
-        Object && Object->Addr == Address && Object->Size)
-      End = Address + Object->Size;
-    else if (const Section *Holder = Img->getSectionFor(Address)) {
-      End = std::min<va_t>(
-          Holder->VA + Holder->Size,
-          Address +
-              va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords);
-      if (SymbolStarts.empty()) {
-        for (const Symbol &Sym : Img->Symbols)
-          SymbolStarts.push_back(Sym.Addr);
-        llvm::sort(SymbolStarts);
-      }
-      if (const auto Next = std::upper_bound(SymbolStarts.begin(),
-                                             SymbolStarts.end(), Address);
-          Next != SymbolStarts.end() && *Next < End)
-        End = *Next;
-    }
-    for (auto Slot = Img->CodePtrRelocSlots.lower_bound(Address);
-         Slot != Img->CodePtrRelocSlots.end() && *Slot + Word <= End; ++Slot) {
-      const auto Target = normalizedRelocatedCodeTarget(*Img, *Slot);
-      const Symbol *Function = Target ? Img->findSymbolAt(*Target) : nullptr;
-      if (!Function || !Function->IsFunc || Function->Name.empty() ||
-          Function->Name.find_first_of(" */") != std::string::npos)
-        continue;
-      Pairs += " 0x" + llvm::utohexstr(*Slot) + "=" + Function->Name;
-    }
-  }
-  return Pairs.empty() ? std::string()
-                       : "/* neverd.image-code:" + Pairs + " */\n";
+  return originalImageCodeSlotsNote(*Img, Dbg,
+                                    storageAddressesTaken(Storage, Base),
+                                    CurMod->getDataLayout().getPointerSize());
 }
 
 std::string LLVMCWriter::imageDataSlotsNote(const llvm::GlobalVariable &Storage,
                                             va_t Base) const {
   if (!Img || !CurMod)
     return {};
-  const std::set<va_t> Taken = storageAddressesTaken(Storage, Base);
+  const auto Taken = storageAddressesTaken(Storage, Base);
   if (Taken.empty())
     return {};
-  std::string Pairs;
-  for (const auto &[Slot, Binding] : collectDataSymbolBindings(*Img)) {
-    if (!Taken.count(Slot) || Binding.Name.empty() ||
-        Binding.Name.find_first_of(" */=+-:") != std::string::npos)
-      continue;
-    Pairs += " 0x" + llvm::utohexstr(Slot) + "=" +
-             (Binding.Weak ? "weak:" : "") + Binding.Name;
-    if (Binding.Addend)
-      Pairs += (Binding.Addend < 0 ? "-0x" : "+0x") +
-               llvm::utohexstr(Binding.Addend < 0
-                                   ? uint64_t{0} - uint64_t(Binding.Addend)
-                                   : uint64_t(Binding.Addend));
-  }
-  return Pairs.empty() ? std::string()
-                       : "/* neverd.image-data:" + Pairs + " */\n";
+  return originalImageDataSlotsNote(collectDataSymbolBindings(*Img), Taken);
 }
 
 std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,

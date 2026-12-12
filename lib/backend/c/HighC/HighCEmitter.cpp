@@ -19,6 +19,7 @@
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../LibraryPrototype.h"
 #include "../NativeIntegerTypes.h"
+#include "../OriginalImageSlotNotes.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../render/MIPS/MIPSScalar.h"
@@ -4406,7 +4407,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // An escaping pointer needs its full object. A linked image view can refer
   // to the original storage. Other routes report an unknown extent when the
   // function that exposes the pointer is rendered.
+  const bool SharedRustStorage = readsRustOriginalImageStorage();
   const auto NoteEscapingStorage = [&](va_t Addr) {
+    if (SharedRustStorage)
+      return;
     if (NoteWhole(Addr, nullptr, false))
       return;
     const auto KernelSpan =
@@ -4496,6 +4500,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   }
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
+    if (SharedRustStorage && ValueExpressions.count(&E) &&
+        (E.ConstProvenance == ConstantAddressProvenance::Address ||
+         E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
+        isImageDataAddress(E.ConstVal)) {
+      noteImageAddress(E.ConstVal);
+      ImageObjects[E.ConstVal].AddressTaken = true;
+    }
     // An address into an object, not at its start, that the code keeps as a
     // value is a pointer it walks over the object (`p = &sig[2]; p++`).
     if (ValueExpressions.count(&E) &&
@@ -4655,7 +4666,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     return Bytes;
   };
   std::set<va_t> NotedSlots;
-  for (bool Changed = NextSlot(0).has_value(); Changed;) {
+  // The provider binds the shared Rust objects' slots. Walking their entire
+  // enclosing section here would make this unit declare unrelated methods.
+  for (bool Changed = !SharedRustStorage && NextSlot(0).has_value(); Changed;) {
     Changed = false;
     for (auto &[Addr, Obj] : ImageObjects) {
       const uint64_t Size = Extent(Addr, Obj);
@@ -4987,7 +5000,7 @@ void HighCWriter::writeImageObjects() {
   if (OriginalImageStorage) {
     const std::string Symbol =
         "unk_" + llvm::utohexstr(OriginalImageStorage->Base);
-    if (Opts.EmitComments)
+    if (Opts.EmitComments || readsRustOriginalImageStorage())
       OS << "/* neverd.image: 0x" << llvm::utohexstr(OriginalImageStorage->Base)
          << " (original loaded image storage) */\n";
     OS << "extern uint8_t " << OriginalImageStorage->Name << "["
@@ -4995,6 +5008,15 @@ void HighCWriter::writeImageObjects() {
     if (OriginalImageStorage->Name != Symbol)
       OS << " __asm__(\"" << Symbol << "\")";
     OS << ";\n";
+    if (readsRustOriginalImageStorage()) {
+      std::set<va_t> Addresses;
+      for (const auto &[Addr, Obj] : ImageObjects)
+        if (Obj.AddressTaken || !Obj.MemoryWidths.empty())
+          Addresses.insert(Addr);
+      OS << originalImageCodeSlotsNote(*Opts.Image, Dbg, Addresses,
+                                       pointerBytes(Opts.TheArch))
+         << originalImageDataSlotsNote(*DataSymbolBindings, Addresses);
+    }
   }
   for (const auto &[Base, Object] : OriginalMemoryObjects) {
     (void)Base;

@@ -101,14 +101,30 @@ bool HighCWriter::statesGoRuntime() const {
   return Module && Module->RegisterArguments;
 }
 
+bool HighCWriter::readsRustOriginalImageStorage() const {
+  return Opts.Image && !Opts.StructuredExceptionSyntax &&
+         Opts.LinkDefinitionsByImageSymbol && !Opts.WholeProgram &&
+         !Opts.Image->IsRelocatable && Opts.Format == BinaryFormat::MachO &&
+         Opts.TheArch == Arch::AArch64 && !Opts.Image->isArm64e() &&
+         Opts.Image->ExceptionMetadata.Runtime.Runtime ==
+             SourceLanguageRuntime::Rust;
+}
+
 bool HighCWriter::readsOriginalImageStorage() const {
-  return statesGoRuntime() && !Opts.WholeProgram && !Opts.Image->IsRelocatable;
+  return readsRustOriginalImageStorage() ||
+         (statesGoRuntime() && !Opts.WholeProgram &&
+          !Opts.Image->IsRelocatable);
 }
 
 void HighCWriter::addOriginalImageStorage() {
   OriginalImageStorage.reset();
   if (!readsOriginalImageStorage())
     return;
+  const auto InvalidStorage = [&] {
+    if (readsRustOriginalImageStorage())
+      throw std::invalid_argument(
+          "Rust original image storage has invalid bounds");
+  };
   // One span over every segment, as LLVM C's storage (originalImageStorage):
   // a linked image keeps the distances between its regions.
   va_t Begin = InvalidVA, End = 0;
@@ -120,12 +136,12 @@ void HighCWriter::addOriginalImageStorage() {
         (!Seg.isReadable() && !Seg.isWritable() && !Seg.isExecutable()))
       continue;
     if (Size > InvalidVA - Seg.VA)
-      return;
+      return InvalidStorage();
     Begin = std::min(Begin, Seg.VA);
     End = std::max(End, Seg.VA + Size);
   }
   if (Begin >= End)
-    return;
+    return InvalidStorage();
   OriginalImageStorage =
       OriginalImage{Begin, End,
                     GlobalIdentifierAllocator.allocate(

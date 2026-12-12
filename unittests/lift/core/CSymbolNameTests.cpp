@@ -1825,6 +1825,50 @@ static BinaryImage imageWith(const char *Symbol) {
   return Img;
 }
 
+TEST(CSymbolNames, SelectedRustMachOUnitsShareStorageAndBindVtableEntries) {
+  BinaryImage Image = imageWith("_method");
+  Image.Format = BinaryFormat::MachO;
+  Image.Arch = Arch::AArch64;
+  Image.ExceptionMetadata.Runtime.Runtime = SourceLanguageRuntime::Rust;
+  Image.ExceptionMetadata.Runtime.IsMixed = true;
+  Image.ExceptionMetadata.Runtime.SecondaryRuntimes.push_back(
+      SourceLanguageRuntime::CxxItanium);
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Size = 64;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.resize(Data.Size);
+  Data.Data[9] = 0x11;
+  Data.Data[17] = 0x11; // The same bits, without a code relocation.
+  Image.Segments.push_back(Data);
+  Section Table;
+  Table.Name = "__const";
+  Table.VA = Data.VA;
+  Table.Size = Data.Size;
+  Table.Flags = Data.Flags;
+  Image.Sections.push_back(Table);
+  Image.CodePtrRelocSlots.insert(0x2008);
+  for (const auto &[Name, Entry] : {std::pair{"_consumer_one", va_t{0x1000}},
+                                    std::pair{"_consumer_two", va_t{0x1080}}}) {
+    CEmitterOptions Opts;
+    Opts.TheArch = Image.Arch;
+    Opts.Format = Image.Format;
+    Opts.Image = &Image;
+    Opts.StructuredExceptionSyntax = false;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    const auto Func = function(
+        Name, Entry, {callStatement("_use", 0x3000, {address(0x2000)})});
+    ASSERT_TRUE(HighCEmitter().emit({Func}, Out, Opts));
+    EXPECT_NE(Source.find("extern uint8_t unk_1000[4160]"), NotFound) << Source;
+    EXPECT_NE(Source.find("neverd.image-code: 0x2008=_method"), NotFound)
+        << Source;
+    EXPECT_NE(Source.find("&unk_1000[0x1000]"), NotFound) << Source;
+    EXPECT_EQ(Source.find("0x2010=_method"), NotFound) << Source;
+    EXPECT_EQ(Source.find("uintptr_t w["), NotFound) << Source;
+  }
+}
+
 TEST(CSymbolNames,
      CallingAndTakingDistinctRustDropInstancesPreservesBothSymbols) {
   constexpr const char *Called = "__ZN4core3ptr42drop_in_place$LT$std..io.."

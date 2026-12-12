@@ -522,10 +522,11 @@ public:
   /// support library's Go routines: a plain C unit of an x86-64 Go image of
   /// the register ABI (HighCGoSupport.cpp).
   bool statesGoRuntime() const;
-  /// Whether a unit of one such function reads the image's data from the
-  /// original loaded image storage, as LLVM C's does: one external byte
-  /// array spanning the image's segments, which its provider supplies.
+  /// Whether the unit reads the same original loaded image storage as
+  /// LLVM C. Its provider supplies one byte array spanning the segments.
   bool readsOriginalImageStorage() const;
+  /// Selected Rust functions share trait-object vtables and mutable statics.
+  bool readsRustOriginalImageStorage() const;
   struct OriginalImage {
     va_t Base = 0;
     va_t End = 0;
