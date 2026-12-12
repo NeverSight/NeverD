@@ -1116,8 +1116,12 @@ the objects the program links by symbol (type_info, its name, vtables, VTTs,
 copied objects; `collectLinkedDataObjects`) by that symbol in both views.
 Open, in order:
 
-- **Qualify the other required C++ lanes.** macOS arm64 and Linux arm64. Run
-  48466840086 took the macOS arm64 runner's ItaniumSourceEH failures from 11
+- **Qualify the remaining C++ lanes.** Apple Clang's macOS arm64 C++
+  fixtures passed on the native runner in run 48715108557. On Linux arm64
+  hardware, run 48927914089 (job 150482885681) matched the C++ rethrow
+  fixture and all four Rust fixtures across 18 traces. The full GNU and
+  Clang C++ suite has passed under QEMU. Earlier run 48466840086 took the
+  macOS arm64 runner's ItaniumSourceEH failures from 11
   to 5 (Mach-O data import bindings and `neverd_abi_aarch64.S` in the Rust
   links). Two are fixed since: HighC's `Base* b` for an AArch64 frame's catch
   parameter without its record (x86-64 never names that local), and the
@@ -1139,14 +1143,13 @@ Open, in order:
   1.93.1 toolchain) since `catch_unwind::cleanup`'s X0:X1, which
   `resume_unwind` takes where it lies, proposes its record (AArch64 entry
   reads, a listed no-return routine's summary in an image without Go) and
-  HighC converts `PanicPayload::get`'s returned address; confirm on the macOS
-  runner. GCC fixtures need an aarch64 g++. Statically, the whole-image C of
-  the corpus's AArch64 Linux probes
-  (16 C++, 8 Rust, 3 Go) compiles for aarch64 in both views (`clang
+  HighC converts `PanicPayload::get`'s returned address. Run 48922832031
+  confirmed the Darwin unwind fixtures. Statically, the whole-image C of
+  the AArch64 Linux probes (16 C++, 8 Rust, 3 Go) compiles in both views (`clang
   --target=aarch64-linux-gnu --sysroot=<sysroot> -fsyntax-only`), and the
-  macOS arm64 C++ probes' against AArch64 Linux headers, as no Apple SDK is
-  here. Compare such outputs with temporaries' numbers normalized: one early
-  change renumbers a whole unit. The armv7 Linux C++ probes' output is
+  earlier macOS arm64 C++ corpus syntax checks used AArch64 Linux headers.
+  Compare such outputs with temporaries' numbers normalized: one early change
+  renumbers a whole unit. The armv7 Linux C++ probes' output is
   unchecked: no arm-linux-gnueabihf sysroot is here.
 - **Windows exception-source qualification.** Windows 10 ran the 24
   MSVC-built FH3/FH4 programs from run 48924124207 against both C views.
@@ -1259,8 +1262,9 @@ Open, in order:
   a MinGW target only with `-fms-extensions` and GCC not at all; the unit
   does not say so.
 - **Rust beyond x86-64 Linux.** The Linux arm64 unwind and abort fixtures
-  ran through both C views under QEMU. Native Linux arm64 execution remains
-  open. On Windows 10 the optimized x64 MSVC fixture matched both C routes.
+  ran through both C views under QEMU and on native Linux arm64 hardware
+  in run 48927914089. On Windows 10 the optimized x64 MSVC fixture matched
+  both C routes.
   On native macOS arm64 both routes matched the three unwind fixtures and
   the three execution paths of the abort fixture recorded below.
   Whole-image syntax checks covered additional Linux arm64 and Darwin corpus
@@ -1277,11 +1281,18 @@ Open, in order:
   printed the same bytes and exited zero on the normal path. Both panic
   paths printed the hook once and ended with SIGABRT in each program.
   [Native replay and nine execution receipts](https://github.com/NeverSight/NeverD/actions/runs/48927997887)
-- **LLVM C: an unwind action no symbol names.** In a single function's unit
-  LLVM C refuses an FH4 destructor-object action whose function the unit
-  does not define and no stated symbol names (`the unwind action at ... is
-  no function of the unit and has no symbol`); HighC names it `sub_...`.
-  Seen in the windows-eh corpus's MSVC probes, which have no PDB.
+- **Selected stripped Windows x64 FH4 functions.** Both C views recover the
+  VS2019 `/O2` nested-catch function at `0x140001180`, its unwind destructor,
+  and the exception-object destructor and copy constructors in its checked
+  `ThrowInfo`. On Windows 10 build 19045.6456 the selected parent returned
+  `-100` and recorded 11 cleanups on the normal path. An independently linked
+  `0x1400010A0` advanced the count to 48. The nested throw caught the base
+  type and returned 42 with 11 cleanups. The original probe also passed.
+  The neighboring function at `0x1400010F0` has cookie offset 112 under
+  `__GSHandlerCheck_EH4`. In the FH3 build it has offset 128 under
+  `__GSHandlerCheck_EH`. Both require checking during search and unwind.
+  Both plain-C views retain the metadata and emit a compiler error for those
+  frames until the C runtime bridge can perform the original cookie check.
 - **Go whole-image C validity (12-11).** Fixed: the Go 1.26.5 linux-amd64,
   linux-arm64 and windows-amd64 units the CLI writes compile in both views
   (`clang -fsyntax-only`; LLVM C had 11 errors, HighC 31 plus one). LLVM C
