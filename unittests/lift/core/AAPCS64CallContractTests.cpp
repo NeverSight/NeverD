@@ -4802,10 +4802,16 @@ TEST(AAPCS64CallContract, AJumpToAVariadicImportsStubIsThatStub) {
       if (!LLVM) {
         const std::string Stub = Definition("fcntl_trampoline");
         ASSERT_FALSE(Stub.empty()) << Source;
-        EXPECT_NE(Stub.find("va_arg(arguments, void *)"), std::string::npos)
-            << Stub;
-        EXPECT_NE(Stub.find("fcntl(arg0, arg1, argument2)"), std::string::npos)
-            << Stub;
+        if (Darwin) {
+          EXPECT_NE(Stub.find("__asm__(\"b _fcntl\")"), std::string::npos)
+              << Stub;
+          EXPECT_EQ(Stub.find("va_arg"), std::string::npos) << Stub;
+        } else {
+          EXPECT_NE(Stub.find("va_arg(arguments, void *)"), std::string::npos)
+              << Stub;
+          EXPECT_NE(Stub.find("fcntl(arg0, arg1, argument2)"), std::string::npos)
+              << Stub;
+        }
         // Declared before the body that takes its address as it is defined.
         EXPECT_NE(Source.find("int fcntl_trampoline(int arg0, int arg1, ...);"),
                   std::string::npos)

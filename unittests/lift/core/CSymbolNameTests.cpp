@@ -1825,6 +1825,39 @@ static BinaryImage imageWith(const char *Symbol) {
   return Img;
 }
 
+TEST(CSymbolNames, DarwinOptionalArgumentStubsRequireTheExactImport) {
+  for (const Arch Target : {Arch::AArch64, Arch::X64})
+    for (const char *Name : {"open", "fcntl"}) {
+      SCOPED_TRACE(Name);
+      BinaryImage Image = imageWith("_consumer");
+      Image.Format = BinaryFormat::MachO;
+      Image.Arch = Target;
+      Import External;
+      External.Name = std::string("_") + Name;
+      Image.Imports.push_back(External);
+      ASSERT_TRUE(Image.recordImportStub(0x1100, 0));
+      const auto *Forward = libc::libcVariadicForward(Name);
+      ASSERT_NE(Forward, nullptr);
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      const auto Write = [&](va_t Entry) {
+        c_stub::writeVariadicImportStub(Out, "fixture_stub", Name, {}, Forward,
+                                        libc::LibCVariant::Darwin, Target,
+                                        Image.Format, &Image, Entry);
+      };
+      Write(0x1100);
+      const std::string Branch = Target == Arch::X64 ? "jmp " : "b ";
+      EXPECT_NE(Source.find("__attribute__((naked))"), NotFound) << Source;
+      EXPECT_NE(Source.find("__asm__(\"" + Branch + External.Name + "\")"),
+                NotFound)
+          << Source;
+      EXPECT_EQ(Source.find("va_arg"), NotFound) << Source;
+      EXPECT_THROW(Write(0x1000), std::invalid_argument);
+      Image.Imports.front().Name = "_other";
+      EXPECT_THROW(Write(0x1100), std::invalid_argument);
+    }
+}
+
 TEST(CSymbolNames, SelectedRustMachOUnitsShareStorageAndBindVtableEntries) {
   BinaryImage Image = imageWith("_method");
   Image.Format = BinaryFormat::MachO;

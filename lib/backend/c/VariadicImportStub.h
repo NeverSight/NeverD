@@ -10,8 +10,9 @@
 /// the variadic ones too.  A C function receives `...` but cannot pass it
 /// on, so both C backends print such a stub as a function that hands those
 /// arguments to the form of the import that takes them as one value
-/// (vfprintf for fprintf), and note an import with no such form.  Its
-/// callers call the import itself.
+/// (vfprintf for fprintf). Selected Darwin open and fcntl veneers retain
+/// their native tail branch because the third argument may be absent.
+/// Callers can also call the import itself.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -30,6 +31,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -113,12 +115,11 @@ inline std::string variadicStubSignature(llvm::StringRef Stub,
 /// are of the types the headers of C library \p Variant give them.  A
 /// va_list form no header declares, which the unit declares from a runtime
 /// table as its calls of it are (`__vfprintf_chk`), is declared so once.
-inline void writeVariadicImportStub(llvm::raw_ostream &OS, llvm::StringRef Stub,
-                                    llvm::StringRef Import,
-                                    llvm::StringRef Slot,
-                                    const libc::LibCVariadicForward *Forward,
-                                    libc::LibCVariant Variant, Arch TheArch,
-                                    BinaryFormat Format) {
+inline void writeVariadicImportStub(
+    llvm::raw_ostream &OS, llvm::StringRef Stub, llvm::StringRef Import,
+    llvm::StringRef Slot, const libc::LibCVariadicForward *Forward,
+    libc::LibCVariant Variant, Arch TheArch, BinaryFormat Format,
+    const BinaryImage *Image = nullptr, va_t Entry = InvalidVA) {
   using Kind = libc::LibCVariadicForward::Kind;
   OS << "/* " << Stub << " jumps to the import " << Import;
   if (!Slot.empty())
@@ -132,6 +133,24 @@ inline void writeVariadicImportStub(llvm::raw_ostream &OS, llvm::StringRef Stub,
     return;
   }
   const libc::LibCVariadicForward &F = *Forward;
+  // open and fcntl can omit the optional argument. fcntl may also receive
+  // an integer or a pointer. The original veneer forwards the incoming
+  // register and stack state without accessing or classifying that value.
+  if (Format == BinaryFormat::MachO && F.TheKind == Kind::Bounded &&
+      (Import == "open" || Import == "fcntl")) {
+    const auto *Target = Image ? Image->findImportStubAt(Entry) : nullptr;
+    if (!Target || Image->Format != Format || Image->Arch != TheArch ||
+        Image->isArm64e() ||
+        (TheArch != Arch::X64 && TheArch != Arch::AArch64) ||
+        Target->Name != ("_" + Import).str())
+      throw std::invalid_argument("Darwin optional-argument forwarding "
+                                  "requires a verified import veneer");
+    OS << ". */\n__attribute__((naked)) "
+       << variadicStubSignature(Stub, F, Variant) << " {\n"
+       << "    __asm__(\"" << (TheArch == Arch::X64 ? "jmp " : "b ")
+       << Target->Name << "\");\n}\n";
+    return;
+  }
   switch (F.TheKind) {
   case Kind::VaList:
     OS << ":\n   " << F.Target << " takes those as one va_list. */\n";
