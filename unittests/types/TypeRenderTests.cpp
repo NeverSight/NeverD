@@ -1580,6 +1580,59 @@ TEST(TypeRender, HeaderRecordsNamedLikeTheirFunctionsKeepTheirTags) {
   EXPECT_TRUE(contains(Embedded.Text, "struct sysinfo info;")) << Embedded.Text;
 }
 
+TEST(TypeRender, EmbeddedBoolAliasesUseTheStandardSpelling) {
+  TypeLibrary Library(DataModel::LP64);
+  LocalType Alias;
+  Alias.Kind = TypeKind::Typedef;
+  Alias.Name = "bool";
+  Alias.Target = makeBuiltin(Builtin::Bool);
+  Library.define(Alias);
+  Alias.Name = "status_flag";
+  Alias.Target = makeNamed("bool", TypeKind::Typedef);
+  Library.define(Alias);
+  Library.define(structure(
+      "state", 2,
+      {member("ready", makeNamed("bool", TypeKind::Typedef), 0),
+       member("busy", makeNamed("status_flag", TypeKind::Typedef), 1)}));
+  const EmbeddedC Unit =
+      renderEmbeddedC(Library, {Library.find("state")}, in(Language::C));
+  EXPECT_FALSE(contains(Unit.Text, "typedef bool bool;")) << Unit.Text;
+  EXPECT_TRUE(contains(Unit.Text, "typedef bool status_flag;")) << Unit.Text;
+  EXPECT_TRUE(contains(Unit.Text, "bool ready;")) << Unit.Text;
+  EXPECT_TRUE(contains(Unit.Text, "status_flag busy;")) << Unit.Text;
+}
+
+TEST(TypeRender, LocalTagsCanShareHeaderFunctionsAndTypedefs) {
+  TypeLibrary Library(DataModel::LP64);
+  const TypeLibrary *Glibc = headerLibrary(HeaderLibrary::LinuxARM64);
+  ASSERT_NE(Glibc, nullptr);
+  ASSERT_NE(Glibc->findPrototype("sigpending"), nullptr);
+  ASSERT_NE(Glibc->find("sigset_t"), nullptr);
+  mergeHeaderTypes(Library, *Glibc);
+  Library.define(structure("sigset_t", 8,
+                           {member("bits", makeBuiltin(Builtin::ULong), 0)}));
+  Library.define(
+      structure("sigpending", 8,
+                {member("mask", makeNamed("sigset_t", TypeKind::Struct), 0)}));
+  RenderOptions Options = in(Language::C);
+  Options.SystemLibrary = HeaderLibrary::LinuxARM64;
+  Options.Asserts = true;
+  const LocalType *Pending = Library.find("sigpending");
+  const LocalType *Other = Library.find("fd_set");
+  ASSERT_TRUE(Pending && Other);
+  const EmbeddedC Unit = renderEmbeddedC(Library, {Pending, Other}, Options);
+  EXPECT_TRUE(llvm::is_contained(Unit.HeaderTypes, "fd_set"));
+  EXPECT_TRUE(llvm::is_contained(Unit.Identifiers, "sigpending"));
+  EXPECT_TRUE(llvm::is_contained(Unit.Identifiers, "sigset_t"));
+  EXPECT_TRUE(contains(Unit.Text, "struct sigset_t mask;")) << Unit.Text;
+  EXPECT_TRUE(contains(Unit.Text, "sizeof(struct sigset_t) == 0x8"))
+      << Unit.Text;
+  EXPECT_FALSE(llvm::is_contained(Unit.HeaderTypes, "sigset_t"));
+  const EmbeddedC Alone = renderEmbeddedC(Library, {Pending}, Options);
+  EXPECT_FALSE(llvm::is_contained(Alone.Identifiers, "sigpending"));
+  EXPECT_FALSE(llvm::is_contained(Alone.Identifiers, "sigset_t"));
+}
+
 TEST(TypeRender, UnitsSpellHeaderTypedefEnumerationsByTheirNames) {
   // glibc's <search.h> names twalk's VISIT by a typedef alone (`typedef
   // enum {...} VISIT;`), which leaves it no tag: a unit spells it by that
