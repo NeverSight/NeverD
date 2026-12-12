@@ -11,6 +11,7 @@
 
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 
 #include <vector>
 
@@ -750,6 +751,35 @@ struct ThumbArgumentMerge {
     }
   }
 };
+
+TEST(MedDominatedSelects, AnEntryFlagCopyCanPrecedeAnARMArgumentCopy) {
+  for (bool ReadsArgument : {false, true}) {
+    SCOPED_TRACE(ReadsArgument);
+    ThumbArgumentMerge F(4, /*Backedge=*/false);
+    MedBlock &Entry = F.Func.Blocks[0], &Merge = F.Func.Blocks[1];
+    MedVar Flag = F.Repeat;
+    Flag.Kind = MedVar::Flag;
+    Flag.TheArch = Arch::ARM;
+    Flag.SSAVer = 0;
+    Flag.Id = 21;
+    Flag.RegOff = armreg::CFLAG;
+    Entry.Ops.insert(Entry.Ops.begin(), operation(NdOp::COPY, Flag, {Flag}));
+    if (ReadsArgument)
+      Entry.Ops.insert(Entry.Ops.begin() + 2,
+                       operation(NdOp::STORE, {},
+                                 {MedVar::makeConst(0x3000, 4), F.Incoming}));
+    const MedVar Selected = value(22, 4);
+    Merge.Ops.push_back(operation(
+        NdOp::SELECT, Selected, {F.Repeat, MedVar::makeConst(0, 4), F.Merged}));
+    Merge.Ops.push_back(ret(Selected));
+
+    EXPECT_TRUE(foldUnobservedPhiArms(F.Func));
+    ASSERT_GE(Entry.Ops.size(), 2u);
+    EXPECT_EQ(Entry.Ops.front().Output, Flag);
+    EXPECT_EQ(Entry.Ops[1].Output == F.Incoming, ReadsArgument);
+    EXPECT_TRUE(Merge.Phis.front().Args.front().second.isConst());
+  }
+}
 
 TEST(MedDominatedSelects, LoopCarriedArgumentIsReadOnTheNextIteration) {
   for (bool UsePhiDirectly : {false, true}) {

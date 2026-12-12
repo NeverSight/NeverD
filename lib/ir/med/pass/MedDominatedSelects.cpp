@@ -383,13 +383,18 @@ public:
     }
   }
 
-  /// Whether \p Op, in the first block, declares the value its register
-  /// holds on entry: the copy reads nothing the function computes.
+  /// Whether \p Op belongs to the entry prefix of identity copies that SSA
+  /// inserts for live-in registers and flags (in variable-id order).
   static bool isEntrySeed(const MedOp &Op) {
-    return Op.NumInputs == 1 &&
-           med_calling_conv_detail::isEntryLiveInCopy(Op, Op.Output.RegOff) &&
-           Op.Inputs[0].RegOff == Op.Output.RegOff &&
-           Op.Inputs[0].Size == Op.Output.Size;
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
+      return false;
+    const MedVar &In = Op.Inputs[0], &Out = Op.Output;
+    if (In.Kind != Out.Kind || In.Size != Out.Size)
+      return false;
+    if (Out.Kind == MedVar::Flag)
+      return In == Out && In.SSAVer == 0 && In.RegOff == Out.RegOff;
+    return Out.Kind == MedVar::Reg && In.RegOff == Out.RegOff &&
+           med_calling_conv_detail::isEntryLiveInCopy(Op, Out.RegOff);
   }
 
   /// Whether an operation only computes its result from its operands: it
