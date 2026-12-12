@@ -10,6 +10,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../AArch64LinuxAddress.h"
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
 #include "../CExceptionSupport.h"
@@ -9101,6 +9102,41 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     return Name;
   }
   case ExprKind::Const: {
+    if (const auto *Page = linuxLinkerAddress(
+            Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
+            E.ConstProvenance, E.AddressOwnerVA)) {
+      const auto &Name = ExternalDataNames.at(Page->Name);
+      if (Page->Addend) {
+        const auto Address =
+            "&" + Name + "[" + std::to_string(Page->Addend) + "]";
+        return PointerArgumentOperands.count(&E)
+                   ? Address
+                   : PointerInteger("(uintptr_t)" + Address);
+      }
+      return PointerArgumentOperands.count(&E)
+                 ? Name
+                 : PointerInteger("(uintptr_t)" + Name);
+    }
+    // A page-aligned boot variable can reach a join both through ADRP
+    // and through its folded address. Reuse the exact object already
+    // accessed at that width so both arms load the same runtime word.
+    if (E.ConstProvenance == ConstantAddressProvenance::AddressFragment &&
+        E.Type && E.Type->Size == 8 && E.AddressOwnerVA == InvalidVA &&
+        E.ConstVal % 4096 == 0 && Opts.Image &&
+        Opts.Image->AArch64LinuxKernel) {
+      const auto [Begin, End] =
+          Opts.Image->AArch64LinuxKernel->ReadOnlyAfterInit;
+      if (E.ConstVal >= Begin && E.ConstVal < End && End - E.ConstVal >= 8) {
+        const auto It = ImageObjects.find(E.ConstVal);
+        if (It != ImageObjects.end() && It->second.AddressTaken &&
+            It->second.MemoryWidths.contains(8)) {
+          const auto *Sym = imageSymbolAt(E.ConstVal);
+          if (Sym && !Sym->IsFunc && Sym->Size == 8)
+            if (auto Name = imageObjectName(E.ConstVal))
+              return PointerInteger("(uintptr_t)&" + *Name);
+        }
+      }
+    }
     // Numeric equality with a collected global or string is not pointer
     // provenance. Explicit scalar/fragment occurrences must stay numeric even
     // when another memory use materializes an object at the same image VA.
@@ -10200,7 +10236,9 @@ std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
       Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
     return std::nullopt;
   const Segment *Seg = Opts.Image->getSegmentFor(Addr);
-  if (!Seg || Seg->isWritable())
+  if (!Seg || Seg->isWritable() ||
+      (Opts.Image->AArch64LinuxKernel &&
+       !Opts.Image->readOnlyAfterRelocations(Addr, Size)))
     return std::nullopt;
   if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
     return std::nullopt;

@@ -15,6 +15,7 @@
 #include "ELFLoaderDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImageFlags.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -33,6 +34,57 @@
 namespace neverd {
 namespace elf_loader {
 namespace detail {
+
+// arm64 boots the binary Image made from vmlinux's allocated sections.
+// Repacking sections (for example, replacing .BTF) can leave PT_LOAD file
+// offsets pointing into unrelated bytes. Only use the section layout for a
+// recognized boot image with a checked allocation and conflicting offsets.
+template <typename ELFT>
+static bool needsBootSections(llvm::ArrayRef<typename ELFT::Shdr> Sections,
+                              llvm::StringRef Names,
+                              llvm::ArrayRef<typename ELFT::Phdr> Headers,
+                              va_t Entry, llvm::ArrayRef<uint8_t> Bytes) {
+  using namespace llvm::ELF;
+  if (Headers.empty() || !Entry)
+    return false;
+  for (const auto &PH : Headers)
+    if (PH.p_type == PT_DYNAMIC || PH.p_type == PT_INTERP)
+      return false;
+  uint64_t Size = 0;
+  va_t End = Entry;
+  bool Conflict = false;
+  auto Load = Headers.begin();
+  for (const auto &SH : Sections) {
+    if (!(SH.sh_flags & SHF_ALLOC) || !SH.sh_size)
+      continue;
+    if (!Size) {
+      if (SH.sh_type != SHT_PROGBITS || SH.sh_addr != Entry ||
+          !(SH.sh_flags & SHF_EXECINSTR) ||
+          getSectionName<ELFT>(Names, SH) != ".head.text" ||
+          !rangeInBounds(SH.sh_offset, SH.sh_size, Bytes.size()))
+        return false;
+      Size = aarch64LinuxImageSize(Bytes.slice(SH.sh_offset, SH.sh_size));
+      if (!Size || Size > InvalidVA - Entry)
+        return false;
+    }
+    if (SH.sh_addr < End || SH.sh_addr - Entry > Size ||
+        SH.sh_size > Size - (SH.sh_addr - Entry))
+      return false;
+    End = SH.sh_addr + SH.sh_size;
+    if (SH.sh_type == SHT_NOBITS || Conflict)
+      continue;
+    while (Load != Headers.end() &&
+           (Load->p_type != PT_LOAD ||
+            (SH.sh_addr >= Load->p_vaddr &&
+             SH.sh_addr - Load->p_vaddr >= Load->p_filesz)))
+      ++Load;
+    if (Load != Headers.end() && SH.sh_addr >= Load->p_vaddr &&
+        (SH.sh_offset < Load->p_offset ||
+         SH.sh_offset - Load->p_offset != SH.sh_addr - Load->p_vaddr))
+      Conflict = true;
+  }
+  return Conflict;
+}
 
 template <typename ELFT>
 llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
@@ -83,6 +135,11 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
     }
   }
 
+  const bool BootSections =
+      Img.Arch == Arch::AArch64 &&
+      (Header.e_type == ET_EXEC || Header.e_type == ET_DYN) &&
+      needsBootSections<ELFT>(Sections, ShStrTab, *PhdrsOr, Header.e_entry,
+                              {Data, Size});
   for (const Elf_Phdr &PH : *PhdrsOr) {
     if (PH.p_type != PT_LOAD)
       continue;
@@ -99,6 +156,8 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
           "elf: PT_LOAD file range is out of bounds",
           llvm::inconvertibleErrorCode());
 
+    if (BootSections)
+      continue;
     Segment Seg;
     Seg.Name = (kLoadSegmentPrefix + std::to_string(Img.Segments.size())).str();
     Seg.VA = PH.p_vaddr;
@@ -121,7 +180,7 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
 
   Img.Base = (Lo != InvalidVA) ? Lo : 0;
 
-  // Relocatable objects: use SHF_ALLOC sections as load regions.
+  // Relocatable objects and repacked boot images use SHF_ALLOC regions.
   if (Img.Segments.empty()) {
     for (uint32_t I = 0; I < Sections.size(); ++I) {
       const Elf_Shdr &SH = Sections[I];

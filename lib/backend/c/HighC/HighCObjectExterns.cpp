@@ -14,6 +14,7 @@
 #include "HighCWriter.h"
 
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/SymbolDecoration.h"
 
 #include <algorithm>
@@ -109,6 +110,10 @@ void HighCWriter::writeObjectExternDeclarations() {
     OS.write_escaped(Name);
     OS << "\");\n";
   };
+  if (const auto &Kernel = Opts.Image->AArch64LinuxKernel)
+    for (const auto &[Page, Address] : Kernel->LinkerAddresses)
+      if (!Address.Addend && ExternalDataNames.contains(Address.Name))
+        Declare(Address.Name);
   for (va_t Slot : ReachedObjectExterns)
     Declare(Opts.Image->ObjectExternDataSymbols.at(Slot).Name);
   for (va_t Base : ReachedLinkedObjects)

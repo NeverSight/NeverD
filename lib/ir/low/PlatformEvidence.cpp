@@ -451,6 +451,12 @@ llvm::StringRef getPlatformClueText(PlatformClue Clue) {
 }
 
 PlatformEvidence readPlatformEvidence(const BinaryImage &Img, Decoder &Dec) {
+  // The raw loader publishes kernel metadata only after validating the
+  // arm64 Image header and kallsyms. Kernel reads of TPIDRRO_EL0 can
+  // otherwise look like Apple userspace thread-pointer accesses.
+  if (Img.Format == BinaryFormat::Raw && Img.AArch64LinuxKernel)
+    return {BinaryFormat::ELF, true, {{PlatformClue::Arm64LinuxImage, 1}}};
+
   Tally Clues;
   readStrings(Img, Clues);
   if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)

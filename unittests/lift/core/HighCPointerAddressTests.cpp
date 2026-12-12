@@ -71,6 +71,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -2726,6 +2727,61 @@ TEST(HighCPointerAddresses, DebugNamedDataAmongCodeKeepsItsNames) {
   EXPECT_NE(Bare.find("0x140005008"), std::string::npos) << Bare;
   EXPECT_NE(Bare.find("0x140005010"), std::string::npos) << Bare;
   EXPECT_EQ(Bare.find("KeyTable"), std::string::npos) << Bare;
+}
+
+TEST(HighCPointerAddresses, FunctionInWritableTextKeepsItsLinkAddress) {
+  // The kernel's executable section can share a writable PT_LOAD. An ADR
+  // pointing at a named entry escapes as that symbol, including a CFI stub.
+  constexpr va_t Entry = 0x12040;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Segment Text;
+  Text.VA = Entry;
+  Text.Size = Text.FileSz = 8;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Writable |
+               SegmentFlags::Executable;
+  Text.Data = {0x5f, 0x24, 0x03, 0xd5, 0xc0, 0x03, 0x5f, 0xd6};
+  Image.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 8;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Image.Sections.push_back(std::move(Code));
+  Image.addSymbol("switch_target.cfi_jt", Entry, 8, true);
+
+  const DataAccessWidths Widths;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.AccessWidths = &Widths;
+  const auto Emit = [&](ConstantAddressProvenance Role, va_t Address) {
+    HighFunc Func;
+    Func.Name = "entry_address";
+    Func.ReturnType = NdType::makeInt(8, false);
+    returnValue(Func, HighExpr::makeConst(Address, 8, Role));
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+    OS.flush();
+    return Source;
+  };
+  using P = ConstantAddressProvenance;
+  for (P Role : {P::Address, P::CodeAddress}) {
+    const auto Source = Emit(Role, Entry);
+    EXPECT_NE(Source.find("__asm__(\"switch_target.cfi_jt\")"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("(uintptr_t)neverd_code_"), std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("0x12040"), std::string::npos) << Source;
+  }
+  // A data use or an interior address still needs a storage extent.
+  EXPECT_THROW(Emit(P::DataAddress, Entry), std::invalid_argument);
+  EXPECT_THROW(Emit(P::Address, Entry + 4), std::invalid_argument);
 }
 
 TEST(HighCPointerAddresses, ScalarCollidingWithImageStringStaysNumeric) {

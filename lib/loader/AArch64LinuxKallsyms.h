@@ -42,6 +42,11 @@ struct KernelSymbols {
   std::optional<va_t> JumpTable;
   std::optional<va_t> JumpTableEnd;
   std::optional<va_t> VersionBanner;
+  std::optional<va_t> BSSStart, BSSStop, EData;
+  std::optional<va_t> ReadOnlyStart, ReadOnlyEnd;
+  std::optional<va_t> HypPhysvirtOffset;
+  std::pair<va_t, va_t> UnnamedHypROData{};
+  std::vector<std::pair<va_t, std::string>> LinkerAddresses;
   std::vector<KernelRoutine> Routines;
   std::optional<Symbol> KVMHostTable;
   std::vector<Symbol> KVMHostHandlers;
@@ -62,6 +67,28 @@ struct KernelSymbols {
   bool AbsolutePerCPU = false;
   bool ExtendedNameLengths = false;
 };
+
+inline bool isVectorTable(llvm::StringRef Name) {
+  return Name == "vectors" || Name == "__bp_harden_el1_vectors" ||
+         Name == "__hyp_stub_vectors";
+}
+
+inline bool isLinkerAddress(llvm::StringRef Name) {
+  return Name == "idmap_pg_dir" || Name == "tramp_pg_dir" ||
+         Name == "reserved_pg_dir" || Name == "swapper_pg_dir" ||
+         Name == "init_idmap_pg_dir" || Name == "init_pg_dir" ||
+         Name == "init_pg_end" || Name == "_end" || Name == "_text" ||
+         Name == "_stext" || Name == "_etext" || Name == "_sinittext" ||
+         Name == "_einittext" || Name == "__hibernate_exit_text_start" ||
+         Name == "__hibernate_exit_text_end" || Name == "kallsyms_names" ||
+         Name == "__hyp_text_start" || Name == "__hyp_text_end" ||
+         Name == "__hyp_rodata_start" || Name == "__hyp_rodata_end" ||
+         Name == "__hyp_bss_start" || Name == "__hyp_bss_end" ||
+         Name == "__hyp_data_start" || Name == "__hyp_data_end" ||
+         Name == "__kvm_nvhe___per_cpu_start" ||
+         Name == "__kvm_nvhe___per_cpu_end" || Name == "__end_rodata" ||
+         Name == "__bss_stop";
+}
 
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 
