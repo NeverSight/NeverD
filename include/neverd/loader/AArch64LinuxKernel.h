@@ -130,8 +130,18 @@ enum class AArch64LinuxRoutineABI {
   MoveHugePMD,
   ListAddCheck,
   ListDeleteCheck,
-  MemoryCopy
+  MemoryCopy,
+  MemorySet,
+  SwitchMemoryContextCPU,
+  CPUIdleSelectLegacy
 };
+
+constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::ClearPage ||
+         ABI == AArch64LinuxRoutineABI::CopyPage ||
+         ABI == AArch64LinuxRoutineABI::MemoryCopy ||
+         ABI == AArch64LinuxRoutineABI::MemorySet;
+}
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::TailBranchContinuation ||

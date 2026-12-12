@@ -13,8 +13,10 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -24,6 +26,7 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -276,6 +279,67 @@ TEST_P(MedPrologueSaves, ARestoreTheBodyReadsKeepsItsSave) {
   Func.Blocks[0].Ops.back() = op(NdOp::RETURN, none(), {rbx(2)});
   markStackAccesses(Func, Arch::X64, BinaryFormat::ELF);
   EXPECT_FALSE(save(Func).PrologueSave);
+}
+
+TEST(KeptRegisterSpills, SeparateArm64SavesRequireTheSameUnobservedEntryValue) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto Arm = [](int Id, uint64_t Offset, int Version) {
+    auto V = reg(Id, Offset, Version);
+    V.TheArch = Arch::AArch64;
+    return V;
+  };
+  const auto X = [&](int Version) { return Arm(2, a64reg::X27, Version); };
+  const auto SP = Arm(1, a64reg::SP, 0), Slot = Arm(1, a64reg::SP, 1);
+  // One path saves and restores x27 before the loop. The loop saves
+  // the same register again, this time through a three-way PHI.
+  MedFunc Original;
+  Original.Entry = 0x1000;
+  Original.FrameSize = 16;
+  Original.Blocks.resize(3);
+  auto &Entry = Original.Blocks[0];
+  Entry.Id = 0;
+  Entry.StartAddr = Original.Entry;
+  Entry.Succs = {1, 2};
+  Entry.Ops = {op(NdOp::COPY, SP, {SP}), op(NdOp::COPY, X(0), {X(0)}),
+               op(NdOp::INT_SUB, Slot, {SP, MedVar::makeConst(16, 8)})};
+  auto &Prefix = Original.Blocks[1];
+  Prefix.Id = 1;
+  Prefix.StartAddr = Original.Entry + 0x10;
+  Prefix.Preds = {0};
+  Prefix.Succs = {2};
+  Prefix.Ops = {op(NdOp::STORE, none(), {Slot, X(0)}),
+                op(NdOp::LOAD, X(1), {Slot})};
+  auto &Loop = Original.Blocks[2];
+  Loop.Id = 2;
+  Loop.StartAddr = Original.Entry + 0x20;
+  Loop.Preds = {0, 1, 2};
+  Loop.Succs = {2};
+  PhiNode Phi;
+  Phi.Output = X(2);
+  Phi.Args = {{0, X(0)}, {1, X(1)}, {2, X(3)}};
+  Loop.Phis.push_back(Phi);
+  Loop.Ops = {op(NdOp::STORE, none(), {Slot, X(2)}),
+              op(NdOp::LOAD, X(3), {Slot})};
+  const auto Mark = [&](MedFunc &Func) {
+    markKeptRegisterSpills(Func, Image.Arch, BinaryFormat::ELF, &Image);
+  };
+  auto OtherRegister = Original;
+  OtherRegister.Blocks[1].Ops[0].Inputs[1] = Arm(3, a64reg::X26, 0);
+  Mark(OtherRegister);
+  EXPECT_FALSE(OtherRegister.Blocks[2].Ops[0].PrologueSave);
+  auto Observed = Original;
+  Observed.Blocks[2].Ops.push_back(op(NdOp::STORE, none(), {X(3), X(3)}));
+  Mark(Observed);
+  EXPECT_FALSE(Observed.Blocks[1].Ops[0].PrologueSave);
+  EXPECT_FALSE(Observed.Blocks[2].Ops[0].PrologueSave);
+  Mark(Original);
+  for (const MedBlock *Part : {&Prefix, &Loop}) {
+    EXPECT_TRUE(Part->Ops[0].PrologueSave);
+    EXPECT_EQ(Part->Ops[1].Opcode, NdOp::COPY);
+    EXPECT_EQ(Part->Ops[1].Inputs[0], X(0));
+  }
 }
 
 TEST_P(MedPrologueSaves, OnlyObservedRestoreJoinsKeepTheirSave) {

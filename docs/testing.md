@@ -16669,6 +16669,13 @@ text, but the jump does not list it.
 
 The [Object Inspector suite](object-inspector.md#qualification) covers stored coordinates, plan export, and parity among the CLI, C API, worker, and Qt.
 
+Use `ctest --test-dir build-release -L '^NeverDArm64LinuxAlternatives$' --output-on-failure`
+for all three arm64 Linux groups. The tests are `NeverDArm64LinuxAlternatives`
+(patches and context), `NeverDArm64LinuxCalls` (register state and call
+signatures) and `NeverDArm64LinuxKallsyms` (table layouts, address origins
+and MOPS). Running `scripts/tests/test_arm64_linux_alternatives.py` with only
+`--neverd` still runs every group. The fixtures need no external kernel.
+
 The Objective-C and Swift source-call fixtures compile once and register in
 both `NeverDObjCSourceCallTests` and `NeverDLiftTests`. Either CTest label
 runs its own executable.

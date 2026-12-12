@@ -16,6 +16,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/object/PELayout.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -299,8 +300,21 @@ struct LinuxRelease {
   bool Linux510 = false;
   bool Android12 = false;
   bool Android13HostSetup = false;
-  bool AndroidCommon = false;
-  bool VoidSMPCallQueue = false;
+  unsigned Major = 0;
+  unsigned Minor = 0;
+
+  bool atLeast(unsigned M, unsigned N) const {
+    return Major > M || (Major == M && Minor >= N);
+  }
+
+  AArch64LinuxRoutineABI signature(AArch64LinuxRoutineABI ABI) const {
+    using Kind = AArch64LinuxRoutineABI;
+    if (ABI == Kind::SwitchMemoryContext && !atLeast(5, 9))
+      return Kind::SwitchMemoryContextCPU;
+    if (ABI == Kind::CPUIdleSelect && Major && !atLeast(4, 17))
+      return Kind::CPUIdleSelectLegacy;
+    return ABI;
+  }
 };
 
 LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
@@ -325,7 +339,7 @@ LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
                       Banner.starts_with("-");
   return {Linux510, Linux510 && Common && Android == 12,
           Common && Android == 13 && Major == 5 && (Minor == 10 || Minor == 15),
-          Common, Major == 6 && Minor >= 1};
+          Major, Minor};
 }
 
 struct KVMHostService {
@@ -378,15 +392,15 @@ constexpr unsigned RelaSize = 24;
 std::optional<va_t>
 relocatedKVMHostLinkText(const linux_arm64::KernelSymbols &Embedded,
                          llvm::ArrayRef<uint8_t> Relas) {
-  if (Embedded.RelativeBase || Relas.empty())
+  if (!Embedded.RelativeBaseField || Embedded.RelativeBase || Relas.empty())
     return Embedded.LinkText;
   // A position-independent Image can leave kallsyms_relative_base zero.
   // Its RELATIVE relocation targets the field and adds the linked base.
   // Their distance is known from the validated kallsyms offsets.
   const va_t Delta = Embedded.LinkText - Embedded.RelativeBase;
-  if (Embedded.RelativeBaseField < Delta)
+  if (*Embedded.RelativeBaseField < Delta)
     return std::nullopt;
-  const va_t Distance = Embedded.RelativeBaseField - Delta;
+  const va_t Distance = *Embedded.RelativeBaseField - Delta;
   std::optional<va_t> LinkText;
   for (size_t Offset = 0; Offset < Relas.size(); Offset += RelaSize) {
     const va_t Field = readLE<uint64_t>(&Relas[Offset]);
@@ -868,17 +882,74 @@ void publishAlternativeEntries(BinaryImage &Image,
   }
 }
 
-// For a complete Image ending at _edata, only the linker-delimited BSS
-// inside the boot allocation has known zero-fill semantics. Leave alignment
-// gaps and the page tables outside it unmapped.
+// A signed EFI stub can append a file-only certificate table at _edata.
+// Its PE directory uses a file offset, not an RVA. Do not accept an
+// arbitrary trailer or map any of the certificate over zero-fill storage.
+bool endsAtKernelData(BinaryImage &Image, uint64_t DataEnd) {
+  if (DataEnd == Image.Raw.size())
+    return true;
+  if (DataEnd > Image.Raw.size() || DataEnd % 8 ||
+      !llvm::toStringRef(Image.Raw).starts_with("MZ"))
+    return false;
+  const auto PE = locatePEHeaders(Image.Raw.data(), Image.Raw.size());
+  if (!PE.Is64 ||
+      PE.FileHeader->Machine != llvm::COFF::IMAGE_FILE_MACHINE_ARM64)
+    return false;
+  const auto *Table = getPEDataDirectory(PE, llvm::COFF::CERTIFICATE_TABLE);
+  return Table && Table->RelativeVirtualAddress == DataEnd &&
+         Table->Size == Image.Raw.size() - DataEnd;
+}
+
+// Text-only builds omit BSS bounds. The final writable EFI section gives
+// an independent zero-fill extent when its file and virtual coordinates
+// match the flat mapping and both headers agree on the allocation.
+bool hasRawEFITail(BinaryImage &Image, uint64_t ImageSize) {
+  if (!llvm::toStringRef(Image.Raw).starts_with("MZ"))
+    return false;
+  const auto PE = locatePEHeaders(Image.Raw.data(), Image.Raw.size());
+  if (!PE.Is64 ||
+      PE.FileHeader->Machine != llvm::COFF::IMAGE_FILE_MACHINE_ARM64 ||
+      getPESizeOfImage(PE) != ImageSize)
+    return false;
+  bool Tail = false;
+  uint64_t Limit = getPESizeOfHeaders(PE);
+  forEachPESection(PE, [&](const PESectionFields &S, uint16_t I) {
+    if (I + 1 != PE.NumSections) {
+      Limit = std::max(Limit, uint64_t(S.VirtualAddress) +
+                                  std::max(S.SizeOfRawData, S.VirtualSize));
+      return;
+    }
+    constexpr unsigned RW =
+        llvm::COFF::IMAGE_SCN_MEM_READ | llvm::COFF::IMAGE_SCN_MEM_WRITE;
+    Tail =
+        (S.Characteristics & RW) == RW && S.VirtualAddress >= Limit &&
+        S.PointerToRawData == S.VirtualAddress &&
+        uint64_t(S.VirtualAddress) + S.VirtualSize == ImageSize &&
+        endsAtKernelData(Image, uint64_t(S.PointerToRawData) + S.SizeOfRawData);
+  });
+  return Tail;
+}
+
 void mapRawBSS(BinaryImage &Image, const linux_arm64::KernelSymbols &Symbols,
                uint64_t ImageSize) {
-  if (!Symbols.EData || *Symbols.EData - Image.Base != Image.Raw.size() ||
-      !Symbols.BSSStart || !Symbols.BSSStop)
+  if (ImageSize > InvalidVA - Image.Base || ImageSize <= Image.Raw.size())
     return;
-  const va_t Begin = *Symbols.BSSStart, End = *Symbols.BSSStop;
-  if (Begin < *Symbols.EData || Begin >= End ||
-      ImageSize > InvalidVA - Image.Base || End > Image.Base + ImageSize)
+  va_t Begin = Image.Base + Image.Raw.size(), End = Image.Base + ImageSize;
+  if (Symbols.EData || Symbols.BSSStart || Symbols.BSSStop) {
+    if (!Symbols.EData || !Symbols.BSSStart || !Symbols.BSSStop ||
+        !endsAtKernelData(Image, *Symbols.EData - Image.Base) ||
+        *Symbols.BSSStart < *Symbols.EData || *Symbols.BSSStop > End)
+      return;
+    // A forced raw load keeps all file bytes. Only the unoccupied suffix
+    // can be mapped if a certificate covers the start of the EFI tail.
+    if (*Symbols.BSSStart < Begin && !hasRawEFITail(Image, ImageSize))
+      return;
+    Begin = std::max(Begin, *Symbols.BSSStart);
+    End = *Symbols.BSSStop;
+  } else if (!hasRawEFITail(Image, ImageSize)) {
+    return;
+  }
+  if (Begin >= End)
     return;
 
   Segment BSS;
@@ -1071,7 +1142,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
           Extent > Seg->Size - (Address - Seg->VA))
         return;
     } else if (Name == "kallsyms_names") {
-      if (!Seg || Address % 8)
+      if (!Seg || Address % 4)
         return;
     } else if (Name == "__hibernate_exit_text_start" ||
                Name == "__hyp_text_start") {
@@ -1097,13 +1168,13 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     // Android common 5.10 derives the instruction width from the vCPU.
     if (ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32)
       return Release.Android12;
-    // In 5.10 and 5.15 the same name denotes a private helper taking
-    // warn_cpu_offline. Only bind the public no-argument form on 6.1+.
+    // Before 5.19 the same name denotes a private helper taking
+    // warn_cpu_offline. The public wrapper takes no arguments.
     if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueue)
-      return Release.VoidSMPCallQueue;
-    // Android common keeps the single mm_struct * argument through 6.18.
+      return Release.atLeast(5, 19);
+    // arm64 dropped the explicit CPU number in 5.9.
     if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext)
-      return Release.Linux510 || Release.AndroidCommon;
+      return Release.atLeast(4, 4);
     // These signatures differ across Linux releases. Bind their 5.10 forms
     // when the banner identifies that ABI.
     return Release.Linux510 ||
@@ -1132,7 +1203,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
          ABI == AArch64LinuxRoutineABI::ListDeleteCheck) &&
         hasListPreserveMostFrame(Image, Entry, Size))
       Metadata.PreserveMostEntries.push_back(Entry);
-    Metadata.RoutineABIs.emplace(Entry, ABI);
+    Metadata.RoutineABIs.emplace(Entry, Release.signature(ABI));
     return true;
   };
   const auto recordColdPart = [&](const Symbol &Cold, const Symbol &Owner,
@@ -1262,12 +1333,17 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       publishUserReturnWork();
     }
   } else {
-    if (!isAArch64LinuxKernelImage(Image))
+    // Early arm64 EFI stubs have no separate mapping for the PE headers.
+    // Inspect the boot header supplied by the loader even in that layout.
+    if (!isAArch64LinuxKernelImage(Image) &&
+        !(Image.Format == BinaryFormat::COFF && ImageBytes.size() >= 64 &&
+          readLE<uint32_t>(&ImageBytes[MagicOffset]) == ImageMagic))
       return;
     const auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base);
     if (!Symbols)
       return;
-    Metadata.KallsymsRelativeBase = Image.Base + Symbols->RelativeBaseField;
+    if (Symbols->RelativeBaseField)
+      Metadata.KallsymsRelativeBase = Image.Base + *Symbols->RelativeBaseField;
     Metadata.HypPhysvirtOffset = Symbols->HypPhysvirtOffset;
     Metadata.UnnamedHypROData = Symbols->UnnamedHypROData;
     if (Symbols->ReadOnlyStart && Symbols->ReadOnlyEnd &&
@@ -1334,7 +1410,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
             linux_arm64::routineABI(Image.statedFunctionNameAt(Entry));
         Chosen && knownABI(*Chosen) &&
         (*Chosen != AArch64LinuxRoutineABI::UserReturnWork || *Chosen == ABI))
-      ABI = *Chosen;
+      ABI = Release.signature(*Chosen);
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.
   for (const auto &[Start, End] : Metadata.ReplacementRanges) {
