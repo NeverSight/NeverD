@@ -640,6 +640,12 @@ set_tests_properties(NeverDPythonSDKUnitTests PROPERTIES
   TIMEOUT 120
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
+if(TARGET neverd AND TARGET neverd_shared)
+  # The SDK tests and capability replay must use the same configured binaries.
+  set_property(TEST NeverDPythonSDKUnitTests APPEND PROPERTY ENVIRONMENT
+    "NEVERD_TEST_CLI=$<TARGET_FILE:neverd>"
+    "NEVERD_TEST_LIBNEVERD=$<TARGET_FILE:neverd_shared>")
+endif()
 
 add_test(
   NAME NeverDSimplifySurfaceAgreement
