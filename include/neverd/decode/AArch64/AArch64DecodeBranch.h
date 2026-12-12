@@ -5,10 +5,10 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Operand decode of the AArch64 control-flow and system classes: the
-/// canonical HINT #0 (NOP), the PC-relative and register branches
+/// Operand decode of the AArch64 control-flow and system classes: selected
+/// HINT aliases, the PC-relative and register branches
 /// (B/BL/B.cond/CBZ/CBNZ/TBZ/TBNZ/RET/BR/BLR) and BRK.  Reached from tryDecode
-/// in neverd/decode/AArch64/AArch64DecodeDispatch.h; decodeHintNop assumes its
+/// in neverd/decode/AArch64/AArch64DecodeDispatch.h; decodeHint assumes its
 /// class mask has already matched, while decodeControlFlow is the final
 /// dispatch step and carries its own per-form masks, returning false when the
 /// word belongs to no covered class at all. Include
@@ -28,14 +28,42 @@
 namespace neverd {
 namespace a64native {
 
-/// NOP (the canonical HINT #0).  Capstone renders it as the HINT alias
-/// with no operands; the lifter's HINT case emits a single NOP for any hint it
-/// does not special-case (YIELD/WFE/WFI/SEV/SEVL), which this is not.
-inline bool decodeHintNop(uint32_t Word, va_t Addr, cs_insn &Insn,
-                          cs_detail &Detail) {
+/// HINT aliases share an instruction id but not their implicit effects.
+/// Preserve the alias even for NOP: consumers also identify landing pads and
+/// padding by alias_id. Unknown hints must still take the full decoder.
+inline bool decodeHint(uint32_t Word, va_t Addr, cs_insn &Insn,
+                       cs_detail &Detail) {
+  unsigned Alias;
+  switch (Word) {
+  case 0xd503201fu:
+    Alias = AARCH64_INS_ALIAS_NOP;
+    break;
+#define NEVERD_A64_PAUTH_HINT(Name, Encoding, Id, Pointer, Modifier)           \
+  case Encoding:                                                               \
+    Alias = AARCH64_INS_ALIAS_##Name;                                          \
+    break;
+#define NEVERD_A64_PAUTH_STRIP_HINT(Name, Encoding, Id, Pointer)               \
+  NEVERD_A64_PAUTH_HINT(Name, Encoding, Id, Pointer, Zero)
+#include "neverd/ir/intrinsics/AArch64/AArch64PAuth.def"
+  default:
+    // BTI, BTI c, BTI j and BTI jc vary only in bits [7:6].
+    if ((Word & ~0xc0u) != 0xd503241fu)
+      return false;
+    Alias = AARCH64_INS_ALIAS_BTI;
+    break;
+  }
+
   cs_aarch64 &A = begin(Insn, Detail, Word, Addr, AARCH64_INS_HINT);
   Insn.is_alias = true;
-  A.op_count = 0;
+  Insn.alias_id = Alias;
+  if (Alias == AARCH64_INS_ALIAS_BTI && (Word & 0xc0u)) {
+    A.op_count = 1;
+    auto &Op = A.operands[0];
+    clearOp(Op);
+    Op.type = AARCH64_OP_SYSALIAS;
+    Op.sysop.sub_type = AARCH64_OP_BTI;
+    Op.sysop.alias.bti = static_cast<aarch64_bti>((Word >> 5) & 6u);
+  }
   return true;
 }
 

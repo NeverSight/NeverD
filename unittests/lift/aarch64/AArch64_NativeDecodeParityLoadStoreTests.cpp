@@ -13,6 +13,32 @@ namespace {
 using namespace neverd;
 using namespace neverd::a64_parity_test;
 
+TEST_F(A64NativeParity, OrderedGprTransfers) {
+  cs_insn Native{};
+  cs_detail Detail{};
+  // LDAR, STLR and LDAPR have no displacement or writeback. Exercise every
+  // Rn/Rt combination, including SP, ZR, register overlap and the W/X views.
+  for (uint32_t Base : {0x08dffc00u, 0x089ffc00u, 0x38bfc000u})
+    for (unsigned Size = 0; Size != 4; ++Size)
+      for (unsigned Regs = 0; Regs != 1024; ++Regs) {
+        const uint32_t Word = Base | (Size << 30) | Regs;
+        const bool Accepted =
+            a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail);
+        ASSERT_EQ(Accepted, Size >= 2) << std::hex << Word;
+        if (Accepted) {
+          EXPECT_FALSE(Detail.writeback);
+          ASSERT_EQ(
+              checkOneReuse(O, Native, Detail, Word, kParityOutcomeAddress),
+              "");
+        }
+      }
+
+  // An exclusive store or atomic RMW needs different operands and effects.
+  for (uint32_t Word : {0x8800fc41u, 0xb8a10042u, 0xf83fc000u})
+    EXPECT_FALSE(
+        a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail));
+}
+
 // Load/store register (unsigned immediate offset): all size x opc combinations
 // (covering the byte/half/word/dword widths, the sign-extending loads, and the
 // declined PRFM/UNALLOCATED slots), crossed with base/transfer register and

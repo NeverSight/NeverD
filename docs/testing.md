@@ -6976,7 +6976,12 @@ object cells do not qualify every linked image or transformation family.
 `NeverDAArch64DecodeValidityTests` verifies decoded illegal operands and the
 illegal-to-valid transition through full, light and native-fast routes, including
 direct permissive lifter calls. It also runs the existing independent Capstone
-parity sweeps with poisoned reused-buffer validity state. The SDK case requires
+parity sweeps with poisoned reused-buffer validity state. The HINT sweep
+compares alias ids and BTI operands in addition to LowIR; an ordinary NOP
+and a landing pad must not be confused just because both lift to a NOP.
+Ordered-transfer tests cover all W/X LDAR, STLR and LDAPR base and transfer
+registers, including SP and ZR, and check that narrow forms use full decode.
+The SDK case requires
 incomplete DIFF evidence and no invented flow/reference facts for the same bytes.
 `AArch64DecodeOccurrence` in that target covers PAC, authenticated loads and
 transfers, scalar/vector CPA, ordinary arithmetic, calls and NOP. It crosses
