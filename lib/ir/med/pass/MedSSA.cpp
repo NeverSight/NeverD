@@ -209,6 +209,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   std::set<int> NonEntryRootLiveIns;
   // How many leading ops of the function entry are its live-in copies.
   size_t EntrySeedPrefix = 0;
+  std::map<int, std::pair<MedVar, uint64_t>> SharedCxxStackFrames;
   std::vector<bool> IsRoot(N, false);
   auto AddRoot = [&](int Root) {
     if (Root < 0 || Root >= N || IsRoot[Root])
@@ -748,8 +749,22 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
             SEHFrameUse == LowSEHFrameUse::AnalysisIdentity
                 ? SEHFrameUse
                 : LowSEHFrameUse::InvocationIdentity);
-        if (!IsRoot[B])
+        if (!IsRoot[B]) {
+          // A catch can resume at a block that ordinary jumps reach too.
+          // Both paths have the same certified SP. Reconstruct it at the
+          // join, which the catch enters without executing a predecessor's
+          // PHI copies.
+          if (FrameBytes)
+            for (int Id : LiveIn[B]) {
+              const auto V = VarOfId.find(Id);
+              if (V == VarOfId.end() || !IsFullStackPointer(V->second))
+                continue;
+              SharedCxxStackFrames.emplace(
+                  B, std::make_pair(V->second, *FrameBytes));
+              break;
+            }
           continue;
+        }
         CxxContinuationRoots.insert(B);
         SEHProtected[B] = std::move(Protected);
         if (!Calls.empty())
@@ -1084,6 +1099,17 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     PhiLiveIn = std::move(LiveIn);
   }
 
+  for (const auto &[BlockId, Frame] : SharedCxxStackFrames) {
+    const auto &[Stack, FrameBytes] = Frame;
+    MedBlock &Block = Func.Blocks[BlockId];
+    MedOp Restore;
+    Restore.Opcode = NdOp::INT_SUB;
+    Restore.Output = Stack;
+    Restore.addInput(Stack);
+    Restore.addInput(MedVar::makeConst(FrameBytes, TRI.PointerSize));
+    Restore.Addr = Block.StartAddr;
+    Block.Ops.insert(Block.Ops.begin(), Restore);
+  }
   RegistrationRoots.seedSEHParentFrames(Func);
 
   // Step 2: Compute dominance frontiers
@@ -1428,7 +1454,9 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           CxxThrowingCalls.count({F.B, Op.Addr}))
         for (int Id : SEHTrackedIds)
           CxxCallVersions[{F.B, Op.Addr}][Id] = GetVersion(Id);
-      const bool RuntimeCoordinate = hasValidRegistrationRootShape(Op);
+      const bool RuntimeCoordinate =
+          hasValidRegistrationRootShape(Op) ||
+          (OpIndex == 0 && SharedCxxStackFrames.count(F.B));
       for (uint8_t I = 0; I < Op.NumInputs; ++I) {
         // A runtime coordinate defines a new frame value independently of an
         // incoming machine register, including at a resumed parent block.

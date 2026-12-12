@@ -1387,6 +1387,33 @@ TEST(MedCxxContinuationFrame, CatchResumeKeepsAJumpToASharedEpilogue) {
   EXPECT_EQ(entrySPOffset(Med, Load->Inputs[0]), -100);
 }
 
+TEST(MedCxxContinuationFrame, CatchCanEnterTheSharedEpilogueDirectly) {
+  // Both the jump at 0x20 and a catch that returns 0x30 reach the load.
+  // Only the jump executes a predecessor of the epilogue.
+  auto Image = makeFixedSEHFrameImage();
+  auto &Code = Image.Segments.front().Data;
+  Code[0x20] = 0xeb;
+  Code[0x21] = 0x0e;
+  auto Low = makeFixedCxxContinuationFrame(Image);
+  const va_t Catch = Low.CxxContinuationEntries.front().SourceEntry;
+  Low.CxxContinuationEntries.push_back(
+      {Low.Entry + 0x30, Catch, Catch + 0x20, 8});
+  auto Med = LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+  ASSERT_TRUE(verifyMedFunc(Med, "cxx-shared-continuation-frame"));
+  auto Join = llvm::find_if(Med.Blocks, [&](const MedBlock &Block) {
+    return Block.StartAddr == Low.Entry + 0x30;
+  });
+  ASSERT_NE(Join, Med.Blocks.end());
+  ASSERT_GE(Join->Preds.size(), 2u);
+  const auto Load = llvm::find_if(
+      Join->Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::LOAD; });
+  ASSERT_NE(Load, Join->Ops.end());
+  // A runtime return to the block skips all the ordinary PHI copies.
+  for (auto &Phi : Join->Phis)
+    Phi.Args.clear();
+  EXPECT_EQ(entrySPOffset(Med, Load->Inputs[0]), -100);
+}
+
 TEST(MedCxxContinuationFrame, ProtectedSourcesFollowCompactedBlockIdentities) {
   for (bool Synchronous : {false, true}) {
     SCOPED_TRACE(Synchronous);
