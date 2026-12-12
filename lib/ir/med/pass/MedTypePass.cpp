@@ -2546,6 +2546,18 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
   }
 
   const auto Parameters = sourceABIParameters(Hint);
+  if (Func.AArch64SVEContextRestore && Parameters.empty() &&
+      Hint.ReturnType->Kind == NdTypeKind::Void) {
+    // A naked continuation uses the physical register bank. The registers
+    // read by its assembly do not require C parameter bindings.
+    Func.Params.clear();
+    Func.TypedParams.clear();
+    Func.ReturnType = Hint.ReturnType;
+    Func.DefinedReturnBytes = 0;
+    Func.SourceTypeHint = std::move(Hint);
+    Func.SourceParametersBound = true;
+    return;
+  }
   auto RegisterParameter = [&](uint64_t Register) -> int {
     for (size_t I = 0; I < Parameters.size(); ++I) {
       const auto &L = Parameters[I].Location;

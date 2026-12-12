@@ -9535,6 +9535,42 @@ int main(void) {
         }
 }
 
+TEST(LLVMCValues, MaskedJoinObservesOnlySelectedCallResultBits) {
+  using namespace llvm;
+  for (unsigned Mask : {1u, 255u, 257u, 511u}) {
+    SCOPED_TRACE(Mask);
+    LLVMContext Context;
+    Module Module("masked-join", Context);
+    Module.setDataLayout("e-p:64:64");
+    auto *I32 = Type::getInt32Ty(Context);
+    auto *F = Function::Create(FunctionType::get(I32, {I32}, false),
+                               GlobalValue::ExternalLinkage, "masked", Module);
+    auto *Entry = BasicBlock::Create(Context, "entry", F);
+    auto *Call = BasicBlock::Create(Context, "call", F);
+    auto *Exit = BasicBlock::Create(Context, "exit", F);
+    IRBuilder<> B(Entry);
+    B.CreateCondBr(B.CreateIsNull(F->getArg(0)), Exit, Call);
+    B.SetInsertPoint(Call);
+    auto *Upper = neverd::llvm_source_unknown::createEntrySeed(B, I32);
+    auto Byte = Module.getOrInsertFunction("read_byte", B.getInt8Ty(), I32);
+    auto *Low = B.CreateZExt(B.CreateCall(Byte, {F->getArg(0)}), I32);
+    auto *Combined = B.CreateOr(B.CreateAnd(Upper, ~255u), Low);
+    B.CreateBr(Exit);
+    B.SetInsertPoint(Exit);
+    auto *Joined = B.CreatePHI(I32, 2);
+    Joined->addIncoming(B.getInt32(1), Entry);
+    Joined->addIncoming(Combined, Call);
+    B.CreateRet(B.CreateAnd(Joined, Mask));
+    ASSERT_FALSE(verifyModule(Module, &errs()));
+    std::string Source;
+    raw_string_ostream OS(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, OS, {}));
+    EXPECT_EQ(Source.find("__builtin_trap") != std::string::npos, Mask > 255)
+        << Source;
+    EXPECT_NE(Source.find("read_byte("), std::string::npos) << Source;
+  }
+}
+
 TEST(LLVMCValues, IntegerSlicesKeepCallsVolatileReadsAndWholeWordStores) {
   using namespace llvm;
   LLVMContext Context;

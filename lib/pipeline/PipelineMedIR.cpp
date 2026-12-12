@@ -300,6 +300,11 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   } else if (ABI == AArch64LinuxRoutineABI::PageTableEntry) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"pte", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::MemoryCopy) {
+    Hint.ReturnType = NdType::makePtr();
+    Hint.Parameters = {{"dest", NdType::makePtr()},
+                       {"src", NdType::makePtr()},
+                       {"count", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::ClearPage) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"to", NdType::makePtr()}};
@@ -353,6 +358,36 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"preempt", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::TLBRemoveTable) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"tlb", NdType::makePtr(NdType::makeNamedRecord("mmu_gather"))},
+        {"table", NdType::makePtr(NdType::makeVoid())}};
+  } else if (ABI == AArch64LinuxRoutineABI::GetSafePage) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"gfp_mask", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::MoveHugePMD) {
+    const auto PMD = NdType::makePtr(NdType::makeVoid());
+    Hint.ReturnType = NdType::makeInt(1, false);
+    Hint.Parameters = {
+        {"vma", NdType::makePtr(NdType::makeNamedRecord("vm_area_struct"))},
+        {"old_addr", Word},
+        {"new_addr", Word},
+        {"old_pmd", PMD},
+        {"new_pmd", PMD}};
+  } else if (ABI == AArch64LinuxRoutineABI::ListAddCheck ||
+             ABI == AArch64LinuxRoutineABI::ListDeleteCheck) {
+    const auto Node = NdType::makePtr(NdType::makeNamedRecord("list_head"));
+    Hint.ReturnType = NdType::makeInt(1, false);
+    Hint.Parameters = {{"entry", Node}};
+    if (ABI == AArch64LinuxRoutineABI::ListAddCheck) {
+      Hint.Parameters.push_back({"prev", Node});
+      Hint.Parameters.push_back({"next", Node});
+    }
+  } else if (ABI == AArch64LinuxRoutineABI::FortifyPanicSizes) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"reason", NdType::makeInt(1, false)}, {"avail", Word}, {"size", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::FortifyPanic) {
     auto Character = NdType::makeInt(1, false);
     Character->SourceName = "char";
@@ -1825,6 +1860,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       auto Hint = SourceHints.find(MF.Entry);
       if (Hint != SourceHints.end())
         MF.SourceTypeHint = *Hint->second;
+      else if (MF.AArch64SVEContextRestore && Opts.usesSourceDeclarations() &&
+               Img.AArch64LinuxKernel &&
+               Img.AArch64LinuxKernel->ColdContinuations.contains(MF.Entry))
+        // A separately requested fragment has no C caller or result. Only
+        // bind the entry after its physical replay has been verified.
+        MF.SourceTypeHint =
+            linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
       Converted[I] = 1;
     } catch (const LowToMedConversionError &Error) {
       ConversionErrors[I] = Error.what();

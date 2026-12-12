@@ -123,7 +123,14 @@ enum class AArch64LinuxRoutineABI {
   FortifyPanic,
   FinishTaskSwitch,
   FlushSMPCallQueue,
-  CPUIdleSelect
+  CPUIdleSelect,
+  FortifyPanicSizes,
+  TLBRemoveTable,
+  GetSafePage,
+  MoveHugePMD,
+  ListAddCheck,
+  ListDeleteCheck,
+  MemoryCopy
 };
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
@@ -149,6 +156,7 @@ struct AArch64LinuxKernelMetadata {
   va_t TableStart = 0;
   uint64_t TableSize = 0;
   bool Android12 = false;
+  bool Android13HostSetup = false;
   /// Sorted by patch site. Records contain a control transfer in either arm.
   std::vector<AArch64LinuxAlternative> Alternatives;
   /// Sorted by patch site. Each NOP or B can be installed by its static key.
@@ -173,6 +181,15 @@ struct AArch64LinuxKernelMetadata {
   }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
+  /// Linux list slow paths compiled with the preserve_most calling convention.
+  std::vector<va_t> PreserveMostEntries;
+  /// Separate code fragments which branch back into their owner's frame.
+  struct ColdContinuation {
+    va_t End;
+    va_t Owner;
+    uint64_t OwnerSize;
+  };
+  std::map<va_t, ColdContinuation> ColdContinuations;
 
   /// Input prefix (including x0) for each named nVHE dispatch table slot.
   struct KVMHostCall {

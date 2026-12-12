@@ -793,10 +793,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   // — when the latch is ordered before the header, EDX.5's alloca is missing
   // and getVar falls back to the wide RDX register, which still holds the
   // loop-entry INT_MIN, folding the max back to its initial value.
-  // Op outputs that are live-ins (SSAVer == 0) must NOT be pre-created here:
-  // those are resolved through the parameter / entry-register path in getVar
-  // (which keys off `!HasLocalDef && SSAVer == 0`), and creating an alloca for
-  // them would shadow the incoming argument with an uninitialized slot.
+  // The first local write can also have version zero. Reserve its slot
+  // before a physically earlier block reads it. Leave entry copies to
+  // getVar's parameter / incoming-register path to avoid shadowing live-ins.
   //
   // Unwritten output storage is unrecovered machine state. Source views keep
   // a distinct entry seed, so a cross-block read cannot manufacture a zero or
@@ -814,9 +813,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     auto *Ty = sizeToType(Out.Size);
     VarAllocs[Key] = AllocBuilder.CreateAlloca(Ty, nullptr, Out.display());
   };
-  auto preCreateOpAlloca = [&](const MedVar &Out) {
-    if (Out.isConst() || Out.Size == 0 || Out.SSAVer == 0)
+  auto preCreateOpAlloca = [&](const MedOp &Op, bool EntryBlock) {
+    const auto &Out = Op.Output;
+    if (Out.isConst() || Out.Size == 0)
       return;
+    if (Out.SSAVer == 0) {
+      if (EntryBlock || MutablePlan || Out.Kind != MedVar::Reg)
+        return;
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].Id == Out.Id)
+        return;
+    }
     auto Key = std::make_pair(Out.Id, Out.SSAVer);
     if (VarAllocs.find(Key) != VarAllocs.end())
       return;
@@ -838,7 +845,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         preCreatePhiAlloca(Phi.Output);
     for (auto &Op : Blk.Ops)
       if (!AArch64ReturnProtectionOps.contains(&Op))
-        preCreateOpAlloca(Op.Output);
+        preCreateOpAlloca(Op, &Blk == &Func.Blocks.front());
   }
   for (const MedCallClobber &Clobber : Func.CallClobbers)
     preCreatePhiAlloca(Clobber.Value);

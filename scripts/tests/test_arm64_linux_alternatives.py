@@ -1086,8 +1086,139 @@ def check_cold_fragment(neverd, folder, start, base):
             if continuation:
                 assert ".cold" not in text and "__builtin_trap" not in text, text
                 assert re.search(r"\+ (?:0x25|37)\b", text), text
+                proc = subprocess.run([neverd, "decompile", str(path), "--no-debug", *route,
+                                       f"--func={base + cold:#x}", "-o", str(output)],
+                                      text=True, capture_output=True)
+                assert proc.returncode == 0, proc.stderr
+                part = output.read_text()
+                assert "naked" in part and "void split_cold(" in part, part
+                assert f"b __neverd_aarch64_code_{base + owner + 8:x}" in part, part
             else:
                 assert name in text and name.replace(".", "_") + "(" in text, text
+
+
+def check_stripped_nvhe(neverd, folder, start):
+    # Older Images retain the section bounds and omit the nVHE function
+    # symbols. The next signed frame is the direct target of the earlier BL.
+    setup, transfer, owner, other = (start + n for n in (0xC0, 0x120, 0x138, 0x180))
+    path, output = folder / "nvhe.Image", folder / "nvhe.c"
+    symbols = [(setup, "Tsetup"), (transfer, "T__hyp_text_start"),
+               (other + 8, "T__hyp_text_end"), (start + 0x200, "D__hyp_rodata_start"),
+               (start + 0x220, "D__hyp_rodata_end")]
+
+    def source(entry):
+        result = subprocess.run([neverd, "decompile", str(path), "--loader=binary",
+                                 "--processor=aarch64", *route, f"--func={entry:#x}",
+                                 "-o", str(output)], capture_output=True, text=True)
+        assert not result.returncode, result.stderr
+        return output.read_text()
+
+    for version, target in (("5.10.0-android13-1", owner), ("5.15.0-android13-2", owner),
+                            ("5.15.0-android14-3", other)):
+        data = make_image(start, contexts=True, extra_symbols=symbols, version=version)
+        struct.pack_into("<Q", data, 16, 0x4000)
+        # Selector 2 is __pkvm_init in this setup ABI. Supply exactly x1..x5.
+        struct.pack_into("<10I", data, setup, BTI, 0x52800040, 0x72B8C000,
+                         0xD2800021, 0xD2800042, 0xD2800063, 0xD2800084, 0xD28000A5,
+                         0xD4000002, RET)
+        struct.pack_into("<6I", data, transfer, BTI, PUSH_LR,
+                         branch(transfer + 8, target) | 1 << 31,
+                         0xAA0003EA, 0xD2800080, 0xD63F0140)  # mov x10,x0; mov x0,#4; blr x10
+        struct.pack_into("<6I", data, owner, PACIASP, PUSH_LR, 0xD2800540, POP_LR, AUTIASP, RET)
+        struct.pack_into("<2I", data, other, BTI, RET)
+        path.write_bytes(data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            service = source(setup)
+            assert ' __asm__("x5")' in service, service
+            assert (' __asm__("x6")' in service) == (target == other), service
+            view = source(transfer)
+            assert "__neverd_aarch64_raw_call(" in view, view
+            assert bool(re.search(r"\breturn\b", view)) == (target == other), view
+
+
+def check_register_state(neverd, folder, start, base, *, elf=False):
+    # Physical order differs from dominance order. The first definition
+    # of w10 is a subregister view in the last block.
+    select, caller, slow, copy, move, checked, panic, part, hot = (
+        start + i for i in (0xC0, 0xF0, 0x120, 0x180, 0x1B0, 0x1C0, 0x1F0, 0x210, 0x240))
+    reordered = (BTI, branch(select + 4, select + 20),
+                 0xF100003F, 0x1A8A03E0, RET,  # cmp x1, #0; csel w0, wzr, w10, eq
+                 0xF940000A, 0xD34D354A, branch(select + 28, select + 8))
+    across = (BTI, PUSH_LR, 0xAA0003E9, branch(caller + 12, slow) | 1 << 31,
+              0xF9000129, POP_LR, RET)  # mov x9,x0; bl slow; str x9,[x9]
+    # preserve_most saves x9..x15. The negative case omits one restore.
+    frame = (PACIASP, 0xF81B0FEF, 0xA90137EE, 0xA9022FEC, 0xA90327EA,
+             0xA9047BFD, 0xD2800029, 0x52800020, 0xA9447BFD,
+             0xA94327EA, 0xA9422FEC, 0xA94137EE, 0xF84507EF, AUTIASP, RET)
+    # A preceding call clobbers the argument bank. All three memcpy
+    # arguments are established afterwards even if the routine is a stub.
+    copied = (BTI, PUSH_LR, branch(copy + 8, slow) | 1 << 31,
+              0xD2800800, 0xD2801001, 0x52801002, branch(copy + 24, move) | 1 << 31,
+              POP_LR, RET)
+    fatal = (BTI, PUSH_LR, 0x52800040, 0xD2800081, 0xD2800102,
+             branch(checked + 20, panic) | 1 << 31)
+    tables, alloc, remove, huge = (start + i for i in (0x260, 0x2A8, 0x2B0, 0x2B8))
+    # The three calls take one, two and five arguments respectively.
+    table_calls = (BTI, PUSH_LR, 0x52800040, branch(tables + 12, alloc) | 1 << 31,
+                   0xAA0003E1, 0xD2800200, branch(tables + 24, remove) | 1 << 31,
+                   0xD2800200, 0xD2800041, 0xD2800062, 0xD2800083, 0xD28000A4,
+                   branch(tables + 48, huge) | 1 << 31, 0x12000000, POP_LR, RET)
+    bodies = [(select, "reordered", reordered), (caller, "across", across),
+              (tables, "table_calls", table_calls), (alloc, "get_safe_page", (BTI, RET)),
+              (remove, "tlb_remove_table", (BTI, RET)), (huge, "move_huge_pmd", (BTI, RET)),
+              (slow, "__list_del_entry_valid_or_report", frame),
+              (copy, "copy_call", copied), (move, "__memcpy", (BTI, RET)),
+              (checked, "size_failure", fatal), (panic, "__fortify_panic", (BTI, 0xD61F0200)),
+              (hot, "split", (BTI, 0xAA0003F6, branch(hot + 8, part), 0xF9000028, RET))]
+    symbols = [(at, "T" + name) for at, name, _ in bodies]
+    symbols += [(slow + 4 * len(frame), "tafter_slow"),
+                (part, "tsplit.cold"), (part + 8, "tneighbor")]
+    data = make_image(start, contexts=True, version="6.18.0-android17-5-fixture",
+                      modern_kallsyms=True, extra_symbols=symbols)
+    for at, _, ops in bodies:
+        struct.pack_into(f"<{len(ops)}I", data, at, *ops)
+    struct.pack_into("<I", data, checked + 4 * len(fatal), 0xFFFFFFFF)
+    struct.pack_into("<II", data, part, 0xF94002C8, branch(part + 4, hot + 12))
+    path = folder / ("state.vmlinux" if elf else "state.Image")
+    output = folder / "state.c"
+    options = [] if elf else ["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+
+    def write():
+        entries = [(name, 0x12, 1, at, 4 * len(ops)) for at, name, ops in bodies]
+        path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=entries)
+                         if elf else data)
+
+    def decompile(entry):
+        proc = subprocess.run([neverd, "decompile", str(path), *options, *route, "--no-debug",
+                               f"--func={base + entry:#x}", "-o", str(output)],
+                              text=True, capture_output=True)
+        assert not proc.returncode, proc.stderr
+        return output.read_text()
+
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        write()
+        view = decompile(select)
+        assert "__builtin_trap" not in view and re.search(r">> (?:13|0xD)\b", view), view
+        view = decompile(caller)
+        assert "__list_del_entry_valid_or_report(" in view and "__builtin_trap" not in view, view
+        for entry, name in ((copy, "__memcpy"), (checked, "__fortify_panic")):
+            view = decompile(entry)
+            assert "__builtin_trap" not in view, view
+            assert re.search(rf"(?m)^ +[^\n;]*{name}\([^\n;,]+,[^\n;,]+,[^\n;,]+\);", view), view
+        view = decompile(tables)
+        assert "__builtin_trap" not in view, view
+        for helper, arity in (("get_safe_page", 1), ("tlb_remove_table", 2), ("move_huge_pmd", 5)):
+            actual = re.search(rf"(?m)^ +[^;\n]*\b{helper}\(([^;\n]*)\)", view)
+            assert actual and actual[1].count(",") == arity - 1, view
+        if not elf:
+            view = decompile(part)
+            assert "naked" in view and "ldr x8, [x22]" in view and "__builtin_trap" not in view, view
+            assert f"b __neverd_aarch64_code_{base + hot + 12:x}" in view, view
+        struct.pack_into("<I", data, slow + 9 * 4, NOP)
+        write()
+        view = decompile(caller)
+        assert "__builtin_trap" in view, view
+        struct.pack_into("<I", data, slow + 9 * 4, frame[9])
 
 
 def check_kernel_calls(neverd, folder, start, base, *, elf=False):
@@ -1442,6 +1573,9 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         check_raw_kernel_platform(args.neverd, Path(directory))
         check_cold_fragment(args.neverd, Path(directory), 0x220, 0x530000)
+        check_stripped_nvhe(args.neverd, Path(directory), 0x140)
+        check_register_state(args.neverd, Path(directory), 0x140, 0)
+        check_register_state(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_kernel_calls(args.neverd, Path(directory), 0x140, 0)
         check_kernel_calls(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_calls(args.neverd, Path(directory), 0x140, 0)

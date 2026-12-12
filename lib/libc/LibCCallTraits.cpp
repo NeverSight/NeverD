@@ -560,7 +560,8 @@ bool isIndirectCallDispatchThunk(std::string_view Name) {
 namespace {
 bool isNoReturnKernelRoutine(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
-         ABI == AArch64LinuxRoutineABI::FortifyPanic;
+         ABI == AArch64LinuxRoutineABI::FortifyPanic ||
+         ABI == AArch64LinuxRoutineABI::FortifyPanicSizes;
 }
 
 /// A routine \p Imp's module exports under a name a program may also give a
