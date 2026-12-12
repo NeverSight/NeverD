@@ -16,9 +16,12 @@
 #if defined(__APPLE__)
 #define NEVERD_SYMBOL(name) _##name
 #define NEVERD_LOCAL(name) L##name
+/* Mach-O SUBTRACTOR relocations need a symbol-table entry for the LSDA. */
+#define NEVERD_LSDA _neverd_eh_lsda
 #else
 #define NEVERD_SYMBOL(name) name
 #define NEVERD_LOCAL(name) .L##name
+#define NEVERD_LSDA NEVERD_LOCAL(neverd_eh_lsda)
 #endif
         .text
         .globl  NEVERD_SYMBOL(neverd_eh_invoke)
@@ -30,10 +33,10 @@ NEVERD_SYMBOL(neverd_eh_invoke):
         .cfi_startproc
 #if defined(__APPLE__)
         .cfi_personality 155, NEVERD_SYMBOL(neverd_eh_personality)
-        .cfi_lsda 16, NEVERD_LOCAL(neverd_eh_lsda)
+        .cfi_lsda 16, NEVERD_LSDA
 #else
         .cfi_personality 0x9b, DW.ref.neverd_eh_personality
-        .cfi_lsda 0x1b, NEVERD_LOCAL(neverd_eh_lsda)
+        .cfi_lsda 0x1b, NEVERD_LSDA
 #endif
         pushq   %rbx
         .cfi_def_cfa_offset 16
@@ -80,10 +83,10 @@ NEVERD_LOCAL(neverd_eh_landing):
         .section .rodata
 #endif
         .p2align 2
-NEVERD_LOCAL(neverd_eh_lsda):
-        .long   NEVERD_LOCAL(neverd_eh_call_begin) - NEVERD_LOCAL(neverd_eh_lsda)
-        .long   NEVERD_LOCAL(neverd_eh_call_end) - NEVERD_LOCAL(neverd_eh_lsda)
-        .long   NEVERD_LOCAL(neverd_eh_landing) - NEVERD_LOCAL(neverd_eh_lsda)
+NEVERD_LSDA:
+        .long   NEVERD_LOCAL(neverd_eh_call_begin) - NEVERD_LSDA
+        .long   NEVERD_LOCAL(neverd_eh_call_end) - NEVERD_LSDA
+        .long   NEVERD_LOCAL(neverd_eh_landing) - NEVERD_LSDA
 
 #if !defined(__APPLE__)
         .hidden DW.ref.neverd_eh_personality
