@@ -1293,24 +1293,26 @@ Open, in order:
   `__GSHandlerCheck_EH`. Both require checking during search and unwind.
   Both plain-C views retain the metadata and emit a compiler error for those
   frames until the C runtime bridge can perform the original cookie check.
-- **Go whole-image C validity (12-11).** Fixed: the Go 1.26.5 linux-amd64,
-  linux-arm64 and windows-amd64 units the CLI writes compile in both views
-  (`clang -fsyntax-only`; LLVM C had 11 errors, HighC 31 plus one). LLVM C
-  counts no call's arguments by a Go signature (a shape method's dictionary
-  was dropped), converts an address a syscall register takes, copies a
-  partial wide record store's bytes and bit-casts a whole one; HighC converts
-  pointer-printed values for integer destinations and hands a wrapper's
-  claim on only at machine calls. Open: (1) `reflect.funcLayout` and
-  `runtime.(*Frames).Next` take 12 parameters in both views where their
-  callers set two, whose others pass as unknown-state traps (an arity the
-  Go call contract leaves wide where it reads no growth-path spills);
-  (2) fixed: `neverd_decompile_all` on a session that has not loaded the
-  image has no local types, and HighC printed Go records by their Go names
-  (`internal/abi.Type*`), 1522 errors, now 0; (3) fixed: HighC of a go1.27.2 fixture had 16
-  errors where a function its debug information gives one result
-  (`internal/runtime/sys.OnesCount64`, `runtime.extractHeapBitsSmall`)
-  returned a three-word record its declaration did not, and callers took
-  `.field_0` of the scalar. The darwin units need a macOS SDK to check.
+- **Go whole-image C validity.** Go 1.26.5 Linux amd64, Linux arm64 and
+  Windows amd64 corpus units compile in both C views. On Darwin the arm64
+  symbolized and stripped images and the stripped Intel image passed C11
+  syntax checks against macOS SDK 14.5 in both views. The six Darwin units
+  previously produced 25 compiler errors in total. Import declarations,
+  variadic stub identification, and record tags now agree with the SDK.
+  These are whole-image syntax checks. Execution coverage comes from the
+  linked source fixtures described in docs/testing.md.
+- **Go mixed register and stack results.** On Linux amd64 with DWARF,
+  both C views represent the distinct result areas of
+  `runtime.(*Frames).Next`, `reflect.funcLayout` and `reflect.newAbiDesc`.
+  Callers allocate storage for the stack results and consume the proved
+  result registers. A linked fixture on Go 1.20.14 and 1.26.5 checks both
+  result paths. Stripped bodies with indistinguishable machine code may
+  implement different result signatures. Without evidence for the result
+  boundaries the mixed-result projection remains unavailable.
+- **Go record names and register results.** HighC uses C record identifiers
+  even when `neverd_decompile_all` has no session image. The Go 1.27.2
+  `internal/runtime/sys.OnesCount64` and `runtime.extractHeapBitsSmall`
+  fixture uses matching declarations, definitions and result projections.
 - **LLVM C bit casts of undef.** Fixed: when a scalar floating-point bit
   cast has no temporary, the generated C reads the zero chosen for LLVM
   undef in the destination type. Both directions compile and run in
