@@ -55,22 +55,26 @@ void FunctionGraph::build(
 
   Leader.assign(N, 0);
   auto Mark = [&](va_t Address) {
-    if (const uint32_t I = indexOf(Instructions, Address); I != UINT32_MAX)
+    const uint32_t I = indexOf(Instructions, Address);
+    if (I != UINT32_MAX)
       Leader[I] = 1;
+    return I;
   };
   Leader[0] = 1;
-  Mark(Function.Entry);
+  const uint32_t EntryInstruction = Mark(Function.Entry);
   for (va_t Address : Function.ExceptionEntries)
     Mark(Address);
   for (const auto &[Jump, Targets] : CaseTargets)
     for (va_t Target : Targets)
       Mark(Target);
+  // Until the blocks are numbered, keep the destination index of each
+  // direct jump in the slot that will hold the jump's own block number.
+  BlockOf.resize(N);
   for (uint32_t I = 0; I < N; ++I) {
     const ExploredInstruction &Insn = Instructions[I];
     const bool Jumps = Insn.Leaves == Transfer::Jump ||
                        Insn.Leaves == Transfer::ConditionalJump;
-    if (Jumps && !Insn.LeavesFunction)
-      Mark(Insn.Target);
+    BlockOf[I] = Jumps && !Insn.LeavesFunction ? Mark(Insn.Target) : UINT32_MAX;
     // Whatever follows an instruction that can send control elsewhere, or
     // does not adjoin the next one, starts a block.
     if (I + 1 < N && (Insn.Leaves != Transfer::None || Insn.CallNeverReturns ||
@@ -79,14 +83,16 @@ void FunctionGraph::build(
       Leader[I + 1] = 1;
   }
 
-  BlockOf.assign(N, NoBlock);
   for (uint32_t I = 0; I < N;) {
     Block B;
     B.First = I;
     const uint32_t Id = static_cast<uint32_t>(Blocks.size());
-    do
+    // A direct jump always ends its block. Save its target before
+    // replacing instruction indices with block numbers.
+    do {
+      B.Taken = BlockOf[I];
       BlockOf[I++] = Id;
-    while (I < N && !Leader[I]);
+    } while (I < N && !Leader[I]);
     B.Count = I - B.First;
     Blocks.push_back(B);
   }
@@ -95,7 +101,8 @@ void FunctionGraph::build(
     return I == UINT32_MAX ? NoBlock : BlockOf[I];
   };
 
-  Entry = BlockAt(Function.Entry);
+  if (EntryInstruction != UINT32_MAX)
+    Entry = BlockOf[EntryInstruction];
   for (va_t Address : Function.ExceptionEntries)
     if (const uint32_t B = BlockAt(Address); B != NoBlock)
       Blocks[B].ExceptionEntry = true;
@@ -106,10 +113,8 @@ void FunctionGraph::build(
   for (Block &B : Blocks) {
     const uint32_t LastIndex = B.First + B.Count - 1;
     const ExploredInstruction &Last = Instructions[LastIndex];
-    const bool Jumps = Last.Leaves == Transfer::Jump ||
-                       Last.Leaves == Transfer::ConditionalJump;
-    if (Jumps && !Last.LeavesFunction)
-      B.Taken = BlockAt(Last.Target);
+    if (B.Taken != NoBlock)
+      B.Taken = BlockOf[B.Taken];
     if (fallsThrough(Last) && LastIndex + 1 < N &&
         Last.Address + Last.Size == Instructions[LastIndex + 1].Address)
       B.Next = BlockOf[LastIndex + 1];

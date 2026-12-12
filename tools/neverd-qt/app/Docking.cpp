@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QStyle>
+#include <QStyleOptionTab>
 #include <QTimer>
 #include <QToolButton>
 #include <QVariantAnimation>
@@ -43,6 +44,7 @@
 #include <kddockwidgets/core/DockWidget.h>
 #include <kddockwidgets/core/Draggable_p.h>
 #include <kddockwidgets/core/FloatingWindow.h>
+#include <kddockwidgets/core/Group.h>
 #include <kddockwidgets/core/MainWindow.h>
 #include <kddockwidgets/core/Separator.h>
 #include <kddockwidgets/core/TabBar.h>
@@ -77,7 +79,7 @@ constexpr int SeparatorHoverDelayMs = 300;
 constexpr int SeparatorFadeInMs = 150;
 constexpr int SeparatorFadeOutMs = 100;
 // Docked windows reach the window's sides and bottom.  The gap above the
-// first row of tabs keeps inactive tabs apart from the toolbar of their color.
+// first row of tabs separates it from the toolbar.
 constexpr QMargins DockAreaMargins(0, 5, 0, 0);
 
 QPointer<KDDockWidgets::QtWidgets::FloatingWindow> DockDragSource;
@@ -127,6 +129,14 @@ void endDockDrag() {
 class DockGroup final : public KDDockWidgets::QtWidgets::Group {
 public:
   using Group::Group;
+
+  void init() override {
+    Group::init();
+    // Moving between panes changes their active marks without changing tabs.
+    auto *tabs = KDDockWidgets::QtCommon::View_qt::asQWidget(group()->tabBar());
+    connect(this, &Group::isFocusedChanged, tabs,
+            qOverload<>(&QWidget::update));
+  }
 
 protected:
   void paintEvent(QPaintEvent *) override {}
@@ -259,6 +269,12 @@ public:
   }
 
 protected:
+  void initStyleOption(QStyleOptionTab *option, int index) const override {
+    TabBar::initStyleOption(option, index);
+    // A dock tab is active with its pane, not with the whole main window.
+    option->state.setFlag(QStyle::State_Active, tabBar()->group()->isFocused());
+  }
+
   void contextMenuEvent(QContextMenuEvent *event) override {
     const int index = event->reason() == QContextMenuEvent::Keyboard
                           ? currentIndex()

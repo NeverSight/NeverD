@@ -145,7 +145,8 @@ enum CodeRole : int {
   Variable,
   Constant,
   Punctuation,
-  Preprocessor
+  Preprocessor,
+  FoldSummary
 };
 
 QColor codeColor(int role) {
@@ -155,7 +156,8 @@ QColor codeColor(int role) {
       ColorRole::CodeNumber,      ColorRole::CodeString,
       ColorRole::CodeComment,     ColorRole::CodeFunction,
       ColorRole::CodeVariable,    ColorRole::CodeConstant,
-      ColorRole::CodePunctuation, ColorRole::CodePreprocessor};
+      ColorRole::CodePunctuation, ColorRole::CodePreprocessor,
+      ColorRole::CodeFoldMarker};
   return Theme::instance().color(
       Map[role >= 0 && role < int(std::size(Map)) ? role : 0]);
 }
@@ -1733,12 +1735,13 @@ void CodeText::rebuildLines(bool append) {
       const int length =
           std::min(end, int(lineStarts_[index] + line.styled.text.size())) -
           begin;
-      // The summary reads as a comment over the fold tint.
+      // Only the summary, including its ellipsis, shares the gutter arrow's
+      // ink. Real comments and the code before an inline fold keep theirs.
       QVector<StyledSpan> spans;
       for (const auto &span : line.styled.spans)
         if (span.start + span.length <= column || span.start >= column + length)
           spans.append(span);
-      spans.append({column, length, Comment, std::nullopt});
+      spans.append({column, length, FoldSummary, std::nullopt});
       std::sort(spans.begin(), spans.end(),
                 [](const StyledSpan &a, const StyledSpan &b) {
                   return a.start < b.start;
@@ -2315,7 +2318,12 @@ CodeText::Row CodeText::rowAt(int index, const RowsContext &context) const {
   row.text = line.styled.text;
   row.spans = line.styled.spans;
   row.current = index == cursorLine_;
-  row.tinted = !row.current && (marked_.contains(index) || line.folded);
+  if (!row.current) {
+    if (marked_.contains(index))
+      row.tint = ColorRole::CodeLinkedLine;
+    else if (line.folded)
+      row.tint = ColorRole::CodeFold;
+  }
   row.block = !line.block.isEmpty();
   row.blockFolded = row.block && line.blockFolded;
   if (!SearchHighlight.Text.isEmpty()) {
@@ -2369,8 +2377,8 @@ void CodeText::paintRow(QPainter &painter, const RowFrame &frame,
     paintDeviceBox(
         painter, row,
         DeviceBox{QColor(), theme.color(ColorRole::ListingCurrentLineBorder)});
-  } else if (line.tinted)
-    painter.fillRect(row, theme.color(ColorRole::CodeFold));
+  } else if (line.tint)
+    painter.fillRect(row, theme.color(*line.tint));
   const int gutterRight = ::neverd::limits::gui_config::kCodeViewMargin +
                           int((frame.gutterChars + 2) * frame.charWidth);
   painter.save();
@@ -2431,7 +2439,9 @@ void CodeText::paintRow(QPainter &painter, const RowFrame &frame,
         std::min(frame.charWidth * 0.35, frame.lineHeight * 0.22);
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(theme.color(ColorRole::CodeLineNumber), 1.3));
+    const auto ink = line.blockFolded ? ColorRole::CodeFoldMarker
+                                      : ColorRole::CodeLineNumber;
+    painter.setPen(QPen(theme.color(ink), 1.3));
     if (line.blockFolded)
       painter.drawPolyline(QPolygonF{{x - radius / 2, middle - radius},
                                      {x + radius / 2, middle},

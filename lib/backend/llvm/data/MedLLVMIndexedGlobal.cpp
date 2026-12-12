@@ -1531,8 +1531,16 @@ llvm::Value *MedLLVMEmitter::tryResolveRuntimeIndexedReadOnlyTable(
     // the audit's one base is what that entry holds.
     Base = 0;
     IdxTerms.clear();
-    if (!collectPointerCellIndexedBase(*Def, Base, IdxTerms) ||
-        Base != AuditedBase)
+    if (!collectPointerCellIndexedBase(*Def, Base, IdxTerms)) {
+      Base = 0;
+      HaveBase = false;
+      IdxTerms.clear();
+      if (TargetArch != Arch::ARM || !Img->isELF() || Img->IsRelocatable ||
+          !collectLiteralPoolBase(AddrVar, Base, HaveBase, IdxTerms) ||
+          !HaveBase || IdxTerms.empty())
+        return nullptr;
+    }
+    if (Base != AuditedBase)
       return nullptr;
   }
 

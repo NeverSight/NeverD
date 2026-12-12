@@ -43,6 +43,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../FastOperation.h"
 #include "../FastRegisters.h"
 
 #include "neverd/ir/NdOps.h"
@@ -85,12 +86,12 @@ constexpr uint64_t ConditionCodes = 25;
 } // namespace
 
 uint8_t
-neverd::fast::touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
+neverd::fast::touchesMIPSFloatingEnvironment(llvm::ArrayRef<WalkOp> Ops) {
   // A branch on a comparison reads the condition codes through FCCR, which
   // say nothing of the mode or the flags. A paired-single comparison writes
   // two codes the reader leaves inside it: the codes are then the
   // environment's too.
-  return llvm::any_of(Ops, [](const LowOp &Op) {
+  return llvm::any_of(Ops, [](const WalkOp &Op) {
     if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
         !Op.Inputs[0].isConst())
       return false;

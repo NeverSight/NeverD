@@ -91,6 +91,89 @@ MedFunc scan(unsigned Width) {
   return F;
 }
 
+TEST(MedImmutableTableScans, ARMCodeLiteralNeedsOneAbsoluteDataFixup) {
+  constexpr va_t Slot = 0x6000, Target = 0x5004;
+  auto Image = table(4, 4);
+  Image.Arch = Arch::ARM;
+  Image.Mode = InstructionMode::Thumb;
+  Segment Text;
+  Text.VA = Slot;
+  Text.Size = Text.FileSz = 4;
+  Text.Data = {4, 0x50, 0, 0};
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Image.Segments.push_back(Text);
+  Image.addSection(".text", Slot, Text.Size, Text.Flags).FileSz = Text.Size;
+  Image.DataAddressRelocOperands[Slot] = {Target, Target, 4, 0x5000};
+  auto read = [&]() {
+    MedFunc F;
+    F.Blocks.resize(1);
+    F.Blocks.front().Id = 0;
+    F.Blocks.front().Ops = {
+        op(NdOp::LOAD, var(1, 4), {MedVar::makeConst(Slot, 4)})};
+    foldImmutableTableScans(F, Image);
+    return F.Blocks.front().Ops.front();
+  };
+  EXPECT_EQ(read().Opcode, NdOp::LOAD);
+  Image.BaseRelocations.push_back({Slot, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+  const auto Load = read();
+  ASSERT_EQ(Load.Opcode, NdOp::COPY);
+  EXPECT_EQ(Load.Inputs[0].ConstVal, Target);
+  EXPECT_EQ(Load.Inputs[0].Provenance, ConstantAddressProvenance::DataAddress);
+  EXPECT_EQ(Load.Inputs[0].AddressOwnerVA, 0x5000u);
+  Image.BaseRelocations.push_back(Image.BaseRelocations.front());
+  EXPECT_EQ(read().Opcode, NdOp::LOAD);
+  Image.BaseRelocations.pop_back();
+  Image.DataAddressRelocOperands[Slot + 1] = {Target, Target, 4, 0x5000};
+  EXPECT_EQ(read().Opcode, NdOp::LOAD);
+  Image.DataAddressRelocOperands.erase(Slot + 1);
+  Image.Segments.back().Data[0]++;
+  EXPECT_EQ(read().Opcode, NdOp::LOAD);
+}
+
+TEST(MedImmutableTableScans, ARMPCPlusDisplacementNamesReadOnlyData) {
+  for (bool Thumb : {false, true}) {
+    SCOPED_TRACE(Thumb);
+    auto Image = table(4, 4);
+    Image.Arch = Arch::ARM;
+    Image.Mode = Thumb ? InstructionMode::Thumb : InstructionMode::ARM;
+    Image.Format = BinaryFormat::ELF;
+    constexpr va_t At = 0x10000, Target = 0x5004;
+    Segment Text;
+    Text.VA = At;
+    Text.Size = Text.FileSz = 16;
+    Text.Data.resize(Text.Size);
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Image.Segments.push_back(Text);
+    Image.addSection(".text", At, Text.Size, Text.Flags).FileSz = Text.Size;
+    Image.ARMCodeModeEntries[At] = Image.Mode;
+    const uint32_t PC = At + (Thumb ? 4 : 8);
+    auto evaluate = [&](uint32_t Base, ConstantAddressProvenance Role) {
+      auto Address = MedVar::makeConst(Base, 4, Role);
+      auto Offset = MedVar::makeConst(uint32_t(Target - Base), 4,
+                                      ConstantAddressProvenance::Scalar);
+      if (Thumb)
+        std::swap(Address, Offset);
+      MedFunc F;
+      F.Blocks.resize(1);
+      F.Blocks.front().Id = 0;
+      auto &Add = F.Blocks.front().Ops.emplace_back(
+          op(NdOp::INT_ADD, var(1, 4), {Address, Offset}));
+      Add.Addr = At;
+      foldImmutableTableScans(F, Image);
+      return Add;
+    };
+    const auto Folded = evaluate(PC, ConstantAddressProvenance::Address);
+    ASSERT_EQ(Folded.Opcode, NdOp::COPY);
+    EXPECT_EQ(Folded.Inputs[0].ConstVal, Target);
+    EXPECT_EQ(Folded.Inputs[0].Provenance,
+              ConstantAddressProvenance::DataAddress);
+    EXPECT_EQ(evaluate(PC + 4, ConstantAddressProvenance::Address).Opcode,
+              NdOp::INT_ADD);
+    EXPECT_EQ(evaluate(PC, ConstantAddressProvenance::CodeAddress).Opcode,
+              NdOp::INT_ADD);
+  }
+}
+
 TEST(MedImmutableTableScans, FoldsScalarReadsAmongImmutableInstructionBytes) {
   for (unsigned Width : {4u, 8u}) {
     for (bool WritableSection : {false, true}) {

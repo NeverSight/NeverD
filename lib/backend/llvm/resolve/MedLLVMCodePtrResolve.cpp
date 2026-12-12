@@ -12,6 +12,7 @@
 
 #include "../../../safety/StackSlotFlow.h"
 #include "../../AArch64OriginalMemory.h"
+#include "../ARM/MedLLVMARMCodePointer.h"
 #include "../data/MedLLVMFailureSnapshot.h"
 
 #include "neverd/Common.h"
@@ -549,6 +550,9 @@ llvm::Function *MedLLVMEmitter::resolveImageFunctionEntry(va_t Address) {
   if (llvm::Function *Lifted = resolveLiftedFunctionEntry(Address))
     return Lifted;
   if (!Img || !Mod || !Ctx)
+    return nullptr;
+  if (Img->Arch == Arch::ARM && (LiftedCodeBlocks.count(Address) ||
+                                 ConflictingLiftedCodeBlocks.count(Address)))
     return nullptr;
   if (!Img->isFunctionEntryCandidateAt(Address))
     return nullptr;
@@ -2357,6 +2361,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
       AddressRole Role = AddressRole::Invalid;
       uint64_t Segment = 0;
       AddressModel Model = AddressModel::Raw;
+      va_t ExactBase = InvalidVA;
     };
     auto invalidProof = []() { return AddressProof{}; };
     auto scalarProof = []() {
@@ -2370,6 +2375,44 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
       uint64_t RunStart = Seg->VA, RunEnd = Seg->VA + Seg->Data.size();
       readOnlyAfterRelocRun(Seg, RunStart, RunEnd);
       return RunStart;
+    };
+    // A masked runtime word can select only a bounded byte range of the
+    // original mirror. This says nothing about which slots are callable:
+    // the dispatch still checks the value loaded from the selected slot.
+    auto boundedMirrorIndex = [&](const MedVar &Offset,
+                                  const AddressProof &Pointer) {
+      constexpr unsigned WordBytes = sizeof(uint32_t);
+      if (TargetArch != Arch::ARM || !Img->isELF() || Img->IsRelocatable ||
+          !LoadedOp || LoadedOp->Output.Size != WordBytes ||
+          Pointer.ExactBase == InvalidVA || Pointer.ExactBase > UINT32_MAX ||
+          Pointer.Model != AddressModel::Raw || Offset.isConst() ||
+          Offset.Size != WordBytes)
+        return false;
+      const auto *Scale = lookupDef(Offset);
+      if (!Scale || Scale->Opcode != NdOp::INT_LEFT || Scale->NumInputs != 2 ||
+          !Scale->Inputs[1].isConst() ||
+          Scale->Inputs[1].ConstVal != llvm::Log2_32(WordBytes) ||
+          Scale->Inputs[0].isConst() || Scale->Inputs[0].Size != WordBytes)
+        return false;
+      const auto *Mask = lookupDef(Scale->Inputs[0]);
+      if (!Mask || Mask->Opcode != NdOp::INT_AND || Mask->NumInputs != 2 ||
+          !Mask->Inputs[1].isConst() ||
+          !constantIsStableAddressOffset(Mask->Inputs[1]) ||
+          Mask->Inputs[1].ConstVal >= limits::kMaxJumpTableEntries ||
+          Mask->Inputs[0].isConst() || Mask->Inputs[0].Size != WordBytes)
+        return false;
+      const auto *Word = lookupDef(Mask->Inputs[0]);
+      if (!Word || Word->Opcode != NdOp::LOAD || Word->NumInputs != 1 ||
+          Word->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Word->Output.Size != WordBytes || traceValueVA(Word->Inputs[0]) ||
+          varIsFrameDerived(Word->Inputs[0]))
+        return false;
+      const uint64_t Last = Pointer.ExactBase +
+                            Mask->Inputs[1].ConstVal * WordBytes + WordBytes -
+                            1;
+      return Last <= UINT32_MAX &&
+             completePointerMirrorRun(Pointer.ExactBase) == Pointer.Segment &&
+             completePointerMirrorRun(Last) == Pointer.Segment;
     };
     // Prove the entire recurrence graph before accepting any cycle. A PHI
     // inside a multi-header recurrence need not have an initializer among its
@@ -2385,6 +2428,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
       std::vector<Key> Anchors;
       std::optional<DataBaseIdentity> Base;
       size_t Budget = limits::kMaxPointerRecurrenceEvidenceWork;
+      bool Advances = false;
       while (!Work.empty()) {
         auto [Value, Direct] = Work.back();
         Work.pop_back();
@@ -2394,6 +2438,25 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
         if (!Visited.insert(K).second)
           continue;
         auto Identity = pureReadOnlyBaseIdentity(Value, Direct);
+        // A linked A32 routine may rematerialize the same table with a
+        // different PC-relative literal on each path through the loop.
+        // Each leaf needs its own immutable word, not just a matching VA.
+        if (!Identity && TargetArch == Arch::ARM && Img->isELF() &&
+            !Img->IsRelocatable && !Value.isConst() &&
+            Value.Size == Img->getPointerSize()) {
+          const auto *Op = lookupDef(Value);
+          if (Op && Op->Opcode == NdOp::INT_ADD && Op->NumInputs == 2) {
+            bool Loaded = false, Arithmetic = false;
+            auto VA =
+                traceTableBaseConst(Value, 0, &Loaded, nullptr, &Arithmetic);
+            std::set<uint64_t> Pointers;
+            if (VA && Loaded && Arithmetic &&
+                belongsToClaimedCodeTableRun(*VA) &&
+                !recoverAbsoluteDataPointerLoadTargets(Value, Pointers))
+              Identity = DataBaseIdentity{*VA, Value.Size, false,
+                                          Img->layoutAddressOwner(*VA)};
+          }
+        }
         // The address of a complete mutable mirror is stable even when its
         // cells change. Only an exact constant occurrence already materialized
         // through that mirror can anchor this case. A load from mutable bytes
@@ -2455,6 +2518,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
                    Def->NumInputs == 2 && Def->Inputs[1].isConst() &&
                    constantIsStableAddressOffset(Def->Inputs[1]) &&
                    Def->Inputs[0].Size == Value.Size) {
+          Advances = true;
           Add(Def->Inputs[0]);
         } else if (selectPreservesPointerValues(*Def)) {
           Add(Def->Inputs[1]);
@@ -2481,10 +2545,12 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
       // selects a table by the numeric address and cannot own that case.
       if (Base->Symbolized && Img->getSegmentFor(Base->OwnerVA) != Seg)
         return invalidProof();
-      return Seg ? tableProof(pointerTableRunStart(Seg),
-                              Base->Symbolized ? AddressModel::Symbolized
-                                               : AddressModel::Raw)
-                 : invalidProof();
+      if (!Seg)
+        return invalidProof();
+      return AddressProof{AddressRole::PointerTable, pointerTableRunStart(Seg),
+                          Base->Symbolized ? AddressModel::Symbolized
+                                           : AddressModel::Raw,
+                          Advances ? InvalidVA : Base->VA};
     };
     using AuditSeen = std::set<std::tuple<int, int, int>>;
     std::function<AddressProof(const MedVar &, int, AuditSeen, bool)>
@@ -2614,6 +2680,10 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
                                           const AddressProof &Pointer) {
           if (valueIsStableAddressOffset(Offset))
             return true;
+          if (Depth == 0 && Def->Opcode == NdOp::INT_ADD &&
+              R.Role == AddressRole::Scalar &&
+              boundedMirrorIndex(Offset, Pointer))
+            return true;
           // The complete run already owns every selected static arm. Preserve
           // its emitted pointer plus unchanged runtime bits; do not rebase an
           // unbounded raw address or grant callable identity to the LOAD.
@@ -2630,6 +2700,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
               Def->Output.Size == 0 || Def->Inputs[0].Size == 0 ||
               Def->Output.Size < Def->Inputs[0].Size)
             return invalidProof();
+          L.ExactBase = InvalidVA;
           return L;
         }
         if (RightTable) {
@@ -2638,6 +2709,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
               Def->Output.Size == 0 || Def->Inputs[1].Size == 0 ||
               Def->Output.Size < Def->Inputs[1].Size)
             return invalidProof();
+          R.ExactBase = InvalidVA;
           return R;
         }
 
@@ -3472,7 +3544,10 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
       return {.SawNonCode = true, .SawExplicit = true};
     const va_t Normalized =
         normalizeCodeAddress(Current.ConstVal, Img->Arch, Img->Mode);
-    if (!mips::serializedCodeTarget(*Img, Current.ConstVal))
+    if ((Img->Arch == Arch::ARM &&
+         isCodeAddressProvenance(Current.Provenance) &&
+         !armCodeConstant(*Img, Current.ConstVal)) ||
+        !mips::serializedCodeTarget(*Img, Current.ConstVal))
       return {.SawUnresolved = true, .SawExplicit = true};
     if (Current.Provenance == ConstantAddressProvenance::Address &&
         currentJumpTableOwnsStorageAddress(Normalized))

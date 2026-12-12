@@ -779,7 +779,7 @@ QString rowIconName(ChooserKind kind, const QJsonObject &row) {
   case ChooserKind::Functions:
     return isLibrary(row)                ? QStringLiteral("function_library")
            : row.value("thunk").toBool() ? QStringLiteral("imports")
-                                         : QStringLiteral("functions");
+                                         : QStringLiteral("function_row");
   case ChooserKind::Names: {
     const QString what = row.value("kind").toString();
     return what == QLatin1String("library") ? QStringLiteral("function_library")

@@ -370,7 +370,17 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
     if (!TargetOpt)
       return {};
     va_t Target = *TargetOpt;
-    if (!Info.IsRelative && !Info.HasTargetBase) {
+    if (Info.ThumbRelativeExchange) {
+      // BX reads bit zero of the sum, not of a signed table entry.
+      // Only a uniform, independently bounded Thumb table can pass its
+      // mode on to recursive descent with just one mode per branch.
+      if (!Bounded || !(Target & 1u))
+        return {};
+      Target = normalizeCodeAddress(Target, Img.Arch, InstructionMode::Thumb);
+      if (Img.instructionModeAt(Target, InstructionMode::Thumb) !=
+          InstructionMode::Thumb)
+        return {};
+    } else if (!Info.IsRelative && !Info.HasTargetBase) {
       std::optional<va_t> Canonical =
           canonicalizeAbsoluteTableCodeTarget(Img, Target);
       if (!Canonical)

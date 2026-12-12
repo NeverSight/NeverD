@@ -236,10 +236,12 @@ The workbench opens with the default desktop:
   close buttons; the workbench owns this chrome on macOS too;
 - the navigation band across the top: the whole address space colored by
   library functions, regular functions, instructions, data, unexplored bytes
-  and external symbols, with the current position; click or drag to navigate;
+  and external symbols, with the current position in yellow. Click or drag
+  anywhere in the strip's row, including the space just above and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows; import thunks and recognized library functions are
-  tinted. The name takes the room the other columns leave, and the list shows
+  tinted. Ordinary functions use a quieter version of the tab's cube icon.
+  The name takes the room the other columns leave, and the list shows
   as many of them as fit without a scroll bar: the start beside the name in
   the dock at its default width, then the length and the segment as it grows.
   The column the list is sorted by stays, and copying a row takes all of its
@@ -283,12 +285,15 @@ right in right-to-left languages. A bar animates only while it is on screen and
 NeverD is the active application. Without idle-time analysis the indicator stays
 idle until a query builds the reference index.
 
-Every window is a dock: drag tabs to split, stack or float them. A tab shows
-its close button while it is current or under the pointer. Docking tabs use
-the same workbench style and close-button dimensions on every desktop.
-Floating windows
-keep an inner title bar: drag it onto a docking target, double-click it or
-click its dock button to return. A floating tab also offers **Dock back into
+Every window is a dock: drag tabs to split, stack or float them. Each group's
+current tab shares the page background. A thin line under the icon and title
+shows which pane has focus. In high contrast, a line across the top identifies
+each group's current tab instead. A tab shows its close button while it is
+current or under the pointer. Docking tabs use the same workbench style and
+close-button dimensions on every desktop.
+Floating windows keep an inner title bar: drag it onto a docking target,
+double-click it or click its dock button to return. A floating tab also
+offers **Dock back into
 main window** in its context menu. On Wayland the outer system title bar moves
 the window; use the inner bar to dock it. Menus and view dialogs belong to the
 floating window that opened them, and workbench shortcuts remain available.
@@ -550,12 +555,13 @@ with the others declared, so a function the engine refuses to translate shows
 its reason without affecting other functions. Synchronization and Tab
 navigate using explicit instruction mappings. C opens at the function: the includes, support types and
 declarations before its definition fold into one line. Recognized library
-operations in C can fold into one-line summaries too. Click a summary or press
-Keypad + on it to expand it; Keypad - folds the declarations again, and the
-context menu expands or collapses either kind. The declarations, and an LLVM
-view's attributes and metadata, also carry the gutter's fold triangle on
-their first line, as a brace block does: a click there opens them or folds
-them back. Hovering a type or macro the code
+operations in C can fold into one-line summaries too. A folded summary has a
+fainter tint than the highlight linking rows to an instruction. Click a
+summary or press Keypad + on it to expand it; Keypad - folds the declarations
+again, and the context menu expands or collapses either kind. The declarations
+and an LLVM view's attributes and metadata also carry the gutter's fold
+triangle on their first line, as a brace block does: a click there opens
+them or folds them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
 double-clicking it goes there. Hovering the name of an import a call names
 shows its type, as Hex-Rays' hint does, without the name the code already
@@ -1154,6 +1160,10 @@ and window buttons. Dialogs draw a title bar of their own: the dialog's title
 in the middle, Close, and Maximize for a dialog that offers it, such as the
 quick start. A dialog, a message box included, is wide enough to show its whole
 title.
+
+Menu commands keep their icons when switched on. A check mark appears at the
+end of the row, after any shortcut, on the right in left-to-right languages
+and on the left in right-to-left languages.
 
 The controls are the workbench's own too. A combo box's list, such as the
 pseudocode view's representations, drops below it and reads as a menu: a

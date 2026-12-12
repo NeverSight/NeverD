@@ -18,6 +18,8 @@
 namespace neverd::gui {
 namespace {
 constexpr char IconPrefix[] = ":/neverd/icons/";
+// A second use of functions.svg with its own tone and pixmap cache key.
+constexpr QLatin1String FunctionRow("function_row");
 constexpr qreal DisabledOpacity = 0.35;
 
 /// The name of the ChromeColors.def role that colors the bundled icon \p name:
@@ -33,6 +35,7 @@ QString toneRole(const QString &name) {
 #define NEVERD_ICON_TONE(Name, Tone)                                           \
   map.insert(QStringLiteral(Name), QStringLiteral("Icon" #Tone));
 #include "IconSet.def"
+    map.insert(FunctionRow, QStringLiteral("IconFunctionRow"));
     return map;
   }();
   return roles.value(name);
@@ -177,7 +180,8 @@ QIcon icon(const QString &name) {
   if (auto it = cache.constFind(name); it != cache.cend())
     return *it;
   QIcon result;
-  const QString path = IconPrefix + name + QStringLiteral(".svg");
+  const auto glyph = name == FunctionRow ? QStringLiteral("functions") : name;
+  const QString path = IconPrefix + glyph + QStringLiteral(".svg");
   // Bundled resources are validated with the UI assets. Parse a menu's SVG
   // only when it is painted, rather than decoding every hidden command while
   // constructing the workbench. Imported files still validate at their

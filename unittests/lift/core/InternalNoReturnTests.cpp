@@ -724,6 +724,42 @@ TEST(InternalNoReturn, ScreenPreservesReachabilityThroughPaddingAndTraps) {
   EXPECT_FALSE(screen({0x90, 0x0f}));
 }
 
+TEST(InternalNoReturn, ALocalThumbStubUsesTheBoundBody) {
+  constexpr va_t Stub = Base + 8, Body = Base + 12, Slot = 0x2000;
+  auto Image = imageWith({0x00, 0xf0, 0x02, 0xf8, // bl stub
+                          0x00, 0x20, 0x70, 0x47, // movs r0, #0; bx lr
+                          0x18, 0x47, 0x00, 0xbf, // bx r3; nop
+                          0xfe, 0xe7},            // body: b .
+                         {{Base, "caller"}, {Stub, "stub"}, {Body, "body"}});
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Symbols[0].Size = Stub - Base;
+  Image.Symbols[1].Size = Body - Stub;
+  Image.Symbols[2].Size = 2;
+  Segment Data;
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 4;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data = {0x0d, 0x10, 0, 0};
+  Image.Segments.push_back(Data);
+  Image.CodePtrRelocSlots.insert(Slot);
+  Image.Imports.emplace_back();
+  Image.Imports.back().Name = "local_exit";
+  Image.Imports.back().IATAddr = Slot;
+  ASSERT_TRUE(Image.recordImportStub(Stub, 0));
+  EXPECT_TRUE(callAtBaseEndsItsBlock(Image));
+  Image.UserNoReturn[Stub] = false;
+  EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+  Image.UserNoReturn.clear();
+  Image.ConflictingImportStorageSlots.insert(Slot);
+  EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+  Image.ConflictingImportStorageSlots.clear();
+  Image.Segments.front().Data[12] = 0x70; // bx lr
+  Image.Segments.front().Data[13] = 0x47;
+  EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+}
+
 TEST(InternalNoReturn, AThumbCalleesLiteralPoolIsNotCode) {
   // The caller calls the leaf, then clears r0 and loops. The leaf loads a
   // literal and branches over it to a loop. Both literal halfwords encode

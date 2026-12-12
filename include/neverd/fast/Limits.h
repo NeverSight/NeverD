@@ -21,12 +21,9 @@ namespace neverd::fast::limits {
 /// run into data or another function's code, and the function is left out.
 inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 
-/// Target operations per chunk of a walk. Start another chunk before
-/// the vector fills, leaving space for the last instruction. An instruction
-/// can always grow past this target without splitting its operations.
+/// Target operations per chunk of a walk. One instruction can require
+/// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;
-inline constexpr size_t kWalkChunkSpare = 32;
-static_assert(kWalkChunkSpare < kWalkChunkOperations);
 
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;

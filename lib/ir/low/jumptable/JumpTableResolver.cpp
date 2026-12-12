@@ -2420,6 +2420,11 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   }
   CandidateEvidenceShapeClaimed = true;
 
+  Info.ThumbRelativeExchange =
+      Img.Arch == Arch::ARM && Rec.Mode == InstructionMode::Thumb &&
+      Rec.TargetMode == LowInstructionTargetMode::FromTargetBit0 &&
+      Info.IsRelative && Info.EntrySize == sizeof(uint32_t);
+
   const size_t AnchorOccurrences =
       RelocatedInstructionAddressOccurrences.size();
   if (!consumeCandidateProducts(

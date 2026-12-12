@@ -11,12 +11,17 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/FastExplore.h"
+#include "../../lib/fast/FastGraph.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/OperationLimits.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/WorkerThreadCount.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -2254,6 +2259,110 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
   EXPECT_NE(functionText(Text, "nine").find("return 9;"), std::string::npos)
       << Text;
+}
+
+// The entry and the two direct jumps name instruction indices 2, 4 and
+// 0, which become blocks 1, 2 and 0. A missing destination has no edge.
+TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
+  fast::ExploredFunction Function;
+  Function.Entry = 0x1008;
+  auto &Code = Function.Instructions;
+  Code.resize(6);
+  for (size_t I = 0; I < Code.size(); ++I) {
+    Code[I].Address = 0x1000 + 4 * I;
+    Code[I].Size = 4;
+  }
+  Code[1].Leaves = fast::Transfer::ConditionalJump;
+  Code[1].Target = 0x1010;
+  Code[3].Leaves = fast::Transfer::Jump;
+  Code[3].Target = 0x1000;
+  Code[4].Leaves = fast::Transfer::ConditionalJump;
+  Code[4].Target = 0x1100;
+  Code[5].Leaves = fast::Transfer::Jump;
+  Code[5].Target = Function.Entry;
+  Code[5].LeavesFunction = true;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 4u);
+  EXPECT_EQ(Graph.Entry, 1u);
+  EXPECT_EQ(Graph.Blocks[0].Taken, 2u);
+  EXPECT_EQ(Graph.Blocks[0].Next, 1u);
+  EXPECT_EQ(Graph.Blocks[1].Taken, 0u);
+  EXPECT_EQ(Graph.Blocks[2].Taken, fast::NoBlock);
+  EXPECT_EQ(Graph.Blocks[2].Next, 3u);
+  EXPECT_EQ(Graph.Blocks[3].Taken, fast::NoBlock);
+
+  // Reuse the same storage for a function without any direct jumps.
+  Code.resize(2);
+  Code.back().Leaves = fast::Transfer::Return;
+  Code.back().Target = InvalidVA;
+  Function.Entry = Code.front().Address;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 1u);
+  EXPECT_EQ(Graph.Entry, 0u);
+  EXPECT_EQ(Graph.Blocks.front().Taken, fast::NoBlock);
+  EXPECT_TRUE(Graph.Preds.empty());
+}
+
+// One execution unit may be split into guarded parts. The retained
+// operations must own all active operands after the lifter starts over.
+TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
+  fast::WalkOperations Ops;
+  LowOp Wide;
+  Wide.Opcode = NdOp::INTRINSIC;
+  Wide.Addr = 0x401020;
+  Wide.Seq = 7;
+  Wide.Output = NdVar::tmp(4, 8);
+  Wide.addInput(NdVar::cst(17, 4));
+  Wide.addInput(NdVar::reg(8, 8));
+  while (Wide.NumInputs < kLowOperationInputs)
+    Wide.addInput(NdVar::dataAddress(0x500000 + Wide.NumInputs, 8, 0x500000));
+  LowOp Atomic;
+  Atomic.Opcode = NdOp::ATOMIC_CMPXCHG;
+  Atomic.MemoryOrdering = NdMemoryOrdering::AcquireRelease;
+  Atomic.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  Atomic.Addr = Wide.Addr;
+  Atomic.Seq = Wide.Seq + 1;
+  Atomic.Output = NdVar::tmp(12, 8);
+  Atomic.addInput(NdVar::reg(16, 8));
+  Atomic.addInput(NdVar::tmp(4, 8));
+  Atomic.addInput(NdVar::cst(9, 8));
+
+  std::vector<LowOp> Lifted = {LowOp(), Wide, Atomic};
+  fast::ExploredInstruction First, Middle, Last;
+  First.First = 1;
+  First.Count = 2;
+  Ops.append(First, Lifted);
+  Lifted.assign(fast::limits::kWalkChunkOperations, Wide);
+  Middle.Count = static_cast<uint32_t>(Lifted.size());
+  Ops.append(Middle, Lifted);
+  Lifted.assign(1, Atomic);
+  Last.Count = 1;
+  Ops.append(Last, Lifted);
+  Lifted.clear();
+  EXPECT_EQ(Ops.offset(First), 0u);
+  EXPECT_EQ(Ops.offset(Middle), 2u);
+  EXPECT_EQ(Ops.offset(Last), 2u + Middle.Count);
+  ASSERT_EQ(Ops[First].size(), 2u);
+  EXPECT_EQ(Ops[First][0].expand(), Wide);
+  EXPECT_EQ(Ops[First][1].expand(), Atomic);
+  // A register stack adjustment affects only the selected operation.
+  Ops[Middle].back().Inputs[2] = NdVar::reg(40, 8);
+  const LowOp Renamed = Ops[Middle].back().expand();
+  EXPECT_EQ(Renamed.Inputs[2], NdVar::reg(40, 8));
+  EXPECT_EQ(Ops[Middle].front().expand(), Wide);
+  EXPECT_EQ(Ops[First][0].expand(), Wide);
+  EXPECT_EQ(Ops[Last].front().expand(), Atomic);
+  Ops.replaceLast(First, LowOp());
+  EXPECT_EQ(Ops[First].back().expand(), LowOp());
+
+  Ops.clear();
+  fast::ExploredInstruction Reused;
+  Reused.Count = 1;
+  Ops.append(Reused, llvm::ArrayRef(Atomic));
+  EXPECT_EQ(Ops.size(), 1u);
+  EXPECT_EQ(Ops.offset(Reused), 0u);
+  EXPECT_EQ(Ops[Reused].front().expand(), Atomic);
 }
 
 // A single instruction can lift to more operations than the chunk target.

@@ -20,9 +20,12 @@
 
 #include "FastExplore.h"
 #include "FastGraph.h"
+#include "FastOperation.h"
 #include "FastRegisters.h"
 #include "FastSummary.h"
 #include "FastValue.h"
+
+#include "neverd/ir/low/LowIR.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -633,7 +636,7 @@ private:
   uint32_t Instruction = 0;
   /// Brings the two operands of an integer operation to the width it
   /// works at.
-  void level(const LowOp &Op, Value &A, Value &B);
+  void level(const WalkOp &Op, Value &A, Value &B);
   void noteRead(uint32_t Cell);
   void noteWrite(uint32_t Cell);
   /// The integer result cell, the floating one and the integer one's
