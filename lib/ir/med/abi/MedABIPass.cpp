@@ -2423,21 +2423,23 @@ void recoverCallAbi(
           }
       }
       // A branch or EH boundary may split the setup from the call on any
-      // architecture. Keep common stores and, for fixed Win64 scalar calls,
-      // an edge-complete plan through nested joins for differing values.
+      // architecture. Fixed Win64 and AAPCS32 scalar stack slots can also
+      // take different values from the incoming edges of a join.
       CallSetupStackJoins StackJoins;
+      const bool NeedsStackBoundary =
+          Convention && Convention->PairAlignedWideArguments &&
+          !CI.IsIndirect && !HeaderVariadic && !OpenVariadicArity &&
+          CalleeArgs > int(IntParamRegs.size());
+      const bool Win64Stack = TheArch == Arch::X64 && Fmt == BinaryFormat::COFF;
       const bool RecoverStackJoins =
-          TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && !CI.IsIndirect &&
+          (Win64Stack ||
+           (TheArch == Arch::ARM && NeedsStackBoundary)) && !CI.IsIndirect &&
           !CI.ArgumentsInCalleeRegisterOrder && !Op.SourceCallHint &&
           !Op.IsTailCall && !HeaderVariadic && !OpenVariadicArity &&
           Op.CalleeVectorArgs <= 0 && !Op.CalleeVectorSlots &&
           CalleeArgs > int(IntParamRegs.size());
       bool StackSetupIncomplete = false;
       std::map<int64_t, CallSetupStackLane> WideStackSlots;
-      const bool NeedsStackBoundary =
-          Convention && Convention->PairAlignedWideArguments &&
-          !CI.IsIndirect && !HeaderVariadic && !OpenVariadicArity &&
-          CalleeArgs > int(IntParamRegs.size());
       std::optional<AbiCallContext> StackContext;
       if (NeedsStackBoundary) {
         StackContext.emplace(Ctx);
@@ -2453,7 +2455,9 @@ void recoverCallAbi(
         const int64_t Slot =
             int64_t(IntParamRegs.size()) +
             (Item.first - CallLayout.CallStackBase) / CallLayout.SlotBytes;
-        return Slot >= CalleeArgs || Slot >= MaxArgs;
+        return Slot >= CalleeArgs || Slot >= MaxArgs ||
+               (NeedsStackBoundary &&
+                StackJoins.Nodes[Item.second].Bytes != CallLayout.SlotBytes);
       });
       if (!StackJoins.Slots.empty()) {
         HasStackArg = true;
@@ -3287,7 +3291,7 @@ void recoverCallAbi(
             ReachingStackBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
         if (Slot < 0 || Slot >= MaxArgs || Slot >= CalleeArgs ||
-            FoundMask[Slot])
+            (FoundMask[Slot] && !NeedsStackBoundary))
           continue;
         Found[Slot] = Materialize(Materialize, Index);
         FoundMask[Slot] = true;
@@ -4223,6 +4227,12 @@ void recoverCallAbi(
             FoundMask[K] = FromStackScan[K] = true;
             continue;
           }
+          if (const auto Join = StackJoins.Slots.find(Offset);
+              Join != StackJoins.Slots.end() && JoinedValues[Join->second]) {
+            Found[K] = *JoinedValues[Join->second];
+            FoundMask[K] = FromStackScan[K] = true;
+            continue;
+          }
           const auto Reaching = ReachingStackStores.find(Offset);
           const bool Proven = Reaching != ReachingStackStores.end() &&
                               Reaching->second.Size == CallLayout.SlotBytes &&
@@ -4319,7 +4329,8 @@ void recoverCallAbi(
                 ? MedVar::makeUnspecified(CallLayout.SlotBytes, TheArch)
                 : MedVar::makeConst(0, CallLayout.SlotBytes);
         if (A.Kind == MedVar::Unspecified && RequiredStackPosition &&
-            RecoverStackJoins && !CheckedStackCall && !RegistrationObjectCall)
+            RecoverStackJoins && Win64Stack && !CheckedStackCall &&
+            !RegistrationObjectCall)
           Win64CallStackInput::bind(A, Img, Op.Addr, CI.TargetAddr,
                                     CallLayout.CallStackBase +
                                         (K - StackArgBase) *
