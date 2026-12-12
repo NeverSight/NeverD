@@ -54,12 +54,12 @@ uint64_t maskOf(unsigned Size) {
   return Size >= 8 ? ~uint64_t{0} : (uint64_t{1} << (Size * 8)) - 1;
 }
 
-// The node's two words, each multiplied apart so that neither waits on the
-// other, and the high half folded into the low bits the index uses.
+// Mix the upper bits of each word down before multiplying. Otherwise
+// regularly spaced addresses in A can all start in the same index slot.
 uint64_t hashOf(const ValueNode &N) {
   uint64_t Words[2];
   std::memcpy(Words, &N, sizeof Words);
-  const uint64_t H = (Words[0] * 0x9E3779B97F4A7C15ULL) ^
+  const uint64_t H = ((Words[0] ^ (Words[0] >> 29)) * 0x9E3779B97F4A7C15ULL) ^
                      ((Words[1] ^ (Words[1] >> 29)) * 0xBF58476D1CE4E5B9ULL);
   return H ^ (H >> 32);
 }
@@ -74,8 +74,6 @@ bool sameNode(const ValueNode &L, const ValueNode &R) {
   return Left[0] == Right[0] && Left[1] == Right[1];
 }
 
-constexpr uint64_t HashHalf = ~uint64_t{0} << 32;
-
 } // namespace
 
 ValueGraph::ValueGraph() { clear(); }
@@ -87,39 +85,33 @@ void ValueGraph::clear(size_t Expected) {
   size_t Slots = limits::kInitialValueIndexSlots;
   while (Slots < Expected * 2)
     Slots *= 2;
-  Index.assign(Slots, 0);
-  IndexUsed = 0;
+  Index.assign(Slots, NoValue);
 }
 
 void ValueGraph::grow() {
-  std::vector<uint64_t> Old;
-  Old.swap(Index);
-  Index.assign(Old.size() * 2, 0);
+  // Rebuild from the dense node list, keeping node numbers unchanged.
+  Index.assign(Index.size() * 2, NoValue);
   const size_t Mask = Index.size() - 1;
-  for (uint64_t Held : Old) {
-    if (Held == 0)
-      continue;
-    size_t Slot = hashOf(Nodes[static_cast<Value>(Held)]) & Mask;
-    while (Index[Slot] != 0)
+  for (size_t V = 1; V < Nodes.size(); ++V) {
+    size_t Slot = hashOf(Nodes[V]) & Mask;
+    while (Index[Slot] != NoValue)
       Slot = (Slot + 1) & Mask;
-    Index[Slot] = Held;
+    Index[Slot] = static_cast<Value>(V);
   }
 }
 
-Value ValueGraph::intern(const ValueNode &Node) {
-  if ((IndexUsed + 1) * 2 > Index.size())
+Value ValueGraph::intern(ValueNode Node) {
+  // Nodes includes the sentinel, so its size counts the next insertion.
+  if (Nodes.size() > Index.size() / 2)
     grow();
   const size_t Mask = Index.size() - 1;
-  const uint64_t Hash = hashOf(Node);
-  size_t Slot = Hash & Mask;
-  for (uint64_t Held; (Held = Index[Slot]) != 0; Slot = (Slot + 1) & Mask)
-    if ((Held & HashHalf) == (Hash & HashHalf) &&
-        sameNode(Nodes[static_cast<Value>(Held)], Node))
-      return static_cast<Value>(Held);
+  size_t Slot = hashOf(Node) & Mask;
+  for (Value Held; (Held = Index[Slot]) != NoValue; Slot = (Slot + 1) & Mask)
+    if (sameNode(Nodes[Held], Node))
+      return Held;
   const Value V = static_cast<Value>(Nodes.size());
   Nodes.push_back(Node);
-  Index[Slot] = (Hash & HashHalf) | V;
-  ++IndexUsed;
+  Index[Slot] = V;
   return V;
 }
 

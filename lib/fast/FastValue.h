@@ -178,7 +178,7 @@ private:
   /// Sets \p Exposed when the slice selects a value already present inside
   /// the operand. A scalar bitwise operation can then use that value directly.
   Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed);
-  Value intern(const ValueNode &Node);
+  Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
              uint32_t A, uint32_t B, uint32_t C);
   /// The result of \p Opcode on constants, by the shared scalar evaluator,
@@ -212,12 +212,9 @@ private:
   uint64_t WatchFirst = 0;
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
-  /// Open-addressed index of the pure nodes, by content. A slot holds a
-  /// node in its low half and the high half of the node's hash above it,
-  /// which tells most other nodes apart without reading them; zero is an
-  /// empty slot.
-  std::vector<uint64_t> Index;
-  size_t IndexUsed = 0;
+  /// Open-addressed index by content. Every node except the sentinel at
+  /// zero occupies one slot. NoValue marks an empty slot.
+  std::vector<Value> Index;
 };
 
 } // namespace neverd::fast

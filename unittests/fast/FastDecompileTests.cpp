@@ -2340,6 +2340,39 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
 }
 
+TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
+  fast::ValueGraph Values;
+  constexpr uint64_t Base = 0x18000000;
+  constexpr uint64_t Stride = 0x1000;
+  constexpr size_t Count = fast::limits::kInitialValueIndexSlots + 1;
+  Values.watch(Base, Base + (Count - 1) * Stride);
+  std::vector<fast::Value> Addresses;
+  for (size_t I = 0; I < Count; ++I) {
+    const uint64_t Bits = Base + I * Stride;
+    Addresses.push_back(Values.constant(Bits, 8, fast::ValueGraph::IsAddress));
+  }
+  ASSERT_EQ(Values.size(), Count + 1);
+  for (size_t I = Count; I-- > 0;) {
+    const uint64_t Bits = Base + I * Stride;
+    EXPECT_EQ(Values.constant(Bits, 8, fast::ValueGraph::IsAddress),
+              Addresses[I]);
+    EXPECT_EQ(Values.constantBits(Addresses[I]), Bits);
+  }
+  EXPECT_EQ(Values.watched(), llvm::ArrayRef<fast::Value>(Addresses));
+  EXPECT_NE(Values.constant(Base, 8), Addresses.front());
+  EXPECT_NE(Values.constant(Base, 4, fast::ValueGraph::IsAddress),
+            Addresses.front());
+  EXPECT_NE(Values.stack(-8, 8, 1), Values.stack(-8, 8, 2));
+
+  Values.clear();
+  EXPECT_TRUE(Values.watched().empty());
+  EXPECT_EQ(Values.size(), 1u);
+  const auto First = Values.constant(Base, 8, fast::ValueGraph::IsAddress);
+  EXPECT_NE(First, fast::NoValue);
+  EXPECT_EQ(Values.size(), 2u);
+  EXPECT_EQ(Values.watched().size(), 1u);
+}
+
 // Each trip reads cell 2 and passes the incoming 0 and 1 on in 1 and 2.
 // The back edge makes both writes reach the entry. Liveness needs two
 // more trips to reach cell 0, then one more to see it live on exit.
