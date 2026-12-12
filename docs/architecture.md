@@ -862,8 +862,13 @@ through LLVM and C, which the storage provider must preserve. The same owning
 predicate controls materialization, provenance and fragment-taint admission.
 The page base may precede an unaligned segment start; taking that address does
 not claim that bytes before the segment were read or initialized.
-Native reconstruction, relocatable objects, unmapped or unaligned pages,
-truncated fragments and other architectures retain their refusal guards.
+An arm64 Linux boot image can name a linker-reserved page directory
+between load regions or beyond the BSS. Only a matching header and
+`_end` extend the storage span through the boot allocation. HighC refers
+to the verified linker symbol. LLVM C uses the page's offset in that span.
+Neither route infers initializers from the gap. Native reconstruction, relocatable
+objects, unproved gaps, unaligned pages, truncated fragments and other
+architectures retain their refusal guards.
 The SDK includes this choice in its per-function LLVM cache key.
 When native emission refuses a code or data address, the SDK retains every
 body-specific diagnostic from the emitter, including the function name and
@@ -5263,6 +5268,10 @@ records:
   `unsigned long long` there, is not. A record whose members the unit, or the debug information
   anywhere in the session, names otherwise than the library does stays
   declared only: its definition would disagree with the code.
+- A debug typedef of the boolean builtin called `bool` uses the unit's
+  standard spelling. When a local record tag shares a name with a system
+  typedef or function, keep the local layout and use the tag in C.
+  This avoids redeclaring the ordinary identifier from the header.
 - A type the system's header library declares, and lays out as the program
   does, comes from its header: the unit includes the header and checks the
   layout with `static_assert` instead of defining the type (`systemsOwn`).
@@ -23153,7 +23162,37 @@ resolves replacement branches and ADRP at their runtime addresses. Internal
 branches keep their offsets within the replacement, including a branch to its
 end. The raw and EFI Image loaders use base-relative kallsyms to recover
 linker bounds and text entries. They read both address-table orders and
-one- and two-byte compressed name lengths.
+one- and two-byte compressed name lengths. When a name index separates
+the markers and tokens, its three-byte indices must form a permutation
+of the symbols with the expected zero padding. A span of distinct addresses
+following the token index takes precedence over an apparent table of
+aliases in the padding before the names. For a raw file, the checked Image
+header and kallsyms together identify the Linux platform during automatic
+detection. An explicit platform choice still applies.
+
+On a repacked arm64 boot ELF, allocated sections can have different file
+offsets from the load headers. The loader checks the entry header and the
+ordered section extents against the boot allocation before switching to
+the section bytes. A complete raw Image ending at `_edata` maps the
+linker-bounded BSS as zero-filled writable storage inside that allocation.
+Data in `__ro_after_init` can change during boot even in an EFI read-only
+mapping. Both C views keep the run-time load in expressions such as
+`(uintptr_t)reserved_pg_dir - kimage_voffset`. Exact linker boundaries and
+kernel vector tables keep their link identity when used as addresses.
+The base `_text` can be zero in the input. Addition of a scalar zero
+preserves the address operand in either order. A completed address such
+as `_einittext` can be unaligned at the end of a region. A vector table's
+one-past value requires the symbol's recorded size.
+The kernel relocates `kallsyms_relative_base` at boot. HighC declares
+its storage externally and both views preserve the load.
+
+For an nVHE `__hyp_pa(fn)` call, the original-image LLVM source view
+keeps the addition of a function address and the live translation offset.
+The linked ELF must establish an exact nVHE entry and an eight-byte
+`__kvm_nvhe_hyp_physvirt_offset` object with no overlapping relocation.
+A flat Image may omit the private symbols. Adjacent linker bounds on
+`.hyp.rodata` then prevent constant folding inside that range without
+assigning any function or pointer type to its contents.
 
 The embedded table also supplies ordered data bounds and direct-call target
 starts. HighC uses the mapped span up to the next distinct symbol for an
@@ -23173,13 +23212,30 @@ retain the original immediate. Register argument recovery keeps incoming
 AAPCS64 arguments live across shadow stack accesses, which update x18 and can
 define the link register. Kernel ABI hints use verified symbol names for
 source declarations whose arity cannot be determined from the instruction
-bytes alone. LLVM C uses a typed declaration's pointee in its argument
-conversion when the operand names stack or image storage.
+bytes alone. In particular, scheduler calls to `hrtimer_cancel` and
+`rcu_note_context_switch` consume one argument each. `finish_task_switch`
+takes the previous task and returns the run queue. The one-argument
+`fortify_panic` ends its block. LLVM C uses a typed declaration's pointee
+in its argument conversion when the operand names stack or image storage.
 When a wrapper forwards a proved narrow result, its source return exposes
 the defined lane. The return-contract pass also recognizes when an explicitly
 void call clobbers the result register. A frameless AArch64 sign or
 authenticate operation can use the same synthetic entry stack base as a
 framed source function.
+
+When a signed function publishes its current frame address for a profiling
+sample, the return protection proof checks the adjacent FP and LR saves,
+the frame setup and the FP restores on normal exits. Register dead-code
+elimination keeps the exit definitions of FP and saved registers holding
+a copy of LR when the function also stores the current FP. Both C routes use
+`__builtin_frame_address(0)` for those stores. Local stack accesses
+retain their own offsets.
+
+A linked kernel can split a function across a hot entry and a separate
+`.cold` label. A unique named owner, a non-function label with a matching
+unwind range, an entering branch and a jump back into the owner's body
+identify a continuation. A call to the label or a fresh entry marker
+prevents this classification.
 
 The PSCI suspend callback's declaration keeps the first argument at 32 bits
 when a Clang CFI slow path spills and restores that lane. Its type ID and
@@ -23239,8 +23295,9 @@ The source ABI for a named cache routine covers its parameters and its declared
 result. Void maintenance wrappers, the signed 32-bit instruction-cache status
 and the signed 64-bit user-range status have distinct declarations. The page
 clear and copy routines have void results as well. The loader reads the named
-`linux_banner` before applying the Linux 5.10 declarations for
-`check_and_switch_context` and `__apply_alternatives`. CRC
+`linux_banner` before applying the Linux 5.10 declaration for
+`__apply_alternatives`. The one-argument `check_and_switch_context`
+declaration applies to Linux 5.10 and Android common kernels. CRC
 dispatchers and software fallbacks take a 32-bit checksum, a byte pointer and
 a full-width length, and return a 32-bit checksum. Both C routes use those
 declarations at entries and calls. See the
