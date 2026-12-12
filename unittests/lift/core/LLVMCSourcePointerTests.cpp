@@ -264,6 +264,47 @@ define i32 @also_pass_pointer() {
   }
 }
 
+TEST(LLVMCSourcePointers, ACalledIATEntryDoesNotDeclareASecondDataObject) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64"
+@__nd_data_1000.image = external global [4104 x i8], align 4096, !neverd.source.image-storage !0
+define i32 @read_id() {
+  %slot = load volatile i64, ptr getelementptr (i8, ptr @__nd_data_1000.image, i64 4096), align 8
+  %callee = inttoptr i64 %slot to ptr
+  %r = call i32 %callee()
+  ret i32 %r
+}
+!0 = !{}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Import Entry;
+  Entry.Name = "GetCurrentProcessId";
+  Entry.Module = "kernel32.dll";
+  Entry.IATAddr = 0x2000;
+  Image.Imports.push_back(Entry);
+  Symbol Slot;
+  Slot.Name = Entry.Name;
+  Slot.Addr = Entry.IATAddr;
+  Image.Symbols.push_back(Slot);
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+  EXPECT_NE(Source.find("GetCurrentProcessId()"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("extern uint8_t GetCurrentProcessId;"),
+            std::string::npos)
+      << Source;
+}
+
 TEST(LLVMCSourcePointers, AHeaderCanDeclareAnImportBesideItsRecordTag) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

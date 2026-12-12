@@ -1647,10 +1647,10 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
             UserFunctions.insert(Callee);
           // A callee the image names as a C library routine, as the
           // Windows kernel's own memset is, is declared by that header
-          // (writeForwardDecls leaves it to the header): _exit by
-          // <unistd.h>, not exit's <stdlib.h>.
-          else if (const char *Named =
-                       libc::headerFor(functionIdentifier(*Callee)))
+          // (writeForwardDecls leaves it to the header). The CRT declares
+          // _exit in stdlib.h on Windows and unistd.h on POSIX.
+          else if (const char *Named = libc::headerFor(
+                       functionIdentifier(*Callee), Opts.Format))
             Headers.insert(Named);
           else if (const char *Hdr =
                        libc::headerFor(stripLeadingUnderscores(Name)))
@@ -2666,6 +2666,11 @@ void LLVMCWriter::writeReferencedImageObjects(
     return Identifiers->contains(Name);
   };
   const auto DeclareAddressed = [&](va_t Addr, const std::string &Name) {
+    // A load used solely as a call target prints the imported function.
+    // Its IAT address also occurs in the instruction's constants. Seeing
+    // the callee's identifier in the call does not establish a data use.
+    if (Img && DeclaredCalleeNames.count(Name) && Img->findImportAt(Addr))
+      return;
     if (!Name.empty() &&
         !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true) && Spelled(Name))
       Declare(Name, AddressType(Addr), /*Widen=*/false);

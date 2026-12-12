@@ -1056,6 +1056,8 @@ TEST(CSymbolNames, ImportsKeepTheirCNamesOn32BitWindows) {
   EXPECT_NE(Source.find("_initterm((void (**)(void))0x3000"), NotFound)
       << Source;
   EXPECT_NE(Source.find("_exit(1);"), NotFound) << Source;
+  EXPECT_NE(Source.find("#include <stdlib.h>"), NotFound) << Source;
+  EXPECT_EQ(Source.find("unistd.h"), NotFound) << Source;
   EXPECT_NE(Source.find(" exit(0);"), NotFound) << Source;
   EXPECT_NE(Source.find(" _amsg_exit(2);"), NotFound) << Source;
   for (const char *Wrong : {" initterm(", "__amsg_exit("})
@@ -1068,9 +1070,11 @@ TEST(CSymbolNames, LLVMCImportsKeepTheirCNamesOn32BitWindows) {
   auto Module = llvm::parseAssemblyString(R"(
 declare void @_initterm(i32, i32)
 declare void @__amsg_exit(i32)
+declare void @_exit(i32)
 define void @start() {
   call void @_initterm(i32 12288, i32 12304)
   call void @__amsg_exit(i32 2)
+  call void @_exit(i32 1)
   ret void
 }
 )",
@@ -1087,6 +1091,20 @@ define void @start() {
   EXPECT_NE(Source.find(" _initterm("), NotFound) << Source;
   EXPECT_EQ(Source.find(" initterm("), NotFound) << Source;
   EXPECT_NE(Source.find(" _amsg_exit("), NotFound) << Source;
+  EXPECT_NE(Source.find("#include <stdlib.h>"), NotFound) << Source;
+  EXPECT_EQ(Source.find("unistd.h"), NotFound) << Source;
+}
+
+TEST(CSymbolNames, WindowsStdioCopiesDoNotRedefineHeaderFunctions) {
+  const std::vector<HighFunc> Funcs{
+      function("_vfwscanf_l", 0x1100, {}),
+      function("__stdio_common_vfwprintf_p", 0x1200, {}),
+      function("_vfwscanf_local", 0x1300, {})};
+  const std::string Source = emitFor(Funcs, BinaryFormat::COFF, Arch::X64);
+  EXPECT_NE(Source.find("_vfwscanf_l_1100("), NotFound) << Source;
+  EXPECT_NE(Source.find("__stdio_common_vfwprintf_p_1200("), NotFound)
+      << Source;
+  EXPECT_NE(Source.find("_vfwscanf_local("), NotFound) << Source;
 }
 
 /// A thunk \p Name at 0x1000 that returns the call of its two parameters

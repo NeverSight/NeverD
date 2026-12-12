@@ -10720,6 +10720,12 @@ void HighCWriter::noteImageObject(va_t Addr, const TypeRef &Ty, bool Written,
     Obj.Type = Obj.DebugType;
     Obj.WeakType = false;
   }
+  // vcruntime.h declares the image's cookie as uintptr_t. Retain the
+  // image's definition and initializer with the declared unsigned width.
+  if (Opts.Format == BinaryFormat::COFF && Obj.Name == "__security_cookie" &&
+      Obj.Type->Kind == NdTypeKind::Int &&
+      Obj.Type->Size == pointerBytes(Opts.TheArch))
+    Obj.Type = NdType::makeInt(Obj.Type->Size, false);
   // A header's object has the type the header declares it with; of a
   // pointer, the accesses may say what it points to.
   if (Obj.HeaderType && !(Obj.HeaderType->Kind == NdTypeKind::Ptr &&

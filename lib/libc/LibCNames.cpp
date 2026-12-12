@@ -376,6 +376,8 @@ const char *headerFor(std::string_view Name) {
 }
 
 const char *headerFor(std::string_view Name, BinaryFormat Format) {
+  if (Format == BinaryFormat::COFF && Name == "_exit")
+    return "stdlib.h";
   const auto *Prototype = libcPrototype(Name, Format);
   if (Prototype && Prototype->Format != BinaryFormat::Unknown)
     return nullptr;

@@ -16,6 +16,10 @@ namespace neverd::libc {
 /// unit that includes it cannot define another function by that name.
 bool mingwHeadersDeclare(std::string_view Name);
 
+/// A Windows header may supply the public name in either the Universal CRT
+/// or mingw-w64. An image-defined copy needs its own C identifier.
+bool windowsHeadersDeclare(std::string_view Name);
+
 } // namespace neverd::libc
 
 #endif // NEVERD_LIBC_MINGWHEADERFUNCTIONS_H

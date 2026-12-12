@@ -49,6 +49,10 @@ appendHeaderTypeNames(const libc::LibCPrototype &Prototype,
       // result type with a macro. Neither permits a debug redefinition.
       if (Word == "EXCEPTION_DISPOSITION")
         Names.emplace("_EXCEPTION_DISPOSITION");
+      // The UCRT's _locale_t points to this record from corecrt.h. PDB
+      // signatures can spell out the record under the same stdio header.
+      if (Word == "_locale_t" && Prototype.Format == BinaryFormat::COFF)
+        Names.emplace("__crt_locale_pointers");
       Previous = Word;
       I = End;
     }
@@ -201,6 +205,10 @@ inline std::string exactWidths(std::string_view Type, unsigned LongBytes) {
 /// x86 and the only convention elsewhere.
 inline std::string typeSpelling(std::string_view Type, Arch TheArch,
                                 BinaryFormat Format) {
+  // The UCRT declares its SEH filters with unsigned long. On Windows that
+  // has the width of uint32_t but is a distinct C type from unsigned int.
+  if (Format == BinaryFormat::COFF && Type == "unsigned long")
+    return std::string(Type);
   std::string Text = exactWidths(Type, longBytes(TheArch, Format));
   const size_t At = Text.find(libc::kWinapiMarker);
   if (At == std::string::npos)

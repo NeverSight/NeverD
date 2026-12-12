@@ -491,7 +491,7 @@ inline llvm::StringRef cDefinitionName(llvm::StringRef Name,
 /// definition takes its address (`strlen_8048A10`), in HighC and LLVM-C.
 inline bool copiesHeaderRoutine(llvm::StringRef Name, BinaryFormat Format) {
   return libc::isKnownFunction(Name) ||
-         (Format == BinaryFormat::COFF && libc::mingwHeadersDeclare(Name));
+         (Format == BinaryFormat::COFF && libc::windowsHeadersDeclare(Name));
 }
 
 inline std::string

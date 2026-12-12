@@ -860,6 +860,39 @@ TEST(LibCPrototype, WindowsCRTHandlerAndLocaleKeepPointerContracts) {
   EXPECT_EQ(Print->Params[3], "_locale_t");
 }
 
+TEST(LibCPrototype, WindowsStartupAndWideStdioUseTheUCRTDeclarations) {
+  EXPECT_STREQ(headerFor("_exit", BinaryFormat::COFF), "stdlib.h");
+  EXPECT_STREQ(headerFor("_exit", BinaryFormat::ELF), "unistd.h");
+  for (const auto *Name : {"_seh_filter_dll", "_seh_filter_exe"}) {
+    const auto *Filter = libcPrototype(Name, BinaryFormat::COFF);
+    ASSERT_NE(Filter, nullptr);
+    ASSERT_EQ(Filter->ParamCount, 2u);
+    EXPECT_EQ(Filter->Params[0], "unsigned long");
+    EXPECT_EQ(Filter->Params[1], "struct _EXCEPTION_POINTERS *");
+  }
+  for (const auto &[Name, Count] :
+       {std::pair{"__stdio_common_vfwprintf_p", 5},
+        std::pair{"__stdio_common_vfwscanf", 5},
+        std::pair{"__stdio_common_vswprintf_s", 6},
+        std::pair{"__stdio_common_vswscanf", 6},
+        std::pair{"__stdio_common_vsnwprintf_s", 7}}) {
+    SCOPED_TRACE(Name);
+    const auto *P = libcPrototype(Name, BinaryFormat::COFF);
+    ASSERT_NE(P, nullptr);
+    ASSERT_EQ(P->ParamCount, Count);
+    EXPECT_FALSE(P->Variadic);
+    EXPECT_EQ(P->Params[0], "uint64_t");
+    EXPECT_EQ(P->Params[Count - 3], "const wchar_t *");
+    EXPECT_EQ(P->Params[Count - 2], "_locale_t");
+    EXPECT_EQ(P->Params[Count - 1], "char *");
+    EXPECT_TRUE(windowsHeadersDeclare(Name));
+  }
+  EXPECT_TRUE(windowsHeadersDeclare("_vfwscanf_l"));
+  EXPECT_TRUE(windowsHeadersDeclare("_get_startup_argv_mode"));
+  EXPECT_FALSE(windowsHeadersDeclare("__stdio_common_vfwprintf_unknown"));
+  EXPECT_FALSE(windowsHeadersDeclare("_vfwscanf_local"));
+}
+
 TEST(LibCPrototype, WindowsSetjmpKeepsItsCountedVariadicTail) {
   const auto *Prototype = libcPrototype("_setjmp3", BinaryFormat::COFF);
   ASSERT_NE(Prototype, nullptr);

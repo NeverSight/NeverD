@@ -206,8 +206,15 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
   // Runtime declarations and their headers share the same tag ownership as
   // LLVM C. Debug parameter and local types can name those tags too.
   std::set<std::string> HeaderTags;
+  std::map<std::string, std::string> HeaderKeywords;
   for (const auto *Prototype : HeaderPrototypes)
-    c_library::appendHeaderTypeNames(*Prototype, HeaderTags);
+    c_library::appendHeaderTypeNames(*Prototype, HeaderTags, &HeaderKeywords);
+  // A header can supply only a tag. A temporary inferred later from a
+  // field, such as _EXCEPTION_POINTERS::ContextRecord, needs that keyword
+  // even if its pointee was never requested as a record definition.
+  for (const auto &[Tag, Keyword] : HeaderKeywords)
+    if (Keyword != "enum")
+      TagRecords.emplace(Tag, Keyword == "union");
   llvm::erase_if(Records, [&](const TypeRef &Type) {
     const TypeRef &Record =
         Type->Kind == NdTypeKind::Ptr ? Type->Pointee : Type;
