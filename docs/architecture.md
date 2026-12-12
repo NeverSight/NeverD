@@ -14120,6 +14120,27 @@ span. Unresolved gaps keep their unknown mode.
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming
 register still counts as an input if a load reads it or the frame escapes.
+An extraction for `STRB` or `STRH` disappears only when all its uses are
+discarded stores. To fill a missing first word with zero, the source
+pipeline must also prove that the callee never reads the incoming `r0`
+and overwrites the whole register in the entry block. Later arguments
+keep their positions.
+
+For the numeric helpers in `LibCCompilerRuntime.h`, both C routes count
+the input words of the base procedure call standard even in a VFP build.
+For example, `__aeabi_i2d` takes one word and `__aeabi_dadd` takes four.
+The helpers listed in `CompilerRuntimeDoubleWord.def` return two words
+in `r0` and `r1`. An exact, unmodified import stub can establish this
+contract before SSA construction even if the next call consumes both
+words without an intervening instruction. A binding to a local definition
+still requires proof from its body.
+
+When a GNU large-file declaration returns an `off64_t`, LLVM C preserves
+the scalar's bits in a two-word LLVM result with a single bit cast.
+`LibCLargeFile.def` distinguishes `ftello64` and `lseek64` from functions
+that only take an offset as input. The conversion requires two adjacent
+32-bit integer fields in an eight-byte record on a supported 32-bit ABI.
+An explicit user declaration or a local definition keeps its own type.
 
 ELF section and in-place rewriting
 compile each authenticated source function in its own mode, encode Thumb code
