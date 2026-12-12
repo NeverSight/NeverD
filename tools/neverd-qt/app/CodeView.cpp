@@ -4022,7 +4022,8 @@ void CodeView::addSourceActions(QMenu &menu) {
                 ? InterpreterRecoveryDialog::defaults()
                 : text_->recoveryOptions());
     });
-    auto *Configure = menu.addAction(tr("Interpreter recovery options…"));
+    auto *Configure = menu.addAction(icon(QStringLiteral("options")),
+                                     tr("Interpreter recovery options…"));
     Configure->setObjectName(
         QStringLiteral("sourceInterpreterRecoveryOptions"));
     connect(Configure, &QAction::triggered, this, [this, Start] {
@@ -4030,14 +4031,16 @@ void CodeView::addSourceActions(QMenu &menu) {
       if (Dialog.exec() == QDialog::Accepted)
         Start(Dialog.options());
     });
-    auto *Report = menu.addAction(tr("Interpreter recovery report…"));
+    auto *Report = menu.addAction(icon(QStringLiteral("extensions_tasks")),
+                                  tr("Interpreter recovery report…"));
     Report->setObjectName(QStringLiteral("sourceInterpreterRecoveryReport"));
     Report->setEnabled(!text_->recoveryReport().isEmpty());
     connect(Report, &QAction::triggered, this, [this] {
       InterpreterRecoveryDialog::showReport(text_->recoveryReport(), this);
     });
     if (text_->sourceOptions().contains("interpreter_recovery")) {
-      auto *Ordinary = menu.addAction(tr("Return to ordinary source"));
+      auto *Ordinary = menu.addAction(icon(QStringLiteral("pseudocode")),
+                                      tr("Return to ordinary source"));
       Ordinary->setObjectName(QStringLiteral("sourceInterpreterOrdinary"));
       connect(Ordinary, &QAction::triggered, this, [this] {
         text_->setSourceOptions(text_->defaultSourceOptions());

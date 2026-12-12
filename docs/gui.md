@@ -221,6 +221,11 @@ workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
+Before a file opens, the primary listing offers **Open**, **Quick start**,
+the command palette, **Shortcuts** and **Help**. These are the menu commands,
+not another startup dialog. They disappear when loading starts. The File
+menu shortens long recent paths from the left; hover for the full path.
+
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
 restarting returns to the normal or maximized state from before F11, with the
@@ -866,7 +871,11 @@ on a row's address goes to the row and selects the address, which Ctrl+C or
 **Edit → Copy** then copies as shown; a click on a byte or a move with the
 keys makes Copy take bytes again.
 **Imports**, **Exports**, **Names**, **Strings**, **Segments** and
-**Bookmarks** are choosers with a quick filter and sortable columns. **Jump
+**Bookmarks** are lists with sortable columns. In lists that support quick
+filtering, click the funnel at the end of the status line, press Ctrl+F or
+start typing. Click the funnel again or press Escape in the field to clear
+the filter and return to the list. The same control appears in the function,
+name and entry-point jump dialogs. **Jump
 anywhere** (G) takes an address, a name or an expression such as `main+0x10`
 and suggests names as you type. Beside the suggestions a disassembly preview
 shows where Enter goes, the chosen suggestion or else the typed expression, as
@@ -957,9 +966,15 @@ source reload, source-pane close or project close retires it.
 The output window's command line evaluates expressions in hexadecimal by
 default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 `hex`, `strref`, `analyze` and `save`; `help` lists them. **Options → Show command palette**
-(Ctrl+Shift+P) searches every command. The current result uses the same
-highlight as a selected list row. Its shortcut matches the command text
-and its icon keeps its color.
+(Ctrl+Shift+P) lists the commands available in the current view. Search by
+translated or English command name, or by shortcut (for example,
+`Ctrl+Shift+P` or its native spelling). Multi-word queries also search
+command descriptions, so `view hex` finds **Hex dump**. Up and
+Down move through matches while you keep typing. The footer describes the
+selected command and shows its position in the results. Enter runs that
+command; with no match it leaves the search open. Escape dismisses it.
+The current result uses the same highlight as a selected list row. Its
+shortcut matches the command text and its icon keeps its color.
 
 ## Links
 
@@ -1118,7 +1133,8 @@ tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
 The title-bar command center shows only the filename; Ctrl+Shift+P still opens
 the command palette. Context menus show the same keys. **Options → Shortcuts**
-searches by action, key or scope, includes commands with no assigned key, and distinguishes
+matches words across action, key and scope (for example, `Functions Ctrl+E`),
+includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.

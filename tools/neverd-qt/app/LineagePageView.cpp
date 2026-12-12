@@ -222,8 +222,10 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
               return;
             Table->setCurrentIndex(Index);
             QMenu Menu(this);
-            auto *Value = Menu.addAction(tr("Copy full value"));
-            auto *Evidence = Menu.addAction(tr("Copy row evidence"));
+            auto *Value = Menu.addAction(icon(QStringLiteral("copy")),
+                                         tr("Copy full value"));
+            auto *Evidence = Menu.addAction(icon(QStringLiteral("copy")),
+                                            tr("Copy row evidence"));
             const auto Choice =
                 Menu.exec(Table->viewport()->mapToGlobal(Point));
             if (Choice == Value)

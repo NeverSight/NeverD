@@ -2952,6 +2952,65 @@ private slots:
                  std::optional<Address>(Base + 0x163));
   }
 
+  void emptyListingOffersTheWorkbenchActionsUntilOpen() {
+    QTemporaryDir directory;
+    Workbench bench;
+    auto *start = bench.window->disassembly()
+                      ->listing()
+                      ->viewport()
+                      ->findChild<QWidget *>("workbenchStart");
+    QVERIFY(start);
+    QTRY_VERIFY(start->isVisible());
+    QToolButton *shortcuts = nullptr;
+    for (auto *button : start->findChildren<QToolButton *>())
+      if (button->defaultAction() == bench.action(ActionId::OptionsShortcuts))
+        shortcuts = button;
+    QVERIFY(shortcuts && shortcuts->isVisible());
+    QTest::mouseClick(shortcuts, Qt::LeftButton);
+    QTRY_VERIFY(visibleDialog("shortcutsDialog"));
+    visibleDialog("shortcutsDialog")->reject();
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QVERIFY(start->isHidden());
+  }
+
+  void filterButtonAndKeysShareOneFilter() {
+    QTemporaryDir directory;
+    Workbench bench;
+    auto *view = bench.functions();
+    QVERIFY(view);
+    auto *toggle = view->findChild<QToolButton *>("chooserFilterToggle");
+    auto *field = view->findChild<QLineEdit *>("chooserFilter");
+    QVERIFY(toggle && field && !toggle->isVisible());
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QVERIFY(activateTestWindow(bench.window.get()));
+    QTRY_VERIFY(toggle->isVisible());
+    QVERIFY(!toggle->icon().isNull());
+    QCOMPARE(toggle->accessibleName(), field->placeholderText());
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QTRY_VERIFY(field->hasFocus());
+    QVERIFY(toggle->isChecked());
+    field->setText(QStringLiteral("no_such_function_9817"));
+    QTRY_COMPARE(view->model().filter(), field->text());
+    QTRY_VERIFY(!view->model().total() && toggle->isVisible());
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QVERIFY(!field->isVisible() && field->text().isEmpty());
+    QTRY_VERIFY(view->table()->hasFocus() && view->model().total());
+    QTest::keyClick(view->table(), Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(field->isVisible() && toggle->isChecked());
+    QTest::keyClick(field, Qt::Key_Escape);
+    QVERIFY(!toggle->isChecked() && !field->isVisible());
+    QVERIFY(view->table()->hasFocus());
+    bench.action(ActionId::JumpSegment)->trigger();
+    QTRY_VERIFY(visibleDialog("locationChooser"));
+    auto *dialog = visibleDialog("locationChooser");
+    QVERIFY(!dialog->findChild<QToolButton *>("chooserFilterToggle"));
+    dialog->reject();
+  }
+
   void commandPaletteReturnsToItsSource_data() {
     jumpBrowserKeepsItsOpeningAddress_data();
   }
@@ -3040,14 +3099,63 @@ private slots:
       QTRY_VERIFY(label->isVisible());
       QCOMPARE(label->text(), ChooserView::tr("No results"));
       QVERIFY(label->testAttribute(Qt::WA_TransparentForMouseEvents));
-      if (palette)
+      if (palette) {
         QVERIFY(!list->currentIndex().isValid());
+        QTest::keyClick(field, Qt::Key_Return);
+        QVERIFY(dialog && dialog->isVisible());
+      }
       field->clear();
       QTRY_VERIFY(!label->isVisible());
       if (palette)
         QVERIFY(list->currentIndex().isValid());
       dialog->reject();
     }
+  }
+
+  void paletteFindsSourceNamesAndKeysAndKeepsTypingFocus() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *command = bench.action(ActionId::OptionsPalette);
+    command->setText(QStringLiteral("Translated label"));
+    command->trigger();
+    QPointer<QDialog> dialog = visibleDialog("commandPalette");
+    QVERIFY(dialog);
+    auto *filter = dialog->findChild<QLineEdit *>();
+    auto *list = dialog->findChild<QListWidget *>();
+    auto *tip = dialog->findChild<QLabel *>("commandDescription");
+    auto *count = dialog->findChild<QLabel *>("commandPosition");
+    QVERIFY(filter && list && tip && count);
+    QVERIFY(filter->isClearButtonEnabled());
+    QTRY_VERIFY(filter->hasFocus());
+    for (const auto &query :
+         {QStringLiteral("palette   show"), QStringLiteral("Ctrl+Shift+P"),
+          command->shortcut().toString(QKeySequence::NativeText)}) {
+      filter->setText(query);
+      QVERIFY(list->currentItem());
+      QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),
+               command->objectName());
+      QCOMPARE(list->currentItem()->text(), command->text());
+      QCOMPARE(tip->accessibleName(), command->statusTip());
+    }
+    filter->setText(QStringLiteral("view hex"));
+    QVERIFY(list->currentItem());
+    QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),
+             bench.action(ActionId::ViewHex)->objectName());
+    filter->clear();
+    QVERIFY(list->count() > 1);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(list->currentRow(), 1);
+    QCOMPARE(count->text(), QStringLiteral("2 / %1").arg(list->count()));
+    QCOMPARE(tip->accessibleName(), list->currentItem()->statusTip());
+    QVERIFY(filter->hasFocus());
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(list->currentRow(), 0);
+    QTest::keyClicks(filter, "help");
+    QCOMPARE(filter->text(), QStringLiteral("help"));
+    dialog->reject();
   }
 
   void commandPaletteUsesListSelection_data() {
@@ -3463,6 +3571,17 @@ private slots:
         QCOMPARE(scopes,
                  QSet<QString>({"Workbench", "Functions", "Local Types"}));
       }
+      filter->setText(QStringLiteral("Functions Ctrl+E"));
+      int scoped = 0;
+      for (int row = 0; row < tree->topLevelItemCount(); ++row) {
+        auto *item = tree->topLevelItem(row);
+        if (!item->isHidden()) {
+          QCOMPARE(item->text(2), QStringLiteral("Functions"));
+          QCOMPARE(item->text(1), entryKey);
+          ++scoped;
+        }
+      }
+      QCOMPARE(scoped, 1);
       filter->setText(QStringLiteral("Exports"));
       bool foundUnassigned = false;
       for (int row = 0; row < tree->topLevelItemCount(); ++row) {
@@ -15898,6 +16017,32 @@ private slots:
 #endif
   }
 
+  void recentFilesKeepThePathBehindTheCompactMenuLabel() {
+    const auto original = QSettings().value(settings::RecentFiles);
+    const auto restore = qScopeGuard(
+        [&] { QSettings().setValue(settings::RecentFiles, original); });
+    Workbench bench;
+    const QString path = QStringLiteral("/folder").repeated(40) +
+                         QStringLiteral("/R&D\tReport\n2026.bin");
+    QSettings().setValue(settings::RecentFiles, QStringList{path});
+    auto *menu = bench.window->findChild<QMenu *>("menuFile");
+    QVERIFY(menu);
+    emit menu->aboutToShow();
+    for (auto *action : menu->actions()) {
+      if (!action->property("recent").toBool())
+        continue;
+      QCOMPARE(action->data().toString(), path);
+      QVERIFY(action->text().startsWith(QStringLiteral("&0 ")));
+      QVERIFY(action->text().endsWith(QStringLiteral("R&&D Report 2026.bin")));
+      QVERIFY(action->text().size() < path.size());
+      QVERIFY(action->statusTip().startsWith(
+          QDir::toNativeSeparators(QStringLiteral("/folder/folder/"))));
+      QVERIFY(!action->icon().isNull());
+      return;
+    }
+    QFAIL("The File menu did not list the recent project");
+  }
+
   void aFilePickedWithAProgramOpenGoesToAWorkbenchOfItsOwn() {
 #ifdef Q_OS_WIN
     QSKIP("The stand-in for the program is a shell script.");
@@ -15942,7 +16087,7 @@ private slots:
       emit menu->aboutToShow();
       for (auto *action : menu->actions())
         if (action->property("recent").toBool() &&
-            action->text().endsWith(path)) {
+            action->data().toString() == path) {
           action->trigger();
           return true;
         }

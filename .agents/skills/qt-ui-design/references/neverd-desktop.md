@@ -977,6 +977,31 @@ Set aside as designs, not defects: Output's command line spans its pane as
 IDA's does, a scrolled form's last field is clipped by its scroll area, and
 the pseudocode window's bar keeps the spacing the user settled on 12-01.
 
+### Make existing actions discoverable (2026-12-13)
+
+- A listing without a project is a useful place for **Open**, **Quick
+  start**, the palette, shortcuts and help. Reuse the registry actions and
+  native key hints. Keep the group in the primary listing's viewport, with
+  no minimum size imposed on its dock, and hide it before loading begins.
+  A list with no **matches** is different: keep the query editable and show
+  the empty message outside the model. Return must not activate it.
+- A quick filter belongs in a **filterable** chooser's existing status line.
+  Its funnel and keyboard path operate on the same field. Leave the trailing
+  slot to Cancel or Retry during a read. Check both a dock and a nested
+  jump dialog, including clearing a zero-match filter. Size Jump to segment
+  from its eight sections, not the width of the function list.
+- In the command palette, let Up and Down move the selection without taking
+  focus from the query. Use the selected action's own status tip and a quiet
+  position count. Search translated and source names and both native and
+  portable keys. Do not change shortcut routing or command ownership.
+- Bound the File menu by eliding **display** paths on the left, escaping
+  mnemonics after elision and keeping the full path available on hover.
+  The original path belongs in action data, never reconstructed from text.
+- Audit menus created in code as well as Actions.def. The source toolbar,
+  object inspector, comparison, lineage, function colors, Hex View and
+  Quick Start menus reuse the same glyphs as the commands they represent.
+  A check mark at the trailing edge conveys state without recoloring the icon.
+
 ### Seen and left alone
 
 Each of these needs the user's word, a change to every window, or new
@@ -988,28 +1013,16 @@ strings in eleven languages:
 - Form labels end in a colon in some dialogs and not in others, and the
   comparison's review windows carry "— NeverD" in their titles where other
   windows do not.
-- The File menu grows as wide as its longest recent path and carries its
-  shortcuts away from their commands.
 - "1 bytes" in the structure offset picker.
 - x87 support's rows are 30 pixels high and the tree lists' 22.
 - Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
   last column ends at the last heading.
-- Jump to function is 720 pixels wide and cuts the last digit of its
-  Length column.
-- At least sixteen commands of pop-up menus made in code show no icon: the
-  code view's three for interpreter recovery, the comparison source view's
-  four allowances, Edit function's two color choices, the lineage page's two
-  copies, Patch's restore and its waiting line, and the three of Quick
-  Start's recent-file menu. A search for `addAction(tr(` found these; other
-  ways of adding a command were not searched.
 - The pseudocode view's context menu has 39 entries and is taller than a
   1080-pixel screen, where it scrolls.
-- The Windows menu lists the open panes in the order of a `QHash`
-  (`MainWindow::docks_`), so the list, and the pane each of Alt+1 to Alt+9
-  reaches, changes with every launch. Which order it should keep is the
-  user's to say. Two captures of one build differ in that menu, in the
-  status bar's free disk space and in the times of recent files; count
-  those three as the noise floor of a comparison, and nothing else.
+
+The Windows menu now follows creation order. Check the Alt+digit targets
+when comparing layouts; disk space and recent-file times can legitimately
+change between captures.
 
 ## Hierarchy and proportion
 

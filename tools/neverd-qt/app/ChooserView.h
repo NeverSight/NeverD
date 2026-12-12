@@ -20,6 +20,7 @@
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QToolButton;
 class QTreeView;
 class QueryService;
 
@@ -213,6 +214,8 @@ private:
   quint64 scanSerial_ = 0;
   bool scanning_ = false, scanInFlight_ = false;
   void updateStatus();
+  void showFilter();
+  void closeFilter();
   /// The enabled command whose key \p key is.
   std::optional<ChooserCommand> commandFor(const QKeySequence &key) const;
   /// The enabled commands, one bit each.
@@ -222,6 +225,7 @@ private:
   /// Holds the filter with its margins, and hides with it.
   QWidget *filterRow_;
   QLineEdit *filter_;
+  QToolButton *filterToggle_ = nullptr;
   /// Over the rows' area, shown while the list is empty.
   QLabel *empty_;
   QLabel *status_;

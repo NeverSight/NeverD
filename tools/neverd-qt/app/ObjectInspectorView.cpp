@@ -12,6 +12,7 @@
 #include "ObjectInspectorView.h"
 
 #include "../ResourceLimits.h"
+#include "Icons.h"
 
 #include <QAction>
 #include <QApplication>
@@ -653,38 +654,46 @@ void ObjectInspectorView::showField() {
 void ObjectInspectorView::setupPlanMenu() {
   auto *Menu = new QMenu(PlanMenu);
   PlanMenu->setMenu(Menu);
-  Stage = Menu->addAction(tr("Stage field edit…"), this,
-                          &ObjectInspectorView::stage);
+  Stage =
+      Menu->addAction(icon(QStringLiteral("rename")), tr("Stage field edit…"),
+                      this, &ObjectInspectorView::stage);
   Stage->setObjectName(QStringLiteral("objectStageEdit"));
-  Undo = Menu->addAction(tr("Undo staged edit"), this, [this] {
-    Plan["operations"] = History.at(--HistoryIndex);
-    invalidatePreview();
-    updateActions();
-  });
-  Redo = Menu->addAction(tr("Redo staged edit"), this, [this] {
-    Plan["operations"] = History.at(++HistoryIndex);
-    invalidatePreview();
-    updateActions();
-  });
+  Undo = Menu->addAction(icon(QStringLiteral("undo")), tr("Undo staged edit"),
+                         this, [this] {
+                           Plan["operations"] = History.at(--HistoryIndex);
+                           invalidatePreview();
+                           updateActions();
+                         });
+  Redo = Menu->addAction(icon(QStringLiteral("redo")), tr("Redo staged edit"),
+                         this, [this] {
+                           Plan["operations"] = History.at(++HistoryIndex);
+                           invalidatePreview();
+                           updateActions();
+                         });
   Preview =
-      Menu->addAction(tr("Preview plan"), this, [this] { submitPlan(false); });
+      Menu->addAction(icon(QStringLiteral("text_view")), tr("Preview plan"),
+                      this, [this] { submitPlan(false); });
   Preview->setObjectName(QStringLiteral("objectPreviewPlan"));
   ApplyPlan =
-      Menu->addAction(tr("Export copy…"), this, [this] { submitPlan(true); });
+      Menu->addAction(icon(QStringLiteral("file_produce")), tr("Export copy…"),
+                      this, [this] { submitPlan(true); });
   ApplyPlan->setObjectName(QStringLiteral("objectExportCopy"));
   Menu->addSeparator();
-  ImportPlan = Menu->addAction(tr("Import plan…"), this,
-                               &ObjectInspectorView::importPlan);
+  ImportPlan =
+      Menu->addAction(icon(QStringLiteral("file_load")), tr("Import plan…"),
+                      this, &ObjectInspectorView::importPlan);
   ImportPlan->setObjectName(QStringLiteral("objectImportPlan"));
-  SavePlan =
-      Menu->addAction(tr("Save plan…"), this, &ObjectInspectorView::savePlan);
+  SavePlan = Menu->addAction(icon(QStringLiteral("save")), tr("Save plan…"),
+                             this, &ObjectInspectorView::savePlan);
   SavePlan->setObjectName(QStringLiteral("objectSavePlan"));
-  NewPlan = Menu->addAction(tr("New edit plan…"), this,
+  NewPlan = Menu->addAction(icon(QStringLiteral("function_create")),
+                            tr("New edit plan…"), this,
                             &ObjectInspectorView::startPlan);
-  Menu->addAction(tr("Clear staged plan"), this, [this] {
-    resetPlan();
-    updateActions();
-  });
+  Menu->addAction(icon(QStringLiteral("output_clear")), tr("Clear staged plan"),
+                  this, [this] {
+                    resetPlan();
+                    updateActions();
+                  });
 }
 
 bool ObjectInspectorView::matchesPlan() const {

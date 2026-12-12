@@ -113,6 +113,7 @@ NEVERD_ICON("jump_name", Navigation, "Codicons: tag")
 NEVERD_ICON("jump_segment", Navigation, "Codicons: symbol-ruler")
 NEVERD_ICON("link", Navigation, "Codicons: link")
 NEVERD_ICON("sync", Navigation, "Codicons: sync")
+NEVERD_ICON("filter", Navigation, "Codicons: filter")
 
 // Search.
 NEVERD_ICON("search_text", Search, "Codicons: search")

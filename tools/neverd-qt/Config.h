@@ -121,9 +121,8 @@ inline constexpr int kMainDefaultHeightPercent = 80;
 inline constexpr int kSetTypeDialogCompletedWidthMaxArgument1 = 320;
 
 // tools/neverd-qt/app/ChooserView.cpp
-/// A list's filter keeps clear of the scroll bar above it, whose slider is
-/// nearly the field's gray, and lines up with the status line below.
-inline constexpr QMargins kChooserViewFilterMargins{6, 4, 6, 0};
+/// Leave room between a filter, the scroll bar and the status-line button.
+inline constexpr QMargins kChooserViewFilterMargins{6, 4, 6, 4};
 /// A row of commands above a list, as Computed strings' scan, keeps the
 /// views' inset on every side: no button touches the tabs above or the
 /// headings below, and the first one starts where the headings' text does.
@@ -226,6 +225,8 @@ inline constexpr int kMainWindowOutputHeight = 190;
 inline constexpr int kMainWindowOverviewHeight = 170;
 // Input dialogs leave room for a full name, comment or expression.
 inline constexpr int kMainWindowInputDialogWidth = 420;
+/// Keep the File menu compact even with deeply nested recent projects.
+inline constexpr int kRecentMenuPathWidth = 360;
 inline constexpr QSize kLocationChooserDialogSize{720, 480};
 /// The command palette; dropped from the command center, it is at least as
 /// wide as the field.

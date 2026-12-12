@@ -866,13 +866,15 @@ void QuickStartDialog::showRecentMenu(const QPoint &position) {
     return;
   recent_->setCurrentItem(item);
   QMenu menu(this);
-  menu.addAction(tr("&Load"), this, &QuickStartDialog::loadSelected);
-  menu.addAction(tr("&Copy path"), this, [item] {
+  menu.addAction(icon(QStringLiteral("open")), tr("&Load"), this,
+                 &QuickStartDialog::loadSelected);
+  menu.addAction(icon(QStringLiteral("copy")), tr("&Copy path"), this, [item] {
     QApplication::clipboard()->setText(
         QDir::toNativeSeparators(item->data(PathRole).toString()));
   });
   menu.addSeparator();
-  menu.addAction(tr("&Remove from list"), this,
+  menu.addAction(icon(QStringLiteral("function_delete")),
+                 tr("&Remove from list"), this,
                  &QuickStartDialog::removeSelected);
   menu.exec(recent_->viewport()->mapToGlobal(position));
 }

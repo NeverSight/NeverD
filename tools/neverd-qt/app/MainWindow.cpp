@@ -13,6 +13,7 @@
 #include "DisassemblyView.h"
 #include "Docking.h"
 #include "DwarfPromptDialog.h"
+#include "ElidedLabel.h"
 #include "ExportDataDialog.h"
 #include "ExtensionsView.h"
 #include "FindInViewDialog.h"
@@ -57,6 +58,7 @@
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
 #include "ShortcutHint.h"
+#include "SingleLineText.h"
 #include "SymbolTablePromptDialog.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -94,6 +96,7 @@
 #include <QFontDialog>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -130,6 +133,7 @@
 #include <QStyledItemDelegate>
 #include <QTableView>
 #include <QTableWidget>
+#include <QTextDocument>
 #include <QTextStream>
 #include <QToolBar>
 #include <QToolButton>
@@ -217,12 +221,98 @@ bool isMissingPseudocodeSymbol(const QString &representation,
          CodeView::isSource(representation);
 }
 
+/// The primary listing has no rows to show before a file opens. Offer the
+/// existing commands here, without adding a dock or another set of bindings.
+void addStartActions(QWidget *viewport, Session &session,
+                     const ActionRegistry &actions) {
+  auto *start = new QWidget(viewport);
+  start->setObjectName(QStringLiteral("workbenchStart"));
+  start->setCursor(Qt::ArrowCursor);
+  start->setFont(QApplication::font());
+  auto *center = new QVBoxLayout(viewport);
+  center->setSizeConstraint(QLayout::SetNoConstraint);
+  center->addWidget(start, 0, Qt::AlignCenter);
+  auto *rows = new QGridLayout(start);
+  rows->setHorizontalSpacing(24);
+  rows->setVerticalSpacing(4);
+  auto *brand = new QHBoxLayout;
+  brand->setSpacing(8);
+  auto *logo = new QLabel(start);
+  auto *title = new QLabel(QStringLiteral("NeverD"), start);
+  QFont font = start->font();
+  font.setPixelSize(start->fontMetrics().height() + 4);
+  font.setWeight(QFont::DemiBold);
+  title->setFont(font);
+  const int side = title->fontMetrics().height();
+  logo->setPixmap(icon(QStringLiteral("app")).pixmap(side, side));
+  brand->addWidget(logo);
+  brand->addWidget(title);
+  brand->addStretch();
+  brand->setContentsMargins(0, 0, 0, 12);
+  rows->addLayout(brand, 0, 0, 1, 2);
+  int row = 1;
+  for (const auto id :
+       {ActionId::FileOpen, ActionId::FileQuickStart, ActionId::OptionsPalette,
+        ActionId::OptionsShortcuts, ActionId::HelpContents}) {
+    auto *action = actions.action(id);
+    auto *button = new QToolButton(start);
+    button->setDefaultAction(action);
+    // The default icon text leaves "(O)" on a translated "Open (&O)".
+    // Menu access keys are not shortcuts for the start panel.
+    const auto updateTitle = [button, action] {
+      button->setText(commandTitle(action->text()));
+    };
+    QObject::connect(action, &QAction::changed, button, updateTitle);
+    updateTitle();
+    button->setAutoRaise(true);
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::StrongFocus);
+    rows->addWidget(button, row, 0, Qt::AlignLeading);
+    if (!action->shortcuts().isEmpty()) {
+      auto *hint = new QLabel(shortcutHint(action->shortcuts()), start);
+      hint->setProperty("statusLine", true);
+      rows->addWidget(hint, row, 1, Qt::AlignTrailing);
+    }
+    ++row;
+  }
+  const auto refresh = [start, &session] {
+    start->setVisible(!session.loaded() && !session.opening());
+  };
+  QObject::connect(&session, &Session::stateChanged, start, refresh);
+  refresh();
+}
+
+/// Each word may match a different field, in any order.
+bool matchesCommand(const QStringList &words, const QString &fields) {
+  return std::all_of(words.begin(), words.end(), [&](const QString &word) {
+    return fields.contains(word, Qt::CaseInsensitive);
+  });
+}
+
 /// A popup must consume shortcuts before its owning analysis pane sees them.
 class CommandPaletteDialog final : public QDialog {
 public:
   using QDialog::QDialog;
+  QListWidget *const commands = new QListWidget(this);
 
 protected:
+  // Navigate results without moving focus or the caret out of the query.
+  bool eventFilter(QObject *object, QEvent *event) override {
+    if (event->type() == QEvent::KeyPress) {
+      auto *key = static_cast<QKeyEvent *>(event);
+      if (key->modifiers() == Qt::NoModifier &&
+          (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
+        const int step = key->key() == Qt::Key_Up ? -1 : 1;
+        if (commands->count())
+          commands->setCurrentRow(std::clamp(commands->currentRow() + step, 0,
+                                             commands->count() - 1));
+        return true;
+      }
+    }
+    return QDialog::eventFilter(object, event);
+  }
+
   bool event(QEvent *event) override {
     if (event->type() == QEvent::ShortcutOverride) {
       event->accept();
@@ -801,6 +891,7 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
   }
   if (name == QLatin1String("RecentFiles")) {
     recentMenu_ = menu;
+    menu->setToolTipsVisible(true);
     auto *anchor = menu->addSeparator();
     anchor->setObjectName(QStringLiteral("recentAnchor"));
     connect(menu, &QMenu::aboutToShow, this, [this, menu] {
@@ -815,9 +906,22 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
           before = action;
       int index = 0;
       for (const auto &file : files) {
+        // The menu interprets '&' as a mnemonic and a tab as a shortcut.
+        // Elide the directory, not the filename. Only the display is shortened.
+        const auto path = singleLineDisplayText(QDir::toNativeSeparators(file))
+                              .replace(QLatin1Char('\t'), QLatin1Char(' '));
+        auto label = menu->fontMetrics().elidedText(
+            path, Qt::ElideLeft,
+            ::neverd::limits::gui_config::kRecentMenuPathWidth);
+        label.replace(QLatin1Char('&'), QStringLiteral("&&"));
         auto *action = new QAction(
-            QStringLiteral("&%1 %2").arg(index++).arg(leftToRight(file)), menu);
+            icon(QStringLiteral("file")),
+            QStringLiteral("&%1 %2").arg(index++).arg(leftToRight(label)),
+            menu);
         action->setProperty("recent", true);
+        action->setData(file);
+        action->setStatusTip(leftToRight(path));
+        action->setToolTip(Qt::convertFromPlainText(leftToRight(path)));
         connect(action, &QAction::triggered, this, [this, file] {
           if (!openElsewhere(file, false))
             openFile(file);
@@ -988,6 +1092,7 @@ void MainWindow::openDock(Dock *dock, bool tabbed,
 void MainWindow::buildDocks() {
   disassembly_ = new DisassemblyView(session_, space_);
   primaryDisassembly_ = disassembly_;
+  addStartActions(disassembly_->listing()->viewport(), session_, actions_);
   disassembly_->setSyncName(tr("Hex View-1"));
   actions_.attachViewShortcuts(disassembly_);
   makeDock(DisassemblyDock, QT_TR_NOOP("NeverD View-A"),
@@ -4931,6 +5036,19 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
           });
   view->model().reload();
   view->table()->setFocus();
+  // Include all eight sections and the frame that polish adds. Leave the
+  // chooser resizable and use the scroll bar on a genuinely narrow screen.
+  if (kind == ChooserKind::Segments) {
+    dialog->ensurePolished();
+    auto *table = view->table();
+    const auto margins = layout->contentsMargins() + dialog->contentsMargins();
+    const int width = table->header()->length() + margins.left() +
+                      margins.right() + 2 * table->frameWidth() +
+                      table->verticalScrollBar()->sizeHint().width();
+    dialog->resize(std::min(std::max(width, dialog->width()),
+                            dialog->screen()->availableGeometry().width()),
+                   dialog->height());
+  }
   connect(dialog, &QDialog::accepted, this,
           [this, view, assembly, code, hex, epoch, kind] {
             if (!assembly || session_.epoch() != epoch)
@@ -4984,7 +5102,8 @@ void MainWindow::showShortcuts() {
   blank.fill(Qt::transparent);
   const QIcon noIcon(blank);
   const auto add = [&](const QString &text, const QList<QKeySequence> &keys,
-                       const QString &scope, const QIcon &icon = {}) {
+                       const QString &scope, const QIcon &icon,
+                       const QString &sourceTitle = {}) {
     auto *item = new QTreeWidgetItem(tree);
     item->setIcon(0, icon.isNull() ? noIcon : icon);
     item->setText(0, withoutMnemonic(text));
@@ -4993,7 +5112,10 @@ void MainWindow::showShortcuts() {
     item->setData(1, UnassignedKeyDelegate::UnassignedRole, hint.isEmpty());
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
-                  shortcutHint(keys, QKeySequence::PortableText));
+                  QStringList{item->text(0), sourceTitle, item->text(1),
+                              shortcutHint(keys, QKeySequence::PortableText),
+                              scope}
+                      .join(QLatin1Char(' ')));
     item->setFlags(item->flags() & ~Qt::ItemIsEditable);
     return item;
   };
@@ -5002,19 +5124,21 @@ void MainWindow::showShortcuts() {
         add(action->text(), action->shortcuts(),
             actions_.viewActions().contains(action) ? tr("Analysis views")
                                                     : tr("Workbench"),
-            action->icon());
+            action->icon(), action->property("sourceTitle").toString());
     item->setData(0, Qt::UserRole, action->objectName());
     item->setToolTip(0, action->statusTip());
   }
   add(actions_.action(ActionId::EditFunction)->text(),
-      {ChooserView::commandKey(ChooserCommand::Edit)}, tr("Functions"));
-  add(tr("Quick filter"), {QKeySequence(QKeySequence::Find)}, tr("Lists"));
+      {ChooserView::commandKey(ChooserCommand::Edit)}, tr("Functions"),
+      icon(QStringLiteral("function_edit")));
+  add(tr("Quick filter"), {QKeySequence(QKeySequence::Find)}, tr("Lists"),
+      icon(QStringLiteral("filter")));
   add(tr("Add types…"), {LocalTypesView::commandKey(TypesCommand::Add)},
-      tr("Local Types"));
+      tr("Local Types"), icon(QStringLiteral("local_types_add")));
   add(tr("Edit type…"), {LocalTypesView::commandKey(TypesCommand::Edit)},
-      tr("Local Types"));
+      tr("Local Types"), icon(QStringLiteral("local_types_edit")));
   add(tr("Delete types…"), {LocalTypesView::commandKey(TypesCommand::Delete)},
-      tr("Local Types"));
+      tr("Local Types"), icon(QStringLiteral("local_types_delete")));
   tree->sortItems(0, Qt::AscendingOrder);
   tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -5022,16 +5146,13 @@ void MainWindow::showShortcuts() {
   auto *empty = noResultsLabel(*tree);
   connect(filter, &QLineEdit::textChanged, dialog,
           [tree, empty](const QString &text) {
-            const QString query = text.trimmed();
+            const auto words =
+                text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
             bool any = false;
             for (int row = 0; row < tree->topLevelItemCount(); ++row) {
               auto *item = tree->topLevelItem(row);
-              bool matches = item->data(1, Qt::UserRole)
-                                 .toString()
-                                 .contains(query, Qt::CaseInsensitive);
-              for (int column = 0; column < tree->columnCount(); ++column)
-                matches |=
-                    item->text(column).contains(query, Qt::CaseInsensitive);
+              const bool matches =
+                  matchesCommand(words, item->data(1, Qt::UserRole).toString());
               item->setHidden(!matches);
               any |= matches;
             }
@@ -5067,34 +5188,75 @@ void MainWindow::showCommandPalette() {
   auto *layout = new QVBoxLayout(dialog);
   auto *filter = new QLineEdit(dialog);
   filter->setPlaceholderText(tr("Type a command"));
-  auto *list = new QListWidget(dialog);
+  filter->setAccessibleName(dialog->windowTitle());
+  filter->setClearButtonEnabled(true);
+  filter->installEventFilter(dialog);
+  auto *list = dialog->commands;
   activateOnReturn(*list);
   // Shortcuts line up at the right of their commands.
   list->setItemDelegate(new SecondaryTextDelegate(
       std::nullopt, list, SecondaryTextDelegate::SelectedHint::FullContrast));
   layout->addWidget(filter);
   layout->addWidget(list, 1);
+  auto *footer = new QHBoxLayout;
+  auto *description = new ElidedLabel(dialog);
+  description->setObjectName(QStringLiteral("commandDescription"));
+  description->setProperty("statusLine", true);
+  auto *position = new QLabel(dialog);
+  position->setObjectName(QStringLiteral("commandPosition"));
+  position->setProperty("statusLine", true);
+  footer->addWidget(description, 1);
+  footer->addWidget(position);
+  layout->addLayout(footer);
+  connect(list, &QListWidget::currentRowChanged, dialog,
+          [list, description, position](int row) {
+            auto *item = list->item(row);
+            description->setFullText(item ? item->statusTip() : QString());
+            position->setText(
+                item ? QStringLiteral("%1 / %2").arg(row + 1).arg(list->count())
+                     : QString());
+          });
   auto *empty = noResultsLabel(*list);
   const auto populate = [this, list, empty](const QString &text) {
     list->clear();
+    const auto query = text.simplified();
+    const auto words = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    int exact = -1;
     for (auto *action : actions_.allActions()) {
       if (!action->isEnabled())
         continue;
       const QString label = withoutMnemonic(action->text());
-      if (!text.isEmpty() && !label.contains(text, Qt::CaseInsensitive))
-        continue;
+      const auto hint = shortcutHint(action->shortcuts());
+      if (!words.isEmpty()) {
+        QStringList fields{
+            label, action->property("sourceTitle").toString(), hint,
+            shortcutHint(action->shortcuts(), QKeySequence::PortableText)};
+        // A tab and its command need not have the same title: "Hex view"
+        // is opened by "Hex dump". Search descriptions for phrases, but
+        // don't flood a one-word search with incidental matches.
+        if (words.size() > 1)
+          fields << action->statusTip()
+                 << action->property("sourceTip").toString();
+        if (!matchesCommand(words, fields.join(QLatin1Char(' '))))
+          continue;
+        if (exact < 0 && fields.contains(query, Qt::CaseInsensitive))
+          exact = list->count();
+      }
       auto *item = new QListWidgetItem(action->icon(), label, list);
-      item->setData(SecondaryTextDelegate::SecondaryTextRole,
-                    shortcutHint(action->shortcuts()));
+      item->setStatusTip(action->statusTip());
+      item->setData(SecondaryTextDelegate::SecondaryTextRole, hint);
       item->setData(Qt::UserRole, action->objectName());
     }
     if (list->count())
-      list->setCurrentRow(0);
+      list->setCurrentRow(std::max(0, exact));
     empty->setVisible(!list->count());
   };
   populate({});
   connect(filter, &QLineEdit::textChanged, dialog, populate);
-  connect(filter, &QLineEdit::returnPressed, dialog, &QDialog::accept);
+  connect(filter, &QLineEdit::returnPressed, dialog, [dialog, list] {
+    if (list->currentItem())
+      dialog->accept();
+  });
   connect(list, &QListWidget::itemActivated, dialog, &QDialog::accept);
   if (center) {
     QRect place(

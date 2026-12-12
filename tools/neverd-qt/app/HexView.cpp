@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
+#include "Icons.h"
 #include "PatchEditor.h"
 #include "Session.h"
 #include "Theme.h"
@@ -125,7 +126,8 @@ void HexView::contextMenuEvent(QContextMenuEvent *event) {
     menu.addAction(ExportAction);
     menu.addSeparator();
   }
-  auto *encodings = menu.addMenu(tr("Text encoding"));
+  auto *encodings =
+      menu.addMenu(icon(QStringLiteral("language")), tr("Text encoding"));
   auto *group = new QActionGroup(encodings);
   const auto add = [&](const QString &label, const QString &name) {
     auto *action = encodings->addAction(label);

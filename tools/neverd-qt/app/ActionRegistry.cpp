@@ -54,6 +54,10 @@ ActionRegistry::ActionRegistry(QObject *parent) : QObject(parent) {
     const auto &spec = Specs[i];
     auto *action = new QAction(this);
     action->setObjectName(QString::fromLatin1(spec.id));
+    // A name from the documentation remains searchable in a translated UI.
+    action->setProperty("sourceTitle",
+                        withoutMnemonic(QString::fromUtf8(spec.text)));
+    action->setProperty("sourceTip", QString::fromUtf8(spec.tip));
     action->setIcon(icon(QString::fromLatin1(spec.icon)));
     action->setShortcutVisibleInContextMenu(true);
     if (*spec.shortcut)
