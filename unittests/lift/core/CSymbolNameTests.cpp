@@ -1825,6 +1825,38 @@ static BinaryImage imageWith(const char *Symbol) {
   return Img;
 }
 
+TEST(CSymbolNames,
+     CallingAndTakingDistinctRustDropInstancesPreservesBothSymbols) {
+  constexpr const char *Called = "__ZN4core3ptr42drop_in_place$LT$std..io.."
+                                 "error..Error$GT$17h37b0440f3ca79391E";
+  constexpr const char *Taken = "__ZN4core3ptr42drop_in_place$LT$alloc..string."
+                                ".String$GT$17h44efca77d66461beE";
+  BinaryImage Image = imageWith(Called);
+  Image.Format = BinaryFormat::MachO;
+  Image.Arch = Arch::AArch64;
+  Symbol Other = Image.Symbols.back();
+  Other.Addr = 0x1120;
+  Other.Name = Taken;
+  Image.Symbols.push_back(std::move(Other));
+  const auto Caller =
+      function("_caller", 0x1000,
+               {callStatement(Called, 0x1100),
+                callStatement("_consume", 0x2000, {address(0x1120)})});
+  const std::string Source =
+      emitFor({Caller}, BinaryFormat::MachO, Arch::AArch64, &Image);
+  EXPECT_NE(Source.find(" core_ptr_drop_in_place() __asm__(\"" +
+                        std::string(Called) + "\")"),
+            NotFound)
+      << Source;
+  EXPECT_NE(Source.find("neverd_code_core_ptr_drop_in_place_2[] __asm__(\"" +
+                        std::string(Taken) + "\")"),
+            NotFound)
+      << Source;
+  EXPECT_NE(Source.find("consume(neverd_code_core_ptr_drop_in_place_2);"),
+            NotFound)
+      << Source;
+}
+
 TEST(CSymbolNames, ARustCalleeTheDebugInformationNamesShortLinksByItsSymbol) {
   // DWARF names a Rust function by its last path segment: a call of
   // std::panicking::catch_unwind::cleanup links by the image's symbol for

@@ -501,6 +501,10 @@ void HighCWriter::prepareFunctionIdentifiers(
     FunctionIdentifiersBySourceName.try_emplace(RenderedName.str(), Identifier);
   }
 
+}
+
+void HighCWriter::prepareExternalFunctionIdentifiers(
+    const std::vector<HighFunc> &Funcs) {
   // Distinct external callees stay distinct.  Symbols whose identifiers are
   // spelled from them can share a stem: Itanium C++ overloads and constructor
   // variants (`_ZN12QDomNodeListC1Ev` and `...C2EP19...` are both
@@ -546,6 +550,20 @@ void HighCWriter::prepareFunctionIdentifiers(
   for (const auto &Func : Funcs)
     walkStmts(Func.Body,
               [&](const HighStmt &Stmt) { forEachExpr(Stmt, VisitCall); });
+  // A vtable may take the address of other instances of the function a
+  // direct call reaches. Include those symbols when assigning the called
+  // stem, so neither their slots nor the call bind to a different instance.
+  for (const std::string &SourceName : AddressTakenFunctions) {
+    const std::string Symbol =
+        cNameOfSymbol(SourceName, Opts.Format, Opts.TheArch).str();
+    const auto Called = SymbolsByStem.find(
+        canonicalizeCProjectionIdentifier(Symbol, "nd_function"));
+    if (Called == SymbolsByStem.end())
+      continue;
+    if (!llvm::is_contained(Called->second, Symbol))
+      Called->second.push_back(Symbol);
+    SourcesBySymbol[Symbol].insert(SourceName);
+  }
   for (auto &[Stem, Symbols] : SymbolsByStem) {
     if (llvm::none_of(Symbols,
                       [&](const std::string &Symbol) {
@@ -5674,6 +5692,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   prepareRecordDefinitions(Funcs);
   prepareFunctionIdentifiers(Funcs);
   collectImageObjects(Funcs);
+  prepareExternalFunctionIdentifiers(Funcs);
   collectGoStaticClosures(Funcs);
   collectMsvcExceptionReferences(Funcs);
   collectGoExceptionReferences(Funcs);

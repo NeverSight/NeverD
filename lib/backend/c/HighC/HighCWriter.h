@@ -249,6 +249,7 @@ public:
                                const FunctionSym &Callee) const;
   void prepareFunctionReturns(std::vector<HighFunc> &Funcs) const;
   void prepareFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
+  void prepareExternalFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
   std::string functionIdentifier(const HighFunc &Func) const;
   std::string functionIdentifier(llvm::StringRef SourceName) const;
   void collectMemoryTypes(const std::vector<HighFunc> &Funcs);
