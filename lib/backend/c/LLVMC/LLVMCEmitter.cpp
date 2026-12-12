@@ -854,6 +854,11 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
         Source = Word;
       if (AccessedRecords.count(Source))
         continue;
+      // A global identifier alone does not refer to a record. A declaration
+      // or a member access can still require the tag beside that identifier.
+      if (Held(Word) && !RecordPointerTags.count(Word) &&
+          !MemberRecords.count(Source))
+        continue;
       TypeRef Type = NdType::makeNamedRecord(Source, 0);
       if (RecordPointerTags.count(Word) && !MemberRecords.count(Source))
         Type = NdType::makePtr(Type);

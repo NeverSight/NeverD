@@ -315,6 +315,32 @@ define i32 @read_id() {
       << Source;
 }
 
+TEST(LLVMCSourcePointers, AFunctionNameAloneDoesNotRequestItsNamesakeRecord) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    define i32 @entry(i32 %value) {
+      ret i32 %value
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &Records) {
+    // The Linux <search.h> record has no bearing on an ordinary function
+    // named entry. The C has to compile on hosts without that record too.
+    for (const auto &Record : Records)
+      EXPECT_NE(Record->SourceName, "entry");
+    return CRecordDefinitions{};
+  };
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  EXPECT_NE(Source.find(" entry("), std::string::npos);
+  source_call_execution_test::checkSyntax(Source, {"-std=c11"});
+}
+
 TEST(LLVMCSourcePointers, AHeaderCanDeclareAnImportBesideItsRecordTag) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
