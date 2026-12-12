@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
@@ -95,6 +96,51 @@ bool returnsRV32Counter(const LowFunc &F, const TargetRegInfo &TRI) {
          Branch.Inputs[0].isConst() &&
          Branch.Inputs[0].Offset == Loop.StartAddr &&
          Branch.Inputs[1] == Compare.Output;
+}
+
+// A direct call followed by an unconditional native store of both result
+// words supplies caller-side demand for the result of each of its tail exits.
+// Take the stored values from the original instruction, before SSA propagates
+// other registers' values into those operands.
+void collectStoredPairResults(const LowFunc &Func, const TargetRegInfo &TRI,
+                              std::set<va_t> &Targets) {
+  for (const LowBlock &Block : Func.Blocks) {
+    const auto &Insns = Block.InstructionBoundaries;
+    for (size_t I = 1; I < Insns.size(); ++I) {
+      const auto &Call = Insns[I - 1], &Store = Insns[I];
+      if (Call.Control != LowInstructionControl::Call ||
+          Store.Control != LowInstructionControl::None ||
+          Store.ControlFlags != LowInstructionControlFlag::None ||
+          Store.Address < Call.Address ||
+          Store.Address - Call.Address != Call.Size)
+        continue;
+      const auto CallOps = checkedInstructionOperations(Block, Call);
+      if (!CallOps || CallOps->empty())
+        continue;
+      const LowOp &Transfer = CallOps->back();
+      if (Transfer.Opcode != NdOp::CALL || Transfer.NumInputs != 1 ||
+          !Transfer.Inputs[0].isConst())
+        continue;
+      const auto Ops = checkedInstructionOperations(Block, Store);
+      if (!Ops)
+        continue;
+      bool Low = false, High = false;
+      for (const LowOp &Op : *Ops) {
+        if (Op.Output.isReg() && (Op.Output.Offset == TRI.IntReturnReg ||
+                                  Op.Output.Offset == TRI.IntReturnReg2))
+          break;
+        if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+            !Op.Inputs[1].isReg() || Op.Inputs[1].Size != TRI.PointerSize)
+          continue;
+        Low |= Op.Inputs[1].Offset == TRI.IntReturnReg;
+        High |= Op.Inputs[1].Offset == TRI.IntReturnReg2;
+        if (Low && High) {
+          Targets.insert(Transfer.Inputs[0].Offset);
+          break;
+        }
+      }
+    }
+  }
 }
 
 bool isDoubleWordShift(llvm::StringRef Name) {
@@ -557,6 +603,16 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       for (va_t Entry : WideRetCallees)
         if (!ByEntry.count(Entry))
           Proven.insert(Entry);
+      std::set<va_t> StoredPairTargets;
+      if (Img.Arch == Arch::ARM)
+        for (const LowFunc &LF : Result.LowFuncs)
+          collectStoredPairResults(LF, TRI, StoredPairTargets);
+      auto canInferPair = [](const MedFunc &F) {
+        return !F.SourceTypeHint && !F.SourceParametersBound &&
+               F.MultiReturn.empty() && !F.SkippedSSA &&
+               (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
+      };
+      std::map<va_t, bool> IndependentPairEvidence;
       bool Changed;
       do {
         Changed = false;
@@ -564,12 +620,31 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           if (Proven.count(Entry))
             continue;
           const MedFunc &Callee = *ByEntry.at(Entry);
+          const bool StoredPair =
+              StoredPairTargets.count(Entry) && canInferPair(Callee);
+          std::set<va_t> TailTargets;
           auto TailReturnsPair = [&](const MedOp &Call) {
             if (Call.NumInputs != 1 || !Call.Inputs[0].isConst())
               return false;
-            if (Call.Opcode == NdOp::CALL &&
-                Proven.count(Call.Inputs[0].ConstVal))
-              return true;
+            if (Call.Opcode == NdOp::CALL) {
+              const va_t Target = Call.Inputs[0].ConstVal;
+              if (Proven.count(Target))
+                return true;
+              const auto It = ByEntry.find(Target);
+              if (StoredPair && It != ByEntry.end()) {
+                auto [Evidence, Inserted] =
+                    IndependentPairEvidence.try_emplace(Target, false);
+                if (Inserted) {
+                  const MedFunc &F = *It->second;
+                  Evidence->second =
+                      canInferPair(F) && returnsRegisterPairI64(F, TRI);
+                }
+                if (Evidence->second) {
+                  TailTargets.insert(Target);
+                  return true;
+                }
+              }
+            }
             const Import *Import = Img.findImportAt(Call.Inputs[0].ConstVal);
             // An opaque import's caller reading EDX/R1 cannot override the
             // import's ABI. Only a declared double-word runtime is evidence.
@@ -581,6 +656,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           if (!returnsRegisterPairI64(Callee, TRI, TailReturnsPair,
                                       Shifts.count(Entry)))
             continue;
+          // A rejected exit also invalidates demand on its siblings. Publish
+          // the independently authenticated targets only with the whole parent.
+          Proven.insert(TailTargets.begin(), TailTargets.end());
           Proven.insert(Entry);
           Changed = true;
           for (const MedBlock &Block : Callee.Blocks)

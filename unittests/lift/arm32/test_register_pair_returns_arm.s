@@ -224,3 +224,78 @@ pair_upper_loop:
         mov r0, r5
         pop {r4, r5, r6, pc}
         .size pair_upper_loop, .-pair_upper_loop
+
+// Only its caller's caller stores the two-word result.
+        .globl stored_pair_leaf
+        .type stored_pair_leaf, %function
+        .thumb_func
+stored_pair_leaf:
+        adds r0, r0, r2
+        adcs r1, r1, r3
+        bx lr
+        .size stored_pair_leaf, .-stored_pair_leaf
+
+        .globl stored_pair_wrapper
+        .type stored_pair_wrapper, %function
+        .thumb_func
+stored_pair_wrapper:
+        cmp r2, #0
+        beq .Ltail_to_pair
+        mvn r0, r0
+        mvn r1, r1
+        bx lr
+.Ltail_to_pair:
+        b stored_pair_leaf
+        .size stored_pair_wrapper, .-stored_pair_wrapper
+
+        .globl store_tail_result
+        .type store_tail_result, %function
+        .thumb_func
+store_tail_result:
+        push {r4, lr}
+        mov r4, r3
+        bl stored_pair_wrapper
+        strd r0, r1, [r4]
+        pop {r4, pc}
+        .size store_tail_result, .-store_tail_result
+
+        .globl unproved_tail_scalar
+        .type unproved_tail_scalar, %function
+        .thumb_func
+unproved_tail_scalar:
+        add r0, r0, r2
+        bx lr
+        .size unproved_tail_scalar, .-unproved_tail_scalar
+
+        .globl unproved_tail_scratch
+        .type unproved_tail_scratch, %function
+        .thumb_func
+unproved_tail_scratch:
+        movs r1, #7
+        adds r0, #1
+        bx lr
+        .size unproved_tail_scratch, .-unproved_tail_scratch
+
+// One sibling writes scratch to r1, the other leaves it alone. Even though
+// the caller stores r0:r1, neither sibling has an established wide contract.
+        .globl mixed_tail_wrapper
+        .type mixed_tail_wrapper, %function
+        .thumb_func
+mixed_tail_wrapper:
+        cmp r2, #0
+        beq .Lbad_sibling
+        b unproved_tail_scratch
+.Lbad_sibling:
+        b unproved_tail_scalar
+        .size mixed_tail_wrapper, .-mixed_tail_wrapper
+
+        .globl mixed_tail_store
+        .type mixed_tail_store, %function
+        .thumb_func
+mixed_tail_store:
+        push {r4, lr}
+        mov r4, r3
+        bl mixed_tail_wrapper
+        strd r0, r1, [r4]
+        pop {r4, pc}
+        .size mixed_tail_store, .-mixed_tail_store

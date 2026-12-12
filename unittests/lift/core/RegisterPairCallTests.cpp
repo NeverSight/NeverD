@@ -135,3 +135,29 @@ TEST_F(RegisterPairCall, ARMIndirectLoopKeepsTheHighWordForTheNextCall) {
     EXPECT_EQ(Loop.find("__builtin_trap"), std::string::npos) << Loop;
   }
 }
+
+TEST_F(RegisterPairCall, ARMStoreOfBothWordsDemandsEachProvenTailResult) {
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto C = source(
+        fs::path(TEST_OBJ_DIR) / "test_register_pair_returns_arm.o", LLVM);
+    for (const char *Name : {"stored_pair_wrapper", "stored_pair_leaf"}) {
+      const auto Body = definition(C, Name);
+      ASSERT_FALSE(Body.empty()) << Name;
+      EXPECT_TRUE(returnsPair(Body)) << Body;
+    }
+    for (const char *Name : {"mixed_tail_wrapper", "unproved_tail_scratch",
+                             "unproved_tail_scalar"}) {
+      const auto Body = definition(C, Name);
+      ASSERT_FALSE(Body.empty()) << Name;
+      EXPECT_FALSE(returnsPair(Body)) << Body;
+    }
+    const auto Wrapper = definition(C, "stored_pair_wrapper");
+    EXPECT_NE(Wrapper.find("stored_pair_leaf("), std::string::npos) << Wrapper;
+    EXPECT_EQ(Wrapper.find("__builtin_trap"), std::string::npos) << Wrapper;
+    const auto Stored = definition(C, "store_tail_result");
+    EXPECT_NE(Stored.find("stored_pair_wrapper("), std::string::npos) << Stored;
+    EXPECT_EQ(Stored.find("(uint32_t)stored_pair_wrapper("), std::string::npos)
+        << Stored;
+  }
+}
