@@ -14,6 +14,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedABIPass.h"
 
 #include <cstdint>
@@ -108,6 +109,59 @@ MedFunc callWithSetup(Arch A, unsigned StackArguments, bool Indirect,
   if (Tail)
     Block.Ops.push_back(operation(NdOp::RETURN, {}, {}));
   return Function;
+}
+
+TEST(CallArgumentRecovery, Win64DestructorsKeepTheirReachingReceiver) {
+  constexpr uint64_t Object = 0x14000a040;
+  const auto Check = [&](const char *Symbol, bool SetsReceiver,
+                         bool ReadsReceiver, std::optional<uint64_t> Expected) {
+    SCOPED_TRACE(Symbol);
+    SCOPED_TRACE(SetsReceiver);
+    SCOPED_TRACE(ReadsReceiver);
+    BinaryImage Image = image(Arch::X64);
+    Image.Format = BinaryFormat::COFF;
+    std::map<va_t, std::string> Names{{Callee, Symbol}};
+    const auto &TRI = getTargetRegInfo(Image.Arch);
+    auto RCX = reg(1, TRI.integerParamRegs(Image.Format).front(),
+                   TRI.PointerSize, Image.Arch);
+    auto Value = MedVar::makeConst(Object, TRI.PointerSize);
+    MedFunc Function;
+    Function.Name = "caller";
+    Function.Entry = Entry;
+    Function.CC = CallingConv::Win64;
+    auto &Block = Function.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Entry;
+    if (SetsReceiver)
+      Block.Ops.push_back(operation(NdOp::COPY, RCX, {Value}));
+    auto Call =
+        operation(NdOp::CALL, {}, {MedVar::makeConst(Callee, TRI.PointerSize)});
+    Call.CalleeRegisterArgs = ReadsReceiver ? 1 : 0;
+    Call.CalleeStackArgs = 0;
+    if (ReadsReceiver)
+      Call.addInput(Value);
+    Block.Ops.push_back(std::move(Call));
+    Block.Ops.push_back(operation(NdOp::RETURN, {}, {}));
+    MedToHighConverter Converter;
+    Converter.setBinaryImage(&Image);
+    Converter.setFuncNames(&Names);
+    const HighFunc High = Converter.convert(Function, Image.Arch);
+    ExprPtr Called;
+    walkStmts(High.Body, [&](const HighStmt &Statement) {
+      if (Statement.CallExpr && Statement.CallExpr->CallAddr == Callee)
+        Called = Statement.CallExpr;
+    });
+    ASSERT_TRUE(Called);
+    ASSERT_EQ(Called->Operands.size(), Expected ? 1u : 0u);
+    if (Expected) {
+      ASSERT_EQ(Called->Operands.front()->Kind, ExprKind::Const);
+      EXPECT_EQ(Called->Operands.front()->ConstVal, *Expected);
+    }
+  };
+  Check("??1Cleanup@@QEAA@XZ", true, false, Object);
+  Check("??1Cleanup@@QEAA@XZ", false, false, 0);
+  Check("??1Cleanup@@QEAA@XZ", false, true, Object);
+  Check("plain", true, false, std::nullopt);
 }
 
 TEST(CallArgumentRecovery, IndirectCallsRetainEveryPhysicalSlot) {

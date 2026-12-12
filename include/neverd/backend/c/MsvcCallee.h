@@ -16,6 +16,7 @@
 
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/NdTypes.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
@@ -83,18 +84,6 @@ inline bool msvcMatchIdentifier(const MsvcCallee &Row,
            Identifier.ends_with(Row.Match) &&
            Identifier[Identifier.size() - Row.Match.size() - 1] == '_';
   }
-  return false;
-}
-
-/// An MSVC-decorated destructor: `??` and the destructor row's decoration code
-/// (MsvcCallees.def). That decoration encodes no return type, unlike a
-/// constructor or `operator=`, which return `this`.
-inline bool isMsvcDestructorName(llvm::StringRef Name) {
-  if (!Name.consume_front("??") || Name.empty())
-    return false;
-  for (const MsvcCallee &Row : msvcCallees())
-    if (Row.Kind == MsvcCalleeKind::Dtor)
-      return Name.front() == Row.Decoration;
   return false;
 }
 

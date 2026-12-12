@@ -1161,6 +1161,26 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   if (CallIdx < Ops.size() && Ops[CallIdx].CalleeRegisterArgs >= 0 &&
       !Ops[CallIdx].SourceCallHint) {
     const MedOp &Call = Ops[CallIdx];
+    // The C++ declaration still takes this when the callee's machine
+    // summary proves it unread. Preserve the caller's reaching object
+    // address for ordinary calls and exception thunks alike.
+    if (TargetArch == Arch::X64 && Format == BinaryFormat::COFF &&
+        Call.Opcode == NdOp::CALL && Call.NumInputs == 1 &&
+        Call.Inputs[0].isConst() && Call.CalleeRegisterArgs == 0 &&
+        Call.RegisterContract == CallRegisterContract::Platform &&
+        isMsvcDestructorName(calleeDisplayName(Call.Inputs[0].ConstVal))) {
+      MedVar Receiver;
+      const uint64_t Register = ParamRegs.front();
+      if (ReachingAtCall(Register, Receiver, /*ParameterAtEntry=*/true) &&
+          Receiver.Size == TRI.PointerSize && SetInFunction(Receiver) &&
+          !LeftByCall(Receiver, Register)) {
+        if (FoundSource.front())
+          return {exprFromWindowValue(Receiver, Ops,
+                                      static_cast<int>(CallIdx) - 1)};
+        return {predSetupExpr(Receiver)};
+      }
+      return {HighExpr::makeConst(0, TRI.PointerSize)};
+    }
     const int RegisterSlots = static_cast<int>(ParamRegs.size());
     for (int I = 0; I < RegisterSlots && I < MaxArgs; ++I)
       Found[I] = I < Call.CalleeRegisterArgs && 1 + I < Call.NumInputs

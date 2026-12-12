@@ -25,6 +25,14 @@
 
 namespace neverd {
 
+/// The complete destructor decoration in a Microsoft C++ link name.
+inline constexpr char MsvcDestructorDecoration = '1';
+
+inline bool isMsvcDestructorName(llvm::StringRef Name) {
+  return Name.consume_front("??") && !Name.empty() &&
+         Name.front() == MsvcDestructorDecoration;
+}
+
 /// Whether \p Format on \p Target links a C name with one added leading
 /// underscore.
 inline bool hasABIUnderscore(BinaryFormat Format, Arch Target) {
