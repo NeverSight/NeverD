@@ -1389,7 +1389,9 @@ def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=Fal
         assert raw.count('"+r"') == 4 and ' __asm__("x7")' in raw, raw
         poll_name = r"cpu_idle_poll(?:[._]isra[._]0)?"
         signature = poll_name + r"\((?:void)?\)"
-        result_type = r"(?:u?int\d+_t|int)" if idle_result else "void"
+        # A surviving word result has the declared C int width. X0 is
+        # the carrier, not an unsigned 64-bit source return type.
+        result_type = "int32_t" if idle_result else "void"
         caller = source(idle_caller)
         assert re.search(r"\b" + result_type + r"\s+" + signature, caller), caller
         assert "tick_nohz_idle_exit();" in caller, caller
@@ -1765,9 +1767,10 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
              "cpuhp_report_idle_dead", "default_idle_call", "preempt_schedule",
              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
              "arch_cpu_idle_exit", "rcu_nocb_flush_deferred_wakeup",
+             "ct_idle_enter", "ct_idle_exit",
              "flush_smp_call_function_queue")
     helpers = [(start + 0x180 + i * 16, name) for i, name in enumerate(names)]
-    choose, select = start + 0x110, start + 0x220
+    choose, select, expired = start + 0x110, start + 0x260, start + 0x280
     retain = next(at for at, name in helpers if name == "tick_nohz_idle_retain_tick")
     # x0 and x1 carry the driver and device. x2 addresses a local byte
     # initialized to true. The governor can clear it through cpuidle_select.
@@ -1792,12 +1795,16 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
             ops.append(branch(caller + 4 * len(ops), at) | 1 << 31)
         ops.extend((POP_LR, RET))
         symbols = [(caller, "idle_calls", ops), (choose, "choose_tick", choice),
-                   (select, "cpuidle_select", delegate)]
+                   (select, "cpuidle_select", delegate),
+                   (expired, "tick_check_broadcast_expired", (BTI, 0x52800020, RET))]
         # The 5.15 private implementation tests its boolean input before
         # performing a side effect. A bare ret would consume no arguments.
         private_queue = (BTI, 0x36000040, DSB, RET)  # tbz w0, #0, .+8
+        promoted = version.startswith("5.15.")
         for at, name in helpers:
             private = name == "flush_smp_call_function_queue" and not public
+            if private and promoted:
+                name += ".llvm.739561"
             symbols.append((at, name, private_queue if private else (BTI, RET)))
         data = make_image(start, contexts=True, version=version,
                           indexed_kallsyms=public,
@@ -1805,7 +1812,8 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                           symbol_prefixes=("Tarch_cpu_idle_", "Ttick_nohz_idle_",
                                            "Tcpuhp_report_", "Tdefault_idle_", "Tcpuidle_",
                                            "Tpreempt_schedule",
-                                           "Trcu_nocb_", "Tflush_smp_call_function_"))
+                                           "Trcu_nocb_", "Tflush_smp_call_function_",
+                                           "Tct_idle_", "Ttick_check_"))
         for at, _, body in symbols:
             struct.pack_into("<" + "I" * len(body), data, at, *body)
         if elf:
@@ -1827,6 +1835,8 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 assert re.search(r"(?m)^ +[^;\n]*\bcpuidle_select\([^,;\n]+,[^,;\n]+\);",
                                  choice_source), choice_source
             elif public or version == "4.17.0":
+                timer = decompile(expired)
+                assert re.search(r"int32_t tick_check_broadcast_expired\((?:void)?\)", timer), timer
                 choice_source = decompile(choose)
                 assert re.search(r"(?m)^ +[^;\n]*\bcpuidle_select\([^,;\n]+,[^,;\n]+,"
                                  r"[^,;\n]*&[^,;\n]+\);", choice_source), choice_source
@@ -1841,6 +1851,10 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 # Without release evidence the raw loader cannot select a prototype.
                 queue = (f"sub_{base + helpers[-1][0]:X}" if not elf and version == "unknown"
                          else "flush_smp_call_function_queue")
+                if promoted:
+                    queue += "_llvm_739561"
+                    assert re.search(rf"\bvoid {queue}\(uint8_t\)", source), source
+                    assert '"flush_smp_call_function_queue.llvm.739561"' in source, source
                 assert re.search(rf"\b{queue}\((?:\(u?int\d+_t\))?(?:\(\(int8_t\)1\)|1)\);",
                                  source), source
 
@@ -1888,6 +1902,50 @@ def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
                (untyped, "tuntyped_poll_helper", (BTI, 0x528001A0, RET)))
     check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers,
                           combined=(early, reused), computed=(early,))
+
+    # Both exits must fit the source word. A high-half literal on just
+    # one exit prevents narrowing the selected body or an omitted callee.
+    literals = []
+    for i, other in enumerate((0x52800040, 0xD2C00020)):  # w0 = 2; x0 = 1 << 32
+        poll = first_poll + i * 0x60
+        ops = (BTI, 0xD5384101, cbz_w1(poll + 8, poll + 20),
+               0x52800020, RET, other, RET)
+        literals.append((poll, ops, True))
+    check_idle_poll_bodies(neverd, folder, start, base, elf, literals, [],
+                          result_types=("int32_t", "u?int64_t"))
+
+    # A disabled tracepoint leaves a private frame address after idle
+    # exit. Writing w0 afterwards defines a result instead.
+    idle_exit = start + 0x240
+    frames = []
+    for i, result in enumerate((NOP, 0x52800020)):
+        poll = first_poll + i * 0x60
+        ops = (BTI, PUSH_LR, branch(poll + 8, idle_exit) | 1 << 31,
+               0x910003E0, result, POP_LR, RET)
+        frames.append((poll, ops, bool(i)))
+    check_idle_poll_bodies(neverd, folder, start, base, elf, frames,
+                          [(idle_exit, "trcu_idle_exit", (BTI, RET))],
+                          combined=(first_poll,), result_types=("void", "int32_t"))
+
+    # A tracepoint guard tests an image address minus one in x0. The
+    # other arm ends in a void call. Neither arm sets an integer result
+    # unless w0 is explicitly rewritten at the join.
+    guards = []
+    for i, result in enumerate((NOP, 0x52800020)):
+        poll = first_poll + i * 0x60
+        displacement = (BANNER_OFFSET - (poll + 8)) & 0x1FFFFF
+        adr_x0 = 0x10000000 | (displacement & 3) << 29 | (displacement >> 2) << 5
+        ops = (BTI, PUSH_LR, adr_x0, 0x92820001, 0xD1000400,
+               0xEB01001F, 0x54000048, branch(poll + 28, idle_exit) | 1 << 31,
+               result, POP_LR, RET)
+        guards.append((poll, ops, bool(i)))
+    # The helper must actually clobber x0, not just have a void declaration.
+    check_idle_poll_bodies(neverd, folder, start, base, elf, guards,
+                          [(idle_exit, "tct_idle_exit", (BTI, 0x910003E0, RET))],
+                          result_types=("void", "int32_t"))
+    poll, ops, _ = guards[0]
+    check_idle_poll_bodies(neverd, folder, start, base, elf, [(poll, ops, True)],
+                          [(idle_exit, "tct_idle_exit", (BTI, RET))])
 
 
 def check_idle_poll_shared_graph(neverd, folder, start, base, *, elf=False):
@@ -1960,7 +2018,8 @@ def check_idle_poll_loop(neverd, folder, start, base, *, elf=False):
 
 
 def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
-                           combined=(), computed=(), required_void_call=None):
+                           combined=(), computed=(), required_void_call=None,
+                           result_types=()):
     path = folder / ("idle.vmlinux" if elf else "idle.Image")
     symbols = [(offset, name, 4 * len(ops)) for offset, name, ops in helpers]
     for i, (poll, ops, _) in enumerate(bodies):
@@ -2000,6 +2059,8 @@ def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
         for i, (poll, _, returns_value) in enumerate(bodies):
             name = rf"cpu_idle_poll[._]isra[._]{i + 7}"
             result = r"(?:u?int\d+_t|int)" if returns_value else "void"
+            if result_types:
+                result = result_types[i]
             declaration = rf"\b{result}\s+{name}\((?:void)?\)"
             call = (rf"(?:=|\breturn)\s+[^;\n]*{name}\(\)" if returns_value
                     else rf"(?m)^\s+{name}\(\);")

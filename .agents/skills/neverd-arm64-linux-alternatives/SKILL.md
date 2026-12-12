@@ -304,8 +304,10 @@ and `default_idle_call` take no arguments and return void. Check
 `kernel/smp.c` for the signature of `flush_smp_call_function_queue`. Its
 private implementation through 5.18 takes `warn_cpu_offline`. The public
 wrapper from [5.19](https://github.com/torvalds/linux/blob/v5.19/kernel/smp.c)
-takes no arguments. Exercise both forms on
-flat and linked inputs, including LLVM C at O0.
+takes no arguments. Include decimal ThinLTO promotions of the private
+helper in the symbol inventory and verify the boolean input before the
+first call. Exercise both forms on flat and linked inputs, including LLVM C
+at O0. Keep the dotted linker name when the C identifier is sanitized.
 For the [older warning helpers](https://github.com/torvalds/linux/blob/v3.16/kernel/panic.c)
 check the void variadic declaration, signed line number and format slot
 with and without a taint argument. Vary the number of conversions down
@@ -337,6 +339,9 @@ Confirm the caller uses it. Add a loop whose zero-trip exit carries the
 scratch value and whose backedge carries scratch or a void call clobber.
 Verify that every forwarding PHI in the loop reaches an origin and that
 the full set of original values proves the void contract. For the integer
+literal case check the signed 32-bit result in the body and the omitted
+caller's declaration. Widen just one of two return literals beyond w0:
+the proof must not narrow that return. For a computed integer
 control, make a void helper overwrite x0 and update a memory counter before
 the poll rewrites w0. Exercise zero, one and several trips, and compare
 the return value and call count with the original instructions.
@@ -348,6 +353,13 @@ After binding a void poll, check that the surrounding tick and scheduler
 calls use their zero-argument declarations. Pack the helper name prefixes
 into multi-character kallsyms tokens in the flat Image fixture to exercise
 the compressed-name filter.
+Compare the RCU and context-tracking forms of idle entry and exit. The
+broadcast-expiry check returns an integer; the idle hooks return void.
+When a disabled tracepoint leaves the poll's own frame in x0, prove the
+frame offset on every return. For a tracepoint range check, distinguish a
+relocated address used by the comparison from a scalar with the same bits.
+Recheck with a subsequent w0 write. Inspect
+both `cpu_idle_poll.isra.N` itself and its caller decompiled in isolation.
 [Linux 6.12 idle loop](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/idle.c) ·
 [Linux idle trace declaration](https://github.com/torvalds/linux/blob/v6.12/include/trace/events/power.h)
 [Arm SMCCC](https://developer.arm.com/documentation/den0028/latest) ·

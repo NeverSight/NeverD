@@ -16730,8 +16730,9 @@ for all three arm64 Linux groups. The tests are `NeverDArm64LinuxAlternatives`
 (patches and context), `NeverDArm64LinuxCalls` (register state and call
 signatures) and `NeverDArm64LinuxKallsyms` (table layouts, address origins
 and MOPS). The Calls group includes legacy warning arguments, observable
-frame links and nested callback joins with and without a post-call w2
-write. Kallsyms checks versioned scheduler signatures, text-only BUG/WARN
+frame links, ThinLTO queue helpers, idle poll literal widths and nested
+callback joins with and without a post-call w2 write. Kallsyms checks
+versioned scheduler signatures, text-only BUG/WARN
 evidence and the boot clearing loop in Images without an allocation size.
 Running `scripts/tests/test_arm64_linux_alternatives.py` with only
 `--neverd` still runs every group. The fixtures need no external kernel.

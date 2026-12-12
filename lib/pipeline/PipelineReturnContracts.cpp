@@ -80,10 +80,12 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/pipeline/Limits.h"
@@ -1532,6 +1534,30 @@ private:
   std::set<va_t> ExceptionFilters;
   std::set<va_t> CxxUnwindFunclets;
 
+  // A disabled idle tracepoint can leave the poll's own frame address in
+  // x0 after rcu_idle_exit. That address dies at RET and is not the poll's
+  // integer result. Require the same proof on every exit, including when
+  // only the caller is selected. Do not discard a real w0 on another path.
+  bool idlePollLeavesFrame(const FunctionFacts &F) const {
+    if (!Img.AArch64LinuxKernel || F.Returns.empty() ||
+        F.Func->FrameSize <= 0 || !F.Func->CompleteLiftCoverage ||
+        !F.Func->UnsafeIndirectBranchAddresses.empty())
+      return false;
+    const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
+    const auto It = ABIs.find(F.Func->Entry);
+    if (It == ABIs.end() || It->second != AArch64LinuxRoutineABI::CPUIdlePoll ||
+        Img.functionHasBytePatch(F.Func->Entry))
+      return false;
+    EntryStackOffsetProof Stack(*F.Func, Img.Arch, F.Format, F.Func->EntryKind);
+    return llvm::all_of(F.Returns, [&](const auto &Site) {
+      if (Site.Origin != ReturnRegister::Origin::Definition ||
+          Site.Value->Size != TRI.FullRegWidth)
+        return false;
+      const auto At = Stack.offset(*Site.Value);
+      return At && *At < 0 && *At >= -F.Func->FrameSize;
+    });
+  }
+
   /// Works out what each path to a return of \p S hands back, once: only a
   /// callee's answer changes it afterwards (ReturnedValue::CalleeResult).
   void summarize(State &S, const MedByteDemand *OmittedBodyDemand) {
@@ -1540,10 +1566,14 @@ private:
       ReturnClassification Classification(F.Paths, OmittedBodyDemand);
       const ReturnUse Use =
           OmittedBodyDemand ? ReturnUse::IdlePoll : ReturnUse::Value;
+      const bool PollFrame = idlePollLeavesFrame(F);
       for (const auto &Site : F.Returns)
         switch (Site.Origin) {
         case ReturnRegister::Origin::Definition:
-          classify(F, *Site.Value, Classification, Use, 0);
+          if (PollFrame)
+            F.Paths.push_back(ReturnedValue::Nothing);
+          else
+            classify(F, *Site.Value, Classification, Use, 0);
           break;
         case ReturnRegister::Origin::Entry:
           F.Paths.push_back(!entersReturnRegister(*S.Func)
@@ -1929,9 +1959,15 @@ private:
         Value.Size != TRI.FullRegWidth)
       return false;
     if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+      const MedVar &Input = Op.Inputs[0];
+      // A tracepoint range check can leave its relocated address in x0.
+      // Propagation folds the address arithmetic to a COPY but retains
+      // its provenance. A scalar with the same bits is not an address.
+      if (Input.isConst() && Input.Size == Value.Size &&
+          isExactAddressProvenance(Input.Provenance))
+        return Demand.reads(Value);
       // A load through a lifter temporary can have its other uses
       // propagated to that temporary. Only accept the load's own copy.
-      const MedVar &Input = Op.Inputs[0];
       if (Input.Kind != MedVar::Temp || Input.Size != Value.Size)
         return false;
       const auto Def = F.Defs.find(keyOf(Input));

@@ -571,6 +571,35 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   return std::move(Hint);
 }
 
+// Linux cpu_idle_poll has an int result, but when no caller uses it the
+// compiler can omit the result entirely. Only restore the source width for
+// the retained literal form. Every exit must supply its own proof; a trace
+// call's residue or an unresolved join is not evidence for a result.
+std::optional<SourceFunctionTypeHint>
+idlePollLiteralResult(const LowFunc &Body) {
+  if (Body.AnalysisOnly || !Body.hasCompleteLiftCoverage() ||
+      !Body.UnsafeIndirectBranchAddresses.empty())
+    return std::nullopt;
+  size_t Exits = 0;
+  for (const auto &Block : Body.Blocks)
+    if (Block.Succs.empty()) {
+      if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
+        return std::nullopt;
+      ++Exits;
+    }
+  if (!Exits)
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(Arch::AArch64);
+  const auto Results = lowIntrinsicRegisterConstants(
+      Body, NdVar::reg(TRI.IntReturnReg, TRI.PointerSize),
+      [](const LowOp &Op) { return Op.Opcode == NdOp::RETURN; });
+  if (Results.size() != Exits || !llvm::all_of(Results, [](const auto &R) {
+        return llvm::isUInt<32>(R.second);
+      }))
+    return std::nullopt;
+  return linuxKernelRoutineSignature(AArch64LinuxRoutineABI::IntFunction);
+}
+
 using SourceValueKey = std::tuple<int, int, int>;
 
 SourceValueKey sourceValueKey(const MedVar &V) {
@@ -1755,9 +1784,16 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // none in another. A caller-only selection must read the omitted body
   // before its register SSA treats the call as a definition of x0.
   llvm::SmallDenseSet<va_t, 4> PollsToRead;
-  for (const auto &Poll : KernelEntryArguments)
-    if (!SourceCalleeFunctions.contains(Poll.first))
+  for (const auto &Poll : KernelEntryArguments) {
+    const auto Body = SourceCalleeFunctions.find(Poll.first);
+    if (Body == SourceCalleeFunctions.end())
       PollsToRead.insert(Poll.first);
+    else if (auto Hint = idlePollLiteralResult(*Body->second)) {
+      const auto It = SourceEntryHints.emplace(Poll.first, *Hint).first;
+      SourceHints.emplace(Poll.first, &It->second);
+      SourceCalleeHints.emplace(Poll.first, std::move(*Hint));
+    }
+  }
   llvm::SmallVector<va_t, 1> OmittedPolls;
   for (const LowFunc &Caller : Result.LowFuncs) {
     if (PollsToRead.empty())
@@ -1774,6 +1810,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     llvm::SmallVector<va_t, 1> VoidPolls;
     visitOmittedCallSignatureBodies(
         Img, Result, OmittedPolls, [&](const LowFunc &Body) {
+          if (auto Hint = idlePollLiteralResult(Body)) {
+            SourceCalleeHints.emplace(Body.Entry, std::move(*Hint));
+            return;
+          }
           try {
             PipelineResult Probe;
             Probe.CallArgumentSources = Result.CallArgumentSources;

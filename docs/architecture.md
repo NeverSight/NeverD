@@ -23423,7 +23423,16 @@ path. A proved resave on a terminal failure edge with no later read cannot
 supply a loop restore.
 
 The zero-argument contract for `cpu_idle_poll` leaves result recovery to
-the body. A caller-only selection uses the bounded call-signature reader
+the body. When every exit supplies a proven word-sized scalar literal,
+restore the signed `int` result for both the definition and its callers.
+A wide literal, unknown exit or incomplete body supplies no such proof.
+A disabled tracepoint can leave the address of the poll's own stack
+frame in x0. An address proven to die with that frame on every return
+is not an integer result. A relocated tracepoint address folded to a
+constant still needs a non-return use and a separate no-value path to
+count as scratch. Both `rcu_idle_exit` and `ct_idle_exit` return
+void, whereas `tick_check_broadcast_expired` returns an integer.
+A caller-only selection uses the bounded call-signature reader
 and shared return-path proof before building register SSA. An ordinary
 exit that supplies no result can establish a void call when the other
 exits leave untyped call state or

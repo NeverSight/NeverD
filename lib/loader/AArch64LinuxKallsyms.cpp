@@ -43,8 +43,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   // ThinLTO adds a decimal module ID to promoted local definitions.
   // Do not bind arbitrary clones: their argument lists can differ.
   if (const auto [Base, Id] = Name.rsplit(".llvm.");
-      (Base == "do_idle" || Base == "__schedule") && !Id.empty() &&
-      llvm::all_of(Id, llvm::isDigit))
+      (Base == "do_idle" || Base == "__schedule" ||
+       Base == "flush_smp_call_function_queue") &&
+      !Id.empty() && llvm::all_of(Id, llvm::isDigit))
     Name = Base;
   if (auto Clone = Name; Clone.consume_front("cpu_idle_poll.isra.") &&
                          !Clone.empty() && llvm::all_of(Clone, llvm::isDigit))
@@ -162,14 +163,15 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("warn_slowpath_fmt", ABI::WarnSlowpathFormat)
       .Case("warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint)
       .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
-              "arch_cpu_idle_exit", "cpuhp_report_idle_dead",
-              "default_idle_call", "tick_nohz_idle_enter",
-              "tick_nohz_idle_stop_tick", "tick_nohz_idle_restart_tick",
-              "tick_nohz_idle_retain_tick", "tick_nohz_idle_exit",
-              "flush_smp_call_function_from_idle",
+              "arch_cpu_idle_exit", "ct_idle_enter", "ct_idle_exit",
+              "cpuhp_report_idle_dead", "default_idle_call",
+              "tick_nohz_idle_enter", "tick_nohz_idle_stop_tick",
+              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
+              "tick_nohz_idle_exit", "flush_smp_call_function_from_idle",
               "rcu_nocb_flush_deferred_wakeup", "schedule_idle"},
              ABI::VoidFunction)
-      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init"},
+      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init",
+              "tick_check_broadcast_expired"},
              ABI::IntFunction)
       .Case("psci_0_2_get_version", ABI::UnsignedFunction)
       .Case("psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter)
@@ -445,8 +447,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'c':
           if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
               !matches("cpuhp_report_idle_dead") &&
-              !matches("cpuidle_select") && !matches("clear_page") &&
-              !matches("check_and_switch_context") &&
+              !matches("cpuidle_select") && !matches("ct_idle_") &&
+              !matches("clear_page") && !matches("check_and_switch_context") &&
               !matches("create_hyp_mappings"))
             continue;
           break;
@@ -530,6 +532,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 't':
           if (!matches("tramp_exit_") && !matches("tramp_pg_dir") &&
               !matches("task_work_run") && !matches("tick_nohz_idle_") &&
+              !matches("tick_check_broadcast_expired") &&
               !matches("trace_cpu_idle") && !matches("tlb_remove_table"))
             continue;
           break;
