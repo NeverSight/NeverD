@@ -5520,6 +5520,11 @@ once, as an ordered set would. Section, segment and file-backed checks are
 answered once per piece of the image between section and segment boundaries.
 Skipped bytes remain gaps, repeated starts are accepted, overlapping
 instructions reject publication, and work is still charged per visit.
+For a large image the parallel precheck can prove that the walk will
+exhaust its budget. Workers mark instruction starts atomically and count
+only successful decodes they marked first. Each worker publishes complete
+batches and its final partial batch. Only a count strictly greater than
+the remaining budget permits skipping the ordered walk.
 A two-level switch reads a byte index table laid among the code
 (`movzx r, byte [sel + table]`) before the pointer-wide jump table it
 indexes. The byte table's displacement lands in an executable segment, so a

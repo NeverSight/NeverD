@@ -10,6 +10,7 @@
 #include "../../loader/PEHeaderFixture.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
@@ -569,4 +570,20 @@ TEST(COFFIndexedTables, StartsInsideOneRunShareItsSteps) {
   const va_t Table = Img.Segments[1].VA;
   EXPECT_TRUE(Img.CallDispatchRelocSlots.count(Table));
   EXPECT_TRUE(Img.CallDispatchRelocSlots.count(Table + 4));
+}
+
+TEST(COFFIndexedTables, ParallelStartsCountOnlyDistinctInstructions) {
+  // Give the precheck enough starts for several workers. Each can reach
+  // the same return, with a partial batch left at the end of its walk.
+  constexpr size_t Steps = limits::loader::kCOFFIndexedTableEvidenceWork;
+  constexpr size_t Starts = limits::kMinParallelIRWorkItems;
+  for (const size_t Nops : {Steps / 2 + 1, Steps + 1}) {
+    auto Img = longWalkImage(Nops, {}, Steps / 2);
+    for (size_t I = 1; I <= Starts; ++I)
+      Img.RuntimeFunctionAddrs.insert(Img.Entry + I * Nops / (Starts + 1));
+    coff_loader::recordIndexedTableBasesInCode(Img);
+    const va_t Table = Img.Segments[1].VA;
+    EXPECT_EQ(Img.CallDispatchRelocSlots.count(Table), Nops < Steps);
+    EXPECT_EQ(Img.CallDispatchRelocSlots.count(Table + 4), Nops < Steps);
+  }
 }
