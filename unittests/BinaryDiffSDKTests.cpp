@@ -8,6 +8,7 @@
 /// code; comparisons never execute them or contact a service.
 //===----------------------------------------------------------------------===//
 
+#include "../lib/sdk/capi/SessionImpl.h"
 #include "gtest/gtest.h"
 
 #include "neverd/sdk/NeverDCAPI.h"
@@ -3129,34 +3130,34 @@ TEST_F(BinaryDiffSDK, OwnedScalarQueryCanCancelTimeOutAndRetryFreshLifting) {
   std::vector<uint8_t> Bytes{0x89, 0xf8}; // mov eax, edi
   Bytes.insert(Bytes.end(), 8000, 0x90);
   Bytes.insert(Bytes.end(), {0x83, 0xc0, 3, 0xc3}); // add eax, 3; ret
-  input(Bytes);
+  auto *Primary = neverd::sdk::toSession(input(Bytes));
   input(Bytes);
   const auto C = neverd_comparison_create();
   Comparisons.push_back(C);
+  // Observe the real lift from another thread before it can advance to the
+  // secondary input. Polling can miss this phase altogether on a busy host.
+  bool CancelledDuringLift = false;
+  Primary->AfterScalarLiftForTesting = [&] {
+    std::thread Cancel([&] {
+      const auto Status = parsed(neverd_comparison_status_json(C));
+      EXPECT_EQ(Status.getAsObject()->getBoolean("running"), true);
+      EXPECT_EQ(Status.getAsObject()->getString("phase"),
+                "validation:primary_lift");
+      neverd_comparison_cancel(C);
+      CancelledDuringLift = true;
+    });
+    Cancel.join();
+  };
   ASSERT_EQ(neverd_comparison_run_owned(C, &Sessions[0], &Sessions[1],
                                         R"({"discover":false})", nullptr,
                                         nullptr),
             1);
   const char *Query = R"({"address":"0x1000","max_native_instructions":16384})";
-  auto Work = std::async(std::launch::async, [&] {
-    return take(neverd_comparison_owned_scalar_validation_json(C, Query));
-  });
-  bool CancelledDuringLift = false;
-  while (Work.wait_for(std::chrono::milliseconds(0)) !=
-         std::future_status::ready) {
-    const auto Status = parsed(neverd_comparison_status_json(C));
-    if (Status.getAsObject()->getString("phase") == "validation:primary_lift") {
-      neverd_comparison_cancel(C);
-      CancelledDuringLift = true;
-      break;
-    }
-    std::this_thread::yield();
-  }
-  auto Stopped = llvm::json::parse(Work.get());
-  ASSERT_TRUE(static_cast<bool>(Stopped));
+  const auto Stopped =
+      parsed(neverd_comparison_owned_scalar_validation_json(C, Query));
   ASSERT_TRUE(CancelledDuringLift);
-  EXPECT_EQ(Stopped->getAsObject()->getString("state"), "cancelled");
-  EXPECT_EQ(Stopped->getAsObject()->getString("status"), "cancelled");
+  EXPECT_EQ(Stopped.getAsObject()->getString("state"), "cancelled");
+  EXPECT_EQ(Stopped.getAsObject()->getString("status"), "cancelled");
   const auto Again =
       parsed(neverd_comparison_owned_scalar_validation_json(C, Query));
   EXPECT_EQ(Again.getAsObject()->getString("status"), "proved")

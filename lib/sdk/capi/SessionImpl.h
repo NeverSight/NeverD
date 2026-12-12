@@ -649,6 +649,9 @@ struct Session {
   std::function<void()> LowIRConcolicBeforeRunForTesting;
   std::function<void()> SafetyBeforeRunForTesting;
 
+  /// One-shot test barrier before the cancellation check after a scalar lift.
+  std::function<void()> AfterScalarLiftForTesting;
+
   /// Internal fault-injection seams for transaction-integrity tests.  They
   /// are empty in production.  Each callback receives the relevant candidate
   /// temp path and may replace its pathname or contents.

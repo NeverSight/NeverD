@@ -21,6 +21,7 @@
 #include "llvm/Support/SHA256.h"
 
 #include <optional>
+#include <utility>
 
 namespace neverd::sdk {
 namespace {
@@ -48,6 +49,8 @@ void lift(Session &S, const Program &P, uint32_t Index, Subject &Out,
   Options.NoOpt = true;
   Options.EmitDumpOutput = false;
   auto R = Pipeline().run(S.Img, Out.Context, Options, S.decompileDebug());
+  if (S.AfterScalarLiftForTesting)
+    std::exchange(S.AfterScalarLiftForTesting, {})();
   if (auto Stop = Control.stop())
     throw DataFlowInterrupted(*Stop);
   const auto Audit = llvm::find_if(
