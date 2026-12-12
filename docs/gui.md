@@ -164,7 +164,9 @@ window in focus, a stop it left names the line Back returns it to, numbered as
 its margin numbers it: `main:83 (2A2A)`. Picking one goes that many steps at
 once, and the stops on both sides stay. Imports and
 global objects continue to open at their addresses in the disassembly or hex
-view.
+view. In pseudocode, if a name or number has no matching symbol, double-clicking
+it or pressing X adds no error to the Output window. The Jump dialog (G) still
+reports unknown names.
 Double-clicking a goto's label (`goto L_14024FAB5;`) moves the cursor to the
 label and the disassembly to the block it labels, as IDA's labels do; Back
 returns to the goto. Pseudocode and C name a label after its block's address,
