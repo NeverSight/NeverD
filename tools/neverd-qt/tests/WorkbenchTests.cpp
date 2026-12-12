@@ -12005,6 +12005,53 @@ private slots:
     QCOMPARE(code->function(), std::optional<Address>(Base + 0x140));
   }
 
+  void unresolvedPseudocodeTargetsStayQuiet_data() {
+    QTest::addColumn<QString>("fixture");
+    QTest::addColumn<QString>("token");
+    QTest::newRow("number")
+        << QStringLiteral("local-references.bin") << QStringLiteral("4");
+    QTest::newRow("function") << QStringLiteral("pseudocode-delayed-error.bin")
+                              << QStringLiteral("delayed_missing");
+  }
+
+  void unresolvedPseudocodeTargetsStayQuiet() {
+    QFETCH(QString, fixture);
+    QFETCH(QString, token);
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, fixture));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    const Address function = Base + 0x140;
+    bench.window->disassembly()->navigate(function);
+    QTRY_COMPARE(bench.window->disassembly()->currentFunction(),
+                 std::optional<Address>(function));
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    auto *view = bench.codeView(QStringLiteral("source"));
+    QVERIFY(view);
+    auto *code = view->text();
+    QTRY_VERIFY(settled(code) && code->complete());
+    QVERIFY(activateTestWindow(bench.window.get()));
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    code->setCursorLine(0);
+    QVERIFY(code->findText(token == "4" ? "4;" : token, true));
+    QCOMPARE(code->currentToken(), token);
+    auto *log = bench.window->findChild<OutputWindow *>()
+                    ->findChild<QPlainTextEdit *>();
+    QVERIFY(log);
+    QTest::mouseDClick(code->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       code->cursorViewportRect().center());
+    QTRY_VERIFY(!bench.session.busy());
+    QVERIFY(!log->toPlainText().contains("Cannot jump to"));
+
+    bench.action(ActionId::JumpXrefOperand)->trigger();
+    QTRY_VERIFY(!bench.session.busy());
+    QVERIFY(!log->toPlainText().contains("Cannot jump to"));
+    QVERIFY(!visibleDialog(QStringLiteral("referencesDialog")));
+    QCOMPARE(code->function(), std::optional<Address>(function));
+    QCOMPARE(code->currentToken(), token);
+  }
+
   void lateCodeLookupsDoNotReplaceNewerNavigation_data() {
     QTest::addColumn<bool>("error");
     QTest::addColumn<bool>("sessionChange");

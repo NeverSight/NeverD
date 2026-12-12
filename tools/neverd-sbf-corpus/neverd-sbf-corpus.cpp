@@ -63,9 +63,9 @@ llvm::cl::opt<std::string>
 llvm::cl::opt<unsigned>
     OriginStep("origin-step",
                llvm::cl::desc("Trace row at the first route slot"));
-llvm::cl::opt<unsigned>
-    OriginRegister("origin-register",
-                   llvm::cl::desc("Observed register to project at that row"));
+llvm::cl::list<unsigned> OriginRegisters(
+    "origin-register", llvm::cl::CommaSeparated,
+    llvm::cl::desc("Observed registers to project at that row"));
 llvm::cl::list<uint64_t> OriginWords(
     "origin-words", llvm::cl::CommaSeparated,
     llvm::cl::desc("Addresses of previously observed scratch words to retain"));
@@ -140,8 +140,8 @@ int run() {
     return 1;
   }
   const bool WithOrigin = OriginStep.getNumOccurrences();
-  if ((WithOrigin && !Route) ||
-      (WithOrigin != bool(OriginRegister.getNumOccurrences())) ||
+  const bool HasRegisters = !OriginRegisters.empty();
+  if ((WithOrigin && !Route) || (WithOrigin != HasRegisters) ||
       (!WithOrigin && OriginWords.getNumOccurrences())) {
     llvm::errs() << "trace origins require callx-route, --origin-step and "
                     "--origin-register\n";
@@ -247,7 +247,7 @@ int run() {
       llvm::json::Object Provenance;
       if (WithOrigin) {
         Origin.emplace(RegisterTraceOrigin{OriginStep, PathSlots.front(),
-                                           OriginRegister, OriginWords});
+                                           OriginRegisters, OriginWords});
         auto Checked = checkRegisterTrace(
             *Program, Image->Raw, std::filesystem::u8path(Registers.getValue()),
             TraceProgram.getValue(), MaxInput, &*Origin);
@@ -257,7 +257,14 @@ int run() {
         Provenance["registers_sha256"] =
             Checked->getString("registers_sha256")->str();
         Provenance["step"] = static_cast<int64_t>(Origin->Step);
-        Provenance["register"] = Origin->Register;
+        if (Origin->Registers.size() == 1) {
+          Provenance["register"] = Origin->Registers.front();
+        } else {
+          llvm::json::Array Selected;
+          for (unsigned Reg : Origin->Registers)
+            Selected.push_back(Reg);
+          Provenance["registers"] = std::move(Selected);
+        }
         llvm::json::Array Words;
         for (uint64_t Address : OriginWords)
           if (Origin->Facts.Scratch.Values

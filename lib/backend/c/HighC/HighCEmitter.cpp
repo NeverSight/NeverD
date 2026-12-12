@@ -17,6 +17,7 @@
 #include "../../../loader/Swift/SwiftBooleanSourceBinding.h"
 #include "../../../loader/Swift/SwiftErrorRuntime.h"
 #include "../../AArch64ImmediateMemoryBase.h"
+#include "../../AArch64LinuxAddress.h"
 #include "../LibraryPrototype.h"
 #include "../NativeIntegerTypes.h"
 #include "../OriginalImageSlotNotes.h"
@@ -48,6 +49,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/AArch64/AArch64WritebackMemoryC.h"
 #include "neverd/backend/c/render/CRotateBuiltins.h"
+#include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
 #include "neverd/ir/SourceCallABI.h"
@@ -4500,6 +4502,21 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   }
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
+    if (const auto *Page = linuxLinkerAddress(
+            Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
+            E.ConstProvenance, E.AddressOwnerVA)) {
+      externalDataIdentifier(Page->Name);
+      continue;
+    }
+    // A writable load segment can also hold executable text. An exact
+    // function address already names its code symbol, even when its value
+    // escapes. Keep explicit data uses and tables embedded in code separate.
+    if ((E.ConstProvenance == ConstantAddressProvenance::Address ||
+         E.ConstProvenance == ConstantAddressProvenance::CodeAddress) &&
+        FunctionAddressNames.contains(E.ConstVal) &&
+        Opts.Image->isCodeAddress(E.ConstVal) &&
+        !isCodeSectionData(Opts.Image, E.ConstVal))
+      continue;
     if (SharedRustStorage && ValueExpressions.count(&E) &&
         (E.ConstProvenance == ConstantAddressProvenance::Address ||
          E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
@@ -5105,15 +5122,21 @@ void HighCWriter::writeImageObjects() {
     // An object a C library header declares is the header's.
     if (imageBackingAddress(Addr) || !Obj.Header.empty())
       continue;
+    const bool KernelBase =
+        Opts.Image->AArch64LinuxKernel &&
+        Opts.Image->AArch64LinuxKernel->KallsymsRelativeBase == Addr;
     if (const auto Copy = CopiedObjects.find(Addr);
-        Copy != CopiedObjects.end()) {
+        KernelBase || Copy != CopiedObjects.end()) {
+      const llvm::StringRef Symbol =
+          KernelBase ? "kallsyms_relative_base" : llvm::StringRef(Copy->second);
       OS << "extern " << declarationToC(Obj.Type, Obj.Name);
-      if (Obj.Name != Copy->second) {
+      if (Obj.Name != Symbol) {
         OS << " __asm__(\"";
-        OS.write_escaped(Copy->second);
+        OS.write_escaped(Symbol);
         OS << "\")";
       }
-      OS << "; /* initialized by the dynamic loader */\n";
+      OS << (KernelBase ? "; /* kernel address base */\n"
+                        : "; /* initialized by the dynamic loader */\n");
       continue;
     }
     const uint64_t ObjectBytes = std::max<uint64_t>(

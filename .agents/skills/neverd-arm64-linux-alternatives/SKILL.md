@@ -36,8 +36,9 @@ the definition and the tail caller on both C routes. [Kernel cache declarations]
 
 Check page clear and copy routines for the same cursor issue. Confirm the
 kernel release from its named `linux_banner` when an internal declaration
-varies between versions. The switches to check include the argument count of
-`check_and_switch_context` and the result of `__apply_alternatives`. [Kernel page declarations](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/page.h)
+varies between versions. Android common through 6.18 keeps one argument
+for `check_and_switch_context`. Retain an unrecognized banner as a control
+and check the version-specific result of `__apply_alternatives`. [Kernel page declarations](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/page.h)
 
 Run the address-relocated regression from the repository root. On an available
 kernel Image, inspect the CFG from the public entry, then decompile that entry
@@ -110,6 +111,43 @@ Check the low W0 value on both routes when the other bytes of X0 are
 unavailable. Trace a void call's clobber through the exit before treating
 it as a result.
 
+## Paired boot image addresses
+
+Compare the selected function bytes in Image and vmlinux using the matched
+`System.map` and `_text`. Use separate paths for automatic EFI recognition
+and forced raw loading to keep their loader settings independent. Compare
+the data bytes too. A repacked ELF can have stale `PT_LOAD` offsets even
+when all the selected instructions match. Check the allocated sections
+against the boot header and the matching Image before trusting an initializer.
+
+Follow `__schedule` through the page address, `kimage_voffset` load,
+subtraction, store and system-register use. Check the arm64 linker script,
+`mmu_context.h` and early boot stores. A linker reservation can lie in a gap
+and inherit a text symbol type. Keep its address relocatable without
+inventing readable bytes. Preserve boot-written values in read-only
+mappings. Check the symbol count, markers and optional three-byte name
+index when the flat view alone loses a symbol. Check a modern table with
+zero padding before the name stream and offsets after the token index.
+Verify automatic platform selection separately from a manual override.
+For references past the last segment, compare the boot allocation size
+to `_end` before extending the source storage span.
+
+In `debug_kinfo_probe`, distinguish the indirect load of the kallsyms
+base from direct address formation for `_text` and `_einittext`. Inspect
+both kinds of address with a zero-based Image. When an ADRP to zero and
+an ADD of zero meet, keep the operand that carries address provenance.
+For nVHE `__hyp_pa(fn)`, confirm an exact entry,
+an eight-byte `hyp_physvirt_offset` data symbol and no relocation at the
+offset word. Exercise ADR and ADRP plus ADD. Older kallsyms writers omit
+private nVHE names. Inspect the `.hyp.rodata` linker bounds in that case
+and keep unresolved indirect calls conservative.
+
+Run `NeverDArm64LinuxAddresses` and `NeverDArm64LinuxAlternatives`. Check
+HighC, LLVM C and LLVM C O0 with two distinct layouts. Change the load
+address and runtime offset independently when executing the result. Include
+a missing boot signature and an unrelated label at the same address to
+exercise refusal of unproved page fragments.
+
 ## Compiler-owned arm64 return protection
 
 Use the kernel's `arch/arm64/Makefile`, its build configuration and the
@@ -129,6 +167,15 @@ after a restored frame, a W30 scratch view, and a saved LR that becomes
 visible to a caller. Link-register spills can create an x18 shadow frame
 in a leaf. Compare the C return-address builtin to any instruction that
 strips the entry signature for a profiling or tracing data use.
+
+For `perf_arch_fetch_caller_regs`, inspect the final stores of FP, LR and
+SP separately. The current frame record uses `__builtin_frame_address(0)`.
+Require the original FP/LR save, matching FP setup and restoration. Test
+a different FP offset as a control. Verify the LLVM C result after image
+address resolution as well as the initial LLVM store. Repeat with and
+without DWARF. Check that register dead-code elimination retains the FP
+restore and the restore of any saved register used to hold LR before
+XPACI. Compile the resulting units with the system headers enabled.
 
 Both C routes use the function's `branch-protection` attribute for the
 proved PAC frame. For a compiler-owned x18 shadow frame, recompile with
@@ -159,6 +206,25 @@ different handler. Keep the existing raw-call contract for an unproved
 selector. Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
+
+In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
+Both take no arguments and return void. Check the conditional path after
+the context switch with x0 undefined, including the flattened Image.
+
+Trace the idle calls through both the main loop and split cold blocks.
+The idle tick and deferred RCU wakeup helpers, `cpuhp_report_idle_dead`
+and `default_idle_call` take no arguments and return void. Check
+`kernel/smp.c` for the signature of `flush_smp_call_function_queue`. Its
+private 5.10 and 5.15 implementation takes `warn_cpu_offline`. The public
+6.1 through 6.18 implementation takes no arguments. Exercise both forms on
+flat and linked inputs, including LLVM C at O0.
+
+For `cpuidle_select`, follow x2 from the stack byte initialized before
+the call to the reload after it. A governor callback can change that byte.
+Check all three arguments and the conditional call to
+`tick_nohz_idle_retain_tick` in optimized LLVM C as well. With an omitted
+output pointer the optimizer can fold the branch even when O0 retains it.
+
 Clang and GCC can erase the unused source return. When a GCC clone joins
 several exits, inspect each x0 input to the return PHI. A path that leaves
 the current-task address from SP_EL0 or the operand of a tracepoint test

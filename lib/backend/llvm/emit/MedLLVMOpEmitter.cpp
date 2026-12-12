@@ -137,8 +137,9 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       AArch64CallAuthentications.contains(&Op))
     return;
 
-  if (auto Read = AArch64ReturnProtectionAddressReads.find(&Op);
-      Read != AArch64ReturnProtectionAddressReads.end()) {
+  const auto Read = AArch64ReturnProtectionAddressReads.find(&Op);
+  if (Read != AArch64ReturnProtectionAddressReads.end() &&
+      Op.Opcode == NdOp::INTRINSIC) {
     setVar(Op.Output, getVar(Read->second, Builder), Builder);
     return;
   }
@@ -1170,7 +1171,17 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // remove unobservable saves from the generated private frame.
     if (Op.PrologueSave && (!CurMedFunc || !CurMedFunc->RegistrationStates))
       return;
-    auto *Val = GetInput(1);
+    const bool FrameAddress = Read != AArch64ReturnProtectionAddressReads.end();
+    llvm::Value *Val;
+    if (FrameAddress) {
+      auto *Frame =
+          Builder.CreateIntrinsic(llvm::Intrinsic::frameaddress,
+                                  {Builder.getPtrTy()}, {Builder.getInt32(0)});
+      llvm_value_provenance::markSemanticProducer(*Frame);
+      Val = Builder.CreatePtrToInt(Frame, Builder.getInt64Ty());
+    } else {
+      Val = GetInput(1);
+    }
     if (CurMedFunc && CurMedFunc->SkippedSSA) {
       auto *Ptr =
           Builder.CreateIntToPtr(GetInput(0), llvm::PointerType::get(*Ctx, 0));
@@ -1249,22 +1260,25 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // The local-spill exemption matters only for a fragment or a value the
     // code-identity resolver might relocate. Ordinary scalar stores must not
     // audit every frame reload merely to skip an inapplicable code resolver.
+    // A projected frame record belongs to the compiler. Resolving its input
+    // again in live-image mode would restore the lifted stack address.
+    const bool StoresInput = Op.NumInputs >= 2 && !FrameAddress;
     const bool NeedsLocalValueTransport =
-        Op.NumInputs >= 2 &&
+        StoresInput &&
         (occurrenceHasAddressFragmentTaint(Op.Inputs[1]) ||
          codeIdentityOccurrenceMayRelocate(Op.Inputs[1],
                                            /*IncludeLayoutCodeOwners=*/true));
     const bool IsLocalValueTransport =
         NeedsLocalValueTransport &&
         addressFragmentCanStayInLocalFrameSlot(Op.Inputs[0], Op.Inputs[1].Size);
-    if (Op.NumInputs >= 2 && !IsLocalValueTransport)
+    if (StoresInput && !IsLocalValueTransport)
       if (llvm::Value *Code = tryResolveCodeAddressValue(
               Op.Inputs[1], /*RequireCodeRole=*/false, Builder))
         Val = Code;
     const ConstantProvenanceSummary StoredOccurrence =
-        Op.NumInputs >= 2 ? summarizeConstantProvenance(Op.Inputs[1])
-                          : ConstantProvenanceSummary{};
-    if (Op.NumInputs >= 2 && !IsLocalValueTransport)
+        StoresInput ? summarizeConstantProvenance(Op.Inputs[1])
+                    : ConstantProvenanceSummary{};
+    if (StoresInput && !IsLocalValueTransport)
       rejectEscapingAddressFragment(Op.Inputs[1], "a stored value");
     const bool StoredAddressRelation =
         StoredOccurrence.Model ==
@@ -1277,7 +1291,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return StoredAddressRelation ? traceValueVA(Op.Inputs[1])
                                    : traceSSAConst(Op.Inputs[1]);
     };
-    if (Img && !usesOriginalImageStorage() && Op.NumInputs >= 2 && Val &&
+    if (Img && !usesOriginalImageStorage() && StoresInput && Val &&
         Val->getType()->isIntegerTy() &&
         (!StoredOccurrence.hasExplicitProvenance() || StoredAddressRelation)) {
       const bool HasMatchingSlotReload =

@@ -558,6 +558,11 @@ bool isIndirectCallDispatchThunk(std::string_view Name) {
 }
 
 namespace {
+bool isNoReturnKernelRoutine(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
+         ABI == AArch64LinuxRoutineABI::FortifyPanic;
+}
+
 /// A routine \p Imp's module exports under a name a program may also give a
 /// returning routine of its own (WindowsNoReturnImports.inc).
 bool isNoReturnModuleExport(const Import &Imp) {
@@ -611,7 +616,7 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
   if (const auto &Kernel = Img.AArch64LinuxKernel)
     if (const auto ABI = Kernel->RoutineABIs.find(Target);
         ABI != Kernel->RoutineABIs.end() &&
-        ABI->second == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+        isNoReturnKernelRoutine(ABI->second))
       return true;
   // A Go runtime routine Go's compiler gives no continuation.
   if (const auto &Go = Img.ExceptionMetadata.GoModule;
@@ -734,7 +739,7 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
                  Img.DynInfo.SecurityFailureVAs.end());
   if (const auto &Kernel = Img.AArch64LinuxKernel)
     for (const auto &[Entry, ABI] : Kernel->RoutineABIs)
-      if (ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+      if (isNoReturnKernelRoutine(ABI))
         Targets.insert(Entry);
   Targets.erase(InvalidVA);
 }

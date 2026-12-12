@@ -16,6 +16,9 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
+#include <array>
+#include <bitset>
 #include <fstream>
 #include <map>
 #include <vector>
@@ -56,6 +59,8 @@ public:
   explicit ObservedScratchWords(llvm::ArrayRef<uint64_t> Addresses)
       : Requested(Addresses.begin(), Addresses.end()) {
     llvm::sort(Requested);
+    Requested.erase(std::unique(Requested.begin(), Requested.end()),
+                    Requested.end());
   }
 
   void observe(const LowInstruction &I, const SBFProgram &Program,
@@ -64,20 +69,15 @@ public:
     const Operation Op = I.Info->Op;
     const unsigned Width = I.Info->Width / kBitsPerByte;
     if (Op == Operation::Load) {
-      const uint64_t Address = Before(I.Src) + I.Offset;
-      if (Width == sizeof(uint64_t) && llvm::binary_search(Requested, Address))
-        Known[Address] = After(I.Dst);
+      observeBytes(Before(I.Src) + I.Offset, Width, After(I.Dst));
     } else if (Op == Operation::Store) {
-      const uint64_t Address = Before(I.Dst) + I.Offset;
-      invalidate(Address, Width);
-      if (Width == sizeof(uint64_t) && llvm::binary_search(Requested, Address))
-        Known[Address] =
-            I.Info->Form == OperandForm::StoreReg
-                ? Before(I.Src)
-                : normalizeImmediate(
-                      I.Immediate,
-                      semanticTraits(*I.Info, Program.Low.TheVersion)
-                          .Immediate);
+      const uint64_t Value =
+          I.Info->Form == OperandForm::StoreReg
+              ? Before(I.Src)
+              : normalizeImmediate(
+                    I.Immediate,
+                    semanticTraits(*I.Info, Program.Low.TheVersion).Immediate);
+      observeBytes(Before(I.Dst) + I.Offset, Width, Value);
     } else if (I.Info->isCall() || I.Info->isExit()) {
       if (I.Call == CallKind::Syscall ||
           (I.Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
@@ -96,24 +96,59 @@ public:
   }
 
   void bind(MachineState &State) const {
-    for (const auto &[Address, Value] : Known)
-      State.Scratch.Values.write(Address,
-                                 {RegisterValue::Kind::Constant, Value, 0});
+    for (const auto &[Address, Word] : Known) {
+      if (!Word.Seen.all())
+        continue;
+      // These are simultaneous facts. Writing to State directly would
+      // invalidate a previously projected overlapping word.
+      StoredRegisterMemory Snapshot;
+      Snapshot.write(Address,
+                     {RegisterValue::Kind::Constant,
+                      llvm::support::endian::read64le(Word.Bytes.data()), 0});
+      State.Scratch.Values.includeCells(
+          Snapshot, [](const RegisterValue &) { return true; });
+    }
   }
 
 private:
+  static constexpr size_t WordSize = sizeof(uint64_t);
+  struct Observation {
+    std::array<uint8_t, WordSize> Bytes{};
+    std::bitset<WordSize> Seen;
+  };
+
+  void observeBytes(uint64_t Address, unsigned Width, uint64_t Value) {
+    if (!isScratchRange(Address, Width)) {
+      invalidate(Address, Width);
+      return;
+    }
+    // A completed access can straddle multiple requested words. Keep
+    // only the intersection with each one, including unaligned bytes.
+    auto It = llvm::lower_bound(Requested, Address - (WordSize - 1));
+    const uint64_t End = Address + Width;
+    for (; It != Requested.end() && *It < End; ++It) {
+      auto &Word = Known[*It];
+      const uint64_t Limit = std::min<uint64_t>(End, *It + WordSize);
+      for (uint64_t Byte = std::max(Address, *It); Byte < Limit; ++Byte) {
+        Word.Bytes[Byte - *It] =
+            static_cast<uint8_t>(Value >> ((Byte - Address) * kBitsPerByte));
+        Word.Seen.set(Byte - *It);
+      }
+    }
+  }
+
   void invalidate(uint64_t Address, uint64_t Width) {
     if (Address > UINT64_MAX - Width) {
       Known.clear();
       return;
     }
-    constexpr auto LastByte = sizeof(uint64_t) - 1;
+    constexpr auto LastByte = WordSize - 1;
     Known.erase(Known.lower_bound(Address < LastByte ? 0 : Address - LastByte),
                 Known.lower_bound(Address + Width));
   }
 
   std::vector<uint64_t> Requested;
-  std::map<uint64_t, uint64_t> Known;
+  std::map<uint64_t, Observation> Known;
 };
 } // namespace
 
@@ -159,7 +194,9 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
         "incomplete or mismatched register and instruction rows");
   std::optional<ObservedScratchWords> Scratch;
   if (Origin) {
-    if (Origin->Step >= Steps || Origin->Register >= kRegisterCount ||
+    if (Origin->Step >= Steps || Origin->Registers.empty() ||
+        llvm::any_of(Origin->Registers,
+                     [](unsigned Reg) { return Reg >= kRegisterCount; }) ||
         llvm::any_of(Origin->WordAddresses, [](uint64_t Address) {
           return !isScratchRange(Address, sizeof(uint64_t));
         }))
@@ -207,8 +244,9 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
         return llvm::createStringError(
             "trace origin slot differs from route start");
       Origin->Facts = {};
-      Origin->Facts.Registers[Origin->Register] = {
-          RegisterValue::Kind::Constant, Word(Step, Origin->Register), 0};
+      for (unsigned Reg : Origin->Registers)
+        Origin->Facts.Registers[Reg] = {RegisterValue::Kind::Constant,
+                                        Word(Step, Reg), 0};
       if (Scratch)
         Scratch->bind(Origin->Facts);
     }

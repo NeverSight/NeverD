@@ -180,9 +180,14 @@ public:
   /// In a decompiled unit, the type a typedef of a name the implementation
   /// reserves stands for (reservedTypedef); none elsewhere.
   const TypeExpr *spelledThrough(llvm::StringRef Name) const {
-    if (Embedded && Options.PrototypeIntegerIdentity)
+    // DWARF can name a typedef of _Bool "bool". The unit already gets
+    // bool from <stdbool.h>, where it can be a macro.
+    if (Embedded && (Options.PrototypeIntegerIdentity || Name == "bool"))
       if (const LocalType *Local = Library.find(Name);
-          Local && Local->Kind == TypeKind::Typedef)
+          Local && Local->Kind == TypeKind::Typedef &&
+          (Options.PrototypeIntegerIdentity ||
+           (Local->Target && Local->Target->Kind == TypeExprKind::Builtin &&
+            Local->Target->TheBuiltin == Builtin::Bool)))
         return Local->Target.get();
     return Embedded ? reservedTypedef(Library, Name) : nullptr;
   }
@@ -1464,6 +1469,19 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
   std::string Declarations;
   llvm::StringSet<> Declared;
   const NameSpelling &Names = Writer.names();
+  // A header's function or typedef can share a name with a *local* tag.
+  // Reserve the ordinary identifier so the unit keeps using the tag, with
+  // the program's own layout, instead of adding a conflicting typedef.
+  const auto LocalTag = [&](const LocalType &Type) {
+    std::string Name = Names.type(Type.Name);
+    if (System && !TheirHeaders.empty()) {
+      const LocalType *Alias = System->find(Name);
+      if (System->findPrototype(Name) ||
+          (Alias && (Alias->Kind == TypeKind::Typedef || Alias->TypedefNamed)))
+        Result.Identifiers.push_back(Name);
+    }
+    return Name;
+  };
   for (const LocalType *Type : Order) {
     std::vector<std::string> Named;
     mentionedTypes(*Type, Named);
@@ -1477,7 +1495,7 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
           (Found->Kind == TypeKind::Struct || Found->Kind == TypeKind::Union) &&
           Declared.insert(Name).second) {
         Writer.forwardDeclaration(*Found, Declarations);
-        Result.Declared.emplace_back(Names.type(Name),
+        Result.Declared.emplace_back(LocalTag(*Found),
                                      Found->Kind == TypeKind::Union);
         Result.DeclaredTypes.push_back(Name);
       }
@@ -1487,7 +1505,7 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
     switch (Type->Kind) {
     case TypeKind::Struct:
     case TypeKind::Union:
-      Result.Records.emplace_back(Names.type(Type->Name),
+      Result.Records.emplace_back(LocalTag(*Type),
                                   Type->Kind == TypeKind::Union);
       break;
     case TypeKind::Enum:

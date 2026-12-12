@@ -212,6 +212,13 @@ QString chooserDockId(ChooserKind kind) {
   return QStringLiteral("chooser-%1").arg(int(kind));
 }
 
+// Pseudocode contains generated names and literals with no image symbol.
+bool isMissingPseudocodeSymbol(const QString &representation,
+                               const QString &code) {
+  return code == QLatin1String("not_found") &&
+         CodeView::isSource(representation);
+}
+
 /// A popup must consume shortcuts before its owning analysis pane sees them.
 class CommandPaletteDialog final : public QDialog {
 public:
@@ -2059,7 +2066,7 @@ void MainWindow::activateCodeName(CodeView *view, const QString &name,
         }
       },
       [this, view, name, serial, epoch, source, representation,
-       sourceOptions](const QString &, const QString &error) {
+       sourceOptions](const QString &code, const QString &error) {
         if (serial != codeNavigationSerial_ || epoch != session_.epoch() ||
             view->text()->function() != source ||
             view->text()->sourceOptions() != sourceOptions ||
@@ -2067,7 +2074,8 @@ void MainWindow::activateCodeName(CodeView *view, const QString &name,
           return;
         // What the code declares but the binary does not name, such as an
         // LLVM intrinsic, shows at its declaration.
-        if (!view->text()->showUnresolvedDeclaration(name))
+        if (!view->text()->showUnresolvedDeclaration(name) &&
+            !isMissingPseudocodeSymbol(representation, code))
           output_->append(tr("Cannot jump to %1: %2").arg(name, error), 2);
       });
 }
@@ -3993,8 +4001,9 @@ void MainWindow::showCrossReferences(std::optional<Address> address, bool to) {
             showReferencesDialog(address, to, view);
         });
       },
-      [this, query, valid](const QString &, const QString &error) {
-        if (valid())
+      [this, query, valid, representation](const QString &code,
+                                           const QString &error) {
+        if (valid() && !isMissingPseudocodeSymbol(representation, code))
           output_->append(tr("Cannot jump to %1: %2").arg(query, error), 2);
       });
 }

@@ -1955,6 +1955,25 @@ TEST(HighSymSimplify, DoesNotMergeUnrelatedOrMalformedParameterViews) {
   }
 }
 
+TEST(HighExprSimplify, AdditiveZeroKeepsZeroBasedAddresses) {
+  using P = ConstantAddressProvenance;
+  const auto Zero = HighExpr::makeConst(0, 8, P::Scalar);
+  for (P Role : {P::Address, P::AddressFragment, P::DataAddress}) {
+    const auto Base = HighExpr::makeConst(0, 8, Role);
+    for (const auto &Sum : {HighExpr::makeBinop(NdOp::INT_ADD, Base, Zero),
+                            HighExpr::makeBinop(NdOp::INT_ADD, Zero, Base),
+                            HighExpr::makeBinop(NdOp::INT_SUB, Base, Zero)}) {
+      std::vector<HighStmt> Body{returnValue(Sum)};
+      simplifyAllExprs(Body);
+      EXPECT_EQ(Body.front().RetVal, Base);
+    }
+    auto Neg = HighExpr::makeBinop(NdOp::INT_SUB, Zero, Base);
+    std::vector<HighStmt> Body{returnValue(Neg)};
+    simplifyAllExprs(Body);
+    EXPECT_EQ(Body.front().RetVal->Kind, ExprKind::BinOp);
+  }
+}
+
 TEST(HighExprSimplify, WalksDeepExpressionGraphsOnAWorkerStack) {
   const auto Input = HighExpr::makeVar(tempOfSize(1, kWordBytes));
   for (bool Ordered : {false, true}) {

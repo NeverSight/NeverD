@@ -13,8 +13,10 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -337,6 +339,72 @@ class ReturnProtectionProof {
            });
   }
 
+  // AAPCS64 puts the caller's FP immediately before the signed LR. When the
+  // function publishes the address of that record (e.g. for profiling), the
+  // compiler's real frame owns both words. Keep FP-relative local accesses
+  // on the lifted stack. Only the store of FP itself reads the frame address.
+  void projectFrameRecord(llvm::ArrayRef<const MedOp *> Stores,
+                          llvm::ArrayRef<Position> Exits) {
+    if (Stores.size() < 2 || Saves.empty() || Exits.empty() ||
+        Func.CC != CallingConv::ARM_AAPCS || Func.AnalystStackFrame ||
+        llvm::any_of(Func.ModuleAnalysisRoots,
+                     [&](va_t Root) { return Root != Func.Entry; }))
+      return;
+    const auto *Save = Stores.front();
+    const auto Slot = offset(Save->Inputs[0]);
+    if (!Slot || *Slot < -Func.FrameSize || *Slot > -16 ||
+        !isEntryLiveInValue(Func, Save->Inputs[1], a64reg::X29))
+      return;
+    const auto Link = Saves.find(*Slot + 8);
+    if (Link == Saves.end() || Link->second.size() != 1 ||
+        Link->second.front()->Addr != Save->Addr)
+      return;
+    const auto &Frame = Stores[1]->Inputs[1];
+    const auto Setup = Definitions.find(key(Frame));
+    if (Setup == Definitions.end() || offset(Frame) != Slot ||
+        Positions.lookup(Save).first != Func.Blocks.front().Id ||
+        Positions.lookup(Setup->second).first != Func.Blocks.front().Id ||
+        !saveDominates(*Save, *Setup->second))
+      return;
+    for (const auto *Store : Stores.drop_front())
+      if (Store->Inputs[1] != Frame || offset(Store->Inputs[0]) ||
+          !saveDominates(*Setup->second, *Store))
+        return;
+
+    llvm::SmallVector<const MedOp *, 4> Restores;
+    const auto Restored = [&](const MedVar &Value, Position) {
+      auto Def = Definitions.find(key(Value));
+      if (Def != Definitions.end() && Def->second->Opcode == NdOp::COPY &&
+          Def->second->NumInputs == 1 &&
+          Def->second->Inputs[0].Kind == MedVar::Temp &&
+          Def->second->Inputs[0].Size == 8) {
+        Restores.push_back(Def->second);
+        Def = Definitions.find(key(Def->second->Inputs[0]));
+      }
+      if (Def == Definitions.end())
+        return false;
+      const auto *Load = Def->second;
+      if (Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+          Load->MemoryOrdering != NdMemoryOrdering::None ||
+          Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          offset(Load->Inputs[0]) != Slot || !saveDominates(*Save, *Load))
+        return false;
+      Restores.push_back(Load);
+      return true;
+    };
+    for (const auto Exit : Exits)
+      if (!registerBefore(a64reg::X29, Exit, Restored))
+        return;
+
+    // Check observers, overlapping writes, and consumers of each reload by
+    // the same rules as the adjacent saved LR below.
+    Saves[*Slot].push_back(Save);
+    Result.Operations.insert(Save);
+    Result.Operations.insert(Restores.begin(), Restores.end());
+    for (const auto *Store : Stores.drop_front())
+      Result.AddressReads.emplace(Store, Frame);
+  }
+
   bool validReturn(const MedOp &Op) const {
     const auto At = Positions.lookup(&Op);
     if (!Func.SourceTypeHint)
@@ -368,6 +436,7 @@ public:
         }))
       return std::nullopt;
     llvm::SmallVector<const MedOp *, 4> ShadowTransfers;
+    llvm::SmallVector<const MedOp *, 2> FrameStores;
     bool Calls = false;
     for (const auto &Block : Func.Blocks) {
       Blocks.emplace(Block.Id, &Block);
@@ -380,6 +449,12 @@ public:
         if (Kind == Intrinsic::A64_ShadowCallStackPush ||
             Kind == Intrinsic::A64_ShadowCallStackPop)
           ShadowTransfers.push_back(&Op);
+        if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+            Op.Inputs[1].Kind == MedVar::Reg &&
+            Op.Inputs[1].RegOff == a64reg::X29 && Op.Inputs[1].Size == 8 &&
+            Op.MemoryOrdering == NdMemoryOrdering::None &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+          FrameStores.push_back(&Op);
         if (Op.Output.Size && !Op.Output.isConst())
           Definitions.emplace(key(Op.Output), &Op);
         Calls |= (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
@@ -591,6 +666,7 @@ public:
     const auto IsScratch = [&](const MedVar &V) {
       return V.Kind == MedVar::Reg && SavedScratch.contains(V.RegOff);
     };
+    projectFrameRecord(FrameStores, NormalExits);
     std::set<Key> Removed;
     llvm::SmallDenseSet<uint64_t, 4> RemovedScratch;
     const auto RemoveValue = [&](const MedVar &V) {
@@ -663,7 +739,8 @@ public:
               (EscapesSlot(V) && Observed.count(key(Phi.Output))))
             return std::nullopt;
       for (const auto &Op : Block.Ops) {
-        if (Result.Operations.count(&Op) || Result.AddressReads.count(&Op))
+        if (Result.Operations.count(&Op) ||
+            (Op.Opcode == NdOp::INTRINSIC && Result.AddressReads.count(&Op)))
           continue;
         if (Op.Opcode != NdOp::RETURN || Func.SourceTypeHint)
           for (unsigned I = 0; I < Op.NumInputs; ++I)
@@ -681,7 +758,7 @@ public:
               return std::nullopt;
         }
         if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
-            EscapesSlot(Op.Inputs[1]))
+            !Result.AddressReads.count(&Op) && EscapesSlot(Op.Inputs[1]))
           return std::nullopt;
       }
     }

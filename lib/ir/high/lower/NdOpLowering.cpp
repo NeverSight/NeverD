@@ -129,7 +129,17 @@ void MedToHighConverter::lowerStore(HighFunc &Func, const MedOp &CurOp) {
         sourcePointerOperand(CurOp, memoryAddressExpr(CurOp.Inputs[0]));
 
     const auto ValKey = varKey(CurOp.Inputs[1]);
-    if (CallOutputs.count(ValKey))
+    if (ReturnProtectionAddressReads.contains(&CurOp)) {
+      auto Frame = HighExpr::makeCall(
+          "__builtin_frame_address", 0,
+          {HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar)});
+      Frame->Type = NdType::makePtr(NdType::makeVoid());
+      S.StoreVal = std::make_shared<HighExpr>();
+      S.StoreVal->Kind = ExprKind::Cast;
+      S.StoreVal->Type = S.StoreVal->CastTo =
+          NdType::makeInt(CurOp.Inputs[1].Size, false);
+      S.StoreVal->Operands.push_back(std::move(Frame));
+    } else if (CallOutputs.count(ValKey))
       S.StoreVal = HighExpr::makeVar(CurOp.Inputs[1]);
     else
       S.StoreVal = medvarToExpr(CurOp.Inputs[1]);
