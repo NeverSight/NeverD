@@ -202,6 +202,17 @@ class ObjectInspector(unittest.TestCase):
             match = self.cli("objdump", source, "--symbols", f"--filter={term}", "--json")
             self.assertEqual([row["id"] for row in match["rows"]], [expected])
 
+        for term in ("SyMbOl.", "0X"):
+            whole_table = self.cli("objdump", source, "--symbols", f"--filter={term}",
+                                   "--limit=1", "--offset=2", "--json")
+            self.assertEqual(whole_table, page)
+        for selector in ({"field": "coff.symbol.3"},
+                         {"range": {"kind": "file", "start": "0x4e", "size": "0x12"}}):
+            filtered = self.sdk(source, {"table": "symbols", "search": "0X", **selector,
+                                         "offset": 1, "limit": 1})
+            self.assertEqual(filtered["total"], 1)
+            self.assertEqual(filtered["rows"], [])
+
         struct.pack_into("<II", image, 60 + 4 * 18, 0, 100)
         source.write_bytes(image)
         bad = self.cli("objdump", source, "--symbols", "--limit=1", "--json", code=2)

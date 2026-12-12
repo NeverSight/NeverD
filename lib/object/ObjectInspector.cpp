@@ -586,31 +586,33 @@ void Report::add(Field Row) {
 
 SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
   const StringRef Search = Request.Search;
-  if (Search.empty())
-    return {IDPrefix, false};
+  if (Search.empty() || IDPrefix.contains_insensitive(Search) ||
+      StringRef("0x").contains_insensitive(Search))
+    return {IDPrefix, SymbolSearchMode::All};
 
   // A decimal suffix can match a digit-only query or extend a suffix
   // of the prefix through the last non-digit in the query.
   const auto LastNonDigit = Search.find_last_not_of("0123456789");
   const bool MatchID =
       LastNonDigit == StringRef::npos ||
-      IDPrefix.contains_insensitive(Search) ||
       IDPrefix.ends_with_insensitive(Search.take_front(LastNonDigit + 1));
   const bool MatchValue =
       Search.size() <= kHexWidth &&
       Search.find_first_not_of("0123456789abcdefABCDEFxX") == StringRef::npos;
-  return {IDPrefix, MatchID || MatchValue};
+  return {IDPrefix, MatchID || MatchValue ? SymbolSearchMode::AnyField
+                                          : SymbolSearchMode::NameOnly};
 }
 
 void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
                        uint64_t Value, function_ref<void(Field &)> Locate,
                        function_ref<std::string()> Describe) {
-  const bool SearchMatched = !Request.Range && !Search.MatchIDOrValue;
-  if (SearchMatched && !Request.Search.empty() &&
-      !Name.contains_insensitive(Request.Search))
+  const bool NameOnly =
+      Search.Mode == SymbolSearchMode::NameOnly && !Request.Range;
+  if (NameOnly && !Name.contains_insensitive(Request.Search))
     return;
-  if (Request.Sort.empty() && SearchMatched && Request.FieldID.empty() &&
-      Request.SelectedName.empty() &&
+  const bool SearchMatched = Search.Mode == SymbolSearchMode::All || NameOnly;
+  if (!Request.Range && Request.Sort.empty() && SearchMatched &&
+      Request.FieldID.empty() && Request.SelectedName.empty() &&
       (Matches < Request.Offset || Rows.size() == Request.Limit)) {
     ++Matches;
     return;

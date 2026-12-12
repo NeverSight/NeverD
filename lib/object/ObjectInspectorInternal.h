@@ -66,9 +66,11 @@ struct Field {
   FieldKey key() const { return {ID, Name, Value, NumericValue}; }
 };
 
+enum class SymbolSearchMode { All, NameOnly, AnyField };
+
 struct SymbolSearch {
   llvm::StringRef IDPrefix;
-  bool MatchIDOrValue;
+  SymbolSearchMode Mode;
 };
 
 struct Query {
