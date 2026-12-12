@@ -5867,7 +5867,7 @@ Target %1</source>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">型：%1</translation>
+        <translation>型：%1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -5956,8 +5956,8 @@ Target %1</source>
         <translation>ローカル型がありません: このプログラムには型を含む PDB も DWARF もありません。</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · %1 個の型がインポートされませんでした</translation>
+        <source> · Not imported: %1</source>
+        <translation> · 未インポート：%1</translation>
     </message>
     <message>
         <source>Next</source>

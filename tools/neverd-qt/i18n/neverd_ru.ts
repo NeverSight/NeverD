@@ -5893,7 +5893,7 @@ Target %1</source>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">Типов: %1</translation>
+        <translation>Типов: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -5992,8 +5992,8 @@ Target %1</source>
         <translation>Нет локальных типов: у этой программы нет PDB или DWARF с типами.</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · не импортировано типов: %1</translation>
+        <source> · Not imported: %1</source>
+        <translation> · Не импортировано: %1</translation>
     </message>
     <message>
         <source>Next</source>

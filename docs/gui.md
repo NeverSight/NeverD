@@ -1090,12 +1090,14 @@ segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
 
-Local Types displays 256 rows at a time, with Previous, Next and a page
-selector. Search, origin filters and column sorting apply to the entire
-library. Following a member's type or returning to an earlier selection
-locates its page automatically. The status line shows the displayed range,
-total matches and skipped-type count; hovering shows the first available
-import diagnostic. C++ member pointers are shown as explicitly identified
+Local Types displays up to 256 rows at a time. When the results span
+several pages, Previous, the page number and Next appear below the list.
+The first row stays in place as you filter. Search, origin filters and
+column sorting apply to the entire library. Following a member's type or
+returning to an earlier selection locates its page automatically. The
+status line shows the match count, the displayed range for paged results
+and any skipped types. Hover for the first available import diagnostic.
+C++ member pointers are shown as explicitly identified
 ABI storage, with their owner and target retained in the layout response.
 
 Buttons in Local Types, Type Libraries, Pathfinder, Declare and Find show

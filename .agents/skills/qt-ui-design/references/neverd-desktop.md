@@ -211,10 +211,11 @@ judge each change in the real window.
   than drawing a line immediately above the controls. In high contrast,
   where the fills match, keep the top line on every selected tab. The
   keyboard focus frame is independent of both.
-- A toolbar's representation selector is a choice, not a text field.
-  `CodeView` sets `QComboBox::setFrame(false)` to use the adjacent buttons'
-  hover and open fills. Leave the chevron and the keyboard focus outline;
-  keep the usual field edge in high contrast and in dialog forms.
+- A toolbar selector is a choice, not a text field. The representation in
+  `CodeView` and the origin and spelling in Local Types use
+  `QComboBox::setFrame(false)` for the adjacent buttons' hover and open fills.
+  Leave the chevron and the keyboard focus outline; keep the usual field
+  edge in high contrast and in dialog forms.
 - Show a control when it helps. A dock tab shows its close button only while it
   is current or hovered, and the hidden button keeps its space so the tabs do
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
@@ -400,6 +401,15 @@ row. Check Exports with a single entry, Names with a nearby hover, and
 adjacent selected rows. In a tree the branch gutter must join the row
 without a stripe of the text-selection color. Keep the focus outline in
 high contrast.
+
+In Local Types, keep paging below the list so that filtering does not
+move the first row. Fit the page number to its contents. Hide the group
+and omit the redundant range when everything fits on one page. Do not
+hide navigation just because a request is in flight. Check the last
+page, one match, no matches and clearing the filter. An empty source
+preview has no current-line highlight. In a narrow split the edit
+commands wrap together rather than cutting off the origin. Keep the
+counts in Local Types and Type Libraries readable in the status color.
 
 Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
 context menus. The menu bar marks an open menu with `MenuBarSelection`.

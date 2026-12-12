@@ -21,6 +21,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHelpEvent>
@@ -288,21 +289,26 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   filter_->installEventFilter(this);
   leftLayout->addWidget(filter_);
   auto *filterRow = new QWidget(left);
-  auto *filterLayout = new QHBoxLayout(filterRow);
+  // Keep the shortcut hints together. In a narrow dock put them below the
+  // origin rather than clipping the origin to its first word.
+  auto *filterLayout = new QFormLayout(filterRow);
   filterLayout->setContentsMargins(0, 0, 0, 0);
+  filterLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  filterLayout->setLabelAlignment(Qt::AlignLeading | Qt::AlignVCenter);
   origin_ = new QComboBox(filterRow);
+  origin_->setFrame(false);
   origin_->setObjectName(QStringLiteral("localTypesOrigin"));
   for (const auto &entry : Origins)
     origin_->addItem(tr(entry.title), QString::fromLatin1(entry.id));
-  filterLayout->addWidget(origin_);
-  filterLayout->addStretch(1);
+  auto *commands = new QHBoxLayout;
+  commands->addStretch(1);
   const auto commandButton = [&](TypesCommand command, const char *iconName) {
     auto *button = new QToolButton(filterRow);
     button->setIcon(icon(QString::fromLatin1(iconName)));
     button->setAutoRaise(true);
     connect(button, &QToolButton::clicked, this,
             [this, command] { run(command); });
-    filterLayout->addWidget(button);
+    commands->addWidget(button);
     return button;
   };
   add_ = commandButton(TypesCommand::Add, "local_types_add");
@@ -311,34 +317,9 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   edit_->setObjectName(QStringLiteral("localTypesEdit"));
   delete_ = commandButton(TypesCommand::Delete, "local_types_delete");
   delete_->setObjectName(QStringLiteral("localTypesDelete"));
+  filterLayout->addRow(origin_, commands);
   makeRowShrinkable(*filterRow);
   leftLayout->addWidget(filterRow);
-  auto *pagination = new QHBoxLayout;
-  previousPage_ = new QToolButton(left);
-  previousPage_->setText(tr("Previous"));
-  previousPage_->setObjectName(QStringLiteral("localTypesPreviousPage"));
-  nextPage_ = new QToolButton(left);
-  nextPage_->setText(tr("Next"));
-  nextPage_->setObjectName(QStringLiteral("localTypesNextPage"));
-  listPage_ = new QSpinBox(left);
-  listPage_->setObjectName(QStringLiteral("localTypesPage"));
-  listPage_->setPrefix(tr("Page "));
-  listPage_->setRange(1, 1);
-  listPage_->setKeyboardTracking(false);
-  pagination->addWidget(previousPage_);
-  pagination->addWidget(listPage_, 1);
-  pagination->addWidget(nextPage_);
-  leftLayout->addLayout(pagination);
-  connect(previousPage_, &QToolButton::clicked, this, [this] {
-    requestList(
-        std::max<qint64>(0, lastList_.value("offset").toInteger() -
-                                ::neverd::limits::gui::kChooserViewPageSize));
-  });
-  connect(nextPage_, &QToolButton::clicked, this,
-          [this] { requestList(lastList_.value("next_offset").toInteger()); });
-  connect(listPage_, &QSpinBox::valueChanged, this, [this](int page) {
-    requestList(qint64(page - 1) * ::neverd::limits::gui::kChooserViewPageSize);
-  });
   model_ = new QStandardItemModel(0, ListColumns, this);
   proxy_ = new QSortFilterProxyModel(this);
   proxy_->setSourceModel(model_);
@@ -388,8 +369,43 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   list_->setContextMenuPolicy(Qt::CustomContextMenu);
   activateOnReturn(*list_);
   leftLayout->addWidget(list_, 1);
+
+  // Paging belongs below the results. Filtering down to one page must not
+  // move the first row, and the page number needs only its natural width.
+  pagination_ = new QWidget(left);
+  auto *pagination = new QHBoxLayout(pagination_);
+  pagination->setContentsMargins(0, 0, 0, 0);
+  previousPage_ = new QToolButton(pagination_);
+  previousPage_->setObjectName(QStringLiteral("localTypesPreviousPage"));
+  nextPage_ = new QToolButton(pagination_);
+  nextPage_->setObjectName(QStringLiteral("localTypesNextPage"));
+  listPage_ = new QSpinBox(pagination_);
+  listPage_->setObjectName(QStringLiteral("localTypesPage"));
+  listPage_->setRange(1, 1);
+  listPage_->setKeyboardTracking(false);
+  pagination->addStretch();
+  pagination->addWidget(previousPage_);
+  pagination->addWidget(listPage_);
+  pagination->addWidget(nextPage_);
+  pagination->addStretch();
+  makeRowShrinkable(*pagination_);
+  pagination_->hide();
+  leftLayout->addWidget(pagination_);
+  connect(previousPage_, &QToolButton::clicked, this, [this] {
+    requestList(
+        std::max<qint64>(0, lastList_.value("offset").toInteger() -
+                                ::neverd::limits::gui::kChooserViewPageSize));
+  });
+  connect(nextPage_, &QToolButton::clicked, this,
+          [this] { requestList(lastList_.value("next_offset").toInteger()); });
+  connect(listPage_, &QSpinBox::valueChanged, this, [this](int page) {
+    requestList(qint64(page - 1) * ::neverd::limits::gui::kChooserViewPageSize);
+  });
+
   summary_ = new QLabel(left);
   summary_->setObjectName(QStringLiteral("localTypesSummary"));
+  summary_->setProperty("statusLine", true);
+  summary_->setTextFormat(Qt::PlainText);
   // Every count shows, on more lines when the list is narrow.
   summary_->setWordWrap(true);
   leftLayout->addWidget(summary_);
@@ -409,6 +425,7 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   back_->setAutoRaise(true);
   heading_ = new QLabel(headingRow);
   heading_->setObjectName(QStringLiteral("localTypesHeading"));
+  heading_->setWordWrap(true);
   heading_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   headingLayout->addWidget(back_);
   headingLayout->addWidget(heading_, 1);
@@ -458,6 +475,7 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   optionRow->setObjectName(QStringLiteral("localTypesOptions"));
   auto *optionLayout = new FlowLayout(optionRow);
   spelling_ = new QComboBox(optionRow);
+  spelling_->setFrame(false);
   spelling_->setObjectName(QStringLiteral("localTypesSpelling"));
   hex_ = new QCheckBox(optionRow);
   dependencies_ = new QCheckBox(optionRow);
@@ -494,14 +512,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   pages_->addWidget(source_);
   rightLayout->addWidget(pages_, 1);
   splitter->setStretchFactor(1, 1);
-  splitter->setSizes({340, 560});
 
   const QSettings settings;
-  // The panes and the list's columns as the user left them.
-  splitter->restoreState(settings.value(SplitterSetting).toByteArray());
-  connect(splitter, &QSplitter::splitterMoved, this, [splitter] {
-    QSettings().setValue(SplitterSetting, splitter->saveState());
-  });
   list_->header()->restoreState(
       settings.value(ListHeaderSetting).toByteArray());
   list_->header()->setSectionHidden(NameColumn, false);
@@ -683,6 +695,13 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
     command(delete_, TypesCommand::Delete, tr("Delete the selected types"));
     model_->setHorizontalHeaderLabels(
         {tr("#"), tr("Name"), tr("Kind"), tr("Size"), tr("Members")});
+    for (int column : {OrdinalColumn, SizeColumn, MembersColumn})
+      model_->setHeaderData(column, Qt::Horizontal,
+                            int(Qt::AlignRight | Qt::AlignVCenter),
+                            Qt::TextAlignmentRole);
+    previousPage_->setText(tr("Previous"));
+    nextPage_->setText(tr("Next"));
+    listPage_->setPrefix(tr("Page "));
     back_->setToolTip(tr("Back to the type shown before (Esc)"));
     back_->setAccessibleName(back_->toolTip());
     tabs_->setTabText(0, tr("Layout"));
@@ -718,6 +737,21 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
         {tr("Offset"), tr("Size"), tr("Member"), tr("Type")});
     updateActions();
     reload();
+  });
+
+  // Size the initial split for the translated origin and shortcut hints.
+  // A saved split, including a narrower one, always takes precedence.
+  if (!splitter->restoreState(settings.value(SplitterSetting).toByteArray())) {
+    const auto margins = leftLayout->contentsMargins();
+    // While hidden, both layouts may still have their icon-only sizes.
+    commands->invalidate();
+    filterLayout->invalidate();
+    const int rowWidth =
+        filterLayout->sizeHint().width() + margins.left() + margins.right();
+    splitter->setSizes({std::max(340, rowWidth), 560});
+  }
+  connect(splitter, &QSplitter::splitterMoved, this, [splitter] {
+    QSettings().setValue(SplitterSetting, splitter->saveState());
   });
 }
 
@@ -789,9 +823,7 @@ void LocalTypesView::reload() {
     summary_->setText(session_.loaded() ? tr("This engine has no local types.")
                                         : QString());
     updateActions();
-    previousPage_->setEnabled(false);
-    nextPage_->setEnabled(false);
-    listPage_->setEnabled(false);
+    pagination_->hide();
     return;
   }
   requestList(0, showNext_.isEmpty() ? current_ : showNext_);
@@ -814,9 +846,7 @@ void LocalTypesView::requestList(qint64 offset, const QString &locate) {
     options["origin"] = origin;
   if (!locate.isEmpty())
     options["locate"] = locate;
-  previousPage_->setEnabled(false);
-  nextPage_->setEnabled(false);
-  listPage_->setEnabled(false);
+  pagination_->setEnabled(false);
   summary_->setText(tr("Reading the program's types…"));
   session_.read(
       QStringLiteral("local_types"), options, this,
@@ -851,7 +881,9 @@ void LocalTypesView::listed(const QJsonObject &payload) {
   }
   previousPage_->setEnabled(offset > 0);
   nextPage_->setEnabled(payload.value("next_offset").toInteger(total) < total);
-  listPage_->setEnabled(total > 0);
+  pagination_->setEnabled(true);
+  const bool paged = listPage_->maximum() > 1;
+  pagination_->setVisible(paged);
   qint64 fromPdb = 0, fromDwarf = 0, fromHeaders = 0, declared = 0;
   for (const QJsonValue &value : types) {
     const QJsonObject type = value.toObject();
@@ -942,10 +974,12 @@ void LocalTypesView::listed(const QJsonObject &payload) {
       fromHeaders = origins.value("header").toInteger();
       declared = origins.value("user").toInteger();
     }
-    QStringList parts{tr("Types: %1 · showing %2–%3")
-                          .arg(QLocale().toString(total))
-                          .arg(offset + 1)
-                          .arg(offset + types.size())};
+    const QString count = QLocale().toString(total);
+    QStringList parts{paged ? tr("Types: %1 · showing %2–%3")
+                                  .arg(count)
+                                  .arg(offset + 1)
+                                  .arg(offset + types.size())
+                            : tr("Types: %1").arg(count)};
     if (fromPdb)
       parts << tr("%n from the PDB", "", int(fromPdb));
     if (fromDwarf)
@@ -967,8 +1001,9 @@ void LocalTypesView::listed(const QJsonObject &payload) {
   const qint64 skipped =
       diagnostics.value("skipped").toObject().value("total").toInteger();
   if (skipped)
-    summary_->setText(summary_->text() +
-                      tr(" · %1 types not imported").arg(skipped));
+    summary_->setText(
+        summary_->text() +
+        tr(" · Not imported: %1").arg(QLocale().toString(skipped)));
   const auto skippedRows =
       payload.value("stats").toObject().value("skipped").toArray();
   if (!skippedRows.isEmpty())
@@ -1141,11 +1176,8 @@ void LocalTypesView::laidOut(const QJsonObject &type) {
   memberPath_.clear();
   if (type.isEmpty()) {
     // Where a type would be, what shows one.
-    heading_->setText(
-        QStringLiteral("<span style=\"color:%1\">%2</span>")
-            .arg(Theme::instance().color(ColorRole::PrefixUnmapped).name(),
-                 tr("Select a type to see its layout and source")
-                     .toHtmlEscaped()));
+    heading_->setToolTip({});
+    heading_->setText(tr("Select a type to see its layout and source"));
     return;
   }
   const KindEntry *kind = kindEntry(type.value("kind").toString());
@@ -1276,6 +1308,10 @@ void LocalTypesView::showPath() {
 }
 
 void LocalTypesView::highlightSourceLine() {
+  if (source_->document()->isEmpty()) {
+    source_->setExtraSelections({});
+    return;
+  }
   QTextEdit::ExtraSelection line;
   line.format.setBackground(
       Theme::instance().color(ColorRole::ListingCurrentLine));
