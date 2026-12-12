@@ -14778,6 +14778,10 @@ static fs::path incompleteDomainARMObj() {
   return fs::path(TEST_OBJ_DIR) / "test_jumptable_incomplete_domain_arm.obj";
 }
 
+static fs::path tableBranchELFARMObj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_tbb_elf_arm.o";
+}
+
 static fs::path predicatedModuleEscapeARMObj() {
   return fs::path(TEST_OBJ_DIR) / "test_module_predicated_escape_arm.o";
 }
@@ -14852,6 +14856,36 @@ TEST_F(JTE_ARM32, TBBInclusiveGuardFollowsExactFrameSpillReload) {
   EXPECT_NE(Body.find("i32 2, label"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("ret i32 599"), std::string::npos) << Body;
   expectSwitchNotOnLoadedEntry(Body, "i8");
+}
+
+// An ELF `$d` mapping symbol marks the table after TBB/TBH as data. That
+// table is the instruction's PC, and it still bases every target.
+TEST_F(JTE_ARM32, ELFTableBranchTargetsTakeTheirBaseFromADataTable) {
+  auto R = liftToLLVMIRUnopt(tableBranchELFARMObj());
+  ASSERT_EQ(R.exitCode, 0) << R.err;
+  const std::string Byte = llvmFunctionBody(R.out, "elf_tbb_copied_index");
+  ASSERT_FALSE(Byte.empty()) << R.out;
+  for (const char *Case :
+       {"i32 0, label", "i32 1, label", "i32 2, label", "i32 3, label"})
+    EXPECT_NE(Byte.find(Case), std::string::npos) << Case << "\n" << Byte;
+  const std::string Half = llvmFunctionBody(R.out, "elf_tbh_index");
+  ASSERT_FALSE(Half.empty()) << R.out;
+  EXPECT_NE(Half.find("i32 0, label"), std::string::npos) << Half;
+  EXPECT_NE(Half.find("i32 1, label"), std::string::npos) << Half;
+  EXPECT_EQ(Half.find("i32 2, label"), std::string::npos) << Half;
+}
+
+TEST_F(JTE_ARM32, ELFTableBranchRejectsTargetInMappedData) {
+  auto Image = neverd::loadBinary(tableBranchELFARMObj());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  const auto *Entry = Image->findSymbol("elf_tbb_data_target");
+  ASSERT_NE(Entry, nullptr);
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(*Image));
+  neverd::CFGBuilder Builder;
+  const auto Low = Builder.build(*Image, Decoder, Entry->Addr, Entry->Name);
+  EXPECT_TRUE(Low.JumpTables.empty());
+  EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
 }
 
 TEST_F(JTE_ARM32, PredicatedMaskDoesNotNarrowTheUntakenPath) {

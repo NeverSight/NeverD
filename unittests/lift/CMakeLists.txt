@@ -3844,6 +3844,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_extern_table_arm.c
   arm32/test_return_join_arm.c
   arm32/test_predicated_pop_arm.s
+  arm32/test_jumptable_tbb_elf_arm.s
   arm32/test_inline_state_domain_arm.s
   arm32/test_frame_pointer_void_arm.s
   arm32/test_refused_functions_arm.s

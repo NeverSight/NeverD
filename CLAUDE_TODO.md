@@ -852,15 +852,15 @@ typed call argument printed.
   Lua's `luaV_mod` and `luaV_idiv` compute their results without traps,
   but they are declared `int32_t` where `lua_Integer` is 64 bits, though
   every return of `luaV_mod` sets R1 (`adc`/`movpl r1, r3` after the
-  division, `movs r1, #0` for a divisor of 0 or -1). Nothing calls
-  `luaV_mod`: `intarith` reaches it by a tail call (`b.w luaV_mod`), and
-  `intarith` itself is `int32_t intarith(void *)` for `lua_Integer
-  intarith(lua_State *, int, lua_Integer, lua_Integer)`, its TBB dispatch
-  unresolved: `tryARMTableBranch` wants a code owner at the instruction's
-  PC, which is the table, and ELF's `$d` mapping symbol marks it as data.
-  The register-pair promotion (`modelWideIntReturns`) starts from a caller
-  that reads R1 after a call, so a result that only tail calls pass on is
-  never proposed.
+  division, `movs r1, #0` for a divisor of 0 or -1). The ELF TBB in
+  `intarith` now dispatches to its cases, including the tail calls to
+  `luaV_mod` and `luaV_idiv`. Register-pair promotion
+  (`modelWideIntReturns`) starts from a caller that reads R1 after a
+  call, so the recovered declarations still return only the low word.
+- **ARM: `read_line` acquires a 64-bit return type.** In the optimized
+  Thumb Lua with its table branches resolved, `read_line` returns a C
+  `int` but the decompiled signature returns `int64_t`. Inspect how the
+  caller `g_read` attributes reads of R1 to this call.
 - **Thumb function discovery decodes IT blocks with its own handles.**
   `FunctionDiscoveryARM` opens its own Capstone handles and does not use
   `Decoder::decodeThumbPhysical`, which spends and replays IT state by

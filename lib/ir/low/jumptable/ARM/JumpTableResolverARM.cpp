@@ -109,9 +109,15 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
       return std::nullopt;
     return foldRegister(Reg);
   };
-  std::optional<va_t> PCBase =
-      foldValue(Ops[TargetAddIdx].Inputs[PCOperand], TargetAddIdx - 1);
-  if (!PCBase || !Img.hasExecutableCodeOwnerAt(*PCBase, ExecutableCodeOwners))
+  const NdVar &TargetBase = Ops[TargetAddIdx].Inputs[PCOperand];
+  const std::optional<va_t> PCBase = foldValue(TargetBase, TargetAddIdx - 1);
+  // Thumb table branches add their offset to PC. An inline table at that
+  // address can carry an ELF $d mapping. readTableEntries checks each target.
+  const bool UsesThumbPC = Rec.Mode == InstructionMode::Thumb &&
+                           TargetBase.isReg() &&
+                           TargetBase.Offset == armreg::PC;
+  if (!PCBase || (!UsesThumbPC &&
+                  !Img.hasExecutableCodeOwnerAt(*PCBase, ExecutableCodeOwners)))
     return false;
 
   int LoadIdx = -1;
