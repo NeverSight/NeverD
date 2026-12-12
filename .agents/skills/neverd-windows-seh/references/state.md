@@ -3,6 +3,30 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows ARM64 plain-C replay (2026-12-12)
+
+Both views now project fixed, unpacked FH3 frames with a known X29 and
+disjoint protected ranges. A catch returns its continuation in X0. The
+machine return still uses the link register. Restore both SP and X29 on
+resumption. Restoring X29 alone exposed the saved pair as extra stack
+arguments in the clang-cl O2 probe. Do not publish a continuation root for
+a parent the C bridge cannot project. Nested protected ranges, ARM64 GS
+wrappers and unproven catch targets still require diagnostics.
+
+Against `9aaf3415cf`, all 384 images printed in both views, with and without
+optimization. Each sweep changed the same 64 ARM64 views of the C++ probes
+and xcpt4. There were 34 fewer analysis-only notes and 34 fewer #error
+directives. No definition disappeared and 50 call helpers appeared.
+The 174 not-decompiled notes were unchanged. The net increase of 34 traps
+includes 113 continuation defaults and 79 fewer missing-input or result
+traps. The earlier 108 extra missing-semantics expressions are gone.
+
+Windows ARM64 run 48965528604 matched both originals and all 12 translated
+C++ scalar and Rust unwind cases. The driver exports the PDB-named Rust drop
+glue for the two-function translation. Windows x64 run 48965062483 matched
+all eight GS builds with the shared support. This covers the C views only.
+PE rewriting still needs independent execution evidence.
+
 ## Plain-C exception replay (2026-12-12)
 
 Fixed x64 FH3/FH4 GS frames validate the translated slot against the live

@@ -238,6 +238,22 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
             std::make_shared<FloatingCallArguments>(std::move(*Signature));
   CallExpr->Win64WordPairCall = isWin64WordPairCall(
       CurOp, TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
+  // ARM64 uses X0:X1 for a proven two-word integer result. PDB line
+  // tables can describe such a Rust call as void with no arguments.
+  if (TargetArch == Arch::AArch64 && Image && Image->isCOFF() &&
+      CurOp.Opcode == NdOp::CALL && CurOp.RegisterReturnFields &&
+      isWholeIntegerReturnPair(*CurOp.RegisterReturnFields,
+                               getTargetRegInfo(TargetArch)) &&
+      CurOp.RegisterContract == CallRegisterContract::Platform &&
+      !CurOp.SourceCallHint && !CurOp.ScalarCallSignature &&
+      !CallExpr->SourceCalleeType && !CallExpr->IndirectResultArgument &&
+      CallExpr->Operands.size() == 1 && CallExpr->Operands.front() &&
+      !CallExpr->FloatingCallSignature &&
+      (!CallExpr->Operands.front()->Type ||
+       CallExpr->Operands.front()->Type->Kind == NdTypeKind::Ptr ||
+       (CallExpr->Operands.front()->Type->Kind == NdTypeKind::Int &&
+        CallExpr->Operands.front()->Type->Size <= sizeof(uint64_t))))
+    CallExpr->Win64WordPairCall = true;
   CallExpr->DoesNotReturn = CurOp.DoesNotReturn;
   const bool X87Result =
       CurOp.Output.Kind == MedVar::Reg && CurOp.Output.Size == 10 &&

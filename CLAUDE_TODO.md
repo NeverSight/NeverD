@@ -1247,10 +1247,11 @@ Open, in order:
 - **Rust beyond x86-64 Linux.** The Linux arm64 and Intel macOS replays
   matched the unwind and abort fixtures in runs 48927914089 and 48932384468.
   Windows x64 matched the optimized MSVC fixture. Windows arm64 matched
-  16 abort comparisons in run 48934102950. Its FH3 unwind cases still
-  need an ARM64 funclet bridge. Run 48932062390 supplies the C++ scalar
-  entry at `0x140003DA0` and Rust entries at `0x14000156C` and `0x1400015F4`.
-  Both plain-C views reject those entries even with comments removed.
+  16 abort comparisons in run 48934102950. Run 48965528604 matched
+  the C++ scalar catch and Rust unwind in both views and both optimization
+  levels, with a native Rust outer function and again with both functions
+  translated. The full Rust driver exports the PDB-named drop glue.
+  Nested ARM64 protected ranges and ARM64 GS dispatch remain open.
   Android arm64 under QEMU with Bionic and iOS Simulator each matched
   42 comparisons. The iPhoneOS build linked 22 programs. Android and iOS
   hardware execution remains open. See docs/testing.md.

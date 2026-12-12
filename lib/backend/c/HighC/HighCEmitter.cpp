@@ -2889,10 +2889,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       }
       OS << ";" << LinkComment << "\n";
     } else if (const auto Use = CallUses.find(Name);
-               Win64 && Use != CallUses.end() &&
-               Use->second.Win64WordPairCallsOnly) {
-      OS << "extern unsigned __int128 __attribute__((swiftcall)) " << Declared
-         << "(uint64_t)" << LinkLabel << ";" << LinkComment << "\n";
+               (Win64 || (Opts.TheArch == Arch::AArch64 &&
+                          Opts.Format == BinaryFormat::COFF)) &&
+               Use != CallUses.end() && Use->second.Win64WordPairCallsOnly) {
+      OS << "extern unsigned __int128 ";
+      if (Win64)
+        OS << "__attribute__((swiftcall)) ";
+      OS << Declared << "(uint64_t)" << LinkLabel << ";" << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name) &&
                !ConflictingDebugExternSigs.count(Name) &&
                DebugExternSigs.count(Name)) {

@@ -29,6 +29,9 @@
 #include "neverd/ir/high/CxxObjectActions.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/MedCatchReturns.h"
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -331,6 +334,173 @@ ExceptionFunction makeFH3Metadata(llvm::ArrayRef<va_t> HandlerVAs) {
   Cxx.TryBlocks.push_back(std::move(NativeTry));
   EH.Cxx = std::move(Cxx);
   return EH;
+}
+
+TEST(COFFExceptionIR, ARM64FH3UsesTheCallPCAndTheFixedParentFrame) {
+  using K = UnwindOperationKind;
+  auto EH = makeFH3Metadata({0x140001100});
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  EH.Kind = RuntimeFunctionKind::Primary;
+  EH.Cxx->NativeFuncInfoVA = 0x140002000;
+  EH.Cxx->IsSeparated = true;
+  auto &Handler = EH.Cxx->TryBlocks.front().Handlers.front();
+  Handler.ContinuationVAs.clear();
+  Handler.CatchObjectOffset = -8;
+  EH.UnwindOperations = {{K::AddFramePointer},
+                         {K::SaveRegisterPair},
+                         {K::AllocateStack},
+                         {K::End}};
+  EH.UnwindOperations[0].StackOffset = 56;
+  EH.UnwindOperations[2].StackOffset = 96;
+  auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
+  ASSERT_TRUE(Frame);
+  EXPECT_EQ(Frame->StackBytes, 96u);
+  EXPECT_EQ(Frame->FramePointerBytes, 40u);
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  auto Refused = [&] {
+    return !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty();
+  };
+  EXPECT_FALSE(Refused());
+  const va_t Call = EH.CodeRange.Begin + 12;
+  auto State = [&](Arch Target) {
+    return coff_loader::msvcCxxStateAt(
+        *EH.Cxx, coff_loader::msvcCxxCallIP(Target, Call, 4));
+  };
+  EXPECT_EQ(State(Arch::AArch64), 0);
+  EXPECT_EQ(State(Arch::X64), -1);
+  Handler.CatchObjectOffset = -104;
+  EXPECT_TRUE(Refused());
+  Handler.CatchObjectOffset = -8;
+  EH.UnwindOperations[0].StackOffset = 112;
+  EXPECT_TRUE(Refused());
+  EH.UnwindOperations[0].StackOffset = 56;
+  EH.UnwindOperations.pop_back();
+  EXPECT_TRUE(Refused());
+  EH.UnwindOperations.push_back({K::End});
+  EH.GSCookie.emplace();
+  EXPECT_TRUE(Refused());
+}
+
+TEST(COFFExceptionIR, ARM64FH3ReturnsX0AndKeepsThePhysicalLinkRegister) {
+  constexpr va_t Parent = 0x140001000;
+  constexpr va_t Catch = Parent + 0x100;
+  constexpr va_t Resume = Parent + 0x30;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = Parent;
+  Image.Base = Parent - 0x1000;
+
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Parent;
+  Text.Size = 0x114;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  auto Put = [&](va_t At, uint32_t Instruction) {
+    for (unsigned I = 0; I < 4; ++I)
+      Text.Data[At - Parent + I] = static_cast<uint8_t>(Instruction >> (8 * I));
+  };
+  Put(Parent, 0xA9BD7BFD);      // stp x29, x30, [sp, #-48]!
+  Put(Parent + 4, 0x910003FD);  // mov x29, sp
+  Put(Parent + 8, 0xA8C37BFD);  // ldp x29, x30, [sp], #48
+  Put(Parent + 12, 0xD65F03C0); // ret
+  Put(Resume, 0xB94027A0);      // ldr w0, [x29, #36]
+  Put(Resume + 4, 0x17FFFFF5);  // b Parent+8
+  Put(Catch, 0x90000000);       // adrp x0, Parent
+  Put(Catch + 4, 0x9100C000);   // add x0, x0, #48
+  Put(Catch + 8, 0x14000002);   // b Catch+16
+  Put(Catch + 16, 0xD65F03C0);  // ret
+  Image.Segments.push_back(Text);
+  Section Code;
+  Code.Name = Text.Name;
+  Code.VA = Text.VA;
+  Code.Size = Text.Size;
+  Code.Flags = Text.Flags;
+  Image.Sections.push_back(Code);
+  auto EH = makeFH3Metadata({Catch});
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  EH.Kind = RuntimeFunctionKind::Primary;
+  EH.Cxx->NativeFuncInfoVA = Parent + 0x1000;
+  EH.Cxx->IsSeparated = true;
+  EH.Cxx->TryBlocks.front().Handlers.front().ContinuationVAs.clear();
+  using K = UnwindOperationKind;
+  EH.UnwindOperations = {
+      {K::SetFramePointer}, {K::SaveRegisterPairPreIndexed}, {K::End}};
+  EH.UnwindOperations[1].StackOffset = 48;
+  Image.ExceptionMetadata.Functions.push_back(EH);
+  EH.CodeRange = {Catch, Catch + 20};
+  EH.Cxx->IsCatchFunclet = true;
+  EH.UnwindOperations = {{K::End}};
+  Image.ExceptionMetadata.Functions.push_back(EH);
+  for (const auto &F : Image.ExceptionMetadata.Functions) {
+    Image.KnownCodeRanges.push_back({F.CodeRange.Begin, F.CodeRange.End});
+    Image.Symbols.push_back(Symbol::makeFunc(
+        F.CodeRange.Begin, F.CodeRange.End - F.CodeRange.Begin));
+  }
+  auto Run = [&](bool Machine = false) {
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.DumpLow = true;
+    Options.EmitDumpOutput = false;
+    Options.MedAnalysisOnly = Machine;
+    Options.OnlyFunctionEntries = {Parent, Catch};
+    return Pipeline().run(Image, Context, Options);
+  };
+  const auto Result = Run();
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Owner = llvm::find_if(
+      Result.LowFuncs, [](const LowFunc &F) { return F.Entry == Parent; });
+  ASSERT_NE(Owner, Result.LowFuncs.end());
+  ASSERT_EQ(Owner->CxxContinuationEntries.size(), 1u);
+  const auto &Entry = Owner->CxxContinuationEntries.front();
+  EXPECT_EQ(Entry.Target, Resume);
+  EXPECT_EQ(Entry.SourceEntry, Catch);
+  EXPECT_EQ(Entry.ReturnAddr, Catch + 16);
+  const auto Physical = llvm::find_if(
+      Result.LowFuncs, [](const LowFunc &F) { return F.Entry == Catch; });
+  ASSERT_NE(Physical, Result.LowFuncs.end());
+  ASSERT_TRUE(llvm::any_of(Physical->Blocks, [](const LowBlock &B) {
+    return llvm::any_of(B.Ops, [](const LowOp &Op) {
+      return Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
+             Op.Inputs[0].isReg() &&
+             getTargetRegInfo(Arch::AArch64)
+                 .isLinkRegister(Op.Inputs[0].Offset);
+    });
+  }));
+  const auto Projected = llvm::find_if(
+      Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Catch; });
+  ASSERT_NE(Projected, Result.MedFuncs.end());
+  auto Targets = catchFuncletReturns(*Projected);
+  ASSERT_TRUE(Targets);
+  EXPECT_EQ(*Targets, std::vector<va_t>{Resume});
+  ASSERT_EQ(Projected->CxxContinuationExits.size(), 1u);
+  const auto &Value = Projected->CxxContinuationExits.front().ReturnValue;
+  EXPECT_TRUE(Value.isConst());
+  EXPECT_EQ(Value.ConstVal, Resume);
+
+  auto ExpectNoEntry = [&](bool Machine) {
+    const auto Negative = Run(Machine);
+    ASSERT_TRUE(Negative.Success) << Negative.Error;
+    EXPECT_TRUE(llvm::all_of(Negative.LowFuncs, [](const LowFunc &F) {
+      return F.CxxContinuationEntries.empty();
+    }));
+  };
+  ExpectNoEntry(true);
+  // A continuation cannot run in a parent whose frame cannot be projected.
+  Image.ExceptionMetadata.Functions.front().GSCookie.emplace();
+  ExpectNoEntry(false);
+  Image.ExceptionMetadata.Functions.front().GSCookie.reset();
+  Image.ExceptionMetadata.Functions.back().Cxx->NativeFuncInfoVA += 8;
+  ExpectNoEntry(false);
+  Image.ExceptionMetadata.Functions.back().Cxx->NativeFuncInfoVA -= 8;
+  Put(Catch + 8, 0x52800000);  // mov w0, #0
+  Put(Catch + 12, 0xD503201F); // nop
+  Image.Segments.front() = Text;
+  ExpectNoEntry(false);
 }
 
 TEST(COFFExceptionIR,

@@ -29,10 +29,11 @@ inline bool hasCExceptionSupport(Arch Target, BinaryFormat Format) {
 }
 
 /// Whether the support library implements neverd_eh_msvc_invoke and
-/// neverd_eh_msvc_throw_info for C built for \p Target in \p Format: x64
-/// Windows, whose Microsoft C++ runtime (vcruntime) the C links with.
+/// neverd_eh_msvc_throw_info for C built for \p Target in \p Format: x64 or
+/// ARM64 Windows, whose Microsoft C++ runtime (vcruntime) the C links with.
 inline bool hasMsvcCExceptionSupport(Arch Target, BinaryFormat Format) {
-  return Target == Arch::X64 && Format == BinaryFormat::COFF;
+  return (Target == Arch::X64 || Target == Arch::AArch64) &&
+         Format == BinaryFormat::COFF;
 }
 
 /// The support library's files that C calling into it, built for \p Target
@@ -41,7 +42,9 @@ inline bool hasMsvcCExceptionSupport(Arch Target, BinaryFormat Format) {
 inline std::set<std::string> cExceptionSupportFiles(Arch Target,
                                                     BinaryFormat Format) {
   if (hasMsvcCExceptionSupport(Target, Format))
-    return {"neverd_eh_msvc.h", "neverd_eh_msvc.c", "neverd_eh_msvc_x86_64.S"};
+    return {"neverd_eh_msvc.h", "neverd_eh_msvc.c",
+            Target == Arch::AArch64 ? "neverd_eh_msvc_aarch64.S"
+                                    : "neverd_eh_msvc_x86_64.S"};
   return {"neverd_eh.h", "neverd_eh_itanium.cpp",
           Target == Arch::AArch64 ? "neverd_eh_aarch64.S"
                                   : "neverd_eh_x86_64.S"};

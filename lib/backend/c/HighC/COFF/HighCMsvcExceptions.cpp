@@ -145,7 +145,6 @@ void HighCWriter::collectMsvcExceptionReferences(
   MsvcFunctionSymbols.clear();
   MsvcRefusals.clear();
   if (!Opts.Image || Opts.StructuredExceptionSyntax ||
-      Opts.TheArch != Arch::X64 || Opts.Format != BinaryFormat::COFF ||
       !hasMsvcCExceptionSupport(Opts.TheArch, Opts.Format))
     return;
   // Tables with no executable C form keep their readable form, saying why
@@ -196,7 +195,14 @@ void HighCWriter::collectMsvcExceptionReferences(
   }
   // Each throw whose ThrowInfo the image holds: the C states it again, and
   // the functions it names, its destructor and copy constructors.
-  for (const HighFunc &Func : Funcs)
+  // A rejected table keeps its original throw operands. Rebuilding them
+  // would announce the bridge even in an analysis-only projection.
+  for (const HighFunc &Func : Funcs) {
+    if (MsvcRefusals.count(&Func) ||
+        (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx &&
+         Func.ExceptionMetadata->Cxx->NativeFuncInfoVA &&
+         RefusedTables.count(Func.ExceptionMetadata->Cxx->NativeFuncInfoVA)))
+      continue;
     walkStmts(Func.Body, [&](const HighStmt &S) {
       forEachExpr(S, [&](const ExprPtr &Root) {
         std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
@@ -243,6 +249,7 @@ void HighCWriter::collectMsvcExceptionReferences(
           Visit(*Root);
       });
     });
+  }
   for (const HighFunc &Func : Funcs)
     if (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx &&
         !MsvcRefusals.count(&Func))
@@ -310,7 +317,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     for (size_t I = 0; I < Func.Params.size(); ++I)
       if (Registers.size() > 1 && Func.Params[I].RegOff == Registers[1])
         MsvcFrameParam = static_cast<int>(I);
-  } else {
+  } else if (Opts.TheArch == Arch::X64) {
     // The runtime gives the funclets the establisher frame: the stack
     // pointer after the allocations the unwind codes record, or before the
     // frame register is set.
@@ -323,13 +330,11 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     MsvcEstablisherBytes = Frame->EstablisherBytes;
   }
 
-  // The state at a call is the state of its return address
-  // (msvcCxxStateAt).
   Decoder Decode;
   if (!Decode.init(*Opts.Image))
     refuse("its instructions cannot be decoded");
   Decode.setDetail(false);
-  auto ReturnAddressOf = [&](va_t Call) -> va_t {
+  auto CallStateIP = [&](va_t Call) -> va_t {
     const Segment *Seg = Opts.Image->getSegmentFor(Call);
     if (!Seg || !Seg->isExecutable() || Call < Seg->VA ||
         Call - Seg->VA >= Seg->Data.size())
@@ -341,7 +346,8 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
                               Seg->Data.size() - Offset, Call, Instruction);
     if (Size <= 0)
       refuse("the call at " + hex(Call) + " does not decode");
-    return Call + static_cast<va_t>(Size);
+    return coff_loader::msvcCxxCallIP(Opts.TheArch, Call,
+                                      static_cast<va_t>(Size));
   };
   auto StateAt = [&](va_t Address) {
     return coff_loader::msvcCxxStateAt(Cxx, Address);
@@ -409,7 +415,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
             E.IntrinsicId == Intrinsic::None && !E.IsTailCall) {
           if (!E.CallSiteAddr)
             refuse("a call no instruction makes cannot be told in a state");
-          if (EH.GSCookie || StateAt(ReturnAddressOf(E.CallSiteAddr)) >= 0)
+          if (EH.GSCookie || StateAt(CallStateIP(E.CallSiteAddr)) >= 0)
             refuse("the call at " + hex(E.CallSiteAddr) +
                    " is part of an expression");
         }
@@ -430,7 +436,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
       return;
     if (!Call->CallSiteAddr)
       refuse("a call no instruction makes cannot be told in a state");
-    const int32_t State = StateAt(ReturnAddressOf(Call->CallSiteAddr));
+    const int32_t State = StateAt(CallStateIP(Call->CallSiteAddr));
     if (State < 0 && !EH.GSCookie)
       return;
     std::vector<va_t> Continuations =

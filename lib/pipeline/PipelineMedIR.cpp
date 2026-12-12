@@ -45,6 +45,8 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Diagnostic.h"
@@ -1495,6 +1497,101 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
   }
   return Arity;
 }
+
+/// The ARM64 unwinder restores the parent X29 when entering a funclet.
+/// The C bridge passes the parent's incoming SP in its second parameter.
+/// A continuation already has that function's entry register identities.
+struct ARM64SourceFrames {
+  std::map<va_t, std::optional<uint64_t>> Funclets;
+  std::map<va_t, coff_loader::ARM64UnwindFrame> Parents;
+
+  void collect(const BinaryImage &Image) {
+    for (const auto &EH : Image.ExceptionMetadata.Functions) {
+      if (!EH.Cxx || EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
+          !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
+          coff_loader::msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role !=
+              coff_loader::MsvcCxxRole::Parent ||
+          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty())
+        continue;
+      const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
+      if (!Frame || !Frame->FramePointerBytes)
+        continue;
+      const uint64_t Bytes = *Frame->FramePointerBytes;
+      Parents.emplace(EH.CodeRange.Begin, *Frame);
+      auto Add = [&](va_t Entry) {
+        const auto [It, New] = Funclets.emplace(Entry, Bytes);
+        if (!New && It->second != Bytes)
+          It->second.reset();
+      };
+      for (const auto &Try : EH.Cxx->TryBlocks)
+        for (const auto &Catch : Try.Handlers)
+          Add(Catch.HandlerVA);
+      for (const auto &Action : EH.Cxx->UnwindMap)
+        if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
+          Add(Action.ActionVA);
+    }
+  }
+
+  std::unique_ptr<LowFunc> project(const LowFunc &Low) const {
+    const auto Child = Funclets.find(Low.Entry);
+    const auto Parent = Parents.find(Low.Entry);
+    if (Low.Blocks.empty() ||
+        (Child == Funclets.end() &&
+         (Parent == Parents.end() || Low.CxxContinuationEntries.empty())))
+      return {};
+    const auto &TRI = getTargetRegInfo(Arch::AArch64);
+    const auto Seed = [&](LowBlock &Block, uint64_t Reg, uint64_t Base,
+                          uint64_t Bytes, int Seq) {
+      LowOp Init;
+      Init.Addr = Block.StartAddr;
+      Init.Seq = Seq;
+      Init.Opcode = NdOp::INT_SUB;
+      Init.Output = NdVar::reg(Reg, TRI.PointerSize);
+      Init.addInput(NdVar::reg(Base, TRI.PointerSize));
+      Init.addInput(NdVar::scalar(Bytes, TRI.PointerSize));
+      Block.Ops.insert(Block.Ops.begin(), Init);
+      for (auto &Boundary : Block.InstructionBoundaries)
+        ++Boundary.FirstOp;
+    };
+    auto Result = std::make_unique<LowFunc>(Low);
+    if (Child != Funclets.end()) {
+      if (!Child->second || Parent != Parents.end())
+        throw std::runtime_error("ambiguous ARM64 C++ parent frame");
+      Seed(Result->Blocks.front(), TRI.FramePointer,
+           TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+      // Project the proven ABI value, not the LR used to transfer control.
+      if (Low.CxxContinuationExitAnalysisComplete) {
+        std::map<std::pair<va_t, int>, va_t> Returns;
+        for (const auto &E : Low.CxxContinuationExits)
+          if (auto Target = E.uniqueTarget())
+            Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), *Target);
+        for (auto &B : Result->Blocks)
+          for (auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1)
+              if (const auto It = Returns.find({Op.Addr, Op.Seq});
+                  It != Returns.end())
+                Op.Inputs[0] = NdVar::codeAddress(It->second, TRI.PointerSize);
+      }
+    } else {
+      std::set<va_t> Entries;
+      for (const auto &Entry : Low.CxxContinuationEntries)
+        Entries.insert(Entry.Target);
+      for (auto &B : Result->Blocks)
+        if (Entries.count(B.StartAddr)) {
+          if (!B.Preds.empty())
+            throw std::runtime_error("shared ARM64 C++ continuation entry");
+          // Both registers are relative to the incoming SP. Prepend the
+          // FP definition last so it reads SP before the stack allocation.
+          Seed(B, TRI.StackPointer, TRI.StackPointer, Parent->second.StackBytes,
+               -1);
+          Seed(B, TRI.FramePointer, TRI.StackPointer,
+               *Parent->second.FramePointerBytes, -2);
+        }
+    }
+    return Result;
+  }
+};
+
 } // namespace
 
 bool refuseObservedCallReturnReads(const BinaryImage &Image,
@@ -1565,6 +1662,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       VirtualArguments[I] =
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
   }
+  ARM64SourceFrames CxxFrames;
+  if (!Opts.usesMachineMedIR() && Img.Arch == Arch::AArch64 && Img.isCOFF())
+    CxxFrames.collect(Img);
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.
@@ -1903,6 +2003,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       const auto Frame = Opts.SourceStackFrames.find(Result.LowFuncs[I].Entry);
       auto &Projected = ProjectedFunctions[I];
       Projected.reset();
+      if (!CxxFrames.Parents.empty())
+        Projected = CxxFrames.project(Result.LowFuncs[I]);
       if (!MIPS16Runtime.empty()) {
         auto &Mapped = ProjectedMIPSSites[I];
         Mapped.clear();

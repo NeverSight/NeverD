@@ -37,6 +37,9 @@ constexpr unsigned char MsvcInterfaceData[] = {
 constexpr unsigned char MsvcFrameData[] = {
 #include "neverd_eh_msvc.c.inc"
 };
+constexpr unsigned char MsvcAArch64Data[] = {
+#include "neverd_eh_msvc_aarch64.S.inc"
+};
 constexpr unsigned char MsvcX86_64Data[] = {
 #include "neverd_eh_msvc_x86_64.S.inc"
 };
@@ -74,6 +77,7 @@ const char *neverd_c_support_file(const char *Name) {
       {"neverd_eh_aarch64.S", bytes(AArch64Data)},
       {"neverd_eh_msvc.h", bytes(MsvcInterfaceData)},
       {"neverd_eh_msvc.c", bytes(MsvcFrameData)},
+      {"neverd_eh_msvc_aarch64.S", bytes(MsvcAArch64Data)},
       {"neverd_eh_msvc_x86_64.S", bytes(MsvcX86_64Data)},
       {"neverd_go.h", bytes(GoInterfaceData)},
       {"neverd_go.c", bytes(GoRuntimeData)},

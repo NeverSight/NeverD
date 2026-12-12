@@ -25,8 +25,9 @@ namespace neverd::sdk {
 
 bool Session::prepareMsvcSourceBodies(va_t Entry, PipelineDepth Depth,
                                       std::set<va_t> &Bodies) {
-  const bool X64ThrowInfo = Img.Arch == Arch::X64 && Img.isCOFF();
-  if (!X64ThrowInfo) {
+  const bool ImageRelativeThrowInfo =
+      (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64) && Img.isCOFF();
+  if (!ImageRelativeThrowInfo) {
     const MedFunc *Root = findMedFunc(Entry);
     if (!Root || !Root->ExceptionMetadata || !Root->ExceptionMetadata->Cxx)
       return true;
@@ -69,7 +70,7 @@ bool Session::prepareMsvcSourceBodies(va_t Entry, PipelineDepth Depth,
         for (const CxxUnwindAction &Action : EH->Cxx->UnwindMap) {
           if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
             Add(Action.ActionVA);
-          else if (X64ThrowInfo && Action.isDestructor() &&
+          else if (ImageRelativeThrowInfo && Action.isDestructor() &&
                    EH->ParseStatus == ExceptionParseStatus::Complete &&
                    EH->Cxx->hasValidStateGraph())
             AddCallback(Action.ActionVA);
@@ -78,7 +79,7 @@ bool Session::prepareMsvcSourceBodies(va_t Entry, PipelineDepth Depth,
           for (const CxxCatchHandler &Handler : Try.Handlers)
             Add(Handler.HandlerVA);
       }
-      if (!X64ThrowInfo)
+      if (!ImageRelativeThrowInfo)
         continue;
       for (const MedCallInfo &Call : Func->CallInfos) {
         llvm::StringRef Name = Call.TargetName;

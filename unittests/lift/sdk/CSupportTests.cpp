@@ -50,10 +50,11 @@ void expectServed(const std::string &Name) {
 
 TEST(CSupport, EveryFileAUnitNamesIsTheOneItIsBuiltFrom) {
   // The Itanium bridge's files for each of its ISAs, and the Microsoft
-  // one's for x64 Windows.
+  // one's for x64 and ARM64 Windows.
   const std::pair<neverd::Arch, neverd::BinaryFormat> Targets[] = {
       {neverd::Arch::X64, neverd::BinaryFormat::ELF},
       {neverd::Arch::AArch64, neverd::BinaryFormat::ELF},
+      {neverd::Arch::AArch64, neverd::BinaryFormat::COFF},
       {neverd::Arch::X64, neverd::BinaryFormat::COFF}};
   for (const auto &[Target, Format] : Targets)
     for (const std::string &Name :
@@ -82,6 +83,7 @@ TEST(CSupport, TheNoteReadsBackTheFilesItWasPrintedWith) {
   const std::set<std::string> Units[] = {
       {"neverd_go.c", "neverd_go.h"},
       {"neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"},
+      {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_aarch64.S"},
       {"neverd_eh_msvc.c", "neverd_eh_msvc.h", "neverd_eh_msvc_x86_64.S"},
       {"neverd_abi.h", "neverd_abi_aarch64.S"},
       {"neverd_abi.h", "neverd_abi_aarch64.S", "neverd_go.c", "neverd_go.h"}};

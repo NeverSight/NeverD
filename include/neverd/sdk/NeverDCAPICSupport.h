@@ -24,8 +24,8 @@ extern "C" {
 /// note names: `neverd_eh.h`, the interface; `neverd_eh_itanium.cpp`, the
 /// personality, built against the program's C++ runtime; the trampolines
 /// `neverd_eh_x86_64.S` and `neverd_eh_aarch64.S`; for Microsoft C++ tables
-/// on x64 Windows, `neverd_eh_msvc.h`, `neverd_eh_msvc.c` and
-/// `neverd_eh_msvc_x86_64.S`; for Go's defer, panic and recover,
+/// on Windows, `neverd_eh_msvc.h`, `neverd_eh_msvc.c` and the target's
+/// `neverd_eh_msvc_x86_64.S` or `neverd_eh_msvc_aarch64.S`. Go uses
 /// `neverd_go.h` and `neverd_go.c`; and for AArch64 result storage in X8,
 /// `neverd_abi.h` and `neverd_abi_aarch64.S`. Release the owned text with
 /// neverd_free_string(). NULL for another name.

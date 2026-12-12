@@ -4671,6 +4671,50 @@ TEST(AAPCS64CallContract, AMachineOutlinedRoutineRunsInItsCallersPlace) {
   }
 }
 
+TEST(AAPCS64CallContract, AWindowsWordPairSurvivesARetryLoop) {
+  // The Rust cleanup forwarder updates a counter in a retry loop between
+  // the call returning a boxed trait object and the return of X0 and X1.
+  // A second predecessor at the retry block cannot prove either field.
+  constexpr va_t Forward = Text + 0x40, Source = Text + 0x80;
+  for (bool Pair : {true, false}) {
+    SCOPED_TRACE(Pair);
+    const auto Image = makeImage(
+        {{Text,
+          {PushFrame, SetFrame, bl(Text + 8, Forward),
+           0xCA010000 /* eor x0, x0, x1 */, PopFrame, Ret}},
+         {Forward,
+          {PushFrame, SetFrame, bl(Forward + 8, Source),
+           0x52800068 /* mov w8, #3 */, 0x71000508 /* subs w8, w8, #1 */,
+           0x54FFFFE1 /* b.ne .-4 */, PopFrame, Ret}},
+         {Source,
+          {Pair ? 0xD37DF001u /* lsl x1, x0, #3 */ : 0xD503201Fu,
+           0x91001C00u /* add x0, x0, #7 */, Ret}}},
+        {{Text, "consumer"}, {Forward, "forward_pair"}, {Source, "producer"}},
+        {}, false, BinaryFormat::COFF);
+    llvm::LLVMContext Context;
+    const auto Result = run(Image, Context, {Text});
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    bool Found = false;
+    for (const auto &Block : Result.MedFuncs.front().Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+            Op.Inputs[0].ConstVal == Forward) {
+          Found = true;
+          EXPECT_EQ(Op.Output.Kind == MedVar::Temp && Op.Output.Size == 16,
+                    Pair);
+        }
+    ASSERT_TRUE(Found);
+    if (Pair) {
+      const auto C = highC(Image, {Text});
+      EXPECT_NE(C.find("unsigned __int128 forward_pair("), std::string::npos)
+          << C;
+      EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+      EXPECT_EQ(C.find("swiftcall"), std::string::npos) << C;
+    }
+  }
+}
+
 TEST(AAPCS64CallContract, ARecordItsCallReturnedIsProvenOnceThatCallIs) {
   // pair_source() returns what an import gives in x0 and that plus 2 in x1;
   // forward_pair() keeps both words of its call of it in x20 and x21 across

@@ -3905,13 +3905,11 @@ TEST(LLVMCPointerAddresses, FormatLiteralDropsTrailingClobber) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, OS, Options, nullptr, &Img, Function));
   OS.flush();
-  const auto At = Source.rfind("Format(");
-  ASSERT_NE(At, std::string::npos) << Source;
-  const auto Args =
-      Source.substr(Source.find('(', At) + 1,
-                    Source.find(')', At) - Source.find('(', At) - 1);
-  EXPECT_EQ(std::count(Args.begin(), Args.end(), ','), 2) << Source;
-  EXPECT_NE(Source.find("L\"%s\""), std::string::npos) << Source;
+  EXPECT_NE(Source.find("Format((void *)(uintptr_t)(1), L\"%s\", 2);"),
+            std::string::npos)
+      << Source;
+  expectCSyntax("#include <stdint.h>\n#include <stddef.h>\n" + Source,
+                "x86_64-pc-windows-msvc", true);
 }
 
 TEST(LLVMCPointerAddresses, CxxEhInitialStateStoreIsOmitted) {
@@ -4009,12 +4007,12 @@ TEST(LLVMCPointerAddresses, CtorKeepsIntegerAddressSource) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, OS, Options, nullptr, nullptr, Function));
   OS.flush();
-  EXPECT_NE(Source.find("CStringT_ctor(arg0, ((char*)&frame0 + 16))"),
+  EXPECT_NE(Source.find("CStringT_ctor((void *)(uintptr_t)(arg0), "
+                        "((char*)&frame0 + 16));"),
             std::string::npos)
       << Source;
-  EXPECT_EQ(Source.find("CStringT_ctor(arg0, ((char*)&frame0 + 16), arg1)"),
-            std::string::npos)
-      << Source;
+  expectCSyntax("#include <stdint.h>\n" + Source, "x86_64-pc-windows-msvc",
+                true);
 
   llvm::FunctionType *MgrTy = llvm::FunctionType::get(I64, {I64}, false);
   llvm::Function *Mgr = llvm::Function::Create(
@@ -4031,10 +4029,12 @@ TEST(LLVMCPointerAddresses, CtorKeepsIntegerAddressSource) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, MgrOS, Options, nullptr, nullptr, Copy));
   MgrOS.flush();
-  EXPECT_NE(MgrSource.find("CStringT_ctor(arg0, "), std::string::npos)
+  EXPECT_NE(MgrSource.find("CStringT_ctor((void *)(uintptr_t)(arg0), "
+                           "GetManager((void *)(uintptr_t)(arg0)));"),
+            std::string::npos)
       << MgrSource;
-  EXPECT_NE(MgrSource.find("GetManager("), std::string::npos) << MgrSource;
-  EXPECT_EQ(MgrSource.find(", arg1)"), std::string::npos) << MgrSource;
+  expectCSyntax("#include <stdint.h>\n" + MgrSource, "x86_64-pc-windows-msvc",
+                true);
 }
 
 TEST(LLVMCPointerAddresses, SpAlignDeltaDoesNotRenameNeighborSlot) {

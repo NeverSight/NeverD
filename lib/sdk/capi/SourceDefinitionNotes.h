@@ -72,6 +72,12 @@ inline std::string supportNote(const std::set<std::string> &Files) {
            "build neverd_go.c and this C with C11, and with POSIX "
            "threads where the system has them" +
            Machine + ") */\n";
+  if (Files.count("neverd_eh_msvc_aarch64.S"))
+    return Note +
+           "build neverd_eh_msvc.c, neverd_eh_msvc_aarch64.S and this C "
+           "with clang for ARM64 Windows, and link with the Microsoft "
+           "C++ runtime" +
+           Machine + ") */\n";
   if (Files.count("neverd_eh_msvc.c"))
     return Note +
            "build neverd_eh_msvc.c, neverd_eh_msvc_x86_64.S and this C "

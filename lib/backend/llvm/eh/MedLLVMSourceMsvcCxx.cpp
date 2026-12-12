@@ -91,7 +91,8 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
   SourceMsvcThrowDescriptors.clear();
   SourceMsvcBodies.clear();
   SourceMsvcPoisoned.clear();
-  if (!AnalysisRecoveryForSource || TargetArch != Arch::X64 ||
+  if (!AnalysisRecoveryForSource ||
+      (TargetArch != Arch::X64 && TargetArch != Arch::AArch64) ||
       TargetFormat != BinaryFormat::COFF || !Img)
     return;
   // The functions the unit defines: those whose bodies the module holds,
@@ -116,7 +117,7 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
   Decoder Decode;
   const bool Decodes = Decode.init(*Img);
   Decode.setDetail(false);
-  auto ReturnAddressOf = [&](va_t Call) -> va_t {
+  auto CallStateIP = [&](va_t Call) -> va_t {
     const Segment *Seg = Img->getSegmentFor(Call);
     if (!Decodes || !Seg || !Seg->isExecutable() || Call < Seg->VA ||
         Call - Seg->VA >= Seg->Data.size())
@@ -128,7 +129,8 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
                               Seg->Data.size() - Offset, Call, Instruction);
     if (Size <= 0)
       refuse("the call at " + hex(Call) + " does not decode");
-    return Call + static_cast<va_t>(Size);
+    return coff_loader::msvcCxxCallIP(TargetArch, Call,
+                                      static_cast<va_t>(Size));
   };
   const uint64_t FrameRegister =
       getTargetRegInfo(TargetArch).integerParamRegs(TargetFormat)[1];
@@ -170,7 +172,7 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
         return (P.Kind == MedVar::Param || P.Kind == MedVar::Reg) &&
                P.RegOff == FrameRegister;
       });
-    } else {
+    } else if (TargetArch == Arch::X64) {
       // The runtime gives the funclets the stack pointer after the
       // allocations the unwind codes record, or before the frame register
       // is set.
@@ -235,7 +237,7 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
             (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL))
           continue;
         const int32_t State =
-            coff_loader::msvcCxxStateAt(Cxx, ReturnAddressOf(Op.Addr));
+            coff_loader::msvcCxxStateAt(Cxx, CallStateIP(Op.Addr));
         if (State < 0 && !EH.GSCookie)
           continue;
         if (Into.Part.Role == coff_loader::MsvcCxxRole::CatchBlock &&

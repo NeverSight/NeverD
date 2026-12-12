@@ -16,6 +16,7 @@
 #include "PipelineSEHRuntimeMemory.h"
 #include "PipelineTrimStorage.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/debug/UserPrototype.h"
@@ -49,6 +50,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -2567,12 +2569,70 @@ fh4ContinuationCandidates(const BinaryImage &Img) {
 } // namespace pipeline_detail
 
 namespace {
+/// RET carries the control destination in LR. FH3 returns the continuation
+/// in X0. Prove a full-width ADRP/ADD reaching RET, across an unambiguous
+/// ordinary epilogue if necessary. No other use of a page fragment is a
+/// code reference.
+std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
+                                     const TargetRegInfo &TRI,
+                                     ModuleEvidenceBudget &Budget,
+                                     bool &AnalysisComplete) {
+  const NdVar X0 = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+  const LowBlock *Block = &Exit;
+  const LowOp *Add = nullptr;
+  for (size_t Steps = 0; Steps < Func.Blocks.size(); ++Steps) {
+    if (!Block->ExceptionalPreds.empty())
+      return std::nullopt;
+    for (auto I = Block->Ops.rbegin(); I != Block->Ops.rend(); ++I) {
+      if (!Budget.consume()) {
+        AnalysisComplete = false;
+        return std::nullopt;
+      }
+      if (I->Opcode == NdOp::CALL || I->Opcode == NdOp::INDIR_CALL ||
+          I->Opcode == NdOp::INTRINSIC)
+        return std::nullopt;
+      if (!I->Output.isReg() || I->Output.Offset != X0.Offset)
+        continue;
+      if (I->Output != X0)
+        return std::nullopt;
+      if (!Add) {
+        if (I->Opcode != NdOp::INT_ADD || I->NumInputs != 2 ||
+            I->Inputs[0] != X0 || !I->Inputs[1].isConst() ||
+            I->Inputs[1].Offset >= kPageSize4K)
+          return std::nullopt;
+        Add = &*I;
+        continue;
+      }
+      if (I->Opcode != NdOp::COPY || I->NumInputs != 1 ||
+          !I->Inputs[0].isConst() || I->Inputs[0].Size != TRI.PointerSize ||
+          I->Inputs[0].Provenance !=
+              ConstantAddressProvenance::AddressFragment ||
+          !Func.ExceptionMetadata ||
+          !Func.ExceptionMetadata->CodeRange.contains(I->Addr) ||
+          !Func.ExceptionMetadata->CodeRange.contains(Add->Addr) ||
+          I->Inputs[0].Offset % kPageSize4K || Add->Addr <= I->Addr ||
+          Add->Addr - I->Addr != sizeof(uint32_t))
+        return std::nullopt;
+      return I->Inputs[0].Offset + Add->Inputs[1].Offset;
+    }
+    if (Block->Preds.size() != 1 || Block->Preds.front() < 0 ||
+        static_cast<size_t>(Block->Preds.front()) >= Func.Blocks.size())
+      return std::nullopt;
+    const LowBlock &Pred = Func.Blocks[Block->Preds.front()];
+    if (!Pred.hasSucc(Block->Id))
+      return std::nullopt;
+    Block = &Pred;
+  }
+  return std::nullopt;
+}
+
 EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     const BinaryImage &Img, const std::vector<LowFunc> &Funcs,
     const std::set<va_t> &FunctionEntries, std::optional<size_t> TestBudget,
     bool CompleteModule = true,
     const std::vector<std::pair<va_t, va_t>> *FH4Candidates = nullptr,
-    const LowSEHWritableImageRanges *SEHWritable = nullptr) {
+    const LowSEHWritableImageRanges *SEHWritable = nullptr,
+    bool SourceProjection = true) {
   EHContinuationRootDiscovery Result;
   Result.CxxContinuationExitsByFunction.assign(Funcs.size(), {});
   Result.CxxContinuationExitAnalysisCompleteByFunction.assign(Funcs.size(),
@@ -2617,12 +2677,13 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         Result.RootsByOwner[Owner->CodeRange.Begin].insert(Target);
     }
 
-  // In the x64 table ABI a catch funclet returns the address its parent
+  // In both table ABIs a catch funclet returns the address its parent
   // continues at: always in FH3, and in FH4 where the handler that names it
   // records no continuation of its own.  Other Windows targets either use
   // registration records or carry explicit continuation metadata handled
   // above.
-  if (Img.Arch != Arch::X64)
+  const bool ARM64 = Img.Arch == Arch::AArch64 && SourceProjection;
+  if (Img.Arch != Arch::X64 && !ARM64)
     return Result;
 
   // An FH4 handler that records its continuations names where the runtime
@@ -2749,7 +2810,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // even when the module has no separated FH3 catch contribution.  Conversely,
   // an FH3 catch with no address candidates must still publish a completed,
   // exact-empty occurrence snapshot rather than looking unanalysed.
-  if (CandidateTargets.empty() && !HasCatchSource)
+  if (!HasCatchSource && (ARM64 || CandidateTargets.empty()))
     return Result;
 
   ReturnedCodeEvidence Returned;
@@ -2768,7 +2829,43 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // module, whose uses decide whether a continuation escapes, but only where
   // the image imports the routine: without the import no call can be its
   // evidence, and every result below is the one a complete inventory gives.
-  if (HasCatchSource) {
+  if (ARM64) {
+    const auto &TRI = getTargetRegInfo(Img.Arch);
+    Returned.TargetsByFunction.resize(Funcs.size());
+    Returned.OccurrencesByFunction.resize(Funcs.size());
+    Returned.CompleteByFunction.assign(Funcs.size(), false);
+    Returned.ExitsCompleteByFunction.assign(Funcs.size(), false);
+    for (size_t I = 0; I < Funcs.size(); ++I) {
+      if (!CatchSources[I] || CatchSources[I]->Cxx->NativeEncoding !=
+                                  CxxExceptionInfo::Encoding::FH3)
+        continue;
+      const auto &F = Funcs[I];
+      bool Complete = true;
+      for (const auto &B : F.Blocks)
+        for (const LowOp &Op : B.Ops) {
+          if (Op.Opcode != NdOp::RETURN)
+            continue;
+          const auto Target =
+              arm64CatchTarget(F, B, TRI, Budget, Result.AnalysisComplete);
+          if (!Result.AnalysisComplete)
+            return Result;
+          if (&Op != &B.Ops.back() || Op.NumInputs != 1 ||
+              !Op.Inputs[0].isReg() ||
+              !TRI.isLinkRegister(Op.Inputs[0].Offset) ||
+              Op.Inputs[0].Size != TRI.PointerSize || !Target ||
+              *Target % sizeof(uint32_t) || !F.ExceptionMetadata ||
+              !F.ExceptionMetadata->CodeRange.contains(Op.Addr)) {
+            Complete = false;
+            break;
+          }
+          Returned.TargetsByFunction[I].insert(*Target);
+          Returned.OccurrencesByFunction[I].push_back(
+              {Op.Addr, Op.Seq, {*Target}, true});
+        }
+      Returned.CompleteByFunction[I] = Complete;
+      Returned.ExitsCompleteByFunction[I] = Complete;
+    }
+  } else if (HasCatchSource) {
     std::vector<bool> CatchFunclets(Funcs.size());
     for (size_t I = 0; I < Funcs.size(); ++I)
       CatchFunclets[I] = CatchSources[I] != nullptr;
@@ -2781,7 +2878,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
       return Result;
     }
   }
-  if (llvm::none_of(Img.Imports, isLocalUnwindImport)) {
+  if (ARM64 || llvm::none_of(Img.Imports, isLocalUnwindImport)) {
     LocalUnwind.reset(Funcs.size());
   } else if (!collectLowAddressUses(
                  Img, Funcs, NoTableOwners, IgnoredUses, Budget, TestBudget,
@@ -2958,14 +3055,24 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     for (va_t Target : SourceLow.CodeRefTargets)
       PublishedBySource.insert(
           normalizeCodeAddress(Target, Img.Arch, Img.Mode));
+    size_t Owned = 0;
     for (va_t Target : Returned.TargetsByFunction[FuncIndex]) {
       Target = normalizeCodeAddress(Target, Img.Arch, Img.Mode);
-      if (PublishedBySource.count(Target) == 0 || isFunctionEntry(Target) ||
-          !Img.hasExecutableCodeOwnerAt(Target))
+      // X64 LEA publishes a code reference. ARM64's ADRP and ADD each
+      // carry only part of the address, proven together at RET above.
+      if ((!ARM64 && PublishedBySource.count(Target) == 0) ||
+          isFunctionEntry(Target) || !Img.hasExecutableCodeOwnerAt(Target))
         continue;
       const ExceptionFunction *Owner =
           uniqueCatchOwner(Target, Source->Cxx->NativeEncoding);
       if (!Owner || !isFunctionEntry(Owner->CodeRange.Begin))
+        continue;
+      // Adding a disconnected continuation without projecting its parent
+      // frame would turn the saved X29 into a spurious input of the caller.
+      if (ARM64 &&
+          (coff_loader::msvcCxxPart(*Owner->Cxx, Owner->CodeRange.Begin).Role !=
+               coff_loader::MsvcCxxRole::Parent ||
+           !coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty()))
         continue;
       // The owner names this funclet as a handler that continues where it
       // returns: one that records no continuation address.
@@ -2980,20 +3087,27 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
                                             Img.Mode) == SourceLow.Entry;
                                });
           });
-      if (DeclaresSource) {
+      const bool SameGroup =
+          Owner->Cxx->NativeFuncInfoVA &&
+          Owner->Cxx->NativeFuncInfoVA == Source->Cxx->NativeFuncInfoVA;
+      if (DeclaresSource && (!ARM64 || SameGroup)) {
+        ++Owned;
         Result.RootsByOwner[Owner->CodeRange.Begin].insert(Target);
         // The continuation runs in its owner's frame, which the funclet
         // was entered with: an FH3 funclet as a function of the owner's
         // FuncInfo group, an FH4 one, with a FuncInfo of its own, as the
         // handler the owner's FuncInfo names.
         if (Source->Cxx->NativeEncoding == CxxExceptionInfo::Encoding::FH4 ||
-            (Owner->Cxx->NativeFuncInfoVA &&
-             Owner->Cxx->NativeFuncInfoVA == Source->Cxx->NativeFuncInfoVA))
+            SameGroup)
           for (const auto &Exit : Returned.OccurrencesByFunction[FuncIndex])
             if (Exit.Complete && llvm::is_contained(Exit.Targets, Target))
               Result.EntriesByOwner[Owner->CodeRange.Begin].push_back(
                   {Target, SourceLow.Entry, Exit.ReturnAddr, Exit.ReturnSeq});
       }
+    }
+    if (ARM64 && Owned != Returned.TargetsByFunction[FuncIndex].size()) {
+      Result.CxxContinuationExitAnalysisCompleteByFunction[FuncIndex] = false;
+      Result.CxxContinuationExitsByFunction[FuncIndex].clear();
     }
   }
   return Result;
@@ -6677,7 +6791,7 @@ void Pipeline::buildLowIR(
               Opts.OnlyFunctionEntries.empty() && !Opts.MaxFunctions &&
                   Opts.FunctionEdits.empty(),
               Shared ? &Inventory->fh4ContinuationCandidates(Img) : nullptr,
-              Inputs.SEHWritable.get());
+              Inputs.SEHWritable.get(), !Opts.usesMachineMedIR());
       if (!Discovered.AnalysisComplete) {
         clearContinuationRoots();
         return false;

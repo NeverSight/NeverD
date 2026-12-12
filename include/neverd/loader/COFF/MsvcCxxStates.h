@@ -36,8 +36,8 @@ inline constexpr uint32_t MsvcHandlerQualifiers = 0xF;
 /// HT_IsStdDotDot: catch (...), which names no type.
 inline constexpr uint32_t MsvcCatchAllAdjective = 0x40;
 
-/// The plain-C bridge owns x64 FH3 and FH4 tables. Their /GS-wrapped
-/// personalities also require a cookie check before C++ dispatch.
+/// The plain-C bridge owns x64 FH3/FH4 and fixed ARM64 FH3 tables. Their
+/// /GS-wrapped personalities also require a cookie check before C++ dispatch.
 inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
   return isCxxPersonality(Personality) &&
          Personality != ExceptionPersonality::CxxFrameHandlerX86;
@@ -105,9 +105,14 @@ uint32_t msvcSourceHandlerFlags(const BinaryImage &Image,
 /// What the function at \p Entry is to the tables \p Cxx.
 MsvcCxxPart msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry);
 
-/// The state the IP map of \p Cxx gives \p Address. The state of a call is
-/// the state of the address it returns to: the runtime reads a frame's state
-/// from where the frame resumes.
+/// The IP in the C++ state map for a decoded call. ARM64 unwinding
+/// adjusts the saved PC back to the call instruction. x64 uses the PC
+/// following the call.
+inline va_t msvcCxxCallIP(Arch Target, va_t Call, uint64_t Size) {
+  return Target == Arch::AArch64 ? Call : Call + Size;
+}
+
+/// The state the IP map of \p Cxx gives \p Address.
 int32_t msvcCxxStateAt(const CxxExceptionInfo &Cxx, va_t Address);
 
 /// Whether an exception a call of a part with \p Floor raises in \p State

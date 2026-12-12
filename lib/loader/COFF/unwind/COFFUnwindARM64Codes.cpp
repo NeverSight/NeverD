@@ -4,12 +4,14 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "neverd/loader/COFF/COFFUnwindARM.h"
-
 #include "COFFUnwindARMDetail.h"
+
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
+#include "neverd/loader/COFF/COFFUnwindARM.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -57,9 +59,9 @@ void resolveSaveNextRun(std::vector<UnwindOperation> &Operations,
     if (Op.Kind != UnwindOperationKind::SaveNextPair)
       continue;
     if (I + 1 >= Operations.size()) {
-      Builder.degrade(
-          ExceptionParseStatus::Partial,
-          atOffset("save_next is the last code in its sequence", Op.CodeOffset));
+      Builder.degrade(ExceptionParseStatus::Partial,
+                      atOffset("save_next is the last code in its sequence",
+                               Op.CodeOffset));
       continue;
     }
     const UnwindOperation &Anchor = Operations[I + 1];
@@ -289,8 +291,7 @@ ARMUnwindDecode decodeARM64UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
       UnwindOperation &Op = Builder.add(UnwindOperationKind::SaveRegister,
                                         Offset, 2, kARM64InstructionSize);
       const uint16_t X = uint16_t(((B0 & 0x01u) << 2) | (B1 >> 6));
-      setRegister(Op, UnwindRegisterClass::FloatingPoint,
-                  kFirstSavedFPReg + X);
+      setRegister(Op, UnwindRegisterClass::FloatingPoint, kFirstSavedFPReg + X);
       Op.StackOffset = uint64_t(B1 & 0x3Fu) * 8;
     } else if (B0 == 0xDEu) { // 11011110'xxxzzzzz  save_freg_x
       if (!take(2))
@@ -315,10 +316,10 @@ ARMUnwindDecode decodeARM64UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
         break;
       UnwindOperation &Op = Builder.add(UnwindOperationKind::AllocateStack,
                                         Offset, 4, kARM64InstructionSize);
-      Op.StackOffset = ((uint64_t(Codes[Offset + 1]) << 16) |
-                        (uint64_t(Codes[Offset + 2]) << 8) |
-                        uint64_t(Codes[Offset + 3])) *
-                       16;
+      Op.StackOffset =
+          ((uint64_t(Codes[Offset + 1]) << 16) |
+           (uint64_t(Codes[Offset + 2]) << 8) | uint64_t(Codes[Offset + 3])) *
+          16;
     } else if (B0 == 0xE1u) { // set_fp
       if (!take(1))
         break;
@@ -370,8 +371,8 @@ ARMUnwindDecode decodeARM64UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
       // occupies the stack instead of an ordinary frame.  They describe a
       // whole layout rather than one instruction, so they add nothing to the
       // prologue length.
-      UnwindOperation &Op = Builder.add(UnwindOperationKind::CustomStackFrame,
-                                        Offset, 1, 0);
+      UnwindOperation &Op =
+          Builder.add(UnwindOperationKind::CustomStackFrame, Offset, 1, 0);
       Op.OpInfo = static_cast<uint8_t>(B0 - 0xE8u);
     } else if (B0 >= 0xF8u && B0 <= 0xFBu) {
       // The reserved multi-byte codes.  Their lengths are fixed even though
@@ -409,6 +410,56 @@ ARMUnwindDecode decodeARM64UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
     Builder.degrade(ExceptionParseStatus::Partial,
                     "unwind codes end without a terminator");
   return Result;
+}
+
+std::optional<ARM64UnwindFrame>
+decodeARM64UnwindFrame(const ExceptionFunction &EH) {
+  using K = UnwindOperationKind;
+  if (EH.ParseStatus != ExceptionParseStatus::Complete ||
+      EH.Kind != RuntimeFunctionKind::Primary ||
+      (EH.Encoding != ExceptionEncoding::ARM64Unpacked &&
+       EH.Encoding != ExceptionEncoding::ARM64Packed) ||
+      EH.UnwindOperations.empty())
+    return std::nullopt;
+  ARM64UnwindFrame Frame;
+  std::optional<uint64_t> Offset;
+  uint64_t &Bytes = Frame.StackBytes;
+  for (const UnwindOperation &Op : EH.UnwindOperations) {
+    switch (Op.Kind) {
+    case K::End:
+      if (Offset && *Offset <= Bytes)
+        Frame.FramePointerBytes = Bytes - *Offset;
+      return Frame;
+    case K::AllocateStack:
+    case K::SaveRegisterPreIndexed:
+    case K::SaveRegisterPairPreIndexed:
+      if (Op.StackOffset > std::numeric_limits<uint32_t>::max())
+        return std::nullopt;
+      if (Bytes > UINT64_MAX - Op.StackOffset)
+        return std::nullopt;
+      Bytes += Op.StackOffset;
+      break;
+    case K::SetFramePointer:
+    case K::AddFramePointer:
+      // Unwind codes are in reverse prologue order. Account for any
+      // allocation after X29 was set when expressing it from the final SP.
+      if (Offset || Op.StackOffset > UINT64_MAX - Bytes)
+        return std::nullopt;
+      Offset = Bytes + (Op.Kind == K::AddFramePointer ? Op.StackOffset : 0);
+      break;
+    case K::SaveRegister:
+    case K::SaveRegisterPair:
+    case K::SaveNextPair:
+    case K::SignReturnAddress:
+    case K::Nop:
+      break;
+    default:
+      // A chained scope, an SVE-sized allocation, a stack pointer restored
+      // from a register, or a custom frame: the size is not this sum.
+      return std::nullopt;
+    }
+  }
+  return Frame;
 }
 
 } // namespace neverd::coff_loader

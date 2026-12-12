@@ -1127,11 +1127,18 @@ std::set<va_t> forwardedRecordCallees(const MedFunc &Function,
         continue;
       for (const MedReturnReg &Field : Shape) {
         const uint64_t Bytes = Field.Size ? Field.Size : 8;
-        // The field's last write before the return, back through the blocks
-        // only one predecessor enters.
-        const MedBlock *Block = &Return;
-        size_t Op = At;
-        for (unsigned Steps = 0; Block && Steps < ScanOps;) {
+        // Follow every ordinary predecessor within the scan budget. An
+        // atomic retry loop can preserve both results of the earlier call.
+        // These are only candidates. returnsStructFields must still prove
+        // the definitions along every returning path.
+        std::set<int> Seen;
+        std::vector<std::pair<const MedBlock *, size_t>> Work{{&Return, At}};
+        unsigned Steps = 0;
+        while (!Work.empty() && Steps < ScanOps) {
+          auto [Block, Op] = Work.back();
+          Work.pop_back();
+          if (!Seen.insert(Block->Id).second)
+            continue;
           bool Done = false;
           while (Op > 0 && !Done && Steps++ < ScanOps) {
             const MedOp &Prior = Block->Ops[--Op];
@@ -1146,12 +1153,10 @@ std::set<va_t> forwardedRecordCallees(const MedFunc &Function,
               Done = true;
             }
           }
-          if (Done || Block->Preds.size() != 1 ||
-              !Block->ExceptionalPreds.empty())
-            break;
-          const auto Pred = ById.find(Block->Preds.front());
-          Block = Pred == ById.end() ? nullptr : Pred->second;
-          Op = Block ? Block->Ops.size() : 0;
+          if (!Done && Block->ExceptionalPreds.empty())
+            for (int Pred : Block->Preds)
+              if (auto It = ById.find(Pred); It != ById.end())
+                Work.emplace_back(It->second, It->second->Ops.size());
         }
       }
     }

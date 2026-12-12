@@ -23759,6 +23759,8 @@ both views at `-O0` and `-O2` matched the original result and cleanup count
 on all 128 indices per build. The first HighC link in run 48958918054 had
 unrelated CRT relocations. Run 48960026900 used the generated C without
 the intermediate dead-data removal used in run 48959488959.
+After adding ARM64 support, [run 48965062483](https://github.com/NeverSight/NeverD/actions/runs/48965062483)
+repeated all eight x64 builds with the shared runtime and matched again.
 [Run 48960026480](https://github.com/NeverSight/NeverD/actions/runs/48960026480)
 also checked rejection before callbacks when the live word or frame slot
 changed, including a change during unwind, and when the high bits were set.
@@ -29852,16 +29854,37 @@ both views at both optimization levels produced the original sequence
 | Windows x64 PE | Go | Go 1.26.5, Microsoft static UCRT | `NeverDGoSourceEHTests` | Twelve profiles ran on Windows 10. The normal output matched after newline normalization. An unrecovered panic produced the original first diagnostic line and exit code 2 in every profile. |
 | Linux arm64 ELF | C++, Rust and Go | Clang 23, rustc 1.93.1, Go 1.26.5, glibc 2.39 | Native fixture replay | On Ubuntu 24.04 arm64, [run 48937701578](https://github.com/NeverSight/NeverD/actions/runs/48937701578) matched status and both output streams in 48 C++ and 14 Rust comparisons. Ten Go profiles matched normal and unrecovered panic outcomes in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
 | macOS x86-64 Mach-O | C++, Rust and Go | macOS 15, Apple Clang 17, rustc 1.93.1, Go 1.26.5 | Native fixture replay | Both C views matched all 48 C++ executions at `-O0` and `-O2` in [run 48939203490](https://github.com/NeverSight/NeverD/actions/runs/48939203490). Rust unwind and abort matched in all 14 comparisons in [run 48932384468](https://github.com/NeverSight/NeverD/actions/runs/48932384468). Ten Go profiles matched both paths in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
-| Windows arm64 PE | Go and Rust | Windows 11 build 26200, Microsoft CRT, Go 1.26.5, rustc 1.93.1 | Native fixture replay | All 20 Go comparisons and 12 CRT controls matched in [run 48932062390](https://github.com/NeverSight/NeverD/actions/runs/48932062390). All 16 Rust abort comparisons matched in [run 48934102950](https://github.com/NeverSight/NeverD/actions/runs/48934102950). C++ and Rust unwind remain open. |
+| Windows arm64 PE | C++, Go and Rust | Windows 11 build 26200, Microsoft CRT, Go 1.26.5, rustc 1.93.1 | Native fixture replay | All 20 Go comparisons and 12 CRT controls matched in [run 48932062390](https://github.com/NeverSight/NeverD/actions/runs/48932062390). All 16 Rust abort comparisons matched in [run 48934102950](https://github.com/NeverSight/NeverD/actions/runs/48934102950). [Run 48965528604](https://github.com/NeverSight/NeverD/actions/runs/48965528604) matched the 12 C++ and Rust unwind comparisons described below. |
 | Android x86-64 ELF | C++, Go and Rust | API 35 emulator, NDK r30, Go 1.26.5, rustc 1.93.1 | Emulator replay | [run 48933475192](https://github.com/NeverSight/NeverD/actions/runs/48933475192) matched 18 comparisons after Android RELR rebasing. |
 | Android arm64 ELF | C++, Go and Rust | Android 13 Bionic, QEMU 10.2.1 user mode | Local replay | All 42 comparisons matched using the 22 programs from [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). Hardware execution remains open. |
 | iOS arm64 Simulator | C++, Go and Rust | Xcode 16.4, SDK 18.5, Go 1.26.5, rustc 1.93.1 | Simulator replay | All 42 comparisons matched in [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). |
 | iOS arm64 device | C++, Go and Rust | Xcode 16.4, SDK 18.5 | Cross-link | [Run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658) linked all 22 programs and checked their platform. Device execution remains open. |
 
+On Windows arm64, select `exception_demo` from the MSVC scalar program
+and `inner` and `outer` from the Rust unwind program built in run
+48932062390. Strip comments from each C view, compile at `-O0` and `-O2`
+and link with the original driver, vcruntime, `neverd_eh_msvc.c` and
+`neverd_eh_msvc_aarch64.S`. Rust's outer function also uses the X8 support
+files. The [driver and projections](https://github.com/NeverSight/NeverD/tree/7f6cd4d1f20156a87cc53b79af98b28fa740831b/.github/mobile-eh)
+cover the C++ scalar catch, a translated Rust inner function with a native
+outer function, and both translated Rust functions together. The driver
+binds the original format string and exports Rust's `drop_in_place` for
+the boxed trait object under the private name in the PDB. Check the
+reference traces before comparing the three variants, including drop order,
+the panic payload, standard error and exit status. These checks qualify
+fixed, unpacked FH3 frames with a known parent X29. The test
+`WindowsEHCorpus.AnArm64CatchRestoresTheParentsStackAndFramePointers`
+checks the return in X0, the saved pair relative to SP and the result
+relative to X29. Without the restored SP, the continuation reads the saved
+registers as extra stack arguments. Nested protected ranges,
+GS wrappers on ARM64 and computed continuation addresses without a proven
+return still require a diagnostic. The test exercises the C projections
+only. It supplies no evidence for PE rewriting.
+
 The expanded arm64 runs include five Go configurations. In the initial
 Android replay ten normal paths failed because defer function values
 in the last partial protection page lost their binding. The rerun used
-the declared Bionic RELRO extent. The local Android comparison checks
+the declared Bionic RELRO extent. The [local Android replay](https://github.com/gmh5225/test_mac_intel/blob/946cfc2/neverd-mobile-eh/android_qemu.py) checks
 SHA-256 before execution, normal and caught output in full, and the first
 diagnostic and exit status for fatal Go and aborting Rust cases. It uses
 the host Linux kernel. The Android CI job itself only builds the binaries.

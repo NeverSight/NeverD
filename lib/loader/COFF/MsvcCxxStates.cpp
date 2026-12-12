@@ -7,11 +7,14 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringExtras.h"
+
+#include <map>
 
 using namespace neverd;
 using namespace neverd::coff_loader;
@@ -58,8 +61,46 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
   const auto Personality = EH.Personality;
   if (!msvcSourceCxxPersonality(Personality))
     return {};
-  if (Target == Arch::AArch64)
-    return "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";
+  if (Target == Arch::AArch64) {
+    constexpr auto Refusal =
+        "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";
+    if (!Image || Image->Arch != Target || !Image->isCOFF() || EH.GSCookie ||
+        isGSWrappedPersonality(Personality) || !EH.Cxx ||
+        EH.Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH3 ||
+        !EH.Cxx->NativeFuncInfoVA || EH.Cxx->HasDynamicStackAlignment ||
+        EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
+        EH.ParseStatus != ExceptionParseStatus::Complete ||
+        !EH.Cxx->hasValidStateGraph())
+      return Refusal;
+    if (msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role != MsvcCxxRole::Parent)
+      return {};
+    const auto Frame = decodeARM64UnwindFrame(EH);
+    if (!Frame || !Frame->FramePointerBytes || !Frame->StackBytes)
+      return Refusal;
+    // A catch resuming in another protected try needs an additional
+    // parent context. Disjoint try ranges share a single frame.
+    constexpr uint32_t IsReference = 0x8;
+    std::map<int32_t, int32_t> Ranges;
+    for (const auto &Try : EH.Cxx->TryBlocks) {
+      if (!Ranges.emplace(Try.TryLow, Try.TryHigh).second)
+        return Refusal;
+      for (const auto &Handler : Try.Handlers) {
+        const int64_t Slot = Handler.CatchObjectOffset;
+        if (Handler.ParentFrameOffset || !Handler.ContinuationVAs.empty() ||
+            Slot > 0 || static_cast<uint64_t>(-Slot) > Frame->StackBytes ||
+            ((Handler.Adjectives & IsReference) && Slot &&
+             -Slot < static_cast<int64_t>(sizeof(uint64_t))))
+          return Refusal;
+      }
+    }
+    int32_t Previous = -1;
+    for (const auto &[Low, High] : Ranges) {
+      if (Low <= Previous)
+        return Refusal;
+      Previous = High;
+    }
+    return {};
+  }
   if (Target != Arch::X64 ||
       (!isGSWrappedPersonality(Personality) && !EH.GSCookie))
     return {};

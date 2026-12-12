@@ -31,6 +31,7 @@
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImageModel.h"
+#include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ExceptionInfo.h"
 
@@ -56,50 +57,6 @@
 namespace neverd {
 
 using x86_seh::proveSEHEstablisherFrame;
-
-namespace {
-
-/// The bytes an ARM64 prologue allocates, by its unwind codes: the frame its
-/// body runs in, which the unwinder passes a scope's handler as the
-/// establisher frame.  Nullopt when the codes do not fix that size.
-std::optional<uint64_t> arm64PrologueAllocation(const ExceptionFunction &EH) {
-  using K = UnwindOperationKind;
-  if (EH.ParseStatus != ExceptionParseStatus::Complete ||
-      EH.Kind != RuntimeFunctionKind::Primary ||
-      (EH.Encoding != ExceptionEncoding::ARM64Unpacked &&
-       EH.Encoding != ExceptionEncoding::ARM64Packed) ||
-      EH.UnwindOperations.empty())
-    return std::nullopt;
-  uint64_t Bytes = 0;
-  for (const UnwindOperation &Op : EH.UnwindOperations) {
-    switch (Op.Kind) {
-    case K::End:
-      return Bytes;
-    case K::AllocateStack:
-    case K::SaveRegisterPreIndexed:
-    case K::SaveRegisterPairPreIndexed:
-      if (Op.StackOffset > std::numeric_limits<uint32_t>::max())
-        return std::nullopt;
-      Bytes += Op.StackOffset;
-      break;
-    case K::SaveRegister:
-    case K::SaveRegisterPair:
-    case K::SaveNextPair:
-    case K::SetFramePointer:
-    case K::AddFramePointer:
-    case K::SignReturnAddress:
-    case K::Nop:
-      break;
-    default:
-      // A chained scope, an SVE-sized allocation, a stack pointer restored
-      // from a register, or a custom frame: the size is not this sum.
-      return std::nullopt;
-    }
-  }
-  return Bytes;
-}
-
-} // namespace
 
 void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   if (Func.Blocks.empty())
@@ -1342,8 +1299,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // pointer the prologue leaves for the body. Where the protected ranges
     // run on exactly that stack pointer, it is their stack pointer.
     if (TargetArch == Arch::AArch64 && !SEHFuncletProtected.empty())
-      if (const auto Bytes = arm64PrologueAllocation(EH))
-        SEHFuncletFrame = -static_cast<int64_t>(*Bytes);
+      if (const auto Frame = coff_loader::decodeARM64UnwindFrame(EH))
+        SEHFuncletFrame = -static_cast<int64_t>(Frame->StackBytes);
     if (!SEHFuncletProtected.empty())
       for (const auto &[Id, V] : RegVarOfId)
         if (V.Size == TRI.PointerSize &&

@@ -54,7 +54,8 @@ std::optional<llvm::StringRef> readRecordTypeName(const BinaryImage &Img,
 }
 
 bool fitsImageOffsets(const BinaryImage &Img, uint64_t Address) {
-  return Img.isCOFF() && Img.Arch == Arch::X64 && Img.is64Bit() &&
+  return Img.isCOFF() && (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64) &&
+         Img.is64Bit() &&
          Img.Base <= std::numeric_limits<uint64_t>::max() -
                          std::numeric_limits<uint32_t>::max() &&
          Address >= Img.Base &&

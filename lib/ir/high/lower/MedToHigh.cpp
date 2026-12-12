@@ -2140,7 +2140,12 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // Any function of an x64 PE can be a catch funclet another's tables name,
   // with no C++ tables of its own (an FH4 catch funclet's unwind record names
   // no handler).
-  if (TheArch == Arch::X64 && Image && Image->Format == BinaryFormat::COFF)
+  // On ARM64 only a named FH3 catch has a projected X0 result.
+  if (Image && Image->isCOFF() &&
+      (TheArch == Arch::X64 ||
+       (TheArch == Arch::AArch64 && Med.ExceptionMetadata &&
+        Med.ExceptionMetadata->Cxx &&
+        Med.ExceptionMetadata->Cxx->IsCatchFunclet)))
     Func.CxxCatchReturns = catchFuncletReturns(Med);
   if (Image)
     Func.GoSource = goSourceFlow(Med, *Image);

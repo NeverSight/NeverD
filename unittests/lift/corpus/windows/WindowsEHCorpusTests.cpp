@@ -468,7 +468,29 @@ TEST(WindowsEHCorpus, GuardedDispatchRequiresACompleteBoundedFrame) {
   EXPECT_TRUE(Refused(*Owner));
 }
 
-TEST(WindowsEHCorpus, AnArm64CxxFrameRequiresAnArm64Bridge) {
+TEST(WindowsEHCorpus, AnArm64CatchRestoresTheParentsStackAndFramePointers) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+                     "abi-probe/cxx_eh_probe-clang-cl-aarch64-native-gs-o2.exe";
+  // This FH3 function restores the result via X29 and the saved register
+  // pair via SP. Leaving SP at its entry value invents stack parameters.
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x14000123C", LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("neverd.analysis-only"));
+    EXPECT_FALSE(C.contains("#error"));
+    EXPECT_TRUE(
+        C.contains(LLVM ? "sub_14000123C() {" : "sub_14000123C(void) {"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_14000123C_eh_call_"));
+    EXPECT_TRUE(C.contains("return 0x1400012A4;"));
+    EXPECT_EQ(C.count("__builtin_trap"), 1u);
+  }
+}
+
+TEST(WindowsEHCorpus, NestedArm64CxxRangesStillRequireAnArm64Bridge) {
   const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o0/"
                      "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe";

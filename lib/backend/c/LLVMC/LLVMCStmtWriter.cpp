@@ -7464,12 +7464,16 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   // declaration for record arguments and results, as for scalar conversions.
   const auto *SourceImport = sourceImportCallee(Call);
   const auto *DirectCallee = Call.getCalledFunction();
+  const MsvcCallee *Synthetic =
+      !Opts.PreserveLLVMFunctionTypes && DirectCallee &&
+              DirectCallee->isDeclaration() && !Library && !SourceImport
+          ? msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI)
+          : nullptr;
   llvm::ArrayRef<SourcePointerType> SourceParameters;
   if (!Opts.PreserveLLVMFunctionTypes && DirectCallee &&
       !needsCallSiteCType(Call) &&
       (!DirectCallee->isDeclaration() ||
-       (!Library && !SourceImport &&
-        !msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI))))
+       (!Library && !SourceImport && !Synthetic)))
     SourceParameters = definitionSourceTypes(*DirectCallee).Parameters;
   const auto DebugFunction = SourceImport ? std::nullopt : debugCallee(Call);
   const auto *Function = SourceImport    ? SourceImport
@@ -7660,6 +7664,11 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       Argument = Null && Integer
                      ? "0"
                      : "(" + Param + ")(uintptr_t)(" + Argument + ")";
+    // A synthetic member declaration takes an object pointer even if the
+    // address came from integer arithmetic on an establisher frame.
+    else if (Synthetic && Integer && !PointerSpelling &&
+             msvcTypesCallArgAsPointer(*Synthetic, ArgIdx))
+      Argument = Null ? "0" : "(void *)(uintptr_t)(" + Argument + ")";
     // An address, such as a string literal, passed where the callee is
     // declared to take an integer converts to it.
     else if (PointerSpelling &&

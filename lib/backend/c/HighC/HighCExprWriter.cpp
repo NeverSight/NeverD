@@ -2425,6 +2425,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
     ItaniumCallOutsideBridge = E.CallSiteAddr;
   if (E.Win64WordPairCall && !calledDefinition(E)) {
+    if (Opts.TheArch == Arch::AArch64 && Opts.Format == BinaryFormat::COFF &&
+        E.Operands.size() == 1 && E.Operands.front())
+      return callIdentifier(E) + "((uint64_t)(" + exprStr(*E.Operands[0]) +
+             "))";
     if (Opts.TheArch != Arch::X64 || Opts.Format != BinaryFormat::COFF ||
         E.Operands.size() != 1 || !E.Operands.front())
       throw std::runtime_error("invalid Win64 register-pair call signature");
