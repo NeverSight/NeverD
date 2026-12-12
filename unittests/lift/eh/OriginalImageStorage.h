@@ -108,20 +108,25 @@ originalImageBytes(const std::string &Image, uint64_t Base, uint64_t Size) {
 inline std::optional<std::vector<std::pair<uint64_t, uint64_t>>>
 originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
                       const std::string &Bytes) {
+  if (Bytes.size() != Size)
+    return std::nullopt;
   auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
   if (!Binary) {
     llvm::consumeError(Binary.takeError());
     return std::nullopt;
   }
   std::vector<std::pair<uint64_t, uint64_t>> Pointers;
+  const auto HoldsWord = [&](uint64_t Slot) {
+    return Slot >= Base && Size >= sizeof(uint64_t) &&
+           Slot - Base <= Size - sizeof(uint64_t);
+  };
   const auto Note = [&](uint64_t Slot, uint64_t Target) {
-    if (Slot >= Base && Slot - Base + 8 <= Size && Target >= Base &&
-        Target - Base <= Size)
+    if (HoldsWord(Slot) && Target >= Base && Target - Base <= Size)
       Pointers.emplace_back(Slot - Base, Target - Base);
   };
   // The address a slot of the storage holds as the file has it.
   const auto Stored = [&](uint64_t Slot) -> std::optional<uint64_t> {
-    if (Slot < Base || Slot - Base + 8 > Size)
+    if (!HoldsWord(Slot))
       return std::nullopt;
     uint64_t Value = 0;
     for (unsigned I = 0; I < 8; ++I)
@@ -196,7 +201,8 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
       for (const auto &Rela : *Relas)
         if (Rela.getType(false) == Relative)
           Note(Rela.r_offset, Rela.r_addend);
-    } else if (Section.sh_type == llvm::ELF::SHT_RELR) {
+    } else if (Section.sh_type == llvm::ELF::SHT_RELR ||
+               Section.sh_type == llvm::ELF::SHT_ANDROID_RELR) {
       // A packed relocation's slot holds its addend.
       auto Relrs = File.relrs(Section);
       if (!Relrs) {

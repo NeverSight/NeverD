@@ -27,6 +27,7 @@
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Object/MachO.h"
 #include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -35,6 +36,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <regex>
@@ -70,6 +72,52 @@ bool writeFile(const std::string &Path, llvm::StringRef Text) {
     return false;
   OS << Text;
   return true;
+}
+
+TEST(OriginalImageStorage, PackedRelocationsRebaseGoStringDataOnly) {
+  // The Android linker uses the Android section number for the same RELR
+  // stream. A string's first word is a pointer, its second word a length.
+  using ELF = llvm::object::ELF64LE;
+  ELF::Ehdr Header{};
+  std::memcpy(Header.e_ident, llvm::ELF::ElfMagic, 4);
+  Header.e_ident[llvm::ELF::EI_CLASS] = llvm::ELF::ELFCLASS64;
+  Header.e_ident[llvm::ELF::EI_DATA] = llvm::ELF::ELFDATA2LSB;
+  Header.e_ident[llvm::ELF::EI_VERSION] = llvm::ELF::EV_CURRENT;
+  Header.e_type = llvm::ELF::ET_DYN;
+  Header.e_machine = llvm::ELF::EM_X86_64;
+  Header.e_version = llvm::ELF::EV_CURRENT;
+  Header.e_ehsize = sizeof(Header);
+  Header.e_shoff = sizeof(Header);
+  Header.e_shentsize = sizeof(ELF::Shdr);
+  Header.e_shnum = 2;
+  ELF::Shdr Relr{};
+  Relr.sh_flags = llvm::ELF::SHF_ALLOC;
+  Relr.sh_offset = sizeof(Header) + 2 * sizeof(ELF::Shdr);
+  Relr.sh_entsize = sizeof(ELF::Relr);
+  Relr.sh_size = 2 * sizeof(ELF::Relr);
+  std::string Bytes(64, '\0');
+  llvm::support::endian::write64le(Bytes.data(), 32);
+  llvm::support::endian::write64le(Bytes.data() + 8, 7);
+  llvm::support::endian::write64le(Bytes.data() + 16, 40);
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const auto Image = Dir.file("packed.elf");
+  for (auto Type : {llvm::ELF::SHT_RELR, llvm::ELF::SHT_ANDROID_RELR}) {
+    SCOPED_TRACE(Type);
+    Relr.sh_type = Type;
+    std::string File(Relr.sh_offset + Relr.sh_size, '\0');
+    std::memcpy(File.data(), &Header, sizeof(Header));
+    std::memcpy(File.data() + sizeof(Header) + sizeof(ELF::Shdr), &Relr,
+                sizeof(Relr));
+    // A direct slot at 0 followed by a bitmap for slot 16, skipping 8.
+    llvm::support::endian::write64le(File.data() + Relr.sh_offset + 8, 5);
+    ASSERT_TRUE(writeFile(Image, File));
+    const auto Slots = originalImagePointers(Image, 0, Bytes.size(), Bytes);
+    ASSERT_TRUE(Slots);
+    const std::vector<std::pair<uint64_t, uint64_t>> Expected{{0, 32},
+                                                              {16, 40}};
+    EXPECT_EQ(*Slots, Expected);
+  }
 }
 
 /// What this host's executables end in.
