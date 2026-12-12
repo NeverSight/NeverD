@@ -1,13 +1,13 @@
-//===- neverd_eh_msvc_x86_64.S - neverd_eh_msvc_invoke on x64 Windows -----===//
+//===- neverd_eh_msvc_x86_64.S - neverd_eh_msvc_enter on x64 Windows -----===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 //
-// int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
+// int neverd_eh_msvc_enter(void (*thunk)(void *), void *context,
 //                           const neverd_eh_msvc_function *function,
 //                           intptr_t state, intptr_t floor, void *frame,
-//                           uintptr_t *continuation);
+//                           uintptr_t *continuation, const void *guard);
 //
 // Calls thunk(context) in a frame whose language handler is
 // neverd_eh_msvc_frame_handler (neverd_eh_msvc.c). The frame keeps what the
@@ -17,6 +17,7 @@
 //   [56] continuation pointer           [64] the translated frame
 //   [72] the try whose catch runs, + 1   [80] the chosen try
 //   [88] the chosen handler              [96] the floor
+//   [104] optional guard for the translated frame
 //
 // neverd_eh_msvc_funcinfo is the FuncInfo the handler gives
 // __CxxFrameHandler3 once a catch of the function takes an exception: one
@@ -28,11 +29,11 @@
 
 	.intel_syntax noprefix
 	.text
-	.globl	neverd_eh_msvc_invoke
-	.def	neverd_eh_msvc_invoke; .scl 2; .type 32; .endef
+	.globl	neverd_eh_msvc_enter
+	.def	neverd_eh_msvc_enter; .scl 2; .type 32; .endef
 	.p2align 4
-neverd_eh_msvc_invoke:
-	.seh_proc neverd_eh_msvc_invoke
+neverd_eh_msvc_enter:
+	.seh_proc neverd_eh_msvc_enter
 	.seh_handler neverd_eh_msvc_frame_handler, @unwind, @except
 	push	rbx
 	.seh_pushreg rbx
@@ -48,6 +49,8 @@ neverd_eh_msvc_invoke:
 	mov	qword ptr [rsp+64], rax
 	mov	rax, qword ptr [rsp+176]
 	mov	qword ptr [rsp+56], rax
+	mov	rax, qword ptr [rsp+184]
+	mov	qword ptr [rsp+104], rax
 	mov	qword ptr [rsp+72], 0
 	mov	rax, rcx
 	mov	rcx, rdx
@@ -94,7 +97,7 @@ neverd_eh_msvc_handler_map:
 	.rva	neverd_eh_msvc_catch
 	.long	0                   // dispFrame
 neverd_eh_msvc_ip_map:
-	.rva	neverd_eh_msvc_invoke
+	.rva	neverd_eh_msvc_enter
 	.long	-1
 	.rva	neverd_eh_msvc_call
 	.long	0

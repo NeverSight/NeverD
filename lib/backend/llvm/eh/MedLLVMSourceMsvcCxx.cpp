@@ -236,7 +236,7 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
           continue;
         const int32_t State =
             coff_loader::msvcCxxStateAt(Cxx, ReturnAddressOf(Op.Addr));
-        if (State < 0)
+        if (State < 0 && !EH.GSCookie)
           continue;
         if (Into.Part.Role == coff_loader::MsvcCxxRole::CatchBlock &&
             !Into.FrameParameter)
@@ -511,17 +511,22 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
 bool MedLLVMEmitter::emitSourceMsvcCxx(
     const MedFunc &Func, llvm::Function &LLVMFunc,
     const std::map<int, llvm::BasicBlock *> &BlockMap) {
-  // The x64 planner has no entry for a frame that needs a different ABI.
-  // Keep its native EH projection for analysis and mark the C boundary.
+  // An analysis projection lacks the bridge even if the frame passed
+  // validation. Preserve the diagnostic for a later planning failure in
+  // the same FuncInfo group. LLVMC reads it only on analysis projections.
   if (AnalysisRecoveryForSource && TargetFormat == BinaryFormat::COFF &&
-      Func.ExceptionMetadata)
+      Func.ExceptionMetadata) {
     if (auto Why = coff_loader::msvcCxxBridgeRefusal(
-            TargetArch, Func.ExceptionMetadata->Personality);
-        !Why.empty()) {
+            TargetArch, *Func.ExceptionMetadata, /*Image=*/nullptr);
+        !Why.empty())
       LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceBridgeRefusal, Why);
+    if (auto Why = coff_loader::msvcCxxBridgeRefusal(
+            TargetArch, *Func.ExceptionMetadata, Img);
+        !Why.empty()) {
       LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceRefusal, Why);
       return false;
     }
+  }
   const auto Planned = SourceMsvcPlans.find(Func.Entry);
   const auto Throws = SourceMsvcThrows.find(Func.Entry);
   if (Planned == SourceMsvcPlans.end() && Throws == SourceMsvcThrows.end())
@@ -664,9 +669,19 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
         "neverd_eh_frame");
   }
   llvm::GlobalVariable *Table = sourceMsvcFunctionTable(Func, LLVMFunc);
+  const ExceptionFunction &EH = *Func.ExceptionMetadata;
+  llvm::Constant *Cookie = nullptr;
+  llvm::SmallVector<llvm::Type *> Params{Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr};
+  if (EH.GSCookie) {
+    Cookie = tryResolveGlobalData(Img->Base + Img->DynInfo.SecurityCookieRVA,
+                                  sizeof(uint64_t));
+    if (!Cookie)
+      return Poison("the image security cookie has no storage");
+    Params.append({Ptr, I64, I64});
+  }
   llvm::FunctionCallee Invoke = Mod->getOrInsertFunction(
-      "neverd_eh_msvc_invoke",
-      llvm::FunctionType::get(I32, {Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr}, false));
+      Cookie ? "neverd_eh_msvc_invoke_gs" : "neverd_eh_msvc_invoke",
+      llvm::FunctionType::get(I32, Params, false));
   llvm::AllocaInst *Continuation = new llvm::AllocaInst(
       I64, 0, "neverd_eh_continuation", Entry.getFirstNonPHIOrDbgOrAlloca());
   unsigned Number = 0;
@@ -763,9 +778,17 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
     llvm::IRBuilder<> B(Call);
     for (unsigned Field = 0; Field < Stored.size(); ++Field)
       B.CreateStore(Stored[Field], FieldAt(B, Record, Field));
-    llvm::Value *Taken = B.CreateCall(
-        Invoke, {Thunk, Record, Table, B.getInt64(Site->second.State),
-                 B.getInt64(Plan.Part.Floor), Frame, Continuation});
+    llvm::SmallVector<llvm::Value *> Args{Thunk,
+                                          Record,
+                                          Table,
+                                          B.getInt64(Site->second.State),
+                                          B.getInt64(Plan.Part.Floor),
+                                          Frame,
+                                          Continuation};
+    if (Cookie)
+      Args.append({Cookie, B.getInt64(EH.GSCookie->CookieOffset),
+                   B.getInt64(EH.FrameOffset)});
+    llvm::Value *Taken = B.CreateCall(Invoke, Args);
     Before->getTerminator()->eraseFromParent();
     auto *Dispatch =
         llvm::BasicBlock::Create(*Ctx, "neverd_eh_caught", &LLVMFunc, After);

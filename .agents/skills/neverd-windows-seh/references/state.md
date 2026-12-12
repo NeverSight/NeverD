@@ -3,6 +3,18 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Plain-C exception replay (2026-12-12)
+
+Fixed x64 FH3/FH4 GS frames validate the translated slot against the live
+image word during search and unwind. Against `0e24d51317`, all 384 images
+printed in both views. Only the 16 views of eight GS probes changed. Each
+replaced a compile refusal with four guarded calls and their unreachable
+continuation defaults. The number of not-decompiled notes stayed at 174.
+Run 48958918054 exposed unrelated PE relocations in selected HighC throws.
+After the storage fix, Windows x64 run 48960026900 matched all eight builds
+and run 48960026480 passed 14 direct bridge checks on x64 and six on ARM64.
+The ARM64 checks here exercise the bridge alone. Neither run tests rewriting.
+
 ## Landed
 
 | Commit | What it settled |

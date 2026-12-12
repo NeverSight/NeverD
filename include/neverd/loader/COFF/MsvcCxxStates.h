@@ -43,9 +43,14 @@ inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
          Personality != ExceptionPersonality::CxxFrameHandlerX86;
 }
 
+/// The x64 GS wrapper has one aligned slot, an exact payload and both
+/// phases of the language handler enabled. Shared with native validation.
+bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH);
+
 /// A missing dispatch or frame-protection requirement that must still
 /// prevent compiling the plain-C projection after stripping its comments.
-std::string msvcCxxBridgeRefusal(Arch Target, ExceptionPersonality Personality);
+std::string msvcCxxBridgeRefusal(Arch Target, const ExceptionFunction &EH,
+                                 const BinaryImage *Image);
 
 /// Why translated C cannot state the tables of \p EH, or empty when it can:
 /// tables the loader did not read whole, states that form no one unwind

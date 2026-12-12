@@ -10,6 +10,7 @@
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHMetadataEncoder.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -402,7 +403,7 @@ TEST(WindowsEHCorpus, AnUnnamedFH4DestructorIsLocalToItsSelectedParent) {
     }
 }
 
-TEST(WindowsEHCorpus, ASelectedGSWrappedCatchRequiresItsCookieCheck) {
+TEST(WindowsEHCorpus, ASelectedGSWrappedCatchChecksTheLiveCookie) {
   for (StringRef Format : {"fh3", "fh4"})
     for (bool LLVM : {false, true}) {
       SCOPED_TRACE(Format.str());
@@ -410,18 +411,61 @@ TEST(WindowsEHCorpus, ASelectedGSWrappedCatchRequiresItsCookieCheck) {
       std::string Source;
       ASSERT_NO_FATAL_FAILURE(decompileStrippedCxx(
           strippedCxxProbe(Format).string(), "0x1400010F0", LLVM, Source));
-      const llvm::StringRef C(Source);
+      const StringRef C(Source);
       const StringRef Offset = Format == "fh4" ? "112" : "128";
-      const StringRef Personality =
-          Format == "fh4" ? "__GSHandlerCheck_EH4" : "__GSHandlerCheck_EH";
       EXPECT_TRUE(C.contains(
           ("gs.cookie_offset=" + Offset + ", ehandler=1, uhandler=1").str()));
-      EXPECT_TRUE(C.contains("neverd.analysis-only"));
-      EXPECT_TRUE(C.contains(("#error \"" + Personality +
-                              " requires GS cookie "
-                              "validation before C++ exception dispatch\"")
-                                 .str()));
+      EXPECT_FALSE(C.contains("neverd.analysis-only"));
+      EXPECT_FALSE(C.contains("#error"));
+      // Rebuilding a ThrowInfo must not import unrelated CRT addresses
+      // from the rest of the original read-only section.
+      EXPECT_FALSE(C.contains("neverd_code_sub_"));
+      // Both constructor calls precede the try and still need protection.
+      EXPECT_EQ(C.count("neverd_eh_msvc_invoke_gs(sub_"), 4u);
+      EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke(sub_"));
+      const StringRef Slot =
+          LLVM ? (Format == "fh4" ? "0x70" : "0x80") : Offset;
+      EXPECT_EQ(C.count((", " + Slot + ", 0)").str()), 4u);
+      EXPECT_TRUE(
+          C.contains(LLVM ? "unk_140001000) + 0x4008" : "&qword_140005008"));
     }
+}
+
+TEST(WindowsEHCorpus, GuardedDispatchRequiresACompleteBoundedFrame) {
+  const auto Input = strippedCxxProbe().string();
+  auto Reader = Loader::create(Input);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  auto *Owner = Image->ExceptionMetadata.findFunction(0x1400010F0);
+  ASSERT_NE(Owner, nullptr);
+  ASSERT_TRUE(Owner->GSCookie);
+  auto Refused = [&](const ExceptionFunction &EH) {
+    return !coff_loader::msvcCxxBridgeRefusal(Image->Arch, EH, &*Image).empty();
+  };
+  EXPECT_FALSE(Refused(*Owner));
+  EXPECT_FALSE(
+      coff_loader::msvcCxxBridgeRefusal(Image->Arch, *Owner, nullptr).empty());
+  for (bool Search : {false, true}) {
+    ExceptionFunction EH = *Owner;
+    EH.GSCookie->HasExceptionHandler = Search;
+    EH.GSCookie->HasUnwindHandler = !Search;
+    EH.GSCookie->Payload[0] = EH.GSCookie->CookieOffset | (Search ? 1 : 2);
+    EXPECT_TRUE(Refused(EH));
+  }
+  ExceptionFunction EH = *Owner;
+  EH.GSCookie->Payload.clear();
+  EXPECT_TRUE(Refused(EH));
+  EH = *Owner;
+  EH.GSCookie->HasAlignment = true;
+  EXPECT_TRUE(Refused(EH));
+  EH = *Owner;
+  EH.GSCookie->CookieOffset = 256;
+  EH.GSCookie->Payload = {3, 1, 0, 0};
+  ASSERT_TRUE(coff_loader::hasExactBoundedX64GSCookie(EH));
+  EXPECT_TRUE(Refused(EH));
+  Image->DynInfo.SecurityCookieRVA = 0;
+  EXPECT_TRUE(Refused(*Owner));
 }
 
 TEST(WindowsEHCorpus, AnArm64CxxFrameRequiresAnArm64Bridge) {

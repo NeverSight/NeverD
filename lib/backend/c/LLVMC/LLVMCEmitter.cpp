@@ -1026,6 +1026,7 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   llvm::SmallVector<const llvm::Function *, 3> SupportRoutines;
   for (llvm::StringRef Name : {llvm::StringRef(llvmc::ItaniumInvokeRoutine),
                                llvm::StringRef("neverd_eh_msvc_invoke"),
+                               llvm::StringRef("neverd_eh_msvc_invoke_gs"),
                                llvm::StringRef("neverd_eh_msvc_throw_info")})
     if (const llvm::Function *Routine = Mod.getFunction(Name))
       SupportRoutines.push_back(Routine);

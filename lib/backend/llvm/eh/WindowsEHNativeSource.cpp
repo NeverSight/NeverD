@@ -8,8 +8,8 @@
 
 #include "neverd/Limits.h"
 #include "neverd/backend/llvm/X86/X86RegistrationCxxUnwind.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ExceptionInfo.h"
-#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/MC/BinaryRewrite.h"
 
@@ -69,22 +69,6 @@ bool hasConflictingLanguageModel(const ExceptionFunction &EH,
     return true;
   return EH.Dwarf || EH.Itanium || EH.ARMEHABI || EH.Compact ||
          EH.Registration || EH.Delphi || EH.DelphiScopes || EH.Go;
-}
-
-bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
-  if (!EH.GSCookie)
-    return false;
-  const GSCookieInfo &Cookie = *EH.GSCookie;
-  if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
-      Cookie.CookieOffset <= 0 ||
-      (static_cast<uint32_t>(Cookie.CookieOffset) & 7u) != 0 ||
-      !Cookie.HasExceptionHandler || !Cookie.HasUnwindHandler ||
-      Cookie.HasAlignment || Cookie.AlignmentBaseOffset != 0 ||
-      Cookie.Alignment != 0 || Cookie.Payload.size() != sizeof(uint32_t))
-    return false;
-  const uint32_t Expected =
-      static_cast<uint32_t>(Cookie.CookieOffset) | uint32_t(3);
-  return readLE<uint32_t>(Cookie.Payload.data()) == Expected;
 }
 
 /// Whether `__GSHandlerCheck_SEH` hands every row of \p EH's table to
@@ -809,7 +793,7 @@ classifyWindowsEHNativeSource(const ExceptionFunction &EH, Arch TargetArch,
   // its own reason, found below: the check decides nothing for it.
   const bool UnknownCookieCheck =
       EH.Personality == ExceptionPersonality::GSHandlerCheckEH4 &&
-      (TargetArch != Arch::X64 || !hasExactBoundedX64GSCookie(EH));
+      (TargetArch != Arch::X64 || !coff_loader::hasExactBoundedX64GSCookie(EH));
   if (EH.Personality == ExceptionPersonality::GSHandlerCheckSEH) {
     if (!cookieCheckPassesEveryScope(EH, TargetArch))
       return reject(Model, WindowsEHNativeSourceReason::GSWrappedPersonality,

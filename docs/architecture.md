@@ -10323,10 +10323,16 @@ through `std::uncaught_exceptions()`.
 
 The two C views check `coff_loader::msvcCxxBridgeRefusal` before projecting
 Microsoft C++ dispatch. Windows arm64 needs its own funclet bridge. An x64
-GS-wrapped C++ handler must validate the cookie on search and unwind.
-For either missing operation the generated C retains a `#error` even after
-comments are stripped. The decision is specific to the C bridge and leaves
-the native IR path independent.
+GS-wrapped C++ handler with a fixed, bounded slot and a live load-config
+cookie uses `neverd_eh_msvc_invoke_gs` at every call, including calls outside
+a try. The bridge reads the frame slot and the image word during both search
+and unwind, before dispatch. A missing proof or an analysis-only projection
+keeps a `#error` even after comments are stripped. The native IR path shares
+the check on the payload but makes its own lowering decision.
+
+HighC identifies rebuilt throw operands before following pointer escapes.
+An original ThrowInfo used only by a translated throw does not bring the
+rest of its PE section or unrelated code relocations into the C unit.
 
 On Windows, a selected call can still link to a UCRT routine whose inline
 definition is visible in the same C unit. HighC uses the header's type for

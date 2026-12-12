@@ -3441,7 +3441,8 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         // accessed by the Microsoft C++ runtime and its funclets.
         const llvm::Function *Callee = Call->getCalledFunction();
         if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceLowered) && Callee &&
-            Callee->getName() == "neverd_eh_msvc_invoke" &&
+            (Callee->getName() == "neverd_eh_msvc_invoke" ||
+             Callee->getName() == "neverd_eh_msvc_invoke_gs") &&
             Escape.Operand == windows_eh_md::MsvcSourceInvokeFrameOperand)
           return false;
         if (const TypeRef Expected = expectedCallArgType(*Call, Escape.Operand);

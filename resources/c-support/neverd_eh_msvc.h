@@ -125,6 +125,14 @@ int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                           intptr_t state, intptr_t floor, void *frame,
                           uintptr_t *continuation);
 
+/* For a fixed x64 GS wrapper, validate the translated frame against the
+   live image cookie in both phases, before dispatching to any funclet. */
+int neverd_eh_msvc_invoke_gs(void (*thunk)(void *), void *context,
+                             const neverd_eh_msvc_function *function,
+                             intptr_t state, intptr_t floor, void *frame,
+                             uintptr_t *continuation, const void *cookie,
+                             intptr_t slot_offset, intptr_t frame_offset);
+
 /* A throw. _CxxThrowException reads the thrown type from a ThrowInfo whose
    fields are offsets from the image that holds it, which C cannot state, so
    the C states the ThrowInfo of the original with addresses, and

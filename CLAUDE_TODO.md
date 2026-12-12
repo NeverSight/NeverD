@@ -1278,8 +1278,9 @@ Open, in order:
   The neighboring function at `0x1400010F0` has cookie offset 112 under
   `__GSHandlerCheck_EH4`. In the FH3 build it has offset 128 under
   `__GSHandlerCheck_EH`. Both require checking during search and unwind.
-  Both plain-C views retain the metadata and emit a compiler error for those
-  frames until the C runtime bridge can perform the original cookie check.
+  Both plain-C views now check the live word at both phases for fixed
+  frames. Runs 48960026900 and 48960026480 cover the actual generated
+  probes and separate bridge controls. Ambiguous frames remain diagnostic.
 - **Go whole-image C validity.** Go 1.26.5 Linux amd64, Linux arm64 and
   Windows amd64 corpus units compile in both C views. On Darwin the arm64
   symbolized and stripped images and the stripped Intel image passed C11

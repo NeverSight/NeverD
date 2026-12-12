@@ -97,6 +97,7 @@ enum {
   SlotTry = 80,
   SlotHandler = 88,
   SlotFloor = 96,
+  SlotGuard = 104,
 };
 #define NEVERD_SLOT(Frame, Offset) (*(intptr_t *)((char *)(Frame) + (Offset)))
 
@@ -107,6 +108,60 @@ static const neverd_eh_msvc_function *functionOf(void *Frame) {
 static char *parentOf(void *Frame) {
   return (char *)NEVERD_SLOT(Frame, SlotFrame);
 }
+
+/* The call to enter holds this record live throughout search and unwind.
+   The original prologue stores the encoded word in the translated frame. */
+typedef struct {
+  const void *cookie;
+  intptr_t slot_offset, frame_offset;
+} neverd_msvc_guard;
+
+int neverd_eh_msvc_enter(void (*thunk)(void *), void *context,
+                         const neverd_eh_msvc_function *function,
+                         intptr_t state, intptr_t floor, void *frame,
+                         uintptr_t *continuation,
+                         const neverd_msvc_guard *guard);
+
+int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
+                          const neverd_eh_msvc_function *function,
+                          intptr_t state, intptr_t floor, void *frame,
+                          uintptr_t *continuation) {
+  return neverd_eh_msvc_enter(thunk, context, function, state, floor, frame,
+                              continuation, 0);
+}
+
+#if defined(_M_X64) || defined(__x86_64__)
+int neverd_eh_msvc_invoke_gs(void (*thunk)(void *), void *context,
+                             const neverd_eh_msvc_function *function,
+                             intptr_t state, intptr_t floor, void *frame,
+                             uintptr_t *continuation, const void *cookie,
+                             intptr_t slot_offset, intptr_t frame_offset) {
+  const neverd_msvc_guard guard = {cookie, slot_offset, frame_offset};
+  return neverd_eh_msvc_enter(thunk, context, function, state, floor, frame,
+                              continuation, &guard);
+}
+
+static uintptr_t readGuardWord(const void *address) {
+  uintptr_t result;
+  for (unsigned i = 0; i < sizeof(result); ++i)
+    ((unsigned char *)&result)[i] =
+        ((const volatile unsigned char *)address)[i];
+  return result;
+}
+
+static void checkGuard(void *Frame) {
+  const neverd_msvc_guard *guard =
+      (const neverd_msvc_guard *)NEVERD_SLOT(Frame, SlotGuard);
+  if (!guard)
+    return;
+  const char *base = parentOf(Frame);
+  const uintptr_t word = readGuardWord(base + guard->slot_offset);
+  const uintptr_t decoded = word ^ (uintptr_t)(base + guard->frame_offset);
+  /* The x64 CRT also rejects a cookie with nonzero upper 16 bits. */
+  if (decoded != readGuardWord(guard->cookie) || (decoded >> 48))
+    __fastfail(2); /* FAST_FAIL_STACK_COOKIE_CHECK_FAILURE */
+}
+#endif
 
 static int sameName(const char *A, const char *B) {
   for (; *A && *A == *B; ++A, ++B) {
@@ -228,6 +283,9 @@ static intptr_t stateOf(void *Frame) {
 int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
                                  void *Context,
                                  neverd_dispatcher_context *Dispatch) {
+#if defined(_M_X64) || defined(__x86_64__)
+  checkGuard(Frame);
+#endif
   const neverd_eh_msvc_function *Function = functionOf(Frame);
   if (Record->ExceptionFlags & (NeverdUnwinding | NeverdExitUnwind)) {
     /* A catch of the function leaves its try first; an exception that goes

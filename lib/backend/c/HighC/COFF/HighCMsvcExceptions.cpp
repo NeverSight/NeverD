@@ -196,7 +196,6 @@ void HighCWriter::collectMsvcExceptionReferences(
   }
   // Each throw whose ThrowInfo the image holds: the C states it again, and
   // the functions it names, its destructor and copy constructors.
-  std::map<va_t, size_t> Rewritten;
   for (const HighFunc &Func : Funcs)
     walkStmts(Func.Body, [&](const HighStmt &S) {
       forEachExpr(S, [&](const ExprPtr &Root) {
@@ -232,10 +231,8 @@ void HighCWriter::collectMsvcExceptionReferences(
                       MsvcThrowInfos.emplace(*Address, std::move(*Info)).first;
                 }
               }
-              if (Known != MsvcThrowInfos.end()) {
+              if (Known != MsvcThrowInfos.end())
                 MsvcThrowOperands.emplace(E.Operands[1].get(), *Address);
-                ++Rewritten[*Address];
-              }
             }
           E.forEachChildExpr([&](const ExprPtr &Child) {
             if (Child)
@@ -253,31 +250,6 @@ void HighCWriter::collectMsvcExceptionReferences(
               RefusedTables.find(Func.ExceptionMetadata->Cxx->NativeFuncInfoVA);
           Shared != RefusedTables.end() && Shared->first)
         MsvcRefusals.emplace(&Func, Shared->second);
-  if (Rewritten.empty())
-    return;
-  // A ThrowInfo the C names only where it states it again needs no copy of
-  // the image's record, whose offsets would name another image's bytes.
-  std::map<va_t, size_t> Named;
-  for (const HighFunc &Func : Funcs)
-    walkStmts(Func.Body, [&](const HighStmt &S) {
-      forEachExpr(S, [&](const ExprPtr &Root) {
-        std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
-          if (E.Kind == ExprKind::Const)
-            if (const std::optional<va_t> Address = constAddress(E);
-                Address && Rewritten.count(*Address))
-              ++Named[*Address];
-          E.forEachChildExpr([&](const ExprPtr &Child) {
-            if (Child)
-              Visit(*Child);
-          });
-        };
-        if (Root)
-          Visit(*Root);
-      });
-    });
-  for (const auto &[Address, Count] : Rewritten)
-    if (Named[Address] == Count)
-      ImageObjects.erase(Address);
 }
 
 std::string HighCWriter::msvcThrowDescriptor(va_t ThrowInfo) const {
@@ -437,7 +409,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
             E.IntrinsicId == Intrinsic::None && !E.IsTailCall) {
           if (!E.CallSiteAddr)
             refuse("a call no instruction makes cannot be told in a state");
-          if (StateAt(ReturnAddressOf(E.CallSiteAddr)) >= 0)
+          if (EH.GSCookie || StateAt(ReturnAddressOf(E.CallSiteAddr)) >= 0)
             refuse("the call at " + hex(E.CallSiteAddr) +
                    " is part of an expression");
         }
@@ -459,7 +431,7 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     if (!Call->CallSiteAddr)
       refuse("a call no instruction makes cannot be told in a state");
     const int32_t State = StateAt(ReturnAddressOf(Call->CallSiteAddr));
-    if (State < 0)
+    if (State < 0 && !EH.GSCookie)
       return;
     std::vector<va_t> Continuations =
         ContinuationsOf(State, Call->CallSiteAddr);
@@ -502,6 +474,11 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
     return;
   MsvcSupportWritten = true;
   OS << SupportInterface;
+  if (Func.ExceptionMetadata && Func.ExceptionMetadata->GSCookie &&
+      !MsvcFunctionTable.empty())
+    OS << "int neverd_eh_msvc_invoke_gs(void (*)(void *), void *, "
+          "const neverd_eh_msvc_function *, intptr_t, intptr_t, void *, "
+          "uintptr_t *, const void *, intptr_t, intptr_t);\n";
   // Each function the tables or the throws name: the unit's definition, or
   // the address of the image's symbol (collectMsvcExceptionReferences),
   // declared before the tables.
@@ -657,9 +634,23 @@ void HighCWriter::writeMsvcInvokeCall(const HighStmt &Stmt,
   emitIndent(Indent);
   OS << "uintptr_t neverd_eh_continuation;\n";
   emitIndent(Indent);
-  OS << "if (neverd_eh_msvc_invoke(" << Thunk << ", &neverd_eh_call, &"
-     << MsvcFunctionTable << ", " << Invoke.State << ", " << MsvcFloor << ", "
-     << MsvcEstablisherFrame << ", &neverd_eh_continuation)) {\n";
+  const auto &EH = *CurrentFunc->ExceptionMetadata;
+  OS << "if (neverd_eh_msvc_invoke" << (EH.GSCookie ? "_gs" : "") << "("
+     << Thunk << ", &neverd_eh_call, &" << MsvcFunctionTable << ", "
+     << Invoke.State << ", " << MsvcFloor << ", " << MsvcEstablisherFrame
+     << ", &neverd_eh_continuation";
+  if (EH.GSCookie) {
+    const va_t Address =
+        Opts.Image->Base + Opts.Image->DynInfo.SecurityCookieRVA;
+    if (auto Backing = imageBackingAddress(Address))
+      OS << ", (const void *)(" << *Backing << ")";
+    else if (auto Object = imageObjectName(Address))
+      OS << ", &" << *Object;
+    else
+      refuse("the image security cookie has no storage");
+    OS << ", " << EH.GSCookie->CookieOffset << ", " << EH.FrameOffset;
+  }
+  OS << ")) {\n";
   emitIndent(Indent + 1);
   OS << "switch (neverd_eh_continuation) {\n";
   for (va_t Continuation : Invoke.Continuations) {

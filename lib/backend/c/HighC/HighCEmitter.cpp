@@ -3119,6 +3119,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   FunctionAddressAliases.clear();
   AddressTakenFunctions.clear();
   AddressTakenDefinitions.clear();
+  // Resolve throw operands before computing the extent of escaping pointers.
+  // A rebuilt ThrowInfo does not expose its original PE section.
+  collectMsvcExceptionReferences(Funcs);
   if (!Opts.Image)
     return;
   /// An image load an expression is, through integer views and the locals
@@ -4083,6 +4086,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   };
   std::optional<AArch64ImmediateHighBases> ImageMemoryBases;
   std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
+    if (MsvcThrowOperands.count(&E))
+      return;
     if (E.Kind == ExprKind::Call && mips::mergeMemory(E.IntrinsicId) &&
         mipsScalarHighShapeIsValid(E, Opts.TheArch)) {
       const auto Load = *mips::mergeMemory(E.IntrinsicId);
@@ -4461,6 +4466,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   };
   std::function<void(const HighExpr &, bool)> NoteValues =
       [&](const HighExpr &E, bool Addressing) {
+        if (MsvcThrowOperands.count(&E))
+          return;
         auto &Seen = Addressing ? SeenAddresses : SeenValues;
         if (!Seen.insert(&E).second)
           return;
@@ -5773,7 +5780,6 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   collectImageObjects(Funcs);
   prepareExternalFunctionIdentifiers(Funcs);
   collectGoStaticClosures(Funcs);
-  collectMsvcExceptionReferences(Funcs);
   collectGoExceptionReferences(Funcs);
   collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);

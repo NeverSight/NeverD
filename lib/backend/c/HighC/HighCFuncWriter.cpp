@@ -1491,7 +1491,7 @@ void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
   if (Opts.Format == BinaryFormat::COFF && !Opts.StructuredExceptionSyntax &&
       Func.ExceptionMetadata)
     if (auto Why = coff_loader::msvcCxxBridgeRefusal(
-            Opts.TheArch, Func.ExceptionMetadata->Personality);
+            Opts.TheArch, *Func.ExceptionMetadata, /*Image=*/nullptr);
         !Why.empty())
       OS << "#error \"" << Why << "\"\n";
   if (Opts.EmitComments) {

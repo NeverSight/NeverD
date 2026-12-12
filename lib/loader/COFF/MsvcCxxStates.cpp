@@ -8,6 +8,8 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringExtras.h"
 
@@ -34,22 +36,76 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
   return {};
 }
 
-std::string
-coff_loader::msvcCxxBridgeRefusal(Arch Target,
-                                  ExceptionPersonality Personality) {
+bool coff_loader::hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
+  if (!EH.GSCookie)
+    return false;
+  const GSCookieInfo &Cookie = *EH.GSCookie;
+  if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
+      Cookie.CookieOffset <= 0 ||
+      (static_cast<uint32_t>(Cookie.CookieOffset) & 7u) != 0 ||
+      !Cookie.HasExceptionHandler || !Cookie.HasUnwindHandler ||
+      Cookie.HasAlignment || Cookie.AlignmentBaseOffset != 0 ||
+      Cookie.Alignment != 0 || Cookie.Payload.size() != sizeof(uint32_t))
+    return false;
+  const uint32_t Expected =
+      static_cast<uint32_t>(Cookie.CookieOffset) | uint32_t(3);
+  return readLE<uint32_t>(Cookie.Payload.data()) == Expected;
+}
+
+std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
+                                              const ExceptionFunction &EH,
+                                              const BinaryImage *Image) {
+  const auto Personality = EH.Personality;
   if (!msvcSourceCxxPersonality(Personality))
     return {};
   if (Target == Arch::AArch64)
     return "Microsoft C++ exception dispatch requires an ARM64 funclet bridge";
-  if (Target != Arch::X64 || !isGSWrappedPersonality(Personality))
+  if (Target != Arch::X64 ||
+      (!isGSWrappedPersonality(Personality) && !EH.GSCookie))
     return {};
-  return std::string(getExceptionPersonalityName(Personality)) +
-         " requires GS cookie validation before C++ exception dispatch";
+  const auto Reject = [&] {
+    return std::string(getExceptionPersonalityName(Personality)) +
+           " requires GS cookie validation before C++ exception dispatch";
+  };
+  // The handler needs the live image word, not a snapshot of its value
+  // taken when the call starts. A funclet's own frame is not its parent.
+  if (!Image || Image->Arch != Target || !isGSWrappedPersonality(Personality) ||
+      !EH.Cxx || EH.ParseStatus != ExceptionParseStatus::Complete ||
+      EH.Cxx->HasDynamicStackAlignment || EH.Cxx->IPMap.empty() ||
+      msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role != MsvcCxxRole::Parent ||
+      !hasExactBoundedX64GSCookie(EH))
+    return Reject();
+  const uint64_t RVA = Image->DynInfo.SecurityCookieRVA;
+  if (!RVA || RVA > UINT64_MAX - Image->Base)
+    return Reject();
+  const va_t Cookie = Image->Base + RVA;
+  const Segment *Data = Image->getSegmentFor(Cookie);
+  if (!Data || !Data->isReadable() || !Data->isWritable() ||
+      Cookie % sizeof(uint64_t) || !Data->contains(Cookie) ||
+      Data->Size - (Cookie - Data->VA) < sizeof(uint64_t))
+    return Reject();
+  auto Frame = decodeX64UnwindFrame(EH, /*AllowFrameRegister=*/true);
+  if (!Frame) {
+    llvm::consumeError(Frame.takeError());
+    return Reject();
+  }
+  const auto Slot = static_cast<uint64_t>(EH.GSCookie->CookieOffset);
+  if (Slot + sizeof(uint64_t) > Frame->EstablisherBytes ||
+      EH.FrameOffset > Frame->EstablisherBytes ||
+      (!Frame->FrameRegister && EH.FrameOffset))
+    return Reject();
+  const int64_t Begin = static_cast<int64_t>(Slot) -
+                        static_cast<int64_t>(Frame->EstablisherBytes);
+  const int64_t End = Begin + static_cast<int64_t>(sizeof(uint64_t));
+  for (const auto &[Low, High] : Frame->SavedRegisterSlots)
+    if (Begin < High && Low < End)
+      return Reject();
+  return {};
 }
 
 std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                               const BinaryImage &Image) {
-  if (auto Why = msvcCxxBridgeRefusal(Image.Arch, EH.Personality); !Why.empty())
+  if (auto Why = msvcCxxBridgeRefusal(Image.Arch, EH, &Image); !Why.empty())
     return Why;
   if (!EH.Cxx)
     return "it has no C++ tables";
