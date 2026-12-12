@@ -39,3 +39,28 @@ add_neverd_component_library(NeverDFast
   Loader
   Types
 )
+
+# Use the configured header libraries themselves to derive i386 import
+# adjustments. Cross builds cannot necessarily run a target executable.
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(NeverDFastImportGenerator EXCLUDE_FROM_ALL
+    X86/GenerateX86ImportPops.cpp)
+  target_link_libraries(NeverDFastImportGenerator PRIVATE NeverDTypes)
+  set_target_properties(NeverDFastImportGenerator PROPERTIES
+    FOLDER "NeverD/Generators"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generators")
+  set(ImportIndexDir "${CMAKE_CURRENT_BINARY_DIR}/imports/$<CONFIG>")
+  set(ImportIndex "${ImportIndexDir}/FastX86ImportPops.inc")
+  add_custom_command(
+    OUTPUT "${ImportIndex}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${ImportIndexDir}"
+    COMMAND NeverDFastImportGenerator "${ImportIndex}.tmp"
+    COMMAND "${CMAKE_COMMAND}" -E rename "${ImportIndex}.tmp" "${ImportIndex}"
+    DEPENDS NeverDFastImportGenerator
+    COMMENT "Indexing i386 import declarations for FAST"
+    VERBATIM)
+  target_sources(NeverDFast PRIVATE "${ImportIndex}")
+  set_source_files_properties(X86/FastX86WindowsImports.cpp PROPERTIES
+    COMPILE_DEFINITIONS NEVERD_FAST_X86_IMPORT_INDEX
+    INCLUDE_DIRECTORIES "${ImportIndexDir}")
+endif()

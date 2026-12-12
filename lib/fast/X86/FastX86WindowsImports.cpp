@@ -14,6 +14,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../FastRegisters.h"
+#include "FastX86ImportPops.h"
 
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
@@ -21,28 +22,20 @@
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/types/HeaderLibrary.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSet.h"
 
+#include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 using namespace neverd;
 using namespace neverd::fast;
 
 namespace {
-
-/// Whether the convention has the callee take its arguments off the stack
-/// (CallingConventions.def).
-bool calleeTakesArguments(types::CallingConvention Convention) {
-  switch (Convention) {
-#define NEVERD_CALLING_CONVENTION(Name, C, Rust, IDA, Wide, Pops)              \
-  case types::CallingConvention::Name:                                         \
-    return Pops;
-#include "neverd/types/CallingConventions.def"
-  }
-  return false;
-}
 
 /// What the routine \p Name the C library catalog knows takes off: a
 /// Windows API routine whose arguments each fill a word takes them all;
@@ -67,35 +60,48 @@ std::optional<int> catalogPops(std::string_view Name,
   return std::nullopt;
 }
 
-/// What a routine the header library \p Headers declares takes off: its
-/// arguments, each in whole words, where its convention has it take them
-/// all; nothing where the caller takes them. None for one that passes
-/// leading arguments in registers, or a parameter of no known size.
-std::optional<int> declaredPops(const types::TypeLibrary &Headers,
-                                const types::FunctionDef &Function) {
-  if (!calleeTakesArguments(Function.Convention) || Function.Variadic)
-    return 0;
-  if (Function.Convention != types::CallingConvention::Stdcall)
-    return std::nullopt;
-  uint64_t Bytes = 0;
-  for (const types::Parameter &Param : Function.Params) {
-    if (!Param.Type)
-      return std::nullopt;
-    // An array or a function as a parameter is passed by its address.
-    uint64_t Size = 4;
-    if (Param.Type->Kind != types::TypeExprKind::Array &&
-        Param.Type->Kind != types::TypeExprKind::Function) {
-      const std::optional<uint64_t> Known = Headers.sizeOf(*Param.Type);
-      if (!Known || *Known == 0)
-        return std::nullopt;
-      Size = *Known;
-    }
-    Bytes += (Size + 3) & ~uint64_t(3);
-  }
-  return static_cast<int>(Bytes);
+#ifdef NEVERD_FAST_X86_IMPORT_INDEX
+struct ImportRow {
+  uint32_t Offset;
+  uint32_t Length;
+  int Bytes;
+  bool Known;
+};
+
+#include "FastX86ImportPops.inc"
+
+X86ImportDeclaration lookup(llvm::ArrayRef<ImportRow> Rows,
+                            const unsigned char *Names, llvm::StringRef Name) {
+  const auto NameOf = [Names](const ImportRow &Row) {
+    return llvm::StringRef(reinterpret_cast<const char *>(Names + Row.Offset),
+                           Row.Length);
+  };
+  const auto It = llvm::lower_bound(
+      Rows, Name, [&](const ImportRow &Row, llvm::StringRef Key) {
+        return NameOf(Row) < Key;
+      });
+  if (It == Rows.end() || NameOf(*It) != Name)
+    return {};
+  return {true, It->Known ? std::optional<int>(It->Bytes) : std::nullopt};
 }
+#endif
 
 } // namespace
+
+X86ImportDeclaration
+neverd::fast::x86ImportDeclaration(types::HeaderLibrary Library,
+                                   llvm::StringRef Name) {
+#ifdef NEVERD_FAST_X86_IMPORT_INDEX
+  if (Library == types::HeaderLibrary::WindowsUserX86)
+    return lookup(UserImports, UserImportsNames, Name);
+  if (Library == types::HeaderLibrary::WindowsKernelX86)
+    return lookup(KernelImports, KernelImportsNames, Name);
+#endif
+  if (const auto *Headers = types::headerLibrary(Library))
+    if (const auto *Function = Headers->findPrototype(Name))
+      return {true, x86DeclaredPops(*Headers, *Function)};
+  return {};
+}
 
 bool neverd::fast::windowsUserImage(const BinaryImage &Image) {
   if (!Image.DynInfo.PESubsystem)
@@ -163,30 +169,18 @@ void neverd::fast::x86WindowsImportPops(
         Undecorated.insert(Sym.Addr);
       }
     }
-  // The header libraries that describe the image, read the first time an
-  // import needs them: the first to declare a name gives it. None where
-  // none declares the name; none in it where it declares the routine but
-  // says nothing this route counts of what it takes off.
-  std::vector<const types::TypeLibrary *> Headers;
-  bool HeadersRead = false;
-  const auto Declared =
-      [&](llvm::StringRef Name) -> std::optional<std::optional<int>> {
-    if (!HeadersRead) {
-      HeadersRead = true;
-      if (Image.DynInfo.PESubsystem)
-        if (const std::optional<types::HeaderImageKind> Kind =
-                types::peHeaderImageKind(*Image.DynInfo.PESubsystem))
-          for (types::HeaderLibrary Library :
-               types::imageHeaderLibraries(*Kind, Image.Arch))
-            if (types::headerLibraryModel(Library) == types::DataModel::ILP32)
-              if (const types::TypeLibrary *Read =
-                      types::headerLibrary(Library))
-                Headers.push_back(Read);
-    }
-    for (const types::TypeLibrary *Library : Headers)
-      if (const types::FunctionDef *Function = Library->findPrototype(Name))
-        return declaredPops(*Library, *Function);
-    return std::nullopt;
+  // The first header library to declare a name owns it, even where the
+  // declaration gives no stack adjustment we can use.
+  std::vector<types::HeaderLibrary> Libraries;
+  if (Image.DynInfo.PESubsystem)
+    if (const auto Kind = types::peHeaderImageKind(*Image.DynInfo.PESubsystem))
+      Libraries = types::imageHeaderLibraries(*Kind, Image.Arch);
+  const auto Declared = [&](llvm::StringRef Name) -> X86ImportDeclaration {
+    for (types::HeaderLibrary Library : Libraries)
+      if (types::headerLibraryModel(Library) == types::DataModel::ILP32)
+        if (auto Header = x86ImportDeclaration(Library, Name); Header.Found)
+          return Header;
+    return {};
   };
   for (const auto &[Address, Name] : Imports) {
     // A stub is named by the slot it jumps through too.
@@ -197,17 +191,17 @@ void neverd::fast::x86WindowsImportPops(
           !Bytes && Spelled != Decorated.end())
         Bytes = static_cast<int>(Spelled->second);
     if (!Bytes) {
-      const std::optional<std::optional<int>> Header = Declared(Name);
+      const X86ImportDeclaration Header = Declared(Name);
       const auto Module = ModuleOf.find(Slot);
       if (Undecorated.count(Slot) && Module != ModuleOf.end() &&
           Spelling.count(Module->second)) {
         // A slot name that spells no bytes is a C routine's, unless the
         // headers declare the routine to take something off: then what
         // it takes off is not known.
-        if (!Header || *Header == std::optional<int>(0))
+        if (!Header.Found || Header.Bytes == 0)
           Bytes = 0;
-      } else if (Header) {
-        Bytes = *Header;
+      } else if (Header.Found) {
+        Bytes = Header.Bytes;
       }
     }
     if (Bytes)

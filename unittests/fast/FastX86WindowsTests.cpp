@@ -20,10 +20,14 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/X86/FastX86ImportPops.h"
 #include "FastTestImage.h"
 
 #include "neverd/loader/ExceptionFunction.h"
 #include "neverd/loader/LanguageEHRegistration.h"
+#include "neverd/types/HeaderLibrary.h"
+
+#include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
 #include <iterator>
@@ -211,6 +215,30 @@ std::string decompile() {
 /// Whether \p Name was left out of \p Text.
 bool leftOut(const std::string &Text, const std::string &Name) {
   return Text.find("// " + Name + " at ") != std::string::npos;
+}
+
+TEST(FastX86Windows, MatchesEveryConfiguredImportDeclaration) {
+  for (types::HeaderLibrary Library :
+       {types::HeaderLibrary::WindowsUserX86,
+        types::HeaderLibrary::WindowsKernelX86}) {
+    std::string Error;
+    const auto *Headers = types::headerLibrary(Library, &Error);
+    ASSERT_NE(Headers, nullptr) << Error;
+    ASSERT_FALSE(Headers->prototypes().empty());
+    for (const auto &Entry : Headers->prototypes()) {
+      const llvm::StringRef Name = Entry.getKey();
+      const auto Hit = fast::x86ImportDeclaration(Library, Name);
+      ASSERT_TRUE(Hit.Found) << Name.str();
+      EXPECT_EQ(Hit.Bytes, fast::x86DeclaredPops(*Headers, *Entry.second))
+          << Name.str();
+    }
+    constexpr auto WithSuffix =
+        llvm::StringLiteral::withInnerNUL("GetProcAddress\0suffix");
+    EXPECT_FALSE(fast::x86ImportDeclaration(Library, "").Found);
+    EXPECT_FALSE(fast::x86ImportDeclaration(Library, WithSuffix).Found);
+    EXPECT_FALSE(
+        fast::x86ImportDeclaration(Library, "nd_missing_import").Found);
+  }
 }
 
 // A Windows API routine takes its arguments off the stack as it returns:
