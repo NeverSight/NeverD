@@ -129,6 +129,9 @@ struct GoFixture {
   const char *Source = nullptr;
   std::vector<std::string> Functions;
   const char *Driver = nullptr;
+  /// The function the version-sensitive fixture calls with a nil panic on
+  /// Go 1.20 and a non-nil panic on later releases.
+  const char *PanicFunction = nullptr;
 };
 
 /// Recovers a panic in place, rewrites named results in deferred calls,
@@ -521,7 +524,13 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
                         "module fixture\n\ngo 1." +
                             std::to_string(std::min(Minor, 22)) + "\n"));
   ASSERT_EQ(run(Go, Build, Dir, Output, Environment), 0) << Output;
-  ASSERT_EQ(run(Original, {}, Dir, Want), 0) << Want;
+  const bool LegacyNilPanic = F.PanicFunction && Minor < 21;
+  std::vector<std::string> RunArguments;
+  if (LegacyNilPanic)
+    RunArguments.emplace_back("nil");
+  ASSERT_EQ(run(Original, RunArguments, Dir, Want), 0) << Want;
+  if (F.PanicFunction)
+    EXPECT_EQ(Want, LegacyNilPanic ? "16\n" : "20\n");
 
   const std::string Support = Dir.file("support");
   std::set<std::string> Translated;
@@ -542,6 +551,11 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
     ASSERT_TRUE(static_cast<bool>(Text));
     const std::string Source = (*Text)->getBuffer().str();
     EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+    if (F.PanicFunction && Function == F.PanicFunction)
+      EXPECT_NE(Source.find(LegacyNilPanic ? "    neverd_go_panic_legacy("
+                                           : "    neverd_go_panic("),
+                std::string::npos)
+          << Source;
     // The C takes the C calling convention, where Go code calls the original
     // by Go's: the unit says a native Go caller needs a wrapper.
     EXPECT_NE(Source.find("/* neverd.callable: c ("), std::string::npos)
@@ -690,7 +704,7 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
     }
   }
   ASSERT_EQ(Linked, 0) << Output;
-  EXPECT_EQ(run(Program, {}, Dir, Got), 0) << Got;
+  EXPECT_EQ(run(Program, RunArguments, Dir, Got), 0) << Got;
   // A panic nothing recovers ends the process with status 2 after its
   // message, the first line each prints when run with an argument; the
   // runtime's goroutine trace follows only the original's.
@@ -704,6 +718,71 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
       "exit " + std::to_string(WantStatus) + ": " + FirstLine(WantFatal) + "\n";
   Got +=
       "exit " + std::to_string(GotStatus) + ": " + FirstLine(GotFatal) + "\n";
+}
+
+TEST(GoSourceEH, ThePinnedRuntimeDeterminesTheRecoveredPanicValue) {
+  constexpr const char *Source = R"go(package main
+
+import "os"
+
+//go:noinline
+func raise(useNil bool) {
+	if useNil {
+		panic(nil)
+	}
+	panic("non-nil")
+}
+
+//go:noinline
+func catch(seed int, useNil bool) (n int) {
+	n = seed
+	defer func() { n *= 2 }()
+	defer func() {
+		if recover() == nil {
+			n += 3
+		} else {
+			n += 5
+		}
+	}()
+	if seed > 0 {
+		raise(useNil)
+	}
+	return
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "crash" {
+		raise(false)
+	}
+	println(catch(5, len(os.Args) > 1 && os.Args[1] == "nil"))
+}
+)go";
+  constexpr const char *Driver = R"c(#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#if defined(__APPLE__)
+#define GO(name) __asm__("_" name)
+#else
+#define GO(name) __asm__(name)
+#endif
+void raise_panic(uint32_t) GO("main.raise");
+int64_t catch_panic(int64_t, uint32_t) GO("main.catch");
+int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "crash"))
+    raise_panic(0);
+  printf("%lld\n", (long long)catch_panic(5, argc > 1 && !strcmp(argv[1], "nil")));
+  return 0;
+}
+)c";
+  const GoFixture F{Source, {"main.raise", "main.catch"}, Driver, "main.raise"};
+  for (const View Into : {View::HighC, View::LLVMC}) {
+    SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+    std::string Want, Got;
+    translateAndRun(F, "", Into, "-O2", Want, Got);
+    if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+      return;
+    EXPECT_EQ(Got, Want);
+  }
 }
 
 TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
