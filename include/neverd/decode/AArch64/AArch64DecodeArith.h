@@ -113,16 +113,13 @@ inline bool decodeAddSubShiftedReg(uint32_t Word, va_t Addr, cs_insn &Insn,
   const unsigned Rn = (Word >> 5) & 0x1Fu;
 
   // CMP/CMN (reg): SUBS/ADDS, Rd==31.  NEG/NEGS: SUB/SUBS, Rn==31.  When both
-  // Rd and Rn are 31 the two alias rules overlap and Capstone's choice is not
-  // worth reproducing — decline that rare case.
+  // are 31, CMP takes precedence: its first explicit input is ZR.
   const bool CmpForm = SetFlags && Rd == 31;
   const bool NegForm = IsSub && Rn == 31;
-  if (CmpForm && NegForm)
-    return false;
   if (CmpForm) {
     cs_aarch64 &A = begin(Insn, Detail, Word, Addr,
                           IsSub ? AARCH64_INS_SUBS : AARCH64_INS_ADDS);
-    Insn.is_alias = true;
+    setAlias(Insn, IsSub ? AARCH64_INS_ALIAS_CMP : AARCH64_INS_ALIAS_CMN);
     setMnem(Insn, IsSub ? "cmp" : "cmn");
     A.update_flags = true;
     A.op_count = 2;
@@ -233,6 +230,33 @@ inline bool decodeAddSubExtendedReg(uint32_t Word, va_t Addr, cs_insn &Insn,
   setReg(A.operands[1], gprSP(Rn, Is64));
   A.operands[1].access = CS_AC_READ;
   setExtReg(A.operands[2]);
+  return true;
+}
+
+/// ADC/SBC with optional NZCV write. For NGC/NGCS the zero minuend
+/// is implicit, not a third operand.
+inline bool decodeCarry(uint32_t Word, va_t Addr, cs_insn &Insn,
+                        cs_detail &Detail) {
+  static constexpr unsigned Ids[] = {AARCH64_INS_ADC, AARCH64_INS_ADCS,
+                                     AARCH64_INS_SBC, AARCH64_INS_SBCS};
+  const unsigned Op = (Word >> 29) & 3u;
+  const bool Is64 = Word >> 31;
+  const unsigned Rn = (Word >> 5) & 31u;
+  auto &A = begin(Insn, Detail, Word, Addr, Ids[Op]);
+  A.update_flags = Op & 1;
+  setReg(A.operands[0], gpr(Word & 31u, Is64));
+  A.operands[0].access = CS_AC_WRITE;
+  A.op_count = 1;
+  if (Op >= 2 && Rn == 31)
+    setAlias(Insn,
+             A.update_flags ? AARCH64_INS_ALIAS_NGCS : AARCH64_INS_ALIAS_NGC);
+  else {
+    setReg(A.operands[1], gpr(Rn, Is64));
+    A.operands[1].access = CS_AC_READ;
+    ++A.op_count;
+  }
+  setReg(A.operands[A.op_count], gpr((Word >> 16) & 31u, Is64));
+  A.operands[A.op_count++].access = CS_AC_READ;
   return true;
 }
 

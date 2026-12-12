@@ -103,6 +103,18 @@ inline void setReg(cs_aarch64_op &Op, aarch64_reg Reg) {
   Op.reg = Reg;
 }
 
+inline void setAlias(cs_insn &Insn, unsigned Alias) {
+  Insn.is_alias = true;
+  Insn.alias_id = Alias;
+}
+
+inline void setSysAlias(cs_aarch64_op &Op, aarch64_op_type Kind, int Value) {
+  clearOp(Op);
+  Op.type = AARCH64_OP_SYSALIAS;
+  Op.sysop.sub_type = Kind;
+  Op.sysop.alias.raw_val = Value;
+}
+
 inline void setImm(cs_aarch64_op &Op, int64_t Imm) {
   clearOp(Op);
   Op.type = AARCH64_OP_IMM;
@@ -135,15 +147,14 @@ inline aarch64_shifter shiftKind(unsigned Field) {
   }
 }
 
-/// A shifted register source operand `<Rm>{, <shift> #amount}`.  A zero amount
-/// is surfaced with no shift (matches capstone, and the lifter treats a zero
-/// shift value as none).
+/// Only LSL #0 is implicit. Even at amount zero, LSR/ASR/ROR retain
+/// their explicit shift kind in the decoded operand.
 inline void setRegShift(cs_aarch64_op &Op, aarch64_reg Reg, unsigned ShiftField,
                         unsigned Amount) {
   clearOp(Op);
   Op.type = AARCH64_OP_REG;
   Op.reg = Reg;
-  if (Amount != 0) {
+  if (Amount != 0 || ShiftField != 0) {
     Op.shift.type = shiftKind(ShiftField);
     Op.shift.value = Amount;
   }
@@ -161,7 +172,7 @@ inline void setMem(cs_aarch64_op &Op, aarch64_reg Base, int64_t Disp) {
   Op.type = AARCH64_OP_MEM;
   Op.mem.base = Base;
   Op.mem.index = AARCH64_REG_INVALID;
-  Op.mem.disp = static_cast<int32_t>(Disp);
+  Op.mem.disp = Disp;
 }
 
 /// Begin a synthesized instruction: fill the width-independent `cs_insn`

@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <random>
 #include <string>
 #include <vector>
@@ -122,6 +123,7 @@ public:
       cs_close(&H);
   }
   bool ok() const { return H != 0 && Insn != nullptr; }
+  const cs_insn &lastInsn() const { return *Insn; }
 
   // Decode+lift with capstone; returns false if capstone rejects the word.
   bool lift(uint32_t Word, va_t Addr, std::vector<LowOp> &Ops) const {
@@ -271,6 +273,50 @@ inline std::string checkOneReuse(const Oracle &O, cs_insn &NI, cs_detail &ND,
 class A64NativeParity : public ::testing::Test {
 protected:
   Oracle O;
+
+  // Unlike a differential sweep, a coverage check must fail on a decline.
+  void expectNative(uint32_t Word, va_t Address = kParityOutcomeAddress) {
+    SCOPED_TRACE(::testing::Message() << std::hex << Word);
+    cs_insn Native{};
+    cs_detail Detail{};
+    ASSERT_TRUE(a64native::tryDecode(Word, Address, Native, Detail))
+        << std::hex << Word;
+    ASSERT_EQ(checkOneReuse(O, Native, Detail, Word, Address), "");
+    // Check metadata independently even if two operands lift to the same value.
+    const cs_insn &Full = O.lastInsn();
+    ASSERT_EQ(Native.id, Full.id);
+    EXPECT_EQ(Native.is_alias, Full.is_alias);
+    EXPECT_EQ(Native.alias_id, Full.alias_id);
+    EXPECT_EQ(Native.illegal, Full.illegal);
+    EXPECT_EQ(Detail.writeback, Full.detail->writeback);
+    const auto &A = Detail.aarch64;
+    const auto &B = Full.detail->aarch64;
+    EXPECT_EQ(A.update_flags, B.update_flags);
+    EXPECT_EQ(A.post_index, B.post_index);
+    ASSERT_EQ(A.op_count, B.op_count);
+    for (unsigned I = 0; I < A.op_count; ++I) {
+      const auto &X = A.operands[I];
+      const auto &Y = B.operands[I];
+      ASSERT_EQ(X.type, Y.type);
+      EXPECT_EQ(X.shift.type, Y.shift.type);
+      EXPECT_EQ(X.shift.value, Y.shift.value);
+      EXPECT_EQ(X.vas, Y.vas);
+      EXPECT_EQ(X.vector_index, Y.vector_index);
+      EXPECT_EQ(X.is_list_member, Y.is_list_member);
+      if (X.type == AARCH64_OP_MEM) {
+        EXPECT_EQ(X.mem.base, Y.mem.base);
+        EXPECT_EQ(X.mem.index, Y.mem.index);
+        EXPECT_EQ(X.mem.disp, Y.mem.disp);
+      } else if (X.type == AARCH64_OP_REG)
+        EXPECT_EQ(X.reg, Y.reg);
+      else if (X.type == AARCH64_OP_SME) {
+        EXPECT_EQ(X.sme.tile, Y.sme.tile);
+        EXPECT_EQ(X.sme.slice_reg, Y.sme.slice_reg);
+        EXPECT_EQ(X.sme.slice_offset.imm, Y.sme.slice_offset.imm);
+      }
+    }
+  }
+
   void SetUp() override {
     if (!O.ok())
       GTEST_SKIP() << "capstone AArch64 unavailable";
