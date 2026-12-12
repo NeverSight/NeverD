@@ -17223,6 +17223,11 @@ register. A block's assignment of a register's low bytes over what it held
 where the block started is written as a write of those bytes,
 `*(uint8_t *)&rax = c;`, as a narrow store to a frame slot is, so the text
 does not read the bytes the register keeps (`FunctionPrinter::lowBytesWritten`).
+When a consumer reads a byte of a wider bitwise AND, OR or XOR,
+`ValueGraph::bytes` applies the operation to the operand slices if either
+slice exposes a value of that width. For example, after `setne al` and
+`and eax, esi`, reading AL combines the condition with the low byte of ESI.
+Reading AX also consumes the previous AH.
 A function every return of which leaves the integer result register's other
 bytes as its caller handed them returns only the bytes it wrote, as the main
 pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the

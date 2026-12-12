@@ -259,10 +259,18 @@ bool ValueGraph::asDifference(Value V, Value &Left, Value &Right) {
 }
 
 Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
+  bool Exposed = false;
+  return bytes(V, Offset, Size, Exposed);
+}
+
+Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
+                        bool &Exposed) {
   const ValueNode N = Nodes[V];
   assert(Offset + Size <= N.Size && "bytes beyond the value");
-  if (Offset == 0 && Size == N.Size)
+  if (Offset == 0 && Size == N.Size) {
+    Exposed = true;
     return V;
+  }
   // The bytes of a number; those of an address move with the image.
   if (N.Kind == ValueKind::Constant && N.Aux == NotAddress) {
     const uint64_t Bits = constantBits(V);
@@ -273,7 +281,7 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
     switch (N.Opcode) {
     case NdOp::INT_ZEXT:
       if (Offset + Size <= Inner)
-        return bytes(N.A, Offset, Size);
+        return bytes(N.A, Offset, Size, Exposed);
       if (Offset >= Inner)
         return constant(0, Size);
       if (Offset == 0)
@@ -281,25 +289,23 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
       break;
     case NdOp::INT_SEXT:
       if (Offset + Size <= Inner)
-        return bytes(N.A, Offset, Size);
+        return bytes(N.A, Offset, Size, Exposed);
       if (Offset == 0)
         return operation(NdOp::INT_SEXT, Size, N.A);
       break;
     case NdOp::SUBBYTES:
-      return bytes(N.A, static_cast<unsigned>(constantBits(N.B)) + Offset,
-                   Size);
+      return bytes(N.A, static_cast<unsigned>(constantBits(N.B)) + Offset, Size,
+                   Exposed);
     case NdOp::CONCAT: {
       const unsigned Low = Nodes[N.B].Size;
       if (Offset + Size <= Low)
-        return bytes(N.B, Offset, Size);
+        return bytes(N.B, Offset, Size, Exposed);
       if (Offset >= Low && Offset - Low + Size <= Nodes[N.A].Size)
-        return bytes(N.A, Offset - Low, Size);
+        return bytes(N.A, Offset - Low, Size, Exposed);
       break;
     }
-    // A bitwise operation of wide values, as of vector registers, is that
-    // operation of their bytes; so is one of narrower values where the
-    // bytes of one side are a constant, as a register's low byte written
-    // into its upper ones cleared: the operation of the bytes folds.
+    // Bitwise operations act independently on each byte. For scalar operands,
+    // distribute a slice when it exposes a value or a constant on either side.
     case NdOp::INT_AND:
     case NdOp::INT_OR:
     case NdOp::INT_XOR:
@@ -308,11 +314,7 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
         if (N.Size > 8)
           return operation(N.Opcode, Size, bytes(N.A, Offset, Size),
                            bytes(N.B, Offset, Size));
-        // Where a side's bytes are a number, the slice is the operation of
-        // the slices: a constant's are, and so may be those of a bitwise
-        // operation, a shift, a widening or a part of a value, which
-        // bytes() finds; a value read or passed in has none.
-        const auto MayBeNumber = [&](Value X) {
+        const auto MaySimplify = [&](Value X) {
           const ValueNode &M = Nodes[X];
           if (M.Kind == ValueKind::Constant || M.Kind == ValueKind::Piece)
             return true;
@@ -323,6 +325,7 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
           case NdOp::INT_OR:
           case NdOp::INT_XOR:
           case NdOp::INT_ZEXT:
+          case NdOp::INT_SEXT:
           case NdOp::INT_LEFT:
           case NdOp::INT_RIGHT:
           case NdOp::CONCAT:
@@ -332,11 +335,14 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
             return false;
           }
         };
-        if (MayBeNumber(N.A) || MayBeNumber(N.B)) {
-          const Value Right = bytes(N.B, Offset, Size);
-          const Value Left = bytes(N.A, Offset, Size);
-          if (isConstant(Left) || isConstant(Right))
+        if (MaySimplify(N.A) || MaySimplify(N.B)) {
+          bool OperandExposed = false;
+          const Value Right = bytes(N.B, Offset, Size, OperandExposed);
+          const Value Left = bytes(N.A, Offset, Size, OperandExposed);
+          if (OperandExposed || isConstant(Left) || isConstant(Right)) {
+            Exposed |= OperandExposed;
             return operation(N.Opcode, Size, Left, Right);
+          }
         }
       }
       break;
@@ -347,9 +353,9 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
   if (N.Kind == ValueKind::Piece) {
     const unsigned Begin = N.C, End = N.C + Nodes[N.B].Size;
     if (Offset >= Begin && Offset + Size <= End)
-      return bytes(N.B, Offset - Begin, Size);
+      return bytes(N.B, Offset - Begin, Size, Exposed);
     if (Offset + Size <= Begin || Offset >= End)
-      return bytes(N.A, Offset, Size);
+      return bytes(N.A, Offset, Size, Exposed);
   }
   return make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V,
               constant(Offset, 4), 0);

@@ -1466,6 +1466,77 @@ TEST(FastDecompile, ASetccResultIsTheByteItSets) {
   EXPECT_EQ(F4.find("(uint8_t)"), std::string::npos) << Out;
 }
 
+// libstdc++ combines two partial register writes with a wider OR and then
+// uses only the low byte. Bits above that byte can still matter to a wider
+// consumer of the same kind of operation.
+TEST(FastDecompile, ABitwiseResultUsesTheRegisterBytesItReads) {
+  const auto Read = [](llvm::ArrayRef<uint8_t> Bytes) {
+    return functionText(
+        fasttest::decompile(sysvCaller(Bytes, "puts"), {{0x401000, "f"}}), "f");
+  };
+  constexpr uint8_t ByteOr[] = {
+      0x8a, 0x07,       // mov al, [rdi]
+      0x48, 0x85, 0xf6, // test rsi, rsi
+      0x0f, 0x95, 0xc1, // setne cl
+      0x09, 0xc8,       // or eax, ecx
+      0x0f, 0xb6, 0xc0, // movzx eax, al
+      0xc3,             // ret
+  };
+  const std::string LowOr = Read(ByteOr);
+  EXPECT_NE(LowOr.find("*(uint8_t *)rdi | rsi != 0"), std::string::npos)
+      << LowOr;
+  EXPECT_EQ(LowOr.find("0xffffffffffffff00"), std::string::npos) << LowOr;
+
+  constexpr uint8_t ByteAnd[] = {
+      0x48, 0x85, 0xff, // test rdi, rdi
+      0x0f, 0x95, 0xc0, // setne al
+      0x21, 0xf0,       // and eax, esi
+      0x0f, 0xb6, 0xc0, // movzx eax, al
+      0xc3,             // ret
+  };
+  const std::string LowAnd = Read(ByteAnd);
+  EXPECT_NE(LowAnd.find("rdi != 0 & (uint8_t)rsi"), std::string::npos)
+      << LowAnd;
+  EXPECT_EQ(LowAnd.find("0xffffffffffffff00"), std::string::npos) << LowAnd;
+
+  // The same byte offset must reach both XORs, including the write to AH.
+  constexpr uint8_t HighByteXor[] = {
+      0x88, 0xd4,       // mov ah, dl
+      0x31, 0xf0,       // xor eax, esi
+      0x31, 0xf8,       // xor eax, edi
+      0x0f, 0xb6, 0xc4, // movzx eax, ah
+      0xc3,             // ret
+  };
+  const std::string HighByte = Read(HighByteXor);
+  EXPECT_NE(HighByte.find("(uint8_t)rdx ^ (uint8_t)(rsi >> 8) ^ "
+                          "(uint8_t)(rdi >> 8)"),
+            std::string::npos)
+      << HighByte;
+
+  // AH comes from rdx even after AL is set. Both AX and EAX use that byte.
+  constexpr uint8_t Xor[] = {
+      0x48, 0x89, 0xd0, // mov rax, rdx
+      0x48, 0x85, 0xff, // test rdi, rdi
+      0x0f, 0x95, 0xc0, // setne al
+      0x31, 0xf0,       // xor eax, esi
+  };
+  std::vector<uint8_t> Word(std::begin(Xor), std::end(Xor));
+  Word.insert(Word.end(), {0x0f, 0xb7, 0xc0, 0xc3}); // movzx eax, ax; ret
+  const std::string LowWord = Read(Word);
+  EXPECT_NE(LowWord.find("rdx", LowWord.find('{')), std::string::npos)
+      << LowWord;
+  EXPECT_NE(LowWord.find("rdi != 0"), std::string::npos) << LowWord;
+  EXPECT_NE(LowWord.find("(uint16_t)"), std::string::npos) << LowWord;
+
+  std::vector<uint8_t> Full(std::begin(Xor), std::end(Xor));
+  Full.push_back(0xc3); // ret
+  const std::string Whole = Read(Full);
+  EXPECT_NE(Whole.find("(uint32_t)(rdx & 0xffffffffffffff00 | rdi != 0) ^ "
+                       "(uint32_t)rsi"),
+            std::string::npos)
+      << Whole;
+}
+
 // A function of the image names the words it reads above its home area,
 // each as wide as it reads it, and takes every register position before
 // them; its callers list them.
