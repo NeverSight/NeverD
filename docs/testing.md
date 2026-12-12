@@ -23717,8 +23717,9 @@ requires an x86-64 read of RAX or R11, and of R10 on Windows, at the entry of a
 function with a fixed, typed platform signature to be any value, and a
 variadic, untyped or System V R10 read, or one of an unbound argument
 register, to stay unrecovered. They run on
-x86-64 Linux with libstdc++ and on arm64 macOS, the Rust tests only with a
-rustc (`NEVERD_TEST_RUSTC`, else one on `PATH`), and are skipped elsewhere.
+x86-64 and arm64 Linux with libstdc++, and on x86-64 and arm64 macOS.
+The Rust fixtures also require a host rustc (`NEVERD_TEST_RUSTC`, else one
+on `PATH`). The graph fixture depends on x86-64 Linux code generation.
 `NEVERD_TEST_EH_TARGET` builds the C++ fixtures for another Clang target,
 linked by lld, whose programs the command `NEVERD_TEST_EH_RUNNER` names runs:
 on x86-64 Linux, `NEVERD_TEST_EH_TARGET=aarch64-linux-gnu` with
@@ -29720,10 +29721,10 @@ qualified where both views pass on that operating system's own runner.
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC `cl` /Od /O2; clang FH3 under Wine here | `NeverDMsvcSourceEHTests` | open: run 48408064619 fails every fixture (HighC /Od FH4 fast-fails, LLVM C leaves the /Od FH4 flow unlowered, a /O2 FH3 member call lacks `this`) |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc` | `NeverDMsvcSourceEHTests` | open: as above |
 | Windows x64 PE | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | passes here under Wine; open on a Windows runner, where translated Go fast-fails (0xC0000409) |
-| Linux arm64 ELF | C++, Itanium, libstdc++ | Clang 23, lld | `NeverDItaniumSourceEHTests` | passes here under qemu-user (`NEVERD_TEST_EH_TARGET=aarch64-linux-gnu`), both views at -O0 and -O2; no runner |
-| Linux arm64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1, lld | `NeverDItaniumSourceEHTests` | passes here under qemu-user (`NEVERD_TEST_EH_RUST_TARGET=aarch64-unknown-linux-gnu`), both views; no runner |
-| Linux arm64 ELF | Go | | | open: no runner; Go translates, compiles and links here, and the corpus probes' whole-image C compiles for aarch64 in both views (`-fsyntax-only` with the target's sysroot) |
-| macOS x86-64 Mach-O | C++, Rust, Go | | | open: no runner; the C++ probes' whole-image C compiles against x86-64 headers (no Apple SDK here) |
+| Linux arm64 ELF | C++, Itanium, libstdc++ | Clang 23, lld | `NeverDItaniumSourceEHTests` | both views passed at -O0 and -O2 under QEMU user mode. The suite enables native arm64 execution. A native result is pending. |
+| Linux arm64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1, lld | `NeverDItaniumSourceEHTests` | both views passed under QEMU user mode. A native result is pending. |
+| Linux arm64 ELF | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | translated C compiled and linked in local cross-target checks. Whole-image C from the Go corpus probes passed `-fsyntax-only` for aarch64 on both routes. A native result is pending. |
+| macOS x86-64 Mach-O | C++, Rust, Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | the scalar C++ fixture produced x86-64 Mach-O objects in both views at -O0 and -O2 in a local cross-target check. Both suites enable Intel macOS execution. Native results are pending. |
 | Windows arm64 PE | Rust, Go | | | open: no fixture or runner |
 | Android ELF (arm64, x86-64) | Rust, Go | | | open: no fixture or runner |
 | iOS Mach-O, device and simulator | Rust, Go | | | open: no fixture or runner |

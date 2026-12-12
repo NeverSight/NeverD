@@ -610,9 +610,13 @@ TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
 
 // --- Translated C that runs ------------------------------------------------
 
-#if (defined(__x86_64__) && defined(__linux__) && defined(__GLIBCXX__)) ||     \
-    (defined(__aarch64__) && defined(__APPLE__))
+#if (defined(__x86_64__) || defined(__aarch64__)) &&                           \
+    ((defined(__linux__) && defined(__GLIBCXX__)) ||                           \
+     defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__))
 #define NEVERD_ITANIUM_SOURCE_EH_RUNS 1
+#else
+constexpr const char *kUnsupportedItaniumHost =
+    "requires x86-64 or arm64 on Linux with libstdc++ or on macOS";
 #endif
 
 /// The target the fixtures are built for in place of the host's, from the
@@ -1135,8 +1139,7 @@ struct CxxFixture {
 /// prints and end as it ends.
 void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
-  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++ "
-                  "or on arm64 macOS";
+  GTEST_SKIP() << kUnsupportedItaniumHost;
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
@@ -2149,8 +2152,7 @@ int main() {
 
 TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
-  GTEST_SKIP() << "runs the translated C on x86-64 Linux with libstdc++ "
-                  "or on arm64 macOS";
+  GTEST_SKIP() << kUnsupportedItaniumHost;
 #else
   const std::string Clang = NEVERD_TEST_CLANG;
   if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
@@ -2347,8 +2349,7 @@ void expectTranslatedRustRunsAsOriginal(
     const std::vector<std::string> &Strategy = {}) {
   const bool Unwinds = !llvm::is_contained(Strategy, "panic=abort");
 #ifndef NEVERD_ITANIUM_SOURCE_EH_RUNS
-  GTEST_SKIP() << "runs the translated C on x86-64 Linux or on arm64 "
-                  "macOS";
+  GTEST_SKIP() << kUnsupportedItaniumHost;
 #else
   // A crossTarget builds the crate for the Rust target
   // NEVERD_TEST_EH_RUST_TARGET names (aarch64-unknown-linux-gnu, with a
