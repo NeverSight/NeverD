@@ -243,6 +243,52 @@ it_skip_keeps_r3_thumb:
     bx lr
     .size it_skip_keeps_r3_thumb, .-it_skip_keeps_r3_thumb
 
+// One path overwrites R3 with an IT pair. On the other path a direct
+// sibling call receives the original register. Whether it observes R3
+// depends on the instructions reached inside the callee.
+.macro ite_tail name, target
+    .globl \name
+    .type \name, %function
+    .thumb_func
+\name:
+    cmp r1, #0
+    beq 1f
+    cmp r2, #0
+    ite ne
+    ldrne r3, [r1, #12]
+    addeq r3, r0, #12
+    ldr r0, [r3]
+    bx lr
+1:  b.w \target
+    .size \name, .-\name
+.endm
+
+    ite_tail ite_tail_unread_thumb, tail_overwrites_thumb
+    ite_tail ite_tail_read_thumb, tail_reads_thumb
+    ite_tail ite_tail_unknown_thumb, tail_external
+
+    .globl tail_overwrites_thumb
+    .type tail_overwrites_thumb, %function
+    .thumb_func
+tail_overwrites_thumb:
+    cmp r2, #0
+    beq 1f
+    ldr r3, [r0]
+    adds r0, r1, r3
+1:  bx lr
+    .size tail_overwrites_thumb, .-tail_overwrites_thumb
+
+    .globl tail_reads_thumb
+    .type tail_reads_thumb, %function
+    .thumb_func
+tail_reads_thumb:
+    cmp r2, #0
+    it ne
+    ldrne r3, [r0]
+    adds r0, r1, r3
+    bx lr
+    .size tail_reads_thumb, .-tail_reads_thumb
+
 .macro join_mod name, helper
 .global \name
 .type \name, %function

@@ -1408,6 +1408,13 @@ return, a vector register, an intrinsic, other memory or a va_list pointer
 other than the one va_start stores there, a load's frame address has no fixed
 offset or an edge is exceptional, and where Apple's arm64 recognizer, which
 reads no save area, applies.
+`ARM32PredicatedStack.AnITBlockSkippedWayTakesNoArgument` checks both a group
+of Thumb functions and a single caller. A tail target that overwrites R3 on
+every path to its first read drops the extra caller parameter. A conditional
+overwrite or an unknown target retains it. `NeverDCallRegisterUnreadTests`
+also covers partial writes and incomplete bodies. `NeverDMedPhiRecompositionTests`
+rejects stale call-site evidence after a transfer changes.
+
 `ARM32_SavedRegisters.AnAlignmentPushOfR3TakesNoArgument` takes no parameter
 for `push {r3, lr}` ... `pop {r3, pc}` around a call, for /Od homes of r0
 and r1 a function writes r0 after, or for words `push {r2, r3, r4, lr}`

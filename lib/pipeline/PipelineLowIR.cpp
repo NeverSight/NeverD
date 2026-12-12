@@ -21,6 +21,7 @@
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
@@ -4892,6 +4893,30 @@ bool computeCallRegisterEffects(
   Result.CallPrototypeArguments.clear();
   Result.CallUserPrototypes.clear();
   Result.CallEntryStackArgImports.reset();
+  // A callee's body as a run takes it: retained and validated, or lifted
+  // with the run's settings.
+  auto BuildCallee = [&](Decoder &Dec, va_t Entry) {
+    CFGBuilder ExtraCFG;
+    ExtraCFG.setKnownFuncEntries(&FuncEntries);
+    ExtraCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    ExtraCFG.setNoReturnCalleeProver(&NoReturnCallees);
+    ExtraCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
+    ExtraCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
+    ExtraCFG.setX87CallGraphCache(X87Graphs);
+    // The shared inventory preserves getFunctionNameAt's export/symbol
+    // precedence. A recursive call closure must not scan the whole image
+    // again for each callee whose body has not been kept yet.
+    std::string Name;
+    if (FunctionNames) {
+      const auto Named = FunctionNames->find(Entry);
+      Name = Named != FunctionNames->end()
+                 ? Named->second
+                 : (kAutoFuncPrefix + llvm::utohexstr(Entry)).str();
+    } else {
+      Name = Img.getFunctionNameAt(Entry);
+    }
+    return ExtraCFG.build(Img, Dec, Entry, Name);
+  };
   // AArch64 and i386 continue into the shared effect collection and publish
   // only CallMayWriteGPRs. The x64 tail below would replace the prototype and
   // stack facts this branch already recorded.
@@ -4944,6 +4969,23 @@ bool computeCallRegisterEffects(
     }
     setOmittedImportArguments(Img, Dbg, PointerCallees, ExportStarts,
                               KeptImportCounts, Result);
+    if (Img.Arch == Arch::ARM) {
+      // For a restricted run read just the direct tail destinations. The
+      // proof never adds an omitted callee to the functions to be emitted.
+      std::optional<Decoder> ArmDecoder;
+      Result.CallUnreadGPRs =
+          armUnreadTailArguments(Result.LowFuncs, [&](va_t Entry) -> LowFunc {
+            if (!FuncEntries.count(Entry) || Img.findImportAt(Entry) ||
+                Img.isImportStubAt(Entry) ||
+                !Img.hasExecutableCodeOwnerAt(Entry, CodeOwnerIndex))
+              return {};
+            if (!ArmDecoder && !ArmDecoder.emplace().init(Img)) {
+              ArmDecoder.reset();
+              return {};
+            }
+            return BuildCallee(*ArmDecoder, Entry);
+          });
+    }
     // Other architectures end here; AArch64 and i386 go on to the shared
     // effect collection below, which publishes only CallMayWriteGPRs.
     if (!SummarizeCallWritesOnly)
@@ -4984,30 +5026,6 @@ bool computeCallRegisterEffects(
     return summarizeRecoveredCallRegisters(
         Img, Body, NoReturnTargets, FixedCallReads,
         Result.callArgumentSources(), StackProbes);
-  };
-  // A callee's body as a run takes it: retained and validated, or lifted
-  // with the run's settings.
-  auto BuildCallee = [&](Decoder &Dec, va_t Entry) {
-    CFGBuilder ExtraCFG;
-    ExtraCFG.setKnownFuncEntries(&FuncEntries);
-    ExtraCFG.setNoReturnTargetIndex(&NoReturnTargets);
-    ExtraCFG.setNoReturnCalleeProver(&NoReturnCallees);
-    ExtraCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
-    ExtraCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
-    ExtraCFG.setX87CallGraphCache(X87Graphs);
-    // The shared inventory preserves getFunctionNameAt's export/symbol
-    // precedence. A recursive call closure must not scan the whole image
-    // again for each callee whose body has not been kept yet.
-    std::string Name;
-    if (FunctionNames) {
-      const auto Named = FunctionNames->find(Entry);
-      Name = Named != FunctionNames->end()
-                 ? Named->second
-                 : (kAutoFuncPrefix + llvm::utohexstr(Entry)).str();
-    } else {
-      Name = Img.getFunctionNameAt(Entry);
-    }
-    return ExtraCFG.build(Img, Dec, Entry, Name);
   };
   // Every function's own summary.  Each reads, at its calls, the fixed reads
   // the functions before it and itself leave: FixedCallReads joins them in

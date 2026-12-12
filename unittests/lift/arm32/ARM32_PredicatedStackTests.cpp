@@ -22,6 +22,7 @@
 #include "neverd/support/BinaryLoading.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
@@ -341,6 +342,11 @@ TEST(ARM32PredicatedStack, AnITBlockSkippedWayTakesNoArgument) {
       {"it_skip_loop_thumb", 1},
       {"it_skip_exit_thumb", 2},
       {"ite_load_select_thumb", 2},
+      {"ite_tail_unread_thumb", 3},
+      {"ite_tail_read_thumb", 4},
+      {"ite_tail_unknown_thumb", 4},
+      {"tail_overwrites_thumb", 3},
+      {"tail_reads_thumb", 4},
       // Where the load is skipped the caller's r3 is returned.
       {"it_skip_keeps_r3_thumb", 4}};
   llvm::LLVMContext Ctx;
@@ -362,6 +368,21 @@ TEST(ARM32PredicatedStack, AnITBlockSkippedWayTakesNoArgument) {
   ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
   for (const auto &[Name, Count] : Expected)
     EXPECT_EQ(parameterCount(Source, Name), Count) << Name << "\n" << Source;
+
+  // A selection may leave out the tail target. It must see the same
+  // evidence as the whole run without emitting the target's body.
+  for (const auto &[Name, Count] : Expected) {
+    if (!llvm::StringRef(Name).starts_with("ite_tail_"))
+      continue;
+    SCOPED_TRACE(Name);
+    Opts.OnlyFunctionEntries = {Img.findSymbol(Name)->Addr};
+    llvm::LLVMContext SingleCtx;
+    const PipelineResult Single = Pipeline().run(Img, SingleCtx, Opts);
+    ASSERT_TRUE(Single.Success) << Single.Error;
+    ASSERT_EQ(Single.MedFuncs.size(), 1u);
+    EXPECT_EQ(Single.MedFuncs.front().Params.size(),
+              static_cast<size_t>(Count));
+  }
 }
 
 } // namespace

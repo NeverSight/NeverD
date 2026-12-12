@@ -26810,6 +26810,13 @@ new read bits through the recorded call sites until recursive components
 converge. This reuses each CFG's local observations across callee updates
 within `kCallRegisterUnreadWork`.
 
+For ARM32 the same solver follows the incoming core argument words of direct
+tail targets. Conditional and partial writes leave the old word live. A
+restricted run may read an omitted target for this proof without emitting it.
+The Thumb IT fold checks the original call site, instruction, operation and
+target before ignoring an implicit argument read. Explicit operands remain
+reads. This proof supplies neither a parameter count nor a clobber mask.
+
 The LLVM emitter resolves an isolated code address by checking which function
 symbols start or end at that address. Repeated requests for that address
 reuse the result. A second distinct address builds the module's full index.

@@ -13,7 +13,10 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -37,6 +40,94 @@ LocalRegisterEffect body(std::vector<RegisterStep> Steps) {
 bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
   const auto It = Proof.find(Entry);
   return It != Proof.end() && (It->second & ScratchBit);
+}
+
+TEST(CallRegisterUnread, ArmTailsRequireCompleteUnconditionalOverwrites) {
+  LowFunc Caller;
+  Caller.Entry = 0x1000;
+  LowBlock &Tail = Caller.Blocks.emplace_back();
+  Tail.Id = 0;
+  Tail.StartAddr = Caller.Entry;
+  Tail.Ops = directTailCallOperations(Arch::ARM, 0x1002, 0x2000);
+  LowOp Select;
+  Select.Opcode = NdOp::SELECT;
+  Select.Addr = Caller.Entry;
+  Select.Output = NdVar::reg(armreg::R2, 4);
+  Select.addInput(NdVar::reg(armreg::ZFLAG, 1));
+  Select.addInput(NdVar::reg(armreg::R0, 4));
+  Select.addInput(NdVar::reg(armreg::R1, 4));
+  Tail.Ops.insert(Tail.Ops.begin(), Select);
+  Tail.InstructionBoundaries = {{0x1000, 2, 0, 1, InstructionMode::Thumb},
+                                {0x1002, 4, 1, 2, InstructionMode::Thumb,
+                                 LowInstructionControl::TailCall}};
+
+  enum Variant {
+    Full,
+    Partial,
+    Conditional,
+    EarlyRead,
+    Exceptional,
+    MissingEdge,
+    UnknownJump,
+    OtherRoot,
+    Truncated,
+    AnalysisOnly,
+    BadSlice
+  };
+  for (const auto V :
+       {Full, Partial, Conditional, EarlyRead, Exceptional, MissingEdge,
+        UnknownJump, OtherRoot, Truncated, AnalysisOnly, BadSlice}) {
+    SCOPED_TRACE(V);
+    LowFunc Callee;
+    Callee.Entry = 0x2000;
+    LowBlock &Block = Callee.Blocks.emplace_back();
+    Block.StartAddr = Callee.Entry;
+    Block.Id = 0;
+    Block.InstructionBoundaries = {{0x2000, 2, 0, 1, InstructionMode::Thumb},
+                                   {0x2002, 2, 1, 1, InstructionMode::Thumb},
+                                   {0x2004, 2, 2, 1, InstructionMode::Thumb,
+                                    LowInstructionControl::Return}};
+    LowOp Write, Read, Ret;
+    Write.Opcode = Read.Opcode = NdOp::COPY;
+    Write.Output = NdVar::reg(armreg::R3, V == Partial ? 2 : 4);
+    Write.addInput(NdVar::scalar(7, Write.Output.Size));
+    Read.Output = NdVar::reg(armreg::R0, 4);
+    Read.addInput(NdVar::reg(armreg::R3, 4));
+    Ret.Opcode = NdOp::RETURN;
+    Ret.addInput(NdVar::reg(armreg::LR, 4));
+    if (V == EarlyRead)
+      std::swap(Write, Read);
+    Write.Addr = 0x2000;
+    Read.Addr = 0x2002;
+    Ret.Addr = 0x2004;
+    Block.Ops = {Write, Read, Ret};
+    if (V == Conditional)
+      Block.InstructionBoundaries[0].ControlFlags =
+          LowInstructionControlFlag::Conditional;
+    if (V == Exceptional)
+      Block.ExceptionalSuccs.push_back({-1, 0});
+    if (V == MissingEdge)
+      Block.Succs.push_back(99);
+    if (V == UnknownJump)
+      Callee.UnsafeIndirectBranchAddresses.insert(0x2002);
+    if (V == OtherRoot)
+      Callee.ModuleAnalysisRoots.insert(0x2002);
+    if (V == Truncated)
+      Callee.TruncatedPathAddresses.push_back(0x2006);
+    if (V == AnalysisOnly)
+      Callee.AnalysisOnly = true;
+    if (V == BadSlice)
+      Block.InstructionBoundaries.front().OpCount = 8;
+    const auto Proof = armUnreadTailArguments(Caller, [&](va_t Target) {
+      EXPECT_EQ(Target, Callee.Entry);
+      return Callee;
+    });
+    const auto It = Proof.find(Callee.Entry);
+    EXPECT_EQ(It != Proof.end() && (It->second & (GPRFamilyMask{1} << 3)),
+              V == Full);
+    if (It != Proof.end())
+      EXPECT_EQ(It->second & (GPRFamilyMask{1} << 1), 0u);
+  }
 }
 
 TEST(CallRegisterUnread, CpuidVendorLeafKeepsThePhysicalSubleafObservation) {

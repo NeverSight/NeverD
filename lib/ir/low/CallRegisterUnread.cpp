@@ -11,10 +11,13 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <deque>
 #include <map>
@@ -167,11 +170,10 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
   return true;
 }
 
-} // namespace
-
 std::map<va_t, GPRFamilyMask>
-proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
-  size_t Budget = limits::ir::kCallRegisterUnreadWork;
+proveUnreadInputs(const LocalRegisterEffectRefs &Funcs,
+                  GPRFamilyMask Candidates, GPRFamilyMask ReturnRegisters,
+                  size_t Budget) {
   if (!charge(Budget, Funcs.size()))
     return {};
   llvm::DenseMap<va_t, size_t> Indices;
@@ -217,6 +219,105 @@ proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
     }
   }
   std::map<va_t, GPRFamilyMask> Unread;
+  I = 0;
+  for (const auto &[Entry, Effect] : Funcs) {
+    const auto &Proof = Nodes[I++];
+    // Return transport is not represented as an observation. Admit those
+    // families only when the complete entry prefix destroys their entry bits.
+    if (const auto Mask =
+            Candidates & ~(ReturnRegisters & ~Proof.EntryKills) & ~Proof.Reads)
+      Unread.emplace_hint(Unread.end(), Entry, Mask);
+  }
+  return Unread;
+}
+
+/// Project physical ARM argument reads into the register-flow solver. Keep
+/// one step per block between calls: a read before a definite write always
+/// observes the incoming word, even if it only takes a byte of that word.
+bool armArgumentEffect(const LowFunc &Func, LocalRegisterEffect &Effect,
+                       size_t &Budget) {
+  if (Func.AnalysisOnly ||
+      !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)) ||
+      Func.Blocks.empty() || Func.Blocks.front().StartAddr != Func.Entry ||
+      !charge(Budget, Func.Blocks.size()))
+    return false;
+  const auto &TRI = getTargetRegInfo(Arch::ARM);
+  const auto Registers = TRI.IntParamRegs;
+  llvm::DenseMap<int, size_t> Index;
+  for (const auto &[I, Block] : llvm::enumerate(Func.Blocks))
+    Index.try_emplace(Block.Id, I);
+  Effect.Blocks.resize(Func.Blocks.size());
+  for (const auto &[I, Block] : llvm::enumerate(Func.Blocks)) {
+    if (!Block.hasInstructionBoundaries() || !Block.ExceptionalSuccs.empty() ||
+        !charge(Budget, Block.Ops.size()) ||
+        !charge(Budget, Block.Succs.size()) ||
+        !charge(Budget, Block.InstructionBoundaries.size()))
+      return false;
+    auto &Flow = Effect.Blocks[I];
+    for (int Id : Block.Succs) {
+      const auto Found = Index.find(Id);
+      if (Found == Index.end())
+        return false;
+      Flow.Succs.push_back(Found->second);
+    }
+    const auto &Last = Block.InstructionBoundaries.back();
+    if (Block.Succs.empty() && Last.Control != LowInstructionControl::Return &&
+        Last.Control != LowInstructionControl::TailCall)
+      return false;
+    if (Last.Control == LowInstructionControl::Branch &&
+        hasLowInstructionControlFlag(Last.ControlFlags,
+                                     LowInstructionControlFlag::Conditional) &&
+        Block.Succs.size() != 2)
+      return false;
+
+    RegisterStep Step;
+    for (const auto &Insn : Block.InstructionBoundaries) {
+      const auto Ops = checkedInstructionOperations(Block, Insn);
+      if (!Ops || Insn.Control == LowInstructionControl::Terminator)
+        return false;
+      const bool Guarded = hasLowInstructionControlFlag(
+          Insn.ControlFlags, LowInstructionControlFlag::Conditional);
+      for (const LowOp &Op : *Ops) {
+        if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR ||
+            Op.Opcode == NdOp::INDIR_CALL)
+          return false;
+        for (unsigned N = 0; N < Op.NumInputs; ++N) {
+          const NdVar &V = Op.Inputs[N];
+          if (!V.isReg())
+            continue;
+          for (const auto &[K, Reg] : llvm::enumerate(Registers))
+            if (!(Step.Kills & (GPRFamilyMask{1} << K)) &&
+                V.Offset < Reg + TRI.PointerSize &&
+                (V.Offset >= Reg || Reg - V.Offset < V.Size))
+              Step.Reads[K] = TRI.PointerSize;
+        }
+        if (Op.Opcode == NdOp::CALL) {
+          if (Guarded || !Op.NumInputs || !Op.Inputs[0].isConst() ||
+              !charge(Budget))
+            return false;
+          Flow.Steps.push_back(Step);
+          Step = {};
+          Step.Callee = Op.Inputs[0].Offset;
+          Step.TailCallee = Insn.Control == LowInstructionControl::TailCall;
+          Flow.Steps.push_back(Step);
+          Step = {};
+          continue;
+        }
+        if (!Guarded && Op.Output.isReg() && Op.Output.Size == TRI.PointerSize)
+          for (const auto &[K, Reg] : llvm::enumerate(Registers))
+            if (Op.Output.Offset == Reg)
+              Step.Kills |= GPRFamilyMask{1} << K;
+      }
+    }
+    Flow.Steps.push_back(Step);
+  }
+  return true;
+}
+
+} // namespace
+
+std::map<va_t, GPRFamilyMask>
+proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
   // The register-flow body deliberately omits implicit return transport and
   // ordinary SP accesses. Never publish their absence as an observation proof.
   const auto &TRI = getTargetRegInfo(Arch::X64);
@@ -230,16 +331,72 @@ proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
              llvm::is_contained(TRI.IntReturnRegs, Register))
       ReturnRegisters |= GPRFamilyMask{1} << Family;
   }
-  I = 0;
-  for (const auto &[Entry, Effect] : Funcs) {
-    const auto &Proof = Nodes[I++];
-    // Return transport is not represented as an observation. Admit those
-    // families only when the complete entry prefix destroys their entry bits.
-    if (const auto Mask =
-            Candidates & ~(ReturnRegisters & ~Proof.EntryKills) & ~Proof.Reads)
-      Unread.emplace_hint(Unread.end(), Entry, Mask);
+  return proveUnreadInputs(Funcs, Candidates, ReturnRegisters,
+                           limits::ir::kCallRegisterUnreadWork);
+}
+
+std::map<va_t, GPRFamilyMask>
+armUnreadTailArguments(llvm::ArrayRef<LowFunc> Functions,
+                       llvm::function_ref<LowFunc(va_t)> ReadOmitted) {
+  // The argument PHI proof only runs on functions containing a selection.
+  // Check for a tail first, before looking through any operations.
+  std::map<va_t, const LowFunc *> Targets;
+  for (const LowFunc &F : Functions) {
+    bool HasSelect = false;
+    for (const LowBlock &Block : F.Blocks) {
+      if (!Block.hasInstructionBoundaries())
+        continue;
+      const auto &Last = Block.InstructionBoundaries.back();
+      if (Last.Control != LowInstructionControl::TailCall)
+        continue;
+      if (!HasSelect) {
+        HasSelect = llvm::any_of(F.Blocks, [](const LowBlock &B) {
+          return llvm::any_of(
+              B.Ops, [](const LowOp &Op) { return Op.Opcode == NdOp::SELECT; });
+        });
+        if (!HasSelect)
+          break;
+      }
+      if (const auto Ops = checkedInstructionOperations(Block, Last))
+        for (const LowOp &Op : *Ops)
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
+            Targets.try_emplace(Op.Inputs[0].Offset, nullptr);
+    }
   }
-  return Unread;
+  if (Targets.empty())
+    return {};
+  for (const LowFunc &F : Functions)
+    if (auto Found = Targets.find(F.Entry); Found != Targets.end())
+      Found->second = &F;
+  size_t Budget = limits::ir::kCallRegisterUnreadWork;
+  if (!charge(Budget, Targets.size()))
+    return {};
+  std::vector<LocalRegisterEffect> Effects;
+  Effects.reserve(Targets.size());
+  LocalRegisterEffectRefs Refs;
+  for (const auto &[Entry, Body] : Targets) {
+    LowFunc Omitted;
+    if (!Body)
+      Omitted = ReadOmitted(Entry);
+    const LowFunc &F = Body ? *Body : Omitted;
+    if (F.Entry != Entry || F.Blocks.empty())
+      continue;
+    auto &Effect = Effects.emplace_back();
+    if (armArgumentEffect(F, Effect, Budget))
+      Refs.emplace_hint(Refs.end(), Entry, &Effect);
+    else
+      Effects.pop_back();
+    if (!Budget)
+      return {};
+  }
+  const auto &TRI = getTargetRegInfo(Arch::ARM);
+  GPRFamilyMask Candidates = 0, Returns = 0;
+  for (const auto &[K, Reg] : llvm::enumerate(TRI.IntParamRegs)) {
+    Candidates |= GPRFamilyMask{1} << K;
+    if (TRI.isReturnReg(Reg))
+      Returns |= GPRFamilyMask{1} << K;
+  }
+  return proveUnreadInputs(Refs, Candidates, Returns, Budget);
 }
 
 } // namespace neverd

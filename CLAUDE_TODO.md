@@ -823,11 +823,6 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
-- **Thumb: an outgoing tail call keeps an extra incoming register.** In
-  clang's optimized Thumb Lua, `lua_setlocal` takes three parameters after
-  the IT-block fold. `lua_getlocal` still takes four. Its NULL-debug-record
-  path tail-calls the three-parameter `luaF_getlocalname`. Check which
-  outgoing registers the tail-call summary observes on that path.
 - **ARM: a call through the PLT to the image's own routine is opaque.**
   A clang Thumb Lua calls its own exported `luaL_optinteger` and
   `lua_pushinteger` through their PLT entries, which get no summary:

@@ -481,6 +481,25 @@ public:
     return std::nullopt;
   }
 
+  /// Evidence is tied to the original direct transfer. A changed target,
+  /// a prototype or an omitted callee cannot prove the argument unused.
+  bool tailIgnores(const MedOp &Op, uint64_t Register, uint16_t Bytes) const {
+    if (!Op.IsTailCall || Op.Opcode != NdOp::CALL || !Op.CallSiteId ||
+        !Op.NumInputs || !Op.Inputs[0].isConst() || Op.SourceCallHint)
+      return false;
+    const auto It = Func.CallUnreadRegisters.find(Op.CallSiteId);
+    if (It == Func.CallUnreadRegisters.end() ||
+        It->second.Target != Op.Inputs[0].ConstVal ||
+        It->second.Instruction != Op.Addr ||
+        It->second.OriginSeq != Op.OriginSeq)
+      return false;
+    const auto &TRI = getTargetRegInfo(Arch::ARM);
+    for (const auto &[K, Reg] : llvm::enumerate(TRI.IntParamRegs))
+      if (Reg == Register && Bytes <= TRI.PointerSize)
+        return (It->second.Families & (uint32_t{1} << K)) != 0;
+    return false;
+  }
+
   /// Whether nothing observes \p Value, from operation \p FirstOp of the
   /// block at \p At on, on any way that starts where \p Edge holds.  What
   /// is computed from it only by operations that compute (onlyComputes)
@@ -631,7 +650,12 @@ public:
         }
         case NdOp::CALL:
         case NdOp::INDIR_CALL:
-          if (In || (Op.CalleeRegisterArgs < 0 && !W.Registers.empty()))
+          if (In || (Op.CalleeRegisterArgs < 0 &&
+                     llvm::any_of(
+                         W.Registers,
+                         [&](const auto &R) {
+                           return !tailIgnores(Op, R.first, R.second);
+                         })))
             return false;
           break;
         case NdOp::INTRINSIC:

@@ -781,6 +781,57 @@ TEST(MedDominatedSelects, AnEntryFlagCopyCanPrecedeAnARMArgumentCopy) {
   }
 }
 
+TEST(MedDominatedSelects, OnlyTheOriginalTailCanUseAnUnreadArgumentProof) {
+  enum class Variant {
+    Original,
+    DifferentSite,
+    DifferentTarget,
+    DifferentSequence,
+    DifferentAddress,
+    OtherRegister,
+    ExplicitRead,
+    Indirect,
+    Ordinary
+  };
+  for (const auto V :
+       {Variant::Original, Variant::DifferentSite, Variant::DifferentTarget,
+        Variant::DifferentSequence, Variant::DifferentAddress,
+        Variant::OtherRegister, Variant::ExplicitRead, Variant::Indirect,
+        Variant::Ordinary}) {
+    SCOPED_TRACE(static_cast<int>(V));
+    ThumbArgumentMerge F(4, /*Backedge=*/false);
+    MedBlock &Merge = F.Func.Blocks[1];
+    const MedVar Zero = MedVar::makeConst(0, 4);
+    Merge.Ops.push_back(
+        operation(NdOp::SELECT, value(11, 4), {F.Repeat, Zero, F.Merged}));
+    MedOp Call = operation(NdOp::CALL, {}, {MedVar::makeConst(0x3000, 4)});
+    Call.IsTailCall = V != Variant::Ordinary;
+    Call.Addr = 0x1014;
+    Call.OriginSeq = 2;
+    Call.CallSiteId = 1;
+    F.Func.CallUnreadRegisters[Call.CallSiteId] = {
+        0x3000, Call.Addr, Call.OriginSeq,
+        uint32_t{1} << (V == Variant::OtherRegister ? 2 : 3)};
+    if (V == Variant::DifferentSite)
+      ++Call.CallSiteId;
+    if (V == Variant::DifferentTarget)
+      Call.Inputs[0].ConstVal += 4;
+    if (V == Variant::DifferentSequence)
+      ++Call.OriginSeq;
+    if (V == Variant::DifferentAddress)
+      Call.Addr += 2;
+    if (V == Variant::ExplicitRead)
+      Call.addInput(F.Merged);
+    if (V == Variant::Indirect)
+      Call.Opcode = NdOp::INDIR_CALL;
+    Merge.Ops.push_back(Call);
+    Merge.Ops.push_back(ret(Zero));
+    EXPECT_EQ(foldUnobservedPhiArms(F.Func), V == Variant::Original);
+    EXPECT_EQ(Merge.Phis.front().Args.front().second.isConst(),
+              V == Variant::Original);
+  }
+}
+
 TEST(MedDominatedSelects, LoopCarriedArgumentIsReadOnTheNextIteration) {
   for (bool UsePhiDirectly : {false, true}) {
     SCOPED_TRACE(UsePhiDirectly);

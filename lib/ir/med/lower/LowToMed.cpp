@@ -2206,11 +2206,14 @@ MedFunc LowToMedConverter::convertFunction(
             MOp.Output.Size = 0;
           }
         }
-      if (CallUnreadGPRs && TheArch == Arch::X64 && LOp.Opcode == NdOp::CALL &&
-          MOp.Opcode == NdOp::CALL && LOp.NumInputs &&
-          LOp.Inputs[0].isConst() && MOp.NumInputs && MOp.Inputs[0].isConst() &&
+      if (CallUnreadGPRs &&
+          ((TheArch == Arch::X64 && !TailCall) ||
+           (TheArch == Arch::ARM && TailCall)) &&
+          LOp.Opcode == NdOp::CALL && MOp.Opcode == NdOp::CALL &&
+          LOp.NumInputs && LOp.Inputs[0].isConst() && MOp.NumInputs &&
+          MOp.Inputs[0].isConst() &&
           MOp.Inputs[0].ConstVal == LOp.Inputs[0].Offset &&
-          !CallArgumentsFrom && !TailCall) {
+          !CallArgumentsFrom) {
         const va_t Target = LOp.Inputs[0].Offset;
         if (CallSummaryKeysRead)
           CallSummaryKeysRead->insert(Target);
