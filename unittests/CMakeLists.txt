@@ -325,6 +325,12 @@ target_include_directories(NeverDLocalTypesDebugContextTests PRIVATE
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
 
 if(TARGET neverd AND Python3_EXECUTABLE)
+  add_test(NAME NeverDArm64LinuxAddresses
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_addresses.py"
+      --neverd $<TARGET_FILE:neverd>)
+  set_tests_properties(NeverDArm64LinuxAddresses PROPERTIES
+    LABELS "NeverDArm64LinuxAddresses")
   add_test(NAME NeverDArm64LinuxAlternatives
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_alternatives.py"

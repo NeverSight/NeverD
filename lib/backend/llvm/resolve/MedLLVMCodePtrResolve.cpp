@@ -28,16 +28,19 @@
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/MachO/FunctionBody.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
@@ -4367,6 +4370,61 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
           !SlotRoles.SawCode && !SlotRoles.SawImport &&
           !SlotRoles.SawRuntimeCallable &&
           IsWritableNullField(*SlotRoles.Slots.begin()))
+        return getVar(V, Builder);
+
+      // arm64 nVHE's __hyp_pa(fn) adds a live scalar displacement to a
+      // function address. The displacement shares a segment with relocated
+      // pointers but is not a pointer slot. Keep the ADD in the source view
+      // only when both operands have independent, exact image evidence.
+      const auto IsNVHEPhysicalEntry = [&]() {
+        if (!usesOriginalImageStorage() || TargetArch != Arch::AArch64 ||
+            !Img->AArch64LinuxKernel || !Img->isELF() || Width != 8 ||
+            !SlotRoles.Complete || SlotRoles.Slots.size() != 1 ||
+            !SlotRoles.SawUnknown || SlotRoles.SawConflict || !SlotRoles.Load ||
+            SlotRoles.ValueAdjustment == 0)
+          return false;
+        const MedOp *Add = lookupDef(V);
+        if (!Add || Add->Opcode != NdOp::INT_ADD || Add->NumInputs != 2 ||
+            Add->Output.Size != Width)
+          return false;
+        const unsigned Index = Add->Inputs[0].isConst() ? 0 : 1;
+        const MedVar &Entry = Add->Inputs[Index];
+        MedVar Address = SlotRoles.Load->Inputs[0];
+        // Folding the address can leave its COPY immediately before LOAD.
+        // Keep the constant's provenance as well as its bits.
+        if (!Address.isConst()) {
+          const MedOp *Copy = lookupDef(Address);
+          if (!Copy || Copy->Opcode != NdOp::COPY || Copy->NumInputs != 1 ||
+              Copy->Output.Size != Width || Address.Size != Width)
+            return false;
+          Address = Copy->Inputs[0];
+        }
+        const va_t Slot = *SlotRoles.Slots.begin();
+        if (Add->Inputs[1 - Index] != SlotRoles.Load->Output ||
+            !Entry.isConst() || Entry.Size != Width ||
+            Entry.ConstVal != SlotRoles.ValueAdjustment ||
+            (Entry.AddressOwnerVA != InvalidVA &&
+             Entry.AddressOwnerVA != Entry.ConstVal) ||
+            !isExactAddressProvenance(Entry.Provenance) ||
+            isDataAddressProvenance(Entry.Provenance) || !Address.isConst() ||
+            Address.Size != Width || Address.ConstVal != Slot ||
+            (Address.AddressOwnerVA != InvalidVA &&
+             Address.AddressOwnerVA != Slot) ||
+            !isExactAddressProvenance(Address.Provenance) ||
+            isCodeAddressProvenance(Address.Provenance))
+          return false;
+        if (Img->AArch64LinuxKernel->HypPhysvirtOffset != Slot ||
+            !llvm::is_contained(Img->ExactDataObjects,
+                                ExactDataObjectExtent{Slot, Width}) ||
+            Slot < Width - 1 || Slot > InvalidVA - Width ||
+            hasRelocationProvenanceIn(*Img, Slot - (Width - 1), Slot + Width))
+          return false;
+        const Symbol *Function = imageFunctionSymbolsAt(Entry.ConstVal).first;
+        return Function && Function->Origin == NameOrigin::Stated &&
+               !Function->IsBoundaryGuess &&
+               llvm::StringRef(Function->Name).starts_with("__kvm_nvhe_");
+      };
+      if (IsNVHEPhysicalEntry())
         return getVar(V, Builder);
 
       if (!FatalCodePointerResolution && !FatalDataPointerResolution) {

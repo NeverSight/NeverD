@@ -335,6 +335,22 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
                                      "sleep_stack_data"))}};
   } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
     Hint.ReturnType = U32;
+  } else if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitch) {
+    Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("rq"));
+    Hint.Parameters = {
+        {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::HRTimerCancel) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {
+        {"timer", NdType::makePtr(NdType::makeNamedRecord("hrtimer"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"preempt", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::FortifyPanic) {
+    auto Character = NdType::makeInt(1, false);
+    Character->SourceName = "char";
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"name", NdType::makePtr(Character)}};
   } else if (ABI == AArch64LinuxRoutineABI::TraceCPUIdle) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"state", U32}, {"cpu_id", U32}};

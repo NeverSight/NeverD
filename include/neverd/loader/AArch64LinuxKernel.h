@@ -19,6 +19,7 @@
 
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace neverd {
@@ -116,7 +117,11 @@ enum class AArch64LinuxRoutineABI {
   TraceCPUIdle,
   SmcccSVECheck,
   SpectreBHBHasFirmwareMitigation,
-  NoReturnVoidFunction
+  NoReturnVoidFunction,
+  HRTimerCancel,
+  RCUNoteContextSwitch,
+  FortifyPanic,
+  FinishTaskSwitch
 };
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
@@ -182,6 +187,24 @@ struct AArch64LinuxKernelMetadata {
   /// an actual call target without promoting internal labels to functions.
   std::vector<std::pair<va_t, uint64_t>> EmbeddedData;
   std::vector<va_t> EmbeddedTextStarts;
+  /// Kernel linker reservations and section boundaries establish addresses
+  /// without establishing the presence of file-backed bytes.
+  struct LinkerAddress {
+    std::string Name;
+    uint64_t Addend = 0;
+  };
+  std::map<va_t, LinkerAddress> LinkerAddresses;
+  /// One-past the boot allocation when the header and _end agree.
+  va_t BootEnd = 0;
+  /// Half-open interval populated at boot before becoming read-only.
+  std::pair<va_t, va_t> ReadOnlyAfterInit{};
+  /// The kallsyms address base may be relocated at boot.
+  std::optional<va_t> KallsymsRelativeBase;
+  /// The nVHE s64 translation offset is initialized outside that interval.
+  std::optional<va_t> HypPhysvirtOffset;
+  /// Some kallsyms tables omit every nVHE symbol inside .hyp.rodata,
+  /// where the linker mixes boot writes with constants.
+  std::pair<va_t, va_t> UnnamedHypROData{};
   /// Non-warning BRK sites established by the image's Linux bug table.
   std::vector<va_t> FatalBugSites;
   va_t BugTableStart = 0;
@@ -192,6 +215,10 @@ struct AArch64LinuxKernelMetadata {
 };
 
 inline constexpr uint16_t kAArch64LinuxBugBreakCode = 0x800;
+
+/// The boot header's effective image size, or zero for an absent size or
+/// an unrecognized header.
+uint64_t aarch64LinuxImageSize(llvm::ArrayRef<uint8_t> Header);
 
 bool isAArch64LinuxKernelImage(const BinaryImage &Image);
 

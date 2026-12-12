@@ -12,6 +12,7 @@
 #include "ReadOnlyBytesIndex.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
@@ -190,6 +191,28 @@ bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
   if (!Seg || !Width || Seg->Size > InvalidVA - Seg->VA ||
       Width > Seg->Size - (Addr - Seg->VA))
     return false;
+  // arm64 EFI .text includes data that the kernel writes during boot.
+  // Its on-disk value cannot substitute for a load after initialization.
+  if (AArch64LinuxKernel) {
+    const auto Touches = [&](std::pair<va_t, va_t> Range) {
+      return Addr < Range.second && Addr + Width > Range.first;
+    };
+    if (Touches(AArch64LinuxKernel->ReadOnlyAfterInit) ||
+        Touches(AArch64LinuxKernel->UnnamedHypROData))
+      return false;
+    // Boot relocations and nVHE's translation word can live outside
+    // the main __ro_after_init interval. Keep adjacent constants foldable.
+    const auto TouchesWord = [&](std::optional<va_t> Slot) {
+      return Slot && Addr + Width > *Slot && (Addr < *Slot || Addr - *Slot < 8);
+    };
+    if (TouchesWord(AArch64LinuxKernel->KallsymsRelativeBase) ||
+        TouchesWord(AArch64LinuxKernel->HypPhysvirtOffset))
+      return false;
+    // The raw loader has no separate write permissions for embedded kernel
+    // data, including BSS already covered by a padded file.
+    if (Format == BinaryFormat::Raw && AArch64LinuxKernel->embeddedDataAt(Addr))
+      return false;
+  }
   // PE sections supply the mapping permissions. A contradictory normalized
   // segment cannot erase their write permission without a loader guarantee.
   if (Format == BinaryFormat::COFF && !Seg->ReadOnlyAfterRelocations)

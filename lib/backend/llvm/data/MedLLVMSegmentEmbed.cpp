@@ -18,6 +18,7 @@
 #include "neverd/backend/LLVMOriginalImageStorage.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/object/SectionNames.h"
 
@@ -75,11 +76,13 @@ bool MedLLVMEmitter::isOriginalImagePageBase(uint64_t Page) const {
     return false;
   uint64_t Begin = InvalidVA;
   bool ContainsReadableBytes = false;
+  bool HasLaterStorage = false;
   for (const Segment &Seg : Img->Segments) {
     const uint64_t Size = Seg.Size ? Seg.Size : Seg.Data.size();
     if (!Size)
       continue;
     Begin = std::min(Begin, Seg.VA);
+    HasLaterStorage |= Seg.VA > Page && Seg.isReadable();
     // A segment may start partway through the architectural page. ADRP
     // names that page before ADD reaches the segment's first byte; taking
     // this address does not read or invent bytes before the segment.
@@ -89,7 +92,14 @@ bool MedLLVMEmitter::isOriginalImagePageBase(uint64_t Page) const {
   }
   // The provider must preserve the page bits too, not just distances. This
   // representation can express that contract when its base is page aligned.
-  return ContainsReadableBytes && Begin <= Page && (Begin & 0xfff) == 0;
+  if (Begin > Page || (Begin & 0xfff) != 0)
+    return false;
+  // vmlinux reserves page directories between PT_LOADs. The span provides
+  // their address without making the gap a source of readable file bytes.
+  const auto &Kernel = Img->AArch64LinuxKernel;
+  return ContainsReadableBytes ||
+         (Kernel && (HasLaterStorage || Page <= Kernel->BootEnd) &&
+          Kernel->LinkerAddresses.contains(Page));
 }
 
 std::pair<llvm::GlobalVariable *, uint64_t>
@@ -115,6 +125,11 @@ MedLLVMEmitter::originalImageStorage(uint64_t OwnerVA) {
     Begin = std::min(Begin, Seg.VA);
     End = std::max(End, Seg.VA + Size);
   }
+  // The boot loader reserves the full allocation through _end, including
+  // initial page tables beyond the last ELF segment. Keep the original
+  // storage declaration consistent across all uses of this image.
+  if (Img->AArch64LinuxKernel)
+    End = std::max(End, Img->AArch64LinuxKernel->BootEnd);
   if (Begin >= End)
     return {nullptr, 0};
   const std::string Name =

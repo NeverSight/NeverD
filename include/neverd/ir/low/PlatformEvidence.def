@@ -61,6 +61,9 @@ NEVERD_PLATFORM_CLUE(LinuxLibraryName, ELF, 3,
                      "names of Linux system libraries")
 NEVERD_PLATFORM_CLUE(DarwinLibraryName, MachO, 3,
                      "names of Apple system libraries")
+// A verified image identifies the platform without a heuristic score.
+NEVERD_PLATFORM_CLUE(Arm64LinuxImage, ELF, 0,
+                     "arm64 Linux Image header and kallsyms")
 #undef NEVERD_PLATFORM_CLUE
 #endif
 

@@ -10,6 +10,7 @@
 #include "../../lib/loader/ReadOnlyBytesIndex.h"
 #include "gtest/gtest.h"
 
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/Limits.h"
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <future>
 #include <latch>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -58,6 +60,35 @@ BinaryImage codeImage() {
   Image.Sections.push_back(std::move(Section));
   Image.BaseRelocations.push_back({OperandVA, 3});
   return Image;
+}
+
+TEST(ReadOnlyBytes, KernelBootWritesOverlapReadOnlyEFIText) {
+  auto Image = codeImage();
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.BaseRelocations.clear();
+  auto Metadata = std::make_shared<AArch64LinuxKernelMetadata>();
+  constexpr va_t Slot = TextVA + 0x40;
+  constexpr va_t KallsymsBase = TextVA + 0x60;
+  constexpr va_t HypOffset = TextVA + 0x80;
+  Metadata->ReadOnlyAfterInit = {Slot, Slot + 8};
+  Metadata->KallsymsRelativeBase = KallsymsBase;
+  Metadata->HypPhysvirtOffset = HypOffset;
+  Metadata->UnnamedHypROData = {TextVA + 0xA0, TextVA + 0xE0};
+  Image.AArch64LinuxKernel = Metadata;
+  for (va_t Word : {Slot, KallsymsBase, HypOffset}) {
+    EXPECT_TRUE(readImmutableImageScalar(Image, Word - 8, 8));
+    EXPECT_FALSE(readImmutableImageScalar(Image, Word - 4, 8));
+    EXPECT_FALSE(readImmutableImageScalar(Image, Word, 8));
+    EXPECT_FALSE(readImmutableImageScalar(Image, Word + 4, 8));
+    EXPECT_TRUE(readImmutableImageScalar(Image, Word + 8, 8));
+    EXPECT_NE(Image.readVA(Word, 8), nullptr);
+  }
+  EXPECT_TRUE(readImmutableImageScalar(Image, TextVA + 0x98, 8));
+  EXPECT_FALSE(readImmutableImageScalar(Image, TextVA + 0x9C, 8));
+  EXPECT_FALSE(readImmutableImageScalar(Image, TextVA + 0xB8, 8));
+  EXPECT_FALSE(readImmutableImageScalar(Image, TextVA + 0xDC, 8));
+  EXPECT_TRUE(readImmutableImageScalar(Image, TextVA + 0xE0, 8));
 }
 
 TEST(ReadOnlyBytes, LinkedPE32InitializersKeepWritableDataFileScoped) {

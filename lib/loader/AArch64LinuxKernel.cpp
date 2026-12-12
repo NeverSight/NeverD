@@ -14,13 +14,16 @@
 
 #include "AArch64LinuxKallsyms.h"
 
+#include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/object/SectionNames.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -172,6 +175,54 @@ std::optional<int64_t> branchDisplacement(uint32_t Word) {
   return branch::a64ConditionalBranchDisplacement(Word);
 }
 
+struct ColdFragment {
+  const Symbol *Part = nullptr;
+  const Symbol *Owner = nullptr;
+};
+
+// The machine function splitter emits a non-function label with its own
+// FDE. That frame starts in the middle of the owner's invocation. Require
+// a jump to the label and a jump back inside the same function.
+bool continuesKernelFrame(const BinaryImage &Image, const Symbol &Hot,
+                          const Symbol &Cold) {
+  if (!Hot.Size || !Cold.Size ||
+      ((Hot.Addr | Hot.Size | Cold.Addr | Cold.Size) & 3) ||
+      Hot.Size > InvalidVA - Hot.Addr || Cold.Size > InvalidVA - Cold.Addr ||
+      (Hot.Addr < Cold.Addr + Cold.Size && Cold.Addr < Hot.Addr + Hot.Size) ||
+      !llvm::binary_search(Image.KnownCodeRanges,
+                           std::pair{Cold.Addr, Cold.Addr + Cold.Size}))
+    return false;
+  const auto *Code = fileBytes(Image, Hot.Addr, Hot.Size, true);
+  const auto *Part = fileBytes(Image, Cold.Addr, Cold.Size, true);
+  if (!Code || !Part ||
+      isFunctionEntryMarkerWordAArch64(readLE<uint32_t>(Part)))
+    return false;
+  bool Enters = false;
+  for (uint64_t I = 0; I < Hot.Size; I += 4) {
+    const auto Word = readLE<uint32_t>(Code + I);
+    if (const auto Delta = branchDisplacement(Word)) {
+      const auto Target = relativeAddress(Hot.Addr + I, *Delta);
+      if (!Target || *Target - Cold.Addr >= Cold.Size)
+        continue;
+      if (branch::A64BranchOrLink.matches(Word) && (Word >> 31))
+        return false;
+      Enters |= *Target == Cold.Addr;
+    }
+  }
+  if (!Enters)
+    return false;
+  for (uint64_t I = 0; I < Cold.Size; I += 4) {
+    const auto Word = readLE<uint32_t>(Part + I);
+    if (branch::A64BranchOrLink.matches(Word) && !(Word >> 31)) {
+      const auto Target =
+          relativeAddress(Cold.Addr + I, branch::a64BranchDisplacement(Word));
+      if (Target && *Target > Hot.Addr && *Target - Hot.Addr < Hot.Size)
+        return true;
+    }
+  }
+  return false;
+}
+
 bool hasControlTransfer(uint32_t Word) {
   return isAArch64BlockEndWord(Word) || branchDisplacement(Word).has_value() ||
          (Word & 0xfe000000u) == 0xd6000000u;
@@ -180,28 +231,30 @@ bool hasControlTransfer(uint32_t Word) {
 struct LinuxRelease {
   bool Linux510 = false;
   bool Android12 = false;
+  bool AndroidCommon = false;
 };
 
 LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
-  constexpr llvm::StringLiteral Prefix("Linux version 5.10.");
-  const auto *Bytes = fileBytes(Image, Address, Prefix.size() + 1);
-  if (!Bytes)
+  const auto *Seg = Image.getSegmentFor(Address);
+  if (!Seg)
     return {};
-  const llvm::StringRef Banner(reinterpret_cast<const char *>(Bytes),
-                               Prefix.size() + 1);
-  if (!Banner.starts_with(Prefix) || Banner.back() < '0' || Banner.back() > '9')
+  const uint64_t Offset = Address - Seg->VA;
+  const uint64_t End = std::min<uint64_t>(Seg->FileSz, Seg->Data.size());
+  if (Offset >= End)
     return {};
-  va_t Suffix = Address + Prefix.size();
-  while (const auto *Byte = fileBytes(Image, Suffix, 1)) {
-    if (*Byte < '0' || *Byte > '9')
-      break;
-    ++Suffix;
-  }
-  constexpr llvm::StringLiteral Android("-android12-");
-  const auto *Flavor = fileBytes(Image, Suffix, Android.size());
-  return {true,
-          Flavor && llvm::StringRef(reinterpret_cast<const char *>(Flavor),
-                                    Android.size()) == Android};
+  llvm::StringRef Banner(
+      reinterpret_cast<const char *>(Seg->Data.data() + Offset), End - Offset);
+  unsigned Major, Minor, Patch, Android;
+  if (!Banner.consume_front("Linux version ") ||
+      Banner.consumeInteger(10, Major) || !Banner.consume_front(".") ||
+      Banner.consumeInteger(10, Minor) || !Banner.consume_front(".") ||
+      Banner.consumeInteger(10, Patch))
+    return {};
+  const bool Linux510 = Major == 5 && Minor == 10;
+  const bool Common = Banner.consume_front("-android") &&
+                      !Banner.consumeInteger(10, Android) &&
+                      Banner.starts_with("-");
+  return {Linux510, Linux510 && Common && Android == 12, Common};
 }
 
 struct KVMHostService {
@@ -714,6 +767,35 @@ void publishAlternativeEntries(BinaryImage &Image,
   }
 }
 
+// For a complete Image ending at _edata, only the linker-delimited BSS
+// inside the boot allocation has known zero-fill semantics. Leave alignment
+// gaps and the page tables outside it unmapped.
+void mapRawBSS(BinaryImage &Image, const linux_arm64::KernelSymbols &Symbols,
+               uint64_t ImageSize) {
+  if (!Symbols.EData || *Symbols.EData - Image.Base != Image.Raw.size() ||
+      !Symbols.BSSStart || !Symbols.BSSStop)
+    return;
+  const va_t Begin = *Symbols.BSSStart, End = *Symbols.BSSStop;
+  if (Begin < *Symbols.EData || Begin >= End ||
+      ImageSize > InvalidVA - Image.Base || End > Image.Base + ImageSize)
+    return;
+
+  Segment BSS;
+  BSS.Name = section_names::elf::Bss;
+  BSS.VA = Begin;
+  BSS.Size = End - Begin;
+  BSS.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  if (BSS.Size <= limits::kMaxSegmentZeroFill)
+    BSS.Data.resize(static_cast<size_t>(BSS.Size), 0);
+  Section Sec;
+  Sec.Name = Sec.SegmentName = BSS.Name;
+  Sec.VA = BSS.VA;
+  Sec.Size = BSS.Size;
+  Sec.Flags = BSS.Flags;
+  Image.Segments.push_back(std::move(BSS));
+  Image.Sections.push_back(std::move(Sec));
+}
+
 } // namespace
 
 llvm::ArrayRef<AArch64LinuxAlternativeTransfer>
@@ -808,6 +890,13 @@ aarch64LinuxPhysicalPatches(const BinaryImage &Image, va_t Begin, va_t End) {
   return Patches;
 }
 
+uint64_t aarch64LinuxImageSize(llvm::ArrayRef<uint8_t> Header) {
+  if (Header.size() < 64 ||
+      readLE<uint32_t>(Header.data() + MagicOffset) != ImageMagic)
+    return 0;
+  return readLE<uint64_t>(Header.data() + 16);
+}
+
 bool isAArch64LinuxKernelImage(const BinaryImage &Image) {
   return Image.Arch == Arch::AArch64 &&
          (Image.Format == BinaryFormat::Raw ||
@@ -852,15 +941,61 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     return;
   AArch64LinuxKernelMetadata Metadata;
   LinuxRelease Release;
+  // Linker assignments can inherit the preceding section's type. They
+  // establish a single address, not the contents of a loadable segment.
+  const auto recordAddress = [&](va_t Address, const std::string &Name,
+                                 uint64_t Size, uint64_t Extent = 0) {
+    if (Address < Image.Base || (Address == Image.Base) != (Name == "_text") ||
+        Size < 4096 || Size > InvalidVA - Image.Base)
+      return;
+    const va_t End = Image.Base + Size;
+    if (Address > End || Extent > End - Address)
+      return;
+    const auto *Seg = Image.getSegmentFor(Address);
+    if (Seg && !Seg->isReadable())
+      return;
+    if (Name == "_end") {
+      if (Address != End)
+        return;
+      Metadata.BootEnd = End;
+    } else if (linux_arm64::isVectorTable(Name)) {
+      if (Address % 2048 || !Seg || !Seg->isExecutable() ||
+          Extent > Seg->Size - (Address - Seg->VA))
+        return;
+    } else if (Name == "kallsyms_names") {
+      if (!Seg || Address % 8)
+        return;
+    } else if (Name == "__hibernate_exit_text_start" ||
+               Name == "__hyp_text_start") {
+      if (!Seg || !Seg->isExecutable())
+        return;
+    } else if (Name == "_einittext" || Name == "__hibernate_exit_text_end" ||
+               Name == "__hyp_text_end" || Name == "__bss_stop" ||
+               Name == "__kvm_nvhe___per_cpu_end") {
+      if (!Image.getSegmentFor(Address - 1))
+        return;
+    } else if (Address % 4096 || End - Address < 4096) {
+      return;
+    }
+    using Link = AArch64LinuxKernelMetadata::LinkerAddress;
+    Metadata.LinkerAddresses.try_emplace(Address, Link{Name});
+    // Vector selection can publish the table's one-past address. Only a
+    // sized symbol provides the bound, never a nearby label or padding.
+    if (Extent && Name == "__bp_harden_el1_vectors" && Extent % 2048 == 0)
+      Metadata.LinkerAddresses.try_emplace(Address + Extent,
+                                           Link{Name, Extent});
+  };
   const auto knownABI = [&](AArch64LinuxRoutineABI ABI) {
     // Android common 5.10 derives the instruction width from the vCPU.
     if (ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32)
       return Release.Android12;
+    // Android common keeps the single mm_struct * argument through 6.18.
+    if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext)
+      return Release.Linux510 || Release.AndroidCommon;
     // These signatures differ across Linux releases. Bind their 5.10 forms
     // when the banner identifies that ABI.
     return Release.Linux510 ||
-           (ABI != AArch64LinuxRoutineABI::SwitchMemoryContext &&
-            ABI != AArch64LinuxRoutineABI::ApplyAlternatives &&
+           (ABI != AArch64LinuxRoutineABI::ApplyAlternatives &&
             ABI != AArch64LinuxRoutineABI::PSCICpuSuspendEnter &&
             ABI != AArch64LinuxRoutineABI::KVMHypMappings &&
             ABI != AArch64LinuxRoutineABI::KVMTimerReadSysreg &&
@@ -913,8 +1048,9 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     if (!Alt && !Bugs && !Jumps && !BootImage)
       return;
     std::optional<va_t> Start, End, BugStart, BugEnd;
-    std::optional<va_t> JumpStart, JumpEnd;
+    std::optional<va_t> JumpStart, JumpEnd, ReadOnlyStart, ReadOnlyEnd;
     const Symbol *HostCalls = nullptr;
+    llvm::DenseMap<llvm::StringRef, ColdFragment> ColdParts;
     for (const Symbol &Sym : Image.Symbols) {
       if (Sym.Origin != NameOrigin::Stated)
         continue;
@@ -932,10 +1068,20 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
         JumpStart = Sym.Addr;
       else if (Sym.Name == "__stop___jump_table")
         JumpEnd = Sym.Addr;
+      else if (Sym.Name == "__start_ro_after_init")
+        ReadOnlyStart = Sym.Addr;
+      else if (Sym.Name == "__end_ro_after_init")
+        ReadOnlyEnd = Sym.Addr;
       else if (Sym.Name == "linux_banner" && !Sym.IsFunc)
         Release = linuxReleaseAt(Image, Sym.Addr);
       else if (Sym.Size && nvheSymbolName(Sym.Name) == "host_hcall")
         HostCalls = &Sym;
+      else if (!Sym.IsFunc && Sym.Size && Sym.Name.ends_with(".cold")) {
+        const auto [It, Unique] = ColdParts.try_emplace(
+            llvm::StringRef(Sym.Name).drop_back(5), ColdFragment{&Sym});
+        if (!Unique)
+          It->second.Part = nullptr;
+      }
     }
     if (BootImage && Start && End && *Start <= *End) {
       if (*Start != *End)
@@ -943,6 +1089,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     } else if (Alt)
       readAlternatives(Image, Alt->VA, Alt->Size, Metadata);
     if (BootImage) {
+      if (ReadOnlyStart && ReadOnlyEnd && *ReadOnlyStart < *ReadOnlyEnd)
+        Metadata.ReadOnlyAfterInit = {*ReadOnlyStart, *ReadOnlyEnd};
       if (HostCalls)
         readKVMHostCalls(Image, *HostCalls, Image.Symbols, Metadata);
       if (BugStart && BugEnd)
@@ -953,12 +1101,37 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
         readJumpTable(Image, *JumpStart, *JumpEnd, Metadata);
       else if (Jumps && Jumps->Size <= InvalidVA - Jumps->VA)
         readJumpTable(Image, Jumps->VA, Jumps->VA + Jumps->Size, Metadata);
+      const auto *Header = Image.readVA(Image.Base, 64);
+      const uint64_t ImageSize =
+          Header ? aarch64LinuxImageSize({Header, 64}) : 0;
       for (Symbol &Sym : Image.Symbols)
-        if (!Sym.IsSection && Sym.Origin == NameOrigin::Stated)
+        if (!Sym.IsSection && Sym.Origin == NameOrigin::Stated) {
+          if (!Sym.IsFunc && Sym.Name == "kallsyms_relative_base" &&
+              (!Sym.Size || Sym.Size == 8) && Sym.Addr % 8 == 0 &&
+              fileBytes(Image, Sym.Addr, 8))
+            Metadata.KallsymsRelativeBase = Sym.Addr;
+          if (!Sym.IsFunc && Sym.Size == 8 &&
+              Sym.Name == "__kvm_nvhe_hyp_physvirt_offset")
+            Metadata.HypPhysvirtOffset = Sym.Addr;
+          if (Sym.IsFunc && !ColdParts.empty())
+            if (auto It = ColdParts.find(Sym.Name); It != ColdParts.end()) {
+              if (It->second.Owner)
+                It->second.Part = nullptr;
+              It->second.Owner = &Sym;
+            }
+          if (!Sym.IsFunc &&
+              ((!Sym.Size && linux_arm64::isLinkerAddress(Sym.Name)) ||
+               linux_arm64::isVectorTable(Sym.Name)))
+            recordAddress(Sym.Addr, Sym.Name, ImageSize, Sym.Size);
           if (const auto ABI = linux_arm64::routineABI(Sym.Name);
               ABI && (Sym.IsFunc || aarch64LinuxHasPhysicalEntry(*ABI)) &&
               registerRoutine(Sym.Name, Sym.Addr, Sym.Size, *ABI) && Sym.Size)
             Sym.IsFunc = true;
+        }
+      for (const auto &[Name, Fragment] : ColdParts)
+        if (Fragment.Part && Fragment.Owner &&
+            continuesKernelFrame(Image, *Fragment.Owner, *Fragment.Part))
+          Image.ContinuationCodeStarts.insert(Fragment.Part->Addr);
       publishUserReturnWork();
     }
   } else {
@@ -967,6 +1140,19 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     const auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base);
     if (!Symbols)
       return;
+    Metadata.KallsymsRelativeBase = Image.Base + Symbols->RelativeBaseField;
+    Metadata.HypPhysvirtOffset = Symbols->HypPhysvirtOffset;
+    Metadata.UnnamedHypROData = Symbols->UnnamedHypROData;
+    if (Symbols->ReadOnlyStart && Symbols->ReadOnlyEnd &&
+        *Symbols->ReadOnlyStart < *Symbols->ReadOnlyEnd)
+      Metadata.ReadOnlyAfterInit = {*Symbols->ReadOnlyStart,
+                                    *Symbols->ReadOnlyEnd};
+    const uint64_t ImageSize = aarch64LinuxImageSize(ImageBytes);
+    if (Image.Format == BinaryFormat::Raw &&
+        ImageBytes.size() == Image.Raw.size())
+      mapRawBSS(Image, *Symbols, ImageSize);
+    for (const auto &[Page, Name] : Symbols->LinkerAddresses)
+      recordAddress(Page, Name, ImageSize);
     if (Symbols->VersionBanner)
       Release = linuxReleaseAt(Image, *Symbols->VersionBanner);
     if (Symbols->KVMHostTable)
@@ -993,6 +1179,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     Symbols->forEachAddress(
         [&](va_t Begin, va_t End, linux_arm64::KernelAddressKind Kind) {
           if (Kind == linux_arm64::KernelAddressKind::Text) {
+            if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
+              return;
             if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
                 !Metadata.isReplacementStorage(Begin))
               Metadata.EmbeddedTextStarts.push_back(Begin);
@@ -1019,10 +1207,12 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     for (va_t Address = Start; Address != End; Address += 4)
       Hint = std::next(Image.DataInCode.emplace_hint(Hint, Address));
   }
-  if (Metadata.TableSize || !Metadata.RoutineABIs.empty() ||
-      !Metadata.KVMHostCalls.empty() || !Metadata.EmbeddedData.empty() ||
-      !Metadata.EmbeddedTextStarts.empty() || !Metadata.FatalBugSites.empty() ||
-      !Metadata.JumpLabels.empty())
+  if (!Metadata.LinkerAddresses.empty() || Metadata.ReadOnlyAfterInit.second ||
+      Metadata.KallsymsRelativeBase || Metadata.HypPhysvirtOffset ||
+      Metadata.UnnamedHypROData.second || Metadata.TableSize ||
+      !Metadata.RoutineABIs.empty() || !Metadata.KVMHostCalls.empty() ||
+      !Metadata.EmbeddedData.empty() || !Metadata.EmbeddedTextStarts.empty() ||
+      !Metadata.FatalBugSites.empty() || !Metadata.JumpLabels.empty())
     Image.AArch64LinuxKernel =
         std::make_shared<const AArch64LinuxKernelMetadata>(std::move(Metadata));
 }

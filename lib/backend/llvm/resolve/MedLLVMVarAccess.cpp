@@ -16,6 +16,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../AArch64LinuxAddress.h"
+
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
@@ -1249,6 +1251,19 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     if (isOriginalImagePageAddress(V))
       return materializeDataRelationConstant(V.ConstVal, V.Size, Builder,
                                              V.ConstVal);
+    // A completed ADRP + ADD can name an unaligned one-past linker
+    // boundary such as _einittext. Use the preceding region as owner
+    // when the boundary itself falls into a gap.
+    if (V.Provenance == ConstantAddressProvenance::Address &&
+        usesOriginalImageStorage() &&
+        linuxLinkerAddress(Img, V.ConstVal, V.Size, V.Provenance,
+                           V.AddressOwnerVA)) {
+      const bool OnePast =
+          (V.ConstVal & 0xfff) && !Img->getSegmentFor(V.ConstVal);
+      const va_t Owner = OnePast ? V.ConstVal - 1 : V.ConstVal;
+      return materializeDataRelationConstant(V.ConstVal, V.Size, Builder,
+                                             Owner);
+    }
 
     // Explicit scalar and remaining page-fragment occurrences never enter the
     // legacy value-global classifier.  A fragment is allowed to exist as an
