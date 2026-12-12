@@ -115,6 +115,53 @@ def make_report(before, after, before_path, after_path):
     return "\n".join(lines), failed
 
 
+def missing_measurement(row, label, kind, fallback):
+    request = row["requests"].get(kind, {})
+    missing = request.get("process_state", row["integrity"])
+    if missing == "passed":
+        missing = state(row, kind, kind)
+        if missing == "passed":
+            missing = fallback
+    return (row["name"], label, kind, missing, request.get("stop_reason") or row.get("error") or missing)
+
+
+def entry_comparison(reports, inventory):
+    kind = "callx-entry-closure"
+    lines, failed = [], []
+    for index, report in enumerate(reports, 1):
+        rows = report["artifacts"]
+        if not any(kind in row["requests"] for row in rows):
+            continue
+        runtime = report["identity"].get("callx_runtime_precondition") or "默认"
+        measured = closed = excluded = 0
+        for row in rows:
+            request = row["requests"].get(kind, {})
+            stage = request.get("stages", {}).get(kind, {})
+            details = stage.get("details", {})
+            if (row["integrity"] != "passed" or request.get("process_state") != "passed"
+                    or stage.get("state") != "passed" or "closed" not in details
+                    or "proven_unreachable" not in details):
+                failed.append(missing_measurement(row, f"{index}: {runtime}", kind, "missing_entry_counts"))
+                continue
+            complete, count = details["closed"], details["proven_unreachable"]
+            sites = inventory.get(row["file"])
+            if (not isinstance(complete, bool) or type(count) is not int or count < 0
+                    or (not complete and count) or (sites is not None and count > sites)):
+                raise ValueError("invalid CALLX entry counts for " + row["file"])
+            measured += 1
+            closed += complete
+            excluded += count
+        total = excluded if measured else "缺少测量"
+        lines.append(f"| {index} | {runtime} | {measured} | {closed} | {measured - closed} | {total} |")
+    if lines:
+        lines = ["", "## 独立入口查询", "",
+                 "组号与上表顺序一致。入口查询只采用宿主返回约定，不采用上下文查询的输入和堆条件。"
+                 "仅闭合的查询证明不可达；不与 MedIR 的计数相加。", "",
+                 "| 组 | 宿主约定 | 成功样本 | 闭合 | 未闭合 | 入口不可达位点 |",
+                 "| --- | --- | ---: | ---: | ---: | ---: |", *lines]
+    return lines, failed
+
+
 def make_contract_report(before, after, before_path, after_path):
     comparable(before, after, callx_contracts=True)
     reports = (before, after)
@@ -129,20 +176,27 @@ def make_contract_report(before, after, before_path, after_path):
             if row["integrity"] != "passed":
                 continue
             file = row["file"]
-            stage = row["requests"]["callx-contexts"]["stages"].get("cfg_medir", {})
-            coverage = stage.get("details", {}).get("coverage", {}) if stage.get("state") == "passed" else {}
-            # Context queries can time out after MedIR has counted every site.
-            for count in (coverage.get("unresolved_indirect_calls"), measured.get(file, {}).get("sites")):
+            # Either request can time out after MedIR has counted every site.
+            counts = [measured.get(file, {}).get("sites")]
+            for kind in ("callx-contexts", "callx-entry-closure"):
+                stage = row["requests"].get(kind, {}).get("stages", {}).get("cfg_medir", {})
+                if stage.get("state") != "passed":
+                    continue
+                coverage = stage.get("details", {}).get("coverage", {})
+                counts.append(coverage.get("unresolved_indirect_calls"))
+                dead = coverage.get("callx_sites_proven_unreachable_from_program_entry")
+                if dead is not None and unreachable.setdefault(file, dead) != dead:
+                    raise ValueError("same worker reported different entry reachability for " + file)
+            for count in counts:
                 if count is not None and inventory.setdefault(file, count) != count:
                     raise ValueError("same worker reported different CALLX site denominators for " + file)
-            dead = coverage.get("callx_sites_proven_unreachable_from_program_entry")
-            if dead is not None and unreachable.setdefault(file, dead) != dead:
-                raise ValueError("same worker reported different entry reachability for " + file)
 
-    def ratio(rows):
+    def ratio(rows, denominator=None):
         if not rows:
             return "缺少测量"
-        return f"{sum(r['with_target'] for r in rows)}/{sum(r['sites'] for r in rows)}"
+        if denominator is None:
+            denominator = sum(r["sites"] for r in rows)
+        return f"{sum(r['with_target'] for r in rows)}/{denominator}"
 
     identity = before["identity"]
     budgets = identity["budgets"]
@@ -151,23 +205,28 @@ def make_contract_report(before, after, before_path, after_path):
              f"并发 {budgets['jobs']}，每请求 {budgets['timeout_seconds_per_request']} 秒，"
              f"RSS 上限 {budgets['sampled_rss_bytes_per_request']} 字节，输出上限 {budgets['output_bytes']} 字节。", "",
              "分子为至少一个调用上下文具有目标证据的站点数，单值与有限集合取并集。"
-             "分母为取得计数的样本中待分析的间接调用站点数。", "",
-             "| 入口条件 | 取得计数的样本 | 有目标证据 / 站点 | 共同取得计数的样本 | 共同样本上的证据 / 站点 |",
-             "| --- | ---: | ---: | ---: | ---: |"]
+             "全清单列保留超时样本的位点，不补算目标，也不把超时视为不可达。", "",
+             "| 入口条件 | 取得计数的样本 | 有目标证据 / 已测站点 | 共同取得计数的样本 | 共同样本上的证据 / 站点 | 有目标证据 / 全清单 |",
+             "| --- | ---: | ---: | ---: | ---: | ---: |"]
     for label, measured in zip(labels, measurements):
+        full = (ratio(measured.values(), sum(inventory.values()))
+                if len(inventory) == identity["expected_artifacts"] else "清单不全")
         lines.append(f"| {label} | {len(measured)} | {ratio(measured.values())} | {len(paired)} | "
-                     f"{ratio([measured[f] for f in paired])} |")
+                     f"{ratio([measured[f] for f in paired])} | {full} |")
     lines += ["", f"已核实 {len(inventory)}/{identity['expected_artifacts']} 个样本的静态清单，"
               f"共 {sum(inventory.values())} 个待分析位点。"]
     if unreachable:
-        lines.append(f"其中 {len(unreachable)} 个样本有入口可达性检查，"
+        lines.append(f"其中 {len(unreachable)} 个样本有 MedIR 入口可达性检查，"
                      f"已证明 {sum(unreachable.values())} 个位点从程序入口不可达。")
     for label, measured in zip(labels, measurements):
         pending = sum(n for f, n in inventory.items() if f not in measured)
         unknown = sum(r["sites"] - r["with_target"] for r in measured.values())
         lines.append(f"{label}模式已测位点中有 {unknown} 个尚无目标证据，"
                      f"已核实清单中另有 {pending} 个位点缺少查询结果。")
-    lines += ["", "动态调用保留回退。使用条件结果前须验证实际输入、堆映射及宿主运行时契约。", "",
+    entry_lines, entry_failures = entry_comparison(reports, inventory)
+    lines += entry_lines
+    lines += ["", "## 逐样本上下文查询", "",
+              "动态调用保留回退。使用条件结果前须验证实际输入、堆映射及宿主运行时契约。", "",
               f"| 样本 | {labels[0]} | {labels[1]} |", "| --- | ---: | ---: |"]
     after_rows = {row["file"]: row for row in after["artifacts"]}
     failed = []
@@ -177,18 +236,12 @@ def make_contract_report(before, after, before_path, after_path):
             if row["file"] in measured:
                 cells.append(ratio([measured[row["file"]]]))
                 continue
-            request = row["requests"].get("callx-contexts", {})
-            missing = request.get("process_state", row["integrity"])
-            if missing == "passed":
-                missing = state(row, "callx-contexts", "callx-contexts")
-                if missing == "passed":
-                    missing = "missing_site_counts"
-            cells.append(missing)
-            failed.append((first["name"], label, "callx-contexts", missing,
-                           request.get("stop_reason") or row.get("error") or missing))
+            failure = missing_measurement(row, label, "callx-contexts", "missing_site_counts")
+            cells.append(failure[3])
+            failed.append(failure)
         lines.append("| " + " | ".join(cells) + " |")
     lines += ["", f"第一组原始报告 `{before_path}`", "", f"第二组原始报告 `{after_path}`", ""]
-    return "\n".join(lines), failed
+    return "\n".join(lines), failed + entry_failures
 
 
 def main():
