@@ -1052,9 +1052,12 @@ run with a smaller scratch-flow budget, pass `--scratch-flow-bytes` to both
 corpus runs. The runner records this limit in the report identity, and the
 worker applies it to every scratch-flow pass in the request.
 
-The comparison also reports the static inventory established by MedIR or a
-successful contextual query in either run. For each mode it reports measured
-sites without target evidence and sites whose query result is missing.
+The comparison shows three denominators: sites measured in each run, sites
+measured in both runs, and the entire inventory. The last column uses the
+same numerator as the first and is available only when MedIR or a successful
+context query established a site count for every sample in at least one
+run. A timeout leaves the missing sites in the inventory without marking
+them unreachable or borrowing target evidence from the other run.
 `callx_sites_proven_unreachable_from_program_entry` counts unresolved indirect
 sites outside the loader-entry closure when every reachable guest transfer has
 a known destination or exits. A reachable unresolved edge leaves this count
@@ -1065,7 +1068,14 @@ The optional corpus request `--kinds callx-entry-closure` checks the original
 unresolved CALLX inventory from the ELF loader entry. Use
 `--assume-never-returning-syscalls` when the selected host honors that
 contract. The check accepts arbitrary serialized input and initial heap
-contents in both modes. Each reached call enters its callee, and each return
+contents in both modes. Run both queries together with
+`--kinds callx-contexts callx-entry-closure` to include a separate entry
+table in the contract comparison. It counts successful closed and open
+queries separately. Only closed queries contribute exclusions. Do not add
+these to the overlapping MedIR count. Failed requests from either query
+remain in the companion `.failures.csv`.
+
+Each reached call enters its callee, and each return
 resumes only callers of that invocation. The scalar analysis joins all inputs
 assigned to the same invocation, including overflow at the four-variant limit.
 A callee can return exact scalar stores to older VM stack frames. At a widened
