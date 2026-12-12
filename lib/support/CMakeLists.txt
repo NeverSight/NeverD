@@ -8,6 +8,7 @@ add_neverd_component_library(NeverDDigest
 )
 
 add_neverd_component_library(NeverDSupport
+  ARM/ThumbITState.cpp
   AtomicOutput.cpp
   BinaryLoading.cpp
   HostMemory.cpp

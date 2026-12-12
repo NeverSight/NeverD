@@ -18,6 +18,7 @@
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/support/ARM/ARMTrap.h"
+#include "neverd/support/ARM/ThumbITState.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
@@ -542,6 +543,7 @@ struct Disassemblers {
   csh Thumb = 0;
   cs_insn *ARMInsn = nullptr;
   cs_insn *ThumbInsn = nullptr;
+  ThumbITState ThumbState;
   ~Disassemblers() {
     if (ARMInsn)
       cs_free(ARMInsn, 1);
@@ -1074,8 +1076,11 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
   const csh Handle = Mode == InstructionMode::Thumb ? Dec.Thumb : Dec.ARM;
   cs_insn *Insn = Mode == InstructionMode::Thumb ? Dec.ThumbInsn : Dec.ARMInsn;
   // Both instruction sets encode in two or four bytes.
-  if (!cs_disasm_iter(Handle, &Bytes, &Remaining, &DecodeAddress, Insn) ||
-      (Insn->size != 2 && Insn->size != 4))
+  const bool Decoded =
+      Mode == InstructionMode::Thumb
+          ? Dec.ThumbState.decode(Handle, Insn, Bytes, Remaining, Cur)
+          : cs_disasm_iter(Handle, &Bytes, &Remaining, &DecodeAddress, Insn);
+  if (!Decoded || (Insn->size != 2 && Insn->size != 4))
     return F;
   F.Size = static_cast<uint8_t>(Insn->size);
   const auto HasGroup = [&](uint8_t Group) {

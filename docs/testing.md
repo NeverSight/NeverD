@@ -13147,6 +13147,12 @@ definition-identity fields, definition order, repeated and differently sized
 definitions, preceding versus conditional/later aliases, missing definitions
 and cyclic references. Address keys and private-frame eligibility must retain
 their existing behavior.
+`FunctionDiscoveryThumb.*IT*` in `NeverDLiftTests` checks both a real
+conditional return within an IT block and an unconditional return at a
+separate entry following a truncated block. `ARM32PredicatedStack.*ThumbIT*`
+covers out-of-order decoding, overlapping instructions and data, conflicting
+conditions, and rejection of a nested IT without affecting the next entry.
+
 `ELFARM32ModeTest.*` checks authenticated ARM/Thumb selection, normalized
 function addresses, mapping-only objects, mixed-image decoding, cross-mode
 calls with modular MBA arithmetic, wide Thumb branches, HighC/LLVMC

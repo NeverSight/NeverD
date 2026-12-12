@@ -14195,6 +14195,15 @@ control-flow edges through the shared reachable-mode analysis. A cross-state
 `BLX` can establish an ARM target without treating an unflagged symbol as ARM
 proof. Decoding is limited to reached instruction spans; an unproved gap in a
 mixed image retains unknown mode.
+
+Reachable-mode discovery and instruction lifting use the same
+`ThumbITState` for each Thumb disassembler. Capstone carries IT conditions
+across calls even when discovery jumps to an unrelated entry. The state
+tracks governed addresses, drains unused conditions on a discontinuity and
+replays them when decoding resumes within a known block. Synthetic steps
+only advance the handle. A nested IT fails decoding and publishes no
+instruction.
+
 The ELF loader pairs each ARM PLT entry with its import by decoding the GOT
 cell the entry's instructions compute (`findARMPLTVeneers`), in mixed ARM/Thumb
 images as in single-mode ones: the PLT is ARM code either way, and a Thumb

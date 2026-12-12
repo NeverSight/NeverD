@@ -20,6 +20,7 @@ add_neverd_component_library(NeverDDecode
   LINK_COMPONENTS
   IR
   Lift
+  Support
 )
 
 # The static Capstone fork supplies the private single-instruction adapters.

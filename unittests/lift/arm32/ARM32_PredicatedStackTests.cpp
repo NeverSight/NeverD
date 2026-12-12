@@ -144,6 +144,22 @@ TEST(ARM32PredicatedStack, ThumbITConditionsHoldAcrossOtherDecodes) {
   EXPECT_EQ(thumbCondition(Dec, Move, 0x100c), ARMCC_AL);
 }
 
+TEST(ARM32PredicatedStack, NestedThumbITFailsWithoutLeakingACondition) {
+  const uint8_t Block[] = {
+      0x08,
+      0xbf, // it eq
+      0x18,
+      0xbf, // it ne, unpredictable in the first block
+  };
+  const uint8_t Return[] = {0x70, 0x47};
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::Thumb));
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Block, sizeof(Block), 0x1000, Insn), 2);
+  EXPECT_EQ(Dec.decodeOne(Block + 2, 2, 0x1002, Insn), 0);
+  EXPECT_EQ(thumbCondition(Dec, Return, 0x2000), ARMCC_AL);
+}
+
 TEST(ARM32PredicatedStack, AThumbITDecodedInsideAnInstructionGovernsNothing) {
   // ldr.w r11, [r1, #0xf08], whose second halfword reads as `it eq`, and
   // mov r1, r4 after it.

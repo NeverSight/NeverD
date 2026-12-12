@@ -847,11 +847,6 @@ typed call argument printed.
   on the stack. Depending on the format, that slot holds a floating-point
   value or a wide integer. Recovering the portable C call requires the
   argument type and format to agree on each incoming path.
-- **Thumb function discovery decodes IT blocks with its own handles.**
-  `FunctionDiscoveryARM` opens its own Capstone handles and does not use
-  `Decoder::decodeThumbPhysical`, which spends and replays IT state by
-  address; a scan that leaves an IT block midway can give the next
-  instructions it classifies a stale condition.
 - **LLVM route: Rust x86_64-apple-darwin functions left after in-code
   switch tables.** Since 092fb45c2b the probes keep four refusals each
   (eight images). `OnceCell::try_init` still
