@@ -53,6 +53,25 @@ bool readSection(const BinaryImage &Img, const Section &Sec,
   return Out.Size >= kIndexEntrySize;
 }
 
+/// A linker may finish the index with CANTUNWIND at the exclusive
+/// end of the last covered section. The executable segment can still
+/// contain alignment bytes there. Keep a real adjacent code section,
+/// and let executableEndFor supply the same end to the preceding frame.
+bool endsCoveredSection(const BinaryImage &Img, va_t Previous, va_t End) {
+  if (Previous >= End || executableEndFor(Img, Previous) != End)
+    return false;
+  bool AtEnd = false;
+  for (const Section &Sec : Img.Sections) {
+    if (!Sec.isExecutable())
+      continue;
+    if (Sec.contains(End))
+      return false;
+    if (Sec.contains(Previous) && End - Sec.VA == Sec.Size)
+      AtEnd = true;
+  }
+  return AtEnd;
+}
+
 } // namespace
 
 va_t resolvePrel31(uint32_t Word, va_t FieldVA) {
@@ -83,7 +102,8 @@ std::vector<TableSection> findIndexSections(const BinaryImage &Img) {
 std::vector<IndexEntry> readIndexEntries(const BinaryImage &Img,
                                          size_t &Unreadable) {
   std::vector<IndexEntry> Entries;
-  for (const TableSection &Index : findIndexSections(Img)) {
+  const auto Tables = findIndexSections(Img);
+  for (const TableSection &Index : Tables) {
     const size_t Count = std::min<size_t>(Index.Size / kIndexEntrySize,
                                           kMaxIndexEntries - Entries.size());
     for (size_t I = 0; I < Count; ++I) {
@@ -106,6 +126,16 @@ std::vector<IndexEntry> readIndexEntries(const BinaryImage &Img,
       Entry.FunctionVA = static_cast<va_t>(clearThumbBit(Start));
       Entry.OddStart = (Start & 1u) != 0;
       Entry.Word = Word1;
+      if (Entry.Word == kCantUnwind && !Entry.OddStart && I != 0 &&
+          &Index == &Tables.back() && (I + 1) * kIndexEntrySize == Index.Size &&
+          Unreadable == 0 && !Entries.empty() &&
+          endsCoveredSection(Img, Entries.back().FunctionVA,
+                             Entry.FunctionVA) &&
+          std::is_sorted(Entries.begin(), Entries.end(),
+                         [](const IndexEntry &A, const IndexEntry &B) {
+                           return A.FunctionVA < B.FunctionVA;
+                         }))
+        break;
       Entries.push_back(Entry);
     }
     if (Entries.size() >= kMaxIndexEntries)

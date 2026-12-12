@@ -4,9 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "gtest/gtest.h"
-
 #include "ARMEHABITestsDetail.h"
+#include "gtest/gtest.h"
 
 namespace {
 
@@ -99,6 +98,50 @@ TEST(ARMEHABI, TakesEachFunctionsExtentFromTheEntryAfterIt) {
             kTextVA + kTextSize);
 }
 
+TEST(ARMEHABI, TrailingCantUnwindMayBoundTextInsideAnExecutableSegment) {
+  constexpr va_t End = kTextVA + kTextSize / 2;
+  for (bool AdjacentCode : {false, true}) {
+    SCOPED_TRACE(AdjacentCode);
+    BinaryImage Img = makeARMImage();
+    Img.Sections.front().Size = End - kTextVA;
+    if (AdjacentCode) {
+      Section Next = Img.Sections.front();
+      Next.Name = ".fini";
+      Next.VA = End;
+      Img.Sections.push_back(std::move(Next));
+    }
+    IndexBuilder Index;
+    Index.cantUnwind(kTextVA);
+    Index.cantUnwind(End);
+    Index.install(Img);
+
+    const auto Starts = indexedFunctionStarts(Img);
+    EXPECT_TRUE(Starts.count(kTextVA));
+    EXPECT_EQ(Starts.count(End), AdjacentCode ? 1u : 0u);
+    parseARMEHABIExceptions(Img);
+
+    ASSERT_EQ(Img.ExceptionMetadata.Functions.size(), AdjacentCode ? 2u : 1u);
+    EXPECT_EQ(Img.ExceptionMetadata.Functions.front().CodeRange.End, End);
+    EXPECT_EQ(Img.Symbols.size(), AdjacentCode ? 2u : 1u);
+    EXPECT_EQ(Img.KnownCodeRanges.size(), AdjacentCode ? 2u : 1u);
+  }
+}
+
+TEST(ARMEHABI, ARealDescriptorAtTheTextBoundaryIsNotASentinel) {
+  BinaryImage Img = makeARMImage();
+  Img.Sections.front().Size = kTextSize / 2;
+  const va_t Boundary = kTextVA + kTextSize / 2;
+  IndexBuilder Index;
+  Index.cantUnwind(kTextVA);
+  Index.inlineCompact(Boundary, 0x80B0B0B0u);
+  Index.install(Img);
+  EXPECT_TRUE(indexedFunctionStarts(Img).count(Boundary));
+  parseARMEHABIExceptions(Img);
+  ASSERT_NE(frameAt(Img, Boundary), nullptr);
+  EXPECT_EQ(frameAt(Img, Boundary)->Encoding,
+            ExceptionEncoding::ARMEHABIInline);
+}
+
 TEST(ARMEHABI, SeedsFunctionDiscoveryFromTheIndex) {
   BinaryImage Img = makeARMImage();
   IndexBuilder Index;
@@ -113,7 +156,11 @@ TEST(ARMEHABI, SeedsFunctionDiscoveryFromTheIndex) {
   ASSERT_EQ(Img.Symbols.size(), 2u);
   EXPECT_EQ(Img.Symbols[0].Addr, kTextVA + 0x000);
   EXPECT_TRUE(Img.Symbols[0].IsFunc);
-  EXPECT_EQ(Img.Symbols[0].Size, 0x40u);
+  // Adjacent functions may share the indexed recipe. Only its frame
+  // owns the range. A synthetic symbol supplies a start alone.
+  ASSERT_NE(frameAt(Img, kTextVA), nullptr);
+  EXPECT_EQ(frameAt(Img, kTextVA)->CodeRange.End, kTextVA + 0x040);
+  EXPECT_EQ(Img.Symbols[0].Size, 0u);
   EXPECT_EQ(Img.Symbols[1].Addr, kTextVA + 0x040);
 }
 
