@@ -613,9 +613,16 @@ SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
 void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
                        uint64_t Value, function_ref<void(Field &)> Locate,
                        function_ref<std::string()> Describe) {
-  if (Search.Mode == SymbolSearchMode::NameOnly &&
-      !Name.contains_insensitive(Request.Search))
-    return;
+  if (Search.Mode == SymbolSearchMode::NameOnly) {
+    // Numbered symbols often share a long prefix. Before folding it, look
+    // for the final digit at a position where the full filter could end.
+    const StringRef Filter = Request.Search;
+    if (isDigit(Filter.back()) &&
+        Name.find(Filter.back(), Filter.size() - 1) == StringRef::npos)
+      return;
+    if (!Name.contains_insensitive(Filter))
+      return;
+  }
   if (Search.CountOffPage &&
       (Matches < Request.Offset || Rows.size() == Request.Limit)) {
     ++Matches;
