@@ -39,6 +39,11 @@ field. **Disassembly** requires a uniquely mapped instruction location in the
 workbench's loaded input. Select a different artifact, profile, member, or
 slice to refresh the applicable tables.
 
+When you submit a field filter, the inspector clears the previous rows and
+field details. If you submit another filter while the first is running, only
+the latest results appear. The details pane shows the first match and stays
+empty if no fields match.
+
 | Location | Meaning |
 | --- | --- |
 | File | Physical bytes in the input or the named, independently stored member |

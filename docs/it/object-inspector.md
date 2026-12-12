@@ -25,6 +25,8 @@ Il riepilogo elenca le tabelle disponibili. Usa `--section` o `--segment` per li
 
 Seleziona **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste → Ispettore oggetti**. Filtra le tabelle, inserisci un filtro per i campi e premi Invio, oppure fai clic sull’intestazione di una colonna per ordinare. A parità di nome, senza distinzione tra maiuscole e minuscole, o di valore numerico, le righe seguono l’ordine lessicografico crescente degli identificatori di campo anche quando l’ordinamento principale è decrescente. **Byte del campo (hex)** mostra la codifica del campo e **Byte di destinazione (hex)** i dati referenziati. La vista **Disassemblato** richiede una posizione di istruzione associata in modo univoco all’input aperto nell’ambiente.
 
+Quando applichi un filtro ai campi, l’ispettore cancella le righe e i dettagli precedenti. Se applichi un altro filtro durante la ricerca, vedrai solo i risultati dell’ultimo filtro. Il riquadro dei dettagli mostra il primo campo corrispondente e rimane vuoto se non ci sono corrispondenze.
+
 | Posizione | Significato |
 | --- | --- |
 | File | Byte fisici dell’input o di un membro con nome e memorizzazione separata |
