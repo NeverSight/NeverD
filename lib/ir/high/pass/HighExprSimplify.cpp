@@ -1830,10 +1830,13 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
         return;
       }
 
-  if (E->Op == NdOp::INT_SUB && E->Operands[1]->Kind == ExprKind::Const &&
-      E->Operands[1]->ConstVal == 0)
+  // A zero-based image can place a relocatable address at zero. In
+  // ADRP + ADD #0 the scalar addend is the identity, even if both values
+  // are zero. Keep the address occurrence and its provenance.
+  if ((E->Op == NdOp::INT_SUB || E->Op == NdOp::INT_ADD) &&
+      isScalarLiteral(E->Operands[1]) && E->Operands[1]->ConstVal == 0)
     Replace(E->Operands[0]);
-  else if (E->Op == NdOp::INT_ADD && E->Operands[0]->Kind == ExprKind::Const &&
+  else if (E->Op == NdOp::INT_ADD && isScalarLiteral(E->Operands[0]) &&
            E->Operands[0]->ConstVal == 0)
     Replace(E->Operands[1]);
   else if (E->Op == NdOp::INT_MULT && E->Operands[1]->Kind == ExprKind::Const &&
