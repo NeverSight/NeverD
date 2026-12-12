@@ -3031,6 +3031,23 @@ void LLVMCWriter::collectDeferredUnknowns(llvm::Function &Fn) {
     InlineCache.clear();
 }
 
+/// A parameter can occupy its ABI position without reading any bits.
+/// Only the exact definition of an ordinary, direct call proves this.
+static bool ignoresIntegerOperand(const llvm::Use &Use,
+                                  const llvm::Function &Fn) {
+  const auto *Call = llvm::dyn_cast<llvm::CallInst>(Use.getUser());
+  if (!Call || Call->getFunction() != &Fn || !Call->isArgOperand(&Use) ||
+      Call->hasOperandBundles() || Call->isMustTailCall())
+    return false;
+  const auto *Callee = Call->getCalledFunction();
+  const unsigned Index = Call->getArgOperandNo(&Use);
+  return Callee && Callee->hasExactDefinition() && !Callee->isInterposable() &&
+         Index < Callee->arg_size() && Callee->getArg(Index)->use_empty() &&
+         Callee->getArg(Index)->getType() == Use.get()->getType() &&
+         !Call->getAttributes().hasParamAttrs(Index) &&
+         !Callee->getAttributes().hasParamAttrs(Index);
+}
+
 /// Whether the reader \p Use names observes every bit of a \p Width-bit
 /// value in \p Fn as observedBitsOf follows readers: one it does not follow
 /// (a call, a store, a compare, another function's), a selection's
@@ -3082,13 +3099,16 @@ observedBitsOf(const llvm::Value &V, const llvm::Function &Fn,
   const llvm::APInt Every = llvm::APInt::getAllOnes(Width);
   if (Depth == 0 || Walk.contains(&V) ||
       llvm::any_of(V.uses(), [&](const llvm::Use &Use) {
-        return observesEveryBit(Use, Fn, Width);
+        return !ignoresIntegerOperand(Use, Fn) &&
+               observesEveryBit(Use, Fn, Width);
       }))
     return Every;
   Walk.insert(&V);
   const auto Done = llvm::make_scope_exit([&] { Walk.erase(&V); });
   llvm::APInt Observed(Width, 0);
   for (const llvm::Use &Use : V.uses()) {
+    if (ignoresIntegerOperand(Use, Fn))
+      continue;
     const auto *User = llvm::cast<llvm::Instruction>(Use.getUser());
     const auto Kept = [&] {
       return observedBitsOf(*User, Fn, Walk, Depth - 1);

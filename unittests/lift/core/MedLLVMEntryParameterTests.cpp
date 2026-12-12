@@ -543,6 +543,42 @@ int main(void) {
   }
 }
 
+TEST(MedLLVMEntryParameters, OnlyAnUnusedDirectFormalIgnoresMissingState) {
+  for (bool Defined : {true, false})
+    for (bool Observed : {false, true}) {
+      SCOPED_TRACE(Defined);
+      SCOPED_TRACE(Observed);
+      llvm::LLVMContext Context;
+      llvm::Module Module("unobserved-argument", Context);
+      Module.setDataLayout("e-p:32:32");
+      auto *Word = llvm::Type::getInt32Ty(Context);
+      auto *Callee = llvm::Function::Create(
+          llvm::FunctionType::get(Word, {Word, Word}, false),
+          Defined ? llvm::GlobalValue::InternalLinkage
+                  : llvm::GlobalValue::ExternalLinkage,
+          "accept", Module);
+      if (Defined) {
+        llvm::IRBuilder<> B(llvm::BasicBlock::Create(Context, "entry", Callee));
+        B.CreateRet(Callee->getArg(Observed ? 1 : 0));
+      }
+      auto *Caller = llvm::Function::Create(
+          llvm::FunctionType::get(Word, {}, false),
+          llvm::GlobalValue::ExternalLinkage, "caller", Module);
+      llvm::IRBuilder<> B(llvm::BasicBlock::Create(Context, "entry", Caller));
+      auto *Unknown = llvm_source_unknown::create(B, Word);
+      B.CreateRet(B.CreateCall(Callee, {B.getInt32(7), Unknown}));
+      ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+      std::string Source;
+      llvm::raw_string_ostream Output(Source);
+      CEmitterOptions Options;
+      Options.PreserveLLVMFunctionTypes = true;
+      ASSERT_TRUE(LLVMCEmitter().emit(Module, Output, Options));
+      EXPECT_EQ(Source.find("no recovered machine state") != std::string::npos,
+                !Defined || Observed)
+          << Source;
+    }
+}
+
 TEST(MedLLVMEntryParameters, CallClobbersTrapOnlyAtAnObservedUse) {
   llvm::LLVMContext Context;
   llvm::Module Module("clobber-transport", Context);
