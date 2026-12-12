@@ -10,6 +10,7 @@
 #include "../../AffineFrameState.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
 
@@ -72,6 +73,30 @@ public:
     if (!At || At->first != 0)
       return std::nullopt;
     return At->second;
+  }
+
+  bool isFrameAddress(const MedVar &V) {
+    return !V.isConst() && V.Size == AddressBytes && coordinate(V).has_value();
+  }
+
+  // Share the scan budget across all narrow argument spills of this body.
+  bool spendSpillWork(size_t Count) {
+    if (Count > SpillWork) {
+      SpillWork = 0;
+      return false;
+    }
+    SpillWork -= Count;
+    return true;
+  }
+
+  /// The entire access must stay in the allocation for every possible
+  /// alignment of the incoming stack pointer.
+  bool inPrivateFrame(const MedVar &Address, unsigned Bytes, int64_t Size) {
+    const auto At = coordinate(Address);
+    if (!At || !Bytes || Size <= 0)
+      return false;
+    const auto Range = extent(*At, Bytes);
+    return Range && Range->first >= -Size && Range->second <= 0;
   }
 
   /// The offset of \p Value from \p Base where both are exact offsets from
@@ -481,6 +506,7 @@ private:
   Frame Equations;
   std::map<View, size_t> NodesByValue;
   std::vector<Node> Nodes;
+  size_t SpillWork = limits::ir::kSourceEntrySpillWork;
   bool Built = false;
 };
 

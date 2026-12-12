@@ -4567,21 +4567,27 @@ void recoverCallAbi(
       // The Linux slowpath helpers have a declared printf contract. Even a
       // value written in the call block may just be the WARN_ONCE flag, or
       // the page used to address it. It is not an extra format operand.
-      int WarningPrefix = 0;
-      if (IntRegArgsApply && IntPart.size() >= 3 && Img &&
+      int FormatPrefix = 0;
+      bool Printk = false;
+      if (IntRegArgsApply && !IntPart.empty() && Img &&
           Img->AArch64LinuxKernel && !CI.IsIndirect && !PatchedCallee &&
           !HeaderVariadic && !PrototypeArguments && !Op.SourceCallHint) {
         const auto &ABIs = Img->AArch64LinuxKernel->RoutineABIs;
         if (const auto It = ABIs.find(CI.TargetAddr); It != ABIs.end()) {
           if (It->second == AArch64LinuxRoutineABI::WarnSlowpathFormat)
-            WarningPrefix = 3;
+            FormatPrefix = 3;
           else if (It->second ==
                    AArch64LinuxRoutineABI::WarnSlowpathFormatTaint)
-            WarningPrefix = 4;
+            FormatPrefix = 4;
+          else if (It->second == AArch64LinuxRoutineABI::Printk ||
+                   It->second == AArch64LinuxRoutineABI::Panic) {
+            FormatPrefix = 1;
+            Printk = It->second == AArch64LinuxRoutineABI::Printk;
+          }
         }
       }
-      const int Prefix = WarningPrefix ? WarningPrefix : CalleeRegArgs;
-      if (IntRegArgsApply && (OpenVariadicArity || WarningPrefix) && Img &&
+      const int Prefix = FormatPrefix ? FormatPrefix : CalleeRegArgs;
+      if (IntRegArgsApply && (OpenVariadicArity || FormatPrefix) && Img &&
           Prefix > 0 && static_cast<size_t>(Prefix) < IntPart.size() &&
           StackPart.empty() && FoundFP.empty() &&
           IntPartSlots[Prefix - 1] == Prefix - 1) {
@@ -4613,13 +4619,13 @@ void recoverCallAbi(
           }
           return false;
         };
-        if (!Keep && !WarningPrefix)
+        if (!Keep && !FormatPrefix)
           for (size_t I = Prefix; I < IntPart.size(); ++I)
             if (!SetInBlock[IntPartSlots[I]] && MayHoldLeftover(IntPart[I])) {
               Keep = I;
               break;
             }
-        if (Keep && !WarningPrefix)
+        if (Keep && !FormatPrefix)
           for (size_t I = *Keep; I < IntPart.size(); ++I)
             if (SetInBlock[IntPartSlots[I]])
               Keep = I + 1;
@@ -4860,23 +4866,26 @@ void recoverCallAbi(
         CI.IndirectResultArgument = !Img || !isGoCode(*Img, Func.Entry);
       }
 
-      if (WarningPrefix &&
-          IntPartSlots.size() >= static_cast<size_t>(WarningPrefix) &&
-          IntPartSlots[WarningPrefix - 1] == WarningPrefix - 1) {
+      if (FormatPrefix &&
+          IntPartSlots.size() >= static_cast<size_t>(FormatPrefix) &&
+          IntPartSlots[FormatPrefix - 1] == FormatPrefix - 1) {
         // A printf prefix is a declaration even when the format itself
-        // is dynamic. In particular, these helpers return no value in x0.
+        // is dynamic. Unlike panic and the warning helpers, printk returns int.
         const auto Text = NdType::makePtr(NdType::makeInt(1, true));
         std::vector<TypeRef> Params;
-        Params.reserve(WarningPrefix);
-        Params.push_back(Text);
-        Params.push_back(NdType::makeInt(4, true));
-        if (WarningPrefix == 4)
-          Params.push_back(NdType::makeInt(4, false));
+        Params.reserve(FormatPrefix);
+        if (FormatPrefix > 1) {
+          Params.push_back(Text);
+          Params.push_back(NdType::makeInt(4, true));
+          if (FormatPrefix == 4)
+            Params.push_back(NdType::makeInt(4, false));
+        }
         Params.push_back(Text);
         CI.SourceCalleeType = NdType::makeFunc(
-            NdType::makeVoid(), std::move(Params),
-            types::CallingConvention::Unspecified, /*Variadic=*/true);
-        CI.VarArgFixedCount = WarningPrefix;
+            Printk ? NdType::makeInt(4, true) : NdType::makeVoid(),
+            std::move(Params), types::CallingConvention::Unspecified,
+            /*Variadic=*/true);
+        CI.VarArgFixedCount = FormatPrefix;
       } else if (HeaderVariadic)
         CI.VarArgFixedCount = Op.CalleeVariadicFrom;
       else if (SummarizedVariadicVectors)

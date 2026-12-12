@@ -421,6 +421,11 @@ forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
 std::map<va_t, GPRFamilyMask>
 proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs);
 
+/// Incoming x0-x7 never observed by a complete AAPCS64 void function.
+/// The caller must establish the void result independently of this proof.
+GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
+                                         const LowFunc &Body);
+
 /// As above, over effects \p Funcs points at.
 CallRegisterSummaries solveCallRegisterEffects(
     const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,

@@ -140,8 +140,25 @@ enum class AArch64LinuxRoutineABI {
   FlushSMPCallQueuePrivate,
   WarnSlowpathFormat,
   WarnSlowpathFormatTaint,
+  Printk,
+  Panic,
+  RCUEnterCommon,
+  LockRelease,
+  RawSpinLock,
+  RawSpinLockIRQSave,
+  RawSpinUnlockIRQRestore,
   RCUContextSwitchCPU,
-  FinishTaskSwitchWithRQ
+  FinishTaskSwitchWithRQ,
+  KASANAccess,
+  KASANRange,
+  PendingWakeups,
+  RCUPrepareForIdle,
+  KernelTime,
+  WALTClock,
+  WorkerWakingUp,
+  WarnSlowpathNull,
+  AtomicFetch,
+  AtomicFetch64
 };
 
 constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
@@ -199,8 +216,8 @@ struct AArch64LinuxKernelMetadata {
   }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
-  /// Linux list slow paths compiled with the preserve_most calling convention.
-  std::vector<va_t> PreserveMostEntries;
+  /// Additional caller-saved X registers proved to survive a kernel helper.
+  std::vector<std::pair<va_t, uint32_t>> PreservedGPRs;
   /// Separate code fragments which branch back into their owner's frame.
   struct ColdContinuation {
     va_t End;
@@ -231,7 +248,7 @@ struct AArch64LinuxKernelMetadata {
     uint64_t Addend = 0;
   };
   std::map<va_t, LinkerAddress> LinkerAddresses;
-  /// One-past the boot allocation when the header and _end agree.
+  /// One-past the boot allocation confirmed by _end or boot page tables.
   va_t BootEnd = 0;
   /// Half-open interval populated at boot before becoming read-only.
   std::pair<va_t, va_t> ReadOnlyAfterInit{};

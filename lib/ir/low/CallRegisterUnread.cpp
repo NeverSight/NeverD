@@ -506,6 +506,26 @@ armUnreadHighResultSites(const LowFunc &F,
   return Unread;
 }
 
+GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
+                                         const LowFunc &Body) {
+  if (!Body.hasCompleteLiftCoverage() ||
+      !Body.UnsafeIndirectBranchAddresses.empty() || Body.Blocks.empty() ||
+      Body.Blocks.front().StartAddr != Body.Entry ||
+      !Body.Blocks.front().Preds.empty())
+    return 0;
+  auto Effect = localRegisterEffect(Image, Body);
+  // An unknown callee makes the function's *write* summary unknown.
+  // For this isolated entry-read proof the corresponding UnknownCall
+  // step observes every surviving input at its own position, not before
+  // earlier writes. Incomplete bodies and opaque observers still refuse.
+  Effect.Unknown = false;
+  // The caller has established there is no implicit result. All calls
+  // outside this body conservatively observe every surviving argument.
+  const auto Proof = proveUnreadInputs({{Body.Entry, &Effect}}, 0xff, 0,
+                                       limits::ir::kCallRegisterUnreadWork);
+  return Proof.empty() ? 0 : Proof.begin()->second;
+}
+
 std::map<va_t, GPRFamilyMask>
 proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
   // The register-flow body deliberately omits implicit return transport and

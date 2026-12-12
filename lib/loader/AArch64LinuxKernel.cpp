@@ -12,12 +12,14 @@
 
 #include "neverd/loader/AArch64LinuxKernel.h"
 
+#include "AArch64LinuxEFI.h"
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/object/SectionNames.h"
+#include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -124,7 +126,8 @@ void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
 
 void readBugTable(const BinaryImage &Image, va_t Start, va_t End,
                   AArch64LinuxKernelMetadata &Metadata,
-                  bool RequireUniqueSites = false) {
+                  bool RequireUniqueSites = false,
+                  std::optional<va_t> LinkText = std::nullopt) {
   if (Start >= End || Start % 4)
     return;
   const uint64_t Size = End - Start;
@@ -157,6 +160,33 @@ void readBugTable(const BinaryImage &Image, va_t Start, va_t End,
   // Admit exactly one layout, with every target matching a BRK instruction.
   auto Compact = read(8, 4);
   auto Verbose = read(VerboseBugSize, 10);
+  // Before arm64 switched to BRK and relative offsets, DEBUG_BUGVERBOSE
+  // emitted absolute pointers to the instruction and filename and two
+  // words for line and padding. There were no resumable WARN records.
+  if (!Compact && !Verbose && !RequireUniqueSites && Size % 24 == 0 &&
+      (LinkText || Image.isELF())) {
+    const va_t Origin = LinkText.value_or(Image.Base);
+    const auto address = [&](const uint8_t *Field) {
+      const va_t VA = readLE<va_t>(Field);
+      return VA >= Origin && VA - Origin < InvalidVA - Image.Base
+                 ? Image.Base + (VA - Origin)
+                 : InvalidVA;
+    };
+    Verbose.emplace();
+    Verbose->reserve(Size / 24);
+    for (uint64_t I = 0; I < Size; I += 24) {
+      const va_t Site = address(Records + I);
+      const auto *Code = fileBytes(Image, Site, 4, true);
+      const auto *File = fileBytes(Image, address(Records + I + 8), 1);
+      if (Site % 4 || !Code ||
+          readLE<uint32_t>(Code) != kAArch64LegacyBugWord || !File || !*File ||
+          !readLE<uint32_t>(Records + I + 16) ||
+          readLE<uint32_t>(Records + I + 20))
+        return;
+      Verbose->emplace_back(Site, true);
+    }
+    RequireUniqueSites = true;
+  }
   if (Compact.has_value() == Verbose.has_value() ||
       (RequireUniqueSites && !Verbose))
     return;
@@ -370,6 +400,42 @@ bool hasListPreserveMostFrame(const BinaryImage &Image, va_t Entry,
   return Returns;
 }
 
+// With x18 reserved the out-of-line LL/SC fetch helpers borrow w8 for
+// STXR. Callers can keep a mask in x8 across the entire retry loop. Prove
+// the saved slot, the single back edge, and the restore on the only exit.
+bool savesAtomicScratch(const BinaryImage &Image, va_t Entry, uint64_t Size,
+                        bool Wide) {
+  if (Size != 9 * 4 && Size != 10 * 4)
+    return false;
+  const auto *Code = fileBytes(Image, Entry, Size, true);
+  if (!Code)
+    return false;
+  const auto word = [&](size_t I) { return readLE<uint32_t>(Code + 4 * I); };
+  const unsigned Result = Size / 4 - 3;
+  const uint32_t Width = Wide ? 0x40000000 : 0;
+  if (word(0) != 0xf81f0fe8 ||
+      word(1) != 0xf9800031 ||                        // str x8,[sp,#-16]!; prfm
+      (word(2) & ~0x8000u) != (0x885f7c30 | Width) || // ld[a]xr [wx]16,[x1]
+      (word(4) & ~0x8000u) != (0x88087c31 | Width) || // st[l]xr w8,[wx]17,[x1]
+      word(5) != 0x35ffffa8 ||                        // cbnz w8, retry
+      (Result == 7 && word(6) != 0xd5033bbf) ||       // optional dmb ish
+      word(Result) != (Wide ? 0xaa1003e0 : 0x2a1003e0) ||
+      word(Result + 1) != 0xf84107e8 || word(Result + 2) != 0xd65f03c0)
+    return false;
+  // add, sub, and, bic, orr or eor [wx]17, [wx]16, [wx]0.
+  switch (word(3) ^ (Wide ? 0x80000000u : 0)) {
+  case 0x0b000211:
+  case 0x4b000211:
+  case 0x0a000211:
+  case 0x0a200211:
+  case 0x2a000211:
+  case 0x4a000211:
+    return true;
+  default:
+    return false;
+  }
+}
+
 struct LinuxRelease {
   bool Linux510 = false;
   bool Android12 = false;
@@ -383,6 +449,10 @@ struct LinuxRelease {
 
   AArch64LinuxRoutineABI signature(AArch64LinuxRoutineABI ABI) const {
     using Kind = AArch64LinuxRoutineABI;
+    if (ABI == Kind::PendingWakeups && !atLeast(5, 8))
+      return Kind::VoidFunction;
+    if (ABI == Kind::RCUPrepareForIdle)
+      return Kind::VoidFunction;
     if (ABI == Kind::Schedule) {
       if (!atLeast(4, 4))
         return Kind::VoidFunction;
@@ -1032,9 +1102,7 @@ bool endsAtKernelData(BinaryImage &Image, uint64_t DataEnd) {
   if (!PE.Is64 ||
       PE.FileHeader->Machine != llvm::COFF::IMAGE_FILE_MACHINE_ARM64)
     return false;
-  const auto *Table = getPEDataDirectory(PE, llvm::COFF::CERTIFICATE_TABLE);
-  return Table && Table->RelativeVirtualAddress == DataEnd &&
-         Table->Size == Image.Raw.size() - DataEnd;
+  return linux_arm64::hasCertificateSuffix(PE, DataEnd, Image.Raw.size());
 }
 
 // Text-only builds omit BSS bounds. The final writable EFI section gives
@@ -1086,11 +1154,66 @@ void appendBSS(BinaryImage &Image, va_t Begin, va_t End) {
   Image.Sections.push_back(std::move(Sec));
 }
 
+// Older head.S clears [__bss_start, __bss_stop) with __pi_memset. The
+// file can end before the aligned _edata, or lack data symbols entirely.
+// Use the actual two adr_l operands, not the remaining boot allocation.
+void mapStartupBSS(BinaryImage &Image,
+                   const linux_arm64::KernelSymbols &Symbols,
+                   uint64_t ImageSize) {
+  const auto &Routines = Symbols.Routines;
+  const auto Boot = llvm::find_if(Routines, [](const auto &R) {
+    return R.Name == "__primary_switched" || R.Name == "__mmap_switched";
+  });
+  if (Boot == Routines.end() || Boot->Entry % 4)
+    return;
+  const auto *Code = fileBytes(Image, Boot->Entry, Boot->Size, true);
+  if (!Code)
+    return;
+  const auto word = [&](size_t At) { return readLE<uint32_t>(Code + At); };
+  const auto address = [&](size_t At, unsigned Reg) -> std::optional<va_t> {
+    const auto Page = word(At), Add = word(At + 4);
+    if ((Page & aarch64::kADRP_FixedBits) != (aarch64::kADRP_Op | Reg) ||
+        (Add & ~branch::A64AddImm12.mask()) != (0x91000000 | Reg << 5 | Reg))
+      return std::nullopt;
+    const va_t PC = Boot->Entry - Image.Base + At;
+    return *aarch64::decodePCRelativeAddress(Page, PC) +
+           branch::A64AddImm12.extract(Add);
+  };
+  for (size_t I = 0; I + 32 <= Boot->Size; I += 4) {
+    if (word(I + 8) != 0xaa1f03e1 ||  // mov x1, xzr
+        word(I + 20) != 0xcb000042 || // sub x2, x2, x0
+        !branch::A64BranchLink.matches(word(I + 24)) ||
+        word(I + 28) != 0xd5033a9f) // dsb ishst
+      continue;
+    const auto Target =
+        branch::a64BranchTarget(word(I + 24), Boot->Entry + I + 24);
+    if (!Target || !llvm::any_of(Routines, [&](const auto &R) {
+          return R.Entry == *Target &&
+                 R.ABI == AArch64LinuxRoutineABI::MemorySet;
+        }))
+      continue;
+    const auto Start = address(I, 0), Stop = address(I + 12, 2);
+    if (!Start || !Stop || *Start < Image.Raw.size() ||
+        *Start > llvm::alignTo(Image.Raw.size(), branch::A64PageBytes) ||
+        *Start >= *Stop || *Stop > ImageSize)
+      return;
+    const va_t Begin = Image.Base + *Start, End = Image.Base + *Stop;
+    if ((Symbols.EData && *Symbols.EData != Begin) ||
+        (Symbols.BSSStart && *Symbols.BSSStart != Begin) ||
+        (Symbols.BSSStop && *Symbols.BSSStop != End))
+      return;
+    appendBSS(Image, Begin, End);
+    return;
+  }
+}
+
 void mapRawBSS(BinaryImage &Image, const linux_arm64::KernelSymbols &Symbols,
                uint64_t ImageSize) {
   if (ImageSize > InvalidVA - Image.Base || ImageSize <= Image.Raw.size())
     return;
   va_t Begin = Image.Base + Image.Raw.size(), End = Image.Base + ImageSize;
+  if (Symbols.EData && *Symbols.EData > Begin)
+    return mapStartupBSS(Image, Symbols, ImageSize);
   if (Symbols.EData || Symbols.BSSStart || Symbols.BSSStop) {
     if (!Symbols.EData || !Symbols.BSSStart || !Symbols.BSSStop ||
         !endsAtKernelData(Image, *Symbols.EData - Image.Base) ||
@@ -1103,7 +1226,7 @@ void mapRawBSS(BinaryImage &Image, const linux_arm64::KernelSymbols &Symbols,
     Begin = std::max(Begin, *Symbols.BSSStart);
     End = *Symbols.BSSStop;
   } else if (!hasRawEFITail(Image, ImageSize)) {
-    return;
+    return mapStartupBSS(Image, Symbols, ImageSize);
   }
   appendBSS(Image, Begin, End);
 }
@@ -1358,6 +1481,13 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                                            Link{Name, Extent});
   };
   const auto knownABI = [&](AArch64LinuxRoutineABI ABI) {
+    if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon)
+      return Release.atLeast(4, 14);
+    if (ABI == AArch64LinuxRoutineABI::PendingWakeups)
+      return Release.atLeast(3, 16);
+    if (ABI == AArch64LinuxRoutineABI::RCUPrepareForIdle ||
+        ABI == AArch64LinuxRoutineABI::KernelTime)
+      return Release.atLeast(4, 4);
     // Android common 5.10 derives the instruction width from the vCPU.
     if (ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32)
       return Release.Android12;
@@ -1366,7 +1496,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       return Release.atLeast(3, 16);
     // arm64 dropped the explicit CPU number in 5.9.
     if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext)
-      return Release.atLeast(4, 4);
+      return Release.atLeast(3, 18);
     // These signatures differ across Linux releases. Bind their 5.10 forms
     // when the banner identifies that ABI.
     return Release.Linux510 ||
@@ -1394,7 +1524,12 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     if ((ABI == AArch64LinuxRoutineABI::ListAddCheck ||
          ABI == AArch64LinuxRoutineABI::ListDeleteCheck) &&
         hasListPreserveMostFrame(Image, Entry, Size))
-      Metadata.PreserveMostEntries.push_back(Entry);
+      Metadata.PreservedGPRs.emplace_back(Entry, 0xfe00u); // x9-x15
+    if ((ABI == AArch64LinuxRoutineABI::AtomicFetch ||
+         ABI == AArch64LinuxRoutineABI::AtomicFetch64) &&
+        savesAtomicScratch(Image, Entry, Size,
+                           ABI == AArch64LinuxRoutineABI::AtomicFetch64))
+      Metadata.PreservedGPRs.emplace_back(Entry, 1u << 8);
     Metadata.RoutineABIs.emplace(Entry, Release.signature(ABI));
     return true;
   };
@@ -1546,10 +1681,16 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     if (!ImageSize)
       mapLegacyBSS(Image, *Symbols, ImageBytes);
     else if (Image.Format == BinaryFormat::Raw &&
-             ImageBytes.size() == Image.Raw.size())
+             ImageBytes.size() == Image.Raw.size() &&
+             Image.Segments.size() == 1)
       mapRawBSS(Image, *Symbols, ImageSize);
     for (const auto &[Page, Name] : Symbols->LinkerAddresses)
       recordAddress(Page, Name, ImageSize);
+    // KALLSYMS_ALL=n can omit _end. Only a complete flat input and
+    // both page directories proved from startup code can stand in for it.
+    if (Symbols->InferredBootTables && Image.Format == BinaryFormat::Raw &&
+        ImageBytes.size() == Image.Raw.size() && Image.Base % 4096 == 0)
+      Metadata.BootEnd = Image.Base + ImageSize;
     if (Symbols->VersionBanner)
       Release = linuxReleaseAt(Image, *Symbols->VersionBanner);
     else if (Symbols->TextOnly)
@@ -1573,7 +1714,8 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                        *Symbols->AlternativesEnd - *Symbols->Alternatives,
                        Metadata);
     if (Symbols->BugTable && Symbols->BugTableEnd)
-      readBugTable(Image, *Symbols->BugTable, *Symbols->BugTableEnd, Metadata);
+      readBugTable(Image, *Symbols->BugTable, *Symbols->BugTableEnd, Metadata,
+                   false, Symbols->LinkText);
     else if (Symbols->TextOnly)
       readTextOnlyBugTable(Image, ImageBytes, Metadata);
     if (Symbols->JumpTable && Symbols->JumpTableEnd)

@@ -293,8 +293,18 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 class ReturnRegisterLookup {
 public:
   ReturnRegisterLookup(const MedFunc &Func, const TargetRegInfo &TRI,
-                       BinaryFormat Format)
-      : Func(Func), TRI(TRI), Format(Format) {}
+                       const BinaryImage &Img)
+      : Func(Func), TRI(TRI), Format(Img.abiFormat()) {
+    if (Img.AArch64LinuxKernel && Func.CompleteLiftCoverage &&
+        Func.UnsafeIndirectBranchAddresses.empty()) {
+      const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
+      if (const auto It = ABIs.find(Func.Entry);
+          It != ABIs.end() &&
+          It->second == AArch64LinuxRoutineABI::CPUIdlePoll &&
+          !Img.functionHasBytePatch(Func.Entry))
+        Poll = &*Img.AArch64LinuxKernel;
+    }
+  }
 
   ReturnRegister at(const MedBlock &Block, size_t Index) {
     const MedOp &Return = Block.Ops[Index];
@@ -363,6 +373,7 @@ private:
   const MedFunc &Func;
   const TargetRegInfo &TRI;
   BinaryFormat Format;
+  const AArch64LinuxKernelMetadata *Poll = nullptr;
   llvm::SmallDenseMap<const MedBlock *, ReturnRegister, 8> Ends;
   llvm::SmallDenseMap<int64_t, const MedBlock *, 8> SparseBlocks;
 
@@ -389,6 +400,17 @@ private:
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (Writes(Output))
           return ReturnRegister{Origin::Definition, &Output};
+      // Even if a local trace stub leaves x0 physically intact, the
+      // argument of trace_cpu_idle_rcuidle(PWR_EVENT_EXIT, cpu) is not
+      // cpu_idle_poll's result. A later w0 write wins above as usual.
+      if (Poll && Op.Opcode == NdOp::CALL && Op.NumInputs &&
+          Op.Inputs[0].isConst() && isReturningVoidSourceCall(Op)) {
+        const auto &ABIs = Poll->RoutineABIs;
+        if (const auto It = ABIs.find(Op.Inputs[0].ConstVal);
+            It != ABIs.end() &&
+            It->second == AArch64LinuxRoutineABI::TraceCPUIdle)
+          return ReturnRegister{Origin::VoidCall, nullptr, &Op};
+      }
       // Source binding can remove the call's result output. Its register
       // clobber still determines what reaches the exit.
       if (TRI.TheArch == Arch::AArch64 &&
@@ -457,7 +479,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   MedByteDemand CallerDemand(TRI, !OmittedBodyDemand &&
                                       medLeavesOtherRegisters(Func));
   MedByteDemand &Demand = OmittedBodyDemand ? *OmittedBodyDemand : CallerDemand;
-  ReturnRegisterLookup ReturnRegisters(Func, TRI, Img.abiFormat());
+  ReturnRegisterLookup ReturnRegisters(Func, TRI, Img);
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
       Facts.WritesReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
@@ -1966,6 +1988,19 @@ private:
       if (Input.isConst() && Input.Size == Value.Size &&
           isExactAddressProvenance(Input.Provenance))
         return Demand.reads(Value);
+      // GCC can hoist the trace address to a kept register. The
+      // indexed load still reads that definition, while only the
+      // machine return sees its full-width copy in x0.
+      if (Input.Kind == MedVar::Reg && Input.Size == Value.Size) {
+        const auto Def = F.Defs.find(keyOf(Input));
+        if (Def != F.Defs.end() && Def->second->Opcode == NdOp::COPY &&
+            Def->second->NumInputs == 1) {
+          const auto &Base = Def->second->Inputs[0];
+          return Base.isConst() && Base.Size == Value.Size &&
+                 isExactAddressProvenance(Base.Provenance) &&
+                 Demand.reads(Input);
+        }
+      }
       // A load through a lifter temporary can have its other uses
       // propagated to that temporary. Only accept the load's own copy.
       if (Input.Kind != MedVar::Temp || Input.Size != Value.Size)
