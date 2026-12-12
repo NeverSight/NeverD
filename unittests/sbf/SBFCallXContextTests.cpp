@@ -410,6 +410,65 @@ TEST(SBFCallXEntryClosure, CallerReadsTheCalleesTagBeforeDispatch) {
   }
 }
 
+TEST(SBFCallXEntryClosure, CarriesALiveFrameAcrossBranchOnlyBlocks) {
+  // Retaining the general-purpose cell maps at every jump exhausts the
+  // entry-query budget even though no jump modifies the frame.
+  constexpr int16_t Words = 128;
+  constexpr size_t Jumps = 5'120;
+  std::vector<test::EncodedInstruction> Text;
+  for (int16_t I = 1; I < Words; ++I)
+    Text.push_back(encode(Opcode::ST_DW_IMM, 10, 0, -8 * (I + 1), I));
+  const size_t Target = Text.size() + 3 + Jumps + 3;
+  const auto Address =
+      test::loadImm64(2, kBytecodeStart + Target * kInstructionSize);
+  Text.insert(Text.end(), Address.begin(), Address.end());
+  Text.push_back(encode(Opcode::ST_DW_REG, 10, 2, -8));
+  Text.insert(Text.end(), Jumps, encode(Opcode::JA));
+  Text.push_back(encode(Opcode::LD_DW_REG, 3, 10, -8));
+  const size_t Site = Text.size();
+  Text.push_back(encode(Opcode::CALL_REG, 3));
+  Text.push_back(encode(Opcode::EXIT));
+  ASSERT_EQ(Text.size(), Target);
+  Text.push_back(encode(Opcode::EXIT));
+
+  auto Program = analyze(test::makeImage(Text, {}));
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  auto Proof = proveCallXEntryClosure(*Program, false);
+  ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+  EXPECT_GE(Proof->BlockStates, Jumps);
+  EXPECT_TRUE(Proof->OpenTransfers.empty());
+  EXPECT_EQ(Proof->TargetSlots[Site], std::set<size_t>{Target});
+}
+
+TEST(SBFCallXEntryClosure, PartialWriteAcrossBlocksInvalidatesTheTarget) {
+  for (int16_t Offset : {-9, -8, -1}) {
+    SCOPED_TRACE(Offset);
+    auto Text = test::loadImm64(2, kBytecodeStart + 9 * kInstructionSize);
+    Text.push_back(encode(Opcode::ST_DW_REG, 10, 2, -8));
+    Text.push_back(encode(Opcode::JA));
+    Text.push_back(encode(Opcode::ST_B_REG, 10, 4, Offset));
+    Text.push_back(encode(Opcode::JA));
+    Text.push_back(encode(Opcode::LD_DW_REG, 3, 10, -8));
+    Text.push_back(encode(Opcode::CALL_REG, 3));
+    Text.push_back(encode(Opcode::EXIT));
+    Text.push_back(encode(Opcode::EXIT));
+    auto Program = analyze(test::makeImage(Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Proof = proveCallXEntryClosure(*Program, false);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    if (Offset == -9) {
+      EXPECT_TRUE(Proof->OpenTransfers.empty());
+      EXPECT_EQ(Proof->TargetSlots[7], std::set<size_t>{9});
+    } else {
+      EXPECT_EQ(Proof->OpenTransfers, std::set<size_t>{7});
+      EXPECT_TRUE(Proof->TargetSlots.empty());
+      EXPECT_TRUE(Proof->UnreachableSlots.empty());
+    }
+  }
+}
+
 TEST(SBFCallXContexts, SerializedInputContractIsExplicitMutableAndEntryScoped) {
   checkEntryWordContract(false);
 }

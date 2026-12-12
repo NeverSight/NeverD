@@ -1073,6 +1073,13 @@ indirect call, a backward register query can also establish a finite bound
 when every reaching definition supplies a literal. All candidate callees
 participate in return propagation.
 
+Between block visits the entry query stores known registers separately from
+unknown ones and retains each scalar scratch cell's absolute address, width
+and value. It keeps the byte view separately. Transfers and joins use the
+ordinary machine state, so an overlapping byte store still invalidates a
+word target. These snapshots use the same 64 MiB retained-state budget; the
+instruction and invocation limits are unchanged.
+
 A successful closed result partitions the inventory into `unreachable_slots`
 and `target_upper_bounds`. Each bound applies whenever that instruction
 executes. Concrete transactions can select a subset. A successful open result
