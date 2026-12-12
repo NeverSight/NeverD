@@ -2290,6 +2290,33 @@ TEST(FastDecompile, KeepsARegisterTheCalleeDoesNotWrite) {
   EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
 }
 
+// The callee itself reads neither write. Its caller can still observe a
+// change to just one byte, or to the second cell of a wide register.
+TEST(FastDecompile, CountsAllTheCellsOfACalleesRegisterWrite) {
+  const auto Caller = [](llvm::ArrayRef<uint8_t> Code, va_t Callee) {
+    return functionText(
+        fasttest::decompile(sysvCaller(Code, "puts"),
+                            {{0x401000, "caller"}, {Callee, "callee"}}),
+        "caller");
+  };
+  // mov $0x1234, %ecx; call callee; mov %ecx, %eax; ret
+  // callee: mov $7, %ch; ret
+  uint8_t Byte[] = {0xb9, 0x34, 0x12, 0,    0,    0xe8, 3, 0,
+                    0,    0,    0x89, 0xc8, 0xc3, 0xb5, 7, 0xc3};
+  const std::string Changed = Caller(Byte, 0x40100d);
+  EXPECT_NE(Changed.find("__left_by_call(rcx)"), std::string::npos) << Changed;
+  Byte[13] = 0xb6; // mov $7, %dh
+  const std::string Kept = Caller(Byte, 0x40100d);
+  EXPECT_NE(Kept.find("return 0x1234;"), std::string::npos) << Kept;
+
+  // call callee; movhps %xmm1, (%rdi); xor %eax, %eax; ret; nop
+  // callee: movaps %xmm2, %xmm1; ret
+  const uint8_t Wide[] = {0xe8, 7,    0,    0,    0,    0x0f, 0x17, 0x0f,
+                          0x31, 0xc0, 0xc3, 0x90, 0x0f, 0x28, 0xca, 0xc3};
+  const std::string High = Caller(Wide, 0x40100c);
+  EXPECT_NE(High.find("__left_by_call(xmm1_1)"), std::string::npos) << High;
+}
+
 TEST(FastDecompile, WritesExpressionsThatAreTheValuesInC) {
   const std::string Text = decompile(fixtureImage());
   // The index is widened with its sign before the 64-bit shift: without

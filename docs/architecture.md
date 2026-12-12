@@ -17035,6 +17035,13 @@ frame of the function it starts only, not of another function of the list
 that lies among its code. The second pass reads each function with those facts
 and writes its text.
 
+During the backward pass that finds unused flags, the evaluator records
+which register cells each block writes. The function summary includes all
+register outputs, even dead ones. The block masks used for loops and stack
+arguments also account for calls and the module save slot. These sets depend
+on the operations and edges, so a retry with different value assumptions
+reuses them. A new graph gets a fresh pass.
+
 The route refuses instead of guessing. A function with an instruction that
 does not decode or lift, with x87 code whose register stack does not agree,
 or with a computed jump it cannot resolve is named in the output with the

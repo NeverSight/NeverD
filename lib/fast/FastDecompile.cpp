@@ -1067,19 +1067,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   Out.SlotCallees.erase(
       std::unique(Out.SlotCallees.begin(), Out.SlotCallees.end()),
       Out.SlotCallees.end());
-  // The cells its operations write.
-  for (const LowOp &Op : Function.Ops) {
-    if (!Op.Output.isReg() || !Op.Output.Size)
-      continue;
-    uint32_t Cell = 0;
-    unsigned Within = 0;
-    if (!Registers.locate(Op.Output.Offset, Cell, Within))
-      continue;
-    const unsigned Width = Registers.cellBytes(Cell);
-    for (unsigned Byte = 0; Byte < Within + Op.Output.Size && Cell < 64;
-         Byte += Width, ++Cell)
-      Out.Writes |= uint64_t(1) << Cell;
-  }
+  Out.Writes = Evaluator.ownWrites();
 }
 
 void Worker::incomingWords(uint32_t &Read, uint32_t &PassedOn,
