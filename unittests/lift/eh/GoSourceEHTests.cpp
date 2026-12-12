@@ -11,8 +11,8 @@
 /// two must print the same. Every function the translated C calls is
 /// translated too, as the link names them; a call of the Go runtime the
 /// support library does not stand for fails the test. Runs on x86-64 and
-/// arm64 Linux and macOS and on x86-64 Windows, each with its own image
-/// format; skips without go or clang, and elsewhere.
+/// arm64 Linux, macOS and Windows, each with its own image format. Skips
+/// without go or clang, and elsewhere.
 //===----------------------------------------------------------------------===//
 
 #include "OriginalImageStorage.h"
@@ -439,11 +439,11 @@ int main(int argc, char **argv) {
 /// the release it qualifies, else the one it names for the source tests
 /// (NEVERD_TEST_GO), else one on PATH.
 bool runsHere(std::string &Go, std::string &Why) {
-#if !(((defined(__linux__) || defined(__APPLE__)) &&                           \
-       (defined(__x86_64__) || defined(__aarch64__))) ||                       \
-      (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))))
-  Why = "the Go lowering runs translated Go on x86-64 and arm64 Linux and "
-        "macOS, and on x86-64 Windows";
+#if !((defined(__linux__) || defined(__APPLE__) || defined(_WIN32)) &&         \
+      (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) ||       \
+       defined(_M_ARM64)))
+  Why = "the Go lowering runs translated Go on x86-64 and arm64 Linux, "
+        "macOS, and Windows";
   return false;
 #else
   const std::string Clang = NEVERD_TEST_CLANG;

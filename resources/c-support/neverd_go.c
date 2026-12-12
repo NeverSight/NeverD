@@ -30,14 +30,13 @@
    longjmp would restore a mask _setjmp never saved. On Windows translated C
    calls setjmp, which names the frame longjmp unwinds to, running each
    discarded frame's handlers as an exception would. The activations a
-   recovery discards are translated Go, which hold no handler, and the frame
-   setjmp names (MinGW's is the entry stack pointer) need not be the one the
-   unwinder finds for a translated function, which Windows ends the process
-   for (0xC0000409) where Wine resumes: a jump buffer whose frame is zero
-   restores the registers alone. */
+   recovery discards are translated Go, which hold no handler. On Windows
+   x64 the saved frame can differ from the frame the unwinder finds for a
+   translated function. A zero frame requests a register-only restore there.
+   On Windows ARM64 longjmp passes the saved frame to RtlUnwind even when
+   it is zero. Keep the target recorded by setjmp. */
 #if defined(_WIN32)
-#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) ||             \
-    defined(__aarch64__)
+#if defined(_M_X64) || defined(__x86_64__)
 #define NEVERD_GO_LONGJMP(buffer, value)                                       \
   (((_JUMP_BUFFER *)(void *)(buffer))->Frame = 0, longjmp((buffer), (value)))
 #else
