@@ -1735,18 +1735,17 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
   };
   // An empty anchor at \p Block's start, ahead of the first statement of the
   // block the body prints, in whichever list holds it: the block's code runs
-  // on from there, as from its first instruction. With \p Entered, the
-  // unwinder jumps there, which must not skip what folding moved ahead of
-  // that statement, as a later test's flags: then no anchor marks the block.
-  auto Place = [&](const MedBlock &Block, bool Entered) {
+  // on from there, as from its first instruction. Neither a landing pad nor
+  // a local unwind can skip work that folding moved ahead of the statement.
+  enum class Outcome { Missing, Placed, Refused };
+  auto Place = [&](const MedBlock &Block) {
     // The block's first statement in printed order decides.
-    enum class Outcome { Missing, Placed, Refused };
     std::function<Outcome(std::vector<HighStmt> &)> In =
         [&](std::vector<HighStmt> &Stmts) {
           for (size_t I = 0; I < Stmts.size(); ++I) {
             HighStmt &S = Stmts[I];
             if (S.Addr > Block.StartAddr && S.Addr < Block.EndAddr) {
-              if (Entered && !Boundary(Stmts, I, Block.StartAddr))
+              if (!Boundary(Stmts, I, Block.StartAddr))
                 return Outcome::Refused;
               HighStmt Anchor;
               Anchor.Kind = StmtKind::Block;
@@ -1769,10 +1768,10 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
           }
           return Outcome::Missing;
         };
-    if (In(Func.Body) != Outcome::Placed)
-      return false;
-    Present.insert(Block.StartAddr);
-    return true;
+    const Outcome Result = In(Func.Body);
+    if (Result == Outcome::Placed)
+      Present.insert(Block.StartAddr);
+    return Result;
   };
   // A landing pad whose first instructions folded away, as a pad entered
   // past another pad's lone branch to it, keeps its label where its code
@@ -1784,7 +1783,7 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
          Func.CxxContinuationTargets.count(Block.StartAddr)) &&
         Block.StartAddr != 0 && Block.StartAddr != InvalidVA &&
         Block.EndAddr > Block.StartAddr && !Present.count(Block.StartAddr))
-      Place(Block, /*Entered=*/true);
+      Place(Block);
   // A local unwind resumes at the start of its target's block, which folding
   // can leave without a statement: the `goto` a `__finally` clause makes of it
   // lands there, wherever the block's code printed.
@@ -1795,7 +1794,9 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
     if (!Unwinds.count(Block.StartAddr) || Present.count(Block.StartAddr) ||
         Block.EndAddr <= Block.StartAddr)
       continue;
-    if (Place(Block, /*Entered=*/false))
+    // A refusal means the block has code. Placing a run-on anchor instead
+    // would restore the same unproven jump.
+    if (Place(Block) != Outcome::Missing)
       continue;
     // Nothing of the block printed: it only runs on, from inside each try that
     // guards it and past the end of the others.

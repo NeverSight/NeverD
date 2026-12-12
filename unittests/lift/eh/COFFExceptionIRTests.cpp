@@ -6313,6 +6313,67 @@ TEST(COFFExceptionIR, KeepsSEHHandlerPlacedAfterReturn) {
     EXPECT_NE(Source.find("L_140001020:"), std::string::npos) << Source;
 }
 
+TEST(COFFExceptionIR, LocalUnwindNeverEntersPastFoldedWork) {
+  // A later instruction can leave a statement ahead of the first one
+  // whose address still belongs to the target block. A synthetic label
+  // between them would let __finally resume without the first statement.
+  constexpr va_t Entry = 0x140001000;
+  constexpr va_t Target = Entry + 0x10;
+  for (bool FromHandler : {false, true})
+    for (bool Folded : {false, true}) {
+      SCOPED_TRACE(FromHandler);
+      SCOPED_TRACE(Folded);
+      MedFunc Func;
+      Func.Entry = Entry;
+      Func.Name = "local_unwind_resume";
+      Func.ReturnType = NdType::makeVoid();
+      if (FromHandler)
+        Func.SEHHandlerUnwindTargets.insert(Target);
+      else {
+        MedSEHLocalUnwindExit Exit;
+        Exit.CallAddr = Entry;
+        Exit.Target = Target;
+        Func.SEHLocalUnwindExits.push_back(Exit);
+      }
+      MedBlock Before;
+      Before.Id = 0;
+      Before.StartAddr = Entry;
+      Before.EndAddr = Target;
+      Before.Succs = {1};
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.Addr = Folded ? Target + 0x20 : Entry;
+      Store.addInput(MedVar::makeConst(0x140008000, 8));
+      Store.addInput(MedVar::makeConst(1, 4));
+      Before.Ops.push_back(std::move(Store));
+      Func.Blocks.push_back(std::move(Before));
+      MedBlock Resume;
+      Resume.Id = 1;
+      Resume.StartAddr = Target;
+      Resume.EndAddr = Target + 0x10;
+      Resume.Preds = {0};
+      MedOp Call;
+      Call.Opcode = NdOp::CALL;
+      Call.Addr = Target + 4;
+      Call.addInput(MedVar::makeConst(0x140009000, 8));
+      Resume.Ops.push_back(std::move(Call));
+      MedOp Ret;
+      Ret.Opcode = NdOp::RETURN;
+      Ret.Addr = Target + 9;
+      Resume.Ops.push_back(std::move(Ret));
+      Func.Blocks.push_back(std::move(Resume));
+
+      const HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+      std::vector<va_t> Statements;
+      walkStmts(High.Body,
+                [&](const HighStmt &S) { Statements.push_back(S.Addr); });
+      EXPECT_TRUE(llvm::is_contained(Statements, Target + 4));
+      EXPECT_TRUE(
+          llvm::is_contained(Statements, Folded ? Target + 0x20 : Entry));
+      EXPECT_EQ(llvm::is_contained(Statements, Target), !Folded);
+    }
+}
+
 TEST(COFFExceptionIR, SharedHandlerAndColdEntryKeepTheirPaths) {
   // RtlGuardIsValidStackPointer: a cold block jumps back to the start of the
   // protected range, and normal flow falls into the handler's code.  The
