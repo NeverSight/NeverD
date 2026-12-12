@@ -42,7 +42,8 @@ slice to refresh the applicable tables.
 When you submit a field filter, the inspector clears the previous rows and
 field details. If you submit another filter while the first is running, only
 the latest results appear. The details pane shows the first match and stays
-empty if no fields match.
+empty if no fields match. Previous and Next appear together when the fields
+span multiple pages. They stay in place while the next page loads.
 
 | Location | Meaning |
 | --- | --- |

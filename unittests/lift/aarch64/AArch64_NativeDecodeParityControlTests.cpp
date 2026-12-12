@@ -26,8 +26,9 @@ TEST_F(A64NativeParity, HintAliasIdentityAndLift) {
     const bool Accepted =
         a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail);
     // NOP, PAuth prologue/epilogue and all four BTI forms are hot paths.
-    if (Imm == 0 || Imm == 25 || Imm == 29 || Imm == 32 || Imm == 34 ||
-        Imm == 36 || Imm == 38)
+    if (Imm <= 5 || (Imm >= 16 && Imm <= 18) || Imm == 20 || Imm == 22 ||
+        Imm == 25 || Imm == 29 || Imm == 32 || Imm == 34 || Imm == 36 ||
+        Imm == 38)
       ASSERT_TRUE(Accepted);
     if (!Accepted)
       continue;
@@ -45,11 +46,51 @@ TEST_F(A64NativeParity, HintAliasIdentityAndLift) {
       const auto &Op = Detail.aarch64.operands[0];
       ASSERT_EQ(Expected.operands[0].type, Op.type);
       ASSERT_EQ(Expected.operands[0].sysop.sub_type, Op.sysop.sub_type);
-      EXPECT_EQ(Expected.operands[0].sysop.alias.bti, Op.sysop.alias.bti);
+      EXPECT_EQ(Expected.operands[0].sysop.alias.raw_val,
+                Op.sysop.alias.raw_val);
     }
     EXPECT_EQ(checkOneReuse(O, Native, Detail, Word, kParityOutcomeAddress),
               "");
   }
+}
+
+TEST_F(A64NativeParity, SystemStateBarriersAndExceptions) {
+  for (uint32_t Read : {0u, 1u << 21})
+    for (uint32_t Field :
+         {0x8000u, 0xc684u, 0xda10u, 0xda20u, 0xda21u, 0xdce3u, 0xffffu})
+      for (uint32_t Rt : {0u, 29u, 30u, 31u})
+        expectNative(0xd5100000u | Read | (Field << 5) | Rt);
+  for (uint32_t Base : {0xd503309fu, 0xd50330bfu, 0xd50330dfu, 0xd50340dfu,
+                        0xd50340ffu, 0xd500409fu})
+    for (unsigned CRm = 0; CRm < 16; ++CRm)
+      expectNative(Base | (CRm << 8));
+  for (uint32_t Word : {0xd50b7a20u, 0xd508711fu, 0xd5087801u, 0xd508831fu,
+                        0xd50883e2u, 0xd50330ffu, 0xd69f03e0u})
+    expectNative(Word);
+  for (unsigned Imm : {0u, 1u, 0x800u, 0xffffu}) {
+    expectNative(Imm); // UDF uses bits [15:0].
+    for (uint32_t Base : {0xd4000001u, 0xd4000002u, 0xd4000003u, 0xd4200000u})
+      expectNative(Base | (Imm << 5));
+  }
+}
+
+TEST_F(A64NativeParity, ExtendedSystemAndRegisterAliases) {
+  for (uint32_t Word :
+       {0xd50320dfu, 0xd503227fu, 0xd503427fu, 0xd503457fu, 0xd503467fu,
+        0xd503477fu, 0xd503101fu, 0xd503103fu, 0xd509729fu, 0xd50972bfu,
+        0xd508c01fu, 0xd508c109u, 0xd528c313u, 0x04bf5820u, 0x9adf33ffu,
+        0xb34023e1u, 0xb34a13e0u, 0xeb4003ffu, 0x6b8003ffu})
+    expectNative(Word);
+}
+
+TEST_F(A64NativeParity, CarryAndTwoSourceVariants) {
+  for (unsigned Op = 0; Op < 8; ++Op)
+    for (uint32_t Regs : {0x20020u, 0x1f03e1u, 0x303ffu})
+      expectNative(0x1a000000u | (Op << 29) | Regs);
+  for (unsigned Op = 0; Op < 8; ++Op)
+    expectNative(0x1ac24020u | (Op << 10) | ((Op & 3) == 3 ? 1u << 31 : 0));
+  for (uint32_t Word : {0xeb0103ffu, 0x6b827fffu, 0x9adf13ffu, 0x9ac213e1u})
+    expectNative(Word);
 }
 
 // Control flow: B/BL immediate range, B.cond over every condition (+ the BC.cond

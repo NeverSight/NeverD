@@ -5880,7 +5880,7 @@ Target %1</translation>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">Types: %1</translation>
+        <translation>Types: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -5974,8 +5974,8 @@ Target %1</translation>
         <translation>No local types: this program has no PDB or DWARF with types.</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · %1 types not imported</translation>
+        <source> · Not imported: %1</source>
+        <translation> · Not imported: %1</translation>
     </message>
     <message>
         <source>Next</source>

@@ -5867,7 +5867,7 @@ Target %1</source>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">형식: %1</translation>
+        <translation>형식: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -5956,8 +5956,8 @@ Target %1</source>
         <translation>로컬 타입 없음: 이 프로그램에는 타입이 있는 PDB나 DWARF가 없습니다.</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · 가져오지 못한 형식 %1개</translation>
+        <source> · Not imported: %1</source>
+        <translation> · 가져오지 못한 형식: %1</translation>
     </message>
     <message>
         <source>Next</source>

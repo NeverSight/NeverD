@@ -6979,8 +6979,18 @@ direct permissive lifter calls. It also runs the existing independent Capstone
 parity sweeps with poisoned reused-buffer validity state. The HINT sweep
 compares alias ids and BTI operands in addition to LowIR; an ordinary NOP
 and a landing pad must not be confused just because both lift to a NOP.
-Ordered-transfer tests cover all W/X LDAR, STLR and LDAPR base and transfer
-registers, including SP and ZR, and check that narrow forms use full decode.
+Ordered-transfer tests cover all B/H/W/X LDAR, STLR and LDAPR base and transfer
+registers, including SP and ZR. The native parity cases require admission as
+well as lift equivalence for system, carry, literal, unprivileged, atomic,
+memory-tag, SVE state and Advanced SIMD operands. They cross RMW order and
+width with a discarded result, check odd CASP pairs and overlapping loads,
+and distinguish vector list increments from register post-index operands.
+They also check MOPS phases and pointer overlap, and verify that native
+decoding of a ZA slice does not turn an unsupported lift into a Z transfer.
+Use `NEVERD_PARITY_BIN` with a raw arm64 image for a whole-buffer differential
+walk. This includes embedded data and rejected words; report fast-path
+coverage separately on a fixed set of instruction positions. A fallback is
+not a native hit, and native coverage is not source-level equivalence.
 The SDK case requires
 incomplete DIFF evidence and no invented flow/reference facts for the same bytes.
 `AArch64DecodeOccurrence` in that target covers PAC, authenticated loads and

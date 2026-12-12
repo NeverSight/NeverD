@@ -122,6 +122,7 @@ private:
   QStandardItemModel *model_ = nullptr;
   QSortFilterProxyModel *proxy_ = nullptr;
   QTreeView *list_ = nullptr;
+  QWidget *pagination_ = nullptr;
   QSpinBox *listPage_ = nullptr;
   QToolButton *previousPage_ = nullptr, *nextPage_ = nullptr;
   QToolButton *back_ = nullptr;

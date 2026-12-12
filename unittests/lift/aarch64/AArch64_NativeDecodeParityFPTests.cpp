@@ -13,6 +13,88 @@ namespace {
 using namespace neverd;
 using namespace neverd::a64_parity_test;
 
+TEST_F(A64NativeParity, ScalableStateTransfers) {
+  for (uint32_t Base : {0x85800000u, 0xe5800000u}) {
+    for (unsigned Imm : {0u, 1u, 7u, 8u, 255u, 256u, 511u}) {
+      const uint32_t Offset = ((Imm >> 3) << 16) | ((Imm & 7) << 10);
+      expectNative(Base | Offset | 0x3efu);  // P15, SP
+      expectNative(Base | Offset | 0x43ffu); // Z31, SP
+    }
+    cs_insn Native{};
+    cs_detail Detail{};
+    EXPECT_FALSE(a64native::tryDecode(Base | 16u, kParityOutcomeAddress, Native,
+                                      Detail));
+  }
+  for (unsigned P = 0; P < 16; ++P) {
+    expectNative(0x2518e400u | P);
+    expectNative(0x2519f000u | P);
+    expectNative(0x25289000u | (P << 5));
+  }
+  for (unsigned Imm = 0; Imm < 64; ++Imm)
+    expectNative(0x04bf5001u | (Imm << 5));
+}
+
+TEST_F(A64NativeParity, MatrixTransfersRetainTheirOperandClass) {
+  for (uint32_t Base : {0xe1000000u, 0xe1200000u}) {
+    for (uint32_t Slice = 0; Slice < 4; ++Slice)
+      for (uint32_t Offset : {0u, 1u, 15u}) {
+        const uint32_t Word = Base | (Slice << 13) | 0x3e0u | Offset;
+        expectNative(Word);
+        cs_insn Insn{};
+        cs_detail Detail{};
+        ASSERT_TRUE(
+            a64native::tryDecode(Word, kParityOutcomeAddress, Insn, Detail));
+        ASSERT_EQ(Detail.aarch64.operands[0].type, AARCH64_OP_SME);
+        // ZA is not an SVE register. Do not turn a decoding improvement
+        // into a successful but incorrect load or store.
+        std::vector<LowOp> Ops;
+        EXPECT_THROW(nativeLift(Word, kParityOutcomeAddress, Insn, Ops),
+                     UnliftedInstruction);
+        EXPECT_TRUE(Ops.empty());
+      }
+    expectNative(Base | 0x1f83e0u); // ZT0
+  }
+}
+
+TEST_F(A64NativeParity, VectorCryptoAndPermutations) {
+  for (uint32_t Word :
+       {0x5e0400ecu, 0x5e0411acu, 0x5e0421acu, 0x5e08316au, 0x5e28098du,
+        0x5e281909u, 0xce608423u, 0xce65898du, 0xce6780c0u, 0xcec08193u,
+        0x0e20e0c6u, 0x4ee0e0c0u, 0x4ed02801u, 0x4ed06802u, 0x4e200842u,
+        0x6e2058c6u, 0x6e288cc6u, 0x6eeb1cc5u, 0x4e31a8c0u, 0x0e012c00u})
+    expectNative(Word);
+}
+
+TEST_F(A64NativeParity, VectorOperandsAndWriteback) {
+  // AES and SHA scalar Q vs vector, long products with and without an
+  // indexed lane, destructive inserts and the ORR-as-MOV alias.
+  for (uint32_t Word :
+       {0x4e284821u, 0x4e285820u, 0x4e286820u, 0x4e287820u, 0x5e024020u,
+        0x5e025020u, 0x5e282820u, 0x5e026020u, 0x2f702821u, 0x2fa52821u,
+        0x2f87a9d7u, 0x6ea081d3u, 0x6ea6c213u, 0x6e180421u, 0x4e181c21u,
+        0x4e183c21u, 0x0e043c21u, 0x5e180421u, 0x4e040c21u, 0x4e0c0421u,
+        0x4ea11c20u, 0x4e221c20u, 0x6e221c20u, 0x4e228420u, 0x4ee2bc20u,
+        0x4e823820u, 0x4e827820u, 0x4e821820u, 0x4e0263e0u, 0x4e0273e0u,
+        0x6e024020u, 0x6e200820u, 0x0ea12820u, 0x0f000420u, 0x6f07e7e0u,
+        0x2f07779bu, 0x6f390486u, 0x4f410488u, 0x4f2c5481u, 0x6f395486u,
+        0x6f2c4481u, 0x0f2686beu})
+    expectNative(Word);
+
+  // Consecutive lists wrap from V31 to V0. Distinguish a register
+  // post-index from its implicit byte count and from no writeback.
+  for (uint32_t Word :
+       {0x4c40681fu, 0x4cdf781fu, 0x4cc3205fu, 0x0cdf701fu, 0x4c9f7a1fu,
+        0x4d60e81fu, 0x4dffe81fu, 0x0d00801fu, 0x0dbfa01fu})
+    expectNative(Word);
+
+  cs_insn Native{};
+  cs_detail Detail{};
+  for (uint32_t Word :
+       {0x0ee08420u, 0x0e080400u, 0x0d00881au, 0x4c417000u, 0x2e004020u})
+    EXPECT_FALSE(
+        a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail));
+}
+
 // FMOV scalar: register (Vd,Vn), general (GPR<->FP), and the 8-bit scalar
 // immediate, over ptype (S/D/H + the UNALLOCATED 10), the rmode/opcode selector
 // (top-half rmode!=0 declined) and every imm8 for the immediate form.

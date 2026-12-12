@@ -211,10 +211,11 @@ judge each change in the real window.
   than drawing a line immediately above the controls. In high contrast,
   where the fills match, keep the top line on every selected tab. The
   keyboard focus frame is independent of both.
-- A toolbar's representation selector is a choice, not a text field.
-  `CodeView` sets `QComboBox::setFrame(false)` to use the adjacent buttons'
-  hover and open fills. Leave the chevron and the keyboard focus outline;
-  keep the usual field edge in high contrast and in dialog forms.
+- A toolbar selector is a choice, not a text field. The representation in
+  `CodeView` and the origin and spelling in Local Types use
+  `QComboBox::setFrame(false)` for the adjacent buttons' hover and open fills.
+  Leave the chevron and the keyboard focus outline; keep the usual field
+  edge in high contrast and in dialog forms.
 - Show a control when it helps. A dock tab shows its close button only while it
   is current or hovered, and the hidden button keeps its space so the tabs do
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
@@ -400,6 +401,32 @@ row. Check Exports with a single entry, Names with a nearby hover, and
 adjacent selected rows. In a tree the branch gutter must join the row
 without a stripe of the text-selection color. Keep the focus outline in
 high contrast.
+
+In Local Types, keep paging below the list so that filtering does not
+move the first row. Fit the page number to its contents. Hide the group
+and omit the redundant range when everything fits on one page. Do not
+hide navigation just because a request is in flight. Check the last
+page, one match, no matches and clearing the filter. An empty source
+preview has no current-line highlight. In a narrow split the edit
+commands wrap together rather than cutting off the origin. Keep the
+counts in Local Types and Type Libraries readable in the status color.
+
+In Object Inspector, show Previous and Next together only for a table
+with more than one page. Keep both in place but disabled while paging,
+including when going back to page one. Check zero, one, exactly 100
+and 101 results, filtering away the selected table and an unavailable
+worker.
+
+In Pathfinder, Insert adds a waypoint or an exclusion depending on which
+list has focus. Label these adjacent buttons with their actions rather
+than twice with the same key. Keep the native key in both tooltips and
+let the command row wrap in narrow docks and long translations.
+
+Unwind information starts with a compact, selectable status. Only a
+valid report shows the explanatory text and source sections. Preserve
+an explicitly absent source inside a valid report; it is not the same
+as a missing report. Keep Refresh and Close available as appropriate,
+and do not collapse an open report on refresh.
 
 Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
 context menus. The menu bar marks an open menu with `MenuBarSelection`.
@@ -954,12 +981,10 @@ strings in eleven languages:
   shortcuts away from their commands.
 - "1 bytes" in the structure offset picker.
 - x87 support's rows are 30 pixels high and the tree lists' 22.
-- Unwind information shows two empty panes for an image without DWARF.
 - Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
   last column ends at the last heading.
 - Jump to function is 720 pixels wide and cuts the last digit of its
   Length column.
-- The Pathfinder dock shows two buttons that both read "Ins".
 - At least sixteen commands of pop-up menus made in code show no icon: the
   code view's three for interpreter recovery, the comparison source view's
   four allowances, Edit function's two color choices, the lineage page's two

@@ -248,9 +248,9 @@ TEST_F(A64NativeParity, CondSelectAndMulDivSweep) {
 // Bitfield move (SBFM/BFM/UBFM) exhaustively over opc x sf x immr x imms, for
 // both a real source register and Rn==31, so every preferred-alias boundary
 // (lsl/lsr/asr, uxtb/uxth, sxtb/sxth/sxtw, ubfx/ubfiz, sbfx/sbfiz, bfi/bfxil)
-// and every declined case (Rn==31 BFM, 32-bit oversized field) is lifted both
-// ways.  This is the class where the lifter reads the alias mnemonic/id, so
-// only this lift-parity check (not the field probe) proves it.
+// and every declined case (BFM extract from ZR, oversized fields) is lifted
+// both ways.  This is the class where the lifter reads the alias mnemonic/id,
+// so only this lift-parity check (not the field probe) proves it.
 TEST_F(A64NativeParity, LowUnsignedFieldsReadOnlyTheirInputBytes) {
   for (unsigned Width : {8u, 16u, 32u})
     for (unsigned Rn : {1u, 31u})

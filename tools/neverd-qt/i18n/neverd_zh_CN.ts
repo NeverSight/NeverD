@@ -5867,7 +5867,7 @@ Target %1</source>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">类型：%1</translation>
+        <translation>类型：%1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -5956,8 +5956,8 @@ Target %1</source>
         <translation>没有本地类型：此程序没有包含类型的 PDB 或 DWARF。</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · %1 个类型未导入</translation>
+        <source> · Not imported: %1</source>
+        <translation> · 未导入：%1</translation>
     </message>
     <message>
         <source>Next</source>

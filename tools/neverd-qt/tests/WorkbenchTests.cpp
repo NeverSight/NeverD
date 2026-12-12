@@ -38,6 +38,7 @@
 #include "MapPromptDialog.h"
 #include "NativeWindowStates.h"
 #include "NavigationBand.h"
+#include "ObjectInspectorView.h"
 #include "OutputWindow.h"
 #include "PaintCheck.h"
 #include "PatchEditor.h"
@@ -119,6 +120,7 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabBar>
@@ -3703,6 +3705,17 @@ private slots:
     QTRY_VERIFY(inspected);
   }
 
+  void objectInspectorHasNoPagerWithoutATable() {
+    ObjectInspectorView view(QString::fromLocal8Bit(TEST_WORKER));
+    auto *previous = view.findChild<QPushButton *>("objectPreviousPage");
+    auto *next = view.findChild<QPushButton *>("objectNextPage");
+    auto *status = view.findChild<QLabel *>("objectStatus");
+    QVERIFY(previous && next && status);
+    view.show();
+    QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
+    QVERIFY(!previous->isVisible() && !next->isVisible());
+  }
+
   void commandButtonsExposeTheirKeys_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -3761,13 +3774,27 @@ private slots:
             {QKeySequence(Qt::Key_Insert), QKeySequence(QKeySequence::Delete)},
             "type-libraries");
     inspect(ActionId::ViewPathfinder,
-            {"pathfinderAdd", "pathfinderExclude", "pathfinderRemove",
-             "pathfinderUp", "pathfinderDown"},
-            {QKeySequence(Qt::Key_Insert), QKeySequence(Qt::Key_Insert),
-             QKeySequence(QKeySequence::Delete),
+            {"pathfinderRemove", "pathfinderUp", "pathfinderDown"},
+            {QKeySequence(QKeySequence::Delete),
              QKeySequence(Qt::ALT | Qt::Key_Up),
              QKeySequence(Qt::ALT | Qt::Key_Down)},
             "pathfinder");
+    // Insert belongs to different lists. The two adjacent buttons should
+    // name their actions rather than showing two identical shortcut hints.
+    const auto insert =
+        QKeySequence(Qt::Key_Insert).toString(QKeySequence::NativeText);
+    for (const auto &[name, label] :
+         {std::pair{"pathfinderAdd", PathfinderView::tr("Add a waypoint")},
+          std::pair{"pathfinderExclude",
+                    PathfinderView::tr("Exclude a function")}}) {
+      auto *button =
+          bench.window->findChild<QToolButton *>(QLatin1String(name));
+      QVERIFY(button);
+      QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+      QCOMPARE(button->text(), label);
+      QVERIFY(button->toolTip().contains(insert));
+      QVERIFY(button->accessibleName().contains(label));
+    }
     bench.window->disassembly()->focusContent();
     bench.action(ActionId::SearchInView)->trigger();
     auto *find = bench.window->findChild<FindInViewDialog *>();
@@ -14787,11 +14814,16 @@ private slots:
     auto *types = bench.window->findChild<LocalTypesView *>();
     QVERIFY(types);
     auto *list = types->findChild<QTreeView *>("localTypesList");
+    auto *previous = types->findChild<QToolButton *>("localTypesPreviousPage");
     auto *next = types->findChild<QToolButton *>("localTypesNextPage");
+    auto *page = types->findChild<QSpinBox *>("localTypesPage");
     auto *filter = types->findChild<QLineEdit *>("localTypesFilter");
-    QVERIFY(list && next && filter);
+    QVERIFY(list && previous && next && page && filter);
     QTRY_COMPARE(list->model()->rowCount(), 256);
     QTRY_VERIFY(next->isEnabled());
+    QVERIFY(previous->isVisible() && next->isVisible() && page->isVisible());
+    const int listTop = list->mapTo(types, QPoint()).y();
+    QVERIFY(page->mapTo(types, QPoint()).y() > listTop);
     next->click();
     QTRY_COMPARE(list->model()->index(0, 1).data().toString(),
                  QStringLiteral("PageType253"));
@@ -14809,8 +14841,14 @@ private slots:
     QTRY_COMPARE(list->model()->rowCount(), 1);
     QTRY_COMPARE(list->model()->index(0, 1).data().toString(),
                  QStringLiteral("PageType598"));
+    // Filtering away the other pages gives their space to the list without
+    // moving the first row under the pointer.
+    QVERIFY(!previous->isVisible() && !next->isVisible() && !page->isVisible());
+    QCOMPARE(list->mapTo(types, QPoint()).y(), listTop);
     types->showType(QStringLiteral("_DEVICE"));
     QTRY_COMPARE(types->currentType(), QStringLiteral("_DEVICE"));
+    QTRY_VERIFY(next->isVisible() && next->isEnabled());
+    QCOMPARE(page->value(), 1);
   }
 
   void localTypesLayOutAndRenderTheProgramsTypes() {
@@ -14839,6 +14877,11 @@ private slots:
     QTRY_COMPARE(list->model()->rowCount(), 3);
     // The filter has the focus, as IDA's quick filter does.
     QTRY_VERIFY(filter->hasFocus());
+    auto *origin = types->findChild<QComboBox *>("localTypesOrigin");
+    auto *summary = types->findChild<QLabel *>("localTypesSummary");
+    QVERIFY(origin && !origin->hasFrame());
+    QVERIFY(summary && summary->wordWrap() &&
+            summary->property("statusLine").toBool());
 
     // The list leaves the ordinal and the member count out until asked.
     auto *listHeader = list->header();
@@ -14884,6 +14927,7 @@ private slots:
     auto *spelling =
         types->findChild<QComboBox *>(QStringLiteral("localTypesSpelling"));
     QVERIFY(spelling);
+    QVERIFY(!spelling->hasFrame());
     const auto choices = [spelling] {
       QStringList ids;
       for (int index = 0; index < spelling->count(); ++index)
@@ -14963,13 +15007,18 @@ private slots:
     output->run(QStringLiteral("t _LIST_ENTRY"));
     QTRY_COMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
     output->run(QStringLiteral("types _NO_SUCH_TYPE"));
-    QTRY_VERIFY(types->findChild<QLabel *>(QStringLiteral("localTypesSummary"))
-                    ->text()
-                    .contains(QStringLiteral("_NO_SUCH_TYPE")));
+    QTRY_VERIFY(summary->text().contains(QStringLiteral("_NO_SUCH_TYPE")));
 
     // The filter keeps the types whose name holds its text.
     filter->setText(QStringLiteral("list"));
     QTRY_COMPARE(list->model()->rowCount(), 1);
+    QTRY_VERIFY(!source->toPlainText().isEmpty());
+    filter->setText(QStringLiteral("no_matching_type"));
+    QTRY_COMPARE(list->model()->rowCount(), 0);
+    QTRY_VERIFY(source->toPlainText().isEmpty());
+    QVERIFY(source->extraSelections().isEmpty());
+    filter->clear();
+    QTRY_VERIFY(!source->extraSelections().isEmpty());
     types->setPage(0);
   }
 
@@ -15717,6 +15766,7 @@ private slots:
     auto *status =
         view->findChild<QLabel *>(QStringLiteral("typeLibrariesStatus"));
     QVERIFY(status);
+    QVERIFY(status->wordWrap() && status->property("statusLine").toBool());
     QCOMPARE(status->text(),
              QStringLiteral("2 type libraries join the program's types."));
 

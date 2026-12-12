@@ -5932,7 +5932,7 @@ Target %1</source>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">الأنواع: %1</translation>
+        <translation>الأنواع: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -6046,8 +6046,8 @@ Target %1</source>
         <translation>لا توجد أنواع محلية: لا يحتوي هذا البرنامج على PDB أو DWARF بأنواع.</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · أنواع لم تُستورد: %1</translation>
+        <source> · Not imported: %1</source>
+        <translation> · لم يُستورد: %1</translation>
     </message>
     <message>
         <source>Next</source>

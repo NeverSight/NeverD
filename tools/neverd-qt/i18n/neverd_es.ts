@@ -5880,7 +5880,7 @@ Destino %1</translation>
     </message>
     <message>
         <source>Types: %1</source>
-        <translation type="vanished">Tipos: %1</translation>
+        <translation>Tipos: %1</translation>
     </message>
     <message numerus="yes">
         <source>%n from the PDB</source>
@@ -5974,8 +5974,8 @@ Destino %1</translation>
         <translation>No hay tipos locales: este programa no tiene un PDB ni DWARF con tipos.</translation>
     </message>
     <message>
-        <source> · %1 types not imported</source>
-        <translation> · %1 tipos no importados</translation>
+        <source> · Not imported: %1</source>
+        <translation> · Sin importar: %1</translation>
     </message>
     <message>
         <source>Next</source>

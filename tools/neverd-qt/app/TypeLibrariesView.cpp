@@ -87,6 +87,8 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   layout->addWidget(table_, 1);
   status_ = new QLabel(this);
   status_->setObjectName(QStringLiteral("typeLibrariesStatus"));
+  status_->setProperty("statusLine", true);
+  status_->setTextFormat(Qt::PlainText);
   status_->setWordWrap(true);
   layout->addWidget(status_);
 

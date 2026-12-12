@@ -195,10 +195,14 @@ private slots:
   void nullLegacyAbsentAndWrongPCNeverAcquireUnsignedState() {
     Harness H;
     UnwindInfoDialog Dialog(H.Queries, fixture::kHighPC);
+    Dialog.show();
     Dialog.setProviderAvailable(true, true);
     QTRY_COMPARE(H.requests().size(), 1);
+    QVERIFY(!dwarf(Dialog)->isVisible() && !compact(Dialog)->isVisible());
     H.reply(0, QJsonValue(QJsonValue::Null));
     QTRY_COMPARE(status(Dialog)->text(), translated(unwind_info::kNoFrame));
+    QVERIFY(status(Dialog)->isVisible());
+    QVERIFY(!dwarf(Dialog)->isVisible() && !compact(Dialog)->isVisible());
     QVERIFY(dwarf(Dialog)->toPlainText().isEmpty());
     QVERIFY(compact(Dialog)->toPlainText().isEmpty());
     refresh(Dialog);
@@ -206,17 +210,22 @@ private slots:
     H.reply(1, report(fixture::kLegacy));
     QTRY_COMPARE(status(Dialog)->text(), translated(unwind_info::kLegacy));
     QVERIFY(dwarf(Dialog)->toPlainText().isEmpty());
+    QVERIFY(!dwarf(Dialog)->isVisible() && !compact(Dialog)->isVisible());
+    const int emptyHeight = Dialog.height();
     refresh(Dialog);
     QTRY_COMPARE(H.requests().size(), 3);
     H.reply(2, report(fixture::kAbsentDwarf));
     QTRY_COMPARE(dwarf(Dialog)->toPlainText(),
                  translated(unwind_info::kAbsentSource));
     QVERIFY(compact(Dialog)->toPlainText().contains(fixture::kUnknown));
+    QVERIFY(dwarf(Dialog)->isVisible() && compact(Dialog)->isVisible());
+    QVERIFY(Dialog.height() > emptyHeight);
     refresh(Dialog);
     QTRY_COMPARE(H.requests().size(), 4);
     H.reply(3, report(fixture::kWrongPC));
     QTRY_COMPARE(status(Dialog)->text(),
                  translated(unwind_info::kInvalidReport));
+    QVERIFY(!dwarf(Dialog)->isVisible() && !compact(Dialog)->isVisible());
     QVERIFY(dwarf(Dialog)->toPlainText().isEmpty());
     QVERIFY(compact(Dialog)->toPlainText().isEmpty());
   }
