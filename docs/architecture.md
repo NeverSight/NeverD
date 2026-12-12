@@ -15804,11 +15804,18 @@ whose successors read the halves. A matching physical read lets that
 caller model the pair before SSA.
 
 A wrapper can preserve the result of an independently verified local PLT
-call across an error check. This requires a caller that stores both words
-together and an unbroken path from the provider to the return. A register
-write, a merge or an intervening call blocks forwarding. Once verified,
-the wrapper also supplies both words to a caller that immediately passes
-them to another function.
+call across an error check. A caller must read both original words. If
+one path saves them around a call, both phis at the join must agree with
+the direct path. The original call must dominate the restore and each
+copy must restore the same SSA value to the same register. A join can
+consume an independently established pair on its fallthrough edge, but
+cannot establish its width. A verified wrapper also supplies both words
+to a caller that immediately passes them to another function.
+
+For ARM32 ELF, the LLVM emitter tracks each word back through the single
+predecessors of a guarded epilogue. The two definitions can lie on
+opposite sides of the check. A local call can define the result but
+blocks the search for a missing word in earlier blocks.
 
 The high register is caller-saved, so nothing else of the caller's can be
 there, and the callee's body must still confirm the pair: a callee that

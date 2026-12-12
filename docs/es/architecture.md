@@ -1299,7 +1299,7 @@ En ARM32 ELF, los símbolos de funciones ejecutables, los símbolos de mapeo ARM
 
 En AAPCS32 solo se puede rellenar con cero el primer argumento ausente si la función nunca lee el valor inicial de `r0` y sobrescribe todo el registro en el bloque de entrada. Las rutinas numéricas `__aeabi_*` reconocidas usan los registros generales incluso con VFP. `__aeabi_i2d` devuelve el resultado en `r0` y `r1`. En las definiciones locales, el cuerpo de la función debe demostrarlo.
 
-En las funciones matemáticas ordinarias se aplica la convención de llamada de la imagen. Con AAPCS32 básico, el valor de doble precisión de `ldexp` ocupa `r0` y `r1`. El exponente va en `r2` y con VFP va en `r0`. Para el tercer argumento de `fma` deben conocerse las dos palabras de la pila. Una función intermediaria puede devolver el resultado de una llamada PLT local verificada si conserva ambas palabras y una función que la llama las guarda juntas.
+En las funciones matemáticas ordinarias se aplica la convención de llamada de la imagen. Con AAPCS32 básico, el valor de doble precisión de `ldexp` ocupa `r0` y `r1`. El exponente va en `r2` y con VFP va en `r0`. Para el tercer argumento de `fma` deben conocerse las dos palabras de la pila. Una función intermediaria puede devolver el resultado de una llamada PLT local verificada si quien la llama lee ambas palabras y cada ruta de retorno conserva o restaura los dos valores originales.
 
 Si la cabecera GNU declara que `ftello64` o `lseek64` devuelve un `off64_t`, LLVM C conserva sus bits en dos palabras contiguas de 32 bits cuando la disposición del resultado coincide.
 

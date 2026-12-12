@@ -1296,7 +1296,7 @@ Nei file ELF ARM32 i simboli delle funzioni eseguibili, i simboli di mappatura A
 
 Con AAPCS32 si può sostituire con zero il primo argomento mancante solo se la funzione non legge mai il valore iniziale di `r0` e sovrascrive tutto il registro nel blocco di ingresso. Le routine numeriche `__aeabi_*` riconosciute usano i registri generali anche con VFP. `__aeabi_i2d` restituisce il risultato in `r0` e `r1`. Per le definizioni locali occorre verificarlo nel corpo della funzione.
 
-Per le normali funzioni matematiche vale la convenzione di chiamata dell’immagine. Con AAPCS32 di base, il valore a doppia precisione di `ldexp` occupa `r0` e `r1`. L’esponente passa in `r2`, oppure in `r0` con VFP. Il terzo argomento di `fma` richiede due parole note sullo stack. Una funzione intermedia può restituire il risultato verificato di una chiamata PLT locale se conserva entrambe le parole fino al ritorno e un chiamante le memorizza insieme.
+Per le normali funzioni matematiche vale la convenzione di chiamata dell’immagine. Con AAPCS32 di base, il valore a doppia precisione di `ldexp` occupa `r0` e `r1`. L’esponente passa in `r2`, oppure in `r0` con VFP. Il terzo argomento di `fma` richiede due parole note sullo stack. Una funzione intermedia può restituire il risultato verificato di una chiamata PLT locale se un chiamante legge entrambe le parole e ogni percorso di ritorno conserva o ripristina entrambi i valori originali.
 
 Per `ftello64` e `lseek64` dichiarate negli header GNU, LLVM C conserva i bit del risultato `off64_t` in due parole adiacenti da 32 bit quando il layout corrisponde.
 

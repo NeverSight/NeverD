@@ -1300,7 +1300,7 @@ Für ARM32 in ELF liefern ausführbare Funktionssymbole, ARM/Thumb-Mapping-Symbo
 
 Bei AAPCS32 darf eine fehlende erste Argumentposition nur dann mit null belegt werden, wenn die Funktion den Eingangswert von `r0` nie liest und das gesamte Register im Eintrittsblock überschreibt. Bekannte numerische `__aeabi_*`-Hilfsfunktionen verwenden auch mit VFP die Kernregister. `__aeabi_i2d` liefert das Ergebnis in `r0` und `r1`. Bei lokalen Definitionen muss der Funktionskörper dies belegen.
 
-Bei gewöhnlichen Mathematikfunktionen bestimmt das Binärformat zusammen mit den ABI-Flags die Übergabe von Gleitkommawerten. Im Basis-PCS von AAPCS32 belegt der erste Wert von `ldexp` die Register `r0` und `r1`. Der Exponent steht in `r2`, bei VFP in `r0`. Für das dritte Argument von `fma` müssen beide Wörter auf dem Stack bekannt sein. Ein Wrapper kann das Ergebnis eines geprüften lokalen PLT-Aufrufs weiterreichen, wenn ein Aufrufer beide Wörter zusammen speichert und der Wrapper sie bis zur Rückgabe erhält.
+Bei gewöhnlichen Mathematikfunktionen bestimmt das Binärformat zusammen mit den ABI-Flags die Übergabe von Gleitkommawerten. Im Basis-PCS von AAPCS32 belegt der erste Wert von `ldexp` die Register `r0` und `r1`. Der Exponent steht in `r2`, bei VFP in `r0`. Für das dritte Argument von `fma` müssen beide Wörter auf dem Stack bekannt sein. Ein Wrapper kann das Ergebnis eines geprüften lokalen PLT-Aufrufs weiterreichen, wenn ein Aufrufer beide Wörter liest und auf jedem Rückweg beide Originalwerte erhalten bleiben oder wiederhergestellt werden.
 
 Für `ftello64` und `lseek64` mit GNU-Headerdeklaration übernimmt LLVM C die Bits des `off64_t`-Ergebnisses bei passendem Layout in zwei benachbarte 32-Bit-Wörter.
 

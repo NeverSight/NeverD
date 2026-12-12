@@ -1306,7 +1306,7 @@ Pour les fichiers ELF ARM32, les symboles de fonctions exécutables, les symbole
 
 Avec AAPCS32, le premier argument manquant ne peut être remplacé par zéro que si la fonction ne lit jamais la valeur initiale de `r0` et réécrit tout le registre dans le bloc d’entrée. Les routines numériques `__aeabi_*` reconnues utilisent les registres généraux même avec VFP. `__aeabi_i2d` renvoie le résultat dans `r0` et `r1`. Pour une définition locale, le corps de la fonction doit le confirmer.
 
-La convention d’appel de l’image détermine le passage des valeurs flottantes aux fonctions mathématiques ordinaires. Avec la variante de base d’AAPCS32, le premier argument de `ldexp` occupe `r0` et `r1`. L’exposant passe par `r2`, ou par `r0` avec VFP. Les deux mots sur la pile doivent être connus pour le troisième argument de `fma`. Une fonction intermédiaire peut transmettre le résultat vérifié d’un appel PLT local si elle conserve les deux mots jusqu’au retour et si un appelant les stocke ensemble.
+La convention d’appel de l’image détermine le passage des valeurs flottantes aux fonctions mathématiques ordinaires. Avec la variante de base d’AAPCS32, le premier argument de `ldexp` occupe `r0` et `r1`. L’exposant passe par `r2`, ou par `r0` avec VFP. Les deux mots sur la pile doivent être connus pour le troisième argument de `fma`. Une fonction intermédiaire peut transmettre le résultat vérifié d’un appel PLT local si un appelant lit les deux mots et si chaque chemin de retour conserve ou rétablit les deux valeurs initiales.
 
 Pour `ftello64` et `lseek64` déclarées par les en-têtes GNU, LLVM C conserve les bits du résultat `off64_t` dans deux mots contigus de 32 bits lorsque la disposition le permet.
 

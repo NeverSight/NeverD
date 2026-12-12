@@ -101,6 +101,68 @@ class PairReturnEvidence {
     return ReachedDefinition;
   }
 
+  // A checked call can branch around another call. On the detour the
+  // compiler saves both words in nonvolatile registers and restores them.
+  // Copy propagation names the original SSA values at both restores, so
+  // neither a no-return assumption nor a guessed register mask is needed.
+  bool
+  forwardsRestoredPair(const MedBlock &Join,
+                       llvm::function_ref<bool(const MedOp &)> Forward) const {
+    if (Join.Id == EntryBlock || Join.Preds.size() != 2 ||
+        Join.Preds.front() == Join.Preds.back() ||
+        !Join.ExceptionalPreds.empty())
+      return false;
+    const auto Word = [&](const MedVar &V, uint64_t Reg) {
+      return V.Kind == MedVar::Reg && V.RegOff == Reg &&
+             V.Size == TRI.PointerSize && V.Id >= 0 && V.SSAVer >= 0;
+    };
+    for (int Direct : Join.Preds) {
+      int Restore =
+          Direct == Join.Preds.front() ? Join.Preds.back() : Join.Preds.front();
+      const auto Source = Blocks.find(Direct);
+      if (Source == Blocks.end() || !dominatesEdge(Direct, Restore))
+        continue;
+      auto Original = [&](uint64_t Reg) -> const MedVar * {
+        const MedVar *Value = nullptr;
+        for (const PhiNode &Phi : Join.Phis) {
+          if (Phi.Output.Kind != MedVar::Reg || Phi.Output.RegOff != Reg)
+            continue;
+          if (Value || Phi.ExceptionalEntry || Phi.Args.size() != 2 ||
+              !Word(Phi.Output, Reg))
+            return nullptr;
+          auto *A = &Phi.Args.front(), *B = &Phi.Args.back();
+          if (B->first == Direct)
+            std::swap(A, B);
+          if (A->first != Direct || B->first != Restore ||
+              !Word(A->second, Reg) || !Word(B->second, Reg))
+            return nullptr;
+          const auto It = Definitions.find(key(B->second));
+          if (It == Definitions.end() || It->second.second != Restore)
+            return nullptr;
+          const MedOp &Copy = *It->second.first;
+          if (Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+              !Word(Copy.Inputs[0], Reg) || Copy.Inputs[0] != A->second)
+            return nullptr;
+          Value = &A->second;
+        }
+        return Value;
+      };
+      const MedVar *First = Original(TRI.IntReturnReg);
+      if (!First || !Original(TRI.IntReturnReg2))
+        continue;
+      for (const MedOp &Op : llvm::reverse(Source->second->Ops)) {
+        if (Op.Opcode == NdOp::CALL)
+          return Op.Output == *First && Forward(Op);
+        if (Op.Opcode == NdOp::INDIR_CALL || !Op.IntrinsicOutputs.empty() ||
+            (Op.Output.Kind == MedVar::Reg &&
+             (Op.Output.RegOff == TRI.IntReturnReg ||
+              Op.Output.RegOff == TRI.IntReturnReg2)))
+          break;
+      }
+    }
+    return false;
+  }
+
   bool phiHasDefinedInputs(const PhiNode &Phi, int BlockId,
                            bool MayForwardInput) const {
     const PhiNode *FirstWord = nullptr;
@@ -264,6 +326,9 @@ public:
         }
         return true;
       }
+      if (PairIntact && ForwardsPair &&
+          forwardsRestoredPair(*Block, ForwardsPair))
+        return true;
       for (const PhiNode &Phi : Block->Phis) {
         if (Phi.Output.Kind == MedVar::Reg &&
             (Phi.Output.RegOff == TRI.IntReturnReg ||

@@ -1837,6 +1837,45 @@ save_\name:
 wrapper forward_pair, 0
 wrapper change_low, 1
 
+.globl restored_pair
+.type restored_pair,%function
+.thumb_func
+restored_pair:
+  push {r4, r5, r6, lr}
+  mov r4, r1
+  bl pair_value
+  cmp r4, #7
+  beq .Lsave
+.Lresult:
+  pop {r4, r5, r6, pc}
+.Lsave:
+  mov r5, r0
+  mov r6, r1
+  movs r0, #11
+  movs r1, #12
+  bl scalar_result
+  mov r0, r5
+  mov r1, r6
+  b .Lresult
+.size restored_pair, .-restored_pair
+read use_restored, restored_pair
+
+.globl select_pair
+.type select_pair,%function
+.thumb_func
+select_pair:
+  push {r4, lr}
+  cmp r1, #0
+  beq .Lplain
+  bl restored_pair
+  b .Lread
+.Lplain:
+  bl pair_value
+.Lread:
+  eors r0, r1
+  pop {r4, pc}
+.size select_pair, .-select_pair
+
 .globl unused_word
 .type unused_word,%function
 .thumb_func
@@ -1916,7 +1955,12 @@ int main(void) {
   // The increment changes the top nibble between the two definitions.
   if (use_high_first(0x6fffffff) != (0x70000000 ^ 6))
     return 4;
-  return use_low_first(0x6fffffff) != (0x70000000 ^ 7);
+  if (use_low_first(0x6fffffff) != (0x70000000 ^ 7))
+    return 5;
+  if (use_restored(0x71234567, 7) != (0x71234568 ^ 7))
+    return 6;
+  return select_pair(0x71234567, 0) != (0x71234568 ^ 7) ||
+         select_pair(0x71234567, 7) != (0x71234568 ^ 7);
 }
 )";
     const auto Executable = tmpExecutable("observed-pair");

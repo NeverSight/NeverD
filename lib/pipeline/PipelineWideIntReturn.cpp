@@ -186,6 +186,34 @@ struct ARMStubObservations {
   }
 };
 
+bool readsHighAtARMEntry(const LowBlock &Next,
+                         const LowInstructionBoundary &Previous,
+                         const TargetRegInfo &TRI) {
+  va_t Address = Previous.Address + Previous.Size;
+  if (Address <= Previous.Address || Address != Next.StartAddr)
+    return false;
+  for (const auto &Insn : Next.InstructionBoundaries) {
+    if (Insn.Address != Address || Insn.Mode != Previous.Mode ||
+        Insn.Control != LowInstructionControl::None ||
+        Insn.ControlFlags != LowInstructionControlFlag::None)
+      return false;
+    const auto Body = checkedInstructionOperations(Next, Insn);
+    if (!Body)
+      return false;
+    for (const auto &Op : *Body) {
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const auto &In = Op.Inputs[I];
+        if (In.isReg() && In.Offset == TRI.IntReturnReg2)
+          return In.Size == TRI.integerReturnWordBytes();
+      }
+      if (Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg2)
+        return false;
+    }
+    Address += Insn.Size;
+  }
+  return false;
+}
+
 // A check between two reads can branch away to an error path. Only the
 // physical fallthrough with a unique predecessor inherits the unread r1.
 bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
@@ -223,26 +251,7 @@ bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
   if (!Next || Next->StartAddr == F.Entry || Next->Preds.size() != 1 ||
       Next->Preds.front() != Block.Id || !Next->ExceptionalPreds.empty())
     return false;
-  for (const auto &Insn : Next->InstructionBoundaries) {
-    if (Insn.Address != Address || Insn.Mode != Branch.Mode ||
-        Insn.Control != LowInstructionControl::None ||
-        Insn.ControlFlags != Flag::None)
-      return false;
-    const auto Body = checkedInstructionOperations(*Next, Insn);
-    if (!Body)
-      return false;
-    for (const auto &Op : *Body) {
-      for (unsigned I = 0; I < Op.NumInputs; ++I) {
-        const auto &In = Op.Inputs[I];
-        if (In.isReg() && In.Offset == TRI.IntReturnReg2)
-          return In.Size == TRI.integerReturnWordBytes();
-      }
-      if (Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg2)
-        return false;
-    }
-    Address += Insn.Size;
-  }
-  return false;
+  return readsHighAtARMEntry(*Next, Branch, TRI);
 }
 
 // Require physical reads of both original words. After reading r0, a
@@ -316,6 +325,22 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
         }
       }
     }
+    // A join cannot prove a result width. Once another caller and the
+    // definition prove it, the join's first read still needs the original
+    // R1 on the incoming fallthrough edge, before SSA creates its phi.
+    if (!Site || High || Block.Succs.size() != 1 ||
+        !Block.ExceptionalSuccs.empty() || !F.hasCompleteInstructionLift())
+      continue;
+    const int Id = Block.Succs.front();
+    if (Id < 0 || static_cast<size_t>(Id) >= F.Blocks.size() || Id == Block.Id)
+      continue;
+    const auto &Join = F.Blocks[Id];
+    if (Join.Id == Id && Join.StartAddr != F.Entry && Join.Preds.size() > 1 &&
+        llvm::is_contained(Join.Preds, Block.Id) &&
+        Join.ExceptionalPreds.empty() &&
+        readsHighAtARMEntry(Join, Block.InstructionBoundaries.back(), TRI))
+      Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
+                                          Site->Inputs[0].Offset);
   }
 }
 
@@ -782,7 +807,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                F.MultiReturn.empty() && !F.SkippedSSA &&
                (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
       };
-      std::set<va_t> StoredPairTargets;
+      std::set<va_t> StoredPairTargets, ObservedPairTargets;
       if (Img.Arch == Arch::ARM)
         for (const LowFunc &LF : Result.LowFuncs)
           collectStoredPairResults(LF, TRI, StoredPairTargets);
@@ -817,6 +842,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           if (It == ByEntry.end() || !canInferPair(*It->second))
             continue;
           Stubs.Definitions.emplace(Target, *Own);
+          ObservedPairTargets.insert(*Own);
           WideRetCallees.insert(*Own);
           if (StoredPairTargets.count(Target))
             StoredPairTargets.insert(*Own);
@@ -867,14 +893,14 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                        TRI.PointerSize);
           };
           // A wrapper may check an out-parameter or its stack guard
-          // without touching the returned pair. Require a concrete store
-          // of the wrapper's pair and an independently proved provider.
+          // without changing the returned pair. Require a physical reader
+          // of both words and an independently proved provider.
           std::set<va_t> Forwarded;
           auto ForwardsPair = [&](const MedOp &Call) {
-            if (!StoredPair || Img.Arch != Arch::ARM ||
-                Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
-                !Call.Inputs[0].isConst() || Call.SourceCallHint ||
-                Call.Output.Kind != MedVar::Reg ||
+            if ((!StoredPair && !ObservedPairTargets.count(Entry)) ||
+                Img.Arch != Arch::ARM || Call.Opcode != NdOp::CALL ||
+                Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+                Call.SourceCallHint || Call.Output.Kind != MedVar::Reg ||
                 Call.Output.RegOff != TRI.IntReturnReg ||
                 Call.Output.Size != TRI.integerReturnWordBytes())
               return false;
@@ -944,8 +970,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     // reliable signal, so the high 32 bits reach the next call instead of
     // resolving to a stale pre-call value (acc = f(acc, ...) i64 threading).
     std::set<va_t> I64RetCallees;
-    // For a checked forwarder a caller has stored both returned words
-    // together. Keep the same pair when another caller passes it straight
+    // A caller of a checked forwarder has read both returned words.
+    // Keep the same pair when another caller passes it straight
     // on, without introducing any demand on an unobserved stub.
     for (const auto &[Target, Own] : Stubs.Definitions)
       if (Stubs.Forwarded.count(Own) && WideRetCallees.count(Own))
