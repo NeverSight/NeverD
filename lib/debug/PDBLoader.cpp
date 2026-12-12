@@ -1033,19 +1033,15 @@ struct PDBDebugContext::Impl {
   void attachDisplayFields(const TypeRef &Record,
                            llvm::codeview::TypeIndex FieldList, bool UseIpi,
                            int Depth) const;
-  TypeRef functionReturnFromType(llvm::codeview::TypeIndex TI,
-                                 bool FromIpi) const;
   TypeRef functionTypeFromType(llvm::codeview::TypeIndex TI,
                                bool FromIpi) const;
-  DebugCallConv functionCallConvFromType(llvm::codeview::TypeIndex TI,
-                                         bool FromIpi) const;
   std::optional<llvm::codeview::CVType>
   loadType(TypeGraph &Graph, bool UseIpi, llvm::codeview::TypeIndex TI) const;
   bool visitProcedureType(
       llvm::codeview::TypeIndex TI, bool FromIpi,
       const llvm::function_ref<void(llvm::codeview::TypeIndex,
-                                    llvm::codeview::CallingConvention)> &Fn)
-      const;
+                                    llvm::codeview::CallingConvention,
+                                    llvm::codeview::TypeIndex)> &Fn) const;
 };
 
 void PDBDebugContext::Impl::ensureGraph(TypeGraph &Graph, bool UseIpi) const {
@@ -1599,9 +1595,9 @@ PDBDebugContext::Impl::loadType(TypeGraph &Graph, bool UseIpi,
 
 bool PDBDebugContext::Impl::visitProcedureType(
     llvm::codeview::TypeIndex TI, bool FromIpi,
-    const llvm::function_ref<void(llvm::codeview::TypeIndex ReturnTI,
-                                  llvm::codeview::CallingConvention)> &Fn)
-    const {
+    const llvm::function_ref<void(
+        llvm::codeview::TypeIndex ReturnTI, llvm::codeview::CallingConvention,
+        llvm::codeview::TypeIndex ThisTI)> &Fn) const {
   llvm::codeview::TypeIndex Cur = TI;
   bool UseIpi = FromIpi;
   for (int Depth = 0;
@@ -1641,7 +1637,7 @@ bool PDBDebugContext::Impl::visitProcedureType(
         llvm::consumeError(std::move(Err));
         return false;
       }
-      Fn(Rec.ReturnType, Rec.CallConv);
+      Fn(Rec.ReturnType, Rec.CallConv, {});
       return true;
     }
     if (CV->kind() == LK::LF_MFUNCTION) {
@@ -1651,28 +1647,12 @@ bool PDBDebugContext::Impl::visitProcedureType(
         llvm::consumeError(std::move(Err));
         return false;
       }
-      Fn(Rec.ReturnType, Rec.CallConv);
+      Fn(Rec.ReturnType, Rec.CallConv, Rec.ThisType);
       return true;
     }
     return false;
   }
   return false;
-}
-
-TypeRef
-PDBDebugContext::Impl::functionReturnFromType(llvm::codeview::TypeIndex TI,
-                                              bool FromIpi) const {
-  TypeRef Return;
-  if (visitProcedureType(TI, FromIpi,
-                         [&](llvm::codeview::TypeIndex ReturnTI,
-                             llvm::codeview::CallingConvention) {
-                           Return = resolveTpi(ReturnTI);
-                         }))
-    return Return;
-  const TypeRef Ty = FromIpi ? resolveIpi(TI) : resolveTpi(TI);
-  if (Ty && Ty->Kind == NdTypeKind::Func)
-    return Ty->RetType;
-  return {};
 }
 
 TypeRef
@@ -1682,18 +1662,6 @@ PDBDebugContext::Impl::functionTypeFromType(llvm::codeview::TypeIndex TI,
   if (Ty && Ty->Kind == NdTypeKind::Func)
     return Ty;
   return {};
-}
-
-DebugCallConv
-PDBDebugContext::Impl::functionCallConvFromType(llvm::codeview::TypeIndex TI,
-                                                bool FromIpi) const {
-  DebugCallConv CC = DebugCallConv::Unknown;
-  visitProcedureType(
-      TI, FromIpi,
-      [&](llvm::codeview::TypeIndex, llvm::codeview::CallingConvention RecCC) {
-        CC = debugCallConv(RecCC);
-      });
-  return CC;
 }
 
 PDBDebugContext::PDBDebugContext() = default;
@@ -2249,28 +2217,49 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     auto FuncIt = PImpl->Functions.find(Proc.VA);
     if (FuncIt == PImpl->Functions.end())
       return;
-    if (!Proc.FunctionType.isNoneType()) {
-      if (!FuncIt->second.ReturnType)
-        FuncIt->second.ReturnType = PImpl->functionReturnFromType(
-            Proc.FunctionType, Proc.FunctionTypeFromIpi);
-      if (FuncIt->second.CallConv == DebugCallConv::Unknown)
-        FuncIt->second.CallConv = PImpl->functionCallConvFromType(
-            Proc.FunctionType, Proc.FunctionTypeFromIpi);
-    }
+    FunctionSym &Function = FuncIt->second;
     const auto Signature = PImpl->functionTypeFromType(
         Proc.FunctionType, Proc.FunctionTypeFromIpi);
+    TypeRef ThisType;
+    if (!Proc.FunctionType.isNoneType()) {
+      const bool Found = PImpl->visitProcedureType(
+          Proc.FunctionType, Proc.FunctionTypeFromIpi,
+          [&](llvm::codeview::TypeIndex Return,
+              llvm::codeview::CallingConvention CC,
+              llvm::codeview::TypeIndex This) {
+            if (!Function.ReturnType)
+              Function.ReturnType = PImpl->resolveTpi(Return);
+            if (Function.CallConv == DebugCallConv::Unknown)
+              Function.CallConv = debugCallConv(CC);
+            if (!This.isNoneType()) {
+              ThisType = PImpl->resolveTpi(This);
+              if (!ThisType || ThisType->Kind != NdTypeKind::Ptr) {
+                ThisType.reset();
+                Function.PlatformConvention = false;
+              }
+            }
+          });
+      if (!Found && !Function.ReturnType && Signature)
+        Function.ReturnType = Signature->RetType;
+    }
     if (!Proc.FunctionType.isNoneType() &&
         (!Signature || !Signature->RetType || !Signature->FunctionConvention))
-      FuncIt->second.PlatformConvention = false;
+      Function.PlatformConvention = false;
     if (Signature)
-      FuncIt->second.IsVariadic = Signature->FunctionVariadic;
+      Function.IsVariadic = Signature->FunctionVariadic;
     // Template / optimized procs often have LF_PROCEDURE arity but no
     // S_LOCAL IsParameter names. TPI still owns display params.
-    if (!FuncIt->second.Params.empty())
+    if (!Function.Params.empty())
       return;
     std::vector<std::pair<std::string, TypeRef>> Params;
+    // LF_MFUNCTION carries its object pointer separately from LF_ARGLIST.
+    // An unoptimized MSVC PDB can describe its stack home without a
+    // parameter flag. The member type still places it before the arguments.
+    if (ThisType)
+      Params.emplace_back("this", ThisType);
     for (const auto &Param : Proc.ParamIds)
-      Params.emplace_back(Param.first, TypeRef{});
+      if (!ThisType || Param.first != "this")
+        Params.emplace_back(Param.first, TypeRef{});
     if (Signature && !Signature->ParamTypes.empty())
       Params = bindDebugParamsToTpi(std::move(Params), Signature->ParamTypes);
     size_t Id = 0;
@@ -2285,7 +2274,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     }
     if (Params.empty())
       return;
-    FuncIt->second.Params = std::move(Params);
+    Function.Params = std::move(Params);
   };
 
   auto place = [&](OpenProc &Proc, int64_t Rel,

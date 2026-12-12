@@ -27,6 +27,7 @@
 #include "llvm/DebugInfo/CodeView/SymbolSerializer.h"
 #include "llvm/DebugInfo/MSF/MSFBuilder.h"
 #include "llvm/DebugInfo/MSF/MSFCommon.h"
+#include "llvm/DebugInfo/PDB/Native/DbiModuleDescriptorBuilder.h"
 #include "llvm/DebugInfo/PDB/Native/DbiStream.h"
 #include "llvm/DebugInfo/PDB/Native/DbiStreamBuilder.h"
 #include "llvm/DebugInfo/PDB/Native/InfoStreamBuilder.h"
@@ -2245,31 +2246,21 @@ TEST(PDB20IdentityIntegration, StdcallParamsLocalsAndExtentReachDebugContext) {
   EXPECT_TRUE(Param->IsParam);
 }
 
-TEST(PDBIdentityIntegration, CallbackSignaturesKeepEllipsisAndRejectBadLists) {
+static llvm::Expected<std::unique_ptr<PDBDebugContext>>
+loadTypedPdb(ScratchDir &Dir, const std::vector<std::vector<uint8_t>> &Records,
+             llvm::ArrayRef<llvm::codeview::ProcSym> Procedures = {}) {
   constexpr uint32_t Signature = 0x11223344, Age = 1, Chars = 0x60000020;
-  constexpr uint32_t Int32 = 0x74;
-  const std::vector<std::vector<uint8_t>> Records = {
-      makeArgList({Int32, 0}),
-      makeProcedure(Int32, 0, 2, 0x1000),
-      makeMemberFunction(Int32, 0, 0, 0, 2, 0x1000),
-      makeProcedure(Int32, 0, 1, 0x1000), // Count disagrees with the list.
-      makeProcedure(Int32, 0, 1, 0x9999), // Missing list is not (void).
-      makeArgList({0, Int32}),
-      makeProcedure(Int32, 0, 2, 0x1005),  // Ellipsis is not a parameter.
-      makeProcedure(0x9999, 0, 2, 0x1000), // Missing return is not void.
-  };
   const auto Sections =
       makeLegacySectionHdr(".text", 0x1000, 0x1000, 0x200, 0x400, Chars);
-  ScratchDir Dir;
-  const auto Path = Dir.path("callback.pdb");
+  const auto Path = Dir.path("typed.pdb");
   llvm::BumpPtrAllocator Allocator;
   llvm::pdb::PDBFileBuilder Builder(Allocator);
   if (auto Error = Builder.initialize(4096))
-    FAIL() << llvm::toString(std::move(Error));
+    return Error;
   for (unsigned I = 0; I < llvm::pdb::kSpecialStreamCount; ++I) {
     auto Stream = Builder.getMsfBuilder().addStream(0);
-    ASSERT_TRUE(static_cast<bool>(Stream))
-        << llvm::toString(Stream.takeError());
+    if (!Stream)
+      return Stream.takeError();
   }
   auto Identity = makeIdentity(17, Age);
   llvm::codeview::GUID Guid;
@@ -2284,16 +2275,56 @@ TEST(PDBIdentityIntegration, CallbackSignaturesKeepEllipsisAndRejectBadLists) {
   Dbi.setAge(Age);
   if (auto Error =
           Dbi.addDbgStream(llvm::pdb::DbgHeaderType::SectionHdr, Sections))
-    FAIL() << llvm::toString(std::move(Error));
+    return Error;
+  if (!Procedures.empty()) {
+    auto Module = Dbi.addModuleInfo("typed.obj");
+    if (!Module)
+      return Module.takeError();
+    Module->setObjFileName("typed.obj");
+    llvm::pdb::SectionContrib Contribution{};
+    Contribution.ISect = 1;
+    Contribution.Size = 0x1000;
+    Contribution.Characteristics = Chars;
+    Contribution.Imod = Module->getModuleIndex();
+    Module->setFirstSectionContrib(Contribution);
+    Dbi.addSectionContrib(Contribution);
+    auto Serialize = [&](auto &Symbol) {
+      return llvm::codeview::SymbolSerializer::writeOneSymbol(
+          Symbol, Allocator, llvm::codeview::CodeViewContainer::Pdb);
+    };
+    llvm::codeview::ScopeEndSym End(
+        llvm::codeview::SymbolRecordKind::ScopeEndSym);
+    for (auto Proc : Procedures) {
+      Proc.End = Module->getNextSymbolOffset() + Serialize(Proc).length();
+      Module->addSymbol(Serialize(Proc));
+      Module->addSymbol(Serialize(End));
+    }
+  }
   auto &Tpi = Builder.getTpiBuilder();
   Tpi.setVersionHeader(llvm::pdb::PdbTpiV80);
   for (const auto &Record : Records)
     Tpi.addTypeRecord(Record, 0);
   if (auto Error = Builder.commit(Path.string(), &Guid))
-    FAIL() << llvm::toString(std::move(Error));
+    return Error;
   BinaryImage Image = makeX86PeImage(Signature, Age, Chars);
   Image.DynInfo.CodeViewPDBIdentity = Identity;
-  auto Context = PDBDebugContext::load(Path, Image);
+  return PDBDebugContext::load(Path, Image);
+}
+
+TEST(PDBIdentityIntegration, CallbackSignaturesKeepEllipsisAndRejectBadLists) {
+  constexpr uint32_t Int32 = 0x74;
+  const std::vector<std::vector<uint8_t>> Records = {
+      makeArgList({Int32, 0}),
+      makeProcedure(Int32, 0, 2, 0x1000),
+      makeMemberFunction(Int32, 0, 0, 0, 2, 0x1000),
+      makeProcedure(Int32, 0, 1, 0x1000), // Count disagrees with the list.
+      makeProcedure(Int32, 0, 1, 0x9999), // Missing list is not (void).
+      makeArgList({0, Int32}),
+      makeProcedure(Int32, 0, 2, 0x1005),  // Ellipsis is not a parameter.
+      makeProcedure(0x9999, 0, 2, 0x1000), // Missing return is not void.
+  };
+  ScratchDir Dir;
+  auto Context = loadTypedPdb(Dir, Records);
   ASSERT_TRUE(static_cast<bool>(Context))
       << llvm::toString(Context.takeError());
   for (uint32_t Index : {0x1001, 0x1002}) {
@@ -2313,6 +2344,44 @@ TEST(PDBIdentityIntegration, CallbackSignaturesKeepEllipsisAndRejectBadLists) {
     ASSERT_TRUE(Type && Type->Type);
     EXPECT_FALSE(Type->Type->RetType) << Index;
   }
+}
+
+TEST(PDBIdentityIntegration,
+     MemberProceduresGetTheirReceiverWithoutLocalSymbols) {
+  using namespace llvm::codeview;
+  constexpr uint32_t Int32 = 0x74, IntPtr = 0x0474;
+  ProcSym Method(SymbolRecordKind::ProcSym);
+  Method.Segment = 1;
+  Method.CodeOffset = 0x100;
+  Method.CodeSize = 0x20;
+  Method.Name = "method";
+  Method.FunctionType = TypeIndex(0x1001);
+  ProcSym Static = Method;
+  Static.CodeOffset = 0x120;
+  Static.Name = "static_method";
+  Static.FunctionType = TypeIndex(0x1002);
+  ScratchDir Dir;
+  auto Context =
+      loadTypedPdb(Dir,
+                   {makeArgList({Int32}),
+                    makeMemberFunction(Int32, Int32, IntPtr, 0, 1, 0x1000),
+                    makeMemberFunction(Int32, Int32, 0, 0, 1, 0x1000)},
+                   {Method, Static});
+  ASSERT_TRUE(static_cast<bool>(Context))
+      << llvm::toString(Context.takeError());
+  auto Instance = (*Context)->resolveFunction(0x401100);
+  ASSERT_TRUE(Instance);
+  ASSERT_EQ(Instance->Params.size(), 2u);
+  EXPECT_EQ(Instance->Params[0].first, "this");
+  ASSERT_TRUE(Instance->Params[0].second);
+  EXPECT_EQ(Instance->Params[0].second->Kind, NdTypeKind::Ptr);
+  ASSERT_TRUE(Instance->Params[1].second);
+  EXPECT_EQ(Instance->Params[1].second->Kind, NdTypeKind::Int);
+  auto ClassMethod = (*Context)->resolveFunction(0x401120);
+  ASSERT_TRUE(ClassMethod);
+  ASSERT_EQ(ClassMethod->Params.size(), 1u);
+  ASSERT_TRUE(ClassMethod->Params[0].second);
+  EXPECT_EQ(ClassMethod->Params[0].second->Kind, NdTypeKind::Int);
 }
 
 TEST(PDB20IdentityIntegration, VariadicAndIncompleteSignaturesStayDistinct) {
