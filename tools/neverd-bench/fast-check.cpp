@@ -202,8 +202,7 @@ void BlockCheck::findFlagsLiveOut() {
     const auto &B = Graph.Blocks[Id];
     for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
       const ExploredInstruction &Insn = Function.Instructions[I];
-      for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
-        const LowOp &Op = Function.Ops[K];
+      for (const LowOp &Op : Function.Ops[Insn]) {
         uint32_t Cell = 0;
         for (uint8_t J = 0; J < Op.NumInputs; ++J)
           if (flagOf(Op.Inputs[J], Cell) && !((Writes[Id] >> Cell) & 1))
@@ -421,8 +420,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   // Every register the block's operations name starts with a value.
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
-    for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
-      const LowOp &Op = Function.Ops[K];
+    for (const LowOp &Op : Function.Ops[Insn]) {
       auto Seen = [&](const NdVar &Var) {
         if (!Var.isReg())
           return true;
@@ -494,8 +492,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
 
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
-    for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
-      const LowOp &Op = Function.Ops[K];
+    for (const LowOp &Op : Function.Ops[Insn]) {
       switch (Op.Opcode) {
       case NdOp::INTRINSIC:
         // A check the route leaves out for this machine: the emulator
@@ -742,8 +739,7 @@ int run() {
                llvm::utohexstr(Var.Offset) + ":" + std::to_string(Var.Size);
       };
       for (const ExploredInstruction &Insn : Function.Instructions)
-        for (uint32_t I = Insn.First; I != Insn.First + Insn.Count; ++I) {
-          const LowOp &Op = Function.Ops[I];
+        for (const LowOp &Op : Function.Ops[Insn]) {
           llvm::outs() << "0x" << llvm::utohexstr(Insn.Address) << "  "
                        << ndOpName(Op.Opcode);
           if (Op.Output.Size)

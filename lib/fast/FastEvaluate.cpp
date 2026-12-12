@@ -538,8 +538,7 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
   };
   // The first write of the stack pointer adds the bytes to it as the call
   // left it: LEAVE first gives it the frame register's value.
-  for (uint32_t K = Next->First; K != Next->First + Next->Count; ++K) {
-    const LowOp &Op = Function->Ops[K];
+  for (const LowOp &Op : Function->Ops[*Next]) {
     if (!IsStackPointer(Op.Output))
       continue;
     return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
@@ -1150,8 +1149,10 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         Extra |= uint64_t(1) << Registers.StackPointer;
     }
     LiveTemps.clear();
-    for (uint32_t K = Insn.First + Insn.Count; K-- > Insn.First;) {
-      const LowOp &Op = Function->Ops[K];
+    const llvm::ArrayRef<LowOp> Ops = Function->Ops[Insn];
+    const size_t First = Function->Ops.offset(Insn);
+    for (size_t K = Ops.size(); K-- > 0;) {
+      const LowOp &Op = Ops[K];
       const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
       bool Seen = true;
       if (Op.Output.isTemp()) {
@@ -1175,7 +1176,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       if (Op.Opcode == NdOp::STORE && Registers.ModuleSave < 64)
         Extra |= uint64_t(1) << Registers.ModuleSave;
       if (!Seen && Droppable) {
-        Unseen[K] = 1;
+        Unseen[First + K] = 1;
         continue;
       }
       ++SeenOperations;
@@ -1267,10 +1268,10 @@ void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   InstructionAt = Insn.Address;
-  const llvm::ArrayRef<LowOp> Ops =
-      llvm::ArrayRef<LowOp>(Function->Ops).slice(Insn.First, Insn.Count);
+  const llvm::ArrayRef<LowOp> Ops = Function->Ops[Insn];
+  const size_t First = Function->Ops.offset(Insn);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
-    if (Unseen[Insn.First + Index])
+    if (Unseen[First + Index])
       continue;
     const LowOp &Op = Ops[Index];
     if (isPure(Op.Opcode)) {
@@ -2050,11 +2051,12 @@ uint64_t BlockEvaluator::ownWrites() const {
   // The summary covers the entire walk, even blocks no path reaches
   // after a computed jump is resolved.
   uint64_t All = 0;
-  for (const LowOp &Op : Function->Ops)
-    if (Op.Output.isReg() && Op.Output.Size) {
-      uint32_t Cell = UINT32_MAX;
-      All |= outputCells(Registers, Op.Output, Cell);
-    }
+  for (const ExploredInstruction &Insn : Function->Instructions)
+    for (const LowOp &Op : Function->Ops[Insn])
+      if (Op.Output.isReg() && Op.Output.Size) {
+        uint32_t Cell = UINT32_MAX;
+        All |= outputCells(Registers, Op.Output, Cell);
+      }
   return All;
 }
 
@@ -2243,8 +2245,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   if (Registers.TouchesFloatingEnvironment && F.Intrinsics)
     for (const ExploredInstruction &Insn : F.Instructions)
       if (Insn.Intrinsic)
-        FloatingTouched |= Registers.TouchesFloatingEnvironment(
-            llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count));
+        FloatingTouched |= Registers.TouchesFloatingEnvironment(F.Ops[Insn]);
   // The constant is of the register stack's environment, which only a
   // function that names a register of that stack reads: every block of
   // another would carry it for nothing.

@@ -16310,7 +16310,13 @@ table names them. Sharing one return instruction gives the same text as
 separate exits when one path leaves the result register untouched. Both
 lines name the shared instruction. A result written before the branch,
 computed at the join, or passed in an argument register (AArch64 and Go)
-is kept. The tests also check that the text is the same for any number
+is kept. A long chain of additions followed by a short function checks
+the value, instruction count and live and total operation counts across
+chunks and after reuse. A scalar result must survive a single x86 vector
+instruction whose operations exceed the chunk target.
+Alternating ARM stores under opposite conditions
+must still form two arms of one test when the walk crosses a chunk boundary.
+The tests also check that the text is the same for any number
 of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
 frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`

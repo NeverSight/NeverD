@@ -465,13 +465,43 @@ void FunctionExplorer::extend(ExploredFunction &Function,
     walk(Function);
 }
 
+void WalkOperations::nextChunk() {
+  // A short walk can grow its first vector only as far as it needs.
+  if (Chunks.empty()) {
+    Chunks.emplace_back();
+    return;
+  }
+  const size_t Base = size();
+  if (++Current == Chunks.size()) {
+    Chunks.emplace_back();
+    Chunks.back().Ops.reserve(limits::kWalkChunkOperations);
+  }
+  Chunks[Current].Base = Base;
+  Chunks[Current].Ops.clear();
+}
+
+std::vector<LowOp> &WalkOperations::start(ExploredInstruction &Insn) {
+  // One vector instruction can add thousands of operations. When it grows
+  // the chunk, use the remaining space before moving to the next one.
+  const auto Full = [](const std::vector<LowOp> &Ops) {
+    const size_t Target =
+        std::max(limits::kWalkChunkOperations, Ops.capacity());
+    return Ops.size() >= Target - limits::kWalkChunkSpare;
+  };
+  if (Chunks.empty() || Full(Chunks[Current].Ops))
+    nextChunk();
+  Insn.Chunk = Current;
+  auto &Ops = Chunks[Current].Ops;
+  Insn.First = static_cast<uint32_t>(Ops.size());
+  return Ops;
+}
+
 void FunctionExplorer::walk(ExploredFunction &Function) {
   const va_t Entry = Function.Entry;
   std::vector<ExploredInstruction> &Instructions = Function.Instructions;
-  std::vector<LowOp> &Ops = Function.Ops;
   auto Refuse = [&](std::string Why) {
     Instructions.clear();
-    Ops.clear();
+    Function.Ops.clear();
     Pending.clear();
     Function.Refusal = std::move(Why);
   };
@@ -495,7 +525,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       ExploredInstruction Stop;
       Stop.Address = Cur;
       Stop.Size = 1;
-      Stop.First = static_cast<uint32_t>(Ops.size());
+      Function.Ops.start(Stop);
       Stop.Leaves = Transfer::Stop;
       Instructions.push_back(Stop);
     };
@@ -556,7 +586,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           ExploredInstruction Stop;
           Stop.Address = Cur;
           Stop.Size = static_cast<uint16_t>(Trap);
-          Stop.First = static_cast<uint32_t>(Ops.size());
+          Function.Ops.start(Stop);
           Stop.Leaves = Transfer::Stop;
           Instructions.push_back(Stop);
           break;
@@ -609,7 +639,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Insn.Address = Cur;
       Insn.Size = static_cast<uint16_t>(Size);
       Insn.SlotAt = Unit.HasDelaySlot ? Unit.Head.Size : 0;
-      Insn.First = static_cast<uint32_t>(Ops.size());
+      std::vector<LowOp> &Ops = Function.Ops.start(Insn);
       const InstructionRelocations Relocations =
           instructionRelocations(Image, DI);
       try {
@@ -944,13 +974,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               To, getTargetRegInfo(Image.Arch).addressRegisterBytes());
           if (From.GuardsNext) {
             From.Target = To;
-            Ops[From.First + From.Count - 1].Inputs[0] = Destination;
+            Function.Ops[From].back().Inputs[0] = Destination;
           } else {
             // What calls, or leaves on its own, leads nowhere else.
             if (From.Calls || (From.Leaves != Transfer::None && !From.Threaded))
               return;
             // The operation kept to spare after what the part does.
-            LowOp &Last = Ops[From.First + From.Count - 1];
+            LowOp &Last = Function.Ops[From].back();
             Last = LowOp();
             From.Threaded = From.Address + From.Size != To;
             From.Leaves = Transfer::None;

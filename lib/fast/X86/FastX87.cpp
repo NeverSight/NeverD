@@ -111,8 +111,7 @@ StackUse stackUse(const ExploredFunction &Function,
       Use.Partial = true;
     return (Slot - Insn.StackIn) & (StackRegisters - 1);
   };
-  for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
-    const LowOp &Op = Function.Ops[K];
+  for (const LowOp &Op : Function.Ops[Insn]) {
     if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
         Op.Inputs[0].isConst() &&
         static_cast<Intrinsic>(Op.Inputs[0].Offset) == Intrinsic::X87Fninit)
@@ -216,8 +215,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       return false;
     if (Insn.Target != InvalidVA)
       return Facts->StackResults.count(Insn.Target) != 0;
-    const va_t Slot = callSlot(
-        llvm::ArrayRef<LowOp>(Function.Ops).slice(Insn.First, Insn.Count));
+    const va_t Slot = callSlot(Function.Ops[Insn]);
     return Slot != InvalidVA && Facts->SlotStackResults.count(Slot) != 0;
   };
   // Where no instruction names a register of the stack, only calls change
@@ -295,8 +293,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       if (Named)
         if (const unsigned By =
                 ((EmptyTop - Holds) - Insn.StackIn) & (StackRegisters - 1)) {
-          for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
-            LowOp &Op = Function.Ops[K];
+          for (LowOp &Op : Function.Ops[Insn]) {
             shift(Op.Output, By);
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               shift(Op.Inputs[Input], By);

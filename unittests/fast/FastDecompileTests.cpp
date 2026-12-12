@@ -13,6 +13,7 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/WorkerThreadCount.h"
 
@@ -2222,6 +2223,56 @@ TEST(FastDecompile, EvaluatesAFlagOnlyWhereSomethingMayReadIt) {
   EXPECT_LT(One.Evaluated, One.Operations);
   EXPECT_LT(One.Operations, Two.Operations);
   EXPECT_EQ(Two.Operations - Two.Evaluated, One.Operations - One.Evaluated);
+}
+
+// Every addition contributes to the value but leaves its flags dead.
+// Reusing the same walk for a short function must count only its own ops.
+TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
+  const auto Run = [](unsigned Adds, fast::FastDecompileStats &Stats) {
+    std::vector<uint8_t> Bytes = {0xb8, 5, 0, 0, 0}; // mov $5, %eax
+    for (unsigned I = 0; I < Adds; ++I)
+      Bytes.insert(Bytes.end(), {0x83, 0xc0, 1}); // add $1, %eax
+    Bytes.push_back(0xc3);
+    const va_t Next = 0x401000 + Bytes.size();
+    Bytes.insert(Bytes.end(), {0xb8, 9, 0, 0, 0, 0xc3}); // mov $9, %eax; ret
+    return fasttest::decompile(sysvCaller(Bytes, "puts"),
+                               {{0x401000, "sum"}, {Next, "nine"}}, &Stats);
+  };
+  constexpr unsigned Adds = 512;
+  fast::FastDecompileStats Zero, One, Many;
+  Run(0, Zero);
+  Run(1, One);
+  const auto Text = Run(Adds, Many);
+  ASSERT_EQ(Many.LeftOut, 0u) << Text;
+  ASSERT_GT(Many.Operations, fast::limits::kWalkChunkOperations);
+  EXPECT_EQ(Many.Instructions, Adds + 4);
+  EXPECT_EQ(Many.Operations - Zero.Operations,
+            Adds * (One.Operations - Zero.Operations));
+  EXPECT_EQ(Many.Evaluated - Zero.Evaluated,
+            Adds * (One.Evaluated - Zero.Evaluated));
+  EXPECT_NE(functionText(Text, "sum").find("return 0x205;"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "nine").find("return 9;"), std::string::npos)
+      << Text;
+}
+
+// A single instruction can lift to more operations than the chunk target.
+// A scalar value live across it must reach the addition after it.
+TEST(FastDecompile, KeepsAnInstructionLargerThanAWalkChunk) {
+  constexpr uint8_t Code[] = {
+      0xb8, 5,    0,    0,    0,          // mov $5, %eax
+      0x62, 0xf2, 0x7d, 0xc9, 0x63, 0xc0, // vpcompressb %zmm0, %zmm0{%k1}{z}
+      0x83, 0xc0, 2,                      // add $2, %eax
+      0xc3,                               // ret
+  };
+  fast::FastDecompileStats Stats;
+  const auto Text = fasttest::decompile(sysvCaller(Code, "puts"),
+                                        {{0x401000, "wide"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_GT(Stats.Operations, fast::limits::kWalkChunkOperations);
+  EXPECT_EQ(Stats.Instructions, 4u);
+  EXPECT_NE(functionText(Text, "wide").find("return 7;"), std::string::npos)
+      << Text;
 }
 
 // A flag that a block after the one that writes it reads is evaluated

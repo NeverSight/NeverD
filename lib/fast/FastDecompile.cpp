@@ -3674,6 +3674,9 @@ llvm::Error run(const BinaryImage &Image,
         [&](auto Claim, size_t Total) {
           Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
                    NeverReturns, Budget, &Walks);
+          // Grow one buffer per worker. Each finished text keeps just its
+          // contents while the next function uses the same spare room.
+          std::string Rendered;
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -3704,12 +3707,15 @@ llvm::Error run(const BinaryImage &Image,
             if (Walk) {
               W.walk(Text[I]);
             } else {
-              Text[I].clear();
               const bool Emit = !CalledFunctions || Entries[I] == *Only;
-              if (Emit)
-                W.print(Facts, Name, Text[I], Apart ? &Marks[I] : nullptr);
-              else
+              if (Emit) {
+                Rendered.clear();
+                W.print(Facts, Name, Rendered, Apart ? &Marks[I] : nullptr);
+                Text[I] = Rendered;
+              } else {
+                Text[I].clear();
                 W.analyzeReturns(Facts, false);
+              }
               if (Apart && Emit) {
                 LeftOutWhy[I].clear();
                 Read[I].clear();
