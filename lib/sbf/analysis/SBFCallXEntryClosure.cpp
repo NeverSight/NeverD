@@ -16,10 +16,14 @@
 #include "llvm/ADT/ScopeExit.h"
 
 #include <array>
+#include <bitset>
+#include <cassert>
+#include <cstdint>
 #include <deque>
 #include <optional>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace neverd::sbf {
 namespace {
@@ -34,6 +38,69 @@ bool meetRegister(RegisterValue &Old, const RegisterValue &Incoming) {
   Old = {};
   return true;
 }
+
+// EntryFlow starts with absolute addresses, drops nonconstants after each
+// transfer and intersects facts at joins. Store that scalar domain between
+// visits; joins and transfers themselves still use MachineState.
+// The byte model is independent: a partial overwrite may kill a typed cell
+// while leaving some of its bytes available to subsequent loads.
+struct BlockInput {
+  struct Cell {
+    uint64_t Address;
+    uint64_t Value;
+    unsigned Width;
+    bool operator==(const Cell &) const = default;
+  };
+
+  explicit BlockInput(const MachineState &State) : Bytes(State.Scratch.Memory) {
+    for (unsigned R = 0; R < kRegisterCount; ++R) {
+      const auto &V = State[R];
+      if (V.ValueKind == RegisterValue::Kind::Unknown)
+        continue;
+      assert(V.ValueKind == RegisterValue::Kind::Constant);
+      Known.set(R);
+      Values[R] = V.Value;
+    }
+    Cells.reserve(State.Scratch.Values.size());
+    State.Scratch.Values.visitScalarCells([&](const RegisterValue &Key,
+                                              unsigned Width,
+                                              const ProvenValueSet &Set) {
+      const auto V = Set.singleton();
+      assert(Key.ValueKind == RegisterValue::Kind::Constant &&
+             V.ValueKind == RegisterValue::Kind::Constant);
+      Cells.push_back({Key.Value, V.Value, Width});
+    });
+  }
+
+  MachineState expand() const {
+    MachineState State;
+    for (unsigned R = 0; R < kRegisterCount; ++R)
+      if (Known[R])
+        State.Registers[R] = {RegisterValue::Kind::Constant, Values[R]};
+    State.Scratch.Memory = Bytes;
+    for (const auto &C : Cells)
+      State.Scratch.Values.writeValues(
+          {RegisterValue::Kind::Constant, C.Address},
+          RegisterValue{RegisterValue::Kind::Constant, C.Value}, C.Width);
+    return State;
+  }
+
+  size_t retainedBytes() const {
+    const size_t Runs =
+        Bytes.empty() ? 0 : Bytes.retainedByteEstimate() - sizeof(Bytes);
+    const size_t Storage =
+        Cells.capacity() ? Cells.capacity() * sizeof(Cell) + 2 * sizeof(void *)
+                         : 0;
+    return sizeof(*this) + Runs + Storage;
+  }
+
+  bool operator==(const BlockInput &) const = default;
+
+  std::bitset<kRegisterCount> Known;
+  std::array<uint64_t, kRegisterCount> Values{};
+  MemoryModel Bytes;
+  std::vector<Cell> Cells;
+};
 
 struct ExitFacts {
   RegisterValue R0;
@@ -81,6 +148,13 @@ private:
     return true;
   }
 
+  bool resizeCharge(size_t Before, size_t After) {
+    if (After > Before)
+      return charge(After - Before);
+    Retained -= Before - After;
+    return true;
+  }
+
   bool visit() {
     if (Report.InstructionVisits == kCallXContextInstructionVisitBudget) {
       Limit = kCallXContextWorkBudgetDiagnostic;
@@ -120,7 +194,7 @@ private:
   std::vector<std::vector<size_t>> Successors, Predecessors;
   std::map<size_t, Invocations> Entries;
   std::deque<Invocation> Owners;
-  std::map<BlockState, MachineState> Incoming;
+  std::map<BlockState, BlockInput> Incoming;
   std::set<BlockState> Queued;
   std::deque<BlockState> Work;
   std::set<size_t> VisitedBlocks;
@@ -167,12 +241,8 @@ bool EntryFlow::meetScratch(ScratchState &Old, const ScratchState &Other) {
   Common.meet(Other);
   if (Common == Old)
     return false;
-  const size_t Before = Old.retainedByteEstimate();
-  const size_t After = Common.retainedByteEstimate();
-  if (After > Before && !charge(After - Before))
+  if (!resizeCharge(Old.retainedByteEstimate(), Common.retainedByteEstimate()))
     return false;
-  if (Before > After)
-    Retained -= Before - After;
   Old = std::move(Common);
   return true;
 }
@@ -181,19 +251,26 @@ void EntryFlow::push(BlockState Where, const MachineState &State) {
   auto It = Incoming.find(Where);
   if (It == Incoming.end()) {
     // Charge the map node and both queue representations once per location.
-    if (charge(sizeof(MachineState) + 3 * sizeof(BlockState) + 2 * TreeLinks +
-               State.Scratch.retainedByteEstimate())) {
-      Incoming.emplace(Where, State);
+    BlockInput Input(State);
+    if (charge(Input.retainedBytes() + 3 * sizeof(BlockState) +
+               2 * TreeLinks)) {
+      Incoming.emplace(Where, std::move(Input));
       schedule(Where);
     }
     return;
   }
-  MachineState &Old = It->second;
-  bool Changed = meetScratch(Old.Scratch, State.Scratch);
+  auto &Previous = It->second;
+  MachineState Common = Previous.expand();
+  Common.Scratch.meet(State.Scratch);
   for (unsigned R = 0; R < kRegisterCount; ++R)
-    Changed |= meetRegister(Old.Registers[R], State.Registers[R]);
-  if (Changed)
-    schedule(Where);
+    meetRegister(Common.Registers[R], State.Registers[R]);
+  BlockInput Joined(Common);
+  if (Joined == Previous)
+    return;
+  if (!resizeCharge(Previous.retainedBytes(), Joined.retainedBytes()))
+    return;
+  Previous = std::move(Joined);
+  schedule(Where);
 }
 
 void EntryFlow::returned(size_t Owner, const MachineState &State) {
@@ -401,7 +478,7 @@ void EntryFlow::process(BlockState Where) {
   const auto &Block = Program.Med.Blocks[ID];
   if (VisitedBlocks.insert(ID).second && !charge(sizeof(size_t) + TreeLinks))
     return;
-  MachineState State = Incoming.at(Where);
+  MachineState State = Incoming.at(Where).expand();
   for (size_t S = Block.StartSlot; S < Block.EndSlot; ++S) {
     if (Program.Low.Instructions[S].isInvalid()) {
       open(S);
