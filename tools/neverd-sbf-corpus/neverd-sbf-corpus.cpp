@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -60,6 +61,10 @@ llvm::cl::opt<std::string> Registers("trace-registers",
 llvm::cl::opt<std::string>
     TraceProgram("trace-program-id",
                  llvm::cl::desc("Expected trace program ID"));
+llvm::cl::opt<unsigned> AssumeCallbackStep(
+    "assume-callback-step",
+    llvm::cl::desc(
+        "Assume the guest edge at this earlier unresolved CALLX route step"));
 llvm::cl::opt<unsigned>
     OriginStep("origin-step",
                llvm::cl::desc("Trace row at the first route slot"));
@@ -140,6 +145,15 @@ int run() {
     return 1;
   }
   const bool WithOrigin = OriginStep.getNumOccurrences();
+  std::optional<size_t> Callback;
+  if (AssumeCallbackStep.getNumOccurrences()) {
+    if (!Route || WithOrigin) {
+      llvm::errs() << "--assume-callback-step requires callx-route without a "
+                      "trace origin\n";
+      return 1;
+    }
+    Callback = AssumeCallbackStep.getValue();
+  }
   const bool HasRegisters = !OriginRegisters.empty();
   if ((WithOrigin && !Route) || (WithOrigin != HasRegisters) ||
       (!WithOrigin && OriginWords.getNumOccurrences())) {
@@ -276,9 +290,10 @@ int run() {
             Words.push_back(Address);
         Provenance["observed_word_addresses"] = std::move(Words);
       }
-      auto Bound = Route ? proveCallXRoute(*Program, PathSlots,
-                                           Origin ? &Origin->Facts : nullptr)
-                         : proveCallXPath(*Program, PathSlots);
+      auto Bound =
+          Route ? proveCallXRoute(*Program, PathSlots,
+                                  Origin ? &Origin->Facts : nullptr, Callback)
+                : proveCallXPath(*Program, PathSlots);
       if (!Bound)
         return Bound.takeError();
       llvm::json::Array Sequence;
@@ -294,6 +309,13 @@ int run() {
       if (Origin) {
         JSON["scope"] = "conditional_on_projected_trace_origin_and_call_route";
         JSON["origin"] = std::move(Provenance);
+      }
+      if (Callback) {
+        JSON["scope"] = "conditional_on_assumed_callback_and_call_route";
+        JSON["assumed_callback"] = llvm::json::Object{
+            {"step", static_cast<int64_t>(*Callback)},
+            {"callx_slot", static_cast<int64_t>(PathSlots[*Callback])},
+            {"entry_slot", static_cast<int64_t>(PathSlots[*Callback + 1])}};
       }
       if (*Bound)
         JSON["target_slot"] = static_cast<int64_t>(**Bound);

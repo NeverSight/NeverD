@@ -207,6 +207,62 @@ TEST_F(SBFRegisterTraceTest, RouteChecksGuestEntryAndNormalReturn) {
   llvm::consumeError(Invalid.takeError());
 }
 
+TEST_F(SBFRegisterTraceTest, CallbackPremiseCarriesOnlyExistingObjectFacts) {
+  std::vector<uint8_t> Code{
+      0x18, 0x01, 0,    0,    0, 0, 0, 0, // 0: lddw r1, target
+      0,    0,    0,    0,    0, 0, 0, 0,
+      0x7b, 0x1a, 0xf8, 0xff, 0, 0, 0, 0, // 2: [r10-8] = r1
+      0xbf, 0xa2, 0,    0,    0, 0, 0, 0, // 3: r2 = r10
+      0x8d, 0,    0,    0,    3, 0, 0, 0, // 4: callx r3
+      0x95, 0,    0,    0,    0, 0, 0, 0,
+      0x79, 0x24, 0xf8, 0xff, 0, 0, 0, 0, // 6: r4 = [r2-8]
+      0x8d, 0,    0,    0,    4, 0, 0, 0, // 7: callx r4
+      0x95, 0,    0,    0,    0, 0, 0, 0,
+      0x8d, 0,    0,    0,    3, 0, 0, 0}; // 9: callx r3
+  load(Version::V0, Code);
+  uint64_t Address = Program.Low.TextAddress + 8 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 4,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V0, Code);
+  const unsigned Path[] = {0, 2, 3, 4, 6, 7};
+  auto Strict = proveCallXRoute(Program, Path);
+  ASSERT_FALSE(Strict);
+  llvm::consumeError(Strict.takeError());
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, Path, nullptr, 3)), 8U);
+  EXPECT_FALSE(
+      llvm::cantFail(proveCallXRoute(Program, {3, 4, 6, 7}, nullptr, 1)));
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {4, 9}, nullptr, 0)));
+  MachineState Known;
+  Known.Registers[3] = {RegisterValue::Kind::Constant, Address, 0};
+  auto Conflict = proveCallXRoute(Program, Path, &Known, 3);
+  ASSERT_FALSE(Conflict);
+  llvm::consumeError(Conflict.takeError());
+}
+
+TEST_F(SBFRegisterTraceTest, CallbackPremiseRequiresAnEarlierGuestDescent) {
+  load(Version::V0,
+       {0x8d, 0, 0, 0, 3, 0, 0, 0,                            // 0: callx r3
+        0x8d, 0, 0, 0, 4, 0, 0, 0,                            // 1: callx r4
+        0x18, 1, 0, 0, 1, 0, 0, 0,                            // 2: lddw r1, 1
+        0,    0, 0, 0, 0, 0, 0, 0, 0x8d, 0, 0, 0, 5, 0, 0, 0, // 4: callx r5
+        0x95, 0, 0, 0, 0, 0, 0, 0});
+  auto Reject = [&](llvm::ArrayRef<unsigned> Path, size_t Step) {
+    auto Result = proveCallXRoute(Program, Path, nullptr, Step);
+    ASSERT_FALSE(Result);
+    llvm::consumeError(Result.takeError());
+  };
+  Reject({}, 0);
+  Reject({0, 4}, 2);
+  Reject({0}, 0);
+  Reject({0, 0}, 0);
+  Reject({2, 4}, 0);
+  Reject({0, 1}, 0);
+  Reject({0, 3, 4}, 0);
+  Reject({0, 5, 4}, 0);
+}
+
 TEST_F(SBFRegisterTraceTest, RouteReadsOnlySurvivingInitializedWords) {
   std::vector<uint8_t> Code{
       0x18, 0x02, 0,    0,    0, 0, 0, 0, // 0: lddw r2, target
