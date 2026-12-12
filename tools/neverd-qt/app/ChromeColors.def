@@ -74,8 +74,8 @@ NEVERD_CHROME_COLOR(IconSettings, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconWarning, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
 NEVERD_CHROME_COLOR(IconError, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
 
-// The same groups in repeating rows. Keep their hue, the full high-contrast
-// palette, and the selected text color on Light's accent.
+// Repeating rows keep their hue on selection and the full high-contrast
+// palette in those themes.
 NEVERD_CHROME_COLOR(RowIconList, "#49786F", "#7BA9A0", "#006052", "#73EAD1")
 NEVERD_CHROME_COLOR(RowIconNavigation, "#4A6F91", "#88A4C2", "#004E8F",
                     "#BCDBFF")
@@ -105,6 +105,10 @@ NEVERD_CHROME_COLOR(MenuSelectionText, "#292929", "#FFFFFF", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(MenuSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
+// A pending choice in a combo popup, between a menu hover and the pressed
+// tool above it. Keep the menu's text and high contrast outline.
+NEVERD_CHROME_COLOR(ComboBoxSelection, "#E2E8EC", "#383D42", "#1A0F4A85",
+                    "#00000000")
 NEVERD_CHROME_COLOR(MenuSeparator, "#D4D4D4", "#454545", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(ToolBar, "#F3F3F3", "#2D2D2D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(ToolBarHover, "#E1E1E1", "#3C3C3C", "#00000000",
@@ -173,13 +177,11 @@ NEVERD_CHROME_COLOR(DockSeparatorHover, "#0090F1", "#007FD4", "#006BBD",
 NEVERD_CHROME_COLOR(FloatingWindowBorder, "#D4D4D4", "#454545", "#0F4A85",
                     "#6FC3DF")
 NEVERD_CHROME_COLOR(Hover, "#E8E8E8", "#2A2D2E", "#1A0F4A85", "#1AFFFFFF")
-// A list's selected rows: filled in the accent, or in a high contrast theme
-// tinted at most and outlined (ListSelectionBorder) with the text kept.
-NEVERD_CHROME_COLOR(ListSelection, "#0060C0", "#04395E", "#1A0F4A85",
+// Full-width rows use a quiet gray distinct from hover and from text
+// selection. High contrast keeps its tint and outline.
+NEVERD_CHROME_COLOR(ListSelection, "#D9E2E9", "#33383D", "#1A0F4A85",
                     "#00000000")
-NEVERD_CHROME_COLOR(CommandPaletteSelection, "#307E9F", "#307E9F", "#1A0F4A85",
-                    "#00000000")
-NEVERD_CHROME_COLOR(ListSelectionText, "#FFFFFF", "#FFFFFF", "#292929",
+NEVERD_CHROME_COLOR(ListSelectionText, "#292929", "#FFFFFF", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(ListSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")

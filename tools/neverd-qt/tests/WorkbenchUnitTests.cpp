@@ -1978,20 +1978,13 @@ private slots:
         QCOMPARE(full.toImage().createAlphaMask(),
                  repeated.toImage().createAlphaMask());
         QCOMPARE(full.toImage() == repeated.toImage(), theme.highContrast());
-        const QColor selected = mode == Theme::Mode::Light
-                                    ? theme.chrome("ListSelectionText")
-                                    : tone;
         QCOMPARE(describe(solidColors(row.pixmap(64, 64, QIcon::Selected))),
-                 selected.name());
+                 tone.name());
       }
     }
   }
 
-  void aSelectedIconTurnsWhiteOnlyOnTheLightAccent() {
-    // The Light theme fills a selected row with its accent, where the color of
-    // the group all but vanishes, so the icon takes the text color of the
-    // selection, as Visual Studio Code's list does.  The other themes select
-    // with a fill that the group's color reads on.
+  void selectedEntryPointsKeepTheirOwnColor() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
@@ -1999,16 +1992,10 @@ private slots:
          {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
           Theme::Mode::HighContrastLight}) {
       theme.setMode(mode);
-      const QIcon open = icon(QStringLiteral("open"));
-      const QColor plain = theme.chrome(QStringLiteral("IconFile"));
-      const QColor selected = theme.chrome(QStringLiteral("ListSelectionText"));
-      const auto drawn = [&](QIcon::Mode state) {
-        return describe(solidColors(open.pixmap(QSize(64, 64), state)));
-      };
-      QCOMPARE(drawn(QIcon::Selected),
-               (mode == Theme::Mode::Light ? selected : plain).name());
-      // Selecting does not change how the icon looks when it is not selected.
-      QCOMPARE(drawn(QIcon::Normal), plain.name());
+      const QIcon entry = icon(QStringLiteral("entry"));
+      for (auto state : {QIcon::Normal, QIcon::Selected})
+        QCOMPARE(describe(solidColors(entry.pixmap(64, 64, state))),
+                 theme.chrome("IconNavigation").name());
     }
   }
 

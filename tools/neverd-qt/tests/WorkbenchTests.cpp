@@ -67,8 +67,7 @@
 #include <QBackingStore>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QColorSpace>
-#include <QColorTransform>
+#include <QColor>
 #include <QComboBox>
 #include <QCompleter>
 #include <QContextMenuEvent>
@@ -3049,13 +3048,13 @@ private slots:
     }
   }
 
-  void commandPaletteSelectionIsLocal_data() {
+  void commandPaletteUsesListSelection_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
     QTest::newRow("light") << false;
   }
 
-  void commandPaletteSelectionIsLocal() {
+  void commandPaletteUsesListSelection() {
     QFETCH(bool, dark);
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
@@ -3072,20 +3071,20 @@ private slots:
     QVERIFY(dialog);
     auto *commands = dialog->findChild<QListWidget *>();
     QVERIFY(commands && commands->currentIndex().isValid());
-    const auto row = commands->visualRect(commands->currentIndex());
-    const auto image = commands->viewport()->grab().toImage();
-    const QPoint point(row.left() + 3 * row.width() / 4, row.center().y());
-    QColor fill = image.pixelColor(point * image.devicePixelRatio());
-#ifdef Q_OS_MACOS
-    const auto space = dialog->windowHandle()->format().colorSpace();
-    if (space.isValid())
-      fill = space.transformationToColorSpace(QColorSpace::SRgb).map(fill);
-#endif
-    // Reversing an 8-bit display conversion can round a channel by one.
-    QVERIFY2(std::abs(fill.red() - 48) <= 1 &&
-                 std::abs(fill.green() - 126) <= 1 &&
-                 std::abs(fill.blue() - 159) <= 1,
-             qPrintable(fill.name()));
+    const auto selectedFill = [commands] {
+      const auto row = commands->visualRect(commands->currentIndex());
+      const auto image = commands->viewport()->grab().toImage();
+      // Sample the margin past the shortcut, not its glyphs.
+      const QPoint point(row.right() - 4, row.center().y());
+      return image.pixelColor(point * image.devicePixelRatio());
+    };
+    QCOMPARE(selectedFill(), theme.chrome("ListSelection"));
+    QCOMPARE(commands->palette().highlightedText().color(),
+             theme.chrome("ListSelectionText"));
+    commands->setFocus();
+    QTest::keyClick(commands, Qt::Key_Down);
+    QCOMPARE(commands->currentRow(), 1);
+    QCOMPARE(selectedFill(), theme.chrome("ListSelection"));
     QCOMPARE(qApp->palette().color(QPalette::Highlight),
              QColor(dark ? "#04395E" : "#0060C0"));
     QCOMPARE(theme.chrome("QuickStartSelection"),

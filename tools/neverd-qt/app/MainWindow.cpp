@@ -81,8 +81,6 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
-#include <QColorSpace>
-#include <QColorTransform>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -139,7 +137,6 @@
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
@@ -246,29 +243,6 @@ QLabel *noResultsLabel(QAbstractItemView &view) {
   auto *layout = new QVBoxLayout(view.viewport());
   layout->addWidget(label);
   return label;
-}
-
-void applyCommandPaletteSelection(QListWidget &commands) {
-  const auto &theme = Theme::instance();
-  if (theme.highContrast()) {
-    commands.setStyleSheet({});
-    return;
-  }
-  QColor fill = theme.chrome(QStringLiteral("CommandPaletteSelection"));
-#ifdef Q_OS_MACOS
-  // Cocoa's raster surface can be tagged with the display profile. Express
-  // this sRGB swatch in that space before painting the selected row.
-  if (auto *surface = commands.window()->windowHandle()) {
-    const auto space = surface->format().colorSpace();
-    if (space.isValid())
-      fill = QColorSpace(QColorSpace::SRgb)
-                 .transformationToColorSpace(space)
-                 .map(fill);
-  }
-#endif
-  commands.setStyleSheet(
-      QStringLiteral("QListWidget::item:selected { background: %1; }")
-          .arg(fill.name()));
 }
 
 /// Browse references while keeping the originating analysis pane usable.
@@ -5160,11 +5134,6 @@ void MainWindow::showCommandPalette() {
     });
   });
   showModelessDialog(dialog, owner, &session_);
-  const auto updateSelection = [list] { applyCommandPaletteSelection(*list); };
-  connect(&Theme::instance(), &Theme::changed, list, updateSelection);
-  connect(dialog->windowHandle(), &QWindow::screenChanged, list,
-          updateSelection);
-  updateSelection();
   filter->setFocus();
 }
 

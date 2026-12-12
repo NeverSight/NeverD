@@ -44,10 +44,10 @@ states").
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
 | `TabActiveBorder` | `#6487A7` | `#587F9F` | Selected vertical tabs; high contrast uses its own top edge on every selected tab |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames |
-| `ListSelection` | `#04395E` | `#0060C0` | Selected rows in analysis tables and combo box lists |
-| `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted items in menus and selected Functions rows |
-| `MenuSelectionText` | `#FFFFFF` | `#292929` | Text in highlighted menu items and selected Functions rows |
-| `CommandPaletteSelection` | `#307E9F` | `#307E9F` | Current command in the command palette, with its shortcut in white |
+| `ListSelection`, `ListSelectionText` | `#33383D`, `#FFFFFF` | `#D9E2E9`, `#292929` | Selected list, tree and table rows, including the command palette and tree indentation |
+| `ComboBoxSelection` | `#383D42` | `#E2E8EC` | The candidate in a combo box popup, with `MenuSelectionText` |
+| `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted menu items |
+| `MenuSelectionText` | `#FFFFFF` | `#292929` | Highlighted text in menus and combo box popups |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window |
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
@@ -393,15 +393,28 @@ style sheets and paint code read roles, never color literals.
 
 ## Lists, fields, and states
 
-Pair the neutral gray `MenuSelection` with `MenuSelectionText` in drop-down
-menus, submenus, context menus, and selected rows in the main Functions pane
-and its focus-mode sidebar. Segments, Imports, Exports, other analysis tables,
-and combo box lists share `ListSelection`. In Dark+ and Light+, the current
-item in a list or table uses its selection or hover fill. High contrast
-themes also use a keyboard focus outline on the current item. The menu bar
-marks an open menu with `MenuBarSelection`. The command palette and
-Quick Start's recent files use `CommandPaletteSelection` and
-`QuickStartSelection`, respectively.
+Use `ListSelection` and `ListSelectionText` across subviews, including
+Functions and its focus sidebar. A full-width row needs a quieter fill
+than selected text (`Highlight`), yet it must stand out beside a hovered
+row. Check Exports with a single entry, Names with a nearby hover, and
+adjacent selected rows. In a tree the branch gutter must join the row
+without a stripe of the text-selection color. Keep the focus outline in
+high contrast.
+
+Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
+context menus. The menu bar marks an open menu with `MenuBarSelection`.
+The command palette is a searchable list, not a menu. Let it inherit
+`ListSelection` from the view style. The selected shortcut takes the same
+`ListSelectionText` as its command. Check both the initial result and
+the next row after pressing Down in the list. Quick Start's recent files
+use `QuickStartSelection`.
+
+For combo boxes, use `ComboBoxSelection` in both the view palette and the
+selected row. The cool gray sits between a menu hover and the pressed tool
+above it. Keep the menu's text and high contrast outline. Hover LowIR in
+the representation popup, press Down without moving the pointer and check
+that only MedIR is highlighted. Mouse tracking already moves the selection;
+painting hover separately leaves two rows lit. Escape keeps the original value.
 
 A review on 2026-10-25 measured these in captures of the real window; each
 looked unfinished to the user once pointed out.
@@ -1020,10 +1033,11 @@ saturated blue or red outweighs a teal or an amber, and each holds its
 contrast on every surface it rests on: 4:1 on Light, 5.8:1 on Dark and 7:1 on
 the high contrast themes on windows, toolbars, menus, lists and tabs, and 3.1:1,
 4.2:1 and 5.5:1 on hover, selected and checked fills. Judge a change of color on
-all four themes in a capture, the dark menu first, not by its hex value. The
-Light theme fills a selected row with its accent, where a group's color all but
-vanishes, so such a row shows its icons in the selection's text color; the
-lists of functions select in neutral gray and keep them in color.
+all four themes in a capture, the dark menu first, not by its hex value.
+Keep both repeated and special icons in their own colors on selected rows.
+In Light+ check the entry point in Exports and the selected command in the
+palette: a white glyph vanishes on the pale selection. Leave plugin art
+in its original colors.
 
 Use the icon registry. Match the icon family across both columns: stroke
 weight, corner treatment, apparent size, and color roles. A shared bounding box

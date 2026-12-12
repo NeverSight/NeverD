@@ -258,8 +258,10 @@ The workbench opens with the default desktop:
   Bookmarks and Patched bytes, its own icon on each row. In the standard
   themes, repeated icons, addresses and lengths are quieter than names.
   Library functions, thunks and entry points keep their distinctive icons.
-  Selected Functions rows use the neutral menu highlight in the pane and
-  focus-mode sidebar.
+  A selected row in a list or table has a cool gray background, stronger
+  than hover. The highlight runs through the tree indentation and across
+  the columns. Icons keep their colors, including in the Functions pane
+  and focus-mode sidebar. High contrast outlines the selection.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -944,8 +946,9 @@ source reload, source-pane close or project close retires it.
 The output window's command line evaluates expressions in hexadecimal by
 default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 `hex`, `strref`, `analyze` and `save`; `help` lists them. **Options → Show command palette**
-(Ctrl+Shift+P) searches every command. Its current result uses sRGB
-`#307E9F` in the standard light and dark themes.
+(Ctrl+Shift+P) searches every command. The current result uses the same
+highlight as a selected list row. Its shortcut matches the command text
+and its icon keeps its color.
 
 ## Links
 
@@ -1183,8 +1186,9 @@ and jump lists share the same inset as the buttons below them.
 The pseudocode and IR views show the representation selector as a toolbar
 label with a chevron. It gains a background on hover or when open, and an
 outline on focus. High contrast keeps the outline visible at rest.
-A combo box's list drops below it and reads as a menu: a
-4-pixel inset, highlights with rounded corners, the menu's colors. Submenus,
+A combo box's list drops below it with a 4-pixel inset. A single rounded
+gray highlight follows the pointer or the arrow keys. High contrast uses
+an outline. Escape closes the list without changing the choice. Submenus,
 tree branches, sorted columns and the arrows that scroll a tab bar take the
 workbench's chevrons, message boxes its icons, and Qt's file dialog, which the
 workbench uses on GNOME, its icons for folders, files, drives and its tool

@@ -38,14 +38,9 @@ QString toneRole(const QString &name) {
   return roles.value(name);
 }
 
-/// The color a bundled icon is drawn in under the current theme: its
-/// role's, else the plain icon color, or the text color of selected rows when
-/// \p onAccent, for a row that the theme fills with its accent, where a
-/// group's color would all but vanish.
-QColor iconColor(const QString &role, bool onAccent) {
+/// The color a bundled icon is drawn in under the current theme.
+QColor iconColor(const QString &role) {
   const Theme &theme = Theme::instance();
-  if (onAccent)
-    return theme.chrome(QStringLiteral("ListSelectionText"));
   const QColor tone = theme.chrome(role);
   return tone.isValid() ? tone : theme.chrome(QStringLiteral("IconForeground"));
 }
@@ -72,20 +67,13 @@ public:
 
   void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
              QIcon::State) override {
-    // A bundled glyph is drawn in the color of its group under the current
-    // theme.  The theme is read at every paint, so an icon kept across a change
-    // of theme follows it.  The Light theme fills selected rows with its
-    // accent, so a selected icon turns white there, as Visual Studio Code's
-    // list.activeSelectionIconForeground does.  A plugin's own icon keeps the
-    // colors it has.
+    // A row's icon keeps its group's color on selection. Read the theme at
+    // paint time so existing icons follow a switch. Plugin art stays as is.
     std::shared_ptr<QSvgRenderer> renderer = renderer_;
     if (!renderer) {
-      const Theme::Mode theme = Theme::instance().mode();
-      const bool onAccent =
-          mode == QIcon::Selected && theme == Theme::Mode::Light;
-      auto &themed = themed_[int(theme) * 2 + (onAccent ? 1 : 0)];
+      auto &themed = themed_[int(Theme::instance().mode())];
       if (!themed)
-        themed = themedRenderer(resourcePath_, iconColor(role_, onAccent));
+        themed = themedRenderer(resourcePath_, iconColor(role_));
       renderer = themed;
     }
     painter->save();
@@ -133,8 +121,7 @@ private:
   QString resourcePath_;
   QString role_;
   std::shared_ptr<QSvgRenderer> renderer_;
-  /// A bundled icon's renderer for each Theme::Mode, plain (2n) and selected
-  /// on the accent (2n + 1), made when first painted.
+  /// One renderer per theme, made when first painted.
   QHash<int, std::shared_ptr<QSvgRenderer>> themed_;
 };
 } // namespace

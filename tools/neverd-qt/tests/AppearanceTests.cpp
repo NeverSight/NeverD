@@ -47,6 +47,7 @@
 #include <QGlyphRun>
 #include <QGroupBox>
 #include <QHeaderView>
+#include <QHoverEvent>
 #include <QImage>
 #include <QInputDialog>
 #include <QItemSelectionModel>
@@ -55,6 +56,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -818,6 +820,57 @@ private slots:
     }
   }
 
+  void comboPopupHighlightStaysQuiet_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("dark") << true;
+    QTest::newRow("light") << false;
+  }
+
+  void comboPopupHighlightStaysQuiet() {
+    QFETCH(bool, dark);
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+
+    QComboBox combo;
+    combo.addItems({QStringLiteral("Pseudocode"), QStringLiteral("LowIR")});
+    combo.ensurePolished();
+    auto *view = combo.view();
+    view->setFixedSize(200, 90);
+    view->ensurePolished();
+    // Highlight a candidate without committing it or opening a native popup.
+    view->setCurrentIndex(combo.model()->index(1, 0));
+    auto *viewport = view->viewport();
+    const QImage image = viewport->grab().toImage();
+
+    // After a key moves the highlight, the pointer may still be on row zero.
+    // That row must look exactly as it did without the pointer.
+    const QPoint center = view->visualRect(combo.model()->index(0, 0)).center();
+    QHoverEvent hover(QEvent::HoverMove, center, viewport->mapToGlobal(center),
+                      center);
+    QCoreApplication::sendEvent(viewport, &hover);
+    QCOMPARE(viewport->grab().toImage(), image);
+
+    const QRect row = view->visualRect(view->currentIndex());
+    QVERIFY(row.isValid());
+    const QPoint sample =
+        QPoint(row.right() - 8, row.center().y()) * image.devicePixelRatio();
+    QVERIFY(image.rect().contains(sample));
+    const QColor fill = image.pixelColor(sample);
+    QCOMPARE(fill, view->palette().highlight().color());
+    const auto menu = theme.chrome("Menu");
+    // Stronger than a menu hover, quieter than the open tool above it.
+    QVERIFY2(fill.hsvSaturationF() < 0.20, qPrintable(fill.name()));
+    QVERIFY(contrast(fill, menu) >
+            contrast(theme.chrome("MenuSelection"), menu));
+    QVERIFY(contrast(fill, menu) <
+            contrast(theme.chrome("ToolButtonChecked"), menu));
+    QCOMPARE(view->palette().highlightedText().color(),
+             theme.chrome("MenuSelectionText"));
+    QVERIFY(contrast(theme.chrome("MenuSelectionText"), fill) >= 7.0);
+  }
+
   void themeFollowsTheDesktopWhileChosen() {
     Theme &theme = Theme::instance();
     const auto restore = qScopeGuard([&] {
@@ -1171,37 +1224,63 @@ private slots:
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
   }
 
-  void functionsSelectionUsesMenuFill() {
+  void subviewsShareOneQuietSelection_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("dark") << true;
+    QTest::newRow("light") << false;
+  }
+
+  void subviewsShareOneQuietSelection() {
+    QFETCH(bool, dark);
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
-    theme.setMode(Theme::Mode::Dark);
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
 
-    QStandardItemModel model(1, 1);
-    model.setItem(0, 0, new QStandardItem(QStringLiteral("function")));
+    const QColor fill = theme.chrome("ListSelection");
+    const QColor text = theme.chrome("ListSelectionText");
+    const QColor base = theme.chrome("Base");
+    QVERIFY2(fill.hsvSaturationF() < 0.20, qPrintable(fill.name()));
+    QVERIFY(contrast(fill, base) > contrast(theme.chrome("Hover"), base));
+    QVERIFY(contrast(text, fill) >= 7.0);
+    for (const auto *role :
+         {"RowIconList", "RowIconNavigation", "RowIconSearch", "RowIconEdit",
+          "RowIconTransform", "IconNavigation"})
+      QVERIFY2(contrast(theme.chrome(QLatin1String(role)), fill) >= 3.0, role);
+
+    QStandardItemModel model;
+    auto *parent = new QStandardItem(QStringLiteral("start"));
+    parent->appendRow(new QStandardItem(QStringLiteral("child")));
+    model.appendRow(parent);
     const QModelIndex index = model.index(0, 0);
-    const auto fillOf = [&](const QString &name) {
-      QTreeView view;
-      view.setObjectName(name);
+    const auto check = [&](QAbstractItemView &view) {
       view.setModel(&model);
-      view.setRootIsDecorated(false);
-      view.header()->hide();
       view.resize(320, 120);
       view.selectionModel()->select(index, QItemSelectionModel::Select);
       view.ensurePolished();
       const QImage image = view.grab().toImage();
       const QRect row = view.visualRect(index);
-      const QPoint point(row.left() + 3 * row.width() / 4, row.center().y());
-      return image.pixelColor(view.viewport()->mapTo(&view, point) *
-                              image.devicePixelRatio());
+      QVERIFY(row.isValid());
+      const auto at = [&](int x) {
+        return image.pixelColor(
+            view.viewport()->mapTo(&view, QPoint(x, row.center().y())) *
+            image.devicePixelRatio());
+      };
+      QCOMPARE(at(row.right() - 6), fill);
+      QCOMPARE(view.palette().highlightedText().color(), text);
+      // Tree indentation must not leave a strip of text-selection blue.
+      if (row.left() > 0)
+        QCOMPARE(at(1), fill);
     };
-    const QColor ordinary = fillOf(QStringLiteral("importsList"));
-    const QColor functions = fillOf(QStringLiteral("functionsList"));
-    QCOMPARE(fillOf(QStringLiteral("focusFunctionsList")), functions);
-    QCOMPARE(ordinary, theme.chrome(QStringLiteral("ListSelection")));
-    QCOMPARE(functions, theme.chrome(QStringLiteral("MenuSelection")));
-    QVERIFY(contrast(theme.chrome(QStringLiteral("MenuSelectionText")),
-                     functions) >= 4.5);
+    for (auto name : {"exportsList", "functionsList", "focusFunctionsList"}) {
+      QTreeView tree;
+      tree.setObjectName(QLatin1String(name));
+      check(tree);
+    }
+    QListView list;
+    check(list);
+    QTableView table;
+    check(table);
   }
 
   void repeatedFunctionIconsLeaveTheTabAndSpecialRowsAlone() {
@@ -1353,11 +1432,7 @@ private slots:
     }
   }
 
-  void aSelectedRowKeepsItsIconOnlyWhereTheListSelectsInGray() {
-    // The Light theme fills a selected row with its accent, where the color of
-    // an icon's group all but vanishes, so the icon turns to the text color of
-    // the selection.  The Functions lists select in the menus' neutral gray,
-    // on which the icon keeps the color of its group.
+  void selectedRowsKeepTheirIconColorOnLight() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
     const auto restore = qScopeGuard([&] {
@@ -1367,7 +1442,6 @@ private slots:
     theme.setMode(Theme::Mode::Light);
     theme.apply();
     const QRgb group = theme.chrome(QStringLiteral("RowIconList")).rgb();
-    const QRgb white = theme.chrome(QStringLiteral("ListSelectionText")).rgb();
     // Whether \p pixel is \p ink laid over \p fill with at least a quarter of
     // its strength, as the antialiased edge of a thin stroke is: it lies on the
     // line from the fill to the ink.
@@ -1389,14 +1463,11 @@ private slots:
         off += (seen[i] - along * full[i]) * (seen[i] - along * full[i]);
       return along >= 0.25 && off <= 36;
     };
-    // How many pixels of the first, selected row's icon are the color of its
-    // group, and how many the text color of the selection.
-    const auto ink = [&](const QString &objectName,
-                         std::pair<int, int> &counts) {
+    for (const auto *name : {"functionsList", "importsList"}) {
       Session session(QStringLiteral("unused-worker"));
       AddressSpace space;
       ChooserView list(session, space, ChooserKind::Functions);
-      list.table()->setObjectName(objectName);
+      list.table()->setObjectName(QLatin1String(name));
       list.model().setLocalRows(functionRows(3));
       list.resize(360, 160);
       list.show();
@@ -1414,27 +1485,12 @@ private slots:
                            qRound(24 * dpr), qRound(cell.height() * dpr));
       // The corner of the row is its fill.
       const QRgb fill = image.pixel(iconArea.left(), iconArea.top());
-      counts = {0, 0};
+      int pixels = 0;
       for (int y = iconArea.top(); y <= iconArea.bottom(); ++y)
-        for (int x = iconArea.left(); x <= iconArea.right(); ++x) {
-          counts.first += isInk(image.pixel(x, y), fill, group);
-          counts.second += isInk(image.pixel(x, y), fill, white);
-        }
-    };
-    const auto describeCounts = [](const std::pair<int, int> &counts) {
-      return QStringLiteral("%1 pixels in the group's color, %2 in the "
-                            "selection's text color")
-          .arg(counts.first)
-          .arg(counts.second)
-          .toLocal8Bit();
-    };
-    std::pair<int, int> gray, accent;
-    ink(QStringLiteral("functionsList"), gray);
-    QVERIFY2(gray.first > 0 && gray.second == 0,
-             describeCounts(gray).constData());
-    ink(QStringLiteral("importsList"), accent);
-    QVERIFY2(accent.first == 0 && accent.second > 0,
-             describeCounts(accent).constData());
+        for (int x = iconArea.left(); x <= iconArea.right(); ++x)
+          pixels += isInk(image.pixel(x, y), fill, group);
+      QVERIFY2(pixels > 0, name);
+    }
   }
 
   void deviceBoxesPaintAsStyleSheetsAtWholeScales_data() {
