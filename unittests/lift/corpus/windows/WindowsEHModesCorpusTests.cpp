@@ -1064,10 +1064,10 @@ TEST(WindowsEHModesCorpus, X86StartupFramesPrintTheirTries) {
     ASSERT_TRUE(static_cast<bool>(OutputOrErr))
         << toString(OutputOrErr.takeError());
     const StringRef Source(*OutputOrErr);
-    // The pointers convert through void * to the record the unit declares
-    // _seh_filter_exe's parameter as.
-    const StringRef Startup = "__except (_seh_filter_exe(GetExceptionCode(), "
-                              "(void *)GetExceptionInformation())) {";
+    // The UCRT startup filter takes the SDK's tagged exception pointers.
+    const StringRef Startup =
+        "__except (_seh_filter_exe(GetExceptionCode(), "
+        "(struct _EXCEPTION_POINTERS *)GetExceptionInformation())) {";
     const size_t Arm = Source.find(Startup);
     ASSERT_NE(Arm, StringRef::npos);
     // The arm runs from its handler: whether the app is managed, then
@@ -1139,6 +1139,22 @@ TEST(WindowsEHModesCorpus, EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode) {
           << Source.substr(At, 120).str();
     }
     EXPECT_GT(Clauses, 20u);
+    if (Selector.Architecture == "x86_64" && Selector.Optimization == "o2") {
+      // test50's finally resumes at mov edx, [rsp+20h], before the
+      // comparison. Landing at the test would use a stale or unassigned
+      // count when the handler, rather than ordinary control, gets here.
+      const StringRef Label = "L_140002696:";
+      EXPECT_TRUE(Source.contains("goto L_140002696;"));
+      const size_t At = Source.find(Label);
+      ASSERT_NE(At, StringRef::npos);
+      const StringRef Resume =
+          Source.substr(At + Label.size()).ltrim(" \t\r\n;");
+      const auto [Load, Rest] = Resume.split(';');
+      const auto [Count, Value] = Load.split(" = ");
+      EXPECT_TRUE(Value.starts_with("stack_storage.")) << Load.str();
+      EXPECT_TRUE(Rest.ltrim().starts_with(
+          ("if ((int32_t)" + Count + " != 0xC)").str()));
+    }
     // A handler listed in an unstructured region's comment is as far from code.
     EXPECT_FALSE(Source.contains("* finally: action @"));
     // Nothing in the program loops doing nothing: a jump that lands on itself

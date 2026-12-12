@@ -1686,6 +1686,8 @@ std::set<va_t> MedToHighConverter::dispatcherEntries() const {
   // `__finally` clause makes of it.
   Entries.insert(CurMed->SEHHandlerUnwindTargets.begin(),
                  CurMed->SEHHandlerUnwindTargets.end());
+  for (const MedSEHLocalUnwindExit &Exit : CurMed->SEHLocalUnwindExits)
+    Entries.insert(Exit.Target);
   // So does the runtime, at a continuation, once a catch returns.
   for (const auto &Entry : CurMed->CxxContinuationEntries)
     Entries.insert(Entry.Target);
@@ -1916,7 +1918,7 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
           (Phase != 0 && unwrapLoopsThatNeverRepeat(Func.Body)) |
           (Phase != 0 && LateJoinSink && sinkJoinDefaultsLate(Func)) |
           (Phase != 0 && hoistLoopEntryLabels(Func.Body)) |
-          (Phase != 0 && flattenBlocks(Func.Body)) |
+          (Phase != 0 && flattenBlocks(Func.Body, DispatcherEntries)) |
           (Phase != 0 && loopifyTrailingArmBodies(Func.Body)) |
           (Phase != 0 && hoistSharedArmTails(Func.Body));
       if (!reduceSingleUseGotos(Func.Body, /*SpliceRegions=*/Phase != 0,

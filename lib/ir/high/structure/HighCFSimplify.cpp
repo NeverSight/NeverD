@@ -2275,8 +2275,11 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
   return Changed;
 }
 
-bool flattenBlocks(std::vector<HighStmt> &Body) {
-  std::set<va_t> Targets;
+bool flattenBlocks(std::vector<HighStmt> &Body,
+                   const std::set<va_t> &DispatcherEntries) {
+  // Coalescing the effects of one instruction moves their address to the
+  // group. A handler can still enter it after the last ordinary goto went.
+  std::set<va_t> Targets = DispatcherEntries;
   walkStmts(Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
         S.GotoTarget != InvalidVA)

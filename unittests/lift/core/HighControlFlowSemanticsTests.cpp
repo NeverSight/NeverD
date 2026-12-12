@@ -12613,6 +12613,24 @@ TEST(HighControlFlowSemantics, PlainBlocksSpliceIntoTheirList) {
   EXPECT_EQ(execute(F, 0), std::optional<uint64_t>(2));
 }
 
+TEST(HighControlFlowSemantics, FlattenKeepsDispatcherBeforeGroupedEffects) {
+  // A coalesced instruction owns the only address of both effects. The
+  // handler still enters it even when ordinary control only falls through.
+  HighStmt Group;
+  Group.Kind = StmtKind::Block;
+  Group.Addr = 0x1008;
+  Group.Body = {assign(0, 1, 1), assign(0, 2, 2)};
+  HighFunc F;
+  F.Body = {assign(0x1000, 1, 3), Group, result(0x1010, local(1))};
+  ASSERT_TRUE(flattenBlocks(F.Body, {0x1008}));
+  ASSERT_EQ(F.Body.size(), 5u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::Block);
+  EXPECT_EQ(F.Body[1].Addr, 0x1008u);
+  EXPECT_TRUE(F.Body[1].Body.empty());
+  F.Body[0] = jump(0x1000, 0x1008);
+  EXPECT_EQ(execute(F, 0), std::optional<uint64_t>(1));
+}
+
 TEST(HighControlFlowSemantics, MachineCallReceiptsKeepOneSharedTailOccurrence) {
   // Source evidence authenticates one native occurrence. Mutually exclusive
   // source copies still need a new proof; a tail pass cannot clone a receipt.
