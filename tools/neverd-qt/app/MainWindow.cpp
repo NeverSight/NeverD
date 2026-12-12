@@ -1236,12 +1236,10 @@ MainWindow::Dock *MainWindow::codeDock(const QString &id,
                                        const QString &representation) {
   if (auto *dock = docks_.value(id))
     return dock;
-  const bool c = CodeView::isSource(representation);
   auto *view = new CodeView(session_, representation);
   actions_.attachViewShortcuts(view);
   auto *dock =
-      makeDock(id, nullptr,
-               c ? QStringLiteral("pseudocode") : QStringLiteral("ir"), view);
+      makeDock(id, nullptr, CodeView::iconNameOf(representation), view);
   codeDocks_.append(dock);
   retitleCodeDocks();
   connect(view, &CodeView::representationChanged, this,
@@ -1298,9 +1296,7 @@ void MainWindow::retitleCodeDocks() {
     const QString name = title + QLatin1Char('-') +
                          (number < 26 ? QString(QChar('A' + number))
                                       : QString::number(number + 1));
-    dock->setIcon(icon(CodeView::isSource(code->representation())
-                           ? QStringLiteral("pseudocode")
-                           : QStringLiteral("ir")));
+    dock->setIcon(icon(CodeView::iconNameOf(code->representation())));
     // Pseudocode in the function's own language says which it chose.
     const QString language = code->chosenLanguage();
     dock->setTitle(language.isEmpty() ? name

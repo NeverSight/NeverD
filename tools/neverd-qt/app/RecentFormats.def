@@ -29,21 +29,21 @@
 #define NEVERD_RECENT_MISSING(Label, Badge)
 #endif
 
-NEVERD_RECENT_DATABASE("NDDB", RecentBadgeText)
-NEVERD_RECENT_BINARY("BIN", RecentBadgeText)
+NEVERD_RECENT_DATABASE("NDDB", RecentBadgeProject)
+NEVERD_RECENT_BINARY("BIN", QuickStartSecondaryText)
 NEVERD_RECENT_MISSING("?", DisabledText)
 
 NEVERD_RECENT_FORMAT("\x7F"
                      "ELF",
-                     "ELF", RecentBadgeText)
-NEVERD_RECENT_FORMAT("MZ", "PE", RecentBadgeText)
-NEVERD_RECENT_FORMAT("\xCF\xFA\xED\xFE", "MACH", RecentBadgeText)
-NEVERD_RECENT_FORMAT("\xCE\xFA\xED\xFE", "MACH", RecentBadgeText)
-NEVERD_RECENT_FORMAT("\xFE\xED\xFA\xCF", "MACH", RecentBadgeText)
-NEVERD_RECENT_FORMAT("\xFE\xED\xFA\xCE", "MACH", RecentBadgeText)
-NEVERD_RECENT_FORMAT("\xCA\xFE\xBA\xBE", "MACH", RecentBadgeText)
-NEVERD_RECENT_FORMAT("dex\n", "DEX", RecentBadgeText)
-NEVERD_RECENT_FORMAT("\0asm", "WASM", RecentBadgeText)
+                     "ELF", RowIconSearch)
+NEVERD_RECENT_FORMAT("MZ", "PE", RowIconNavigation)
+NEVERD_RECENT_FORMAT("\xCF\xFA\xED\xFE", "MACH", RecentBadgeMach)
+NEVERD_RECENT_FORMAT("\xCE\xFA\xED\xFE", "MACH", RecentBadgeMach)
+NEVERD_RECENT_FORMAT("\xFE\xED\xFA\xCF", "MACH", RecentBadgeMach)
+NEVERD_RECENT_FORMAT("\xFE\xED\xFA\xCE", "MACH", RecentBadgeMach)
+NEVERD_RECENT_FORMAT("\xCA\xFE\xBA\xBE", "MACH", RecentBadgeMach)
+NEVERD_RECENT_FORMAT("dex\n", "DEX", RowIconLibrary)
+NEVERD_RECENT_FORMAT("\0asm", "WASM", RowIconLibrary)
 
 #undef NEVERD_RECENT_FORMAT
 #undef NEVERD_RECENT_DATABASE

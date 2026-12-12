@@ -119,9 +119,11 @@ struct Representation {
   const char *name;
   const char *title;
   Dialect dialect;
+  const char *iconName;
 };
 constexpr Representation Representations[] = {
-#define NEVERD_REPRESENTATION(Name, Title, Kind) {Name, Title, Dialect::Kind},
+#define NEVERD_REPRESENTATION(Name, Title, Kind, Icon)                         \
+  {Name, Title, Dialect::Kind, Icon},
 #include "Representations.def"
 };
 
@@ -3816,6 +3818,12 @@ QString CodeView::titleOf(const QString &representation) {
   if (const auto *entry = representationOf(representation))
     return QCoreApplication::translate("Representations", entry->title);
   return representation;
+}
+
+QString CodeView::iconNameOf(const QString &representation) {
+  if (const auto *entry = representationOf(representation))
+    return QString::fromLatin1(entry->iconName);
+  return QStringLiteral("ir");
 }
 
 bool CodeView::isSource(const QString &representation) {

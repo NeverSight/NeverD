@@ -6,33 +6,36 @@
 ///
 /// \file
 /// The code representations a code view can show: the worker's decompile
-/// representation name, the window title, and the highlighting dialect.
+/// representation name, the title, the highlighting dialect and the tab icon.
 ///
 //===----------------------------------------------------------------------===//
 
-// NEVERD_REPRESENTATION(Name, Title, Dialect): Dialect is C, Rust, Go, IR or
-// LLVM, or Source for the one the page names.
+// NEVERD_REPRESENTATION(Name, Title, Dialect, Icon): Dialect is C, Rust, Go, IR
+// or LLVM, or Source for the one the page names.
 #ifndef NEVERD_REPRESENTATION
-#define NEVERD_REPRESENTATION(Name, Title, Dialect)
+#define NEVERD_REPRESENTATION(Name, Title, Dialect, Icon)
 #endif
 // Pseudocode reads in the function's own language: the engine chooses C,
 // Rust or Go and the page says which.
 NEVERD_REPRESENTATION("source",
                       QT_TRANSLATE_NOOP("Representations", "Pseudocode"),
-                      Source)
-NEVERD_REPRESENTATION("c", QT_TRANSLATE_NOOP("Representations", "C"), C)
+                      Source, "pseudocode")
+NEVERD_REPRESENTATION("c", QT_TRANSLATE_NOOP("Representations", "C"), C,
+                      "pseudocode")
 NEVERD_REPRESENTATION("llvmc", QT_TRANSLATE_NOOP("Representations", "LLVM C"),
-                      C)
-NEVERD_REPRESENTATION("low", QT_TRANSLATE_NOOP("Representations", "LowIR"), IR)
-NEVERD_REPRESENTATION("med", QT_TRANSLATE_NOOP("Representations", "MedIR"), IR)
+                      C, "pseudocode")
+NEVERD_REPRESENTATION("low", QT_TRANSLATE_NOOP("Representations", "LowIR"), IR,
+                      "ir_low")
+NEVERD_REPRESENTATION("med", QT_TRANSLATE_NOOP("Representations", "MedIR"), IR,
+                      "ir_med")
 NEVERD_REPRESENTATION("high", QT_TRANSLATE_NOOP("Representations", "HighIR"),
-                      IR)
+                      IR, "ir_high")
 NEVERD_REPRESENTATION("llvm", QT_TRANSLATE_NOOP("Representations", "LLVM IR"),
-                      LLVM)
+                      LLVM, "ir")
 // The fast decompile route's text, ready for every function at once and
 // written for reading. The pseudocode window's Fast toggle shows it in place
 // of Pseudocode; the selector does not offer it.
 NEVERD_REPRESENTATION("fast",
                       QT_TRANSLATE_NOOP("Representations", "Fast pseudocode"),
-                      C)
+                      C, "pseudocode")
 #undef NEVERD_REPRESENTATION

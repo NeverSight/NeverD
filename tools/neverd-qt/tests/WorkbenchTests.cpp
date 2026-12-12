@@ -3089,8 +3089,6 @@ private slots:
     QCOMPARE(selectedFill(), theme.chrome("ListSelection"));
     QCOMPARE(qApp->palette().color(QPalette::Highlight),
              QColor(dark ? "#04395E" : "#0060C0"));
-    QCOMPARE(theme.chrome("QuickStartSelection"),
-             QColor(dark ? "#2A4461" : "#E6EEF5"));
     dialog->reject();
   }
 
@@ -19561,8 +19559,8 @@ private slots:
                    {named("function"), named("library"), named("thunk"),
                     named("import"), named("data"), named("string")}),
              keysOf({rowIcon("functions"), icon("function_library"),
-                     icon("imports"), rowIcon("imports"), rowIcon("data_item"),
-                     rowIcon("string_item")}));
+                     icon("function_thunk"), rowIcon("imports"),
+                     rowIcon("data_item"), rowIcon("string_item")}));
     QCOMPARE(shown(ChooserKind::Segments, {QJsonObject{{"name", ".text"}}}),
              keysOf({rowIcon("segment")}));
     QCOMPARE(shown(ChooserKind::Strings, {QJsonObject{{"text", "s"}}}),

@@ -10,6 +10,8 @@
 
 #include "ScriptRecoveryDialog.h"
 
+#include "Icons.h"
+
 #include "neverd/analysis/PythonVersions.h"
 
 #include <QApplication>
@@ -129,12 +131,12 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   Mappings->setObjectName(Prefix + QStringLiteral("Mappings"));
   Mappings->setAccessibleName(tr("Bytecode mappings"));
   auto *Tabs = new QTabWidget(this);
-  Tabs->addTab(Source, tr("Source"));
+  Tabs->addTab(Source, icon("pseudocode"), tr("Source"));
   Evidence = new QPlainTextEdit(this);
   Evidence->setReadOnly(true);
   Evidence->setObjectName(Prefix + QStringLiteral("Evidence"));
   Evidence->setFont(Source->font());
-  Tabs->addTab(Evidence, tr("Evidence"));
+  Tabs->addTab(Evidence, icon("extensions_tasks"), tr("Evidence"));
   Panes->addWidget(Tabs);
   Panes->addWidget(Mappings);
   Panes->setStretchFactor(0, 3);

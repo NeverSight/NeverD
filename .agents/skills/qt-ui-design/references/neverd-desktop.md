@@ -247,8 +247,9 @@ judge each change in the real window.
   as one. Keep that teal for ordinary function cubes. Use blue for imports
   and cross references, amber for exports, cyan for segments and data, and
   peach for strings. Keep a symbol's hue in Names and jump results. Pick the
-  `RowIcon...` group with `NEVERD_ICON_ROW_TONE` in `IconSet.def` when it
-  differs from the command. In standard themes give these strokes more
+  `RowIcon...` group with `NEVERD_ICON_ROW_TONE` in `IconSet.def` only when
+  it differs from the command. A command tone also supplies the default
+  row family. In standard themes give these strokes more
   contrast than the function cubes and less than names; in high contrast
   use the row group's full tone. Check both resting and selected rows.
   Use `icon()` for commands, tabs, library functions, thunks and entry
@@ -440,7 +441,11 @@ The command palette is a searchable list, not a menu. Let it inherit
 `ListSelection` from the view style. The selected shortcut takes the same
 `ListSelectionText` as its command. Check both the initial result and
 the next row after pressing Down in the list. Quick Start's recent files
-use `QuickStartSelection`.
+use `QuickStartSelection`, the same cool gray in standard themes. Keep
+the file format legible by its label, not just its color. Check each
+`RecentFormats.def` badge as small text (4.5:1) against both backgrounds;
+reverse its text on a solid high-contrast selection. Use the action
+colors for New, Go and Previous, not to indicate which one Enter will take.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
 selected row. The cool gray sits between a menu hover and the pressed tool
@@ -1057,7 +1062,7 @@ ships beside the icons and *About NeverD* credits it, as CC BY 4.0 asks.
 The colors are the `Icon...` roles of `ChromeColors.def`: one solid color per
 group and theme, one for the groups that share a kind (a warning is the files'
 amber, an error the analysis red), and `NEVERD_ICON_TONE` in `IconSet.def` for
-the few icons that take another group's color (an addition green, a removal
+icons that take another group's color (an addition green, a removal
 red, a message its severity's). Each theme's colors are solved in OKLCH to one
 perceived lightness, corrected for the Helmholtz-Kohlrausch effect, so that no
 saturated blue or red outweighs a teal or an amber, and each holds its
@@ -1069,6 +1074,15 @@ Keep both repeated and special icons in their own colors on selected rows.
 In Light+ check the entry point in Exports and the selected command in the
 palette: a white glyph vanishes on the pale selection. Leave plugin art
 in its original colors.
+
+Check adjacent destinations together, from the menu or command palette
+through the toolbar to the open tabs. Reuse a destination's drawing and
+hue in each place. Use `Representations.def` for the tab when a code view
+changes representation. A run of folders for unrelated actions needs
+different drawings, not a row of differently colored folders. Keep close
+variants together (numeric bases, for example). On a crowded dialog, give
+the main sections landmarks and leave the nested tabs and captions quiet.
+Check the narrowest translated tab strip for newly hidden choices.
 
 Use the icon registry. Match the icon family across both columns: stroke
 weight, corner treatment, apparent size, and color roles. A shared bounding box

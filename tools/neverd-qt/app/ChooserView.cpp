@@ -778,14 +778,14 @@ QIcon itemIcon(const ChooserModel &list, const QJsonObject &row) {
     if (isLibrary(row))
       return icon(QStringLiteral("function_library"));
     if (row.value("thunk").toBool())
-      return icon(QStringLiteral("imports"));
+      return icon(QStringLiteral("function_thunk"));
     return rowIcon(QStringLiteral("functions"));
   case ChooserKind::Names: {
     const QString what = row.value("kind").toString();
     if (what == QLatin1String("library"))
       return icon(QStringLiteral("function_library"));
     if (what == QLatin1String("thunk"))
-      return icon(QStringLiteral("imports"));
+      return icon(QStringLiteral("function_thunk"));
     if (what == QLatin1String("import"))
       return rowIcon(QStringLiteral("imports"));
     if (what == QLatin1String("function"))

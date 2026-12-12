@@ -659,7 +659,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   InstructionTable->setColumnWidth(3, 85);
   InstructionTable->setColumnWidth(4, 175);
   InstructionTable->setColumnWidth(5, 75);
-  Tabs->addTab(InstructionTable, tr("Disassembly"));
+  Tabs->addTab(InstructionTable, icon("text_view"), tr("Disassembly"));
   auto *Graphs = new QWidget(Tabs);
   auto *GraphLayout = new QVBoxLayout(Graphs);
   GraphLayout->setContentsMargins(0, 0, 0, 0);
@@ -676,7 +676,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   PrimaryGraph = new ComparisonGraph(Session, "primary", GraphSplit);
   SecondaryGraph = new ComparisonGraph(Session, "secondary", GraphSplit);
   GraphLayout->addWidget(GraphSplit, 1);
-  Tabs->addTab(Graphs, tr("Control flow"));
+  Tabs->addTab(Graphs, icon("graph"), tr("Control flow"));
   connect(Fit, &QPushButton::clicked, PrimaryGraph, &ComparisonGraph::fit);
   connect(Fit, &QPushButton::clicked, SecondaryGraph, &ComparisonGraph::fit);
   connect(PrimaryGraph, &ComparisonGraph::blockSelected, this,
@@ -699,9 +699,9 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Evidence->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
   Evidence->setPlainText(tr("Matching evidence appears here."));
   EvidenceLayout->addWidget(Evidence);
-  Tabs->addTab(EvidencePane, tr("Evidence"));
+  Tabs->addTab(EvidencePane, icon("extensions_tasks"), tr("Evidence"));
   Source = new ComparisonSourceView(Session, Tabs);
-  Tabs->addTab(Source, tr("Pseudocode"));
+  Tabs->addTab(Source, icon("pseudocode"), tr("Pseudocode"));
   connect(Source, &ComparisonSourceView::instructionSelected, this,
           [this, Tabs](const QString &Side, int Row) {
             const int Column = Side == "secondary" ? 6 : 0;

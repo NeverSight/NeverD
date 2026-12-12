@@ -79,6 +79,8 @@ NEVERD_ICON_COLOR("#A0A0A0", "chrome glyph that cannot act, light theme")
 
 // File.
 NEVERD_ICON("compare", Navigation, "Codicons: diff")
+NEVERD_ICON("lineage", List, "Codicons: git-compare")
+NEVERD_ICON("package", Search, "Codicons: package")
 NEVERD_ICON("new_instance", File, "Codicons: empty-window")
 NEVERD_ICON("open", File, "Codicons: folder-opened")
 NEVERD_ICON("folder", File, "Codicons: folder")
@@ -141,6 +143,7 @@ NEVERD_ICON("source_optimize", Transform, "Codicons: dashboard")
 NEVERD_ICON("source_fast", Transform, "Codicons: symbol-event")
 
 // Lists and windows.
+NEVERD_ICON("function_thunk", List, "Codicons: sign-in")
 NEVERD_ICON("functions", List, "Codicons: symbol-method")
 NEVERD_ICON("function_create", List, "Codicons: add")
 NEVERD_ICON("function_delete", List, "Codicons: trash")
@@ -303,19 +306,63 @@ NEVERD_ICON_TONE("message_information", Navigation)
 NEVERD_ICON_TONE("message_warning", Warning)
 NEVERD_ICON_TONE("message_critical", Error)
 
-// List commands share teal. In the lists, reserve the quiet teal for
-// functions. A symbol keeps its color in Names and in jump results.
-NEVERD_ICON_ROW_TONE("imports", Navigation)
-NEVERD_ICON_ROW_TONE("exports", Transform)
+// Follow a destination from the menu and toolbar to its tab and rows.
+// Ordinary functions keep the quiet teal; thunks keep the full teal.
+NEVERD_ICON_TONE("imports", Navigation)
+NEVERD_ICON_TONE("exports", Transform)
+NEVERD_ICON_TONE("segments", Library)
+NEVERD_ICON_TONE("data_item", Library)
+NEVERD_ICON_TONE("strings", Search)
+NEVERD_ICON_TONE("names", Transform)
+NEVERD_ICON_TONE("xrefs", Navigation)
+NEVERD_ICON_TONE("local_types", Navigation)
+NEVERD_ICON_TONE("type_libraries", Library)
+NEVERD_ICON_TONE("jump_function", List)
+NEVERD_ICON_TONE("jump_name", Transform)
+NEVERD_ICON_TONE("jump_segment", Library)
+NEVERD_ICON_TONE("xrefs_to", Navigation)
+NEVERD_ICON_TONE("xrefs_from", Transform)
+NEVERD_ICON_TONE("graph", List)
+NEVERD_ICON_TONE("graph_overview", List)
+NEVERD_ICON_TONE("ir_low", Library)
+NEVERD_ICON_TONE("ir_med", List)
+NEVERD_ICON_TONE("ir_high", Transform)
+
 NEVERD_ICON_ROW_TONE("segment", Library)
-NEVERD_ICON_ROW_TONE("data_item", Library)
-NEVERD_ICON_ROW_TONE("strings", Search)
 NEVERD_ICON_ROW_TONE("string_item", Search)
-NEVERD_ICON_ROW_TONE("names", Transform)
-NEVERD_ICON_ROW_TONE("xrefs", Navigation)
-NEVERD_ICON_ROW_TONE("local_types", Navigation)
 NEVERD_ICON_ROW_TONE("type_typedef", Library)
-NEVERD_ICON_ROW_TONE("type_libraries", Library)
+NEVERD_ICON_ROW_TONE("extensions", Library)
+
+// Distinguish files from folders, and creation from inspection.
+NEVERD_ICON_TONE("file", Navigation)
+NEVERD_ICON_TONE("folder_new", Edit)
+NEVERD_ICON_TONE("symbol_file", Navigation)
+NEVERD_ICON_TONE("dwarf_file", Library)
+NEVERD_ICON_TONE("map_file", List)
+NEVERD_ICON_TONE("refresh", Edit)
+NEVERD_ICON_TONE("signatures", List)
+
+// Keep related choices together (e.g. all numeric bases), not all
+// commands in a menu. The command palette uses these same drawings.
+NEVERD_ICON_TONE("operand_char", Search)
+NEVERD_ICON_TONE("operand_offset", Navigation)
+NEVERD_ICON_TONE("operand_struct", Library)
+NEVERD_ICON_TONE("operand_negate", Transform)
+NEVERD_ICON_TONE("operand_invert", Transform)
+NEVERD_ICON_TONE("source_optimize", Library)
+NEVERD_ICON_TONE("source_control_flow", Library)
+NEVERD_ICON_TONE("patch_assemble", Navigation)
+NEVERD_ICON_TONE("patch_nop", Search)
+NEVERD_ICON_TONE("patch_revert", Edit)
+NEVERD_ICON_TONE("extensions_import", File)
+NEVERD_ICON_TONE("extensions_tasks", Edit)
+NEVERD_ICON_TONE("extensions_menus", Navigation)
+NEVERD_ICON_TONE("palette", Navigation)
+NEVERD_ICON_TONE("palette_repeat", Navigation)
+NEVERD_ICON_TONE("colors", File)
+NEVERD_ICON_TONE("font", List)
+NEVERD_ICON_TONE("language", List)
+NEVERD_ICON_TONE("calculator", Transform)
 
 // Lines between two pixels that the set keeps because its sources draw them
 // so: Microsoft's drawings, which Visual Studio Code paints the same way,
@@ -328,6 +375,8 @@ NEVERD_ICON_SOFT_LINE("expand", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("extensions", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("font", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("function_library",
+                      "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("function_thunk",
                       "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("functions", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("imports", "Microsoft's drawing, kept as published")

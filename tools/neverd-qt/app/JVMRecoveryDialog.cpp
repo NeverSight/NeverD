@@ -11,6 +11,7 @@
 #include "JVMRecoveryDialog.h"
 
 #include "../Config.h"
+#include "Icons.h"
 
 #include "neverd/analysis/JVMVersions.h"
 
@@ -272,17 +273,20 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   auto *Split = new QSplitter;
   Tabs = new QTabWidget;
   Tabs->setDocumentMode(true);
-  auto pane = [&](auto *P, QString Title, QString Name) {
+  auto pane = [&](auto *P, QString Title, QString Name, const QIcon &glyph) {
     P->setReadOnly(true);
     P->setObjectName(Name);
     P->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    Tabs->addTab(P, Title);
+    Tabs->addTab(P, glyph, Title);
     return P;
   };
-  Java = pane(new QPlainTextEdit, tr("Java source"), "jvmSource");
-  Bytecode = pane(new DetailView(*this), tr("Bytecode"), "jvmBytecode");
-  IR = pane(new DetailView(*this), tr("Typed IR"), "jvmIR");
-  Evidence = pane(new DetailView(*this), tr("Evidence"), "jvmEvidence");
+  Java = pane(new QPlainTextEdit, tr("Java source"), "jvmSource",
+              icon("pseudocode"));
+  Bytecode =
+      pane(new DetailView(*this), tr("Bytecode"), "jvmBytecode", icon("bytes"));
+  IR = pane(new DetailView(*this), tr("Typed IR"), "jvmIR", icon("ir_low"));
+  Evidence = pane(new DetailView(*this), tr("Evidence"), "jvmEvidence",
+                  icon("extensions_tasks"));
   Mappings = new QListWidget;
   Mappings->setObjectName("jvmMappings");
   // Each row contains a decimal PC, a hex offset and an ASCII JVM mnemonic.

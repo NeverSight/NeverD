@@ -267,10 +267,10 @@ InstructionInspectorDialog::InstructionInspectorDialog(Session &session,
   json_->setTabChangesFocus(true);
   json_->setLineWrapMode(QPlainTextEdit::NoWrap);
   // The tabs are in the order of Page.
-  tabs_->addTab(explanation_, QString());
-  tabs_->addTab(operations_, QString());
-  tabs_->addTab(medOperations_, QString());
-  tabs_->addTab(json_, QStringLiteral("JSON"));
+  tabs_->addTab(explanation_, icon("help"), QString());
+  tabs_->addTab(operations_, icon("ir_low"), QString());
+  tabs_->addTab(medOperations_, icon("ir_med"), QString());
+  tabs_->addTab(json_, icon("pseudocode"), QStringLiteral("JSON"));
   // Under the LowIR and MedIR pages, what the operation selected does.
   irHelp_ = new IRHelpView(session_, this);
   irHelp_->setObjectName(QStringLiteral("instructionIRExplanation"));

@@ -209,10 +209,11 @@ available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file; the one Enter takes has a subtle row background, and keyboard focus has a
-thin neutral outline. The actions use matching line icons without individual
-tiles. Each recent file shows its format in an outlined file icon (ELF, PE,
-Mach-O, a NeverD database or a plain binary file), its name above the folder
-and last-opened time. Long names retain both ends; hovering shows the full path
+thin neutral outline. The line icons distinguish **New** (green), **Go**
+(blue) and **Previous** (amber). Each recent file shows its format in an
+outlined file icon, its name above the folder and last-opened time. The
+format stays readable by its label as well as its color, for example orange
+for ELF and blue for PE. Long names retain both ends; hovering shows the full path
 and time. Delete or its context menu forgets it. A file dragged over the dialog
 shows that a drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
@@ -258,7 +259,9 @@ The workbench opens with the default desktop:
   Bookmarks and Patched bytes, its own icon on each row. Next to the teal
   function cubes, imports are blue, exports amber, segments and data cyan,
   and strings orange. The same symbols keep their colors in Names and jump
-  results. In the standard themes, repeated icons, addresses and lengths
+  results. The menu, toolbar and tab for a subview use the same color as
+  one another. LowIR, MedIR and HighIR tabs use their commands' layer icons.
+  In the standard themes, repeated icons, addresses and lengths
   are quieter than names.
   Library functions, thunks and entry points keep their distinctive icons.
   A selected row in a list or table has a cool gray background, stronger

@@ -246,13 +246,12 @@ NEVERD_CHROME_COLOR(ButtonPrimaryDisabledText, "#8C3B3B3B", "#66FFFFFF",
                     "#7F7F7F", "#A5A5A5")
 NEVERD_CHROME_COLOR(ButtonPrimaryDisabledBorder, "#00000000", "#00000000",
                     "#7F7F7F", "#A5A5A5")
-// Quick start: file outlines share the action glyphs' clear blue accent.
-// Labels identify the format; missing files are dimmed.  Thin strokes read
-// darker than their color, so the dark theme draws them in Visual Studio
-// Code's icon blue, lighter than its link blue.
-NEVERD_CHROME_COLOR(RecentBadgeText, "#246CC5", "#75BEFF", "#0F4A85", "#21A6FF")
-NEVERD_CHROME_COLOR(RecentBadgeSelectedText, "#185CAD", "#91CEFF", "#FFFFFF",
-                    "#FFFFFF")
+// Quick start badges contain small text. RecentFormats.def reuses row tones
+// where they reach 4.5:1 on both the list and its selection. The green and
+// amber need darker inks on the light selection.
+NEVERD_CHROME_COLOR(RecentBadgeMach, "#306A4D", "#91C99C", "#005F15", "#9FE7A0")
+NEVERD_CHROME_COLOR(RecentBadgeProject, "#755605", "#E1B467", "#6D5000",
+                    "#F8D375")
 // Quick start: the side pane, action rows and line glyphs, shortcut hints,
 // and the recent file the list selected.
 NEVERD_CHROME_COLOR(QuickStartSide, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
@@ -265,9 +264,6 @@ NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#EAF0F4", "#2A2F34", "#1A0F4A85",
                     "#1AFFFFFF")
 NEVERD_CHROME_COLOR(QuickStartActionHover, "#E5EBF0", "#2F3439", "#1A0F4A85",
                     "#1AFFFFFF")
-NEVERD_CHROME_COLOR(QuickStartDefaultGlyph, "#185CAD", "#91CEFF", "#0F4A85",
-                    "#21A6FF")
-NEVERD_CHROME_COLOR(QuickStartGlyph, "#246CC5", "#75BEFF", "#0F4A85", "#21A6FF")
 NEVERD_CHROME_COLOR(QuickStartFocus, "#707070", "#9AA4AE", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(QuickStartPressed, "#DAE3EB", "#343C44", "#330F4A85",
                     "#33FFFFFF")
@@ -275,7 +271,7 @@ NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#CED5DB", "#424A52", "#0F4A85",
                     "#6FC3DF")
 NEVERD_CHROME_COLOR(QuickStartKeyText, "#65727E", "#A8B4C0", "#292929",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartSelection, "#E6EEF5", "#2A4461", "#0F4A85",
+NEVERD_CHROME_COLOR(QuickStartSelection, "#D9E2E9", "#33383D", "#0F4A85",
                     "#008000")
 NEVERD_CHROME_COLOR(QuickStartSelectionText, "#202B33", "#F0F4F8", "#FFFFFF",
                     "#FFFFFF")
