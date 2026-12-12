@@ -450,7 +450,8 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
                           uint64_t Extent, bool Pointer, bool Import = false,
                           bool ObjCReference = false, bool CodePointer = false,
                           bool ExactPEPointer = false,
-                          PE32TableFixups *Table = nullptr) {
+                          PE32TableFixups *Table = nullptr,
+                          bool DataLiteral = false) {
   const uint64_t PointerWidth = Image.getPointerSize();
   auto Touches = [&](const auto &Slots, auto Key, bool AllowExact = false,
                      bool CodeFields = false) {
@@ -469,7 +470,7 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
   };
   auto Set = [](va_t Slot) { return Slot; };
   auto Map = [](const auto &Slot) { return Slot.first; };
-  auto TouchesOperands = [&](const auto &Operands) {
+  auto TouchesOperands = [&](const auto &Operands, bool AllowExact = false) {
     // Operand widths are uint8_t, not necessarily the target's pointer width.
     // In particular, malformed wide metadata cannot hide an overlapping tail
     // before the lower_bound. Preserve the existing pointer-width exclusion
@@ -480,7 +481,8 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
     for (; It != Operands.end() &&
            (It->first < Address || It->first - Address < Extent);
          ++It)
-      if (overlaps(Address, Extent, It->first,
+      if (!(AllowExact && It->first == Address && It->second.Width == Extent) &&
+          overlaps(Address, Extent, It->first,
                    std::max<uint64_t>(PointerWidth, It->second.Width)))
         return true;
     return false;
@@ -501,7 +503,7 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
       // resolver returns, whatever the file holds.
       Touches(Image.IndirectFunctionSlots, Set) ||
       Touches(Image.ObjCSourceReferences, Map, ObjCReference) ||
-      TouchesOperands(Image.DataAddressRelocOperands) ||
+      TouchesOperands(Image.DataAddressRelocOperands, DataLiteral) ||
       TouchesOperands(Image.CodeAddressRelocOperands))
     return true;
   bool SawExact = false;
@@ -1308,8 +1310,31 @@ std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
 
 std::optional<va_t> readImmutableImagePointer(const BinaryImage &Image,
                                               va_t Address) {
-  if (supportedPEImage(Image))
+  if (supportedPEImage(Image)) {
+    // PE records HIGHLOW words in an ARM literal pool as relocated
+    // instruction fields, since their slots lie in executable storage.
+    // Require an exact absolute field, its unchanged bytes, and the same
+    // unique fixup and data owner as for a pointer stored in .rdata.
+    if (Image.Arch == Arch::ARM && Image.isCodeAddress(Address)) {
+      const auto It = Image.DataAddressRelocOperands.find(Address);
+      if (It == Image.DataAddressRelocOperands.end())
+        return std::nullopt;
+      const auto &Field = It->second;
+      constexpr unsigned Word = sizeof(uint32_t);
+      const auto *Bytes = mappedBytes(Image, Address, Word, true, true);
+      if (!Bytes || Field.Width != Word || Field.PCRelativeFromInstructionEnd ||
+          Field.Kind != RelocatedAddressFieldKind::Generic ||
+          Field.EncodedValue != Field.TargetVA ||
+          Field.EncodedValue != llvm::support::endian::read32le(Bytes) ||
+          !mappedBytes(Image, Field.TargetVA, 1, false) ||
+          Image.getSectionFor(Field.TargetVA)->VA != Field.TargetOwnerVA ||
+          hasConflictingFixups(Image, Address, Word, false, false, false, false,
+                               true, nullptr, true))
+        return std::nullopt;
+      return Field.TargetVA;
+    }
     return readImmutablePEPointerStorage(Image, Address, false);
+  }
   return readResolvedPointer(Image, Address, true);
 }
 

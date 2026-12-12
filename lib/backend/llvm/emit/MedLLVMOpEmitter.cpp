@@ -13,6 +13,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../ARM/MedLLVMARMCodePointer.h"
+
 #include "neverd/Limits.h"
 #include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
@@ -354,7 +356,10 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       const va_t Normalized =
           normalizeCodeAddress(Input.ConstVal, Img ? Img->Arch : TargetArch,
                                Img ? Img->Mode : InstructionMode::Default);
-      KnownFunction = resolveLiftedFunctionEntry(Normalized);
+      if (!Img || Img->Arch != Arch::ARM ||
+          !isCodeAddressProvenance(Input.Provenance) ||
+          armCodeConstant(*Img, Input.ConstVal))
+        KnownFunction = resolveLiftedFunctionEntry(Normalized);
       if (KnownFunction && Img &&
           !mips::serializedCodeTarget(*Img, Input.ConstVal)) {
         if (Input.Provenance == ConstantAddressProvenance::CodeAddress) {

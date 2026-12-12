@@ -580,6 +580,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   // entries that bound each naming function are known.
   std::vector<std::pair<va_t, va_t>> CodeNamedByCode;
   const uint32_t PointerSize = Img.getPointerSize();
+  std::set<va_t> ARMUnwindCandidates;
   std::vector<std::pair<va_t, va_t>> CodeImmediates;
   if (IsX86LinkedCOFF && Img.Entry != 0 && !RelocationsOnly)
     func_detect_detail::scanCodeAddressImmediatesX86(Img, Dec, CodeImmediates,
@@ -590,9 +591,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       const uint8_t *Bytes = Img.readVA(Slot, PointerSize);
       if (!Bytes)
         continue;
-      const va_t Target = normalizeCodeAddress(
-          readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch)), Img.Arch,
-          Img.Mode);
+      const va_t Raw =
+          readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch));
+      const va_t Target = normalizeCodeAddress(Raw, Img.Arch, Img.Mode);
       if (RegistrationPointerRoles)
         if (const auto Source = RegistrationPointerRoles->Sources.find(Slot);
             Source != RegistrationPointerRoles->Sources.end() &&
@@ -623,6 +624,18 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         Entries.insert(Target);
         RelocationCallableCandidates.insert(Target);
         continue;
+      }
+      // Consecutive AArch32 routines can share one unwind recipe. A
+      // relocated function pointer in data can still name a separate
+      // routine inside the range. Require a matching local instruction
+      // mode and a callable decode, as well as the ordinary ownership checks.
+      if (Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable &&
+          !Img.isCodeAddress(Slot) && !Img.DataPtrRelocSlots.count(Slot)) {
+        const auto Mode = Img.instructionModeAt(Target);
+        const auto *EH = Img.ExceptionMetadata.findFunction(Target);
+        if (EH && EH->ARMEHABI && EH->CodeRange.Begin != Target && Mode &&
+            serializeCodePointer(Target, Img.Arch, *Mode) == Raw)
+          ARMUnwindCandidates.insert(Target);
       }
       Entries.insert(Target);
       RelocationCodeTargets.insert(Target);
@@ -742,8 +755,13 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                                               Cancellation);
       Entries.insert(CodePointerTargets.begin(), CodePointerTargets.end());
     }
-    if (Img.Arch == Arch::ARM)
+    if (Img.Arch == Arch::ARM) {
       Entries.insert(Img.ARMVeneerTargets.begin(), Img.ARMVeneerTargets.end());
+      for (va_t Start : Img.ARMVeneerTargets) {
+        if (Img.isELF() && Img.ExceptionMetadata.findFunction(Start))
+          ARMUnwindCandidates.insert(Start);
+      }
+    }
     if (IsX86LinkedCOFF) {
       EvidencedX86Entries = Entries;
       scanX86UnsymbolizedEntries(Img, Dec, Entries);
@@ -1021,6 +1039,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       else if ((RelocationsOnly && IsX86LinkedCallOrRelocTarget(Addr)) ||
                RelocationCallableCandidates.count(Addr) ||
                UntypedCOFFExports.count(Addr) ||
+               ARMUnwindCandidates.count(Addr) ||
                IsCoveredMachODirectCallTarget(Addr) ||
                IsCoveredImportCallTarget(Addr) ||
                sorted::contains64(
@@ -1051,9 +1070,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                                 MarkedEntries.count(Addr) != 0 ||
                                 (!IsX64LinkedCodeAddresses &&
                                  CodeNamedTargets.count(Addr) != 0),
-                            IsX64LinkedCodeAddresses &&
-                                CodeNamedTargets.count(Addr) != 0 &&
-                                !CodePointerTargets.count(Addr),
+                            ARMUnwindCandidates.count(Addr) ||
+                                (IsX64LinkedCodeAddresses &&
+                                 CodeNamedTargets.count(Addr) != 0 &&
+                                 !CodePointerTargets.count(Addr)),
                             Names)
                     ? 1
                     : 0;

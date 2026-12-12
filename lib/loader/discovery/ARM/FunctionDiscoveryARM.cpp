@@ -631,6 +631,7 @@ struct InstructionFacts {
   /// `add rN, pc` adds the PC to.
   uint8_t LoadedRegister = kNoRegister;
   uint8_t AddedRegister = kNoRegister;
+  uint8_t CalledRegister = kNoRegister;
 
   bool has(uint16_t Flag) const { return (Flags & Flag) != 0; }
 };
@@ -823,7 +824,7 @@ struct ARMModeDiscovery::State {
   std::deque<InstructionFacts> Facts;
   // The fact slots of the second mode decoded at an address, by address.
   llvm::DenseMap<va_t, uint32_t> OtherModeFactSlots;
-  std::map<va_t, InstructionMode> VeneerCandidates;
+  std::map<va_t, InstructionMode> LiteralTransferCandidates;
   // Thumb code addresses the code takes: position-independent code loads
   // `routine + 1 - (here + 4)` and adds the PC, and what it gets is the
   // routine's address with bit 0 set.
@@ -1001,7 +1002,7 @@ struct ARMModeDiscovery::State {
     while (true) {
       Halfwords.clearDecoded();
       DecodedCount = 0;
-      VeneerCandidates.clear();
+      LiteralTransferCandidates.clear();
       TakenThumbAddresses.clear();
       Entries.clear();
       Origins.clear();
@@ -1052,7 +1053,7 @@ struct ARMModeDiscovery::State {
     for (const va_t Code : TakenThumbAddresses)
       if (DecodedIn(Code, InstructionMode::Thumb))
         Img.ARMCodeModeEntries.try_emplace(Code, InstructionMode::Thumb);
-    for (const auto &[Target, Mode] : VeneerCandidates)
+    for (const auto &[Target, Mode] : LiteralTransferCandidates)
       if (DecodedIn(Target, Mode)) {
         Img.ARMVeneerTargets.insert(Target);
         Img.ARMCodeModeEntries.try_emplace(Target, Mode);
@@ -1109,6 +1110,9 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
         F.Flags |= InstructionFacts::SwitchesMode;
       break;
     }
+  if (IsCall && Insn->id == ARM_INS_BLX && Insn->detail->arm.op_count == 1 &&
+      Insn->detail->arm.operands[0].type == ARM_OP_REG)
+    F.CalledRegister = gprIndex(Insn->detail->arm.operands[0].reg);
   if (isARMResumableTrapInstruction(Insn->id))
     F.Flags |= InstructionFacts::Trap;
   if (Insn->id == ARM_INS_SVC && Insn->detail->arm.op_count == 1 &&
@@ -1158,6 +1162,11 @@ llvm::Error ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending) {
     // The words PC-relative loads on this path gave registers, by gprIndex.
     uint16_t KnownWords = 0;
     std::array<uint32_t, 16> LoadedWords{};
+    // Only BLX distinguishes an untagged function address from the
+    // address of data in executable storage. Keep a PC-relative value
+    // until that use, and only along this straight-line path.
+    uint16_t KnownAddresses = 0;
+    std::array<uint32_t, 16> Addresses{};
     while (true) {
       const Segment *Seg = Img.getSegmentFor(Cur);
       if (!Seg || !Img.isCodeAddress(Cur) || Cur < Seg->VA ||
@@ -1249,7 +1258,7 @@ llvm::Error ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending) {
               (Tagged & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
           Pending.emplace_back(Target, TargetMode);
           Origins.try_emplace({Target, TargetMode}, Cur);
-          VeneerCandidates.emplace(Target, TargetMode);
+          LiteralTransferCandidates.emplace(Target, TargetMode);
         }
       }
       const bool IsCall = F.has(InstructionFacts::Call);
@@ -1276,6 +1285,21 @@ llvm::Error ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending) {
       if (F.has(InstructionFacts::WritesR7))
         R7 = F.has(InstructionFacts::KnownR7) ? std::optional<uint32_t>(F.R7)
                                               : std::nullopt;
+      if (F.CalledRegister != kNoRegister &&
+          (KnownAddresses & (1u << F.CalledRegister))) {
+        const va_t Address = Addresses[F.CalledRegister];
+        if (Address % arm::kInsnSize == 0 &&
+            Img.instructionModeAt(Address, InstructionMode::ARM) ==
+                InstructionMode::ARM &&
+            Img.isCodeRange(Address, arm::kInsnSize) &&
+            Img.getSectionFor(Address)) {
+          Pending.emplace_back(Address, InstructionMode::ARM);
+          Origins.try_emplace({Address, InstructionMode::ARM}, Cur);
+          Entries.emplace(Address, InstructionMode::ARM);
+          LiteralTransferCandidates.emplace(Address, InstructionMode::ARM);
+        }
+      }
+      KnownAddresses &= ~F.Written;
       if (F.has(InstructionFacts::AddsPC) && F.AddedRegister != kNoRegister &&
           (KnownWords & (1u << F.AddedRegister))) {
         const va_t PC =
@@ -1283,6 +1307,10 @@ llvm::Error ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending) {
                                                   : branch::ArmPCOffset);
         const uint32_t Address =
             LoadedWords[F.AddedRegister] + static_cast<uint32_t>(PC);
+        if (Mode == InstructionMode::ARM && !Img.IsRelocatable && Img.isELF()) {
+          KnownAddresses |= uint16_t(1u << F.AddedRegister);
+          Addresses[F.AddedRegister] = Address;
+        }
         const va_t Code = clearThumbBit(Address);
         if ((Address & 1u) && Img.getSectionFor(Code) &&
             Img.isCodeRange(Code, 2) &&
@@ -1292,6 +1320,15 @@ llvm::Error ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending) {
         }
       }
       KnownWords &= ~F.Written;
+      if (IsCall) {
+        // AAPCS32 preserves r4-r8, r10 and r11 on all platforms.
+        const uint16_t Preserved = gprBit(ARM_REG_R4) | gprBit(ARM_REG_R5) |
+                                   gprBit(ARM_REG_R6) | gprBit(ARM_REG_R7) |
+                                   gprBit(ARM_REG_R8) | gprBit(ARM_REG_R10) |
+                                   gprBit(ARM_REG_R11);
+        KnownAddresses &= Preserved;
+        KnownWords &= Preserved;
+      }
       if (F.has(InstructionFacts::LoadsWord) &&
           F.LoadedRegister != kNoRegister) {
         KnownWords |= uint16_t(1u << F.LoadedRegister);
@@ -1372,7 +1409,7 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
   S->publish();
   // What the passes committed needs no keeping until the pads extend them.
   S->Origins.clear();
-  S->VeneerCandidates.clear();
+  S->LiteralTransferCandidates.clear();
   S->TakenThumbAddresses.clear();
   return llvm::Error::success();
 }

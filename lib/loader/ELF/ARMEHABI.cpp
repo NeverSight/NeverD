@@ -305,14 +305,13 @@ void parseARMEHABIExceptions(BinaryImage &Img) {
 
     if (F.CodeRange.isValid()) {
       Img.KnownCodeRanges.emplace_back(F.CodeRange.Begin, F.CodeRange.End);
-      // The index is the most complete function table a stripped ARM image
-      // has: the linker puts an entry in it for every function it placed,
-      // including the ones that unwind through no opcodes at all.
+      // The linker can merge adjacent entries with the same unwind recipe.
+      // Keep the full coverage above, but do not claim that a synthetic
+      // symbol owns every instruction up to the next recipe.
       if (Seg && Seg->isExecutable() &&
           F.ParseStatus != ExceptionParseStatus::Malformed &&
           SeenSymbols.insert(F.CodeRange.Begin).second) {
-        Img.Symbols.push_back(
-            Symbol::makeFunc(F.CodeRange.Begin, F.CodeRange.size()));
+        Img.Symbols.push_back(Symbol::makeFunc(F.CodeRange.Begin));
         ++Added;
       }
     }

@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
+#include "../ARM/MedLLVMARMCodePointer.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
@@ -1283,6 +1284,14 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
 
       if (isCodeAddressProvenance(V.Provenance)) {
         va_t Address = V.ConstVal;
+        if (Img && Img->Arch == Arch::ARM) {
+          const auto Entry = armCodeConstant(*Img, Address);
+          if (!Entry) {
+            refuseCodeAddress(V);
+            return llvm::UndefValue::get(sizeToType(V.Size));
+          }
+          Address = *Entry;
+        }
         if (Img && (hasCompressedMIPSCode(Img->Mode))) {
           const auto Entry = mips::serializedCodeTarget(*Img, Address);
           if (!Entry)
@@ -1294,7 +1303,11 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
         // data/code-byte reads use the original image's storage. That storage
         // contract cannot erase a serialized callable's ISA tag.
         llvm::Constant *Code = resolveImageFunctionEntry(Address);
-        if (!Code)
+        // A tagged Thumb pointer normally needs a callable entry. A proven
+        // handler continuation instead names an instruction of its parent.
+        // Resolve that instruction with the same rules as an untagged one.
+        if (!Code && (TargetArch != Arch::ARM || Address == V.ConstVal ||
+                      SEHHandlerUnwindTargets.count(Address)))
           Code = resolveImageFunctionAddress(Address);
         if (Code) {
           mips::requireNumericCodePointerSource(Img, Address);

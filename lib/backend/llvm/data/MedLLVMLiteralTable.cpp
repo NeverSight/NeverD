@@ -459,7 +459,14 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   // table, through however many merges and runtime terms it passes: one
   // visit per value shows that, where the audit below can spend its budget
   // on a web of loop phis. Anything this walk does not know keeps the audit.
-  if (imageNamesObjectsOnlyByProvenance()) {
+  // A linked image may also have numeric constants that name an object.
+  // In that case check each occurrence and require a runtime load, so
+  // a cycle alone can never certify the value on a PHI edge.
+  const bool LinkedARM =
+      TargetArch == Arch::ARM && Img->isELF() && !Img->IsRelocatable;
+  size_t RuntimeSourceBudget = limits::kMaxSSANodes;
+  auto noLiteralSource = [&](const MedVar &Root, bool RuntimeOnly) {
+    bool SawRuntimeLoad = false;
     std::set<AddressProvenanceVarKey> Visited;
     size_t Budget = static_cast<size_t>(limits::kMaxSSANodes);
     std::function<bool(const MedVar &)> reachesNoBase;
@@ -492,15 +499,22 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
     };
     reachesNoBase = [&](const MedVar &V) -> bool {
       if (V.isConst())
-        return !isAddressProvenance(V.Provenance);
+        return RuntimeOnly ? constantIsStableAddressOffset(V)
+                           : !isAddressProvenance(V.Provenance);
       if (!Visited.insert(addressProvenanceVarKey(V)).second)
         return true;
-      if (Budget-- == 0)
+      if (RuntimeOnly) {
+        if (!RuntimeSourceBudget || !V.Size)
+          return false;
+        --RuntimeSourceBudget;
+      } else if (Budget-- == 0)
         return false;
       if (const PhiNode *Phi = lookupPhi(V))
-        return llvm::all_of(Phi->Args, [&](const auto &Arm) {
-          return reachesNoBase(Arm.second);
-        });
+        return (!RuntimeOnly || !Phi->Args.empty()) &&
+               llvm::all_of(Phi->Args, [&](const auto &Arm) {
+                 return (!RuntimeOnly || Arm.second.Size == V.Size) &&
+                        reachesNoBase(Arm.second);
+               });
       const MedOp *Def = lookupDef(V);
       if (!Def)
         return true;
@@ -513,6 +527,13 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
         std::vector<MedVar> Sources;
         if (collectFrameReloadSources(*Def, Sources))
           return llvm::all_of(Sources, reachesNoBase);
+        if (RuntimeOnly) {
+          const MedVar &Address = Def->Inputs[0];
+          if (varMayBeFrameAddress(Address) || traceValueVA(Address))
+            return false;
+          SawRuntimeLoad = true;
+          return reachesNoBase(Address);
+        }
         if (varIsFrameDerived(Def->Inputs[0]))
           return frameHoldsNoBase();
         if (auto Slot = traceSSAConst(Def->Inputs[0])) {
@@ -604,9 +625,10 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
         return false;
       }
     };
-    if (reachesNoBase(AddrVar))
-      return nullptr;
-  }
+    return reachesNoBase(Root) && (!RuntimeOnly || SawRuntimeLoad);
+  };
+  if (imageNamesObjectsOnlyByProvenance() && noLiteralSource(AddrVar, false))
+    return nullptr;
 
   // Analyze the complete address expression.  The outer ADD/SUB is part of the
   // proof: accepting one PHI side while silently treating another pointer PHI,
@@ -1164,6 +1186,12 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   auto offsetPreservesAddress = [&](const MedVar &Offset) {
     if (valueIsStableAddressOffset(Offset))
       return true;
+    if (LinkedARM && SawPhi && !SawPointerValueMerge && SawRawOriginalBase &&
+        !SawSymbolizedBase && Bases.size() == 1 &&
+        isMaterializableReadOnlyDataAddress(Bases.begin()->VA) &&
+        !addrInCodePtrMirrorRun(Bases.begin()->VA) &&
+        noLiteralSource(Offset, true))
+      return true;
     if (!valueIsOpaqueRuntimeOffset(Offset)) {
       if (!valueIsOpaqueRuntimeOffset(Offset, /*AllowEscapedFrame=*/true))
         return false;
@@ -1300,6 +1328,11 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
       }
     }
     if (const PhiNode *Phi = findPhi(V)) {
+      // A runtime cursor may advance by a field of the current node,
+      // or by a loop-carried index. Audit its entire source graph before
+      // interpreting a cycle as a recurrence of a static table base.
+      if (LinkedARM && Depth && noLiteralSource(V, true))
+        return BaseProof::NoBase;
       // A recurrent PHI still transports the provenance supplied by every
       // initialization edge.  Skip only an individually proven recurrence;
       // treating the whole PHI as scalar lets AND(p,mask) or ADD(p,other_base)
@@ -2013,7 +2046,13 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   // or re-anchor an already computed address.  Scalar index PHIs do not set
   // SawPhi because the scalar-domain proof consumes them before this pointer
   // audit, so ordinary `base +/- scalar_phi` remains eligible.
-  if (!SawPointerValueMerge && !SawPhi && !NeedsOriginalStorage) {
+  // A complete mutable pointer run already owns the symbolized address.
+  // An immutable byte mirror would split aliases with stores to that run.
+  const bool KeepPointerRun =
+      LinkedARM && SawOpaqueRuntimeOffset && Bases.size() == 1 &&
+      !isReadOnlyAfterReloc(Img->getSegmentFor(Bases.begin()->VA));
+  if (!SawPointerValueMerge && !SawPhi && !NeedsOriginalStorage &&
+      !KeepPointerRun) {
     if (SawOpaqueRuntimeOffset) {
       if (llvm::Value *Indexed = tryResolveRuntimeIndexedReadOnlyTable(
               AddrVar, SizeHint, Bases.size(),

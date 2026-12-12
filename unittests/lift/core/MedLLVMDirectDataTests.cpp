@@ -434,6 +434,86 @@ TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
     }
 }
 
+TEST(MedLLVMDirectData, ATaggedStoreNamesOnlyAThumbEntry) {
+  constexpr va_t Target = CodeVA + 0x80;
+  for (auto Mode : {InstructionMode::Thumb, InstructionMode::ARM,
+                    InstructionMode::Default}) {
+    SCOPED_TRACE(static_cast<int>(Mode));
+    BinaryImage Image = image(Arch::ARM, BinaryFormat::ELF);
+    Image.Mode = InstructionMode::MixedARMThumb;
+    Image.ARMCodeModeEntries[CodeVA] = InstructionMode::ARM;
+    if (Mode != InstructionMode::Default)
+      Image.ARMCodeModeEntries[Target] = Mode;
+    MedFunc F = function(Image), G = function(Image, Target);
+    store(F, Image, DataVA, Image.getPointerSize());
+    F.Blocks.front().Ops.back().Inputs[1] =
+        MedVar::makeConst(Target | 1, Image.getPointerSize(),
+                          ConstantAddressProvenance::CodeAddress);
+    finish(F, Image);
+    finish(G, Image);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = emit(Image, {F, G}, Context);
+    const auto Diagnostic = testing::internal::GetCapturedStderr();
+    if (Mode != InstructionMode::Thumb) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("relocatable code address"), std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    EXPECT_NE(Module, nullptr) << Diagnostic;
+    if (!Module)
+      continue;
+    const auto *Callee = Module->getFunction("target");
+    ASSERT_NE(Callee, nullptr);
+    EXPECT_FALSE(Callee->use_empty());
+  }
+}
+
+TEST(MedLLVMDirectData, ATaggedUnwindTargetKeepsTheParentOffset) {
+  constexpr va_t Resume = CodeVA + 0x20;
+  BinaryImage Image = image(Arch::ARM);
+  Image.Mode = InstructionMode::Thumb;
+  MedFunc Parent = function(Image), Handler = function(Image, CodeVA + 0x80);
+  finish(Parent, Image);
+  MedBlock Block = Parent.Blocks.front();
+  Block.Id = 1;
+  Block.StartAddr = Block.Ops.front().Addr = Resume;
+  Block.EndAddr = Resume + 4;
+  Parent.Blocks.push_back(std::move(Block));
+  Parent.SEHHandlerUnwindTargets.insert(Resume);
+  store(Handler, Image, DataVA, Image.getPointerSize());
+  Handler.Blocks.front().Ops.back().Inputs[1] =
+      MedVar::makeConst(Resume | 1, Image.getPointerSize(),
+                        ConstantAddressProvenance::CodeAddress);
+  finish(Handler, Image);
+
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  Emitter.setAnalysisRecoveryForSource(true);
+  auto Module = Emitter.emit({Parent, Handler}, Context, "thumb-unwind",
+                             Image.Arch, {}, &Image, Image.Format);
+  ASSERT_NE(Module, nullptr);
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  const auto *Body = Module->getFunction(Handler.Name);
+  ASSERT_NE(Body, nullptr);
+  for (const auto &BB : *Body)
+    for (const auto &I : BB)
+      if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&I)) {
+        const auto *Cast =
+            llvm::dyn_cast<llvm::ConstantExpr>(Store->getValueOperand());
+        if (!Cast || Cast->getOpcode() != llvm::Instruction::PtrToInt)
+          continue;
+        int64_t Offset = 0;
+        EXPECT_EQ(llvm::GetPointerBaseWithConstantOffset(
+                      Cast->getOperand(0), Offset, Module->getDataLayout()),
+                  Module->getFunction(Parent.Name));
+        EXPECT_EQ(Offset, Resume - Parent.Entry);
+        return;
+      }
+  FAIL() << "Missing the stored unwind address";
+}
+
 TEST(MedLLVMDirectData, ARequiredPointerStillRejectsAnUnresolvedTarget) {
   for (auto [VA, Width] :
        {std::pair{DataVA + 8, 8u}, std::pair{DataVA + 9, 1u},
@@ -1119,6 +1199,82 @@ TEST(MedLLVMDirectData, ARuntimeOffsetMovesWithinTheObjectAnAddressNames) {
             }
         EXPECT_EQ(TableReads, 1u);
       }
+}
+
+TEST(MedLLVMDirectData, ANodeDisplacementMayShareAMergeWithAStaticSentinel) {
+  for (bool SecondBase : {false, true}) {
+    SCOPED_TRACE(SecondBase);
+    auto Image = image(Arch::ARM, BinaryFormat::ELF, false);
+    Image.CodePtrRelocSlots.clear();
+    Image.Mode = InstructionMode::Thumb;
+    Image.addSection(".rodata", DataVA, 0x80, SegmentFlags::Readable).FileSz =
+        0x80;
+    auto F = function(Image);
+    F.CC = CallingConv::ARM_AAPCS;
+    F.ReturnType = NdType::makeInt(4, false);
+    F.Blocks.resize(3);
+    for (int Id = 0; Id < 3; ++Id) {
+      F.Blocks[Id].Id = Id;
+      F.Blocks[Id].StartAddr = CodeVA + Id * 0x40;
+      F.Blocks[Id].EndAddr = F.Blocks[Id].StartAddr + 0x40;
+    }
+    F.Blocks[0].Succs = {1, 2};
+    F.Blocks[1].Preds = {0, 1};
+    F.Blocks[1].Succs = {1, 2};
+    F.Blocks[2].Preds = {0, 1};
+    int Id = 0;
+    auto value = [&](unsigned Size = 4) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Image.Arch;
+      V.Id = Id++;
+      V.SSAVer = 1;
+      V.Size = Size;
+      return V;
+    };
+    auto add = [&](int Block, NdOp Opcode, MedVar Output,
+                   std::initializer_list<MedVar> Inputs) {
+      auto &Ops = F.Blocks[Block].Ops;
+      auto &Op = Ops.emplace_back();
+      Op.Opcode = Opcode;
+      Op.Addr = F.Blocks[Block].StartAddr + Ops.size();
+      Op.Output = Output;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+    };
+    auto number = [](uint32_t V) {
+      return MedVar::makeConst(V, 4, ConstantAddressProvenance::Scalar);
+    };
+    MedVar Object = value();
+    Object.Kind = MedVar::Param;
+    Object.RegOff =
+        getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format)[0];
+    F.Params = {Object};
+    const auto Head = value(), Empty = value(1), Sentinel = value();
+    add(0, NdOp::LOAD, Head, {Object});
+    add(0, NdOp::COPY, Sentinel, {address(Image, DataVA)});
+    add(0, NdOp::INT_EQUAL, Empty, {Head, number(0)});
+    add(0, NdOp::COND_BR, {}, {MedVar::makeConst(CodeVA + 0x80, 4), Empty});
+    const auto Cursor = value(), Next = value(), Field = value(),
+               Step = value(), Scale = value(), More = value(1);
+    F.Blocks[1].Phis.push_back({Cursor, {{0, Head}, {1, Next}}});
+    add(1, NdOp::INT_ADD, Field, {Cursor, number(12)});
+    add(1, NdOp::LOAD, Step, {Field});
+    const auto Input = value();
+    add(1, NdOp::COPY, Input, {SecondBase ? address(Image, FlagVA) : Step});
+    add(1, NdOp::INT_LEFT, Scale, {Input, number(3)});
+    add(1, NdOp::INT_ADD, Next, {Cursor, Scale});
+    add(1, NdOp::INT_NOTEQUAL, More, {Step, number(0)});
+    add(1, NdOp::COND_BR, {}, {MedVar::makeConst(CodeVA + 0x40, 4), More});
+    const auto Chosen = value(), At = value(), Result = value();
+    F.Blocks[2].Phis.push_back({Chosen, {{0, Sentinel}, {1, Cursor}}});
+    add(2, NdOp::INT_ADD, At, {Chosen, number(8)});
+    add(2, NdOp::LOAD, Result, {At});
+    add(2, NdOp::RETURN, {}, {Result});
+    llvm::LLVMContext Context;
+    auto Module = emit(Image, {F}, Context);
+    EXPECT_EQ(Module != nullptr, !SecondBase);
+  }
 }
 
 TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {

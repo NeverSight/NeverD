@@ -7,6 +7,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
@@ -382,6 +383,29 @@ public:
     }
     auto B = Op.NumInputs >= 2 ? value(Op.Inputs[1], Bindings, Depth + 1)
                                : std::nullopt;
+    // A linked ARM literal can become a scalar in this evaluation before
+    // its ADD consumes the architectural PC. Preserve the complete data
+    // address here: folding the displacement alone loses the literal load
+    // that identifies a PC-relative base in the address resolvers.
+    if (Image.Arch == Arch::ARM && Image.isELF() && !Image.IsRelocatable &&
+        Op.Opcode == NdOp::INT_ADD && B && Size == sizeof(uint32_t) &&
+        A->Size == Size && B->Size == Size && A->isConst() && B->isConst()) {
+      const bool PCFirst = A->Provenance == ConstantAddressProvenance::Address;
+      const auto &PC = PCFirst ? *A : *B;
+      const auto &Offset = PCFirst ? *B : *A;
+      const auto Mode = Image.instructionModeAt(Op.Addr);
+      if (Mode && PC.Provenance == ConstantAddressProvenance::Address &&
+          Offset.Provenance == ConstantAddressProvenance::Scalar &&
+          PC.ConstVal == armreg::pcReadValue(Op.Addr, *Mode)) {
+        const uint32_t Target =
+            static_cast<uint32_t>(A->ConstVal + B->ConstVal);
+        if (const auto *Owner = Image.getSectionFor(Target);
+            Owner && Owner->isReadable() && !Owner->isExecutable() &&
+            Image.readOnlyAfterRelocations(Target, 1) &&
+            Image.readVA(Target, 1))
+          return address(Target, false);
+      }
+    }
     if ((Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL) &&
         B && (pointer(*A) || pointer(*B))) {
       std::optional<bool> Equal;
