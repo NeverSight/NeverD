@@ -20,6 +20,20 @@ std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 
 } // namespace
 
+std::string
+coff_loader::msvcThrowInfoRefusal(va_t Address,
+                                  const std::optional<X64ThrowInfo> &Info,
+                                  llvm::function_ref<bool(va_t)> Nameable) {
+  if (!Info)
+    return "the ThrowInfo at " + hex(Address) +
+           " has no supported image record";
+  for (va_t Callback : Info->callbacks())
+    if (!Nameable(Callback))
+      return "the ThrowInfo at " + hex(Address) + " names a callback at " +
+             hex(Callback) + " with no recovered body or symbol";
+  return {};
+}
+
 std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                               const BinaryImage &Image) {
   if (!EH.Cxx)

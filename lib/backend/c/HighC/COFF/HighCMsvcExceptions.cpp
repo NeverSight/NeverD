@@ -164,13 +164,6 @@ void HighCWriter::collectMsvcExceptionReferences(
                             Refusal.what());
     }
   }
-  for (const HighFunc &Func : Funcs)
-    if (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx &&
-        !MsvcRefusals.count(&Func))
-      if (const auto Shared =
-              RefusedTables.find(Func.ExceptionMetadata->Cxx->NativeFuncInfoVA);
-          Shared != RefusedTables.end() && Shared->first)
-        MsvcRefusals.emplace(&Func, Shared->second);
   // A function the tables or a throw name: one the unit defines is declared
   // before the bodies; another by the image's symbol, as an address alone,
   // since its C name can be an overload's (`Derived_ctor` for two
@@ -219,27 +212,23 @@ void HighCWriter::collectMsvcExceptionReferences(
               if (Known == MsvcThrowInfos.end()) {
                 std::optional<coff_loader::X64ThrowInfo> Info =
                     coff_loader::readX64ThrowInfo(*Opts.Image, *Address);
-                // A throw whose ThrowInfo names a function the unit does
-                // not define and the image states no symbol for keeps the
-                // image's record: the C cannot name what it runs.
-                auto Nameable = [&](va_t Function) {
-                  return !Function || Defines(Function) ||
-                         !imageFunctionSymbol(Function).empty();
+                auto Nameable = [&](va_t Callback) {
+                  return Defines(Callback) ||
+                         !imageFunctionSymbol(Callback).empty();
                 };
-                if (Info &&
-                    (!Nameable(Info->Destructor) ||
-                     llvm::any_of(Info->CatchableTypes,
-                                  [&](const coff_loader::X64CatchableType &T) {
-                                    return !Nameable(T.CopyFunction);
-                                  })))
-                  Info.reset();
-                if (Info) {
-                  if (Info->Destructor)
-                    NoteFunction(Info->Destructor);
-                  for (const coff_loader::X64CatchableType &Type :
-                       Info->CatchableTypes)
-                    if (Type.CopyFunction)
-                      NoteFunction(Type.CopyFunction);
+                if (auto Why = coff_loader::msvcThrowInfoRefusal(*Address, Info,
+                                                                 Nameable);
+                    !Why.empty()) {
+                  std::string Reason =
+                      "Microsoft C++ exception flow has no C form: " + Why;
+                  MsvcRefusals.emplace(&Func, Reason);
+                  if (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx)
+                    RefusedTables.emplace(
+                        Func.ExceptionMetadata->Cxx->NativeFuncInfoVA,
+                        std::move(Reason));
+                } else {
+                  for (va_t Callback : Info->callbacks())
+                    NoteFunction(Callback);
                   Known =
                       MsvcThrowInfos.emplace(*Address, std::move(*Info)).first;
                 }
@@ -258,6 +247,13 @@ void HighCWriter::collectMsvcExceptionReferences(
           Visit(*Root);
       });
     });
+  for (const HighFunc &Func : Funcs)
+    if (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx &&
+        !MsvcRefusals.count(&Func))
+      if (const auto Shared =
+              RefusedTables.find(Func.ExceptionMetadata->Cxx->NativeFuncInfoVA);
+          Shared != RefusedTables.end() && Shared->first)
+        MsvcRefusals.emplace(&Func, Shared->second);
   if (Rewritten.empty())
     return;
   // A ThrowInfo the C names only where it states it again needs no copy of

@@ -270,10 +270,11 @@ bool LLVMCWriter::isAnalysisOnlyFunction(const llvm::Function &Fn) const {
   if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute) ||
       Fn.hasFnAttribute(GoSourceRefusalAttribute))
     return true;
+  if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal))
+    return true;
   // Its Microsoft C++ tables are stated through neverd_eh_msvc_invoke
   // (emitSourceMsvcCxx): the C runs as the original does.
-  if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceLowered) &&
-      !Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal))
+  if (Fn.hasFnAttribute(windows_eh_md::MsvcSourceLowered))
     return false;
   if (Fn.getMetadata(windows_eh_md::FunctionAttachment) ||
       Fn.getMetadata(windows_eh_md::NativeAttachment))
@@ -11297,7 +11298,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         RetStr = typeToC(NdType::makeInt(Return->Size, Return->IsSigned));
     std::string Signature;
     llvm::raw_string_ostream SignatureOS(Signature);
-    if (Fn.hasFnAttribute(LLVMSourceBody))
+    if (isLocalSourceDefinition(Fn))
       SignatureOS << "static ";
     // Its native entry names it in assembly alone (AArch64ResultStorageC.h).
     if (Fn.getName().starts_with(kAArch64IndirectResultBodyPrefix))

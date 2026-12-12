@@ -13,6 +13,7 @@
 #ifndef NEVERD_LOADER_COFF_RTTI_H
 #define NEVERD_LOADER_COFF_RTTI_H
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -92,6 +93,17 @@ struct X64ThrowInfo {
   /// The thrown object's destructor, or 0.
   uint64_t Destructor = 0;
   std::vector<X64CatchableType> CatchableTypes;
+
+  /// Code the runtime may call through this ThrowInfo, in record order.
+  llvm::SmallVector<uint64_t, 4> callbacks() const {
+    llvm::SmallVector<uint64_t, 4> Result;
+    if (Destructor)
+      Result.push_back(Destructor);
+    for (const X64CatchableType &Type : CatchableTypes)
+      if (Type.CopyFunction)
+        Result.push_back(Type.CopyFunction);
+    return Result;
+  }
 };
 
 /// The vftables of the classes another object of the program can name

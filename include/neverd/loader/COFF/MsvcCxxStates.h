@@ -16,7 +16,10 @@
 #define NEVERD_LOADER_COFF_MSVCCXXSTATES_H
 
 #include "neverd/Common.h"
+#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/ExceptionFunction.h"
+
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -41,6 +44,12 @@ inline constexpr uint32_t MsvcCatchAllAdjective = 0x40;
 /// with adjectives other than the qualifiers, a reference and catch-all.
 std::string msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                  const BinaryImage &Image);
+
+/// Why translated C cannot rebuild a throw descriptor in the new image, or
+/// empty when its type record and every referenced callback are available.
+std::string msvcThrowInfoRefusal(va_t Address,
+                                 const std::optional<X64ThrowInfo> &Info,
+                                 llvm::function_ref<bool(va_t)> Nameable);
 
 /// The continuations an FH4 handler lists at most: its header's two-bit
 /// count, whose fourth value is reserved.

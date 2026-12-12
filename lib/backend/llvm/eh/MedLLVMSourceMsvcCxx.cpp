@@ -249,6 +249,7 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
   for (const auto &[Entry, Func] : Bodies) {
     // Each throw whose ThrowInfo the image holds and whose functions the C
     // names: the C states it again (neverd_eh_msvc_throw_info).
+    std::string ThrowRefusal;
     for (const MedCallInfo &Info : Func->CallInfos) {
       if (!namesRoutine(Info.TargetName, "CxxThrowException") ||
           Info.Args.size() != 2 || !Info.Args[1].isConst() ||
@@ -258,19 +259,27 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
       if (!SourceMsvcThrowInfos.count(ThrowInfo)) {
         std::optional<coff_loader::X64ThrowInfo> Read =
             coff_loader::readX64ThrowInfo(*Img, ThrowInfo);
-        if (!Read || (Read->Destructor && !Nameable(Read->Destructor)) ||
-            llvm::any_of(Read->CatchableTypes,
-                         [&](const coff_loader::X64CatchableType &Type) {
-                           return Type.CopyFunction &&
-                                  !Nameable(Type.CopyFunction);
-                         }))
-          continue;
+        ThrowRefusal =
+            coff_loader::msvcThrowInfoRefusal(ThrowInfo, Read, Nameable);
+        if (!ThrowRefusal.empty())
+          break;
         SourceMsvcThrowInfos.emplace(ThrowInfo, std::move(*Read));
       }
       for (const MedBlock &Block : Func->Blocks)
         if (Block.Id == Info.BlockId &&
             static_cast<size_t>(Info.OpIdx) < Block.Ops.size())
           SourceMsvcThrows[Entry][Block.Ops[Info.OpIdx].Addr] = ThrowInfo;
+    }
+    if (!ThrowRefusal.empty()) {
+      SourceMsvcPlan &Into = SourceMsvcPlans[Entry];
+      Into.Refusal =
+          "Microsoft C++ exception flow has no C form: " + ThrowRefusal;
+      if (Func->ExceptionMetadata && Func->ExceptionMetadata->Cxx) {
+        Into.NativeFuncInfoVA = Func->ExceptionMetadata->Cxx->NativeFuncInfoVA;
+        if (Into.NativeFuncInfoVA)
+          RefusedGroups.emplace(Into.NativeFuncInfoVA, Into.Refusal);
+      }
+      continue;
     }
     if (!Func->ExceptionMetadata || !Func->ExceptionMetadata->Cxx)
       continue;
@@ -564,6 +573,36 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
       }
     }
   }
+  // Single-function source units include local callbacks from both the
+  // throw descriptors and the FuncInfo. A throw may occur outside a try.
+  std::set<va_t> Parts;
+  if (Throws != SourceMsvcThrows.end())
+    for (const auto &[Call, Address] : Throws->second) {
+      const auto &Info = SourceMsvcThrowInfos.at(Address);
+      for (va_t Callback : Info.callbacks())
+        if (SourceMsvcBodies.count(Callback))
+          Parts.insert(Callback);
+    }
+  if (Planned != SourceMsvcPlans.end() && Func.ExceptionMetadata &&
+      Func.ExceptionMetadata->Cxx) {
+    const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
+    for (const CxxUnwindAction &Action : Cxx.UnwindMap)
+      if (Action.ActionVA &&
+          (Action.Kind == CxxUnwindAction::ActionKind::Direct ||
+           (Action.isDestructor() && SourceMsvcBodies.count(Action.ActionVA))))
+        Parts.insert(Action.ActionVA);
+    for (const CxxTryBlock &Try : Cxx.TryBlocks)
+      for (const CxxCatchHandler &Handler : Try.Handlers)
+        Parts.insert(Handler.HandlerVA);
+  }
+  if (!Parts.empty()) {
+    std::vector<llvm::Metadata *> Named;
+    for (va_t Part : Parts)
+      if (llvm::Function *Funclet = sourceMsvcFunction(Part))
+        Named.push_back(llvm::ValueAsMetadata::get(Funclet));
+    LLVMFunc.setMetadata(windows_eh_md::MsvcSourceFunclets,
+                         llvm::MDNode::get(*Ctx, Named));
+  }
   if (Planned == SourceMsvcPlans.end())
     return false;
   const SourceMsvcPlan &Plan = Planned->second;
@@ -618,24 +657,6 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
         "neverd_eh_frame");
   }
   llvm::GlobalVariable *Table = sourceMsvcFunctionTable(Func, LLVMFunc);
-  // The funclets the tables name are parts of the function: a unit that
-  // prints it defines them (SourceFunctions).
-  {
-    const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
-    std::set<va_t> Parts;
-    for (const CxxUnwindAction &Action : Cxx.UnwindMap)
-      if (Action.Kind == CxxUnwindAction::ActionKind::Direct && Action.ActionVA)
-        Parts.insert(Action.ActionVA);
-    for (const CxxTryBlock &Try : Cxx.TryBlocks)
-      for (const CxxCatchHandler &Handler : Try.Handlers)
-        Parts.insert(Handler.HandlerVA);
-    std::vector<llvm::Metadata *> Named;
-    for (va_t Part : Parts)
-      if (llvm::Function *Funclet = sourceMsvcFunction(Part))
-        Named.push_back(llvm::ValueAsMetadata::get(Funclet));
-    LLVMFunc.setMetadata(windows_eh_md::MsvcSourceFunclets,
-                         llvm::MDNode::get(*Ctx, Named));
-  }
   llvm::FunctionCallee Invoke = Mod->getOrInsertFunction(
       "neverd_eh_msvc_invoke",
       llvm::FunctionType::get(I32, {Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr}, false));

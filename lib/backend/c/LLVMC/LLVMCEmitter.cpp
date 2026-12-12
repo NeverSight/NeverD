@@ -345,6 +345,13 @@ bool LLVMCWriter::isNativeVectorIntrinsic(const llvm::CallBase &Call,
          Call.getFunctionType() == Callee->getFunctionType();
 }
 
+bool LLVMCWriter::isLocalSourceDefinition(const llvm::Function &Fn) const {
+  return Fn.hasFnAttribute(LLVMSourceBody) ||
+         (OnlyFunction && OnlyFunction != &Fn && !Fn.isDeclaration() &&
+          Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF &&
+          SelectedFunctions.contains(Fn));
+}
+
 void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
   FunctionIdentifiers.clear();
@@ -3581,7 +3588,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
       OS << sourceImportDeclaration(Source->second, Name);
     else {
       const std::string Linkage =
-          Fn.hasFnAttribute(LLVMSourceBody) ? "static " : "";
+          isLocalSourceDefinition(Fn) ? "static " : "";
       if (OnlyFunction && !Fn.isDeclaration()) {
         // Its definition decides its prototype, linkage included, as a
         // whole unit's does, and is written after this declaration.

@@ -10282,13 +10282,17 @@ the exception leaves the block. An unwind funclet's calls stay plain, whatever
 state the map gives its code: an exception that leaves an unwind action ends
 the program (`__FrameUnwindToState`). A throw states its ThrowInfo again with
 addresses (`coff_loader::readX64ThrowInfo`, `neverd_eh_msvc_throw_info`),
-since the image's records hold offsets from their image: the support library
-builds the runtime's records in its own module on first use, and the copy
-constructors and destructor they name are named by the image's symbol, as an
-address, since a C name can be an overload's. Only a symbol the image states
-names a function so; a throw whose ThrowInfo names a function the unit does
-not define and no stated symbol names keeps the image's record. The return contracts settle a
-C++ unwind funclet void, as the runtime discards what it returns. A single
+because their original RVAs belong to the input image. The support library
+builds new runtime records in its own module on first use. A symbol stated by
+the image supplies the link address of a destructor or copy constructor, even
+when several C++ overloads share one C name. For stripped x64 PE functions,
+the single-function view follows destructor entries in the unwind map and
+callback RVAs in the checked ThrowInfo passed to `_CxxThrowException`.
+The view includes completely lifted callbacks as local C definitions. An
+independently selected callback has external linkage. A missing type record or
+callback produces a source refusal identifying the original address. The
+return contracts give a C++ unwind funclet a void return because the runtime
+discards its result. A single
 function's C names a COFF vftable by its symbol, with the extent its entries
 give (`coff_loader::externalVFTables`), as the address of a class's vftable is
 its identity. A catch matches a type descriptor by its name, as the runtime

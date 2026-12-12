@@ -108,6 +108,10 @@ struct CxxUnwindAction {
     DestructorWithObjectPointer,
   } Kind = ActionKind::Direct;
   int32_t ObjectOffset = 0;
+  bool isDestructor() const {
+    return Kind == ActionKind::DestructorWithObject ||
+           Kind == ActionKind::DestructorWithObjectPointer;
+  }
   bool operator==(const CxxUnwindAction &) const = default;
 };
 

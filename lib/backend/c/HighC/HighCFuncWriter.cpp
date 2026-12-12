@@ -508,7 +508,7 @@ int HighCWriter::indirectReturnParamId(const FunctionSym &FS) const {
 }
 
 bool HighCWriter::isAnalysisOnlyFunction(const HighFunc &Func) const {
-  if (Func.AnalysisOnly)
+  if (Func.AnalysisOnly || MsvcRefusals.count(&Func))
     return true;
   // A Go flow the C cannot state keeps its readable form.
   if (GoRefusals.count(&Func))

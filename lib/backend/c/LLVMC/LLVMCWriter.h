@@ -228,6 +228,8 @@ public:
 
   //--- Function rendering (LLVMCFuncWriter.cpp) ---
   bool isAnalysisOnlyFunction(const llvm::Function &Fn) const;
+  /// A generated helper or a companion co-emitted into a single Win64 unit.
+  bool isLocalSourceDefinition(const llvm::Function &Fn) const;
   /// Whether printed code or data names \p Fn: a body's instruction, a
   /// definition's personality or a global's initializer.
   bool isReferencedByProjection(const llvm::Function &Fn) const;

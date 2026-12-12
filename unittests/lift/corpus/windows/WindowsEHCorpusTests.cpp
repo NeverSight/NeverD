@@ -317,6 +317,100 @@ TEST(WindowsEHCorpus, LiftsFocusedMSVCX64FH3Probe) {
   expectFocusedX64FH3ProbeLift("cxx_eh_probe", "msvc");
 }
 
+std::filesystem::path strippedFH4Probe() {
+  return std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+         "corpus/windows-eh/msvc/vs2019/x86_64/fh4/gs/o2/abi-probe/"
+         "cxx_eh_probe-msvc-x86_64-fh4-gs-o2.exe";
+}
+
+void decompileStrippedFH4(const std::string &Input, StringRef Entry, bool LLVM,
+                          std::string &Source) {
+  ASSERT_TRUE(std::filesystem::is_regular_file(Input));
+  SmallString<128> Output;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-fh4-callbacks", "c", Output));
+  FileRemover RemoveOutput(Output);
+  SmallVector<StringRef> Args = {NEVERD_BINARY, "decompile", "--language=c",
+                                 "--func",      Entry,       "-o",
+                                 Output,        Input};
+  if (LLVM)
+    Args.push_back("--llvm");
+  std::string Error;
+  ASSERT_EQ(sys::ExecuteAndWait(NEVERD_BINARY, Args, std::nullopt, {}, 120, 0,
+                                &Error),
+            0)
+      << Error;
+  auto Text = MemoryBuffer::getFile(Output);
+  ASSERT_TRUE(static_cast<bool>(Text)) << Text.getError().message();
+  Source = (*Text)->getBuffer().str();
+}
+
+TEST(WindowsEHCorpus, AnUnnamedFH4DestructorIsLocalToItsSelectedParent) {
+  // VS2019's nested-catch probe has two Cleanup destruction states. The
+  // nested throw's immutable type table names the ProbeBase and ProbeDerived
+  // copy constructors and an exception-object destructor.
+  for (bool LLVM : {false, true})
+    for (StringRef Entry : {"0x140001180", "0x1400010A0"}) {
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(Entry.str());
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(decompileStrippedFH4(strippedFH4Probe().string(),
+                                                   Entry, LLVM, Source));
+      SmallVector<StringRef> Lines;
+      StringRef(Source).split(Lines, '\n');
+      const bool Parent = Entry == "0x140001180";
+      for (StringRef Callback : {"sub_1400010A0", "sub_140001010",
+                                 "sub_140001050", "sub_1400010B0"}) {
+        if (!Parent && Callback != "sub_1400010A0")
+          continue;
+        const std::string Name = (" " + Callback + "(").str();
+        auto Definition = llvm::find_if(Lines, [&](StringRef Line) {
+          return Line.contains(Name) && Line.trim().ends_with("{");
+        });
+        ASSERT_NE(Definition, Lines.end()) << Callback.str();
+        EXPECT_EQ(Definition->starts_with("static "), Parent) << Callback.str();
+      }
+      if (Parent) {
+        EXPECT_TRUE(StringRef(Source).contains("neverd_eh_msvc_invoke"));
+        EXPECT_TRUE(StringRef(Source).contains("_eh_throw_140003BF0"));
+        EXPECT_FALSE(StringRef(Source).contains("neverd.analysis-only"));
+      }
+    }
+}
+
+TEST(WindowsEHCorpus, AThrowTableCannotUseTheInteriorOfAnotherFunction) {
+  const auto Input = strippedFH4Probe().string();
+  auto Reader = Loader::create(Input);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  const uint64_t Offset = Image->vaToFileOffset(0x140003BF4);
+  auto Original = MemoryBuffer::getFile(Input);
+  ASSERT_TRUE(static_cast<bool>(Original));
+  std::string Bytes = (*Original)->getBuffer().str();
+  ASSERT_LT(Offset, Bytes.size());
+  ASSERT_GE(Bytes.size() - Offset, 4u);
+  ASSERT_EQ(StringRef(Bytes).substr(Offset, 4), StringRef("\xb0\x10\0\0", 4));
+  Bytes.replace(Offset, 4, "\x51\x10\0\0", 4);
+  SmallString<128> Path;
+  int File;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-fh4-interior", "exe", File, Path));
+  FileRemover RemoveFile(Path);
+  {
+    raw_fd_ostream Stream(File, true);
+    Stream << Bytes;
+  }
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedFH4(Path.str().str(), "0x140001180", LLVM, Source));
+    EXPECT_TRUE(StringRef(Source).contains("neverd.analysis-only"));
+    EXPECT_TRUE(StringRef(Source).contains("callback at 0x140001051"));
+  }
+}
+
 TEST(WindowsEHCorpus, PreservesSharedFH3NativeFunctionGroupIdentity) {
   auto ExpectationsOrErr = loadExpectations();
   ASSERT_TRUE(static_cast<bool>(ExpectationsOrErr))
