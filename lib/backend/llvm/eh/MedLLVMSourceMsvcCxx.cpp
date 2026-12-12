@@ -270,31 +270,28 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
             static_cast<size_t>(Info.OpIdx) < Block.Ops.size())
           SourceMsvcThrows[Entry][Block.Ops[Info.OpIdx].Addr] = ThrowInfo;
     }
-    if (!ThrowRefusal.empty()) {
-      SourceMsvcPlan &Into = SourceMsvcPlans[Entry];
+    // An unavailable throw callback prevents dispatch. Still collect the
+    // catch's proven return values for the readable projection below.
+    const auto &EH = Func->ExceptionMetadata;
+    const bool HasPersonality =
+        EH && coff_loader::msvcSourceCxxPersonality(EH->Personality);
+    if (!HasPersonality && ThrowRefusal.empty())
+      continue;
+    SourceMsvcPlan &Into = SourceMsvcPlans[Entry];
+    if (EH && EH->Cxx)
+      Into.NativeFuncInfoVA = EH->Cxx->NativeFuncInfoVA;
+    if (HasPersonality) {
+      try {
+        Plan(*Func, Into);
+      } catch (const std::invalid_argument &Why) {
+        Into.Refusal = Why.what();
+      }
+    }
+    if (!ThrowRefusal.empty())
       Into.Refusal =
           "Microsoft C++ exception flow has no C form: " + ThrowRefusal;
-      if (Func->ExceptionMetadata && Func->ExceptionMetadata->Cxx) {
-        Into.NativeFuncInfoVA = Func->ExceptionMetadata->Cxx->NativeFuncInfoVA;
-        if (Into.NativeFuncInfoVA)
-          RefusedGroups.emplace(Into.NativeFuncInfoVA, Into.Refusal);
-      }
-      continue;
-    }
-    if (!Func->ExceptionMetadata || !coff_loader::msvcSourceCxxPersonality(
-                                        Func->ExceptionMetadata->Personality))
-      continue;
-    const ExceptionFunction &EH = *Func->ExceptionMetadata;
-    SourceMsvcPlan &Into = SourceMsvcPlans[Entry];
-    if (EH.Cxx)
-      Into.NativeFuncInfoVA = EH.Cxx->NativeFuncInfoVA;
-    try {
-      Plan(*Func, Into);
-    } catch (const std::invalid_argument &Why) {
-      Into.Refusal = Why.what();
-      if (Into.NativeFuncInfoVA)
-        RefusedGroups.emplace(Into.NativeFuncInfoVA, Into.Refusal);
-    }
+    if (!Into.Refusal.empty() && Into.NativeFuncInfoVA)
+      RefusedGroups.emplace(Into.NativeFuncInfoVA, Into.Refusal);
   }
   // An FH4 catch block that handles no exception itself has no handler data
   // of its own (MSVC /Od gives most of them none): the FH4 tables whose try
@@ -806,7 +803,10 @@ bool MedLLVMEmitter::isSourceMsvcContinuation(uint64_t Value) const {
   if (!CurMedFunc || SourceMsvcPlans.empty())
     return false;
   const auto Plan = SourceMsvcPlans.find(CurMedFunc->Entry);
-  return Plan != SourceMsvcPlans.end() && Plan->second.Refusal.empty() &&
+  // A missing callback elsewhere in the group can prevent dispatch, but
+  // does not change the return proven for this catch. Even its analysis
+  // projection must not form a blockaddress into the parent function.
+  return Plan != SourceMsvcPlans.end() &&
          Plan->second.CatchReturns.count(Value);
 }
 
@@ -814,8 +814,7 @@ bool MedLLVMEmitter::isSourceMsvcContinuationValue(const MedVar &Value) const {
   if (!CurMedFunc || SourceMsvcPlans.empty())
     return false;
   const auto Plan = SourceMsvcPlans.find(CurMedFunc->Entry);
-  if (Plan == SourceMsvcPlans.end() || !Plan->second.Refusal.empty() ||
-      Plan->second.CatchReturns.empty())
+  if (Plan == SourceMsvcPlans.end() || Plan->second.CatchReturns.empty())
     return false;
   const std::optional<std::vector<va_t>> Constants =
       constantsReaching(*CurMedFunc, Value);

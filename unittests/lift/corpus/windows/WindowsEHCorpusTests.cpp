@@ -346,6 +346,29 @@ void decompileStrippedCxx(const std::string &Input, StringRef Entry, bool LLVM,
   Source = (*Text)->getBuffer().str();
 }
 
+TEST(WindowsEHCorpus, SelectedFH4CatchReturnsItsParentsNumericContinuation) {
+  // The nested throw needs an unnamed destructor. Once the source selection
+  // includes it, the catch-all with no handler data must still return the
+  // literal compared by the parent, even when the parent block is lifted.
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/x86_64/fh4/no-gs/o0/abi-probe/"
+                    "cxx_eh_probe-msvc-x86_64-fh4-no-gs-o0.exe";
+  if (!std::filesystem::is_regular_file(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Path.string(), "0x140001220", true, Source));
+  StringRef Text(Source);
+  EXPECT_FALSE(Text.contains("neverd.analysis-only"));
+  EXPECT_TRUE(Text.contains("static void sub_140001170(uint64_t arg0) {"));
+  const StringRef Catch =
+      Text.split("sub_140002872(uint64_t arg0, void* arg1) {")
+          .second.split("\n}")
+          .first;
+  EXPECT_TRUE(Catch.contains("return 0x1400012CE;")) << Catch.str();
+  EXPECT_FALSE(Catch.contains("unk_140001000"));
+}
+
 TEST(WindowsEHCorpus, AnUnnamedFH4DestructorIsLocalToItsSelectedParent) {
   // VS2019's nested-catch probe has two Cleanup destruction states. The
   // nested throw's immutable type table names the ProbeBase and ProbeDerived

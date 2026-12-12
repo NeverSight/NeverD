@@ -45063,7 +45063,15 @@ TEST(LLVMCPointerAddresses,
       Source.substr(Funclet, Source.find("\n}\n", Funclet) - Funclet);
   EXPECT_NE(Body.find("return 0x1400012CE;"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("unk_140001000"), std::string::npos) << Body;
-  EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+  // This direct pipeline selection omits a nested throw's destructor.
+  // Its catch must keep the proven numeric return even though dispatch
+  // needs that callback. The public selection recovers it (WindowsEHCorpus).
+  const size_t Missing = Source.find("callback at 0x140001170");
+  ASSERT_NE(Missing, std::string::npos) << Source;
+  EXPECT_LT(Source.find("neverd.analysis-only"), Missing);
+  EXPECT_LT(Missing, Source.find("return 0x14000129F;"));
+  EXPECT_LT(Source.find("return 0x14000129F;"), Funclet);
+  EXPECT_EQ(Source.find("neverd.analysis-only", Funclet), std::string::npos);
 }
 
 TEST(LLVMCPointerAddresses, CorpusFuncLoadCxxEhProbeLlvmOptIsVerifierClean) {
