@@ -1,0 +1,30 @@
+name: Darwin optional import controls
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and exercise native and translated open and fcntl
+        run: python3 replay.py "${{ matrix.arch }}"
+      - name: Keep operation and entry evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: darwin-optional-import-${{ matrix.arch }}
+          path: receipt.json
+          if-no-files-found: error
