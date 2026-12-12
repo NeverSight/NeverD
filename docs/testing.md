@@ -1415,6 +1415,14 @@ overwrite or an unknown target retains it. `NeverDCallRegisterUnreadTests`
 also covers partial writes and incomplete bodies. `NeverDMedPhiRecompositionTests`
 rejects stale call-site evidence after a transfer changes.
 
+`ELFARM32ModeTest.SameThumbPredicateGuardsTheMoveAndComparison` checks
+both C routes on an IT move and compare after a call. An unknown R1 on
+the skipped path must never enter the comparison. The matching
+`MedDominatedSelects.ARMConditionalComparisonNeedsEveryUseGuarded` test
+covers both arms, an independent register reader, conflicting and
+unconditional uses, a PHI, a different comparison, a different version,
+a narrow view and a memory read.
+
 `ARM32_SavedRegisters.AnAlignmentPushOfR3TakesNoArgument` takes no parameter
 for `push {r3, lr}` ... `pop {r3, pc}` around a call, for /Od homes of r0
 and r1 a function writes r0 after, or for words `push {r2, r3, r4, lr}`

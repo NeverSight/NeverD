@@ -662,7 +662,8 @@ arm_leaf:
              << llvm::utohexstr((*Wrapper)->Addr)
              << "(0xffffffffu, 2) == 1 ? 0 : 1; }\n";
     }
-    const auto Executable = tmpExecutable(LLVM ? "stripped-llvm" : "stripped-high");
+    const auto Executable =
+        tmpExecutable(LLVM ? "stripped-llvm" : "stripped-high");
     const auto Compiled = exec(
         NEVERD_TEST_CLANG, {"-std=c11", "-Werror=implicit-function-declaration",
                             "-O0", CFile.string(), "-o", Executable.string()});
@@ -1359,6 +1360,51 @@ discard_loop:
       EXPECT_NE(Body.find("= pair_value("), std::string::npos) << Body;
       EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
     }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, SameThumbPredicateGuardsTheMoveAndComparison) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("guarded_compare", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl gated_cmp
+.type gated_cmp,%function
+.thumb_func
+gated_cmp:
+  push {r4, lr}
+  mov r4, r0
+  bl get_token
+  ldr r0, [r4]
+  cmp r0, #44
+  itt ne
+  movwne r1, #267
+  cmpne r0, r1
+  bne .Lno
+  movs r0, #1
+  pop {r4,pc}
+.Lno:
+  movs r0, #0
+  pop {r4,pc}
+.size gated_cmp, .-gated_cmp
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("guarded_compare.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    EXPECT_NE(neverd::test::cDefinitionAt(C.out, "gated_cmp"),
+              std::string::npos);
+    EXPECT_NE(C.out.find("0x2C"), std::string::npos) << C.out;
+    EXPECT_NE(C.out.find("0x10B"), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
   }
 }
 

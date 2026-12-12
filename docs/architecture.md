@@ -4482,6 +4482,15 @@ a bit of decides its selection with no branch: Rust's stable sort computes a
 logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
 `bsr` keeps where its source is zero was an unknown value in every Rust
 image's sort.
+
+An ARM predicated move followed by a comparison under the same predicate
+can leave a selection inside the computation of each flag. The SSA pass
+counts every use of each temporary. It propagates a condition back through
+pure operations only if all uses require the same arm. A PHI, a memory
+access, an unconditional use or a conflicting condition stops the proof.
+Only the guarded computation reads the selected word directly. The original
+register definition remains available to independent consumers.
+
 Once the parameters are known, a PHI arm that brings what an earlier call
 left in a register, or what a register no parameter arrives in held on
 entry, takes zero where another PHI of the same block brings a constant C on
