@@ -35,7 +35,8 @@
                     RETURN_KIND, CLASS_STEM, FASTCALL)
 #endif
 
-MSVC_CALLEE(Dtor, "dtor", MsvcDestructorDecoration, SuffixOrDtorAlias, Fixed, 1, Void, FromMatch, 1)
+MSVC_CALLEE(Dtor, "dtor", MsvcDestructorDecoration, SuffixOrDtorAlias, Fixed,
+            1, Void, FromMatch, 1)
 MSVC_CALLEE(Ctor, "ctor", '0', Suffix, CtorDrop, 1, Void, FromMatch, 1)
 MSVC_CALLEE(Assign, "assign", '4', Suffix, Fixed, 2, Void, FromMatch, 1)
 

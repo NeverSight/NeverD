@@ -20,6 +20,9 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
