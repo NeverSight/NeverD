@@ -298,14 +298,21 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
         return std::nullopt;
     }
   }
+  // printk prefixes a log level with KERN_SOH. Three octal digits keep
+  // the following level digit separate from the escape in both C views.
+  const bool LogPrefix = Img->AArch64LinuxKernel && Remain >= 3 &&
+                         Base[0] == 1 &&
+                         ((Base[1] >= '0' && Base[1] <= '7') || Base[1] == 'c');
   // UTF-8 text keeps its bytes: the narrow execution character set C
   // compilers default to spells them as the source does.
-  std::string Body;
+  std::string Body = LogPrefix ? "\\001" : "";
   unsigned N = 0;
-  for (size_t I = 0; I < Remain; ++N) {
+  for (size_t I = LogPrefix ? 1 : 0; I < Remain; ++N) {
     const uint8_t Ch = Base[I];
     if (Ch == 0) {
-      if (!HasStableBytes(I + 1))
+      if (!HasStableBytes(I + 1) ||
+          (LogPrefix && (!Img->readOnlyAfterRelocations(Addr, I + 1) ||
+                         Img->hasBytePatchIn(Addr, I + 1))))
         return std::nullopt;
       if (N == 0)
         return AllowEmpty ? std::optional<std::string>("\"\"") : std::nullopt;

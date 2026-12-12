@@ -1171,13 +1171,8 @@ void mapStartupBSS(BinaryImage &Image,
     return;
   const auto word = [&](size_t At) { return readLE<uint32_t>(Code + At); };
   const auto address = [&](size_t At, unsigned Reg) -> std::optional<va_t> {
-    const auto Page = word(At), Add = word(At + 4);
-    if ((Page & aarch64::kADRP_FixedBits) != (aarch64::kADRP_Op | Reg) ||
-        (Add & ~branch::A64AddImm12.mask()) != (0x91000000 | Reg << 5 | Reg))
-      return std::nullopt;
-    const va_t PC = Boot->Entry - Image.Base + At;
-    return *aarch64::decodePCRelativeAddress(Page, PC) +
-           branch::A64AddImm12.extract(Add);
+    return linux_arm64::bootDataAddress(word(At), word(At + 4),
+                                        Boot->Entry - Image.Base + At, Reg);
   };
   for (size_t I = 0; I + 32 <= Boot->Size; I += 4) {
     if (word(I + 8) != 0xaa1f03e1 ||  // mov x1, xzr
@@ -1378,11 +1373,37 @@ aarch64LinuxPhysicalPatches(const BinaryImage &Image, va_t Begin, va_t End) {
   return Patches;
 }
 
+bool linux_arm64::hasImageHeader(llvm::ArrayRef<uint8_t> Bytes) {
+  return Bytes.size() >= 64 &&
+         readLE<uint32_t>(Bytes.data() + MagicOffset) == ImageMagic;
+}
+
 uint64_t aarch64LinuxImageSize(llvm::ArrayRef<uint8_t> Header) {
-  if (Header.size() < 64 ||
-      readLE<uint32_t>(Header.data() + MagicOffset) != ImageMagic)
-    return 0;
-  return readLE<uint64_t>(Header.data() + 16);
+  return linux_arm64::hasImageHeader(Header)
+             ? readLE<uint64_t>(Header.data() + 16)
+             : 0;
+}
+
+// A non-EFI head.S starts with B and a reserved word. LLVM can mistake
+// the first two zero bytes of that branch for a COFF object. Check the
+// boot fields and the actual displacement before preferring this format.
+std::optional<uint64_t>
+linux_arm64::flatBootEntry(llvm::ArrayRef<uint8_t> Bytes) {
+  const uint64_t Size = aarch64LinuxImageSize(Bytes);
+  if (!Size || Size < Bytes.size() || Size % branch::A64PageBytes)
+    return std::nullopt;
+  const auto *Header = Bytes.data();
+  const auto Word = readLE<uint32_t>(Header);
+  if (!branch::A64Branch.matches(Word) || readLE<uint32_t>(Header + 4) ||
+      readLE<uint64_t>(Header + 8) % branch::A64PageBytes ||
+      (readLE<uint64_t>(Header + 24) & ~uint64_t(0xe)) ||
+      readLE<uint64_t>(Header + 32) || readLE<uint64_t>(Header + 40) ||
+      readLE<uint64_t>(Header + 48) || readLE<uint32_t>(Header + 60))
+    return std::nullopt;
+  const auto Target = branch::a64BranchTarget(Word, 0);
+  if (!Target || *Target < 64 || !rangeInBounds(*Target, 4, Bytes.size()))
+    return std::nullopt;
+  return Target;
 }
 
 bool isAArch64LinuxKernelImage(const BinaryImage &Image) {
@@ -1434,6 +1455,20 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                                     llvm::ArrayRef<uint8_t> ImageBytes) {
   if (Image.Arch != Arch::AArch64 || Image.IsRelocatable)
     return;
+  if (Image.Format == BinaryFormat::ELF)
+    return linux_arm64::populateKernelMetadata(Image, ImageBytes, nullptr);
+  // Early arm64 EFI stubs can omit the mapping for the PE headers.
+  if (!isAArch64LinuxKernelImage(Image) &&
+      !(Image.Format == BinaryFormat::COFF &&
+        linux_arm64::hasImageHeader(ImageBytes)))
+    return;
+  if (auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base))
+    linux_arm64::populateKernelMetadata(Image, ImageBytes, &*Symbols);
+}
+
+void linux_arm64::populateKernelMetadata(BinaryImage &Image,
+                                         llvm::ArrayRef<uint8_t> ImageBytes,
+                                         const KernelSymbols *Symbols) {
   AArch64LinuxKernelMetadata Metadata;
   LinuxRelease Release;
   // Linker assignments can inherit the preceding section's type. They
@@ -1659,16 +1694,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
                          linearColdExit(Image, *Fragment.Part));
       publishUserReturnWork();
     }
-  } else {
-    // Early arm64 EFI stubs have no separate mapping for the PE headers.
-    // Inspect the boot header supplied by the loader even in that layout.
-    if (!isAArch64LinuxKernelImage(Image) &&
-        !(Image.Format == BinaryFormat::COFF && ImageBytes.size() >= 64 &&
-          readLE<uint32_t>(&ImageBytes[MagicOffset]) == ImageMagic))
-      return;
-    const auto Symbols = linux_arm64::readKallsyms(ImageBytes, Image.Base);
-    if (!Symbols)
-      return;
+  } else if (Symbols) {
     if (Symbols->RelativeBaseField)
       Metadata.KallsymsRelativeBase = Image.Base + *Symbols->RelativeBaseField;
     Metadata.HypPhysvirtOffset = Symbols->HypPhysvirtOffset;
@@ -1682,7 +1708,7 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       mapLegacyBSS(Image, *Symbols, ImageBytes);
     else if (Image.Format == BinaryFormat::Raw &&
              ImageBytes.size() == Image.Raw.size() &&
-             Image.Segments.size() == 1)
+             (Image.Segments.size() == 1 || Symbols->Regions))
       mapRawBSS(Image, *Symbols, ImageSize);
     for (const auto &[Page, Name] : Symbols->LinkerAddresses)
       recordAddress(Page, Name, ImageSize);
@@ -1702,6 +1728,16 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
         fileBytes(Image, *Symbols->RodataStart,
                   *Symbols->RodataEnd - *Symbols->RodataStart))
       Metadata.ReadOnlyData = {*Symbols->RodataStart, *Symbols->RodataEnd};
+    else if (Symbols->Regions && Symbols->TextOnly) {
+      // The mapping calls prove a read-only interval, not the size of any
+      // object within it. A raw slice or an overridden entry can stay flat.
+      const va_t Start = Image.Base + Symbols->Regions->Rodata;
+      const va_t End = Image.Base + Symbols->Regions->Init;
+      if (const auto *Seg = Image.getSegmentFor(Start);
+          Seg && !Seg->isExecutable() && !Seg->isWritable() &&
+          Seg->contains(End - 1))
+        Metadata.ReadOnlyData = {Start, End};
+    }
     Metadata.Android13HostSetup =
         Release.Android13HostSetup && !Symbols->KVMHostTable &&
         Symbols->UnnamedHypROData.first < Symbols->UnnamedHypROData.second;

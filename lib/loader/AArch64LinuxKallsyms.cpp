@@ -14,6 +14,7 @@
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
@@ -255,6 +256,15 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "dcache_clean_pop", "dcache_clean_pou"},
              ABI::StartAndEnd)
       .Default(std::nullopt);
+}
+
+std::optional<uint64_t> bootDataAddress(uint32_t Page, uint32_t Add,
+                                        uint64_t PC, unsigned Reg) {
+  if ((Page & aarch64::kADRP_FixedBits) != (aarch64::kADRP_Op | Reg) ||
+      (Add & ~branch::A64AddImm12.mask()) != (0x91000000 | Reg << 5 | Reg))
+    return std::nullopt;
+  return *aarch64::decodePCRelativeAddress(Page, PC) +
+         branch::A64AddImm12.extract(Add);
 }
 
 namespace {
@@ -536,6 +546,163 @@ void readBootPageTables(KernelSymbols &Symbols, llvm::ArrayRef<uint8_t> Bytes,
   }
 }
 
+// The last initialized quadword in this linker layout is the status
+// published by __enable_mmu. image_size includes virtual storage; it does
+// not prove that the file is complete or that it has no appended bytes.
+bool endsAtBootStatus(llvm::ArrayRef<uint8_t> Bytes, uint64_t Enable,
+                      uint64_t Size) {
+  const auto word = [&](uint64_t At) { return readLE<uint32_t>(&Bytes[At]); };
+  for (uint64_t At = Enable; At + 24 <= Enable + Size; At += 4) {
+    if (word(At) == 0xd2800002 &&      // mov x2,#0
+        word(At + 12) == 0xf9000022 && // str x2,[x1]
+        word(At + 16) == 0xd5033fbf && // dmb sy
+        word(At + 20) == 0xd5087621)   // dc ivac,x1
+      return bootDataAddress(word(At + 4), word(At + 8), At + 4, 1) ==
+             Bytes.size() - sizeof(va_t);
+  }
+  return false;
+}
+
+// With CONFIG_KALLSYMS_ALL disabled, recover the two missing data boundaries
+// only from a straight-line sequence of calls to the named map_kernel_segment.
+// Its x1/x2 arguments must partition [_text, _end) without gaps or overlap.
+std::optional<FlatRegions> readBootMappings(llvm::ArrayRef<uint8_t> Bytes,
+                                            uint64_t Mapper, uint64_t Size,
+                                            uint64_t Helper, uint64_t Rodata,
+                                            uint64_t Init) {
+  std::array<va_t, 32> Address;
+  Address.fill(InvalidVA);
+  std::array<uint64_t, 5> Ends;
+  unsigned Count = 0;
+  const uint64_t Extent = aarch64LinuxImageSize(Bytes);
+  for (uint64_t At = Mapper; At + 4 <= Mapper + Size; At += 4) {
+    const auto Word = readLE<uint32_t>(&Bytes[At]);
+    const unsigned Rd = Word & aarch64::kRdMask;
+    if (!Count && (isFunctionEntryMarkerWordAArch64(Word) ||
+                   Word == 0xf800865e || // save LR on the shadow stack
+                   (Word & 0xffc003e0) == 0xa90003e0 || // stp ..., [sp,#imm]
+                   (Word & 0xffc003e0) == 0xf90003e0))  // str ..., [sp,#imm]
+      continue;
+    if (branch::A64BranchLink.matches(Word)) {
+      if (branch::a64BranchTarget(Word, At) != Helper ||
+          Address[1] != (Count ? Ends[Count - 1] : 0) ||
+          Address[2] <= Address[1] || Address[2] > Extent ||
+          Address[2] % branch::A64PageBytes)
+        return std::nullopt;
+      Ends[Count++] = Address[2];
+      if (Count == Ends.size()) {
+        if (Ends[0] != Rodata || Ends[1] != Init || Ends[4] != Extent)
+          return std::nullopt;
+        return FlatRegions{Rodata, Init, Ends[3], Ends[2]};
+      }
+      // A boundary can survive the call in a saved register, not in x0-x18.
+      std::fill_n(Address.begin(), 19, InvalidVA);
+      Address[30] = InvalidVA;
+      continue;
+    }
+    if ((Word & aarch64::kADRP_Mask) == aarch64::kADRP_Op) {
+      Address[Rd] = *aarch64::decodePCRelativeAddress(Word, At);
+    } else if ((Word & 0xffe0ffe0) == 0xaa0003e0) { // mov Xd,Xm
+      Address[Rd] = Address[(Word >> 16) & 31];
+    } else if ((Word & 0xffc00000) == 0x91000000) { // add Xd,Xn,#imm
+      // Only page-aligned arguments can be boundaries.
+      Address[Rd] = branch::A64AddImm12.extract(Word) == 0
+                        ? Address[(Word >> 5) & 31]
+                        : InvalidVA;
+    } else if ((Word & 0xffc00000) == 0x39400000 || // ldrb
+               (Word & 0x7f800000) == 0x52800000 || // movz
+               (Word & 0x7f800000) == 0x72800000 || // movk
+               (Word & 0xffe0ffe0) == 0x2a0003e0 || // mov Wd,Wm
+               (Word & 0xffe00c00) == 0x9a800000 || // csel
+               (Word & 0xfffffc1f) == 0x7100001f) { // cmp Wn,#0
+      Address[Rd] = InvalidVA;
+    } else {
+      return std::nullopt;
+    }
+    Address[31] = InvalidVA;
+  }
+  return std::nullopt;
+}
+
+// Keep symbol indexes until the address encoding and image origin are known.
+struct ImageMarkers {
+  std::optional<size_t> EndText, RodataStart, RodataEnd, BootEntry;
+  std::optional<size_t> Init, EndInit, InitData, EndInitCode, EndInitData;
+  std::optional<size_t> Data, Task, Stack, BootStatus, Mapper, Segment;
+  bool Ambiguous = false;
+
+  void record(llvm::StringRef Name, char Type, size_t Index) {
+    if (!Name.starts_with('_') && !Name.starts_with("init_") &&
+        !Name.starts_with("map_kernel"))
+      return;
+    // Linker assignments inherit the preceding section's type.
+    auto *Slot = llvm::StringSwitch<std::optional<size_t> *>(Name)
+                     .Case("_sinittext", &Init)
+                     .Case("_einittext", &EndInit)
+                     .Case("__inittext_end", &EndInitCode)
+                     .Case("__initdata_begin", &InitData)
+                     .Case("__initdata_end", &EndInitData)
+                     .Case("_sdata", &Data)
+                     .Case("__start_init_task", &Task)
+                     .Case("init_thread_union", &Stack)
+                     .Case("__early_cpu_boot_status", &BootStatus)
+                     .Case("map_kernel", &Mapper)
+                     .Case("map_kernel_segment", &Segment)
+                     .Default(nullptr);
+    if (!Slot)
+      return;
+    if ((Slot == &Mapper || Slot == &Segment) && Type != 't' && Type != 'T')
+      return;
+    set(*Slot, Index);
+  }
+
+  void set(std::optional<size_t> &Slot, size_t Index) {
+    Ambiguous |= Slot.has_value();
+    Slot = Index;
+  }
+
+  std::optional<FlatRegions>
+  regions(llvm::ArrayRef<uint8_t> Bytes, uint64_t Boot, bool TextOnly,
+          llvm::function_ref<uint64_t(std::optional<size_t>)> offset,
+          uint64_t MapperSize) const {
+    const uint64_t RO = offset(TextOnly ? EndText : RodataStart);
+    const uint64_t End = offset(EndInit);
+    const uint64_t Last = Bytes.size() - sizeof(va_t);
+    if (Ambiguous || !RO || RO >= Boot || Boot >= End || End >= Last ||
+        (RO | Boot) % branch::A64PageBytes || offset(Init) != Boot ||
+        offset(BootEntry) != Boot || (EndText && offset(EndText) != RO))
+      return std::nullopt;
+    if (TextOnly) {
+      const uint64_t Start = offset(Mapper), Helper = offset(Segment);
+      if (!MapperSize || Start < Boot || Start >= End ||
+          MapperSize > End - Start || Helper < Boot || Helper >= End ||
+          Helper == Start)
+        return std::nullopt;
+      auto Mapped =
+          readBootMappings(Bytes, Start, MapperSize, Helper, RO, Boot);
+      if (!Mapped || *Mapped->InitData < End || Mapped->Data > Last)
+        return std::nullopt;
+      return Mapped;
+    }
+
+    // __start_init_task and init_thread_union alias the first writable
+    // page. Older scripts map all init code and data together before it.
+    const uint64_t RW = offset(Task);
+    if (offset(RodataEnd) <= RO || offset(RodataEnd) > Boot || RW < End ||
+        RW > Last || RW != offset(Stack) || RW % branch::A64PageBytes ||
+        offset(BootStatus) != Last)
+      return std::nullopt;
+    if (!EndText && !Data && !InitData && !EndInitCode && !EndInitData)
+      return FlatRegions{RO, Boot, RW, std::nullopt};
+    const uint64_t Split = offset(InitData);
+    if (offset(Data) != RW || offset(EndInitData) != RW || Split < End ||
+        Split >= RW || Split % branch::A64PageBytes ||
+        offset(EndInitCode) != Split)
+      return std::nullopt;
+    return FlatRegions{RO, Boot, RW, Split};
+  }
+};
+
 // Resolve the name stream against every 256th-symbol marker and the symbol
 // count. Address validation below establishes the boot header's origin.
 std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
@@ -556,10 +723,11 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     AArch64LinuxRoutineABI ABI;
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
-  std::optional<size_t> StartText, EndText, BootEntry, CreateTables, EnableMMU;
+  std::optional<size_t> StartText, CreateTables, EnableMMU;
   std::optional<size_t> JumpStart, JumpEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
-  std::optional<size_t> RodataStart, RodataEnd;
+  const auto FlatEntry = flatBootEntry(Bytes);
+  ImageMarkers Image;
   std::optional<size_t> HypPhysvirtOffset, HypStart, HypEnd;
   std::vector<std::pair<size_t, std::string>> LinkerAddresses;
   std::vector<NamedRoutine> Routines;
@@ -689,7 +857,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'm':
           if (!matches("mutate_to_vhe") && !matches("move_huge_pmd") &&
               !matches("mem_cgroup_handle_over_high") &&
-              !matches("mte_suspend_enter"))
+              !matches("mte_suspend_enter") &&
+              !(FlatEntry && matches("map_kernel")))
             continue;
           break;
         case 'q':
@@ -740,14 +909,16 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     if (Type == 'B' && Symbol == "__bss_start")
       BSSStart = I;
     if (Symbol == "_etext")
-      EndText = I;
+      Image.set(Image.EndText, I);
+    if (FlatEntry)
+      Image.record(Symbol, Type, I);
     if (llvm::StringRef("TtWw").contains(Type)) {
       if (Symbol == "_text")
         Text = I;
       else if (Symbol == "_stext")
         StartText = I;
       else if (Symbol == "primary_entry" || Symbol == "stext")
-        BootEntry = I;
+        Image.set(Image.BootEntry, I);
       else if (Symbol == "__create_page_tables")
         CreateTables = I;
       else if (Symbol == "__enable_mmu")
@@ -775,9 +946,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       else if (Symbol == "__end_ro_after_init")
         ReadOnlyEnd = I;
       else if (Symbol == "__start_rodata")
-        RodataStart = I;
+        Image.set(Image.RodataStart, I);
       else if (Symbol == "__end_rodata")
-        RodataEnd = I;
+        Image.set(Image.RodataEnd, I);
       else if (Type == 'D' && Symbol == "__kvm_nvhe_hyp_physvirt_offset")
         HypPhysvirtOffset = I;
       else if (Type == 'D' && Symbol == "__hyp_rodata_start")
@@ -798,7 +969,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         RelaEnd = I;
     }
   }
-  if ((!Text && (!StartText || !EndText)) ||
+  if ((!Text && (!StartText || !Image.EndText)) ||
       llvm::alignTo(Position, Format.Alignment) != Markers ||
       !llvm::all_of(Bytes.slice(Position, Markers - Position),
                     [](uint8_t B) { return B == 0; }))
@@ -827,10 +998,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       if (Size > CountAt)
         return false;
       Symbols.Offsets = Bytes.slice(CountAt - Size, Count * 8);
-      if (Alignment == Wide.Alignment && Text && BootEntry &&
+      if (Alignment == Wide.Alignment && Text && Image.BootEntry &&
           !Symbols.linkedAddress(*Text) &&
           !readRelocatedAddresses(Symbols, Bytes, CountAt - Size, *Text,
-                                  *BootEntry))
+                                  *Image.BootEntry))
         return false;
     } else {
       size_t Begin;
@@ -857,8 +1028,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       return false;
     if (Text)
       Symbols.LinkText = Origin;
-    else if (!recoverTextOrigin(Symbols, Bytes, *StartText, *EndText, BootEntry,
-                                Banner))
+    else if (!recoverTextOrigin(Symbols, Bytes, *StartText, *Image.EndText,
+                                Image.BootEntry, Banner))
       return false;
 
     va_t Previous = 0;
@@ -936,11 +1107,11 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.JumpTableEnd = address(*JumpEnd);
   if (Banner)
     Symbols.VersionBanner = address(*Banner);
-  Symbols.TextOnly = !Text && !Banner && !EData && !RodataStart && !RodataEnd &&
-                     !BugStart && !BugEnd;
-  if (RodataStart && RodataEnd) {
-    Symbols.RodataStart = address(*RodataStart);
-    Symbols.RodataEnd = address(*RodataEnd);
+  Symbols.TextOnly = !Text && !Banner && !EData && !Image.RodataStart &&
+                     !Image.RodataEnd && !BugStart && !BugEnd;
+  if (Image.RodataStart && Image.RodataEnd) {
+    Symbols.RodataStart = address(*Image.RodataStart);
+    Symbols.RodataEnd = address(*Image.RodataEnd);
   }
   if (RelaStart)
     Symbols.RelaStart = address(*RelaStart);
@@ -964,6 +1135,15 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         Create = At;
     const auto [Enable, Size] = bounds(*EnableMMU);
     readBootPageTables(Symbols, Bytes, Create, Enable, Size);
+    if (FlatEntry && Size &&
+        endsAtBootStatus(Bytes, Enable - ImageBase, Size)) {
+      const auto offset = [&](std::optional<size_t> Index) {
+        return Index ? imageOffset(*Index).value_or(InvalidVA) : InvalidVA;
+      };
+      Symbols.Regions =
+          Image.regions(Bytes, *FlatEntry, Symbols.TextOnly, offset,
+                        Image.Mapper ? bounds(*Image.Mapper).second : 0);
+    }
   }
   if (HypPhysvirtOffset) {
     if (const auto [Addr, Size] = bounds(*HypPhysvirtOffset); Size == 8)

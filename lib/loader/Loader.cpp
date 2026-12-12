@@ -13,6 +13,8 @@
 
 #include "neverd/loader/Loader.h"
 
+#include "AArch64LinuxKallsyms.h"
+
 #include "neverd/evm/bytecode/EVMBytecode.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoader.h"
@@ -22,6 +24,7 @@
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -170,6 +173,7 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
   // Whether no header names the file's format.
   bool Headerless = false;
   bool SharedCache = false;
+  bool BootImage = false;
   if (Buffer) {
     // The loaders Loader::create picks for the file, in its order.
     const llvm::MemoryBufferRef Ref = (*Buffer)->getMemBufferRef();
@@ -183,6 +187,9 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
       Row.Description = getLoadRowText(Row.Row).str();
       Row.Reason = macho_loader::cache_load::kSelectionRequired;
       Rows.push_back(std::move(Row));
+    } else if (linux_arm64::flatBootEntry(
+                   llvm::arrayRefFromStringRef(Ref.getBuffer()))) {
+      BootImage = true;
     } else
       switch (magicToFormat(llvm::identify_magic(Ref.getBuffer()))) {
       case BinaryFormat::ELF:
@@ -221,6 +228,10 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
   Binary.Format = BinaryFormat::Raw;
   Binary.Description = getLoadRowText(LoadRow::Binary).str();
   Binary.Loadable = true;
+  if (BootImage) {
+    Binary.TheArch = Arch::AArch64;
+    Binary.Bits = 64;
+  }
   // When no header names a processor NeverD reads, only the bytes can.
   if (Buffer && !SharedCache &&
       (Headerless || llvm::none_of(Rows, [](const LoadCandidate &Row) {
@@ -258,18 +269,24 @@ std::unique_ptr<Loader> Loader::create(BinaryFormat Format) {
 }
 
 std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
-  BinaryFormat Fmt = detectFormat(Path);
-  if (Fmt == BinaryFormat::Unknown) {
-    auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), false, false);
-    if (Buffer &&
-        macho_loader::DyldSharedCache::hasMagic((*Buffer)->getBuffer()))
+  const BinaryFormat Fmt = detectFormat(Path);
+  if (Fmt != BinaryFormat::Unknown && Fmt != BinaryFormat::COFF)
+    return create(Fmt);
+  auto Buffer = llvm::MemoryBuffer::getFile(pathToUTF8(Path), /*IsText=*/false,
+                                            /*RequiresNullTerminator=*/false);
+  if (Buffer) {
+    const auto Bytes = (*Buffer)->getBuffer();
+    if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))
+      return Boot;
+    if (Fmt == BinaryFormat::Unknown &&
+        macho_loader::DyldSharedCache::hasMagic(Bytes))
       return create(BinaryFormat::MachO);
-    if (evm::matchEVMInput(Path) == evm::EVMInputMatch::Bytecode)
-      Fmt = BinaryFormat::EVM;
-    else
-      return nullptr;
   }
-  return create(Fmt);
+  if (Fmt == BinaryFormat::COFF)
+    return create(Fmt);
+  if (evm::matchEVMInput(Path) == evm::EVMInputMatch::Bytecode)
+    return create(BinaryFormat::EVM);
+  return nullptr;
 }
 
 std::string Loader::describeRefusal(const std::filesystem::path &Path) {

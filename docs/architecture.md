@@ -23348,9 +23348,28 @@ accepts one- and two-byte compressed name lengths. When a name index separates
 the markers and tokens, its three-byte indices must form a permutation
 of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
-aliases in the padding before the names. For a raw file, the checked Image
-header and kallsyms together identify the Linux platform during automatic
-detection. An explicit platform choice still applies.
+aliases in the padding before the names.
+
+For non-EFI files, the little-endian arm64 Image header, reserved fields,
+allocation and in-file boot branch take precedence over a COFF machine-zero
+guess. File identification, automatic loading and native buffers use the
+same test. The branch executes at offset zero; the physical `text_offset`
+is not a preferred base. An explicit processor or platform choice still
+applies.
+
+Identifying the processor does not establish section boundaries. For the
+flat linker layout, the boot branch must land at initialization text, and
+the status store in `__enable_mmu` must address the final initialized word.
+Kallsyms supplies the read-only range and the aliases at the start of
+writable data. A separate init-data range needs matching linker boundaries;
+older scripts map the entire init region together. With only text symbols,
+the five consecutive calls from `map_kernel` to `map_kernel_segment` must
+cover the boot allocation, agree with the known text ranges and preserve
+any reused boundary across intervening calls. The loader reuses the decoded
+symbol table for metadata and keeps BSS subject to its own zeroing proof.
+Heuristic padding and unrelocated data pointers must agree with embedded
+text starts before creating a boundary. A small integer in read-only data
+must not split a callee and turn its frame saves into incoming arguments.
 
 Some builds omit `_text` from kallsyms. In that case the boot branch to
 `primary_entry` or `stext` fixes the file offset of `_stext`. Check alignment
@@ -23377,10 +23396,13 @@ An EFI certificate directory can account for a file-only suffix at
 `_edata`. The raw loader never replaces file bytes with zeros. Without
 BSS symbols the last writable EFI section must agree with the flat file
 offset, payload end and boot allocation size before it can supply a tail.
-For large writable EFI data sections without object boundaries, HighC
-retains the original mapped address instead of guessing the object size.
-In an early single-section RWX stub this fallback applies only beyond the
-last embedded text entry.
+For large kernel data mappings without object boundaries, HighC retains
+the original mapped address instead of guessing the object size. This
+includes a verified non-executable read-only interval. In an early
+single-section RWX stub this fallback applies only beyond the last
+embedded text entry, for both EFI and forced binary loading. A stable
+kernel log literal uses a three-digit octal escape for the leading SOH
+byte so the next digit remains the level.
 Data in `__ro_after_init` can change during boot even in an EFI read-only
 mapping. Both C views keep the run-time load in expressions such as
 `(uintptr_t)reserved_pg_dir - kimage_voffset`. Exact linker boundaries and
