@@ -2523,7 +2523,8 @@ MedFunc LowToMedConverter::convertFunction(
       if (const auto *Kernel = Image->AArch64LinuxKernel.get()) {
         const auto ABI = Kernel->RoutineABIs.find(Low.Entry);
         if (ABI != Kernel->RoutineABIs.end() &&
-            aarch64LinuxHasPhysicalEntry(ABI->second))
+            (aarch64LinuxHasPhysicalEntry(ABI->second) ||
+             aarch64LinuxMemoryRoutine(ABI->second)))
           PhysicalEntryABI = ABI->second;
         else if (ABI == Kernel->RoutineABIs.end() &&
                  Kernel->ColdContinuations.contains(Low.Entry))

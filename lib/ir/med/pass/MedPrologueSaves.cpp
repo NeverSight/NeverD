@@ -3937,20 +3937,59 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
   };
   std::vector<MedOp *> Saves;
   std::vector<CalleeSaveRead> Reloads;
+  const bool Kernel =
+      Architecture == Arch::AArch64 && Image && Image->AArch64LinuxKernel;
+  // A separate spill in the no-return failure block cannot supply any
+  // reload in the loop. Only ignore an already-proved save of this exact
+  // register and slot with no path back and no later read in its block.
+  const auto TerminalResave = [&](const MedOp *Op) {
+    const auto [Block, Index] = Places.at(Op);
+    const auto &Tail = Func.Blocks[Block];
+    if (!Tail.Succs.empty())
+      return false;
+    for (size_t I = Index + 1; I < Tail.Ops.size(); ++I) {
+      if (!Budget)
+        return false;
+      --Budget;
+      if (Tail.Ops[I].DoesNotReturn)
+        return true;
+      if (Tail.Ops[I].Opcode == NdOp::LOAD)
+        return false;
+    }
+    return false;
+  };
   for (const FrameAccess &Save : Stores) {
     if (!Candidate(*Save.Op))
       continue;
     const MedVar &Saved = Save.Op->Inputs[1];
     const int64_t End = Save.Offset + Saved.Size;
+    // GCC can shrink-wrap the same register separately on two paths.
+    // A second direct save of the entry value may dominate its own
+    // restores, while the loop saves a join of that value and a reload.
+    llvm::SmallVector<MedOp *, 2> Direct;
     if (!isPrivateFrameAccess(Func, Layout, Save.Offset, Saved.Size) ||
         llvm::any_of(Stores, [&](const FrameAccess &Other) {
-          return Other.Op != Save.Op && Other.overlaps(Save.Offset, End);
+          if (Other.Op == Save.Op || !Other.overlaps(Save.Offset, End))
+            return false;
+          const MedVar &Value = Other.Op->Inputs[1];
+          if (!Kernel || Other.Offset != Save.Offset ||
+              Other.Size != Saved.Size || Value.Kind != MedVar::Reg ||
+              Value.RegOff != Saved.RegOff || Value.Size != Saved.Size)
+            return true;
+          if (Other.Op->PrologueSave)
+            return !TerminalResave(Other.Op);
+          if (Value.SSAVer && !isEntryLiveInValue(Func, Value, Saved.RegOff))
+            return true;
+          Direct.push_back(Other.Op);
+          return false;
         }))
       continue;
     // What the save stores is the register's entry value joined, through
     // copies, with reloads of these bytes: the entry value still.
     std::set<ValueKey> Kept;
     std::vector<MedVar> Pending{Saved};
+    for (const MedOp *Op : Direct)
+      Pending.push_back(Op->Inputs[1]);
     bool EntryValue = true;
     while (EntryValue && !Pending.empty()) {
       const MedVar V = Pending.back();
@@ -4006,7 +4045,10 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
           if (!Read.overlaps(Save.Offset, End))
             return true;
           if (Read.Offset != Save.Offset || Read.Size != Saved.Size ||
-              !RunsFirst(Save.Op, Read.Op) ||
+              (!RunsFirst(Save.Op, Read.Op) &&
+               llvm::none_of(
+                   Direct,
+                   [&](const MedOp *Op) { return RunsFirst(Op, Read.Op); })) ||
               !Reads.onlyDeadCopiesAndExtensions(Read.Op->Output, Budget,
                                                  Save.Op))
             return false;
@@ -4015,8 +4057,12 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
         }))
       continue;
     Saves.push_back(Save.Op);
+    Saves.insert(Saves.end(), Direct.begin(), Direct.end());
+    // A loop PHI need not dominate the other path. Its direct entry
+    // input, unlike the PHI itself, dominates both sets of restores.
+    const MedVar &Incoming = Direct.empty() ? Saved : Direct.front()->Inputs[1];
     for (MedOp *Restore : Restores)
-      Reloads.push_back({Restore, Saved});
+      Reloads.push_back({Restore, Incoming});
   }
   for (MedOp *Save : Saves)
     Save->PrologueSave = true;

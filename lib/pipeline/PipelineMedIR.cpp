@@ -305,6 +305,11 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.Parameters = {{"dest", NdType::makePtr()},
                        {"src", NdType::makePtr()},
                        {"count", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::MemorySet) {
+    Hint.ReturnType = NdType::makePtr();
+    Hint.Parameters = {{"dest", NdType::makePtr()},
+                       {"value", NdType::makeInt(4, true)},
+                       {"count", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::ClearPage) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"to", NdType::makePtr()}};
@@ -321,10 +326,13 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
       Hint.Parameters.push_back(
           {"vma", NdType::makePtr(NdType::makeNamedRecord("vm_area_struct"))});
     }
-  } else if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext) {
+  } else if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext ||
+             ABI == AArch64LinuxRoutineABI::SwitchMemoryContextCPU) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
         {"mm", NdType::makePtr(NdType::makeNamedRecord("mm_struct"))}};
+    if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContextCPU)
+      Hint.Parameters.push_back({"cpu", U32});
   } else if (ABI == AArch64LinuxRoutineABI::ApplyAlternatives) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"region", NdType::makePtr()},
@@ -344,13 +352,16 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("rq"));
     Hint.Parameters = {
         {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
-  } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect) {
-    // The governor can update the caller's stop_tick byte through x2.
+  } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect ||
+             ABI == AArch64LinuxRoutineABI::CPUIdleSelectLegacy) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
         {"drv", NdType::makePtr(NdType::makeNamedRecord("cpuidle_driver"))},
-        {"dev", NdType::makePtr(NdType::makeNamedRecord("cpuidle_device"))},
-        {"stop_tick", NdType::makePtr(NdType::makeInt(1, false))}};
+        {"dev", NdType::makePtr(NdType::makeNamedRecord("cpuidle_device"))}};
+    // From 4.17 the governor can update the caller's stop_tick byte via x2.
+    if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect)
+      Hint.Parameters.push_back(
+          {"stop_tick", NdType::makePtr(NdType::makeInt(1, false))});
   } else if (ABI == AArch64LinuxRoutineABI::HRTimerCancel) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {

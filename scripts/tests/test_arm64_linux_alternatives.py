@@ -84,8 +84,8 @@ def branch(site, target):
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
                version="5.10.0", contexts=False, recovery=False,
                modern_kallsyms=False, indexed_kallsyms=False, bad_sequence=False,
-               extra_symbols=(), symbol_prefixes=()):
-    """Write a flat Image with base-relative kallsyms and linked alt_instr records."""
+               extra_symbols=(), symbol_prefixes=(), layout="relative", text_only=False):
+    """Write a flat Image with embedded kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
     data = bytearray(start + table_offset + (0x1A0 if recovery else 0xC0))
@@ -309,10 +309,24 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     symbols.extend([(table, "R__alt_instructions"),
                     (table + 12 * len(records), "R__alt_instructions_end")])
     symbols.extend(extra_symbols)
+    if text_only:
+        # The compressed symbol table can omit the boot header and all data.
+        symbols = [(at, name) for at, name in symbols
+                   if name[0] in "TtWw" and name != "T_text"]
+        symbols.extend([(start, "T_stext"), (start + 0x1000, "T_etext")])
+        if layout == "absolute":
+            symbols.append((BANNER_OFFSET, "Rlinux_banner"))
+        else:
+            symbols.append((start + 0x1100, "Tprimary_entry"))
+            struct.pack_into("<I", data, 4, branch(4, start + 0x1100))
+        data.extend(bytes(start + 0x1200 - len(data)))
     symbols.sort(key=lambda item: item[0])
 
+    packed = layout == "pc-relative"
+    alignment = 4 if packed else 256 if layout in ("absolute", "wide-relative") else 8
+
     def align():
-        data.extend(bytes(-len(data) % 8))
+        data.extend(bytes(-len(data) % alignment))
 
     if percpu:
         symbols[1:1] = [(0, f"talias{i}") for i in range(256)]
@@ -320,14 +334,22 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     def relative_offsets():
         for offset, name in symbols:
             encoded = ~offset & 0xFFFFFFFF if percpu and name[0] != "A" else offset
+            if text_only:
+                encoded -= start
             data.extend(struct.pack("<I", encoded))
         align()
-        data.extend(struct.pack("<Q", 0xFFFF800012000000))
+        data.extend(struct.pack("<Q", 0 if text_only else 0xFFFF800012000000))
+        align()
 
     align()
-    if not modern_kallsyms:
+    if layout == "absolute":
+        for offset, _ in symbols:
+            data.extend(struct.pack("<Q", 0xFFFF800012000000 + offset))
+        align()
+    elif not modern_kallsyms and not packed:
         relative_offsets()
-    data.extend(struct.pack("<Q", len(symbols)))
+    data.extend(struct.pack("<I", len(symbols)))
+    align()
     names = len(data)
     markers = []
     prefix_tokens = {i: prefix.encode() for i, prefix in enumerate(symbol_prefixes, 0xF0)}
@@ -340,15 +362,16 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                 encoded = bytes([token]) + encoded[len(prefix):]
                 break
         length = len(encoded)
-        if (modern_kallsyms or indexed_kallsyms) and length >= 128:
+        if (modern_kallsyms or indexed_kallsyms or packed) and length >= 128:
             data.extend(bytes([(length & 127) | 128, length >> 7]))
         else:
             data.append(length)
         data.extend(encoded)
     align()
-    data.extend(struct.pack(f"<{len(markers)}I", *markers))
+    data.extend(struct.pack(f"<{len(markers)}" + ("Q" if alignment == 256 else "I"), *markers))
     align()
-    if indexed_kallsyms:
+
+    def name_index():
         # A name-sorted permutation of 24-bit big-endian symbol indices.
         order = sorted(range(len(symbols)), key=lambda i: symbols[i][1][1:])
         if bad_sequence:
@@ -356,6 +379,8 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         for index in order:
             data.extend(index.to_bytes(3, "big"))
         align()
+    if indexed_kallsyms:
+        name_index()
     offsets, dictionary = [], bytearray()
     for i in range(256):
         offsets.append(len(dictionary))
@@ -366,7 +391,11 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     if bad_index:
         offsets[82] = offsets[81]
     data.extend(struct.pack("<256H", *offsets))
-    if modern_kallsyms:
+    if packed:
+        for offset, _ in symbols:
+            data.extend(struct.pack("<i", offset - len(data)))
+        name_index()
+    elif modern_kallsyms:
         relative_offsets()
     return data
 
@@ -414,7 +443,7 @@ def linked_elf(data, start, base, *, merge_table=False, contexts=False,
         ("crc32_le", 0x12, 1, start + 0xA0, 16),
         ("crc32_le_base", 0x12, 1, start + 0xB0, 16),
         *((name, 0x12, 1, start + offset, size) for name, offset, size in ADDITIONAL_SYMBOLS),
-        *((name, 0x12, 1, start + offset, 16) for name, offset in VOID_HELPERS),
+        *((name, 0x12, 1, start + offset, 16) for name, offset in VOID_HELPERS if not contexts),
         *((name, 0x12 if name in {"exception_restore", "exception_helper", "boot_mode_caller",
                                   "cpu_logical_map", "kvm_skip_instr32", "smccc_status",
                                   "__stack_chk_fail", "guarded_caller", "after_guarded_caller"} else 0x00,
@@ -567,12 +596,24 @@ def check(neverd, folder, start, base, *, elf=False):
 
     if start == 0x140:
         original = path.read_bytes()
-        other = make_image(start, version="6.12.0", percpu=bool(base))
-        path.write_bytes(linked_elf(other, start, base) if elf else other)
-        for route in ([], ["--llvm"]):
-            for offset in (0x240, 0x250):
-                inferred = source(start + offset, route)
-                assert re.search(r"\breturn\s+[^;]+;", inferred), inferred
+        for version, single in (("unknown", False), ("5.8.0", False),
+                                ("5.9.0", True), ("6.12.0", True)):
+            other = make_image(start, version=version, percpu=bool(base))
+            if version == "5.8.0":
+                struct.pack_into("<I", other, start + 0x248, 0x8B214000)  # add x0, x0, w1, uxtw
+            path.write_bytes(linked_elf(other, start, base) if elf else other)
+            for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+                switched = source(start + 0x240, route)
+                if single:
+                    assert re.search(r"\bvoid check_and_switch_context\([^,)]*\)", switched), switched
+                elif version == "5.8.0":
+                    assert re.search(r"\bvoid check_and_switch_context\([^,]+, "
+                                     r"(?:u?int32_t|unsigned int) [^)]*\)", switched), switched
+                else:
+                    assert re.search(r"\breturn\s+[^;]+;", switched), switched
+                if version == "6.12.0":
+                    inferred = source(start + 0x250, route)
+                    assert re.search(r"\breturn\s+[^;]+;", inferred), inferred
         path.write_bytes(original)
 
     if elf:
@@ -860,11 +901,208 @@ def check_raw_kernel_platform(neverd, folder):
     assert "Platform: darwin" in info(bad_index=True)
 
 
+def check_kallsyms_layouts(neverd, folder):
+    path, output = folder / "layout.Image", folder / "layout.c"
+    opts = [str(path), "--loader=binary", "--processor=aarch64"]
+    start = 0x1000
+    aliases = [(start, f"talias{i}") for i in range(270)]
+    # _text and _stext are distinct. The latter can be the first symbol in
+    # a text-only build. Equal addresses have different PC-relative words.
+    for layout, text_only in (("absolute", False), ("absolute", True), ("wide-relative", True),
+                              ("relative", True), ("pc-relative", False)):
+        extra = aliases.copy()
+        if layout == "pc-relative":
+            extra.append((start, "t" + "long_symbol" * 16))
+        data = make_image(start, layout=layout, text_only=text_only, extra_symbols=extra)
+        path.write_bytes(data)
+        info = subprocess.check_output([neverd, "info", *opts], text=True)
+        assert "kallsyms" in info, (layout, info)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            base = 0x530000
+            subprocess.run([neverd, "decompile", *opts, *route, f"--load-base={base:#x}",
+                            f"--func={base + start:#x}", "-o", str(output)], check=True)
+            text = output.read_text()
+            assert "void __dma_clean_area(" in text and "__builtin_trap" not in text, text
+            if not text_only:
+                assert "__clean_dcache_area_poc(" in text, text
+        if text_only and layout == "relative":
+            # Without linker symbols, require independent agreement between
+            # the Image extent and the last writable section of the EFI stub.
+            stub = bytearray(data)
+            stub.extend(bytes(0x4000 - len(stub)))
+            pe, opt = 0x100, 0x118
+            stub[:2] = b"MZ"
+            struct.pack_into("<Q", stub, 16, 0x6000)
+            struct.pack_into("<I", stub, 0x3C, pe)
+            struct.pack_into("<4sHH12xHH", stub, pe, b"PE\0\0", 0xAA64, 1, 160, 0x206)
+            struct.pack_into("<H", stub, opt, 0x20B)
+            struct.pack_into("<8sIIII12xI", stub, opt + 160, b".data", 0x3000, 0x3000,
+                             0x1000, 0x3000, 0xC0000040)
+            for extent in (0x6000, 0x7000):
+                struct.pack_into("<II", stub, opt + 56, extent, 0x1000)
+                path.write_bytes(stub)
+                mapped = json.loads(subprocess.check_output(
+                    [neverd, "segments", *opts, "--json"], text=True))
+                if extent == 0x6000:
+                    assert len(mapped) == 2 and mapped[1]["name"] == ".bss", mapped
+                    assert int(mapped[1]["size"], 16) == 0x2000, mapped
+                else:
+                    assert len(mapped) == 1, mapped
+        if text_only and layout == "absolute":
+            # Two plausible page-aligned origins must remain ambiguous.
+            data[BANNER_OFFSET + start:BANNER_OFFSET + start + 32] = data[BANNER_OFFSET:BANNER_OFFSET + 32]
+        elif text_only:
+            struct.pack_into("<I", data, 4, branch(4, start + 0x1104))
+        elif layout == "pc-relative":
+            # A valid name permutation cannot redeem descending addresses.
+            offsets = data.index(struct.pack("<256H", 0, *range(1, 511, 2))) + 512
+            struct.pack_into("<i", data, offsets + 8, -offsets - 8)
+            path.write_bytes(data)
+            assert "kallsyms" not in subprocess.check_output([neverd, "info", *opts], text=True)
+            data = make_image(start, layout=layout, extra_symbols=extra, bad_sequence=True)
+        else:
+            # Break address ordering in a legacy 64-bit table.
+            at = data.index(struct.pack("<Q", 0xFFFF800012000000))
+            struct.pack_into("<Q", data, at + 8, 0xFFFF800011FFFFFC)
+        path.write_bytes(data)
+        assert "kallsyms" not in subprocess.check_output([neverd, "info", *opts], text=True)
+
+
+def check_boot_page(neverd, folder):
+    # The early boot header has no image_size and the referenced page is
+    # outside the file. Preserve its page address, not a fabricated load.
+    start, base = 0x200, 0x530000
+    path, output = folder / "boot.Image", folder / "boot.c"
+    data = make_image(start, contexts=True, layout="absolute", version="3.16.0")
+    at = start + 0x4C0
+    struct.pack_into("<4I", data, at, BTI, 0xF0000008, 0xF9400108, 0xD61F0100)
+    path.write_bytes(data)
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        subprocess.run([neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
+                        *route, f"--load-base={base:#x}", f"--func={base + at:#x}",
+                        "-o", str(output)], check=True)
+        text = output.read_text()
+        assert f"adrp x8, __neverd_aarch64_page_{base + 0x3000:x}" in text, text
+        assert "ldr x8, [x8]" in text and "br x8" in text, text
+
+
+def check_boot_transfer(neverd, folder, *, elf):
+    start, base = (0x200, 0xFFFFFF8100000000) if elf else (0x1000, 0x650000)
+    path = folder / ("boot.vmlinux" if elf else "boot-transfer.Image")
+    opts = [] if elf else ["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    switch, switched, callee, bugs = (start + i for i in (0x100, 0x140, 0x180, 0x1A0))
+    # A real page argument is an external label in the physical body. It
+    # must never be lowered as an incomplete scalar pointer in LLVMC.
+    bodies = [
+        (switch, "__primary_switch", (BTI, 0xF0000000,
+                                       branch(switch + 8, callee) | 1 << 31, 0xD61F0100)),
+        (switched, "__primary_switched", (BTI, 0xF9000015, 0xAA1403E0,
+                                           branch(switched + 12, callee) | 1 << 31, 0xD4210000)),
+        (callee, "boot_setup", (BTI, 0xF9400000, RET)),
+    ]
+    labels = [(name, 0x12, 1, at, len(body) * 4) for at, name, body in bodies]
+    labels += [("__start___bug_table", 0x10, 1, bugs, 0),
+               ("__stop___bug_table", 0x10, 1, bugs + 8, 0)]
+    extra = [(at, "T" + name) for at, name, _ in bodies]
+    extra += [(switched + 20, "Tafter_boot"), (bugs, "D__start___bug_table"),
+              (bugs + 8, "D__stop___bug_table")]
+    data = make_image(start, contexts=True, extra_symbols=extra, layout="pc-relative")
+    for at, _, body in bodies:
+        struct.pack_into(f"<{len(body)}I", data, at, *body)
+    struct.pack_into("<II", data, switched + 20, 0xD2800520, RET)
+    output = folder / "transfer.c"
+    for warning in ((False, True) if elf else (False, True, None)):
+        if warning is None:
+            # Text-only kallsyms leaves the alternative storage after
+            # start_kernel's BRK unnamed. Do not decode it as executable.
+            data = make_image(start, contexts=True, text_only=True, extra_symbols=[
+                (switch, "T__primary_switch"), (switched, "T__primary_switched"),
+                (callee, "Tstart_kernel")])
+            for at, _, body in bodies:
+                struct.pack_into(f"<{len(body)}I", data, at, *body)
+            struct.pack_into("<I", data, switched + 20, 0xFFFFFFFF)
+        else:
+            struct.pack_into("<iH", data, bugs, switched + 16 - bugs, warning)
+        path.write_bytes(linked_elf(data, start, base, contexts=True, extra_symbols=labels)
+                         if elf else data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            def view(at):
+                subprocess.run([neverd, "decompile", str(path), *opts, *route,
+                                f"--func={base + at:#x}", "-o", str(output)], check=True)
+                return output.read_text()
+
+            text = view(switched)
+            assert "brk #0x800" in text, text
+            if warning:
+                assert "naked" not in text, text
+                continue
+            assert "naked" in text and "str x21, [x0]" in text and "mov x0, x20" in text, text
+            assert "__builtin_trap" not in text and "b __neverd_aarch64_code_" not in text, text
+            text = view(switch)
+            page = ((base + switch) & ~0xFFF) + 0x3000
+            assert f"adrp x0, __neverd_aarch64_page_{page:x}" in text, text
+            assert "br x8" in text and "__builtin_trap" not in text, text
+
+
+def check_mops(neverd, folder, *, elf):
+    path = folder / ("mops.vmlinux" if elf else "mops.Image")
+    output = folder / "mops.c"
+    start, base = 0x200, 0x780000
+    options = [] if elf else ["--loader=binary", "--processor=aarch64",
+                              f"--load-base={base:#x}"]
+    fixtures = [
+        ("clear_page", (0x19DF2420, 0x19DF6420, 0x19DFA420)),  # setpn, setmn, seten
+        ("copy_page", (0x1D014440, 0x1D414440, 0x1D814440)),  # cpypwn, cpymwn, cpyewn
+        ("__memset", (0x19C10443, 0x19C14443, 0x19C18443)),
+        ("__memcpy", (0x1D010443, 0x1D410443, 0x1D810443)),
+        ("__memmove", (0x19010443, 0x19410443, 0x19810443)),  # cpyfp, cpyfm, cpyfe
+    ]
+    for name, sequence in fixtures:
+        at = start + 0x100
+        # Page routines materialize their count. The pointer-returning
+        # interfaces copy x0 to the updated destination, preserving x0.
+        setup = {"clear_page": 0xD2820001, "copy_page": 0xD2820002}.get(name, 0xAA0003E3)
+        body = (BTI, branch(at + 4, at + 28), setup, *sequence, RET, DSB, RET)
+        size = len(body) * 4
+        data = make_image(start, contexts=True, layout="pc-relative", version="7.0.0",
+                          extra_symbols=[(at, "T" + name), (at + size, "Tafter_memory")])
+        struct.pack_into(f"<{len(body)}I", data, at, *body)
+        # The installed alternative removes the branch to the scalar arm.
+        replacement = start + REPLACEMENT_OFFSET
+        table = start + CONTEXT_TABLE_OFFSET
+        struct.pack_into("<I", data, replacement, NOP)
+        struct.pack_into("<iiHBB", data, table, at + 4 - table, replacement - table - 4,
+                         37, 4, 4)
+        if elf:
+            labels = [(name, 0x12, 1, at, size)]
+            if name.startswith("__"):
+                labels.insert(0, (name[2:], 0x12, 1, at, size))
+            data = linked_elf(data, start, base, contexts=True,
+                              extra_symbols=labels)
+        path.write_bytes(data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            subprocess.run([neverd, "decompile", str(path), *options, *route,
+                            f"--func={base + at:#x}", "-o", str(output)], check=True)
+            text = output.read_text()
+            assert "naked" in text and ".altinstructions" in text and "dsb sy" in text, text
+            assert "__builtin_trap" not in text and "mrs %" not in text, text
+            assert ".hword 37" in text and ".byte 4, 4" in text, text
+            if re.search(r"(?m)^__attribute__.*\bsize_t ", text):
+                assert "#include <stddef.h>" in text, text
+            if name == "__memset":
+                assert re.search(r"memset\w*\([^,]+, u?int32_t ", text), text
+            lines = [line.strip() for line in text.splitlines()]
+            first = next(i for i, line in enumerate(lines) if f".inst {sequence[0]:#010x}" in line)
+            for i, word in enumerate(sequence):
+                assert f".inst {word:#010x}" in lines[first + i], text
+
+
 def check_raw_bss(neverd, folder, start, base):
     path = folder / "bss.Image"
     entry, file_end, begin, end = 0x100, 0x2000, 0x3000, 0x3120
     data = make_image(start, percpu=bool(base), extra_symbols=[
-        (entry, "Tload_bss"), (file_end, "D_edata"), (begin, "D__bss_start"),
+        (entry, "Tload_bss"), (file_end, "D_edata"),
+        (begin, "B__bss_start" if base else "D__bss_start"),
         (begin + 40, "Bcounter"), (begin + 44, "Bnext"), (end, "B__bss_stop")])
     data.extend(bytes(file_end - len(data)))
     struct.pack_into("<Q", data, 16, 0x4000)
@@ -898,6 +1136,25 @@ def check_raw_bss(neverd, folder, start, base):
     # A selected file slice or stale linker/boot bounds cannot grow the mapping.
     assert len(segments(data + b"x", f"--load-size={file_end:#x}")) == 1
     assert len(segments(data[:-1])) == 1
+    # An EFI certificate directory accounts for a file-only suffix. An
+    # unclaimed byte, an incorrect directory size or overlap is not a match.
+    signed = data + struct.pack("<IHH8s", 16, 0x200, 2, b"fixture")
+    pe = 0x40
+    signed[:2] = b"MZ"
+    struct.pack_into("<I", signed, 0x3C, pe)
+    struct.pack_into("<4sHH12xHH", signed, pe, b"PE\0\0", 0xAA64, 1, 160, 0x206)
+    optional = pe + 24
+    struct.pack_into("<H", signed, optional, 0x20B)
+    struct.pack_into("<I", signed, optional + 108, 6)
+    cert = optional + 112 + 4 * 8
+    struct.pack_into("<II", signed, cert, file_end, 16)
+    assert len(segments(signed)) == 2
+    assert len(segments(signed + b"x")) == 1
+    struct.pack_into("<II", signed, cert, file_end, 8)
+    assert len(segments(signed)) == 1
+    signed.extend(bytes(begin - file_end))
+    struct.pack_into("<II", signed, cert, file_end, len(signed) - file_end)
+    assert len(segments(signed)) == 1
     struct.pack_into("<Q", data, 16, begin)
     assert len(segments(data)) == 1
 
@@ -1241,7 +1498,20 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
                     0xF9400BE0, 0xD2800061, 0xD2800082,
                     branch(switches + 32, finish) | 1 << 31,
                     0xF9400000, 0xA8C27BFD, RET)
+    idle = start + 0x1C0
+    repeat = start + 0x200
+    # The optional prefix and the loop independently preserve x27 in
+    # the same slot. A third save is on a terminal stack-check edge.
+    saved_loop = (BTI, 0xA9BE7BFD, 0x340000A2,  # cbz w2, loop
+                  0xF9000BFB, 0x2A0003FB, 0x11000760, 0xF9400BFB,
+                  cbz_w1(repeat + 28, repeat + 56),
+                  0xF9000BFB, 0x2A0003FB, 0x11000760, 0x51000421,
+                  0xF9400BFB, branch(repeat + 52, repeat + 28),
+                  0x35000080, 0x52800000, 0xA8C27BFD, RET, 0xF9000BFB,
+                  branch(repeat + 76, start + 0x540) | 1 << 31)
     symbols = [(caller, "scheduler_calls", instructions),
+               (repeat, "repeat_save", saved_loop),
+               (idle, "do_idle", (BTI, 0xD5384100, RET)),  # scratch x0 = sp_el0
                (cancel, "hrtimer_cancel", (BTI, 0xB9400000, RET)),
                (note, "rcu_note_context_switch", (BTI, RET)),
                (failure, "checked_failure", terminal),
@@ -1276,6 +1546,10 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
 
         source = decompile(caller)
         assert "__builtin_trap" not in source, source
+        loop = decompile(idle)
+        assert re.search(r"\bvoid do_idle\((?:void)?\)", loop) and "return " not in loop, loop
+        saved = decompile(repeat)
+        assert "__stack_chk_fail();" in saved and "__builtin_trap" not in saved, saved
         assert re.search(r"\bint32_t hrtimer_cancel\(hrtimer\*[^,)]*\);", source), source
         assert re.search(r"\bvoid rcu_note_context_switch\(uint8_t[^,)]*\);", source), source
         for name in ("hrtimer_cancel", "rcu_note_context_switch"):
@@ -1317,8 +1591,11 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
     options = [] if elf else ["--loader=binary", "--processor=aarch64",
                               f"--load-base={base:#x}"]
     output = folder / "wakeup.c"
-    for version, public in (("5.15.164-android13-8", False),
-                            ("unknown", False), ("6.1.93-android14-11", True)):
+    for version, public in (("4.16.0", False), ("4.17.0", False),
+                            ("5.15.164-android13-8", False),
+                            ("5.18.0", False), ("5.19.0", True),
+                            ("unknown", False), ("6.1.93-android14-11", True),
+                            ("7.2.0-rc9", True)):
         ops = [BTI, PUSH_LR]
         for at, name in helpers:
             if name == "flush_smp_call_function_queue" and not public:
@@ -1356,7 +1633,11 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 assert "__builtin_trap" not in source, source
                 return source
 
-            if public:
+            if version == "4.16.0":
+                choice_source = decompile(choose)
+                assert re.search(r"(?m)^ +[^;\n]*\bcpuidle_select\([^,;\n]+,[^,;\n]+\);",
+                                 choice_source), choice_source
+            elif public or version == "4.17.0":
                 choice_source = decompile(choose)
                 assert re.search(r"(?m)^ +[^;\n]*\bcpuidle_select\([^,;\n]+,[^,;\n]+,"
                                  r"[^,;\n]*&[^,;\n]+\);", choice_source), choice_source
@@ -1553,39 +1834,57 @@ def check_idle_poll_bodies(neverd, folder, start, base, elf, bodies, helpers, *,
                 assert "__builtin_trap" not in with_callees, with_callees
 
 
+def check_alternatives(neverd):
+    for start, base in [(0x140, 0), (0x220, 0x510000)]:
+        with tempfile.TemporaryDirectory() as directory:
+            check(neverd, Path(directory), start, base)
+            check_context_registers(neverd, Path(directory), start, base)
+            check_embedded_address_and_call(neverd, Path(directory), start, base)
+            check_raw_bss(neverd, Path(directory), start, base)
+            check_smccc(neverd, Path(directory), start, base,
+                        idle_result=bool(base), rela=bool(base))
+        with tempfile.TemporaryDirectory() as directory:
+            check(neverd, Path(directory), start, base + 0x10000, elf=True)
+            check_context_registers(neverd, Path(directory), start, base + 0x10000, elf=True)
+            check_smccc(neverd, Path(directory), start, base + 0x10000,
+                        idle_result=bool(base), elf=True)
+
+
+def check_calls(neverd):
+    with tempfile.TemporaryDirectory() as directory:
+        check_cold_fragment(neverd, Path(directory), 0x220, 0x530000)
+        check_stripped_nvhe(neverd, Path(directory), 0x140)
+        check_register_state(neverd, Path(directory), 0x140, 0)
+        check_register_state(neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_kernel_calls(neverd, Path(directory), 0x140, 0)
+        check_kernel_calls(neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_idle_calls(neverd, Path(directory), 0x140, 0)
+        check_idle_calls(neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_idle_poll_return_join(neverd, Path(directory), 0x140, 0)
+        check_idle_poll_return_join(neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_idle_poll_shared_graph(neverd, Path(directory), 0x140, 0)
+        check_idle_poll_shared_graph(neverd, Path(directory), 0x220, 0x580000, elf=True)
+        check_idle_poll_loop(neverd, Path(directory), 0x140, 0)
+        check_idle_poll_loop(neverd, Path(directory), 0x220, 0x580000, elf=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", required=True)
+    parser.add_argument("--group", choices=("Alternatives", "Calls", "Kallsyms"))
     args = parser.parse_args()
-    for start, base in [(0x140, 0), (0x220, 0x510000)]:
+    if args.group in (None, "Alternatives"):
+        check_alternatives(args.neverd)
+    if args.group in (None, "Calls"):
+        check_calls(args.neverd)
+    if args.group in (None, "Kallsyms"):
         with tempfile.TemporaryDirectory() as directory:
-            check(args.neverd, Path(directory), start, base)
-            check_context_registers(args.neverd, Path(directory), start, base)
-            check_embedded_address_and_call(args.neverd, Path(directory), start, base)
-            check_raw_bss(args.neverd, Path(directory), start, base)
-            check_smccc(args.neverd, Path(directory), start, base,
-                        idle_result=bool(base), rela=bool(base))
-        with tempfile.TemporaryDirectory() as directory:
-            check(args.neverd, Path(directory), start, base + 0x10000, elf=True)
-            check_context_registers(args.neverd, Path(directory), start, base + 0x10000, elf=True)
-            check_smccc(args.neverd, Path(directory), start, base + 0x10000,
-                        idle_result=bool(base), elf=True)
-    with tempfile.TemporaryDirectory() as directory:
-        check_raw_kernel_platform(args.neverd, Path(directory))
-        check_cold_fragment(args.neverd, Path(directory), 0x220, 0x530000)
-        check_stripped_nvhe(args.neverd, Path(directory), 0x140)
-        check_register_state(args.neverd, Path(directory), 0x140, 0)
-        check_register_state(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
-        check_kernel_calls(args.neverd, Path(directory), 0x140, 0)
-        check_kernel_calls(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
-        check_idle_calls(args.neverd, Path(directory), 0x140, 0)
-        check_idle_calls(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
-        check_idle_poll_return_join(args.neverd, Path(directory), 0x140, 0)
-        check_idle_poll_return_join(args.neverd, Path(directory), 0x220, 0x530000, elf=True)
-        check_idle_poll_shared_graph(args.neverd, Path(directory), 0x140, 0)
-        check_idle_poll_shared_graph(args.neverd, Path(directory), 0x220, 0x580000, elf=True)
-        check_idle_poll_loop(args.neverd, Path(directory), 0x140, 0)
-        check_idle_poll_loop(args.neverd, Path(directory), 0x220, 0x580000, elf=True)
+            check_raw_kernel_platform(args.neverd, Path(directory))
+            check_kallsyms_layouts(args.neverd, Path(directory))
+            check_boot_page(args.neverd, Path(directory))
+            for elf in (False, True):
+                check_boot_transfer(args.neverd, Path(directory), elf=elf)
+                check_mops(args.neverd, Path(directory), elf=elf)
 
 
 if __name__ == "__main__":

@@ -23189,9 +23189,14 @@ equal-width records and reserves their replacement storage. Sequences with a
 control transfer also enter the CFG index, which rejects overlapping owners and
 resolves replacement branches and ADRP at their runtime addresses. Internal
 branches keep their offsets within the replacement, including a branch to its
-end. The raw and EFI Image loaders use base-relative kallsyms to recover
-linker bounds and text entries. They read both address-table orders and
-one- and two-byte compressed name lengths. When a name index separates
+end. The raw and EFI Image loaders recover linker bounds and text entries
+from kallsyms. They recognize absolute 64-bit addresses, base-relative
+offsets in either table order and signed offsets relative to each word.
+The last layout has a trailing three-byte name index and no relative-base
+pointer. The reader checks that index as a permutation. Older arm64
+assemblers align the tables to 256 bytes and store 64-bit markers. Later
+tables use eight- or four-byte alignment and 32-bit markers. The reader
+accepts one- and two-byte compressed name lengths. When a name index separates
 the markers and tokens, its three-byte indices must form a permutation
 of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
@@ -23199,11 +23204,29 @@ aliases in the padding before the names. For a raw file, the checked Image
 header and kallsyms together identify the Linux platform during automatic
 detection. An explicit platform choice still applies.
 
+Some builds omit `_text` from kallsyms. In that case the boot branch to
+`primary_entry` or `stext` fixes the file offset of `_stext`. Check alignment
+and the entire text span through `_etext`. A legacy absolute table without
+that entry needs a unique aligned origin from the named `linux_banner`.
+An early boot continuation can address a page outside the file via ADRP.
+An assembler reference to that page does not establish readable storage.
+When the BUG table is absent, a direct call to a known non-returning
+boot routine followed by its BRK backstop bounds the continuation.
+The BRK immediate by itself is insufficient: WARN can resume.
+
 On a repacked arm64 boot ELF, allocated sections can have different file
 offsets from the load headers. The loader checks the entry header and the
 ordered section extents against the boot allocation before switching to
 the section bytes. A complete raw Image ending at `_edata` maps the
 linker-bounded BSS as zero-filled writable storage inside that allocation.
+An EFI certificate directory can account for a file-only suffix at
+`_edata`. The raw loader never replaces file bytes with zeros. Without
+BSS symbols the last writable EFI section must agree with the flat file
+offset, payload end and boot allocation size before it can supply a tail.
+For large writable EFI data sections without object boundaries, HighC
+retains the original mapped address instead of guessing the object size.
+In an early single-section RWX stub this fallback applies only beyond the
+last embedded text entry.
 Data in `__ro_after_init` can change during boot even in an EFI read-only
 mapping. Both C views keep the run-time load in expressions such as
 `(uintptr_t)reserved_pg_dir - kimage_voffset`. Exact linker boundaries and
@@ -23212,7 +23235,7 @@ The base `_text` can be zero in the input. Addition of a scalar zero
 preserves the address operand in either order. A completed address such
 as `_einittext` can be unaligned at the end of a region. A vector table's
 one-past value requires the symbol's recorded size.
-The kernel relocates `kallsyms_relative_base` at boot. HighC declares
+Where present, the kernel relocates `kallsyms_relative_base` at boot. HighC declares
 its storage externally and both views preserve the load.
 
 For an nVHE `__hyp_pa(fn)` call, the original-image LLVM source view
@@ -23306,13 +23329,22 @@ registers available.
 The idle tick, architecture entry and exit, deferred RCU wakeup, CPU offline
 notification and default idle helpers take no arguments and return void.
 This prevents a later helper from consuming stale x0 after an idle call.
-Linux 6.x releases starting with 6.1 expose a zero-argument function named
+Linux releases starting with 5.19 expose a zero-argument function named
 `flush_smp_call_function_queue`. Its private 5.10 and 5.15 namesake takes
 a boolean, so the loader checks the release before assigning the public
-signature. The `cpuidle_select` wrapper forwards its driver, device and
-writable `stop_tick` byte pointer to an indirect governor callback. Keeping
-the third argument exposes the local store and reload across this call to
+signature. The `cpuidle_select` wrapper forwards its driver and device to
+an indirect governor callback. From 4.17 it also forwards a writable
+`stop_tick` byte pointer. Keeping the third argument exposes the local
+store and reload across this call to
 both C projections, preserving the decision to stop or retain the tick.
+
+GCC can save a callee-preserved register both before an optional block and
+inside a loop. A direct save of the entry value and a loop save of the
+same value through a PHI may share a private slot. Each restore must be
+dominated by a matching save and have no observable use beyond preserving
+the register. Forward the entry value, not the loop PHI, into the other
+path. A proved resave on a terminal failure edge with no later read cannot
+supply a loop restore.
 
 The zero-argument contract for `cpu_idle_poll` leaves result recovery to
 the body. A caller-only selection uses the bounded call-signature reader
@@ -23363,11 +23395,20 @@ and the signed 64-bit user-range status have distinct declarations. The page
 clear and copy routines have void results as well. The loader reads the named
 `linux_banner` before applying the Linux 5.10 declaration for
 `__apply_alternatives`. The one-argument `check_and_switch_context`
-declaration applies to Linux 5.10 and Android common kernels. CRC
+declaration applies from Linux 5.9. Releases 4.4 through 5.8 also pass
+an unsigned CPU number in w1. CRC
 dispatchers and software fallbacks take a 32-bit checksum, a byte pointer and
 a full-width length, and return a 32-bit checksum. Both C routes use those
 declarations at entries and calls. See the
 [Linux alternatives skill](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md).
+
+For a named page clear, page copy, memory set or memory copy routine with
+a complete MOPS sequence, both C routes keep the bounded instruction body
+and its alternatives together. The prologue, main and epilogue instructions
+share physical register updates and flags. Materializing temporaries between
+them changes that protocol. A routine without a matching triplet still uses
+ordinary C recovery. Physical bodies use the assembler's address references;
+neither source backend needs to materialize the discarded scalar operations.
 
 ## macOS HVF backend
 

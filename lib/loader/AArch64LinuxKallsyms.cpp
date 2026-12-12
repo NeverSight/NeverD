@@ -5,13 +5,14 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Reads the base-relative symbol and token tables in a flat arm64 Linux Image.
+/// Reads the embedded symbol and token tables in a flat arm64 Linux Image.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
@@ -52,6 +53,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("copy_to_user_page", ABI::CopyToUserPage)
       .Case("clear_page", ABI::ClearPage)
       .Cases({"__memcpy", "__memmove"}, ABI::MemoryCopy)
+      .Case("__memset", ABI::MemorySet)
       .Case("copy_page", ABI::CopyPage)
       .Case("copy_highpage", ABI::CopyHighPage)
       .Case("copy_user_highpage", ABI::CopyUserHighPage)
@@ -87,7 +89,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("__list_add_valid_or_report", ABI::ListAddCheck)
       .Case("__list_del_entry_valid_or_report", ABI::ListDeleteCheck)
       .Cases({"cpu_hyp_init_features", "cpu_init_hyp_mode"}, ABI::VoidFunction)
-      .Case("do_task_dead", ABI::NoReturnVoidFunction)
+      .Cases({"do_task_dead", "start_kernel"}, ABI::NoReturnVoidFunction)
       // include/linux/cpu.h declares the terminal CPU hotplug hook.
       .Case("arch_cpu_idle_dead", ABI::NoReturnVoidFunction)
       .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
@@ -140,13 +142,14 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "enter_vhe",
               "switch_to_vhe"},
              ABI::MachineContinuation)
-      .Cases({"__cpu_suspend_exit", "__stack_chk_fail", "rcu_irq_enter_irqson",
-              "rcu_irq_exit_irqson", "schedule", "task_work_run",
-              "fpsimd_restore_current_state", "fpsimd_save_and_flush_cpu_state",
-              "mem_cgroup_handle_over_high", "blkcg_maybe_throttle_current",
-              "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
-              "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
-              "preempt_schedule", "preempt_schedule_notrace"},
+      .Cases({"do_idle", "__cpu_suspend_exit", "__stack_chk_fail",
+              "rcu_irq_enter_irqson", "rcu_irq_exit_irqson", "schedule",
+              "task_work_run", "fpsimd_restore_current_state",
+              "fpsimd_save_and_flush_cpu_state", "mem_cgroup_handle_over_high",
+              "blkcg_maybe_throttle_current", "mte_suspend_enter",
+              "rcu_idle_enter", "rcu_idle_exit", "kvm_arm_init_debug",
+              "kvm_vgic_init_cpu_hardware", "preempt_schedule",
+              "preempt_schedule_notrace"},
              ABI::VoidFunction)
       .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
       .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
@@ -225,8 +228,16 @@ bool expandName(llvm::ArrayRef<uint8_t> Encoded, const Tokens &Dictionary,
   return Name.size() > 1;
 }
 
-// scripts/kallsyms.c writes all 256 NUL-terminated tokens, aligns to a
-// pointer, then writes the 256 u16 offsets. Check every string boundary.
+// On arm64 the original assembler directive .align 8 aligned each label
+// to 256 bytes. Later writers use .balign 8 and then .balign 4.
+struct Layout {
+  unsigned Alignment;
+  unsigned MarkerWidth;
+};
+constexpr Layout Wide{256, 8}, Standard{8, 4}, Compact{4, 4};
+
+// scripts/kallsyms.c emits 256 NUL-terminated tokens followed by an aligned
+// array of u16 offsets. Check every string boundary.
 std::optional<size_t> readTokens(llvm::StringRef File, size_t Index,
                                  Tokens &Dictionary) {
   const auto *Offsets = reinterpret_cast<const uint8_t *>(File.data() + Index);
@@ -240,12 +251,15 @@ std::optional<size_t> readTokens(llvm::StringRef File, size_t Index,
       return std::nullopt;
     Prev = Next;
   }
-  for (size_t End = Index; End > Index - 8 && File[End - 1] == 0; --End) {
+  const size_t Alignment =
+      Index % Wide.Alignment ? Standard.Alignment : Wide.Alignment;
+  for (size_t End = Index; End > Index - Alignment && File[End - 1] == 0;
+       --End) {
     const size_t Separator = File.rfind('\0', End - 1);
     if (Separator == llvm::StringRef::npos || Separator + 1 < Last)
       continue;
     const size_t Start = Separator + 1 - Last;
-    if (Start % 8)
+    if (Start % Compact.Alignment)
       continue;
     size_t Offset = 0;
     bool Matches = true;
@@ -268,41 +282,103 @@ std::optional<size_t> readTokens(llvm::StringRef File, size_t Index,
   return std::nullopt;
 }
 
+// kallsyms_seqs_of_names is a permutation of 24-bit big-endian indices.
+bool validNameIndex(llvm::ArrayRef<uint8_t> Bytes, size_t Count) {
+  if (Count > (1U << 24) || Count > Bytes.size() / 3)
+    return false;
+  llvm::BitVector Seen(Count);
+  for (size_t At = 0; At < 3 * Count; At += 3) {
+    const unsigned Index = (unsigned(Bytes[At]) << 16) |
+                           (unsigned(Bytes[At + 1]) << 8) | Bytes[At + 2];
+    if (Index >= Count || Seen.test(Index))
+      return false;
+    Seen.set(Index);
+  }
+  return true;
+}
+
+// The first symbol need not describe the Image header. With text-only
+// kallsyms, the branch in the header names primary_entry (formerly stext).
+// Its displacement establishes the distance to _stext independently of the
+// linked or relocated address of the first symbol.
+bool recoverTextOrigin(KernelSymbols &Symbols, llvm::ArrayRef<uint8_t> Bytes,
+                       size_t StartText, size_t EndText,
+                       std::optional<size_t> BootEntry,
+                       std::optional<size_t> Banner) {
+  const va_t Start = Symbols.linkedAddress(StartText);
+  const va_t End = Symbols.linkedAddress(EndText);
+  if (Start >= End || Start % 4096 || End - Start > Bytes.size())
+    return false;
+  if (BootEntry) {
+    const va_t Linked = Symbols.linkedAddress(*BootEntry);
+    const auto First = readLE<uint32_t>(Bytes.data());
+    const unsigned At = branch::A64Branch.matches(First) ? 0 : 4;
+    const auto Word = readLE<uint32_t>(Bytes.data() + At);
+    if (!branch::A64Branch.matches(Word) || Linked < Start)
+      return false;
+    const auto Target = branch::a64BranchTarget(Word, At);
+    if (!Target || *Target >= Bytes.size() || *Target <= Linked - Start)
+      return false;
+    const uint64_t Head = *Target - (Linked - Start);
+    if (Head % 4096 || Head > Bytes.size() - (End - Start))
+      return false;
+    if (Start < Head) {
+      // An unrelocated base of zero can denote _stext itself. Normalize
+      // that coordinate system to file offsets without unsigned wrap.
+      if (!Symbols.RelativeBaseField || Symbols.RelativeBase)
+        return false;
+      Symbols.RelativeBase = Head - Start;
+    } else {
+      Symbols.LinkText = Start - Head;
+    }
+    return true;
+  }
+  // Earlier Images can omit the boot entry even with data symbols. Only
+  // a unique aligned match for the named version string fixes the origin.
+  if (!Banner || Symbols.Addresses != KernelSymbols::Encoding::Absolute)
+    return false;
+  const va_t Linked = Symbols.linkedAddress(*Banner);
+  const auto File = llvm::toStringRef(Bytes);
+  constexpr llvm::StringLiteral Prefix = "Linux version ";
+  std::optional<va_t> Origin;
+  for (size_t Pos = File.find(Prefix); Pos != File.npos;
+       Pos = File.find(Prefix, Pos + Prefix.size())) {
+    if (Pos + Prefix.size() == File.size() ||
+        !llvm::isDigit(File[Pos + Prefix.size()]) || Pos > Linked ||
+        (Linked - Pos) % 4096 || Linked - Pos >= Start ||
+        End - (Linked - Pos) > Bytes.size())
+      continue;
+    if (Origin)
+      return false;
+    Origin = Linked - Pos;
+  }
+  if (!Origin)
+    return false;
+  Symbols.LinkText = *Origin;
+  return true;
+}
+
 // Resolve the name stream against every 256th-symbol marker and the symbol
-// count. All addresses are interpreted only after locating the _text symbol.
+// count. Address validation below establishes the boot header's origin.
 std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
                                        const Tokens &Dictionary, size_t CountAt,
                                        size_t Markers, va_t ImageBase,
-                                       bool Extended,
+                                       Layout Format, bool Extended,
                                        std::optional<size_t> TrailingOffsets) {
-  const size_t Count = readLE<uint64_t>(&Bytes[CountAt]);
-  if (CountAt < 8 || Count > Bytes.size() / 4)
+  const size_t Count = readLE<uint32_t>(&Bytes[CountAt]);
+  if (Count > Bytes.size() / 4)
     return std::nullopt;
-  const size_t OffsetBytes = llvm::alignTo(Count * 4, 8);
-  size_t Addresses, RelativeBaseAt;
-  if (TrailingOffsets) {
-    Addresses = *TrailingOffsets;
-    if (OffsetBytes > Bytes.size() - Addresses ||
-        Bytes.size() - Addresses - OffsetBytes < 8)
-      return std::nullopt;
-    RelativeBaseAt = Addresses + OffsetBytes;
-  } else {
-    if (OffsetBytes > CountAt - 8)
-      return std::nullopt;
-    RelativeBaseAt = CountAt - 8;
-    Addresses = RelativeBaseAt - OffsetBytes;
-  }
-  const auto offset = [&](size_t I) {
-    return readLE<uint32_t>(&Bytes[Addresses + I * 4]);
-  };
-  // The relative base is the lowest relative symbol. With ABSOLUTE_PERCPU
-  // ordinary kernel offsets are complemented and per-CPU offsets are positive.
+  KernelSymbols Symbols;
+  Symbols.MarkerWidth = Format.MarkerWidth;
+  Symbols.Markers = Bytes.slice(Markers, llvm::divideCeil(Count, MarkerStride) *
+                                             Format.MarkerWidth);
   struct NamedRoutine {
     std::string Name;
     size_t Index;
     AArch64LinuxRoutineABI ABI;
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
+  std::optional<size_t> StartText, EndText, BootEntry;
   std::optional<size_t> JumpStart, JumpEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
   std::optional<size_t> HypPhysvirtOffset, HypStart, HypEnd;
@@ -311,13 +387,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::vector<std::pair<size_t, std::string>> ColdParts;
   std::optional<size_t> KVMHostTable, RelaStart, RelaEnd;
   std::vector<std::pair<size_t, std::string>> HostHandlers;
-  size_t Position = CountAt + 8;
+  size_t Position = CountAt + Format.Alignment;
   const size_t Names = Position;
   for (size_t I = 0; I < Count; ++I) {
     if (Position >= Markers ||
         (I % MarkerStride == 0 &&
-         readLE<uint32_t>(&Bytes[Markers + I / MarkerStride * 4]) !=
-             Position - Names))
+         Symbols.marker(I / MarkerStride) != Position - Names))
       return std::nullopt;
     const auto Encoded =
         nextEncodedName(Bytes.take_front(Markers), Position, Extended);
@@ -426,7 +501,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           if (!matches("sync_icache_aliases") && !matches("spectre_") &&
               !matches("switch_to_vhe") && !matches("secondary_") &&
               !matches("shmem_read_header") && !matches("schedule") &&
-              !matches("smccc_soc_init") && !matches("swapper_pg_dir"))
+              !matches("smccc_soc_init") && !matches("swapper_pg_dir") &&
+              !matches("stext") && !matches("start_kernel"))
             continue;
           break;
         case 'm':
@@ -438,7 +514,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         case 'p':
           if (!matches("psci_0_2_get_version") &&
               !matches("psci_cpu_suspend_enter") &&
-              !matches("preempt_schedule"))
+              !matches("preempt_schedule") && !matches("primary_entry"))
             continue;
           break;
         case 't':
@@ -472,9 +548,17 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       LinkerAddresses.emplace_back(I, Symbol.str());
     if (Type == 'B' && Symbol == "__bss_stop")
       BSSStop = I;
+    if (Type == 'B' && Symbol == "__bss_start")
+      BSSStart = I;
+    if (Symbol == "_etext")
+      EndText = I;
     if (llvm::StringRef("TtWw").contains(Type)) {
       if (Symbol == "_text")
         Text = I;
+      else if (Symbol == "_stext")
+        StartText = I;
+      else if (Symbol == "primary_entry" || Symbol == "stext")
+        BootEntry = I;
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
@@ -517,45 +601,99 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         RelaEnd = I;
     }
   }
-  if (!Text || llvm::alignTo(Position, 8) != Markers ||
+  if ((!Text && (!StartText || !EndText)) ||
+      llvm::alignTo(Position, Format.Alignment) != Markers ||
       !llvm::all_of(Bytes.slice(Position, Markers - Position),
                     [](uint8_t B) { return B == 0; }))
     return std::nullopt;
-  const uint32_t TextOffset = offset(*Text);
-  const bool PerCPU = int32_t(TextOffset) < 0;
-  const uint64_t RelativeBase = readLE<uint64_t>(&Bytes[RelativeBaseAt]);
-  const uint64_t TextDelta = PerCPU ? ~TextOffset : TextOffset;
-  if (TextDelta > InvalidVA - RelativeBase || (RelativeBase + TextDelta) % 4096)
+
+  using Encoding = KernelSymbols::Encoding;
+  const size_t Alignment = Format.Alignment;
+  const size_t OffsetBytes = llvm::alignTo(Count * 4, Alignment);
+  const size_t Anchor = Text ? *Text : *StartText;
+  const auto setAddresses = [&](Encoding Kind) {
+    Symbols.Addresses = Kind;
+    Symbols.RelativeBaseField.reset();
+    Symbols.RelativeBase = 0;
+    Symbols.LinkText = 0;
+    if (Kind == Encoding::PCRelative) {
+      // Each signed offset is relative to its own word. The following
+      // name index is part of the compact format, with no base pointer.
+      const auto Table = Bytes.drop_front(*TrailingOffsets);
+      if (OffsetBytes > Table.size() ||
+          !validNameIndex(Table.drop_front(OffsetBytes), Count))
+        return false;
+      Symbols.Offsets = Table.take_front(OffsetBytes);
+      Symbols.RelativeBase = *TrailingOffsets;
+    } else if (Kind == Encoding::Absolute) {
+      const size_t Size = llvm::alignTo(Count * 8, Alignment);
+      if (Size > CountAt)
+        return false;
+      Symbols.Offsets = Bytes.slice(CountAt - Size, Count * 8);
+    } else {
+      size_t Begin;
+      if (TrailingOffsets) {
+        Begin = *TrailingOffsets;
+        if (OffsetBytes > Bytes.size() - Begin ||
+            Bytes.size() - Begin - OffsetBytes < 8)
+          return false;
+        Symbols.RelativeBaseField = Begin + OffsetBytes;
+      } else {
+        if (OffsetBytes > CountAt - Alignment)
+          return false;
+        Symbols.RelativeBaseField = CountAt - Alignment;
+        Begin = *Symbols.RelativeBaseField - OffsetBytes;
+      }
+      Symbols.Offsets = Bytes.slice(Begin, Count * 4);
+      Symbols.RelativeBase =
+          readLE<uint64_t>(&Bytes[*Symbols.RelativeBaseField]);
+      if (readLE<int32_t>(&Symbols.Offsets[Anchor * 4]) < 0)
+        Symbols.Addresses = Encoding::AbsolutePerCPU;
+    }
+    const va_t Origin = Symbols.linkedAddress(Anchor);
+    if (Origin % 4096 || (Text && Kind == Encoding::PCRelative && Origin))
+      return false;
+    if (Text)
+      Symbols.LinkText = Origin;
+    else if (!recoverTextOrigin(Symbols, Bytes, *StartText, *EndText, BootEntry,
+                                Banner))
+      return false;
+
+    va_t Previous = 0;
+    for (size_t I = 0; I < Count; ++I) {
+      const va_t Linked = Symbols.linkedAddress(I);
+      if (Linked < Previous ||
+          (Kind == Encoding::PCRelative && !llvm::isUInt<32>(Linked)) ||
+          (Symbols.RelativeBaseField && Linked < Symbols.RelativeBase &&
+           !(Symbols.Addresses == Encoding::AbsolutePerCPU &&
+             readLE<int32_t>(&Symbols.Offsets[I * 4]) >= 0)))
+        return false;
+      Previous = Linked;
+    }
+    // On a short absolute table, the entire candidate relative array
+    // can fit in the zero padding before it. Only a real span proves
+    // that layout. Standard writers can also put the table at the end.
+    return (Kind != Encoding::Absolute && Alignment != Wide.Alignment) ||
+           Previous > Symbols.LinkText;
+  };
+  if (Alignment == Compact.Alignment) {
+    if (!setAddresses(Encoding::PCRelative))
+      return std::nullopt;
+  } else if (!setAddresses(Encoding::Relative) &&
+             (TrailingOffsets || !setAddresses(Encoding::Absolute))) {
     return std::nullopt;
-  KernelSymbols Symbols;
-  Symbols.Offsets = Bytes.slice(Addresses, Count * 4);
+  }
   Symbols.Names = Bytes.slice(Names, Position - Names);
-  Symbols.Markers =
-      Bytes.slice(Markers, llvm::divideCeil(Count, MarkerStride) * 4);
   Symbols.Tokens = Dictionary;
   Symbols.ImageBase = ImageBase;
-  Symbols.RelativeBase = RelativeBase;
-  Symbols.RelativeBaseField = RelativeBaseAt;
-  Symbols.LinkText = RelativeBase + TextDelta;
-  Symbols.AbsolutePerCPU = PerCPU;
   Symbols.ExtendedNameLengths = Extended;
-  // Relative offsets are address ordered. An absolute-address table can have
-  // the same compressed name layout, but its interleaved address halves do
-  // not establish relative symbol offsets.
-  va_t Previous = 0;
-  for (size_t I = 0; I < Count; ++I) {
-    const va_t Linked = Symbols.linkedAddress(I);
-    if (Linked < Previous ||
-        (Linked < RelativeBase && !(PerCPU && int32_t(offset(I)) >= 0)))
-      return std::nullopt;
-    Previous = Linked;
-  }
   const auto imageOffset = [&](size_t I) -> std::optional<uint64_t> {
-    const uint32_t Value = offset(I);
-    if (PerCPU ? (int32_t(Value) >= 0 || Value > TextOffset)
-               : Value < TextOffset)
+    const va_t Linked = Symbols.linkedAddress(I);
+    if (Linked < Symbols.LinkText ||
+        (Symbols.Addresses == Encoding::AbsolutePerCPU &&
+         readLE<int32_t>(&Symbols.Offsets[I * 4]) >= 0))
       return std::nullopt;
-    return PerCPU ? TextOffset - Value : Value - TextOffset;
+    return Linked - Symbols.LinkText;
   };
   const auto address = [&](size_t I) -> std::optional<va_t> {
     const auto At = imageOffset(I);
@@ -606,7 +744,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     if (!Begin)
       return {InvalidVA, 0};
     size_t Next = I + 1;
-    while (Next < Count && offset(Next) == offset(I))
+    while (Next < Count &&
+           Symbols.linkedAddress(Next) == Symbols.linkedAddress(I))
       ++Next;
     const auto End = Next < Count ? address(Next) : std::nullopt;
     return {*Begin, End && *End > *Begin ? *End - *Begin : 0};
@@ -642,39 +781,59 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
 }
 
 std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
-                                         size_t End, const Tokens &Dictionary,
+                                         size_t Limit, const Tokens &Dictionary,
                                          va_t ImageBase, size_t TokenIndexEnd,
+                                         Layout Format,
                                          size_t SequenceBytes = 0) {
-  if (End < 8)
+  const size_t Alignment = Format.Alignment, Width = Format.MarkerWidth;
+  if (Limit < Alignment || Limit % Alignment)
     return std::nullopt;
-  size_t Start = End - 4;
-  unsigned Value = readLE<uint32_t>(&Bytes[Start]);
-  const unsigned Last = Value;
-  while (Value && Start >= 4) {
-    Start -= 4;
-    const unsigned Previous = readLE<uint32_t>(&Bytes[Start]);
+  const auto marker = [&](size_t At) -> uint64_t {
+    return Width == 8 ? readLE<uint64_t>(&Bytes[At])
+                      : readLE<uint32_t>(&Bytes[At]);
+  };
+  // Skip at most one alignment gap. The first marker itself is zero.
+  size_t End = Limit;
+  while (End > Limit - Alignment + Width && !marker(End - Width))
+    End -= Width;
+  size_t Start = End - Width;
+  uint64_t Value = marker(Start);
+  const uint64_t Last = Value;
+  while (Value && Start >= Width) {
+    Start -= Width;
+    const auto Previous = marker(Start);
     if (Previous >= Value)
       return std::nullopt;
     Value = Previous;
   }
-  if (Value || Start % 8 || Start < Last + uint64_t(16))
+  if (Value || Start % Alignment || Last > Start ||
+      Start - Last < 2 * Alignment)
     return std::nullopt;
-  const size_t NumMarkers = (End - Start) / 4;
+  const size_t NumMarkers = (End - Start) / Width;
   const size_t MinCount = (NumMarkers - 1) * MarkerStride + 1;
   // The last marker points at the final group of at most 256 names, each
   // with a one- or two-byte length. Only this interval can contain the count.
   const size_t BeforeGroup = Start - Last;
-  const size_t LegacyNameBytes = MarkerStride * 256 + 15;
+  const size_t Padding = 2 * Alignment - 1;
+  const size_t LegacyNameBytes = MarkerStride * 256 + Padding;
   const size_t Min =
       BeforeGroup -
-      std::min(BeforeGroup, MarkerStride * (KernelNameLength + 2) + 15);
-  for (size_t At = llvm::alignDown(BeforeGroup - 8, 8); At >= 8 && At >= Min;
-       At -= 8) {
-    const uint64_t Count = readLE<uint64_t>(&Bytes[At]);
-    if (Count < MinCount || Count - MinCount >= MarkerStride)
+      std::min(BeforeGroup, MarkerStride * (KernelNameLength + 2) + Padding);
+  for (size_t At = llvm::alignDown(BeforeGroup - Alignment, Alignment);
+       At >= Alignment && At >= Min; At -= Alignment) {
+    const size_t Count = readLE<uint32_t>(&Bytes[At]);
+    if (Count < MinCount || Count - MinCount >= MarkerStride ||
+        !llvm::all_of(
+            Bytes.slice(At + 4, Alignment - 4), [](uint8_t B) { return !B; }))
       continue;
+    if (Alignment == Compact.Alignment) {
+      if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
+                                 Format, /*Extended=*/true, TokenIndexEnd))
+        return Found;
+      continue;
+    }
     if (SequenceBytes) {
-      if (llvm::alignTo(3 * Count, 8) != SequenceBytes)
+      if (llvm::alignTo(3 * Count, Alignment) != SequenceBytes)
         continue;
     } else {
       const auto HasSpan = [Count](const KernelSymbols &Symbols) {
@@ -682,23 +841,24 @@ std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
       };
       std::optional<KernelSymbols> Legacy;
       if (BeforeGroup - At <= LegacyNameBytes) {
-        Legacy = readNames(Bytes, Dictionary, At, Start, ImageBase,
+        Legacy = readNames(Bytes, Dictionary, At, Start, ImageBase, Format,
                            /*Extended=*/false, std::nullopt);
-        // Zero padding before a modern name stream can pass every ordered
-        // offset check as a table of aliases. Prefer a real address span.
         if (Legacy && (Count == 1 || HasSpan(*Legacy)))
           return Legacy;
       }
-      // Modern kernels write relative offsets and their base after the
-      // token index, with the name count and stream first.
-      if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
-                                 /*Extended=*/true, TokenIndexEnd);
+      if (Alignment == Wide.Alignment)
+        continue;
+      // Padding before a modern name stream may look like an entire
+      // legacy table of aliases. Prefer a real span after the token index.
+      if (auto Found =
+              readNames(Bytes, Dictionary, At, Start, ImageBase, Format,
+                        /*Extended=*/true, TokenIndexEnd);
           Found && (!Legacy || HasSpan(*Found)))
         return Found;
       if (Legacy)
         return Legacy;
     }
-    if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
+    if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase, Format,
                                /*Extended=*/true, std::nullopt))
       return Found;
   }
@@ -729,25 +889,17 @@ std::optional<KernelSymbols> readIndexedNames(llvm::ArrayRef<uint8_t> Bytes,
         (NumMarkers > 1 && !readLE<uint32_t>(&Bytes[Markers + 4])) ||
         (End != Sequence && readLE<uint32_t>(&Bytes[End])))
       continue;
-    auto Found =
-        readMarkers(Bytes, End, Dictionary, ImageBase, TokenIndexEnd, Size);
+    auto Found = readMarkers(Bytes, Sequence, Dictionary, ImageBase,
+                             TokenIndexEnd, Standard, Size);
     if (!Found)
       continue;
 
     // This gap is evidence for a name index only if it contains a permutation.
-    const size_t Count = Found->Offsets.size() / 4;
+    const size_t Count = Found->count();
     const auto Padding = Bytes.slice(Sequence + 3 * Count, Size - 3 * Count);
     if (llvm::any_of(Padding, [](uint8_t B) { return B != 0; }))
       continue;
-    llvm::BitVector Seen(Count);
-    for (size_t At = Sequence; At < Sequence + 3 * Count; At += 3) {
-      const unsigned Index = (unsigned(Bytes[At]) << 16) |
-                             (unsigned(Bytes[At + 1]) << 8) | Bytes[At + 2];
-      if (Index >= Count || Seen.test(Index))
-        break;
-      Seen.set(Index);
-    }
-    if (Seen.all())
+    if (validNameIndex(Bytes.slice(Sequence, Size), Count))
       return Found;
   }
   return std::nullopt;
@@ -755,16 +907,29 @@ std::optional<KernelSymbols> readIndexedNames(llvm::ArrayRef<uint8_t> Bytes,
 
 } // namespace
 
+size_t KernelSymbols::count() const {
+  return Offsets.size() / (Addresses == Encoding::Absolute ? 8 : 4);
+}
+
+size_t KernelSymbols::marker(size_t Group) const {
+  const auto *At = &Markers[Group * MarkerWidth];
+  return MarkerWidth == 8 ? readLE<uint64_t>(At) : readLE<uint32_t>(At);
+}
+
 va_t KernelSymbols::linkedAddress(size_t Index) const {
-  const uint32_t Encoded = readLE<uint32_t>(&Offsets[Index * 4]);
-  if (AbsolutePerCPU && int32_t(Encoded) >= 0)
-    return Encoded;
-  return RelativeBase + (AbsolutePerCPU ? ~Encoded : Encoded);
+  if (Addresses == Encoding::Absolute)
+    return readLE<uint64_t>(&Offsets[Index * 8]);
+  const uint32_t Word = readLE<uint32_t>(&Offsets[Index * 4]);
+  if (Addresses == Encoding::PCRelative)
+    return RelativeBase + Index * 4 + int32_t(Word);
+  if (Addresses == Encoding::AbsolutePerCPU)
+    return int32_t(Word) >= 0 ? Word : RelativeBase + ~Word;
+  return RelativeBase + Word;
 }
 
 void KernelSymbols::forEachAddress(
     llvm::function_ref<void(va_t, va_t, KernelAddressKind)> Visit) const {
-  const size_t Count = Offsets.size() / 4;
+  const size_t Count = count();
   size_t Pos = 0;
   for (size_t I = 0; I < Count;) {
     const va_t Start = linkedAddress(I);
@@ -797,7 +962,7 @@ void KernelSymbols::forEachAddress(
 std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
   if (Address < ImageBase || Address - ImageBase > InvalidVA - LinkText)
     return std::nullopt;
-  const size_t Count = Offsets.size() / 4;
+  const size_t Count = count();
   const va_t LinkAddress = LinkText + (Address - ImageBase);
   // Search by index so the time bound and integer type are independent of
   // a standard library's numeric iterator category and difference type.
@@ -818,7 +983,7 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
   while (First && linkedAddress(First - 1) == Begin)
     --First;
   const size_t Group = First / MarkerStride;
-  size_t Pos = readLE<uint32_t>(&Markers[Group * 4]);
+  size_t Pos = marker(Group);
   for (size_t I = Group * MarkerStride; I < Next; ++I) {
     const auto Encoded = nextEncodedName(Names, Pos, ExtendedNameLengths);
     if (I < First)
@@ -841,22 +1006,31 @@ std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase) {
   const llvm::StringRef File = llvm::toStringRef(Bytes);
   Tokens Dictionary;
-  for (size_t I = 8; I + 512 <= Bytes.size(); I += 8) {
-    if (readLE<uint16_t>(&Bytes[I]) || !readLE<uint16_t>(&Bytes[I + 2]))
+  for (size_t I = 8; I + 512 <= Bytes.size(); I += 4) {
+    const auto First = readLE<uint32_t>(&Bytes[I]);
+    if ((First & 0xffff) || !First || (First >> 16) > KernelNameLength + 1)
       continue;
     const auto Start = readTokens(File, I, Dictionary);
     if (!Start || *Start < 8)
       continue;
-    if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase, I + 512))
-      return Found;
-    // An odd number of u32 markers leaves four alignment bytes.
-    if (readLE<uint32_t>(&Bytes[*Start - 4]) == 0)
-      if (auto Found =
-              readMarkers(Bytes, *Start - 4, Dictionary, ImageBase, I + 512))
+    if (I % Standard.Alignment == 0 && *Start % Standard.Alignment == 0) {
+      if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
+                                   I + 512, Standard))
         return Found;
+      if (I % Wide.Alignment == 0)
+        if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
+                                     I + 512, Wide))
+          return Found;
+    }
     if (auto Found =
-            readIndexedNames(Bytes, *Start, Dictionary, ImageBase, I + 512))
+            readMarkers(Bytes, *Start, Dictionary, ImageBase, I + 512, Compact))
       return Found;
+    // Only the indexed writer requires a backwards search for the
+    // permutation. Try fixed-position marker tables first.
+    if (I % Standard.Alignment == 0 && *Start % Standard.Alignment == 0)
+      if (auto Found =
+              readIndexedNames(Bytes, *Start, Dictionary, ImageBase, I + 512))
+        return Found;
   }
   return std::nullopt;
 }

@@ -52,7 +52,7 @@ struct KernelSymbols {
   std::optional<Symbol> KVMHostTable;
   std::vector<Symbol> KVMHostHandlers;
   std::optional<va_t> RelaStart, RelaEnd;
-  size_t RelativeBaseField = 0;
+  std::optional<size_t> RelativeBaseField;
 
   /// The candidate text symbol containing an alternatives site or target.
   /// These validated views borrow the file bytes only during loading.
@@ -62,10 +62,14 @@ struct KernelSymbols {
   void forEachAddress(
       llvm::function_ref<void(va_t, va_t, KernelAddressKind)> Visit) const;
   va_t linkedAddress(size_t Index) const;
+  size_t count() const;
+  size_t marker(size_t Group) const;
   llvm::ArrayRef<uint8_t> Offsets, Names, Markers;
   std::array<llvm::StringRef, 256> Tokens;
   va_t ImageBase = 0, LinkText = 0, RelativeBase = 0;
-  bool AbsolutePerCPU = false;
+  enum class Encoding { Relative, AbsolutePerCPU, Absolute, PCRelative };
+  Encoding Addresses = Encoding::Relative;
+  unsigned MarkerWidth = 4;
   bool ExtendedNameLengths = false;
 };
 
@@ -93,7 +97,7 @@ inline bool isLinkerAddress(llvm::StringRef Name) {
 
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 
-/// Locate the base-relative kallsyms layout in a linked arm64 boot Image.
+/// Locate the embedded kallsyms layout in a linked arm64 boot Image.
 /// Returned addresses use the Image load base, including for an EFI stub.
 std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase);

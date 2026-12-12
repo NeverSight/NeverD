@@ -16,7 +16,22 @@ For a flat Image or its EFI wrapper, check the kallsyms address encoding,
 symbol length encoding and marker offsets before rebasing from the boot header.
 The reader handles base-relative offsets before the names or after the token
 index, including complemented offsets for absolute per-CPU tables and the
-extended two-byte name lengths.
+extended two-byte name lengths. Compare the writer in the matching source
+tree, not just the release number. Check [early absolute tables](https://github.com/torvalds/linux/blob/v4.4/scripts/kallsyms.c)
+with 256-byte alignment and eight-byte markers. For [packed tables](https://github.com/torvalds/linux/blob/v7.0/scripts/kallsyms.c)
+use each offset word's own address and check the trailing three-byte
+permutation. Do not invent a relative-base pointer. If `_text` is absent,
+check the boot branch against `primary_entry` or `stext`, then bound the
+rebased text interval. A legacy banner match must identify one aligned
+origin. Test a second plausible banner and a displaced entry as negatives.
+
+For real samples record the exact banner, configuration where available,
+and Image hash. Compare each selected range to PT_LOAD bytes in the matching
+vmlinux. For distribution Images without an ELF, use independent symbol
+offsets and report the missing comparison. Keep release candidates separate
+from released GKI builds. Launch the CLI on isolated symlinks so loader
+overrides do not persist in a user's project.
+
 Decode each signed displacement from its own field in the 12-byte record.
 Check both lengths, the capability and every control instruction. Follow the
 original and relocated replacement CFG separately before checking their
@@ -36,9 +51,17 @@ the definition and the tail caller on both C routes. [Kernel cache declarations]
 
 Check page clear and copy routines for the same cursor issue. Confirm the
 kernel release from its named `linux_banner` when an internal declaration
-varies between versions. Android common through 6.18 keeps one argument
-for `check_and_switch_context`. Retain an unrecognized banner as a control
+varies between versions. [Linux 5.9](https://github.com/torvalds/linux/blob/v5.9/arch/arm64/mm/context.c)
+dropped the CPU argument to `check_and_switch_context`. Test 5.8 as the
+two-argument control. Retain an unrecognized banner as a control
 and check the version-specific result of `__apply_alternatives`. [Kernel page declarations](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/include/asm/page.h)
+
+For `clear_page`, `copy_page`, `__memset`, `__memcpy` and `__memmove`,
+check the MOPS path and the scalar fallback. Reassemble HighC and both
+LLVMC optimization modes. Compare all three consecutive SET or CPY words,
+including register and option fields. A flag read, a scalar store or any
+other instruction between stages is a failure. Check the patch site, NOP
+replacement and capability in the object as well as the return type.
 
 Run the address-relocated regression from the repository root. On an available
 kernel Image, inspect the CFG from the public entry, then decompile that entry
@@ -131,6 +154,11 @@ zero padding before the name stream and offsets after the token index.
 Verify automatic platform selection separately from a manual override.
 For references past the last segment, compare the boot allocation size
 to `_end` before extending the source storage span.
+For a signed EFI stub, compare the certificate directory's file offset
+and size with `_edata` and EOF. Never zero over a certificate. If a text-only
+table lacks BSS bounds, check the final writable section's file and virtual
+coordinates against the flat Image. Mismatched allocation sizes, truncated
+payloads and unexplained suffixes must not create a zero-fill segment.
 
 In `debug_kinfo_probe`, distinguish the indirect load of the kallsyms
 base from direct address formation for `_text` and `_einittext`. Inspect
@@ -147,6 +175,11 @@ HighC, LLVM C and LLVM C O0 with two distinct layouts. Change the load
 address and runtime offset independently when executing the result. Include
 a missing boot signature and an unrelated label at the same address to
 exercise refusal of unproved page fragments.
+
+For `__primary_switched`, distinguish a tail branch to `start_kernel`
+from a call with a fatal BRK backstop. Check a text-only build where
+unnamed replacement storage follows the BRK. A resumable warning is a
+negative control: the immediate alone never proves a fatal transfer.
 
 For a boot continuation ending in `br Xn`, verify the page symbol and
 branch in the generated assembly. A linker reservation can prove the
@@ -247,11 +280,15 @@ Trace the idle calls through both the main loop and split cold blocks.
 The idle tick and deferred RCU wakeup helpers, `cpuhp_report_idle_dead`
 and `default_idle_call` take no arguments and return void. Check
 `kernel/smp.c` for the signature of `flush_smp_call_function_queue`. Its
-private 5.10 and 5.15 implementation takes `warn_cpu_offline`. The public
-6.1 through 6.18 implementation takes no arguments. Exercise both forms on
+private implementation through 5.18 takes `warn_cpu_offline`. The public
+wrapper from [5.19](https://github.com/torvalds/linux/blob/v5.19/kernel/smp.c)
+takes no arguments. Exercise both forms on
 flat and linked inputs, including LLVM C at O0.
 
-For `cpuidle_select`, follow x2 from the stack byte initialized before
+For `cpuidle_select`, compare the two-argument
+[4.16](https://github.com/torvalds/linux/blob/v4.16/drivers/cpuidle/cpuidle.c)
+form with [4.17](https://github.com/torvalds/linux/blob/v4.17/drivers/cpuidle/cpuidle.c)
+and later. In the latter, follow x2 from the stack byte initialized before
 the call to the reload after it. A governor callback can change that byte.
 Check all three arguments and the conditional call to
 `tick_nohz_idle_retain_tick` in optimized LLVM C as well. With an omitted
@@ -310,6 +347,14 @@ When GCC shrink-wraps a register save, inspect the stack-check failure edge
 for a second spill into the same frame slot immediately before the fatal
 zero-argument call. Verify the saves and restores along the returning paths
 before attributing a missing incoming register value to the function ABI.
+Exercise a loop backedge as well as a straight-line path. A terminal
+resave must match the slot, width and register, with no later reload or
+edge back into the loop.
+Also check a separate direct save on an optional path before the loop.
+For each restore find a dominating save. Forward the entry register, not a
+loop PHI that is out of scope on the optional path. Repeat with a different
+register in the same slot and with an observable restored value. Neither
+control may lose its stores.
 
 Reassemble the physical source at O0 and O2. Check the original instruction
 words, writeback forms, replacement bytes and capability in `.altinstructions`.
@@ -324,8 +369,8 @@ standalone link supplies those labels at the corresponding mapped destinations.
 [Linux suspend and resume](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/sleep.S)
 
 ```sh
-python3 scripts/build.py build-release --target neverd
-ctest --test-dir build-release -R '^(NeverDArm64LinuxAlternatives|NeverDAArch64ShadowCallStack)$' --output-on-failure
+python3 scripts/build.py build-release --target neverd NeverDMedPrologueSavesTests
+ctest --test-dir build-release -L '^(NeverDArm64LinuxAlternatives|NeverDArm64LinuxAddresses|NeverDAArch64ShadowCallStack|NeverDMedPrologueSavesTests)$' --output-on-failure
 ```
 
 Reassemble a scalar example and execute both the original and relocated
