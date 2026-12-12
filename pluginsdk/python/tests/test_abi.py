@@ -16,6 +16,17 @@ from scripts.check_python_plugin_sdk import (
 
 
 class ABIInventoryTests(unittest.TestCase):
+    def test_object_inspector_preserves_the_owned_report_pointer(self) -> None:
+        from neverd_plugin import abi
+
+        spec = abi.FUNCTION_SPECS["neverd_object_inspector_json_v1"]
+        self.assertIs(spec.ownership, abi.Ownership.OWNED_STRING)
+        self.assertIs(spec.restype, ctypes.c_void_p)
+        self.assertEqual(
+            spec.argtypes,
+            (ctypes.c_char_p, ctypes.c_char_p, abi.CancelProbeCallback, ctypes.c_void_p),
+        )
+
     def test_continuation_source_preserves_both_owned_addresses(self) -> None:
         from neverd_plugin import abi
 

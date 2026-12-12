@@ -2985,6 +2985,107 @@
       }
     },
     {
+      "id": "analysis.object-inspector",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "object",
+      "targets": [
+        "Local artifacts and profiles listed in the Object Inspector release matrix"
+      ],
+      "docs": [
+        "docs/object-inspector.md"
+      ],
+      "limitations": [
+        "Each profile lists inspection, extraction, preview and write support separately. Raw inputs require an explicit map.",
+        "A plan binds to the input hash and selected profile. Exports require a new destination and leave the original unchanged."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.RegisteredLoaderRowsHaveAnInspectorDisposition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.NotePlanReparsesAndPreservesTheRestOfTheFile",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.CancelledPlanLeavesDestinationAbsent",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_object_inspector_json_v1"
+        ],
+        "python": [],
+        "cli": [
+          "neverd objdump",
+          "neverd objdump --bytes",
+          "neverd objdump --capabilities",
+          "neverd objdump --contract",
+          "neverd objdump --descending",
+          "neverd objdump --extract",
+          "neverd objdump --filter",
+          "neverd objdump --hardfork",
+          "neverd objdump --headers",
+          "neverd objdump --initializer",
+          "neverd objdump --input-kind",
+          "neverd objdump --json",
+          "neverd objdump --limit",
+          "neverd objdump --member",
+          "neverd objdump --o",
+          "neverd objdump --offset",
+          "neverd objdump --profile",
+          "neverd objdump --range",
+          "neverd objdump --raw-arch",
+          "neverd objdump --raw-map",
+          "neverd objdump --relocations",
+          "neverd objdump --section",
+          "neverd objdump --sections",
+          "neverd objdump --segment",
+          "neverd objdump --segments",
+          "neverd objdump --slice",
+          "neverd objdump --sort",
+          "neverd objdump --symbols",
+          "neverd objdump --table",
+          "neverd objedit",
+          "neverd objedit --apply",
+          "neverd objedit --contract",
+          "neverd objedit --hardfork",
+          "neverd objedit --input-kind",
+          "neverd objedit --new-plan",
+          "neverd objedit --o",
+          "neverd objedit --plan",
+          "neverd objedit --profile",
+          "neverd objedit --slice"
+        ],
+        "json": [
+          "neverd_object_inspector_json_v1"
+        ]
+      }
+    },
+    {
       "id": "model.offline-artifact-scan",
       "kind": "analysis",
       "status": "experimental",
