@@ -15,6 +15,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/support/GraphCycles.h"
@@ -484,19 +485,15 @@ public:
   /// Evidence is tied to the original direct transfer. A changed target,
   /// a prototype or an omitted callee cannot prove the argument unused.
   bool tailIgnores(const MedOp &Op, uint64_t Register, uint16_t Bytes) const {
-    if (!Op.IsTailCall || Op.Opcode != NdOp::CALL || !Op.CallSiteId ||
-        !Op.NumInputs || !Op.Inputs[0].isConst() || Op.SourceCallHint)
+    if (!Op.IsTailCall)
       return false;
-    const auto It = Func.CallUnreadRegisters.find(Op.CallSiteId);
-    if (It == Func.CallUnreadRegisters.end() ||
-        It->second.Target != Op.Inputs[0].ConstVal ||
-        It->second.Instruction != Op.Addr ||
-        It->second.OriginSeq != Op.OriginSeq)
+    const uint32_t Unread = armUnreadArgumentWords(Func, Op);
+    if (!Unread)
       return false;
     const auto &TRI = getTargetRegInfo(Arch::ARM);
     for (const auto &[K, Reg] : llvm::enumerate(TRI.IntParamRegs))
       if (Reg == Register && Bytes <= TRI.PointerSize)
-        return (It->second.Families & (uint32_t{1} << K)) != 0;
+        return (Unread & (uint32_t{1} << K)) != 0;
     return false;
   }
 

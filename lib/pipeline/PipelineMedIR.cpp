@@ -32,6 +32,7 @@
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -980,7 +981,8 @@ private:
 /// callee keeps its parameters.
 void collectUnobservedArguments(
     MedFunc &Func, const std::map<va_t, const MedFunc *> &Callees,
-    const BinaryImage &Image, std::map<va_t, std::set<unsigned>> &Unread,
+    const BinaryImage &Image, const std::map<va_t, va_t> &ArgumentSources,
+    std::map<va_t, std::set<unsigned>> &Unread,
     std::vector<std::pair<MedCallInfo *, size_t>> &Unobserved) {
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const size_t Registers =
@@ -993,7 +995,15 @@ void collectUnobservedArguments(
         Call.ArgumentsInCalleeRegisterOrder || Call.ArgumentsFromPrototype ||
         Call.FloatingRegisterArgCount > 0 || Call.BlockId < 0 || Call.OpIdx < 0)
       continue;
-    const auto Callee = Callees.find(Call.TargetAddr);
+    // A linked ARM call can name a PLT stub for the image's own routine.
+    // Use the same binding as argument recovery, but still check the call
+    // instruction against the actual target below.
+    const va_t Entry =
+        Image.Arch == Arch::ARM && Image.isELF()
+            ? importOwnRoutine(Image, &ArgumentSources, Call.TargetAddr)
+                  .value_or(Call.TargetAddr)
+            : Call.TargetAddr;
+    const auto Callee = Callees.find(Entry);
     if (Callee == Callees.end() ||
         Callee->second->Params.size() != Call.Args.size() ||
         Call.IntegerRegisterArgCount !=
@@ -1050,7 +1060,7 @@ void collectUnobservedArguments(
         Bound = bound();
       if (!*Bound)
         break;
-      auto [Proof, Missing] = Unread.try_emplace(Call.TargetAddr);
+      auto [Proof, Missing] = Unread.try_emplace(Entry);
       if (Missing) {
         size_t ProofWork = limits::ir::kSourceEntrySpillWork;
         Proof->second = unreadArgumentPositions(Body, Image, ProofWork);
@@ -1126,7 +1136,9 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     std::map<va_t, std::set<unsigned>> Unread;
     std::vector<std::pair<MedCallInfo *, size_t>> Unobserved;
     for (MedFunc &Func : Result.MedFuncs)
-      collectUnobservedArguments(Func, Callees, Image, Unread, Unobserved);
+      collectUnobservedArguments(Func, Callees, Image,
+                                 Result.callArgumentSources(), Unread,
+                                 Unobserved);
     for (const auto &[Call, Position] : Unobserved)
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);

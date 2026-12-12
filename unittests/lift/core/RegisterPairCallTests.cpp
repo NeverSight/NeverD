@@ -111,12 +111,14 @@ TEST_F(RegisterPairCall, ARMLoopMergeOfAnUnreadHighWordDoesNotProveAPair) {
     SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
     const auto C = source(
         fs::path(TEST_OBJ_DIR) / "test_register_pair_returns_arm.o", LLVM);
-    for (const char *Name : {"scalar_loop_step", "unused_loop_step"}) {
+    for (const char *Name :
+         {"scalar_loop_step", "unused_loop_step", "ignored_high_step"}) {
       const auto Body = definition(C, Name);
       ASSERT_FALSE(Body.empty()) << Name << "\n" << C;
       EXPECT_FALSE(returnsPair(Body)) << Body;
     }
-    for (const char *Name : {"pair_loop_step", "pair_upper_step"})
+    for (const char *Name :
+         {"pair_loop_step", "pair_upper_step", "carried_high_step"})
       EXPECT_TRUE(returnsPair(definition(C, Name))) << Name << "\n" << C;
     EXPECT_NE(definition(C, "pair_upper_loop").find(">> "), std::string::npos)
         << C;

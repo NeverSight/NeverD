@@ -2207,8 +2207,7 @@ MedFunc LowToMedConverter::convertFunction(
           }
         }
       if (CallUnreadGPRs &&
-          ((TheArch == Arch::X64 && !TailCall) ||
-           (TheArch == Arch::ARM && TailCall)) &&
+          ((TheArch == Arch::X64 && !TailCall) || TheArch == Arch::ARM) &&
           LOp.Opcode == NdOp::CALL && MOp.Opcode == NdOp::CALL &&
           LOp.NumInputs && LOp.Inputs[0].isConst() && MOp.NumInputs &&
           MOp.Inputs[0].isConst() &&

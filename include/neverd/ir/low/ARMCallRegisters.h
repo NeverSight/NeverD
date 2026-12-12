@@ -18,6 +18,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <map>
+#include <set>
 
 namespace neverd {
 
@@ -28,6 +29,22 @@ namespace neverd {
 std::map<va_t, GPRFamilyMask>
 armUnreadTailArguments(llvm::ArrayRef<LowFunc> Functions,
                        llvm::function_ref<LowFunc(va_t)> ReadOmitted);
+
+/// The second ARM32 argument word shares R1 with the high result word.
+inline constexpr GPRFamilyMask kARMHighWordArgument = GPRFamilyMask{1} << 1;
+
+/// Extend the direct-callee facts with entries that overwrite R1 before
+/// any read or return, including through a further direct call. A restricted
+/// run can supply the bodies of omitted direct targets, one level deep.
+void addARMHighWordOverwrites(
+    llvm::ArrayRef<LowFunc> Functions, std::map<va_t, GPRFamilyMask> &Unread,
+    llvm::function_ref<LowFunc(va_t)> ReadOmitted = nullptr);
+
+/// Direct calls whose continuations overwrite their R1 result on all paths.
+/// Overwrites checks an implicit use at the next direct call.
+std::set<va_t>
+armUnreadHighResultSites(const LowFunc &F,
+                         llvm::function_ref<bool(const LowOp &)> Overwrites);
 
 } // namespace neverd
 

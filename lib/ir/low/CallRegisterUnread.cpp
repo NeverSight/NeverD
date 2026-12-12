@@ -18,6 +18,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <deque>
 #include <map>
@@ -314,7 +315,196 @@ bool armArgumentEffect(const LowFunc &Func, LocalRegisterEffect &Effect,
   return true;
 }
 
+/// The high result word of an ARM32 call is also the second argument word
+/// of the next call. Prove it overwritten before any read, including a
+/// return that might forward it. An overwrite on just one path is not enough.
+class ARMHighWordFlow {
+  struct Node {
+    unsigned Missing = 0;
+    bool Proved = false;
+    llvm::SmallVector<size_t, 2> Users;
+  };
+  // Unknown never becomes ready. A full write is the only seed.
+  static constexpr size_t Unknown = 0, Written = 1;
+  std::vector<Node> Nodes{2};
+  size_t Budget = limits::ir::kCallRegisterUnreadWork;
+
+  size_t newNode() {
+    Nodes.emplace_back();
+    return Nodes.size() - 1;
+  }
+
+  void require(size_t User, size_t Input) {
+    ++Nodes[User].Missing;
+    Nodes[Input].Users.push_back(User);
+  }
+
+public:
+  size_t entry() { return newNode(); }
+  bool admit(size_t Count) { return charge(Budget, Count); }
+
+  /// A block's entry and the continuation of each direct call depend on the
+  /// first access ahead of them. Stop at an implicit use, even for a callee
+  /// with no inferred source arguments.
+  bool add(const LowFunc &F, size_t Entry,
+           llvm::function_ref<size_t(const LowOp &)> Callee,
+           llvm::function_ref<void(va_t, size_t)> Record) {
+    const auto &TRI = getTargetRegInfo(Arch::ARM);
+    const auto Reg = TRI.IntReturnReg2;
+    const auto Bytes = TRI.integerReturnWordBytes();
+    if (F.Blocks.empty() || F.Blocks.front().StartAddr != F.Entry)
+      return true;
+    if (!charge(Budget, F.Blocks.size()))
+      return false;
+    llvm::DenseMap<int, size_t> Ids;
+    for (const auto &B : F.Blocks)
+      if (!Ids.try_emplace(B.Id, newNode()).second)
+        return true;
+    require(Entry, Ids.lookup(F.Blocks.front().Id));
+    for (const auto &B : F.Blocks) {
+      if (!B.ExceptionalSuccs.empty() || !B.hasInstructionBoundaries())
+        continue;
+      if (!charge(Budget, B.Succs.size()) ||
+          !charge(Budget, B.InstructionBoundaries.size()) ||
+          !charge(Budget, B.Ops.size()))
+        return false;
+      const auto &Last = B.InstructionBoundaries.back();
+      size_t Next = Unknown;
+      if (!B.Succs.empty() &&
+          (B.Succs.size() == 2 ||
+           !hasLowInstructionControlFlag(
+               Last.ControlFlags, LowInstructionControlFlag::Conditional))) {
+        Next = newNode();
+        for (int S : B.Succs)
+          require(Next, Ids.lookup(S));
+      }
+      for (const auto &Insn : llvm::reverse(B.InstructionBoundaries)) {
+        const auto Ops = checkedInstructionOperations(B, Insn);
+        if (!Ops || Insn.Control == LowInstructionControl::Terminator) {
+          Next = Unknown;
+          continue;
+        }
+        const bool Guarded = hasLowInstructionControlFlag(
+            Insn.ControlFlags, LowInstructionControlFlag::Conditional);
+        for (const auto &Op : llvm::reverse(*Ops)) {
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+              Op.Inputs[0].isConst()) {
+            if (Next != Unknown &&
+                Insn.Control != LowInstructionControl::TailCall)
+              Record(Op.Addr, Next);
+            Next = Guarded ? Unknown : Callee(Op);
+            continue;
+          }
+          if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+              Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
+              Op.Opcode == NdOp::INTRINSIC) {
+            Next = Unknown;
+            continue;
+          }
+          if (!Guarded && Op.Output.isReg() && Op.Output.Offset == Reg &&
+              Op.Output.Size == Bytes)
+            Next = Written;
+          for (unsigned I = 0; I < Op.NumInputs; ++I) {
+            const auto &V = Op.Inputs[I];
+            if (V.isReg() && V.Size && V.Offset < Reg + Bytes &&
+                (V.Offset >= Reg || Reg - V.Offset < V.Size))
+              Next = Unknown;
+          }
+        }
+      }
+      require(Ids.lookup(B.Id), Next);
+    }
+    return true;
+  }
+
+  /// Each dependency is visited once. A cycle alone proves nothing.
+  void solve() {
+    std::vector<size_t> Ready{Written};
+    while (!Ready.empty()) {
+      const size_t Id = Ready.back();
+      Ready.pop_back();
+      Nodes[Id].Proved = true;
+      for (size_t User : Nodes[Id].Users)
+        if (!--Nodes[User].Missing)
+          Ready.push_back(User);
+    }
+  }
+
+  bool proved(size_t Id) const { return Nodes[Id].Proved; }
+
+  static size_t known(bool Overwritten) {
+    return Overwritten ? Written : Unknown;
+  }
+};
+
 } // namespace
+
+void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
+                              std::map<va_t, GPRFamilyMask> &Unread,
+                              llvm::function_ref<LowFunc(va_t)> ReadOmitted) {
+  ARMHighWordFlow Flow;
+  if (!Flow.admit(Functions.size()))
+    return;
+  llvm::DenseMap<va_t, size_t> Entries;
+  for (const LowFunc &F : Functions) {
+    const bool Complete =
+        !F.AnalysisOnly && lowBlocksShowEveryEntry(CallRegisterBodyView(F));
+    if (!Entries.try_emplace(F.Entry, Complete ? Flow.entry() : 0).second)
+      return;
+  }
+  // The operation budget also bounds the number of distinct direct targets.
+  // Never replace a known incomplete body or follow an omitted call
+  // recursively.
+  std::vector<va_t> Omitted;
+  const auto Target = [&](const LowOp &Op) {
+    const va_t Entry = Op.Inputs[0].Offset;
+    if (!ReadOmitted)
+      return Entries.lookup(Entry);
+    auto [It, Added] = Entries.try_emplace(Entry, 0);
+    if (Added) {
+      It->second = Flow.entry();
+      Omitted.push_back(Entry);
+    }
+    return It->second;
+  };
+  for (const LowFunc &F : Functions)
+    if (const auto Id = Entries.lookup(F.Entry))
+      if (!Flow.add(F, Id, Target, [](va_t, size_t) {}))
+        return;
+  const auto Known = [&](const LowOp &Op) {
+    return Entries.lookup(Op.Inputs[0].Offset);
+  };
+  for (va_t Entry : Omitted) {
+    const LowFunc F = ReadOmitted(Entry);
+    if (F.Entry == Entry && !F.Blocks.empty() && !F.AnalysisOnly &&
+        lowBlocksShowEveryEntry(CallRegisterBodyView(F)) &&
+        !Flow.add(F, Entries.lookup(Entry), Known, [](va_t, size_t) {}))
+      return;
+  }
+  Flow.solve();
+  for (auto [Entry, Id] : Entries)
+    if (Flow.proved(Id))
+      Unread[Entry] |= kARMHighWordArgument;
+}
+
+std::set<va_t>
+armUnreadHighResultSites(const LowFunc &F,
+                         llvm::function_ref<bool(const LowOp &)> Overwrites) {
+  ARMHighWordFlow Flow;
+  std::vector<std::pair<va_t, size_t>> Sites;
+  const auto Target = [&](const LowOp &Op) {
+    return ARMHighWordFlow::known(Overwrites(Op));
+  };
+  const auto Record = [&](va_t At, size_t Id) { Sites.emplace_back(At, Id); };
+  if (!Flow.add(F, Flow.entry(), Target, Record))
+    return {};
+  Flow.solve();
+  std::set<va_t> Unread;
+  for (auto [At, Id] : Sites)
+    if (Flow.proved(Id))
+      Unread.insert(At);
+  return Unread;
+}
 
 std::map<va_t, GPRFamilyMask>
 proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {

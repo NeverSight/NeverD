@@ -4970,21 +4970,23 @@ bool computeCallRegisterEffects(
     setOmittedImportArguments(Img, Dbg, PointerCallees, ExportStarts,
                               KeptImportCounts, Result);
     if (Img.Arch == Arch::ARM) {
-      // For a restricted run read just the direct tail destinations. The
-      // proof never adds an omitted callee to the functions to be emitted.
+      // Inspect the direct targets omitted by a restricted run without
+      // adding them to the functions to be emitted.
       std::optional<Decoder> ArmDecoder;
-      Result.CallUnreadGPRs =
-          armUnreadTailArguments(Result.LowFuncs, [&](va_t Entry) -> LowFunc {
-            if (!FuncEntries.count(Entry) || Img.findImportAt(Entry) ||
-                Img.isImportStubAt(Entry) ||
-                !Img.hasExecutableCodeOwnerAt(Entry, CodeOwnerIndex))
-              return {};
-            if (!ArmDecoder && !ArmDecoder.emplace().init(Img)) {
-              ArmDecoder.reset();
-              return {};
-            }
-            return BuildCallee(*ArmDecoder, Entry);
-          });
+      const auto ReadOmitted = [&](va_t Entry) -> LowFunc {
+        if (!FuncEntries.count(Entry) || Img.findImportAt(Entry) ||
+            Img.isImportStubAt(Entry) ||
+            !Img.hasExecutableCodeOwnerAt(Entry, CodeOwnerIndex))
+          return {};
+        if (!ArmDecoder && !ArmDecoder.emplace().init(Img)) {
+          ArmDecoder.reset();
+          return {};
+        }
+        return BuildCallee(*ArmDecoder, Entry);
+      };
+      auto Unread = armUnreadTailArguments(Result.LowFuncs, ReadOmitted);
+      addARMHighWordOverwrites(Result.LowFuncs, Unread, ReadOmitted);
+      Result.CallUnreadGPRs = std::move(Unread);
     }
     // Other architectures end here; AArch64 and i386 go on to the shared
     // effect collection below, which publishes only CallMayWriteGPRs.

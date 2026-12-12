@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "CSourceText.h"
 #include "NeverDLiftFixture.h"
 
 #include "neverd/backend/codegen/BinaryRewriter.h"
@@ -1180,6 +1181,77 @@ callee:
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->Mode, InstructionMode::MixedARMThumb);
+}
+
+TEST_F(ELFARM32ModeTest, OwnPLTBindingProvesOnlyUnreadArgumentGaps) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("pair_gap", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl word_sink
+.type word_sink,%function
+.thumb_func
+word_sink:
+  ldr r1, [r0]
+  strd r2, r3, [r1]
+  bx lr
+.size word_sink, .-word_sink
+
+.globl word_reader
+.type word_reader,%function
+.thumb_func
+word_reader:
+  str r1, [r0, #4]
+  ldr r1, [r0]
+  strd r2, r3, [r1]
+  bx lr
+.size word_reader, .-word_reader
+
+.macro caller name, target
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,lr}
+  mov r4, r0
+  bl external_step
+  mov r0, r4
+  movs r2, #23
+  movs r3, #7
+  bl \target
+  movs r0, #1
+  pop {r4,pc}
+.size \name, .-\name
+.endm
+caller pass_pair, word_sink
+caller pass_words, word_reader
+ )");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile", tmpFile("pair_gap.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (bool Read : {false, true}) {
+      const auto Start =
+          neverd::test::cDefinitionAt(C.out, Read ? "pass_words" : "pass_pair");
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find(Read ? "word_reader(" : "word_sink("),
+                std::string::npos)
+          << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") != std::string::npos, Read) << Body;
+      if (!Read)
+        EXPECT_NE(Body.find(", 0, 0x17, 7)"), std::string::npos) << Body;
+    }
+  }
 }
 
 // A mixed ARM/Thumb image pairs its ARM PLT with the imports as a

@@ -299,3 +299,50 @@ mixed_tail_store:
         strd r0, r1, [r4]
         pop {r4, pc}
         .size mixed_tail_store, .-mixed_tail_store
+
+// On the next iteration the first call in the step decides whether the
+// preceding high word is still observable.
+        .macro loop_word name, read
+        .globl \name\()_first
+        .type \name\()_first, %function
+        .thumb_func
+\name\()_first:
+        .if \read
+        adds r0, r0, r1
+        .endif
+        adds r0, #1
+        movs r1, #3
+        bx lr
+        .size \name\()_first, .-\name\()_first
+
+        .globl \name\()_step
+        .type \name\()_step, %function
+        .thumb_func
+\name\()_step:
+        push {r4, lr}
+        bl \name\()_first
+        adds r0, #2
+        movs r1, #7
+        pop {r4, pc}
+        .size \name\()_step, .-\name\()_step
+
+        .globl \name\()_loop
+        .type \name\()_loop, %function
+        .thumb_func
+\name\()_loop:
+        push {r4, lr}
+        mov r4, r0
+        movs r1, #1
+        b .Lcheck\@
+.Lcall\@:
+        mov r0, r4
+        bl \name\()_step
+.Lcheck\@:
+        subs r4, #1
+        bhi .Lcall\@
+        movs r1, #0
+        pop {r4, pc}
+        .size \name\()_loop, .-\name\()_loop
+        .endm
+        loop_word ignored_high, 0
+        loop_word carried_high, 1

@@ -130,6 +130,138 @@ TEST(CallRegisterUnread, ArmTailsRequireCompleteUnconditionalOverwrites) {
   }
 }
 
+TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
+  enum Variant {
+    BothOverwrite,
+    PartialWrite,
+    GuardedWrite,
+    EarlyRead,
+    GuardedCall,
+    MissingEdge,
+    MissingTarget,
+    Recursive,
+    Forwarded,
+    Exceptional
+  };
+  for (const auto V :
+       {BothOverwrite, PartialWrite, GuardedWrite, EarlyRead, GuardedCall,
+        MissingEdge, MissingTarget, Recursive, Forwarded, Exceptional}) {
+    SCOPED_TRACE(V);
+    LowFunc Caller, Callee;
+    Caller.Entry = 0x1000;
+    Callee.Entry = 0x2000;
+    auto Call = [](va_t At, va_t Target) {
+      LowOp Op;
+      Op.Addr = At;
+      Op.Opcode = NdOp::CALL;
+      Op.addInput(NdVar::address(Target, 4));
+      return Op;
+    };
+    auto Write = [](va_t At) {
+      LowOp Op;
+      Op.Addr = At;
+      Op.Opcode = NdOp::COPY;
+      Op.Output = NdVar::reg(armreg::R1, 4);
+      Op.addInput(NdVar::scalar(3, 4));
+      return Op;
+    };
+    auto Return = [](va_t At) {
+      LowOp Op;
+      Op.Addr = At;
+      Op.Opcode = NdOp::RETURN;
+      Op.addInput(NdVar::reg(armreg::LR, 4));
+      return Op;
+    };
+
+    // Both continuations of the first call must
+    // overwrite R1. One reaches another call through a branch.
+    Caller.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      Caller.Blocks[I].Id = I;
+      Caller.Blocks[I].StartAddr = Caller.Entry + 0x10 * I;
+    }
+    LowBlock &Start = Caller.Blocks[0];
+    LowOp Test;
+    Test.Addr = 0x1004;
+    Test.Opcode = NdOp::COND_BR;
+    Test.addInput(NdVar::address(0x1020, 4));
+    Test.addInput(NdVar::reg(armreg::ZFLAG, 1));
+    Start.Ops = {Call(0x1000, 0x3000), Test};
+    Start.InstructionBoundaries = {
+        {0x1000, 4, 0, 1, InstructionMode::Thumb, LowInstructionControl::Call},
+        {0x1004, 2, 1, 1, InstructionMode::Thumb, LowInstructionControl::Branch,
+         LowInstructionControlFlag::Conditional}};
+    Start.Succs = {1, 2};
+    if (V == MissingEdge)
+      Start.Succs.pop_back();
+    LowBlock &Left = Caller.Blocks[1];
+    Left.Ops = {Write(0x1010), Return(0x1012)};
+    Left.InstructionBoundaries = {{0x1010, 2, 0, 1, InstructionMode::Thumb},
+                                  {0x1012, 2, 1, 1, InstructionMode::Thumb,
+                                   LowInstructionControl::Return}};
+    if (V == PartialWrite)
+      Left.Ops[0].Output.Size = 2;
+    if (V == GuardedWrite)
+      Left.InstructionBoundaries[0].ControlFlags =
+          LowInstructionControlFlag::Conditional;
+    LowBlock &Latch = Caller.Blocks[2];
+    LowOp Jump;
+    Jump.Addr = 0x1020;
+    Jump.Opcode = NdOp::BRANCH;
+    Jump.addInput(NdVar::address(0x1030, 4));
+    Latch.Ops = {Jump};
+    Latch.InstructionBoundaries = {{0x1020, 2, 0, 1, InstructionMode::Thumb,
+                                    LowInstructionControl::Branch}};
+    Latch.Succs = {3};
+    LowBlock &Right = Caller.Blocks[3];
+    Right.Ops = {Call(0x1030, V == MissingTarget ? 0x4000 : Callee.Entry),
+                 Return(0x1034)};
+    Right.InstructionBoundaries = {
+        {0x1030, 4, 0, 1, InstructionMode::Thumb, LowInstructionControl::Call},
+        {0x1034, 2, 1, 1, InstructionMode::Thumb,
+         LowInstructionControl::Return}};
+    if (V == GuardedCall)
+      Right.InstructionBoundaries[0].ControlFlags =
+          LowInstructionControlFlag::Conditional;
+    LowBlock &Body = Callee.Blocks.emplace_back();
+    Body.Id = 0;
+    Body.StartAddr = Callee.Entry;
+    Body.Ops = {Write(0x2000), Return(0x2004)};
+    Body.InstructionBoundaries = {{0x2000, 4, 0, 1, InstructionMode::Thumb},
+                                  {0x2004, 2, 1, 1, InstructionMode::Thumb,
+                                   LowInstructionControl::Return}};
+    if (V == EarlyRead)
+      Body.Ops[0].Inputs[0] = NdVar::reg(armreg::R1, 4);
+    if (V == Recursive) {
+      Body.Ops[0] = Call(0x2000, Callee.Entry);
+      Body.InstructionBoundaries[0].Control = LowInstructionControl::Call;
+    }
+    if (V == Forwarded)
+      Body.Ops[0].Output = NdVar::reg(armreg::R0, 4);
+    if (V == Exceptional)
+      Body.ExceptionalSuccs.push_back({-1, 0});
+
+    std::map<va_t, GPRFamilyMask> Unread;
+    addARMHighWordOverwrites(Callee, Unread);
+    const auto Sites = armUnreadHighResultSites(Caller, [&](const LowOp &Op) {
+      const auto It = Unread.find(Op.Inputs[0].Offset);
+      return It != Unread.end() && (It->second & kARMHighWordArgument);
+    });
+    EXPECT_EQ(Sites.count(0x1000), V == BothOverwrite);
+    EXPECT_FALSE(Sites.count(0x1030));
+
+    // A restricted run must find the same first write through a direct
+    // target. A body returned for a different entry is not its proof.
+    std::map<va_t, GPRFamilyMask> Restricted;
+    addARMHighWordOverwrites(Caller, Restricted, [&](va_t) { return Callee; });
+    EXPECT_FALSE(Restricted.count(0x3000));
+    EXPECT_FALSE(Restricted.count(0x4000));
+    EXPECT_EQ(Restricted.count(Callee.Entry),
+              V != MissingTarget && V != EarlyRead && V != GuardedCall &&
+                  V != Recursive && V != Forwarded && V != Exceptional);
+  }
+}
+
 TEST(CallRegisterUnread, CpuidVendorLeafKeepsThePhysicalSubleafObservation) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

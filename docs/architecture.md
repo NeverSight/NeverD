@@ -15593,6 +15593,25 @@ A caller proposes a pair in three ways:
 - it passes the high register unchanged to the next call, whose callee takes
   it as a parameter (ARM's `add64(add64(a, b), c)`).
 
+An ARM32 loop can merge R0 and R1 and discard R1 on every path. To
+recognize this case, `ARMHighWordFlow` starts from complete, unconditional
+writes of R1. A branch requires a proof on every successor. A direct call
+can supply one through its callee's entry, even across another call. A
+read, a return that might forward R1, an opaque transfer or an unresolved
+cycle leaves the word live. The two stages that propose loop-carried pairs
+use the same physical continuation and check the instruction, operation,
+call site and target before accepting callee evidence. This only removes a
+loop merge as evidence. An explicit high-word use still counts. Restricted
+runs can inspect each omitted direct target once for this proof without
+following a new chain of callees or emitting the extra bodies.
+
+For pair-aligned arguments on ARM ELF, a call to a PLT stub may leave
+R1 unspecified before R2 and R3. The same import binding used by argument
+recovery can identify the local definition that proves this gap unread.
+The call still has to match the original transfer and a determined later
+argument must follow. A missing body or an actual R1 reader cannot supply
+the proof.
+
 The high register is caller-saved, so nothing else of the caller's can be
 there, and the callee's body must still confirm the pair: a callee that
 leaves r1 alone, as `__aeabi_read_tp` does, fails. A function that returns

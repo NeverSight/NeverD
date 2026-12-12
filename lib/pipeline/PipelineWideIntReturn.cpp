@@ -20,6 +20,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
+#include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
@@ -456,8 +457,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         if (Img.Arch == Arch::ARM && FunctionIndex < Result.LowFuncs.size() &&
             Result.LowFuncs[FunctionIndex].Entry == MF.Entry) {
           if (!Index.UnreadHighResults)
-            Index.UnreadHighResults =
-                armCallsWithUnreadHighResult(Result.LowFuncs[FunctionIndex]);
+            Index.UnreadHighResults = armCallsWithUnreadHighResult(
+                Result.LowFuncs[FunctionIndex], MF);
           if (Index.UnreadHighResults->count(Call.Addr))
             return false;
         }

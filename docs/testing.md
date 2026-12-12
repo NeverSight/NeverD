@@ -13043,6 +13043,19 @@ ARM32, Thumb-1/2 and AArch64. Both C routes must remove the MBA, recompile at
 `-O0` and `-O2`, and match unsigned arithmetic on byte pairs, edge values and
 random words. A pipeline guard checks that exact synthetic-frame accesses can
 be promoted while a dynamic store that may alias the frame remains observable.
+
+`RegisterPairCall.ARMLoopMergeOfAnUnreadHighWordDoesNotProveAPair`
+checks both C routes on two Thumb loops whose next iteration reaches a
+helper before writing R1. Only the helper that reads R1 before its write
+justifies a wide result for the step. The matching
+`CallRegisterUnread.ARMHighWordMustDieOnEveryContinuation` cases cover
+an intervening branch, a missing edge, guarded and partial writes, an
+unknown target, a recursive dependency, a forwarded result and an
+exceptional path, including restricted runs. The stripped ARM ELF pair
+in `ELFARM32ModeTest.OwnPLTBindingProvesOnlyUnreadArgumentGaps` has
+one definition that overwrites R1 and another that reads it. Both C
+routes must retain the unknown value diagnostic for the reader only.
+
 The 32-bit register-pair fixture separately checks that both C routes preserve
 an observed 64-bit return through a call on i386 (including PIC call/pop),
 ARM32, Thumb-1, and Thumb-2. Its edge and random-word oracles check the complete
