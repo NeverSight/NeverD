@@ -26,14 +26,18 @@ proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots);
 
 /// Bound a target on a route that may descend into a proven guest callee or
 /// resume after a normal return. An explicit exit must match a listed call.
-/// A suffix beginning
-/// inside a guest has unknown register and memory inputs, except for an
-/// automatic frame coordinate. Initial, if supplied, contains only facts
-/// separately established at the first slot. The result is conditional on
-/// those facts and on the listed control transfers.
+/// A suffix beginning inside a guest has unknown register and memory inputs,
+/// except for an automatic frame coordinate. Initial, if supplied, contains
+/// only facts separately established at the first slot. The result is
+/// conditional on those facts and on the listed control transfers.
+///
+/// AssumedCallbackStep optionally names one earlier unresolved CALLX. The
+/// next slot then specifies a guest entry as a premise of the result. It
+/// supplies no register values and cannot bind the queried CALLX itself.
 llvm::Expected<std::optional<size_t>>
 proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
-                const MachineState *Initial = nullptr);
+                const MachineState *Initial = nullptr,
+                std::optional<size_t> AssumedCallbackStep = std::nullopt);
 } // namespace neverd::sbf
 
 #endif // NEVERD_SBF_ANALYSIS_SBFCALLXPATH_H
