@@ -4662,10 +4662,6 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
             F.ModuleAnalysisRoots.insert(F.Blocks[1].StartAddr);
           if (Mode == 23)
             Store(3, Slot, MedVar::makeConst(94, Word));
-          if (Mode == 24)
-            F.Blocks[5].Ops.insert(F.Blocks[5].Ops.begin(),
-                                   limits::kMaxCallSetupStackProofWork,
-                                   MedOp{});
           if (Mode == 25) {
             F.Blocks[5].Preds = {1};
             F.Blocks[0].Succs.pop_back();
@@ -4714,9 +4710,17 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           F.Blocks[3].Preds.push_back(1);
         if (Mode == 14)
           F.Blocks[2].Succs.clear();
-        if (Mode == 15)
-          F.Blocks[1].Ops.insert(F.Blocks[1].Ops.begin(),
-                                 limits::kMaxCallSetupStackProofWork, MedOp{});
+        // The proof walks backwards. Work after the store exhausts its
+        // budget before it can see that edge's value. On ARM the one fixed
+        // stack word ends the walk, so earlier work must not hide the join.
+        if (Mode == 15 || Mode == 24) {
+          auto &Ops = F.Blocks[Mode == 15 ? 1 : 5].Ops;
+          Ops.insert(Ops.end(), limits::kMaxCallSetupStackProofWork, MedOp{});
+        }
+        if (A == Arch::ARM && (Mode == 2 || Mode == 18)) {
+          auto &Ops = F.Blocks[Mode == 2 ? 1 : 5].Ops;
+          Ops.insert(Ops.begin(), limits::kMaxCallSetupStackProofWork, MedOp{});
+        }
         MedOp Call;
         Call.Opcode = NdOp::CALL;
         if (Mode == 16) {
@@ -4754,20 +4758,23 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           EXPECT_TRUE(CI->Args[RegisterCount].isConst());
           EXPECT_EQ(CI->Args[RegisterCount].ConstVal, 94u);
         }
-        if (Mode == 18 && A == Arch::X64 && Format == BinaryFormat::COFF) {
+        const bool JoinsStackWords =
+            A == Arch::ARM || (A == Arch::X64 && Format == BinaryFormat::COFF);
+        if (Mode == 18 && JoinsStackWords) {
           ASSERT_GT(CI->Args.size(), size_t(RegisterCount));
           ASSERT_EQ(F.Blocks[1].Phis.size(), 1u);
           ASSERT_EQ(F.Blocks[3].Phis.size(), 1u);
           const auto &Inner = F.Blocks[1].Phis.front();
           const auto &Outer = F.Blocks[3].Phis.front();
-          EXPECT_EQ(Inner.Args.size(), 2u);
-          EXPECT_EQ(Outer.Args.size(), 2u);
+          ASSERT_EQ(Inner.Args.size(), 2u);
+          ASSERT_EQ(Outer.Args.size(), 2u);
+          EXPECT_EQ(Inner.Args.front().second, Value);
+          EXPECT_EQ(Inner.Args.back().second.ConstVal, 92u);
           EXPECT_EQ(Outer.Output, CI->Args[RegisterCount]);
           EXPECT_EQ(Outer.Args.front().second, Inner.Output);
           EXPECT_EQ(Outer.Args.back().second.ConstVal, 93u);
         }
-        if (A == Arch::X64 && Format == BinaryFormat::COFF &&
-            (Mode == 2 || Mode == 9)) {
+        if (JoinsStackWords && (Mode == 2 || Mode == 9)) {
           ASSERT_GT(CI->Args.size(), size_t(RegisterCount));
           const auto &Join = F.Blocks[3];
           const auto Phi = std::find_if(
@@ -8485,7 +8492,8 @@ TEST(LowToMedSSA, AnInvokesResultPairIsReadWhereItsCodeGoesOn) {
   Call.Opcode = NdOp::INDIR_CALL;
   Call.Output = NdVar::reg(TRI.IntReturnReg, 8);
   Call.addInput(NdVar::reg(a64reg::X8, 8));
-  std::vector<LowOp> After = storeAt(TRI, 0x1004, TRI.IntReturnReg, 8, 0, 0x7000);
+  std::vector<LowOp> After =
+      storeAt(TRI, 0x1004, TRI.IntReturnReg, 8, 0, 0x7000);
   for (LowOp &Op : storeAt(TRI, 0x1004, TRI.IntReturnRegs[1], 8, 8, 0x7010))
     After.push_back(std::move(Op));
   LowOp Return;
@@ -8521,7 +8529,8 @@ TEST(LowToMedSSA, AnInvokesWideResultIsReadWhereItsCodeGoesOn) {
   Call.Opcode = NdOp::CALL;
   Call.Output = NdVar::reg(TRI.IntReturnReg, 4);
   Call.addInput(NdVar::cst(0x2000, 4));
-  std::vector<LowOp> After = storeAt(TRI, 0x1004, TRI.IntReturnReg, 4, 0, 0x7000);
+  std::vector<LowOp> After =
+      storeAt(TRI, 0x1004, TRI.IntReturnReg, 4, 0, 0x7000);
   for (LowOp &Op : storeAt(TRI, 0x1008, TRI.IntReturnRegs[1], 4, 4, 0x7010))
     After.push_back(std::move(Op));
   LowOp Return;
