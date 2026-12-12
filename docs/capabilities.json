@@ -22147,9 +22147,7 @@
           "source": "unittests/emulation/DarwinNativeTests.cpp",
           "filter": "DarwinNative.DirectoryModeWorkloadMatchesOwnedNativeObjectLifetime",
           "platforms": [
-            "darwin",
-            "linux",
-            "windows"
+            "darwin"
           ]
         },
         {
@@ -22213,9 +22211,7 @@
           "source": "unittests/emulation/DarwinNativeTests.cpp",
           "filter": "DarwinNative.DirectoryTimestampWorkloadMatchesOwnedNativeObjectLifetime",
           "platforms": [
-            "darwin",
-            "linux",
-            "windows"
+            "darwin"
           ]
         },
         {
@@ -22345,9 +22341,7 @@
           "source": "unittests/emulation/DarwinNativeTests.cpp",
           "filter": "DarwinNative.DirectoryOwnershipWorkloadMatchesOwnedNativeObjectLifetime",
           "platforms": [
-            "darwin",
-            "linux",
-            "windows"
+            "darwin"
           ]
         },
         {
@@ -22521,9 +22515,7 @@
           "source": "unittests/emulation/DarwinNativeTests.cpp",
           "filter": "DarwinNative.CreatedDirectoryFileSystemWorkloadMatchesOwnedNativeLifetime",
           "platforms": [
-            "darwin",
-            "linux",
-            "windows"
+            "darwin"
           ]
         },
         {
@@ -22664,9 +22656,7 @@
           "source": "unittests/emulation/DarwinNativeTests.cpp",
           "filter": "DarwinNative.SymbolicFileSystemWorkloadsMatchOwnedNativeLifetime",
           "platforms": [
-            "darwin",
-            "linux",
-            "windows"
+            "darwin"
           ]
         },
         {
