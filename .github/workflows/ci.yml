@@ -2012,7 +2012,7 @@ jobs:
         run: |
           python scripts/run_gtest_qualification.py \
             --binary "build-source-eh/bin/NeverDGoSourceEHTests${{ matrix.suffix }}" \
-            --output build-source-eh/evidence/go.xml --filter 'GoSourceEH.*' --min-tests 2 --timeout 1800
+            --output build-source-eh/evidence/go.xml --filter 'GoSourceEH.*' --min-tests 3 --timeout 1800
       - name: Retain discovered cases and native fixture outcomes
         if: ${{ !cancelled() && steps.source_eh_build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

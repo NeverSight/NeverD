@@ -794,6 +794,71 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
       "exit " + std::to_string(GotStatus) + ": " + FirstLine(GotFatal) + "\n";
 }
 
+TEST(GoSourceEH, RuntimeThrowDoesNotRunDefersOrRecover) {
+  // Call the same runtime entry the image uses on a fatal error. If it
+  // unwinds like a panic, the deferred function replaces the diagnostic
+  // whether recover sees a value or not.
+  constexpr const char *FatalFixture = R"go(package main
+
+import (
+	"os"
+	_ "unsafe"
+)
+
+//go:linkname runtimeThrow runtime.throw
+func runtimeThrow(message string)
+
+//go:noinline
+func terminate(code int) int {
+	if code == 0 {
+		return 7
+	}
+	defer func() {
+		if recover() == nil {
+			panic("unexpected cleanup")
+		}
+		panic("unexpected recovery")
+	}()
+	runtimeThrow("terminal control")
+	return 9
+}
+
+func main() {
+	if len(os.Args) > 1 {
+		terminate(1)
+	}
+	println(terminate(0))
+}
+)go";
+  constexpr const char *FatalDriver = R"c(#include <stdint.h>
+#include <stdio.h>
+#if defined(__APPLE__)
+#define GO(name) __asm__("_" name)
+#else
+#define GO(name) __asm__(name)
+#endif
+int64_t terminate_go(int64_t) GO("main.terminate");
+int main(int argc, char **argv) {
+  if (argc > 1)
+    terminate_go(1);
+  printf("%lld\n", (long long)terminate_go(0));
+  return 0;
+}
+)c";
+  const GoFixture F{FatalFixture, {"main.terminate"}, FatalDriver};
+  for (const View Into : {View::HighC, View::LLVMC})
+    for (const char *Level : {"-O0", "-O2"}) {
+      SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+      SCOPED_TRACE(Level);
+      std::string Want, Got;
+      translateAndRun(F, "", Into, Level, Want, Got);
+      if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+        return;
+      EXPECT_EQ(Want, "7\nexit 2: fatal error: terminal control\n");
+      EXPECT_EQ(Got, Want);
+    }
+}
+
 TEST(GoSourceEH, ThePinnedRuntimeDeterminesTheRecoveredPanicValue) {
   constexpr const char *Source = R"go(package main
 

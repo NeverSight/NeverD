@@ -897,7 +897,7 @@ find() { return 0; }
 
         self.assertIn('--target neverd copy_sigs "${{ matrix.owner }}" NeverDGoSourceEHTests', native)
         self.assertEqual(native.count("scripts/run_gtest_qualification.py"), 2)
-        self.assertIn("--filter 'GoSourceEH.*' --min-tests 2", native)
+        self.assertIn("--filter 'GoSourceEH.*' --min-tests 3", native)
         go = self.workflow_step_containing(native, "Compare native Go defer, panic and recovery traces")
         self.assertIn("!cancelled() && steps.source_eh_build.outcome == 'success'", go)
         self.assertIn("if-no-files-found: error", native)
