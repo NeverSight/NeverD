@@ -31,7 +31,9 @@ their full precision.
 The workbench opens the dock from **File → Inspect object file…** or
 **View → Open subviews → Object Inspector**. Use **Filter tables** to narrow the
 tree. Choose a table, type a field filter and press Enter, or click a column
-header to sort. **Field Hex**
+header to sort. Ties between case-insensitive names or equal numeric
+values are resolved in ascending lexicographic order by field ID, even when
+the primary sort is descending. **Field Hex**
 opens the field's encoding. **Target Hex** opens the file data referenced by a
 field. **Disassembly** requires a uniquely mapped instruction location in the
 workbench's loaded input. Select a different artifact, profile, member, or

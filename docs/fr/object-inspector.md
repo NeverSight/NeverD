@@ -23,7 +23,7 @@ neverd objdump --capabilities
 
 Le résumé recense les tables disponibles. Utilisez `--section` ou `--segment` pour sélectionner une structure, `--range=KIND:START:SIZE` pour rechercher des plages de stockage ou des cibles, et `--bytes=START:SIZE` pour lire une plage physique bornée. Le JSON encode les coordonnées en chaînes hexadécimales de pleine précision.
 
-Dans l’atelier, sélectionnez **Fichier → Inspecter un fichier objet…** ou **Affichage → Ouvrir les sous-vues → Inspecteur d’objets**. Filtrez les tables, puis saisissez un filtre de champs et appuyez sur Entrée, ou cliquez sur un en-tête pour trier. **Octets du champ (hex)** affiche son encodage et **Octets de la cible (hex)** affiche les données référencées. La vue **Désassemblage** requiert un emplacement d’instruction associé sans ambiguïté à l’entrée chargée.
+Dans l’atelier, sélectionnez **Fichier → Inspecter un fichier objet…** ou **Affichage → Ouvrir les sous-vues → Inspecteur d’objets**. Filtrez les tables, puis saisissez un filtre de champs et appuyez sur Entrée, ou cliquez sur un en-tête pour trier. À nom égal sans distinction de casse ou à valeur numérique égale, les lignes sont départagées par ordre lexicographique croissant des identifiants de champ, même si le tri principal est décroissant. **Octets du champ (hex)** affiche son encodage et **Octets de la cible (hex)** affiche les données référencées. La vue **Désassemblage** requiert un emplacement d’instruction associé sans ambiguïté à l’entrée chargée.
 
 | Emplacement | Signification |
 | --- | --- |

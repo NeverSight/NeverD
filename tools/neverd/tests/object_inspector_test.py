@@ -79,6 +79,15 @@ def ar_archive(name, content):
     return b"!<arch>\n" + header.encode("ascii") + content + b"\n" * (len(content) % 2)
 
 
+def coff_symbol_table(symbols):
+    image = bytearray(struct.pack("<HHIIIHH", 0x8664, 1, 0, 60, len(symbols), 0, 0))
+    image += b".text\0\0\0" + bytes(32)
+    for name, value in symbols:
+        image += struct.pack("<8sIhHBB", name, value, 1, 0, 2, 0)
+    image += struct.pack("<I", 4)
+    return image
+
+
 def split_gguf():
     def metadata(name, kind, encoding):
         return struct.pack("<Q", len(name)) + name + struct.pack("<I", kind) + encoding
@@ -171,11 +180,7 @@ class ObjectInspector(unittest.TestCase):
         source = self.root / "symbols.obj"
         symbols = [(b"probe0", 0x400), (b"probe1", 0xf), (b"probe2", 0xf),
                    (b"probe3", 0x100), (b"other", 0x200)]
-        image = bytearray(struct.pack("<HHIIIHH", 0x8664, 1, 0, 60, len(symbols), 0, 0))
-        image += b".text\0\0\0" + bytes(32)
-        for name, value in symbols:
-            image += struct.pack("<8sIhHBB", name, value, 1, 0, 2, 0)
-        image += struct.pack("<I", 4)
+        image = coff_symbol_table(symbols)
         source.write_bytes(image)
 
         page = self.cli("objdump", source, "--symbols", "--limit=1", "--offset=2", "--json")
@@ -197,10 +202,44 @@ class ObjectInspector(unittest.TestCase):
             match = self.cli("objdump", source, "--symbols", f"--filter={term}", "--json")
             self.assertEqual([row["id"] for row in match["rows"]], [expected])
 
+        for term in ("SyMbOl.", "0X"):
+            whole_table = self.cli("objdump", source, "--symbols", f"--filter={term}",
+                                   "--limit=1", "--offset=2", "--json")
+            self.assertEqual(whole_table, page)
+        for selector in ({"field": "coff.symbol.3"},
+                         {"range": {"kind": "file", "start": "0x4e", "size": "0x12"}}):
+            filtered = self.sdk(source, {"table": "symbols", "search": "0X", **selector,
+                                         "offset": 1, "limit": 1})
+            self.assertEqual(filtered["total"], 1)
+            self.assertEqual(filtered["rows"], [])
+
         struct.pack_into("<II", image, 60 + 4 * 18, 0, 100)
         source.write_bytes(image)
         bad = self.cli("objdump", source, "--symbols", "--limit=1", "--json", code=2)
         self.assertEqual(bad["diagnostic"]["code"], "malformed")
+
+    def test_sorted_symbol_pages_preserve_lexical_ids_across_ties(self):
+        symbols = [(b"zulu", 255), (b"echo", 16), (b"eChO", 16), (b"delta", 1),
+                   (b"DELTA", 256), (b"bravo", 9), (b"Bravo", 256), (b"alpha", 9),
+                   (b"ALpHa", 1), (b"Echo", 16), (b"ECHO", 16), (b"Alpha", 256)]
+        source = self.root / "sorted.obj"
+        source.write_bytes(coff_symbol_table(symbols))
+        orders = {
+            ("name", False): [11, 7, 8, 5, 6, 3, 4, 1, 10, 2, 9, 0],
+            ("name", True): [0, 1, 10, 2, 9, 3, 4, 5, 6, 11, 7, 8],
+            ("value", False): [3, 8, 5, 7, 1, 10, 2, 9, 0, 11, 4, 6],
+            ("value", True): [11, 4, 6, 0, 1, 10, 2, 9, 5, 7, 3, 8],
+            ("id", False): [0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9],
+            ("id", True): [9, 8, 7, 6, 5, 4, 3, 2, 11, 10, 1, 0],
+        }
+        for (sort, descending), order in orders.items():
+            for offset, limit in [(0, 3), (3, 4), (7, 3), (10, 4), (12, 2)]:
+                with self.subTest(sort=sort, descending=descending, offset=offset, limit=limit):
+                    page = self.sdk(source, {"table": "symbols", "sort": sort,
+                                             "descending": descending, "offset": offset, "limit": limit})
+                    self.assertEqual(page["total"], len(symbols))
+                    self.assertEqual([row["id"] for row in page["rows"]],
+                                     [f"coff.symbol.{i}" for i in order[offset:offset + limit]])
 
     def test_plan_is_bound_and_exports_a_new_copy(self):
         source = self.root / "note.o"
