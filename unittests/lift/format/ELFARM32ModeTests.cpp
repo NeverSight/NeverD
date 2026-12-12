@@ -1673,6 +1673,129 @@ caller:
   EXPECT_FALSE(Image->ARMVeneerTargets.count(Body + 8));
 }
 
+TEST_F(ELFARM32ModeTest, ThumbUnwindLeafNeedsMatchingSaveAndRestore) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const auto Check = [&](std::string Name, std::string Save, std::string Body,
+                         bool Match, std::string Load = "ldr r2, [r2, #-12]") {
+    SCOPED_TRACE(Name);
+    auto Image = loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl anchor
+.type anchor,%function
+.thumb_func
+anchor:
+  movs r0, #1
+  bx lr
+.type hidden,%function
+.thumb_func
+hidden:
+  .fnstart
+)" + Save + R"(
+  ldr r2, [r1]
+  push {r4}
+  str r2, [r0]
+)" + Load + "\n" + Body + R"(
+  str r2, [r0]
+  bx lr
+  nop
+  .fnend
+)");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Entry = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "anchor")
+        Entry = Exp.Addr + sizeof(uint32_t);
+    ASSERT_NE(Entry, InvalidVA);
+    const auto *Fn = Image->ExceptionMetadata.findFunction(Entry);
+    ASSERT_NE(Fn, nullptr);
+    ASSERT_EQ(Fn->CodeRange.Begin, Entry);
+    if (Match) {
+      EXPECT_EQ(Image->instructionModeAt(Entry), InstructionMode::Thumb);
+      EXPECT_EQ(Image->instructionModeAt(Fn->CodeRange.End - 4),
+                InstructionMode::Thumb);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Entry));
+    }
+    EXPECT_FALSE(Image->instructionModeAt(Fn->CodeRange.End - 2));
+  };
+  Check("saved_leaf", ".save {r4}", "ldr.w r4, [sp], #4", true);
+  // The ARM interpretation also decodes through the whole range.
+  Check("both_modes", ".save {r4}", "pop {r4}\n movs r0, #0\n movs r2, #1",
+        false, "movs r2, #0");
+  Check("extra_tail", ".save {r4}", "ldr.w r4, [sp], #4\n mov r0, r2", false);
+  Check("wrong_save", ".save {r5}", "ldr.w r4, [sp], #4", false);
+  Check("wrong_restore", ".save {r4}", "ldr.w r5, [sp], #4", false);
+  Check("early_exit", ".save {r4}", "bx lr\n pop {r4}", false);
+  Check("clobbered", ".save {r4}", "pop {r4}\n movs r4, #1", false);
+  Check("no_unwind", ".cantunwind", "ldr.w r4, [sp], #4", false);
+}
+
+TEST_F(ELFARM32ModeTest, ThumbUnwindFrameNeedsMatchingStackAndReturn) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const auto Check = [&](std::string Name, std::string Body, bool Match) {
+    SCOPED_TRACE(Name);
+    auto Image = loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl anchor
+.type anchor,%function
+.thumb_func
+anchor:
+.Lcall:
+  movs r0, #1
+  bx lr
+.type hidden,%function
+.thumb_func
+hidden:
+  .fnstart
+  .save {r7, lr}
+  push {r7, lr}
+  .pad #8
+  sub sp, #8
+  .setfp r7, sp
+  add r7, sp, #0
+  mov r3, r0
+  str r2, [r0]
+  ldr r2, [r2, #-12]
+)" + Body + R"(
+  mov sp, r7
+  pop {r7, pc}
+  .fnend
+)");
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Entry = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "anchor")
+        Entry = Exp.Addr + sizeof(uint32_t);
+    ASSERT_NE(Entry, InvalidVA);
+    const auto *Fn = Image->ExceptionMetadata.findFunction(Entry);
+    ASSERT_NE(Fn, nullptr);
+    ASSERT_EQ(Fn->CodeRange.Begin, Entry);
+    if (Match) {
+      EXPECT_EQ(Image->instructionModeAt(Entry), InstructionMode::Thumb);
+      EXPECT_EQ(Image->instructionModeAt(Fn->CodeRange.End - 2),
+                InstructionMode::Thumb);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Entry));
+    }
+  };
+  Check("frame", "bl .Lcall\n adds r7, #8", true);
+  Check("wrong_slot", "str r4, [sp, #-4]!\n adds r7, #8", false);
+  Check("wrong_size", "bl .Lcall\n adds r7, #4", false);
+  Check("lost_frame", "mov r7, r1\n adds r7, #8", false);
+  Check("it_restore", "cmp r0, #0\n it eq\n addeq r7, #8", false);
+  Check("indirect", "blx r1\n adds r7, #8", false);
+}
+
 TEST_F(ELFARM32ModeTest, GuardedARMCallsRequireTheSameSpilledIndex) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
