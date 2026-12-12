@@ -32,6 +32,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -677,16 +678,19 @@ private:
   /// Memory order: reads under one order see one memory.
   uint32_t Order = 0;
   uint32_t NextOrder = 0;
-  /// What the block's own stores left in the frame, by offset from the
-  /// entry stack pointer and the call of unknown effect the address was
-  /// made after (ValueGraph::stackAfter): slots made after different ones
-  /// lie an unknown distance apart.
+  /// The block's own stores still known in the frame, all disjoint.
+  /// Addresses made after different calls of unknown effect may be any
+  /// distance apart. A write after a different call forgets all slots.
   struct FrameSlot {
     int64_t Offset;
     Value V;
-    uint32_t After;
   };
   std::vector<FrameSlot> Frame;
+  std::map<int64_t, Value> LargeFrame;
+  uint32_t FrameAfter = 0;
+  void clearFrame();
+  void storeInFrame(int64_t Offset, uint32_t After, Value V);
+  Value storedInFrame(int64_t Offset, uint32_t After) const;
   /// Starts an __except body of 32-bit SEH with the frame the function set
   /// up (ExploredFunction::FrameEntries).
   void enterFrame();

@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -599,13 +600,66 @@ void BlockEvaluator::enterFrame() {
       continue;
     const int64_t Offset = Values.stackOffset(S.A);
     if (Stores(Offset, Offset + S.Size) == 1)
-      Frame.push_back({Offset, S.B, 0});
+      storeInFrame(Offset, 0, S.B);
   }
+}
+
+void BlockEvaluator::clearFrame() {
+  Frame.clear();
+  LargeFrame.clear();
+}
+
+Value BlockEvaluator::storedInFrame(int64_t Offset, uint32_t After) const {
+  if (After != FrameAfter)
+    return NoValue;
+  if (!LargeFrame.empty()) {
+    const auto It = LargeFrame.find(Offset);
+    return It == LargeFrame.end() ? NoValue : It->second;
+  }
+  for (const FrameSlot &Slot : Frame)
+    if (Slot.Offset == Offset)
+      return Slot.V;
+  return NoValue;
+}
+
+void BlockEvaluator::storeInFrame(int64_t Offset, uint32_t After, Value V) {
+  if (FrameAfter != After) {
+    clearFrame();
+    FrameAfter = After;
+  }
+  const unsigned Size = Values.node(V).Size;
+  const auto Overlaps = [&](int64_t At, Value Old) {
+    return frameSlotsOverlap(Offset, Size, At, Values.node(Old).Size);
+  };
+  if (LargeFrame.empty()) {
+    llvm::erase_if(Frame, [&](const FrameSlot &Slot) {
+      return Overlaps(Slot.Offset, Slot.V);
+    });
+    if (Frame.size() < fast::limits::kMaxLinearFrameSlots) {
+      Frame.push_back({Offset, V});
+      return;
+    }
+    for (const FrameSlot &Slot : Frame)
+      LargeFrame.emplace(Slot.Offset, Slot.V);
+    Frame.clear();
+  }
+  // Only the immediate predecessor can reach into the new store from
+  // below. Above it, every slot starting within the new bytes goes away.
+  auto Next = LargeFrame.lower_bound(Offset);
+  if (Next != LargeFrame.begin()) {
+    const auto Previous = std::prev(Next);
+    if (Overlaps(Previous->first, Previous->second))
+      LargeFrame.erase(Previous);
+  }
+  while (Next != LargeFrame.end() &&
+         uint64_t(Next->first) - uint64_t(Offset) < Size)
+    Next = LargeFrame.erase(Next);
+  LargeFrame.emplace_hint(Next, Offset, V);
 }
 
 void BlockEvaluator::memoryChanged(bool StackOnly) {
   if (!StackOnly)
-    Frame.clear();
+    clearFrame();
   Order = ++NextOrder;
 }
 
@@ -838,10 +892,9 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
   if (Space == 0 && Values.isStack(Address)) {
     const int64_t Offset = Values.stackOffset(Address);
     const uint32_t After = Values.stackAfter(Address);
-    for (const FrameSlot &Slot : Frame)
-      if (Slot.Offset == Offset && Slot.After == After &&
-          Values.node(Slot.V).Size == Size)
-        return Slot.V;
+    if (const Value V = storedInFrame(Offset, After);
+        V != NoValue && Values.node(V).Size == Size)
+      return V;
     if (After == 0) {
       BlockBody &Out = Body->Blocks[Current];
       Out.IncomingRead |= incomingWords(Offset, Size) & ~Out.IncomingStored;
@@ -896,16 +949,8 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
   const bool InFrame = Space == 0 && Values.isStack(Address);
   if (InFrame) {
     const int64_t Offset = Values.stackOffset(Address);
-    const int64_t End = Offset + S.Size;
     const uint32_t After = Values.stackAfter(Address);
-    // A slot made after another call of unknown effect may be anywhere
-    // from this one.
-    llvm::erase_if(Frame, [&](const FrameSlot &Slot) {
-      return Slot.After != After ||
-             (Slot.Offset < End &&
-              Offset < Slot.Offset + Values.node(Slot.V).Size);
-    });
-    Frame.push_back({Offset, V, After});
+    storeInFrame(Offset, After, V);
     if (After == 0)
       Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
     // The slot the convention keeps the module register in now holds
@@ -918,7 +963,7 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
             Values.stackOffset(Top) + Registers.ModuleSaveOffset;
         if (Offset == Slot && Values.node(V).Size == Width)
           setCell(Registers.ModuleSave, V, 0);
-        else if (Offset < Slot + int64_t(Width) && Slot < End)
+        else if (frameSlotsOverlap(Offset, S.Size, Slot, Width))
           setCell(Registers.ModuleSave,
                   Values.entry(Registers.ModuleSave, Current, Width), 0);
       }
@@ -990,12 +1035,10 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   if (Pushed && !Leaves && Values.isStack(Top))
     for (int64_t At = Values.stackOffset(Top);
          Shown < fast::limits::kMaxStackArguments;) {
-      const auto Stored = llvm::find_if(Frame, [&](const FrameSlot &Slot) {
-        return Slot.Offset == At && Slot.After == Values.stackAfter(Top);
-      });
-      if (Stored == Frame.end())
+      const Value Stored = storedInFrame(At, Values.stackAfter(Top));
+      if (Stored == NoValue)
         break;
-      const ValueNode &N = Values.node(Stored->V);
+      const ValueNode &N = Values.node(Stored);
       if (N.Size % Word != 0 ||
           (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A] &&
            N.B == Current &&
@@ -1053,14 +1096,13 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
     // a push stores a whole word for a narrower argument, is passed as it
     // was stored: what the callee reads of it is that value's.
     if (Bytes < Word && Values.isStack(Address))
-      for (const FrameSlot &Slot : Frame)
-        if (Slot.Offset == Values.stackOffset(Address) &&
-            Slot.After == Values.stackAfter(Address)) {
-          const unsigned Stored = Values.node(Slot.V).Size;
-          if (Stored > Bytes && Stored <= Word)
-            Bytes = Stored;
-          break;
-        }
+      if (const Value V = storedInFrame(Values.stackOffset(Address),
+                                        Values.stackAfter(Address));
+          V != NoValue) {
+        const unsigned Stored = Values.node(V).Size;
+        if (Stored > Bytes && Stored <= Word)
+          Bytes = Stored;
+      }
     Body->Operands.push_back(loadAt(Address, Bytes, 0));
   }
   Statement &S = Body->Statements[Id];
@@ -1773,7 +1815,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   std::fill(std::begin(LostTick), std::end(LostTick), 0);
   LostCells = 0;
   WideLostTick = 0;
-  Frame.clear();
+  clearFrame();
   EntryFacts.clear();
   Out.IncomingRead = 0;
   Out.IncomingStored = 0;

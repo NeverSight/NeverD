@@ -2548,6 +2548,41 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops[Reused].front().expand(), Atomic);
 }
 
+// A store straddling two saved values invalidates both, including the one
+// that starts before it. The next slot is still known. Cross the boundary
+// between a short frame and the ordered index in the same block.
+TEST(FastDecompile, ForgetsBothOverlappingValuesInALargeFrame) {
+  constexpr uint32_t Count = fast::limits::kMaxLinearFrameSlots + 1;
+  std::vector<uint8_t> Code;
+  const auto Immediate = [&](uint32_t N) {
+    Code.resize(Code.size() + 4);
+    writeLE<uint32_t>(Code.data() + Code.size() - 4, N);
+  };
+  Code.insert(Code.end(), {0x48, 0x81, 0xec}); // sub rsp, 8 * Count
+  Immediate(8 * Count);
+  for (uint32_t I = 0; I < Count; ++I) {
+    Code.insert(Code.end(), {0x48, 0x89, 0xbc, 0x24}); // mov [rsp+8*I], rdi
+    Immediate(8 * I);
+  }
+  Code.insert(Code.end(), {0x48, 0x89, 0x74, 0x24, 4,   // mov [rsp+4], rsi
+                           0x48, 0x8b, 0x44, 0x24, 0}); // mov rax, [rsp+off]
+  const size_t Displacement = Code.size() - 1;
+  Code.insert(Code.end(), {0x48, 0x81, 0xc4}); // add rsp, 8 * Count
+  Immediate(8 * Count);
+  Code.push_back(0xc3);
+  const auto Read = [&](uint8_t At) {
+    Code[Displacement] = At;
+    const auto Text = fasttest::decompile(sysvCaller(Code, "puts"),
+                                          {{0x401000, "read_slot"}});
+    EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+    return functionText(Text, "read_slot");
+  };
+  EXPECT_NE(Read(0).find("return *(uint64_t *)"), std::string::npos);
+  EXPECT_NE(Read(8).find("return *(uint64_t *)"), std::string::npos);
+  EXPECT_NE(Read(4).find("return rsi;"), std::string::npos);
+  EXPECT_NE(Read(16).find("return rdi;"), std::string::npos);
+}
+
 // A single instruction can lift to more operations than the chunk target.
 // A scalar value live across it must reach the addition after it.
 TEST(FastDecompile, KeepsAnInstructionLargerThanAWalkChunk) {

@@ -29,6 +29,10 @@ inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;
 
+/// Keep short sequences of stack stores in a vector. For large frames an
+/// ordered index avoids scanning every earlier slot on each store.
+inline constexpr size_t kMaxLinearFrameSlots = 128;
+
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
