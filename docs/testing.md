@@ -26383,7 +26383,11 @@ after changing connection admission. All transport tests are offline.
 
 `LinuxNetwork.TCPConnectFailuresResumeAtTheNextExactPeer` checks both sides
 of a positioned failure run, including rejected peers and stream reads on the
-subsequent connection. `ProcessPublic.AndroidConnectionFailuresMatchSDKAndCLI`
+subsequent connection. `AndroidNetwork.ExactConnectErrorsFollowCountedFailures`
+checks that each explicit IPv4 or IPv6 error after a counted failure reaches
+the correct caller. It verifies Bionic errno conversion, raw ARM64 errno
+preservation and the pending attempt and connection index at exhaustion.
+`ProcessPublic.AndroidConnectionFailuresMatchSDKAndCLI`
 compares complete SDK/CLI reports and guarded memory across O0/O2 callers,
 large finite counts, recovery at an exact IPv6 peer, exhausted inputs and
 failed-description reuse.

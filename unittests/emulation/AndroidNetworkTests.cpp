@@ -173,6 +173,37 @@ TEST_P(AndroidNetwork, TCPConnectFailuresShareRawNamedDynamicAndVariadicCalls) {
   }
 }
 
+TEST_P(AndroidNetwork, ExactConnectErrorsFollowCountedFailures) {
+  Options.Android->Libraries["libc.so"] = {"connect"};
+  auto &Network = *Options.LinuxNetwork;
+  Network.TCPConnectFailures = LinuxTCPConnectFailures{101, 1, 1};
+  auto addFailure = [&](const std::vector<uint8_t> &Peer, uint16_t Port,
+                        uint32_t Error) {
+    auto &Connection = Network.Connections.emplace_back();
+    Connection.Peer = Peer;
+    llvm::support::endian::write16be(Connection.Peer.data() + 2, Port);
+    Connection.ConnectErrno = Error;
+  };
+  addFailure(IPv6, 9002, 111);
+  addFailure(IPv4, 9003, 110);
+  addFailure(IPv6, 9003, 113);
+
+  // Each retry starts with errno 73. Only the raw SVC preserves it.
+  const auto R = run("network_connect_failures", 1);
+  ASSERT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
+  EXPECT_NE(R.Diagnostic.find("attempt 6, connection index 4 has no supplied "
+                              "result"),
+            std::string::npos);
+  ASSERT_FALSE(R.NativeCalls.empty());
+  EXPECT_EQ(R.NativeCalls.back().Name, "connect");
+  EXPECT_FALSE(R.NativeCalls.back().Result);
+  const uint64_t Expected[] = {
+      0, UINT64_MAX, 101, UINT64_MAX, 111, UINT64_MAX, 110, uint64_t(-113), 73};
+  for (unsigned I = 0; I < std::size(Expected); ++I)
+    EXPECT_EQ(word(R, I), Expected[I]) << I;
+  EXPECT_EQ(word(R, 10), 0xa5a5a5a5a5a5a5a5ULL);
+}
+
 TEST_P(AndroidNetwork, DatagramFallbackRetainsPacketsSourcesAndExplicitErrors) {
   Options.Android->Libraries["libc.so"] = {"recv"};
   for (uint64_t Mode : {0, 1, 2, 3, 4, 6}) {
