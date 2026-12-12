@@ -14076,11 +14076,24 @@ contract for discovery, decoding, lifting, SDK disassembly and rewriting.
 Conflicting evidence at one address is rejected, and `$d` mapping intervals
 cannot be decoded as instructions. CFG edges carry their incoming mode when
 the target lacks stronger mapping evidence. For linked ELF images without
-mapping symbols, the loader follows direct branches from exact code entries
-and records only the decoded instruction spans. Unreached gaps remain unknown
-even when all reached instructions use one mode. An exact ARM literal branch
-veneer may supply an additional executable target, but function discovery must
-verify it before treating it as callable. ELF section and in-place rewriting
+mapping symbols, the loader follows direct branches from exact code entries.
+A bounded inline dispatch can extend this walk only when the checked index
+feeds the load and every computed pointer agrees on the instruction set.
+The CFG builder validates the table and preserves that mode during both
+provisional exploration and final edge publication.
+
+An `.ARM.exidx` record describes an unwind range. Adjacent callbacks may
+share it. A final `CANTUNWIND` at the exclusive end of a covered section
+can close the range without introducing a function in alignment padding.
+An indexed start paired with a fixed PC-relative address, a relocated
+virtual function pair backed by class RTTI, or a GOT word passed as
+`main` to a known startup routine can supply local mode evidence.
+A second address taken beside an indexed callback needs a matching prologue
+immediately after its decoded return. Function discovery still verifies
+such candidates and literal branch veneers before accepting them as callable.
+Unreached gaps remain unknown even when all reached instructions use one mode.
+
+ELF section and in-place rewriting
 compile each authenticated source function in its own mode, encode Thumb code
 pointers with bit 0, and validate final direct calls before publication.
 Unsupported cross-state branches that need a veneer fail clearly. Loading a
