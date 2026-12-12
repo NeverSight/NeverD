@@ -10,6 +10,7 @@
 
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/PointerRelocation.h"
@@ -549,6 +550,16 @@ private:
 };
 } // namespace
 
+// In a flat kernel, small integers and relative table fields can look like
+// pointers to prologue instructions inside a function. A heuristic boundary
+// must agree with kallsyms; explicit entries and relocated pointers stand
+// on their own. The text index does not make every local label a function.
+static bool agreesWithKernelText(const BinaryImage &Img, va_t Address) {
+  const auto *Kernel = Img.AArch64LinuxKernel.get();
+  return !Kernel || Kernel->EmbeddedTextStarts.empty() ||
+         Kernel->hasEmbeddedTextStart(Address);
+}
+
 void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
   Progress.check();
   // LC_FUNCTION_STARTS lists every function a linked Mach-O image lays out,
@@ -581,8 +592,8 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
     auto Consider = [&](size_t I) {
       const va_t Addr = Seg.VA + I;
       if (checkCodePrologueAtOffset(Img, Seg, I, Img.Arch) &&
-          !insideInterval(Known, Addr) && !(Literals && Literals->at(Seg, I)) &&
-          !Symbols.contains(Addr)) {
+          agreesWithKernelText(Img, Addr) && !insideInterval(Known, Addr) &&
+          !(Literals && Literals->at(Seg, I)) && !Symbols.contains(Addr)) {
         Symbol Guess = Symbol::makeFunc(Addr);
         Guess.IsBoundaryGuess = true;
         Symbols.append(std::move(Guess));
@@ -858,6 +869,7 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
         continue;
       size_t Off = static_cast<size_t>(Val - ESeg->VA);
       if (!checkCodePrologueAtOffset(Img, *ESeg, Off, Img.Arch) ||
+          (!Relocated && !agreesWithKernelText(Img, Val)) ||
           (Literals && Literals->at(*ESeg, Off)))
         continue;
       auto Candidate = Symbol::makeFunc(Val);

@@ -25,6 +25,15 @@
 
 namespace neverd::linux_arm64 {
 
+bool hasImageHeader(llvm::ArrayRef<uint8_t> Bytes);
+
+/// File offset of the branch target in a little-endian non-EFI Image.
+std::optional<uint64_t> flatBootEntry(llvm::ArrayRef<uint8_t> Bytes);
+
+/// Resolve the adjacent ADRP/ADD pair used by head.S, in file coordinates.
+std::optional<uint64_t> bootDataAddress(uint32_t Page, uint32_t Add,
+                                        uint64_t PC, unsigned Reg);
+
 struct KernelRoutine {
   std::string Name;
   va_t Entry;
@@ -34,7 +43,20 @@ struct KernelRoutine {
 
 enum class KernelAddressKind { Other, Text, Data };
 
+// File offsets. Older kernels have a single mixed init mapping instead of
+// a separate init-data page range.
+struct FlatRegions {
+  uint64_t Rodata, Init, Data;
+  std::optional<uint64_t> InitData;
+
+  bool hasCodeAt(uint64_t Offset) const {
+    return Offset < Rodata ||
+           (Offset >= Init && Offset < InitData.value_or(Data));
+  }
+};
+
 struct KernelSymbols {
+  std::optional<FlatRegions> Regions;
   std::optional<va_t> Alternatives;
   std::optional<va_t> AlternativesEnd;
   std::optional<va_t> BugTable;
@@ -106,6 +128,11 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 /// Returned addresses use the Image load base, including for an EFI stub.
 std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase);
+
+/// The raw loader needs the same symbol proof before copying any segments.
+/// Reuse that read when publishing metadata; linked ELFs use their own symbols.
+void populateKernelMetadata(BinaryImage &Image, llvm::ArrayRef<uint8_t> Bytes,
+                            const KernelSymbols *Symbols);
 
 } // namespace neverd::linux_arm64
 

@@ -9,6 +9,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../AArch64LinuxKallsyms.h"
+
 #include "neverd/loader/Raw/ISAIdentify.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -33,6 +35,15 @@ constexpr StackRange CortexMStacks[] = {
 #define NEVERD_CORTEX_M_STACK(Low, High) {Low, High},
 #include "neverd/loader/Raw/RawFingerprints.def"
 };
+
+std::optional<RawFingerprint> readLinuxArm64Image(llvm::ArrayRef<uint8_t> Bytes,
+                                                  llvm::StringRef Name,
+                                                  llvm::StringRef Processor) {
+  if (!linux_arm64::flatBootEntry(Bytes))
+    return std::nullopt;
+  // Boot starts at the branch itself. text_offset is not a load address.
+  return RawFingerprint{Name, Processor};
+}
 
 /// An ARMv6-M/ARMv7-M vector table: the initial stack pointer in RAM, then
 /// Thumb handler addresses -- Reset and HardFault always -- with the four

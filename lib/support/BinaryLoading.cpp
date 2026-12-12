@@ -169,7 +169,10 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     return make_error<StringError>(
         "native buffer requires a selected Mach-O slice",
         inconvertibleErrorCode());
-  auto TheLoader = Loader::create(magicToFormat(Magic));
+  std::unique_ptr<Loader> TheLoader =
+      RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
+  if (!TheLoader)
+    TheLoader = Loader::create(magicToFormat(Magic));
   if (!TheLoader)
     return make_error<StringError>("unknown native buffer format",
                                    inconvertibleErrorCode());

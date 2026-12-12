@@ -4453,28 +4453,27 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (NoteWhole(Addr, nullptr, false))
       return;
     const auto *Kernel = Opts.Image->AArch64LinuxKernel.get();
-    const auto KernelSpan =
-        Kernel ? Kernel->embeddedDataAt(Addr) : std::nullopt;
-    // A text-only kernel table omits the writable objects of the EFI
-    // stub. Keep the mapped address rather than invent a short object
-    // at the first observed access inside a large data section.
-    // Early EFI stubs have a single RWX section. Restrict the fallback
-    // there to the suffix beyond the embedded text entries.
-    const auto *Mapped =
-        Kernel && !KernelSpan ? Opts.Image->getSegmentFor(Addr) : nullptr;
-    // Forced binary loading preserves the EFI data mapping too. Do not
-    // extend this exception to flat executable bytes or synthetic BSS.
-    const bool EFIData =
-        Mapped && (Opts.Image->Format == BinaryFormat::COFF ||
-                   (Opts.Image->Format == BinaryFormat::Raw && Mapped->FileSz &&
-                    !Mapped->isExecutable()));
-    const bool LargeKernelSpan =
-        KernelSpan ? KernelSpan->second > limits::kMaxSingleGlobalEmbedLen
-                   : EFIData && Mapped->isWritable() &&
-                         Mapped->Size > limits::kMaxSingleGlobalEmbedLen &&
-                         (!Mapped->isExecutable() ||
-                          (!Kernel->EmbeddedTextStarts.empty() &&
-                           Addr > Kernel->EmbeddedTextStarts.back()));
+    // Text-only kallsyms omits object bounds. A confirmed data mapping
+    // can preserve the address, not a guessed extent at its first use.
+    const bool LargeKernelSpan = [&] {
+      if (!Kernel)
+        return false;
+      if (const auto Span = Kernel->embeddedDataAt(Addr))
+        return Span->second > limits::kMaxSingleGlobalEmbedLen;
+      const auto *Mapped = Opts.Image->getSegmentFor(Addr);
+      if (!Mapped || Mapped->Size <= limits::kMaxSingleGlobalEmbedLen ||
+          (Opts.Image->Format != BinaryFormat::COFF &&
+           (Opts.Image->Format != BinaryFormat::Raw || !Mapped->FileSz)))
+        return false;
+      if (!Mapped->isWritable())
+        return !Mapped->isExecutable() && Addr >= Kernel->ReadOnlyData.first &&
+               Addr < Kernel->ReadOnlyData.second;
+      // The single RWX section in early EFI stubs is the same in raw
+      // and native loads. Only its suffix beyond the last text entry is data.
+      return !Mapped->isExecutable() ||
+             (!Kernel->EmbeddedTextStarts.empty() &&
+              Addr > Kernel->EmbeddedTextStarts.back());
+    }();
     if ((Opts.AllowMappedImageReferences || LargeKernelSpan) &&
         !Opts.Image->IsRelocatable && isImageDataAddress(Addr)) {
       noteImageAddress(Addr);

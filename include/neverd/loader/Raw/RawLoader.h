@@ -19,6 +19,7 @@
 
 #include "llvm/ADT/StringRef.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -81,7 +82,11 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
 class RawLoader final : public Loader {
 public:
   explicit RawLoader(RawLoadOptions Options) : Options(std::move(Options)) {}
+  /// Only a self-identifying boot image can select a binary loader without
+  /// an explicit processor and mapping. ISA statistics alone cannot.
+  static std::unique_ptr<RawLoader> detect(llvm::ArrayRef<uint8_t> Bytes);
   llvm::Expected<BinaryImage> load(const std::filesystem::path &Path) override;
+  llvm::Expected<BinaryImage> loadBuffer(llvm::MemoryBufferRef Buffer) override;
 
 private:
   RawLoadOptions Options;

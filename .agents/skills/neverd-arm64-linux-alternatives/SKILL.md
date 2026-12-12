@@ -150,6 +150,24 @@ arm64 Image with matching boot and EFI extents can inherit those permissions.
 Preserve the raw entry, base, executable boot prefix and file-only suffix.
 Retest with a slice, a truncated payload, an inconsistent section table
 and a nonzero base. Do not infer a text boundary from a release or address.
+A zero-sized `.reloc` beside one RWX `.text` owns no bytes: preserve the
+mixed mapping, do not invent a data split. Check both boot and EFI entries
+against the file-backed code, not virtual padding.
+
+For non-EFI Images, compare `neverd identify`, automatic and forced loading.
+A branch starting in two zero bytes can look like COFF. Do not treat
+`text_offset` as a base or `image_size` as a file length. For a split, check
+the init entry, linker aliases, the final status store in `__enable_mmu`,
+and the separate BSS clearing proof. With text-only kallsyms, verify all
+five named mapping calls, including continuity across calls. Break a pair,
+overwrite an argument and trim the last word in negative controls.
+
+After a split, compare `neverd funcs` against the embedded text starts.
+A word in read-only data that resembles a code address can split a real
+function and manufacture stack arguments. Check calls in HighC and LLVMC,
+including O0. Test `neverd export --format=decompile --func=ENTRY` too:
+the image view can keep a mapped address where plain C needs evidence.
+Check a large unnamed object and a log format starting with KERN_SOH.
 
 Compare the selected function bytes in Image and vmlinux using the matched
 `System.map` and `_text`. Use separate paths for automatic EFI recognition

@@ -84,7 +84,8 @@ def branch(site, target):
 def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=False,
                version="5.10.0", contexts=False, recovery=False,
                modern_kallsyms=False, indexed_kallsyms=False, bad_sequence=False,
-               extra_symbols=(), symbol_prefixes=(), layout="relative", text_only=False):
+               extra_symbols=(), symbol_prefixes=(), layout="relative", text_only=False,
+               boot_entry=None):
     """Write a flat Image with embedded kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -317,8 +318,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         if layout == "absolute":
             symbols.append((BANNER_OFFSET, "Rlinux_banner"))
         else:
-            symbols.append((start + 0x1100, "Tprimary_entry"))
-            struct.pack_into("<I", data, 4, branch(4, start + 0x1100))
+            target = start + 0x1100 if boot_entry is None else boot_entry
+            symbols.append((target, "Tprimary_entry"))
+            struct.pack_into("<I", data, 4, branch(4, target))
         data.extend(bytes(start + 0x1200 - len(data)))
     symbols.sort(key=lambda item: item[0])
 
@@ -1002,6 +1004,131 @@ def check_legacy_bss(neverd, folder):
             assert len(segments) == 1, segments
 
 
+def kernel_sources(neverd, opts, entry, output):
+    # Plain-C export cannot rely on the workbench's mapped-image fallback.
+    for command in (["export", "--format=decompile"], ["decompile", "--llvm"],
+                    ["decompile", "--llvm", "--llvm-opt=O0"]):
+        subprocess.run([neverd, *command, *opts, f"--func={entry:#x}", "-o", str(output)],
+                       check=True)
+        yield output.read_text()
+
+
+def check_flat_sections(neverd, folder):
+    """Without EFI, require independent evidence for the ranges and file end."""
+    path = folder / "flat.Image"
+    # Make the read-only range larger than one embeddable C object.
+    enable, init = 0x1F00, 0x104000
+    mapper, helper = init + 0x100, init + 0x600
+    init_data, writable, status, extent = init + 0x1000, init + 0x3000, init + 0x4808, init + 0x7000
+
+    def adrp(pc, reg, target):
+        delta = ((target >> 12) - (pc >> 12)) & 0x1FFFFF
+        return 0x90000000 | ((delta & 3) << 29) | ((delta >> 2) << 5) | reg
+
+    def image(*, mixed=False, stripped=False, end_init=writable, saved_reg=21):
+        labels = [(0x1FC0, "Tlog_message"), (0x1FD8, "Tprintk"),
+                  (enable, "T__enable_mmu"), (enable + 24, "Tafter_enable"),
+                  (init, "T_sinittext"), (init + 0x800, "T_einittext")]
+        if stripped:
+            labels.extend([(mapper, "tmap_kernel"), (helper, "tmap_kernel_segment")])
+        else:
+            labels.extend([(init, "Tstext"), (0x2000, "R__start_rodata"),
+                           (0x3000, "R__end_rodata"), (writable, "D__start_init_task"),
+                           (writable, "dinit_thread_union"), (status, "D__early_cpu_boot_status")])
+            if not mixed:
+                labels.extend([(0x2000, "T_etext"), (init_data, "T__inittext_end"),
+                               (init_data, "T__initdata_begin"), (end_init, "R__initdata_end"),
+                               (writable, "R_sdata")])
+        data = make_image(0x1000, extra_symbols=labels, text_only=stripped, boot_entry=init)
+        data.extend(bytes(status + 8 - len(data)))
+        struct.pack_into("<IIQQQ", data, 0, branch(0, init), 0, 0x80000, extent, 10)
+        struct.pack_into("<6I", data, enable, 0xD2800002, adrp(enable + 4, 1, status),
+                         0x91000021 | ((status & 0xFFF) << 10), 0xF9000022, 0xD5033FBF, 0xD5087621)
+        if stripped:
+            pc = mapper
+            for begin, end in zip((0, 0x2000, init, init_data, writable),
+                                  (0x2000, init, init_data, writable, extent)):
+                struct.pack_into("<5I", data, pc, adrp(pc, 1, begin), adrp(pc + 4, 2, end),
+                                 0x91000021, 0x91000042, branch(pc + 16, helper) | 0x80000000)
+                pc += 20
+            # The second range ends where the third starts. Its address
+            # must live in a callee-saved register across the mapping call.
+            struct.pack_into("<I", data, mapper + 24, adrp(mapper + 24, saved_reg, init))
+            struct.pack_into("<I", data, mapper + 32, 0xAA0003E2 | (saved_reg << 16))
+            struct.pack_into("<I", data, mapper + 40, 0xAA0003E1 | (saved_reg << 16))
+        return data
+
+    def regions(data, *args):
+        path.write_bytes(data)
+        result = subprocess.check_output([neverd, "segments", str(path), "--json", *args],
+                                         text=True)
+        return [(s["name"], int(s["va"], 16), int(s["size"], 16), s["flags"])
+                for s in json.loads(result)]
+
+    raw = ["--loader=binary", "--processor=aarch64"]
+    data = image()
+    expected = [(".text", 0, 0x2000, "R-X"), (".rodata", 0x2000, init - 0x2000, "R--"),
+                (".init.text", init, init_data - init, "R-X"),
+                (".init.data", init_data, writable - init_data, "RW-"),
+                (".data", writable, len(data) - writable, "RW-")]
+    assert regions(data, *raw) == expected
+    rows = json.loads(subprocess.check_output([neverd, "identify", str(path), "--json"]))["rows"]
+    assert len(rows) == 1 and rows[0]["loader"] == "binary"
+    assert rows[0]["bits"] == 64 and rows[0]["processor"] == "aarch64"
+    assert rows[0]["fingerprint"]["entry"] == rows[0]["fingerprint"]["base"] == "0x0"
+    assert regions(data, "--loader=binary", "--processor=x86_64")[0][0] == "seg000"
+    assert regions(data, "--loader=auto") == regions(data, "--loader=binary") == expected
+    assert regions(data, *raw, "--load-base=0x680000", f"--load-entry={0x680000 + init:#x}") == [
+        (name, at + 0x680000, size, flags) for name, at, size, flags in expected]
+    assert regions(image(mixed=True), *raw) == [
+        *expected[:2], (".init", init, writable - init, "RWX"), expected[-1]]
+    # A small integer in read-only data is not proof of a second entry
+    # midway through a function, even when it points to a plausible prologue.
+    guesses = bytearray(data)
+    struct.pack_into("<7I", guesses, 0x1FBC, NOP, PUSH_LR, NOP, PUSH_LR, RET, 0, PUSH_LR)
+    struct.pack_into("<2Q", guesses, 0x2400, 0x1FC0, 0x1FC8)
+    path.write_bytes(guesses)
+    entries = {int(f["addr"], 16) for f in json.loads(subprocess.check_output(
+        [neverd, "funcs", str(path), *raw, "--json"]))}
+    assert 0x1FC0 in entries and not entries.intersection({0x1FC8, 0x1FD4}), entries
+
+    stripped = image(stripped=True)
+    assert regions(stripped, "--loader=auto") == expected
+    assert regions(image(stripped=True, saved_reg=8), *raw)[0][0] == "seg000"
+    struct.pack_into("<65s65s65s65s65s65s", stripped, 0x200, b"Linux", b"node",
+                     b"5.10.0", b"(fixture)", b"aarch64", b"domain")
+    message = b"\x014kernel message\n\0"
+    stripped[0x3800:0x3800 + len(message)] = message
+    struct.pack_into("<7I", stripped, 0x1FC0, PUSH_LR, adrp(0x1FC4, 0, 0x3800),
+                     0x91200000, branch(0x1FCC, 0x1FD8) | 0x80000000, POP_LR, RET, RET)
+    path.write_bytes(stripped)
+    output = folder / "flat.c"
+    for index, source in enumerate(kernel_sources(neverd, [str(path), *raw], 0x1FC0, output)):
+        assert "__builtin_trap" not in source and "printk(" in source, source
+        # LLVMC can refer to the original image object and its byte offset.
+        assert r'"\0014kernel message\n"' in source or (index and "0x3800" in source), source
+    # A non-string with no object bound must keep its mapped address.
+    struct.pack_into("<3I", stripped, 0x1FC0, adrp(0x1FC0, 0, 0x3900), 0x91240000, RET)
+    path.write_bytes(stripped)
+    for source in kernel_sources(neverd, [str(path), *raw], 0x1FC0, output):
+        assert "__builtin_trap" not in source and "3900" in source, source
+    for at, word in ((mapper, RET), (mapper + 16, branch(mapper + 16, helper)),
+                     (mapper + 36, branch(mapper + 36, helper + 4) | 0x80000000),
+                     (mapper + 48, 0xD2800001), (mapper + 96, RET)):
+        broken = bytearray(stripped)
+        struct.pack_into("<I", broken, at, word)
+        assert regions(broken, *raw)[0][0] == "seg000", at
+    for broken in (image(end_init=writable + 8), data[:-1], data + b"x", stripped[:-8]):
+        assert regions(broken, *raw)[0][0] == "seg000"
+    for extra in (f"--load-size={status:#x}", f"--load-entry={writable:#x}", "--load-entry=0x2000"):
+        assert regions(data, *raw, extra)[0][0] == "seg000"
+    assert regions(data + b"x", *raw, f"--load-size={len(data):#x}")[0][0] == "seg000"
+    for at in (0, 4, 8, 16, 24, 25, 32, 40, 48, 56, 60, enable + 8):
+        broken = bytearray(data)
+        broken[at] ^= 1
+        assert regions(broken, *raw)[0][0] == "seg000", at
+
+
 def check_efi_sections(neverd, folder):
     """A raw project still uses the flat Image's verified EFI protections."""
     path = folder / "efi.Image"
@@ -1070,6 +1197,35 @@ def check_efi_sections(neverd, folder):
         broken[at] ^= 0x20
         assert segments(broken)[0][0] == "seg000", at
 
+    # Earlier EFI Images have an empty relocation placeholder and one
+    # combined RWX payload. Only the latter owns memory. Before image_size
+    # was present the EFI extent exactly matched the physical file.
+    old = bytearray(data)
+    struct.pack_into("<8sIIII12xI", old, text, b".reloc", 0, 0, 0, 0, 0x42100040)
+    struct.pack_into("<8sIIII12xI", old, writable, b".text", 0x3000, 0x1000,
+                     0x1800, 0x1000, 0xE0500020)
+    assert segments(old) == [regions[0], (".text", base + 0x1000, 0x3000, "RWX")]
+    assert segments(old[:-1])[0][0] == "seg000"
+    for at in (56, text + 8, text + 12, text + 16, text + 20, text + 39,
+               writable + 8, writable + 20, writable + 39):
+        broken = bytearray(old)
+        broken[at] ^= 0x20
+        assert segments(broken)[0][0] == "seg000", at
+    broken = bytearray(old)
+    struct.pack_into("<I", broken, 4, branch(4, len(old)))
+    assert segments(broken)[0][0] == "seg000"
+    struct.pack_into("<Q", old, 16, 0)
+    assert segments(old)[0][0] == "seg000"
+    struct.pack_into("<I", old, opt + 56, len(old))
+    struct.pack_into("<I", old, writable + 8, len(old) - 0x1000)
+    assert segments(old) == [regions[0], (".text", base + 0x1000, 0x1800, "RWX")]
+    assert segments(old + b"x")[0][0] == "seg000"
+    # An EFI entry or a boot branch inside virtual padding is not code.
+    for at, value in ((4, branch(4, 0x2000)), (opt + 16, 0x2000)):
+        broken = bytearray(data)
+        struct.pack_into("<I", broken, at, value)
+        assert segments(broken)[0][0] == "seg000"
+
     # A per-CPU access escapes through a large EFI data section. Text-only
     # kallsyms has no object extent for the address used with TPIDR_EL1.
     entry = 0x1100
@@ -1085,6 +1241,16 @@ def check_efi_sections(neverd, folder):
         source = output.read_text()
         assert "tpidr_el1" in source and "__builtin_trap" not in source, source
         assert ("0x3008" if route else f"&unk_{base + 0x3008:X}") in source, source
+
+    # A raw early EFI mapping has the same unknown object extent after the
+    # last text symbol as its native COFF counterpart.
+    struct.pack_into("<8sIIII12xI", large, writable, b".reloc", 0, 0, 0, 0, 0x42100040)
+    struct.pack_into("<8sIIII12xI", large, text, b".text", 0x202000, 0x1000,
+                     len(large) - 0x1000, 0x1000, 0xE0500020)
+    struct.pack_into("<3I", large, entry, 0xD0000000, 0x91002000, RET)
+    path.write_bytes(large)
+    for source in kernel_sources(neverd, opts, base + entry, output):
+        assert "__builtin_trap" not in source and f"{base + 0x3008:X}" in source, source
 
 
 def check_startup_bss(neverd, folder):
@@ -2442,6 +2608,7 @@ def main():
             check_raw_kernel_platform(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))
+            check_flat_sections(args.neverd, Path(directory))
             check_efi_sections(args.neverd, Path(directory))
             check_startup_bss(args.neverd, Path(directory))
             check_early_boot_tables(args.neverd, Path(directory))

@@ -1299,13 +1299,21 @@ reads x86-64 arguments in System V order, so a Windows function gains phantom
 parameters. The Output window reports the platform and the evidence ("Platform:
 Windows, read from the code: calls set their first argument in rcx (212)"), and
 the status line names it. A flat binary normally opens as one read and execute
-segment, `seg000`. For a complete arm64 Linux Image whose EFI section table
-matches its flat layout, the loader shows `.text` (read and execute) and
-`.data` (read and write) instead. It keeps the boot header and any bytes
-past the boot allocation separate. An EFI certificate table at the end of
-the file stays on disk, not in kernel memory. The selected base and `start` still apply,
-including when reopening a saved binary project. A partial file selection
-does not inherit the whole image's section table.
+segment, `seg000`. A complete arm64 Linux Image can describe its own layout:
+
+- If the EFI sections match the flat file, the loader shows `.text` (read
+  and execute) and `.data` (read and write). Early EFI stubs instead have a
+  single writable, executable `.text`. The empty relocation placeholder has
+  no storage. The boot prefix and any file tail stay separate. A certificate
+  table stays on disk, not in kernel memory.
+- Without EFI, a checked boot header identifies AArch64, even when the
+  branch starts with two zero bytes. The loader uses embedded symbols and
+  startup code to distinguish `.text`, `.rodata`, initialization and `.data`.
+  Older images can map code and data together in `.init`.
+
+The selected base and `start` still apply when reopening a saved binary
+project. A partial file selection or insufficient evidence leaves the
+file-backed bytes in `seg000`.
 
 Idle-time function discovery finds
 the functions its calls reach and, in x86-64 code, the functions it takes the
