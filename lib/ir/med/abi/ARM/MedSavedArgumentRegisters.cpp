@@ -658,6 +658,14 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
           continue;
         if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0)
           continue;
+        // Thumb ADDS updates NZCV while adjusting the frame pointer.
+        // An unread flag carries no address out of the frame. Check
+        // every use of the pointer itself as usual.
+        if (Op.Output.Kind == MedVar::Flag &&
+            (Op.Opcode == NdOp::INT_SLESS || Op.Opcode == NdOp::INT_EQUAL ||
+             Op.Opcode == NdOp::INT_CARRY || Op.Opcode == NdOp::INT_SOVF) &&
+            !Reads.contains(valueKey(Op.Output)))
+          continue;
         if ((Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ADD ||
              Op.Opcode == NdOp::INT_SUB) &&
             FrameOffset(Op.Output) &&
