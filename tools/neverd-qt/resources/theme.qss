@@ -163,9 +163,9 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; 
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 /* Where two scroll bars meet, the view shows through as it does along them. */
 QAbstractScrollArea::corner { background: transparent; border: none; }
-/* The style draws a tab whole: its fill, the accent along a selected tab's
-   top, the separator at its end, its padding and its label.  A tab rule here
-   would take the tab back and paint its lines across device pixels. */
+/* The style draws a tab whole: its fill, active mark, end separator,
+   padding and label. A tab rule here would take the tab back and paint
+   its lines across device pixels. */
 QTabBar { background: ${TabBar}; }
 /* Qt positions the close button at the tab edge, outside the text padding.
    Leave room on its outer side without shrinking the glyph or click target. */

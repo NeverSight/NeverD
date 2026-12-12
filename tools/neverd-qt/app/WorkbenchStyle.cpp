@@ -241,14 +241,14 @@ QIcon chromeGlyph(const char *name) {
               Theme::modeName(Theme::instance().mode()));
 }
 
-/// A menu item's padding box, before its direction mirrors it: room before
-/// the icon column, after the shortcut, and above and below the text.
-QRect menuItemContents(const QRect &rect) {
-  return rect.adjusted(
-      ::neverd::limits::gui_config::kWorkbenchStyleMenuItemPaddingLeft,
-      ::neverd::limits::gui_config::kWorkbenchStyleMenuItemPaddingVertical,
-      -::neverd::limits::gui_config::kWorkbenchStyleMenuItemPaddingRight,
-      -::neverd::limits::gui_config::kWorkbenchStyleMenuItemPaddingVertical);
+/// A check and a submenu chevron share the trailing padding unless the
+/// same command can show both. Reserve that space even while unchecked.
+int menuTrailingPadding(const QStyleOptionMenuItem &item) {
+  namespace config = ::neverd::limits::gui_config;
+  const bool both = item.menuItemType == QStyleOptionMenuItem::SubMenu &&
+                    item.checkType != QStyleOptionMenuItem::NotCheckable;
+  return config::kWorkbenchStyleMenuItemPaddingRight +
+         (both ? config::kWorkbenchStyleMenuArrowSize : 0);
 }
 
 /// A square of \p size at the leading edge of \p rect, \p inset in from it.
@@ -529,8 +529,8 @@ void paintIndicator(QStyle::PrimitiveElement element,
   painter.drawPixmap(inner.topLeft(), mark.pixmap(inner.size(), 1.0));
 }
 
-/// Where a tab's label goes: inside the line along its top and the
-/// separator at its end, and inside its padding.
+/// Reserve the high contrast line and the end separator in every theme so
+/// neither the label nor its close button moves on a theme change.
 QRect tabContents(const QRect &tab) {
   namespace config = ::neverd::limits::gui_config;
   return tab.adjusted(config::kWorkbenchStyleTabPadding.left(),
@@ -539,15 +539,14 @@ QRect tabContents(const QRect &tab) {
                       -config::kWorkbenchStyleTabPadding.bottom());
 }
 
-/// A tab's label color: the active text on the selected tab and under the
-/// pointer, the inactive text on the others, and the disabled text on one
-/// that cannot be chosen.
+/// A hovered tab gains contrast without reading as the current page.
 QColor tabText(const QStyleOptionTab &tab) {
   if (!(tab.state & QStyle::State_Enabled))
     return chrome("DisabledText");
-  return chrome(tab.state & (QStyle::State_Selected | QStyle::State_MouseOver)
-                    ? "TabActiveText"
-                    : "TabInactiveText");
+  if (tab.state & QStyle::State_Selected)
+    return chrome("TabActiveText");
+  return chrome(tab.state & QStyle::State_MouseOver ? "TabHoverText"
+                                                    : "TabInactiveText");
 }
 
 bool verticalTab(const QStyleOptionTab &tab) {
@@ -555,6 +554,20 @@ bool verticalTab(const QStyleOptionTab &tab) {
          tab.shape == QTabBar::RoundedWest ||
          tab.shape == QTabBar::TriangularEast ||
          tab.shape == QTabBar::TriangularWest;
+}
+
+/// Under the icon and title, clear of the buttons at either end.
+QRect tabMark(const QStyleOptionTab &tab) {
+  namespace config = ::neverd::limits::gui_config;
+  const auto room = [](const QSize &button) {
+    return button.isEmpty()
+               ? 0
+               : button.width() + config::kWorkbenchStyleTabButtonInset;
+  };
+  QRect mark = tabContents(tab.rect).adjusted(room(tab.leftButtonSize), 0,
+                                              -room(tab.rightButtonSize), 0);
+  mark.setBottom(tab.rect.bottom() - config::kWorkbenchStyleTabMarkBottomInset);
+  return QStyle::visualRect(tab.direction, tab.rect, mark);
 }
 
 /// Where the widget on a tab's leading or trailing side stands, its close
@@ -762,20 +775,26 @@ void WorkbenchStyle::drawControl(ControlElement element,
                                  const QStyleOption *option, QPainter *painter,
                                  const QWidget *widget) const {
   namespace config = ::neverd::limits::gui_config;
-  // A tab as Visual Studio Code draws an editor tab: the selected one in the
-  // editor's color with the accent along its top, the others a shade off the
-  // bar, each ending in a line of the bar's color.  The style draws tabs whole,
-  // on device pixels, with the geometry the style sheet gave them before.
+  // Selection joins a tab to its page. The inset mark locates the active
+  // pane, distinct from the keyboard focus frame around the tab itself.
   if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option)) {
     if (element == CE_TabBarTabShape) {
       const bool selected = tab->state & State_Selected;
+      const bool hover =
+          (tab->state & State_Enabled) && (tab->state & State_MouseOver);
       paintDeviceBox(*painter, tab->rect,
-                     DeviceBox{chrome(selected ? "TabActive" : "TabInactive"),
+                     DeviceBox{chrome(selected ? "TabActive"
+                                      : hover  ? "TabHover"
+                                               : "TabBar"),
                                chrome("TabSeparator"), 1, Qt::RightEdge});
-      if (selected)
+      if (selected && (Theme::instance().highContrast() || verticalTab(*tab)))
         paintDeviceBox(
             *painter, tab->rect,
             DeviceBox{QColor(), chrome("TabActiveBorder"), 1, Qt::TopEdge});
+      else if (selected && (tab->state & State_Active))
+        paintDeviceBox(
+            *painter, tabMark(*tab),
+            DeviceBox{QColor(), chrome("TabActiveBorder"), 1, Qt::BottomEdge});
       return;
     }
     if (element == CE_TabBarTabLabel) {
@@ -881,8 +900,8 @@ void WorkbenchStyle::drawControl(ControlElement element,
   }
   // The style paints a menu's items, so a shortcut can read quieter than its
   // command, as in Visual Studio Code; a style sheet paints both with one
-  // pen.  The geometry is the style sheet's that came before: the padding,
-  // the icon and check mark columns, and the chevron.
+  // pen. The icon identifies the command; the mark at the other end
+  // reports its state.
   const auto *item = qstyleoption_cast<const QStyleOptionMenuItem *>(option);
   if (element == CE_MenuItem && item && qobject_cast<const QMenu *>(widget) &&
       item->menuItemType == QStyleOptionMenuItem::Separator) {
@@ -925,54 +944,29 @@ void WorkbenchStyle::drawControl(ControlElement element,
                                radius - width / 2);
     }
   }
-  const bool checked =
-      item->checkType != QStyleOptionMenuItem::NotCheckable && item->checked;
-  int textOffset = item->maxIconWidth;
+  const QIcon::Mode mode = enabled ? QIcon::Normal : QIcon::Disabled;
   if (!item->icon.isNull()) {
-    // A toggle with an icon shows it boxed while on, as Visual Studio Code
-    // shows an active input option.
     const int size = pixelMetric(PM_SmallIconSize, item, widget);
-    const QRect box = leadingSquare(
-        direction, rect, size + 2 * config::kWorkbenchStyleMenuIconBorder,
-        config::kWorkbenchStyleMenuIconInset);
-    if (checked) {
-      DevicePixels device(*painter);
-      painter->setRenderHint(QPainter::Antialiasing);
-      const qreal width = device.width(config::kWorkbenchStyleMenuIconBorder);
-      QPen pen(theme.chrome(QStringLiteral("OptionActiveBorder")));
-      pen.setWidthF(width);
-      painter->setPen(pen);
-      painter->setBrush(theme.chrome(QStringLiteral("OptionActiveBackground")));
-      const qreal inset = width / 2;
-      const qreal radius =
-          device.length(config::kWorkbenchStyleMenuItemRadius) - inset;
-      painter->drawRoundedRect(
-          QRectF(device.rect(box)).adjusted(inset, inset, -inset, -inset),
-          radius, radius);
-    }
-    const QIcon::Mode mode = !enabled   ? QIcon::Disabled
-                             : selected ? QIcon::Active
-                                        : QIcon::Normal;
+    const QRect box = leadingSquare(direction, rect, size,
+                                    config::kWorkbenchStyleMenuIconInset);
     const QPixmap pixmap = item->icon.pixmap(
-        QSize(size, size), painter->device()->devicePixelRatio(), mode,
-        checked ? QIcon::On : QIcon::Off);
+        QSize(size, size), painter->device()->devicePixelRatio(), mode);
     QRect place(QPoint(), pixmap.deviceIndependentSize().toSize());
     place.moveCenter(box.center());
     painter->drawPixmap(place.topLeft(), pixmap);
-  } else if (item->menuHasCheckableItems) {
-    const QRect mark =
-        leadingSquare(direction, rect, config::kWorkbenchStyleMenuCheckSize,
-                      config::kWorkbenchStyleMenuCheckInset);
-    if (checked)
-      chromeGlyph("menu_check").paint(painter, mark);
-    textOffset = std::max(textOffset, mark.width());
   }
-  const QRect contents = menuItemContents(rect);
+  const QRect contents =
+      rect.adjusted(config::kWorkbenchStyleMenuItemPaddingLeft,
+                    config::kWorkbenchStyleMenuItemPaddingVertical,
+                    -menuTrailingPadding(*item),
+                    -config::kWorkbenchStyleMenuItemPaddingVertical);
   QRect text = contents;
-  text.setLeft(text.left() + textOffset);
+  text.setLeft(text.left() + item->maxIconWidth);
   text.setWidth(text.width() - item->reservedShortcutWidth);
-  int flags = Qt::AlignLeft | Qt::AlignVCenter | Qt::TextShowMnemonic |
-              Qt::TextDontClip | Qt::TextSingleLine;
+  // Keep the gap between columns even when the label and shortcut are
+  // Latin text in a right-to-left menu.
+  int flags = visualAlignment(direction, Qt::AlignLeft | Qt::AlignVCenter) |
+              Qt::TextShowMnemonic | Qt::TextDontClip | Qt::TextSingleLine;
   if (!styleHint(SH_UnderlineShortcut, item, widget))
     flags |= Qt::TextHideMnemonic;
   painter->setPen(theme.chrome(!enabled   ? QStringLiteral("DisabledText")
@@ -987,20 +981,29 @@ void WorkbenchStyle::drawControl(ControlElement element,
     const QRect shortcut(text.topRight(),
                          QPoint(contents.right(), text.bottom()));
     painter->setOpacity(secondary);
-    painter->drawText(visualRect(direction, contents, shortcut), flags,
+    painter->drawText(visualRect(direction, rect, shortcut), flags,
                       label.mid(tab + 1).toString());
     painter->setOpacity(1.0);
     label = label.left(tab);
   }
   painter->drawText(visualRect(direction, rect, text), flags, label.toString());
+  if (item->checkType != QStyleOptionMenuItem::NotCheckable && item->checked) {
+    const QRect slot(contents.right() + 1, rect.top(),
+                     config::kWorkbenchStyleMenuItemPaddingRight,
+                     rect.height());
+    const int size = config::kWorkbenchStyleMenuCheckSize;
+    const QRect mark =
+        alignedRect(direction, Qt::AlignCenter, QSize(size, size),
+                    visualRect(direction, rect, slot));
+    chromeGlyph("menu_check").paint(painter, mark, Qt::AlignCenter, mode);
+  }
   if (item->menuItemType == QStyleOptionMenuItem::SubMenu) {
     const int size = config::kWorkbenchStyleMenuArrowSize;
     const QRect arrow = alignedRect(
         direction, Qt::AlignRight | Qt::AlignVCenter, QSize(size, size), rect);
     painter->setOpacity(secondary);
     chromeGlyph(direction == Qt::LeftToRight ? "chevron_right" : "chevron_left")
-        .paint(painter, arrow, Qt::AlignCenter,
-               enabled ? QIcon::Normal : QIcon::Disabled);
+        .paint(painter, arrow, Qt::AlignCenter, mode);
   }
   painter->restore();
 }
@@ -1010,8 +1013,8 @@ QSize WorkbenchStyle::sizeFromContents(ContentsType type,
                                        const QSize &contents,
                                        const QWidget *widget) const {
   namespace config = ::neverd::limits::gui_config;
-  // A tab holds its label and padding, the line along its top and the
-  // separator at its end, and room for its icon as Qt's common style leaves.
+  // Reserve the edges in tabContents and leave room for the icon as
+  // Qt's common style does.
   if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option);
       tab && type == CT_TabBarTab) {
     QSize size = contents;
@@ -1028,8 +1031,7 @@ QSize WorkbenchStyle::sizeFromContents(ContentsType type,
   if (item->menuItemType == QStyleOptionMenuItem::Separator)
     return QSize(contents.width(),
                  1 + 2 * config::kWorkbenchStyleMenuSeparatorMargin);
-  // As the style sheet sized an item it painted: the shortcut's gap, the
-  // icon or check mark column, and the padding.
+  // The leading column belongs to icons only, even on checkable menus.
   QSize size = contents;
   if (item->text.contains(u'\t'))
     size.rwidth() += config::kWorkbenchStyleMenuShortcutGap;
@@ -1039,15 +1041,11 @@ QSize WorkbenchStyle::sizeFromContents(ContentsType type,
         std::max(item->maxIconWidth,
                  item->icon.actualSize(QSize(small, small)).width()) +
         config::kWorkbenchStyleMenuColumnGap;
-  } else if (item->menuHasCheckableItems) {
-    size.rwidth() +=
-        std::max(item->maxIconWidth, config::kWorkbenchStyleMenuCheckSize) +
-        config::kWorkbenchStyleMenuColumnGap;
   } else {
     size.rwidth() += item->maxIconWidth;
   }
   return size + QSize(config::kWorkbenchStyleMenuItemPaddingLeft +
-                          config::kWorkbenchStyleMenuItemPaddingRight,
+                          menuTrailingPadding(*item),
                       2 * config::kWorkbenchStyleMenuItemPaddingVertical);
 }
 

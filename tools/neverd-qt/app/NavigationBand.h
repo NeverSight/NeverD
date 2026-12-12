@@ -38,7 +38,7 @@ protected:
 
 private:
   void requestOverview();
-  QRect bandRect() const;
+  QRect trackRect() const;
   std::optional<Address> addressAtX(int x) const;
   Session &session_;
   AddressSpace &space_;

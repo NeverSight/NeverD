@@ -19,7 +19,9 @@
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
+#include "Icons.h"
 #include "Language.h"
+#include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
 #include "Session.h"
@@ -489,6 +491,7 @@ private slots:
     marker.fill(Qt::magenta);
     auto *withIcon = menu.addAction(QIcon(marker), "Menu entry");
     withIcon->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_O));
+    withIcon->setShortcutVisibleInContextMenu(true);
     auto *plain = menu.addAction("Menu entry");
     auto *checked = menu.addAction("Menu entry");
     checked->setCheckable(true);
@@ -543,14 +546,11 @@ private slots:
             << "icon physical bounds" << iconInk << "label bounds" << labelInk;
     QVERIFY(gap >= 6 && gap <= 10);
     for (auto *action : {plain, checked, checkedIcon, submenu->menuAction()}) {
-      // The checked icon has an additional border outside its painted square.
-      // The ordinary row above already measures the complete icon/text gap.
-      const QRect label =
-          bounds(action, textInk, iconInk.right() + qRound(3 * dpr));
+      const QRect label = bounds(action, textInk, iconInk.right() + 1);
       QVERIFY(!label.isEmpty());
       QCOMPARE(label.left(), labelInk.left());
     }
-    // Checking an icon must not move it when the active border appears.
+    // Checking a command must not move the icon.
     QCOMPARE(bounds(checkedIcon, magenta, 0).left(), iconInk.left());
     if (!captures.isEmpty()) {
       ActionRegistry registry;
@@ -564,6 +564,78 @@ private slots:
         QVERIFY(actual->grab().save(captures + "/" + QLatin1String(name) + "-" +
                                     QTest::currentDataTag() + ".png"));
       }
+    }
+  }
+
+  void menuChecksLeaveIconsAndShortcutsAlone_data() {
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<bool>("rtl");
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight})
+      for (bool rtl : {false, true})
+        QTest::addRow("%d-%s", int(mode), rtl ? "rtl" : "ltr")
+            << int(mode) << rtl;
+  }
+
+  void menuChecksLeaveIconsAndShortcutsAlone() {
+    QFETCH(int, mode);
+    QFETCH(bool, rtl);
+    Theme &theme = Theme::instance();
+    const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
+    theme.setMode(Theme::Mode(mode));
+    QMenu menu;
+    menu.setLayoutDirection(rtl ? Qt::RightToLeft : Qt::LeftToRight);
+    // Even an icon with a distinct On pixmap keeps its usual drawing.
+    QPixmap marker(16, 16);
+    marker.fill(Qt::magenta);
+    QIcon icon(marker);
+    marker.fill(Qt::green);
+    icon.addPixmap(marker, QIcon::Normal, QIcon::On);
+    auto *command = menu.addAction(icon, "Symbolic simplification");
+    command->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_S));
+    command->setShortcutVisibleInContextMenu(true);
+    menu.addAction("Without an icon");
+    menu.addAction(icon, "Disabled")->setEnabled(false);
+    auto *sub = menu.addMenu("Submenu");
+    sub->addAction("Child");
+    for (auto *action : menu.actions())
+      action->setCheckable(true);
+    menu.ensurePolished();
+    menu.resize(menu.sizeHint());
+    const QImage off = menu.grab().toImage();
+    for (auto *action : menu.actions())
+      action->setChecked(true);
+    QCOMPARE(menu.sizeHint(), menu.size());
+    const QImage on = menu.grab().toImage();
+    QCOMPARE(on.size(), off.size());
+    const qreal dpr = on.devicePixelRatio();
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QDir().mkpath(captures);
+      QVERIFY(on.save(captures + "/menu-checked-" + QTest::currentDataTag() +
+                      ".png"));
+    }
+    // Only the trailing mark may change, before the chevron on a submenu.
+    for (auto *action : menu.actions()) {
+      const QRect row = menu.actionGeometry(action);
+      QRect change;
+      for (int y = qRound(row.top() * dpr);
+           y < qRound((row.bottom() + 1) * dpr); ++y)
+        for (int x = 0; x < on.width(); ++x)
+          if (on.pixel(x, y) != off.pixel(x, y))
+            change |= QRect(x, y, 1, 1);
+      QVERIFY2(!change.isEmpty(), qPrintable(action->text()));
+      namespace config = ::neverd::limits::gui_config;
+      const int edge =
+          rtl ? qRound(row.x() * dpr) : qRound((row.right() + 1) * dpr);
+      const int gap = rtl ? change.left() - edge : edge - change.right() - 1;
+      const int arrow =
+          action->menu() ? config::kWorkbenchStyleMenuArrowSize : 0;
+      QVERIFY(gap >= qFloor(arrow * dpr));
+      QVERIFY(
+          gap + change.width() <=
+          qCeil((arrow + config::kWorkbenchStyleMenuItemPaddingRight) * dpr));
     }
   }
 
@@ -618,19 +690,28 @@ private slots:
 
   void menuShortcutsReadQuieterThanCommands_data() {
     QTest::addColumn<bool>("dark");
-    QTest::newRow("light") << false;
-    QTest::newRow("dark") << true;
+    QTest::addColumn<bool>("rtl");
+    QTest::newRow("light") << false << false;
+    QTest::newRow("dark") << true << false;
+    QTest::newRow("light-rtl") << false << true;
+    QTest::newRow("dark-rtl") << true << true;
   }
 
   void menuShortcutsReadQuieterThanCommands() {
     QFETCH(bool, dark);
+    QFETCH(bool, rtl);
     Theme::instance().setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
     Theme::instance().apply();
     QMenu menu;
+    menu.setLayoutDirection(rtl ? Qt::RightToLeft : Qt::LeftToRight);
     auto *quiet = menu.addAction(QStringLiteral("Menu entry"));
     quiet->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_O));
     auto *highlighted = menu.addAction(QStringLiteral("Menu entry"));
     highlighted->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_O));
+    // Match ActionRegistry. Cocoa hides shortcuts in standalone menus by
+    // default, leaving the test to compare the two words of the label.
+    for (auto *action : {quiet, highlighted})
+      action->setShortcutVisibleInContextMenu(true);
     menu.ensurePolished();
     menu.resize(menu.sizeHint());
     menu.setActiveAction(highlighted);
@@ -655,6 +736,8 @@ private slots:
         for (int x = left; x < right; ++x)
           columns[x - left] =
               std::max(columns[x - left], distance(capture.pixelColor(x, y)));
+      if (rtl)
+        std::reverse(columns.begin(), columns.end());
       int split = -1, widest = 0, last = -1;
       for (int x = 0; x < columns.size(); ++x) {
         if (columns[x] <= 24)
@@ -854,7 +937,8 @@ private slots:
                                        {"ButtonText", "Button"},
                                        {"ButtonPrimaryText", "ButtonPrimary"},
                                        {"TabActiveText", "TabActive"},
-                                       {"TabInactiveText", "TabInactive"},
+                                       {"TabInactiveText", "TabBar"},
+                                       {"TabHoverText", "TabHover"},
                                        {"StatusBarText", "StatusBar"},
                                        {"TitleBarText", "TitleBar"},
                                        {"MenuBarText", "MenuBar"},
@@ -887,7 +971,6 @@ private slots:
           {"CheckboxBorder", "CheckboxBackground"},
           {"MenuSeparator", "Menu"},
           {"MenuSelectionBorder", "Menu"},
-          {"OptionActiveBorder", "Menu"},
           {"MenuBarSelectionBorder", "MenuBar"},
           {"StatusBarBorder", "StatusBar"},
           {"TabSeparator", "TabBar"},
@@ -1100,6 +1183,41 @@ private slots:
                      functions) >= 4.5);
   }
 
+  void repeatedFunctionIconsLeaveTheTabAndSpecialRowsAlone() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    auto rows = functionRows(3);
+    for (const auto &[at, flag] :
+         {std::pair{1, "library"}, std::pair{2, "thunk"}}) {
+      auto row = rows.at(at).toObject();
+      row.insert(QLatin1String(flag), true);
+      rows[at] = row;
+    }
+    auto &model = list.model();
+    model.setLocalRows(rows);
+    const auto glyph = [&](int i) {
+      return model.index(i, 0).data(Qt::DecorationRole).value<QIcon>();
+    };
+    const auto plain = glyph(0);
+    const auto tab = icon(QStringLiteral("functions"));
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      const auto cube = plain.pixmap(32, 32).toImage();
+      const auto header = tab.pixmap(32, 32).toImage();
+      QVERIFY(!cube.isNull());
+      QCOMPARE(cube.createAlphaMask(), header.createAlphaMask());
+      QCOMPARE(cube == header, theme.highContrast());
+      QCOMPARE(glyph(1).cacheKey(), icon("function_library").cacheKey());
+      QCOMPARE(glyph(2).cacheKey(), icon("imports").cacheKey());
+    }
+  }
+
   void aSelectedRowKeepsItsIconOnlyWhereTheListSelectsInGray() {
     // The Light theme fills a selected row with its accent, where the color of
     // an icon's group all but vanishes, so the icon turns to the text color of
@@ -1113,7 +1231,7 @@ private slots:
     });
     theme.setMode(Theme::Mode::Light);
     theme.apply();
-    const QRgb group = theme.chrome(QStringLiteral("IconList")).rgb();
+    const QRgb group = theme.chrome(QStringLiteral("IconFunctionRow")).rgb();
     const QRgb white = theme.chrome(QStringLiteral("ListSelectionText")).rgb();
     // Whether \p pixel is \p ink laid over \p fill with at least a quarter of
     // its strength, as the antialiased edge of a thin stroke is: it lies on the
@@ -1348,7 +1466,7 @@ private slots:
       tabs->addTab(QStringLiteral(" "));
       control = tabs;
       allowed << theme.chrome("TabBar") << theme.chrome("TabActive")
-              << theme.chrome("TabInactive") << theme.chrome("TabActiveBorder");
+              << theme.chrome("TabHover") << theme.chrome("TabActiveBorder");
     } else {
       auto *view = new QTreeView(&window);
       view->setModel(&headings);
@@ -2393,6 +2511,136 @@ private slots:
     QVERIFY(menu.rect().contains(menu.actionGeometry(first).center()));
     QTest::keyClick(&menu, Qt::Key_Escape);
     QVERIFY(!menu.isVisible());
+  }
+
+  void navigationStripKeepsItsFullHitArea() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    space.reset({QJsonObject{{"start", "0x1000"}, {"end", "0x2000"}}});
+    NavigationBand band(session, space);
+    band.resize(band.sizeHint());
+    QImage image(band.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    band.render(&image, {}, {}, QWidget::DrawChildren);
+    const int x = band.width() / 2;
+    const QColor strip = Theme::instance().color(ColorRole::NavUnmapped);
+    for (int y = 0; y < 24; ++y)
+      QCOMPARE(image.pixelColor(x, y) == strip, y >= 6 && y < 18);
+    QSignalSpy jumps(&band, &NavigationBand::navigateRequested);
+    for (int y : {1, 12, 23, 26})
+      QTest::mouseClick(&band, Qt::LeftButton, {}, QPoint(x, y));
+    QCOMPARE(jumps.size(), 3);
+    QCOMPARE(jumps.at(0), jumps.at(1));
+    QCOMPARE(jumps.at(1), jumps.at(2));
+  }
+
+  void foldSummariesStayQuieterThanTheCurrentLine() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (auto mode : {Theme::Mode::Dark, Theme::Mode::Light}) {
+      theme.setMode(mode);
+      const QColor page = theme.color(ColorRole::CodeBackground);
+      const QColor fold = theme.color(ColorRole::CodeFold);
+      QVERIFY(contrast(fold, page) <
+              contrast(theme.color(ColorRole::ListingCurrentLine), page));
+      QVERIFY(contrast(theme.color(ColorRole::CodeComment), fold) >= 4.5);
+      QVERIFY(contrast(theme.color(ColorRole::CodeFoldMarker), fold) >= 4.5);
+      QVERIFY(contrast(fold, page) <
+              contrast(theme.color(ColorRole::CodeLinkedLine), page));
+    }
+  }
+
+  void hoveringATabDoesNotMakeItLookCurrent() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (auto mode : {Theme::Mode::Dark, Theme::Mode::Light}) {
+      theme.setMode(mode);
+      QTabBar bar;
+      bar.ensurePolished();
+      QStyleOptionTab tab;
+      tab.initFrom(&bar);
+      tab.rect = QRect(0, 0, 180, 36);
+      tab.text = QStringLiteral("Segments");
+      tab.state = QStyle::State_Enabled;
+      const auto draw = [&] {
+        QImage image(tab.rect.size(), QImage::Format_RGB32);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        bar.style()->drawControl(QStyle::CE_TabBarTab, &tab, &painter, &bar);
+        painter.end();
+        // Measure the lettering against the same strip in all three states.
+        const QColor fill = theme.chrome("TabBar");
+        qreal strongest = 1;
+        for (int y = 0; y < image.height(); ++y)
+          for (int x = 0; x < image.width(); ++x)
+            strongest =
+                std::max(strongest, contrast(image.pixelColor(x, y), fill));
+        return strongest;
+      };
+      const auto idle = draw();
+      tab.state |= QStyle::State_MouseOver;
+      const auto hover = draw();
+      tab.state |= QStyle::State_Selected;
+      const auto current = draw();
+      QVERIFY(idle < hover);
+      QVERIFY(hover < current);
+    }
+  }
+
+  void dockTabMarkFollowsPaneFocus_data() {
+    QTest::addColumn<int>("mode");
+    QTest::newRow("dark") << int(Theme::Mode::Dark);
+    QTest::newRow("light") << int(Theme::Mode::Light);
+    QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
+    QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
+  }
+
+  void dockTabMarkFollowsPaneFocus() {
+    QFETCH(int, mode);
+    Theme &theme = Theme::instance();
+    const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
+    theme.setMode(Theme::Mode(mode));
+    const QColor mark = theme.chrome("TabActiveBorder");
+    QVERIFY(contrast(mark, theme.chrome("TabActive")) >= 3.0);
+
+    namespace KD = KDDockWidgets;
+    KD::QtWidgets::MainWindow window("tab-focus");
+    KD::QtWidgets::DockWidget left("Functions"), right("View");
+    for (auto *dock : {&left, &right}) {
+      dock->setWidget(new QLineEdit);
+      window.addDockWidget(dock, KD::Location_OnRight);
+    }
+    window.resize(560, 200);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto bars = window.findChildren<QTabBar *>();
+    QCOMPARE(bars.size(), 2);
+    for (auto *dock : {&right, &left}) {
+      dock->widget()->setFocus(Qt::MouseFocusReason);
+      QTRY_VERIFY(dock->widget()->hasFocus());
+      for (auto *bar : bars) {
+        const QImage image = bar->grab(bar->tabRect(0)).toImage();
+        QRect ink;
+        for (int y = 0; y < image.height(); ++y)
+          for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y) == mark)
+              ink |= QRect(x, y, 1, 1);
+        // High contrast needs a visible selection even in the other pane:
+        // there the current and background tabs have the very same fill.
+        if (theme.highContrast()) {
+          QVERIFY(!ink.isEmpty());
+          QCOMPARE(ink.top(), 0);
+        } else if (bar->tabText(0) == dock->title()) {
+          QVERIFY(ink.top() > image.height() / 2);
+          QVERIFY(ink.bottom() < image.height() - 1);
+          QVERIFY(ink.left() > 0 && ink.right() < image.width() - 1);
+        } else {
+          QVERIFY(ink.isEmpty());
+        }
+      }
+    }
   }
 
   void tabCloseIconKeepsItsSizeAndInset_data() {

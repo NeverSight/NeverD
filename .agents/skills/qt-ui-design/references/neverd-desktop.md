@@ -40,7 +40,8 @@ states").
 | `TitleBar`, `MenuBar`, `ToolBar` | `#2D2D2D` | `#F3F3F3` | The one band above the windows |
 | `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions; the edge of a push button |
 | `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#9D9D9D`, `#6E6E6E` | `#3B3B3B`, `#717171`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
-| `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state; a selected tab's top line (`TabActiveBorder`) repeats it |
+| `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state |
+| `TabActiveBorder` | `#6487A7` | `#587F9F` | Inset line under the active tab's icon and title |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames and a focused field's outline |
 | `ListSelection` | `#04395E` | `#0060C0` | Selected rows in analysis tables and combo box lists |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted items in menus and selected Functions rows |
@@ -91,8 +92,8 @@ In logical pixels, which Qt scales for the screen.
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
 | Title bar | 35 high; window controls 46 wide; the command center 22 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
-| Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; a 16-pixel icon in an 18-pixel box 3 in; check mark 16; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
-| Tab | Padding 10 by 5 | `kWorkbenchStyleTabPadding` |
+| Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
+| Tab | Padding 10 by 5; active mark 3 above the bottom | `kWorkbenchStyleTabPadding`, `kWorkbenchStyleTabMarkBottomInset` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrow buttons; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
 | Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24 | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
@@ -201,6 +202,13 @@ judge each change in the real window.
   legends, and counts that describe rather than act use `SecondaryText`. Build
   a view's status line with `makeStatusLine()` in `ShrinkableRow.h`, so its
   margins and color match the other views.
+- Separate the selected page from the focused pane. Idle tabs share the bar;
+  `TabHover` and `TabHoverText` sit between idle and current in emphasis.
+  The current tab joins its page, but only the
+  focused dock group gets a line under the icon and title, clear of the close
+  button. Full-width blue tops on every pane competed with the navigation
+  band. In high contrast, where the fills match, keep the top line on every
+  selected tab. The keyboard focus frame is independent of both.
 - Show a control when it helps. A dock tab shows its close button only while it
   is current or hovered, and the hidden button keeps its space so the tabs do
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
@@ -208,8 +216,9 @@ judge each change in the real window.
   (`WorkbenchStyle`), as on Windows and GNOME.
 - Every list shows each row's icon in the first column (`rowIconName` in
   `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
-  Functions and Names by kind (`functions`, `function_library`, `imports` for
-  an import or thunk, `data_item`, `string_item`), Segments `segment`,
+  Functions and Names by kind (`function_row` or `functions`,
+  `function_library`, `imports` for an import or thunk, `data_item`,
+  `string_item`), Segments `segment`,
   Strings and Computed strings `string_item`, Imports `imports`, Exports
   `exports` or `entry` for an entry the loader names; String references,
   Cross references, Search results, Bookmarks and Patched bytes their list's
@@ -218,12 +227,18 @@ judge each change in the real window.
   Segments, Names and Strings looked poor without the icons Functions has,
   then named Type libraries, String references and Computed strings in turn;
   the lists left after those took the same rule.
+- Only the repeated ordinary cube in Functions takes `IconFunctionRow`,
+  a muted teal. It shares the tab's SVG, not its pixmap cache key. In high
+  contrast keep the original tone. The tab and special rows stay distinct.
 - The code views fold the includes and declarations (`PreludeRegion`) and an
   LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
   triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`
   marks them; a click goes through `setRegionFolded`). On 2026-12-02 the user
   showed that after opening the declarations by clicking their summary there
   was no way to fold them back with the mouse, and asked for the triangle.
+  The collapsed arrow and summary share `CodeFoldMarker`. Keep `CodeFold`
+  subtler than the current line and distinct from `CodeLinkedLine`, the
+  stronger highlight for other rows linked to the same instruction.
 - Computed strings' row of commands is the view's toolbar
   (`computedStringsBar`): Scan all functions first, in the accent
   (`showAsMainAction`), as the command the view is for; the scan's report
@@ -275,10 +290,10 @@ judge each change in the real window.
   every combo box so the style sheet's item rules apply).
 - Keep a menu icon close to its label: NeverD's 16-pixel icon column uses
   about 8 logical pixels of separation, with text aligned across icon,
-  checkmark and plain items. Qt already reserves the widest icon/check
-  column; do not add another column in `QMenu::item` padding. Position the
-  icon and checkmark in that same column, and reserve an icon's checked
-  border while unchecked so toggling it does not shift the glyph. Check
+  checkable and plain items. The icon identifies the command. Switching it
+  on must not box, tint, replace or move that icon. Put the check mark at
+  the trailing end, after the shortcut and before any submenu chevron.
+  Reserve the same space while off. Mirror the whole row right to left. Check
   actual renders with shortcuts and submenus in both themes. This follows
   [Fluent's proximity and spacing guidance](https://fluent2.microsoft.design/layout)
   and [VS Code's aligned menu columns](https://github.com/microsoft/vscode/blob/main/src/vs/base/browser/ui/menu/menu.ts),
@@ -319,8 +334,9 @@ judge each change in the real window.
   theme's.
 - Keep categorical colors related. The navigation band's dark colors were
   harmonized in OKLCH: each category keeps its hue while lightness and chroma
-  stay within one band, and the regular-function color no longer reuses the
-  accent. Row
+  stay within one band. Use a quieter blue for regular functions, which can
+  fill almost the entire strip. Center 12 pixels of color in a 24-pixel
+  click and drag target. Row
   tints for thunks and library functions carry about 40% less chroma than
   their earlier values, so they mark rows without competing with the text.
   Legend swatches are 8-pixel squares with a 2-pixel radius.
@@ -574,10 +590,9 @@ rules below do, not from taste.
   rule carries `-qt-style-features: background-color`, which lets the base
   style paint over the style sheet's background, and keeps no `QMenu::item`,
   `::icon`, `::indicator` or `::right-arrow` rule, any of which hands the items
-  back to the style sheet. The geometry is the style sheet's that came before:
-  padding 8, 24 and 4 pixels, an 18 pixel icon box 3 pixels in (the style
-  sheet counts a sub-control's border in its size), a 16 pixel check mark 4
-  pixels in and a 10 pixel chevron. Right to left, the chevron points left;
+  back to the style sheet. The 24-pixel trailing space holds the 16-pixel
+  check. A checkable submenu leaves another 10 pixels for its chevron.
+  Right to left, the chevron points left;
   the style sheet had fallen back to Fusion's triangle there.
 
 ## Judging a look

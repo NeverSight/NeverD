@@ -235,7 +235,9 @@ inline constexpr QSize kShortcutsDialogSize{800, 560};
 inline constexpr QSize kExportDataDialogSize{760, 520};
 
 // tools/neverd-qt/app/NavigationBand.cpp
-inline constexpr int kNavigationBandBandHeight = 16;
+/// The painted strip is thinner than the row that takes clicks and drags.
+inline constexpr int kNavigationBandBandHeight = 12;
+inline constexpr int kNavigationBandRowHeight = 24;
 inline constexpr int kNavigationBandLegendHeight = 18;
 inline constexpr int kNavigationBandMargin = 4;
 // The legend keys the band with small rounded swatches.
@@ -331,23 +333,20 @@ inline constexpr int kWorkbenchStyleFocusFrameGap = 1;
 /// The room a check box's or radio button's focus frame leaves around its
 /// box and label.
 inline constexpr int kWorkbenchStyleFocusFrameMargin = 2;
-/// A menu item's padding: before its icon column, after its shortcut, and
-/// above and below its text.
+/// A menu item's padding: before its icon column, a trailing slot for the
+/// check mark after its shortcut, and room above and below its text.
 inline constexpr int kWorkbenchStyleMenuItemPaddingLeft = 8;
 inline constexpr int kWorkbenchStyleMenuItemPaddingRight = 24;
 inline constexpr int kWorkbenchStyleMenuItemPaddingVertical = 4;
-/// The corners of a menu item's highlight and of a toggled icon's box.
+/// The corners of a menu item's highlight.
 inline constexpr qreal kWorkbenchStyleMenuItemRadius = 3.0;
-/// How far a menu item's icon and its check mark sit in from its edge, and
-/// the line a toggled icon's box keeps around the icon.
-inline constexpr int kWorkbenchStyleMenuIconInset = 3;
-inline constexpr int kWorkbenchStyleMenuIconBorder = 1;
-inline constexpr int kWorkbenchStyleMenuCheckInset = 4;
+/// How far a menu item's icon sits in from the leading edge.
+inline constexpr int kWorkbenchStyleMenuIconInset = 4;
 /// The size of a menu's check mark and of its submenu chevron.
 inline constexpr int kWorkbenchStyleMenuCheckSize = 16;
 inline constexpr int kWorkbenchStyleMenuArrowSize = 10;
 /// The room between a menu item's label and its shortcut, as QCommonStyle
-/// leaves it, and after its icon or check mark column.
+/// leaves it, and after its icon column.
 inline constexpr int kWorkbenchStyleMenuShortcutGap = 12;
 inline constexpr int kWorkbenchStyleMenuColumnGap = 4;
 /// A menu item's shortcut and submenu chevron draw at this opacity until the
@@ -374,6 +373,8 @@ inline constexpr int kWorkbenchStyleTabIconRoom = 12;
 /// in from the tab's end.  Qt's common style kept this room itself until
 /// Qt 6.11, which reads it from PM_TabBarTabHSpace, none in this style.
 inline constexpr int kWorkbenchStyleTabButtonInset = 4;
+/// Leave space between the active tab's mark and the first line of content.
+inline constexpr int kWorkbenchStyleTabMarkBottomInset = 3;
 /// A field's text keeps this room from the field's edge: the pixel of
 /// border and the four of padding that theme.qss gives a line edit, a combo
 /// box and a spin box.  A spin box's text keeps it from the box's buttons

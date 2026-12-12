@@ -114,7 +114,7 @@ NEVERD_THEME_COLOR(PrefixExternal, "#AF00DB", "#C586C0", "#811F3F", "#C586C0")
 
 // Navigation band: one per entry of AddressClasses.def, plus markers.
 NEVERD_THEME_COLOR(NavUnmapped, "#E5E5E5", "#252526", "#E5E5E5", "#252526")
-NEVERD_THEME_COLOR(NavRegularFunction, "#007ACC", "#3F85C4", "#007ACC",
+NEVERD_THEME_COLOR(NavRegularFunction, "#3C79A9", "#5185B0", "#007ACC",
                    "#3F85C4")
 NEVERD_THEME_COLOR(NavLibraryFunction, "#4EC9B0", "#53AB97", "#4EC9B0",
                    "#53AB97")
@@ -179,7 +179,11 @@ NEVERD_THEME_COLOR(CodeConstant, "#0070C1", "#4FC1FF", "#02715D", "#4FC1FF")
 NEVERD_THEME_COLOR(CodePunctuation, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
 NEVERD_THEME_COLOR(CodePreprocessor, "#AF00DB", "#C586C0", "#0F4A85", "#569CD6")
 NEVERD_THEME_COLOR(CodeLineNumber, "#237893", "#858585", "#292929", "#FFFFFF")
-NEVERD_THEME_COLOR(CodeFold, "#E8F0FE", "#2A3A4A", "#1A0F4A85", "#1AFFFFFF")
+// A fold is a quiet summary, not a second row linked to the instruction.
+NEVERD_THEME_COLOR(CodeFold, "#F6F8FA", "#21252A", "#1A0F4A85", "#1AFFFFFF")
+NEVERD_THEME_COLOR(CodeFoldMarker, "#456882", "#8DAEC7", "#0F4A85", "#BCDBFF")
+NEVERD_THEME_COLOR(CodeLinkedLine, "#E8F0FE", "#2A3A4A", "#1A0F4A85",
+                   "#1AFFFFFF")
 // The bracket under the cursor and its partner, as the editor's bracket match.
 NEVERD_THEME_COLOR(CodeBracketMatch, "#E5EFE5", "#1B251B", "#00000000",
                    "#1A006400")

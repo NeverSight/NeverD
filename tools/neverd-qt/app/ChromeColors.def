@@ -67,6 +67,8 @@ NEVERD_CHROME_COLOR(IconNavigation, "#0C6ABB", "#74B6FF", "#004E8F", "#BCDBFF")
 NEVERD_CHROME_COLOR(IconView, "#0C6ABB", "#74B6FF", "#004E8F", "#BCDBFF")
 NEVERD_CHROME_COLOR(IconSearch, "#AA5200", "#FC9B56", "#803C00", "#FFD0B3")
 NEVERD_CHROME_COLOR(IconList, "#008270", "#43CEB4", "#006052", "#73EAD1")
+// The repeated cube in Functions, not the tab, toolbar or special rows.
+NEVERD_CHROME_COLOR(IconFunctionRow, "#49786F", "#7BA9A0", "#006052", "#73EAD1")
 NEVERD_CHROME_COLOR(IconEdit, "#278031", "#7DCB80", "#005F15", "#9FE7A0")
 NEVERD_CHROME_COLOR(IconAnalysis, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
 NEVERD_CHROME_COLOR(IconLibrary, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
@@ -144,12 +146,15 @@ NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#B9B9B9", "#5D5D5D", "#006BBD",
 NEVERD_CHROME_COLOR(WindowEdge, "#38000000", "#B3000000", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(WindowShadow, "#30000000", "#66000000", "#00000000",
                     "#00000000")
+// Idle tabs share the strip. The current one joins the page; only the active
+// pane adds a blue-gray mark. In high contrast every selection needs its line.
 NEVERD_CHROME_COLOR(TabBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(TabInactive, "#ECECEC", "#2D2D2D", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(TabHover, "#EFEFEF", "#29292A", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(TabHoverText, "#515151", "#C3C3C3", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveText, "#333333", "#FFFFFF", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(TabInactiveText, "#7A7A7A", "#969696", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(TabActiveBorder, "#007ACC", "#007ACC", "#006BBD", "#F38518")
+NEVERD_CHROME_COLOR(TabInactiveText, "#6D6D6D", "#969696", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabActiveBorder, "#587F9F", "#6487A7", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(TabSeparator, "#F3F3F3", "#252526", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(DockTitle, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(DockTitleText, "#616161", "#BBBBBB", "#292929", "#FFFFFF")
@@ -191,13 +196,6 @@ NEVERD_CHROME_COLOR(CheckboxBorder, "#919191", "#6B6B6B", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(CheckboxChecked, "#007ACC", "#0E639C", "#0F4A85", "#000000")
 NEVERD_CHROME_COLOR(CheckboxCheckedBorder, "#007ACC", "#0E639C", "#0F4A85",
                     "#6FC3DF")
-// A menu toggle that is on boxes its icon, as Visual Studio Code marks an
-// active input option: inputOption.activeBorder over activeBackground, the
-// focus color at 20% and 40% (#AARRGGBB).
-NEVERD_CHROME_COLOR(OptionActiveBorder, "#007ACC", "#007ACC", "#0F4A85",
-                    "#6FC3DF")
-NEVERD_CHROME_COLOR(OptionActiveBackground, "#330090F1", "#66007FD4",
-                    "#00000000", "#00000000")
 NEVERD_CHROME_COLOR(HeaderBackground, "#F3F3F3", "#252526", "#FFFFFF",
                     "#000000")
 NEVERD_CHROME_COLOR(HeaderText, "#616161", "#BBBBBB", "#292929", "#FFFFFF")

@@ -67,23 +67,19 @@ NavigationBand::NavigationBand(Session &session, AddressSpace &space,
 }
 
 QSize NavigationBand::sizeHint() const {
-  return {800, ::neverd::limits::gui_config::kNavigationBandBandHeight +
-                   ::neverd::limits::gui_config::kNavigationBandLegendHeight +
-                   ::neverd::limits::gui_config::kNavigationBandMargin * 2};
+  return {800, minimumSizeHint().height()};
 }
 QSize NavigationBand::minimumSizeHint() const {
-  return {120, ::neverd::limits::gui_config::kNavigationBandBandHeight +
-                   ::neverd::limits::gui_config::kNavigationBandLegendHeight +
-                   ::neverd::limits::gui_config::kNavigationBandMargin * 2};
+  namespace config = ::neverd::limits::gui_config;
+  return {120, config::kNavigationBandRowHeight +
+                   config::kNavigationBandLegendHeight};
 }
 
-QRect NavigationBand::bandRect() const {
-  return QRect(
-      ::neverd::limits::gui_config::kNavigationBandMargin,
-      ::neverd::limits::gui_config::kNavigationBandMargin,
-      std::max(1, width() -
-                      2 * ::neverd::limits::gui_config::kNavigationBandMargin),
-      ::neverd::limits::gui_config::kNavigationBandBandHeight);
+QRect NavigationBand::trackRect() const {
+  namespace config = ::neverd::limits::gui_config;
+  const int margin = config::kNavigationBandMargin;
+  return {margin, 0, std::max(1, width() - 2 * margin),
+          config::kNavigationBandRowHeight};
 }
 
 void NavigationBand::requestOverview() {
@@ -91,7 +87,7 @@ void NavigationBand::requestOverview() {
     return;
   const quint64 serial = ++serial_;
   session_.read(
-      QStringLiteral("overview"), {{"buckets", bandRect().width()}}, this,
+      QStringLiteral("overview"), {{"buckets", trackRect().width()}}, this,
       [this, serial](const QJsonObject &payload) {
         if (serial != serial_)
           return;
@@ -111,7 +107,7 @@ void NavigationBand::setCurrent(std::optional<Address> address) {
 }
 
 std::optional<Address> NavigationBand::addressAtX(int x) const {
-  const QRect band = bandRect();
+  const QRect band = trackRect();
   if (space_.empty() || band.width() <= 0)
     return std::nullopt;
   const long double fraction = std::clamp<long double>(
@@ -126,10 +122,14 @@ void NavigationBand::resizeEvent(QResizeEvent *event) {
 }
 
 void NavigationBand::paintEvent(QPaintEvent *) {
+  namespace config = ::neverd::limits::gui_config;
   // The band lies on its toolbar's background.
   QPainter painter(this);
   const auto &theme = Theme::instance();
-  const QRect band = bandRect();
+  const QRect track = trackRect();
+  const int height = config::kNavigationBandBandHeight;
+  const QRect band(track.left(), (track.height() - height) / 2, track.width(),
+                   height);
   painter.fillRect(band, theme.navigationColor(0));
   if (!classes_.isEmpty()) {
     const qreal step = band.width() / qreal(classes_.size());
@@ -167,8 +167,7 @@ void NavigationBand::paintEvent(QPaintEvent *) {
   const QFontMetrics metrics(font());
   const QColor legendText = theme.chrome(QStringLiteral("SecondaryText"));
   int x = ::neverd::limits::gui_config::kNavigationBandMargin;
-  const int y =
-      band.bottom() + ::neverd::limits::gui_config::kNavigationBandMargin + 2;
+  const int y = track.bottom() + 2;
   for (const auto &entry : Legend) {
     const QString text =
         QCoreApplication::translate("NavigationBand", entry.text);
@@ -201,15 +200,13 @@ void NavigationBand::paintEvent(QPaintEvent *) {
 }
 
 void NavigationBand::mousePressEvent(QMouseEvent *event) {
-  if (event->button() == Qt::LeftButton &&
-      bandRect().adjusted(0, -4, 0, 4).contains(event->pos()))
+  if (event->button() == Qt::LeftButton && trackRect().contains(event->pos()))
     if (const auto address = addressAtX(event->pos().x()))
       emit navigateRequested(*address);
 }
 
 void NavigationBand::mouseMoveEvent(QMouseEvent *event) {
-  if ((event->buttons() & Qt::LeftButton) &&
-      bandRect().adjusted(0, -4, 0, 4).contains(event->pos()))
+  if ((event->buttons() & Qt::LeftButton) && trackRect().contains(event->pos()))
     if (const auto address = addressAtX(event->pos().x()))
       emit navigateRequested(*address);
 }
@@ -217,7 +214,7 @@ void NavigationBand::mouseMoveEvent(QMouseEvent *event) {
 bool NavigationBand::event(QEvent *event) {
   if (event->type() == QEvent::ToolTip) {
     auto *help = static_cast<QHelpEvent *>(event);
-    if (bandRect().contains(help->pos()))
+    if (trackRect().contains(help->pos()))
       if (const auto address = addressAtX(help->pos().x())) {
         const auto *region = space_.regionOf(*address);
         QToolTip::showText(

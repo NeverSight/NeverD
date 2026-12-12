@@ -415,8 +415,9 @@ private:
     int number = 0;
     QString text;
     QVector<StyledSpan> spans;
-    /// The cursor's line; else, a marked or a folded one.
-    bool current = false, tinted = false;
+    /// The cursor's line; else, a linked line or a folded summary.
+    bool current = false;
+    std::optional<ColorRole> tint;
     /// The line heads a block, which is folded or open.
     bool block = false, blockFolded = false;
     /// The fills under the text, in the order they are painted.
