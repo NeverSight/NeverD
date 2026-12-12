@@ -141,6 +141,16 @@ it as a result.
 
 ## Paired boot image addresses
 
+When the Segments view shows `seg000`, check the saved `load.json`, not
+just automatic detection. Run `neverd segments IMAGE --json` on the project,
+then use separate input paths for `--loader=auto` and
+`--loader=binary --processor=aarch64`. Check the EFI section names, file
+offsets, RVAs, memory sizes and flags independently. Only a complete flat
+arm64 Image with matching boot and EFI extents can inherit those permissions.
+Preserve the raw entry, base, executable boot prefix and file-only suffix.
+Retest with a slice, a truncated payload, an inconsistent section table
+and a nonzero base. Do not infer a text boundary from a release or address.
+
 Compare the selected function bytes in Image and vmlinux using the matched
 `System.map` and `_text`. Use separate paths for automatic EFI recognition
 and forced raw loading to keep their loader settings independent. Compare
@@ -158,7 +168,10 @@ index when the flat view alone loses a symbol. Check a modern table with
 zero padding before the name stream and offsets after the token index.
 Verify automatic platform selection separately from a manual override.
 For references past the last segment, compare the boot allocation size
-to `_end` before extending the source storage span.
+to `_end` before extending the source storage span. In older text-only
+builds, trace the paired page materializations to the TTBR writes in
+`__enable_mmu`. Check BSS separately against startup's clearing sequence:
+an alignment gap after the file is not itself BSS.
 For a signed EFI stub, compare the certificate directory's file offset
 and size with `_edata` and EOF. Never zero over a certificate. If a text-only
 table lacks BSS bounds, check the final writable section's file and virtual
@@ -243,6 +256,23 @@ use or an unproved return path needs its explicit instruction semantics.
 [Clang ShadowCallStack](https://clang.llvm.org/docs/ShadowCallStack.html)
 
 ## Call contracts and return registers
+
+Compare the normal, KASAN and lock-debug builds separately. Check the
+actual uses in the emitted function, not just its declaration. A fixed
+KASAN load/store takes an address; its `N` variant also needs the size.
+Never drop an argument because a different build specialized it away.
+For an unread register between two inputs keep the later input in its
+original slot. Verify both the overwrite-before-read proof and a build
+where the callee reads the slot. For LL/SC helpers, corrupt the restore
+in a fixture and confirm the scratch register is no longer preserved.
+
+Check `__schedule` with a word spill of a byte parameter. A private
+word slot whose reloads only consume the byte differs from an observed
+full word. For `cpu_idle_poll` compare the actual exit definitions with
+the caller-only view. A trace argument is not a result. If a machine
+return is dropped, check loop PHIs and forwarded loads: only copies
+feeding the omitted result can disappear. Retest a real post-call w0
+write in HighC and both LLVMC optimization modes.
 
 For the Linux SMCCC wrappers, check the first four result registers and the
 post-call x6 used by the Qualcomm quirk path. A regenerated store of the

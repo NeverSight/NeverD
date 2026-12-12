@@ -2231,6 +2231,18 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   c_detail::Win64OpenCallDeclarations OpenCalls;
   std::map<std::string, TypeRef> SourceCalleeTypes;
+  // equalSourceTypes deliberately rejects variadic function *values*.
+  // Two direct declarations can nevertheless agree: compare their fixed
+  // signatures without granting a variadic function-pointer ABI.
+  const auto sameDeclaration = [](const TypeRef &A, const TypeRef &B) {
+    if (!A->FunctionVariadic || !B->FunctionVariadic)
+      return equalSourceTypes(A, B);
+    return A->Kind == NdTypeKind::Func && B->Kind == NdTypeKind::Func &&
+           A->FunctionConvention == types::CallingConvention::Unspecified &&
+           B->FunctionConvention == types::CallingConvention::Unspecified &&
+           !A->ParamTypes.empty() && equalSourceTypes(A->RetType, B->RetType) &&
+           llvm::equal(A->ParamTypes, B->ParamTypes, equalSourceTypes);
+  };
   std::map<std::string, TypeRef> FloatingResults;
   std::map<std::string, TypeRef> RegisterRecordResults;
   std::map<std::string, FloatingCallArguments> RegisterRecordSignatures;
@@ -2256,7 +2268,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
           if (E.SourceCalleeType) {
             const auto [It, New] =
                 SourceCalleeTypes.emplace(Name, E.SourceCalleeType);
-            if (!New && !equalSourceTypes(It->second, E.SourceCalleeType))
+            if (!New && !sameDeclaration(It->second, E.SourceCalleeType))
               throw std::runtime_error(
                   "HighC external calls disagree on scalar projection: " +
                   Name);
@@ -4449,12 +4461,16 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     // Early EFI stubs have a single RWX section. Restrict the fallback
     // there to the suffix beyond the embedded text entries.
     const auto *Mapped =
-        Kernel && !KernelSpan && Opts.Image->Format == BinaryFormat::COFF
-            ? Opts.Image->getSegmentFor(Addr)
-            : nullptr;
+        Kernel && !KernelSpan ? Opts.Image->getSegmentFor(Addr) : nullptr;
+    // Forced binary loading preserves the EFI data mapping too. Do not
+    // extend this exception to flat executable bytes or synthetic BSS.
+    const bool EFIData =
+        Mapped && (Opts.Image->Format == BinaryFormat::COFF ||
+                   (Opts.Image->Format == BinaryFormat::Raw && Mapped->FileSz &&
+                    !Mapped->isExecutable()));
     const bool LargeKernelSpan =
         KernelSpan ? KernelSpan->second > limits::kMaxSingleGlobalEmbedLen
-                   : Mapped && Mapped->isWritable() &&
+                   : EFIData && Mapped->isWritable() &&
                          Mapped->Size > limits::kMaxSingleGlobalEmbedLen &&
                          (!Mapped->isExecutable() ||
                           (!Kernel->EmbeddedTextStarts.empty() &&

@@ -5452,10 +5452,8 @@ bool computeCallRegisterEffects(
     CallRegisterSummaries Summaries = solveCallRegisterEffects(
         Effects, Volatile, ArgumentFamilies, {}, {}, {});
     if (const auto *Kernel = Img.AArch64LinuxKernel.get()) {
-      // AArch64 GPR families 9..15 survive preserve_most even when the
-      // callee body (including its error paths) was not lifted with us.
-      constexpr GPRFamilyMask Preserved = ((GPRFamilyMask(1) << 7) - 1) << 9;
-      for (va_t Entry : Kernel->PreserveMostEntries)
+      // AArch64 GPR family numbers match the architectural X registers.
+      for (const auto &[Entry, Preserved] : Kernel->PreservedGPRs)
         if (!Img.functionHasBytePatch(Entry))
           Summaries.MayWrite.try_emplace(Entry, ~GPRFamilyMask(0))
               .first->second &= ~Preserved;

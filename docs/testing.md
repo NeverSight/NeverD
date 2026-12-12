@@ -16753,7 +16753,14 @@ frame links, ThinLTO queue helpers, idle poll literal widths and nested
 callback joins with and without a post-call w2 write. Kallsyms checks
 versioned scheduler signatures, the masked preemption argument at the
 RCU call site, text-only BUG/WARN evidence and the boot clearing loop
-in Images without an allocation size.
+in Images without an allocation size. The same group compares raw EFI
+section permissions with the flat file layout and checks that slices and
+contradictory headers stay flat. It also covers relocated absolute slots,
+early TTBR page pairs, alignment before BSS and the legacy absolute BUG
+table. The Calls group varies the width read back from a parameter spill,
+sanitizer callbacks, lockdep arguments and the LL/SC scratch restore.
+The LLVMC PHI suite pairs a return-only register cycle with a cycle observed
+through a forwarded frame read.
 Running `scripts/tests/test_arm64_linux_alternatives.py` with only
 `--neverd` still runs every group. The fixtures need no external kernel.
 

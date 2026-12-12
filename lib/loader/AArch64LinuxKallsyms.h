@@ -49,6 +49,7 @@ struct KernelSymbols {
   std::optional<va_t> HypPhysvirtOffset;
   std::pair<va_t, va_t> UnnamedHypROData{};
   std::vector<std::pair<va_t, std::string>> LinkerAddresses;
+  bool InferredBootTables = false;
   std::vector<KernelRoutine> Routines;
   std::vector<Symbol> ColdParts;
   std::optional<Symbol> KVMHostTable;
@@ -67,6 +68,8 @@ struct KernelSymbols {
   size_t count() const;
   size_t marker(size_t Group) const;
   llvm::ArrayRef<uint8_t> Offsets, Names, Markers;
+  // Only pre-base-relative PIEs need materialized RELA addends.
+  std::vector<va_t> RelocatedAddresses;
   std::array<llvm::StringRef, 256> Tokens;
   va_t ImageBase = 0, LinkText = 0, RelativeBase = 0;
   enum class Encoding { Relative, AbsolutePerCPU, Absolute, PCRelative };

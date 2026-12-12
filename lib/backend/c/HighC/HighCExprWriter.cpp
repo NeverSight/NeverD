@@ -2834,6 +2834,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
               ? std::optional<uint64_t>(Operand->ConstVal)
               : std::nullopt;
       const char *CName = intrinsicCName(E.IntrinsicId, Code);
+      if (Opts.TheArch == Arch::AArch64 &&
+          E.IntrinsicId == Intrinsic::Udf_A64 && Code == kAArch64LegacyBugWord)
+        return aarch64LegacyBugC();
       if (CName && (isUnconditionalTrapIntrinsic(E.IntrinsicId, Code) ||
                     llvm::StringRef(CName) == "__builtin_debugtrap"))
         return std::string(CName) + "()";

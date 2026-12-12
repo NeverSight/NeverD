@@ -8,12 +8,19 @@
 #define NEVERD_BACKEND_C_RENDER_AARCH64_AARCH64BREAKC_H
 
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/support/AArch64LinuxBug.h"
 
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 
 namespace neverd {
+
+inline std::string aarch64LegacyBugC() {
+  return "({ __asm__ volatile(\"" +
+         intrinsicInstructionText(Intrinsic::Udf_A64, kAArch64LegacyBugWord) +
+         "\" ::: \"memory\"); __builtin_unreachable(); })";
+}
 
 /// A breakpoint handler can observe memory and the encoded 16-bit payload.
 inline std::string aarch64BreakC(uint64_t Code, bool Unreachable = false) {

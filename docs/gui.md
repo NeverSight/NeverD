@@ -1286,8 +1286,16 @@ and says so. IDA, by comparison, leaves a binary file's compiler unknown and
 reads x86-64 arguments in System V order, so a Windows function gains phantom
 parameters. The Output window reports the platform and the evidence ("Platform:
 Windows, read from the code: calls set their first argument in rcx (212)"), and
-the status line names it. The file opens as one read and execute segment,
-`seg000`, with `start` at the entry point; idle-time function discovery finds
+the status line names it. A flat binary normally opens as one read and execute
+segment, `seg000`. For a complete arm64 Linux Image whose EFI section table
+matches its flat layout, the loader shows `.text` (read and execute) and
+`.data` (read and write) instead. It keeps the boot header and any bytes
+past the boot allocation separate. An EFI certificate table at the end of
+the file stays on disk, not in kernel memory. The selected base and `start` still apply,
+including when reopening a saved binary project. A partial file selection
+does not inherit the whole image's section table.
+
+Idle-time function discovery finds
 the functions its calls reach and, in x86-64 code, the functions it takes the
 address of (`lea rdi, [rip+main]`). The engine keeps the choice, the detected
 platform with it, in the project folder's `load.json` (packed into the `.nddb`), so

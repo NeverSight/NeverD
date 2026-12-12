@@ -32,6 +32,7 @@
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
@@ -303,6 +304,43 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   } else if (ABI == AArch64LinuxRoutineABI::PageTableEntry) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"pte", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::KASANAccess ||
+             ABI == AArch64LinuxRoutineABI::KASANRange) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"addr", Word}};
+    if (ABI == AArch64LinuxRoutineABI::KASANRange)
+      Hint.Parameters.push_back({"size", Word});
+  } else if (ABI == AArch64LinuxRoutineABI::RawSpinLock ||
+             ABI == AArch64LinuxRoutineABI::RawSpinLockIRQSave ||
+             ABI == AArch64LinuxRoutineABI::RawSpinUnlockIRQRestore) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::RawSpinLockIRQSave
+                          ? Word
+                          : NdType::makeVoid();
+    Hint.Parameters = {
+        {"lock", NdType::makePtr(NdType::makeNamedRecord("raw_spinlock"))}};
+    if (ABI == AArch64LinuxRoutineABI::RawSpinUnlockIRQRestore)
+      Hint.Parameters.push_back({"flags", Word});
+  } else if (ABI == AArch64LinuxRoutineABI::PendingWakeups) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"arg", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::WarnSlowpathNull) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"file", NdType::makePtr(NdType::makeInt(1, true))},
+                       {"line", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::WorkerWakingUp) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"task", NdType::makePtr(NdType::makeNamedRecord("task_struct"))},
+        {"cpu", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::WALTClock) {
+    Hint.ReturnType = Word;
+  } else if (ABI == AArch64LinuxRoutineABI::KernelTime) {
+    Hint.ReturnType = NdType::makeInt(8, true);
+  } else if (ABI == AArch64LinuxRoutineABI::AtomicFetch ||
+             ABI == AArch64LinuxRoutineABI::AtomicFetch64) {
+    Hint.ReturnType = NdType::makeInt(
+        ABI == AArch64LinuxRoutineABI::AtomicFetch64 ? 8 : 4, true);
+    Hint.Parameters = {{"value", Hint.ReturnType}, {"ptr", NdType::makePtr()}};
   } else if (ABI == AArch64LinuxRoutineABI::MemoryCopy) {
     Hint.ReturnType = NdType::makePtr();
     Hint.Parameters = {{"dest", NdType::makePtr()},
@@ -391,7 +429,9 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   } else if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueuePrivate) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"warn_cpu_offline", NdType::makeInt(1, false)}};
-  } else if (ABI == AArch64LinuxRoutineABI::WarnSlowpathFormat ||
+  } else if (ABI == AArch64LinuxRoutineABI::Printk ||
+             ABI == AArch64LinuxRoutineABI::Panic ||
+             ABI == AArch64LinuxRoutineABI::WarnSlowpathFormat ||
              ABI == AArch64LinuxRoutineABI::WarnSlowpathFormatTaint) {
     // The format determines each call's variable tail, not the entry.
     return std::nullopt;
@@ -1177,6 +1217,34 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
                                         Callees);
     markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat());
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
+    // Some lockdep builds never consume the historical nested argument
+    // in x1, but still consume the return address in x2. Keep its position.
+    if (Image.AArch64LinuxKernel && !Result.CallUnreadGPRs.get().empty()) {
+      std::optional<UndeterminedCallValues> Values;
+      size_t Work = limits::ir::kSourceEntrySpillWork;
+      for (auto &Call : Func.CallInfos) {
+        // Args may have been trimmed after the register-bank estimate.
+        if (Call.IsIndirect || Call.SourceCallHint || Call.Args.size() != 3 ||
+            Call.IntegerRegisterArgCount < 3 ||
+            Call.FloatingRegisterArgCount > 0 ||
+            !Call.StackArgumentOffsets.empty() || Call.ArgumentsFromPrototype ||
+            Call.ArgumentsInCalleeRegisterOrder)
+          continue;
+        const auto Proof = Result.CallUnreadGPRs.find(Call.TargetAddr);
+        if (Proof == Result.CallUnreadGPRs.end() || !(Proof->second & 2))
+          continue;
+        const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
+        if (const auto It = ABIs.find(Call.TargetAddr);
+            It == ABIs.end() ||
+            It->second != AArch64LinuxRoutineABI::LockRelease)
+          continue;
+        if (!Values)
+          Values.emplace(Func);
+        if (Values->contains(Call.Args[1], Work))
+          Call.Args[1] = MedVar::makeConst(0, Call.Args[1].Size,
+                                           ConstantAddressProvenance::Scalar);
+      }
+    }
   }
   // A pair-aligned wide argument leaves the lane before it unset.  Where a
   // callee's body never reads such a position, its callers pass zero there
@@ -1689,7 +1757,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::map<va_t, FixedIntegerCallArguments> KernelEntryArguments;
   for (const auto &[Entry, Hint] : SourceHints)
     SourceEntryHints.emplace(Entry, *Hint);
+  std::map<va_t, AArch64LinuxRoutineABI> KernelArgumentProbes;
   if (Opts.usesSourceDeclarations() && Img.AArch64LinuxKernel) {
+    std::shared_ptr<std::map<va_t, FixedIntegerCallArguments>> OmittedArguments;
     for (const auto &[Entry, ABI] : Img.AArch64LinuxKernel->RoutineABIs) {
       if (SourceEntryHints.contains(Entry) || Img.functionHasBytePatch(Entry))
         continue;
@@ -1697,6 +1767,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (const auto Decl = Dbg->resolveFunction(Entry);
             Decl && Decl->ReturnType)
           continue;
+      if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon ||
+          ABI == AArch64LinuxRoutineABI::LockRelease) {
+        KernelArgumentProbes.emplace(Entry, ABI);
+        continue;
+      }
       if (ABI == AArch64LinuxRoutineABI::CPUIdlePoll) {
         // The source has a void parameter list. A build may keep the return
         // value or optimize it away, so leave result recovery to the body.
@@ -1706,10 +1781,31 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         continue;
       }
       if (auto Hint = linuxKernelRoutineSignature(ABI)) {
+        // Instrumented callees often begin with a sanitizer callback.
+        // Omitted bodies do not use source hints. Give them the same
+        // physical inputs so they cannot forward x1-x7 into the callback
+        // and thereby acquire seven fictitious parameters themselves.
+        if (ABI == AArch64LinuxRoutineABI::KASANAccess ||
+            ABI == AArch64LinuxRoutineABI::KASANRange) {
+          llvm::SmallVector<TypeRef, 2> Types;
+          for (const auto &Param : Hint->Parameters)
+            Types.push_back(Param.Type);
+          if (auto Args = fixedIntegerCallArguments(Img.Arch, Img.abiFormat(),
+                                                    Hint->ReturnType, Types)) {
+            if (!OmittedArguments)
+              OmittedArguments =
+                  std::make_shared<std::map<va_t, FixedIntegerCallArguments>>(
+                      imageIntegerCallArguments(Result));
+            OmittedArguments->try_emplace(Entry, std::move(*Args));
+            Result.CallPrototypeArguments.insert(Entry);
+          }
+        }
         const auto It = SourceEntryHints.emplace(Entry, std::move(*Hint)).first;
         SourceHints.emplace(Entry, &It->second);
       }
     }
+    if (OmittedArguments)
+      Result.OmittedCalleeIntegerArguments = std::move(OmittedArguments);
   }
   auto SourceCalleeHints = SourceEntryHints;
   std::map<va_t, std::vector<MedReturnReg>> RecordResults;
@@ -1896,16 +1992,48 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       SourceCalleeHints.emplace(Poll.first, std::move(*Hint));
     }
   }
+  // A compiler can specialize away the user flag in RCU and the nested
+  // argument of lock_release. A name alone does not prove either change.
+  // Inspect only direct callees actually required by this selection.
+  const auto inspect = [&](const LowFunc &Body) {
+    const auto ABI = KernelArgumentProbes.at(Body.Entry);
+    const auto Unread = unreadAArch64VoidArguments(Img, Body);
+    if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon && (Unread & 1)) {
+      auto Hint =
+          *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+      if (SourceCalleeFunctions.contains(Body.Entry)) {
+        const auto It = SourceEntryHints.emplace(Body.Entry, Hint).first;
+        SourceHints.emplace(Body.Entry, &It->second);
+      }
+      SourceCalleeHints.emplace(Body.Entry, std::move(Hint));
+    } else if (ABI == AArch64LinuxRoutineABI::LockRelease && (Unread & 2)) {
+      Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Unread);
+    }
+  };
+  llvm::SmallDenseSet<va_t, 4> Needed;
+  for (const auto &[Entry, ABI] : KernelArgumentProbes)
+    if (const auto It = SourceCalleeFunctions.find(Entry);
+        It != SourceCalleeFunctions.end())
+      inspect(*It->second);
+    else if (!SourceCalleeHints.contains(Entry))
+      Needed.insert(Entry);
+  llvm::SmallVector<va_t, 2> Omitted;
   llvm::SmallVector<va_t, 1> OmittedPolls;
   for (const LowFunc &Caller : Result.LowFuncs) {
-    if (PollsToRead.empty())
+    if (PollsToRead.empty() && Needed.empty())
       break;
     for (const LowBlock &Block : Caller.Blocks)
       for (const LowOp &Op : Block.Ops)
-        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
-            PollsToRead.erase(Op.Inputs[0].Offset))
-          OmittedPolls.push_back(Op.Inputs[0].Offset);
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()) {
+          const va_t Target = Op.Inputs[0].Offset;
+          if (PollsToRead.erase(Target))
+            OmittedPolls.push_back(Target);
+          else if (Needed.erase(Target))
+            Omitted.push_back(Target);
+        }
   }
+  if (!Omitted.empty())
+    visitOmittedCallSignatureBodies(Img, Result, Omitted, inspect);
   if (!OmittedPolls.empty()) {
     LowToMedConverter Callee;
     Configure(Callee);

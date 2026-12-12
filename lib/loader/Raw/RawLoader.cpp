@@ -6,11 +6,18 @@
 
 #include "neverd/loader/Raw/RawLoader.h"
 
+#include "../AArch64LinuxEFI.h"
+
+#include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/BinaryImageFlags.h"
 #include "neverd/loader/FunctionDiscovery.h"
+#include "neverd/object/PELayout.h"
 #include "neverd/support/FilePath.h"
 
 #include "llvm/Support/FormatVariadic.h"
+
+#include <algorithm>
 
 namespace neverd {
 
@@ -22,6 +29,67 @@ namespace {
 llvm::Error rawError(const llvm::Twine &Message) {
   return llvm::make_error<llvm::StringError>("binary: " + Message,
                                              llvm::inconvertibleErrorCode());
+}
+
+struct BootSections {
+  PESectionFields Text, Data;
+  uint64_t FileEnd;
+};
+
+// An arm64 Image is a flat boot image even when it doubles as an EFI
+// application. Only use the EFI permissions when its two load regions
+// describe exactly that flat layout. Neither the PE entry nor its preferred
+// base replaces the caller's raw mapping.
+std::optional<BootSections> bootSections(BinaryImage &Img) {
+  const uint64_t Size = aarch64LinuxImageSize(Img.Raw);
+  if (!Size || Size > InvalidVA - Img.Base || Img.Raw[0] != 'M' ||
+      Img.Raw[1] != 'Z')
+    return std::nullopt;
+  const auto PE = locatePEHeaders(Img.Raw.data(), Img.Raw.size());
+  const auto *Opt = getPE32PlusOptionalHeader(PE);
+  if (!Opt || PE.PeOffset < 64 || PE.NumSections != 2 ||
+      PE.FileHeader->Machine != llvm::COFF::IMAGE_FILE_MACHINE_ARM64 ||
+      Opt->Subsystem != llvm::COFF::IMAGE_SUBSYSTEM_EFI_APPLICATION ||
+      getPESizeOfImage(PE) != Size)
+    return std::nullopt;
+  BootSections Layout;
+  auto &[Text, Data, FileEnd] = Layout;
+  const size_t HeadersEnd = PE.SectionTable - Img.Raw.data() +
+                            PE.NumSections * sizeof(llvm::object::coff_section);
+  if (!findPESection(PE, ".text", Text) ||
+      Text.VirtualAddress != getPESizeOfHeaders(PE) ||
+      Text.VirtualAddress < HeadersEnd || !Text.VirtualSize ||
+      Text.PointerToRawData != Text.VirtualAddress ||
+      Text.SizeOfRawData != Text.VirtualSize ||
+      coffFlagsToNd(Text.Characteristics) !=
+          (SegmentFlags::Readable | SegmentFlags::Executable))
+    return std::nullopt;
+  if (!findPESection(PE, ".data", Data) ||
+      uint64_t(Text.VirtualAddress) + Text.VirtualSize != Data.VirtualAddress ||
+      Data.PointerToRawData != Data.VirtualAddress || !Data.VirtualSize ||
+      Data.SizeOfRawData > Data.VirtualSize ||
+      uint64_t(Data.VirtualAddress) + Data.VirtualSize != Size ||
+      uint64_t(Data.PointerToRawData) + Data.SizeOfRawData > Img.Raw.size() ||
+      getPEAddressOfEntryPoint(PE) < Text.VirtualAddress ||
+      getPEAddressOfEntryPoint(PE) >= Data.VirtualAddress ||
+      Img.Entry - Img.Base >= Data.VirtualAddress ||
+      coffFlagsToNd(Data.Characteristics) !=
+          (SegmentFlags::Readable | SegmentFlags::Writable))
+    return std::nullopt;
+  // A certificate can occupy the same file offsets as virtual zero fill.
+  // Never interpret file-only material as initialized kernel data.
+  const uint64_t End = uint64_t(Data.PointerToRawData) + Data.SizeOfRawData;
+  FileEnd = Img.Raw.size();
+  if (const auto *Table = getPEDataDirectory(PE, llvm::COFF::CERTIFICATE_TABLE);
+      Table && (Table->Size || Table->RelativeVirtualAddress)) {
+    if (!linux_arm64::hasCertificateSuffix(PE, End, FileEnd))
+      return std::nullopt;
+    FileEnd = End;
+  } else if (std::any_of(Img.Raw.begin() + End,
+                         Img.Raw.begin() + std::min(FileEnd, Size),
+                         [](uint8_t Byte) { return Byte != 0; }))
+    return std::nullopt;
+  return Layout;
 }
 
 } // namespace
@@ -117,26 +185,43 @@ llvm::Expected<BinaryImage> RawLoader::load(const std::filesystem::path &Path) {
   Img.IsRelocatable = false;
 
   const llvm::ArrayRef<uint8_t> Bytes(Img.Raw.data() + Options.Offset, Size);
-  const auto Flags = SegmentFlags::Readable | SegmentFlags::Executable;
-  Segment Code;
-  Code.Name = kSegmentName.str();
-  Code.VA = Options.Base;
-  Code.Size = Size;
-  Code.FileOff = Options.Offset;
-  Code.FileSz = Size;
-  Code.Flags = Flags;
-  copyImageBytes(Bytes, Code.Data, Progress);
-  Img.Segments.push_back(std::move(Code));
-  Section CodeSection;
-  CodeSection.Name = kSegmentName.str();
-  CodeSection.SegmentName = kSegmentName.str();
-  CodeSection.VA = Options.Base;
-  CodeSection.Size = Size;
-  CodeSection.FileOff = Options.Offset;
-  CodeSection.FileSz = Size;
-  CodeSection.Flags = Flags;
-  copyImageBytes(Bytes, CodeSection.Data, Progress);
-  Img.Sections.push_back(std::move(CodeSection));
+  const auto map = [&](llvm::StringRef Name, uint64_t At, uint64_t Length,
+                       uint64_t FileSize, SegmentFlags Flags) {
+    auto &Seg = Img.Segments.emplace_back();
+    auto &Sec = Img.Sections.emplace_back();
+    Seg.Name = Sec.Name = Sec.SegmentName = Name.str();
+    Seg.VA = Sec.VA = Options.Base + At;
+    Seg.Size = Sec.Size = Length;
+    Seg.FileOff = Sec.FileOff = Options.Offset + At;
+    Seg.FileSz = Sec.FileSz = FileSize;
+    Seg.Flags = Sec.Flags = Flags;
+    const auto File = Bytes.slice(At, Seg.FileSz);
+    copyImageBytes(File, Seg.Data, Progress);
+    copyImageBytes(File, Sec.Data, Progress);
+    if (Length > Seg.FileSz && Length <= limits::kMaxSegmentZeroFill)
+      Seg.Data.resize(Length, 0);
+  };
+  const auto RX = SegmentFlags::Readable | SegmentFlags::Executable;
+  const auto Layout = Img.Arch == Arch::AArch64 && Size == Img.Raw.size()
+                          ? bootSections(Img)
+                          : std::nullopt;
+  if (Layout) {
+    // The first words execute in the non-EFI boot path. Keep extra raw
+    // bytes after image_size addressable, but not part of executable text.
+    map("<Image header>", 0, Layout->Text.VirtualAddress,
+        Layout->Text.VirtualAddress, RX);
+    for (const auto &S : {Layout->Text, Layout->Data})
+      map(readCOFFName(S.Name), S.VirtualAddress, S.VirtualSize,
+          S.SizeOfRawData, coffFlagsToNd(S.Characteristics));
+    const uint64_t End =
+        uint64_t(Layout->Data.VirtualAddress) + Layout->Data.VirtualSize;
+    if (Layout->FileEnd > End) {
+      const auto Tail = Layout->FileEnd - End;
+      map("<Image tail>", End, Tail, Tail, SegmentFlags::Readable);
+    }
+  } else {
+    map(kSegmentName, 0, Size, Size, RX);
+  }
   Img.addSymbol(kEntryName, Entry, 0, /*IsFunc=*/true);
   readAArch64LinuxKernelMetadata(Img, Bytes);
   runPostLoadDiscovery(Img, "binary: loaded " + pathToUTF8(Path.filename()),

@@ -869,8 +869,11 @@ predicate controls materialization, provenance and fragment-taint admission.
 The page base may precede an unaligned segment start; taking that address does
 not claim that bytes before the segment were read or initialized.
 An arm64 Linux boot image can name a linker-reserved page directory
-between load regions or beyond the BSS. Only a matching header and
-`_end` extend the storage span through the boot allocation. HighC refers
+between load regions or beyond the BSS. A matching header and
+`_end` establish the boot allocation. Older flat images can omit the
+linker bounds. In that case the paired page addresses used to set
+TTBR0 and TTBR1 in the startup code must fit inside the header's
+allocation before they can extend the storage span. HighC refers
 to the verified linker symbol. LLVM C uses the page's offset in that span.
 Neither route infers initializers from the gap. Native reconstruction, relocatable
 objects, unproved gaps, unaligned pages, truncated fragments and other

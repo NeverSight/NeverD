@@ -7,6 +7,7 @@
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/support/AArch64LinuxBug.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -424,6 +425,8 @@ std::string intrinsicInstructionText(Intrinsic Id,
                                      std::optional<uint64_t> Operand) {
   if (!Operand || !intrinsicCarriesInstructionOperand(Id))
     return {};
+  if (Id == Intrinsic::Udf_A64 && *Operand == kAArch64LegacyBugWord)
+    return ".inst 0x" + llvm::utohexstr(*Operand);
   // A barrier's C name (`__dmb`) is not its mnemonic.
   switch (Id) {
   case Intrinsic::Dmb:

@@ -323,7 +323,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
     symbols.sort(key=lambda item: item[0])
 
     packed = layout == "pc-relative"
-    alignment = 4 if packed else 256 if layout in ("absolute", "wide-relative") else 8
+    alignment = 4 if packed else 256 if layout in ("absolute", "rela", "wide-relative") else 8
 
     def align():
         data.extend(bytes(-len(data) % alignment))
@@ -342,9 +342,15 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         align()
 
     align()
-    if layout == "absolute":
-        for offset, _ in symbols:
-            data.extend(struct.pack("<Q", 0xFFFF800012000000 + offset))
+    relas = bytearray()
+    if layout in ("absolute", "rela"):
+        link = 0xFFFF800012000000
+        for offset, name in symbols:
+            value = link + offset
+            if layout == "rela" and not name.startswith("A"):
+                relas.extend(struct.pack("<QQQ", link + len(data), 1027, value))
+                value = 0
+            data.extend(struct.pack("<Q", value))
         align()
     elif not modern_kallsyms and not packed:
         relative_offsets()
@@ -397,6 +403,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         name_index()
     elif modern_kallsyms:
         relative_offsets()
+    data.extend(relas)
     return data
 
 
@@ -993,6 +1000,196 @@ def check_legacy_bss(neverd, folder):
             assert int(segments[1]["size"], 16) == size, segments
         else:
             assert len(segments) == 1, segments
+
+
+def check_efi_sections(neverd, folder):
+    """A raw project still uses the flat Image's verified EFI protections."""
+    path = folder / "efi.Image"
+    base = 0x960000
+    pe, opt = 0x100, 0x118
+    text, writable = opt + 160, opt + 200
+
+    def add_stub(image, split, extent, boot):
+        struct.pack_into("<II8xQ32xII", image, 0, 0x91005A4D, branch(4, boot),
+                         extent, 0x644D5241, pe)
+        struct.pack_into("<4sHH12xHH", image, pe, b"PE\0\0", 0xAA64, 2, 160, 0x206)
+        struct.pack_into("<H14xI12xII16xII4xH", image, opt, 0x20B, 0x1000, 0x1000,
+                         0x200, extent, 0x1000, 10)
+        size = split - 0x1000
+        struct.pack_into("<8sIIII12xI", image, text, b".text", size, 0x1000, size,
+                         0x1000, 0x60000020)
+        struct.pack_into("<8sIIII12xI", image, writable, b".data", extent - split,
+                         split, len(image) - split, split, 0xC0000040)
+
+    data = bytearray(0x2800)
+    add_stub(data, 0x2000, 0x4000, 0x1000)
+    # Read a zero-filled word at RVA 0x3028.
+    struct.pack_into("<III", data, 0x1000, 0xD0000008, 0xB9402900, RET)
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+
+    def segments(image, *extra):
+        path.write_bytes(image)
+        result = subprocess.check_output([neverd, "segments", *opts, *extra, "--json"],
+                                         text=True)
+        return [(s["name"], int(s["va"], 16), int(s["size"], 16), s["flags"])
+                for s in json.loads(result)]
+
+    regions = [("<Image header>", base, 0x1000, "R-X"),
+               (".text", base + 0x1000, 0x1000, "R-X"),
+               (".data", base + 0x2000, 0x2000, "RW-")]
+    assert segments(data) == regions
+    output = folder / "efi.c"
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + 0x1000:#x}",
+                        "-o", str(output)], check=True)
+        source = output.read_text()
+        assert "__builtin_trap" not in source and "uint32_t" in source, source
+    padded = data + bytes(0x1800) + b"tail"
+    assert segments(padded, f"--load-entry={base + 0x1000:#x}") == [
+        *regions, ("<Image tail>", base + 0x4000, 4, "R--")]
+    # The signed file ends inside the virtual extent of .data. The table
+    # is present on disk, but a memory read must see zero fill instead.
+    signed = data + struct.pack("<IHH8s", 16, 0x200, 2, b"fixture")
+    struct.pack_into("<I", signed, opt + 108, 6)
+    struct.pack_into("<II", signed, opt + 144, len(data), 16)
+    assert segments(signed) == regions
+    dump = subprocess.check_output([neverd, "hex", *opts, "--json", "--size=16",
+                                    f"--addr={base + len(data):#x}"], text=True)
+    assert json.loads(dump)["bytes"] == "00" * 16, dump
+    assert path.read_bytes() == signed
+    assert segments(signed + b"x")[0][0] == "seg000"
+    struct.pack_into("<II", signed, opt + 144, len(data) - 8, 24)
+    assert segments(signed)[0][0] == "seg000"
+    for image, extra in ((data[:-1], []), (data + b"cert", []),
+                         (padded, ["--load-size=0x2800"]), (data, ["--load-offset=4"]),
+                         (data, [f"--load-entry={base + 0x2000:#x}"])):
+        assert segments(image, *extra)[0][0] == "seg000", extra
+    for at in (0, 16, 56, pe + 4, opt + 56, opt + 68, text + 8, text + 20, text + 39,
+               writable, writable + 12, writable + 20, writable + 39):
+        broken = bytearray(data)
+        broken[at] ^= 0x20
+        assert segments(broken)[0][0] == "seg000", at
+
+    # A per-CPU access escapes through a large EFI data section. Text-only
+    # kallsyms has no object extent for the address used with TPIDR_EL1.
+    entry = 0x1100
+    large = make_image(0x1000, text_only=True, extra_symbols=[(entry, "Ttake_address")])
+    large.extend(bytes(0x4000 - len(large)))
+    add_stub(large, 0x3000, 0x203000, 0x2100)
+    struct.pack_into("<6I", large, entry, 0xD0000000, 0x91002000, 0xD538D082,
+                     0xB8626802, 0xB9000022, RET)
+    path.write_bytes(large)
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + entry:#x}",
+                        "-o", str(output)], check=True)
+        source = output.read_text()
+        assert "tpidr_el1" in source and "__builtin_trap" not in source, source
+        assert ("0x3008" if route else f"&unk_{base + 0x3008:X}") in source, source
+
+
+def check_startup_bss(neverd, folder):
+    path, output = folder / "startup.Image", folder / "startup.c"
+    start, base = 0x220, 0x530000
+    entry, boot, memset = 0x100, 0x140, 0x1C0
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    for layout, name in (("relative", "__primary_switched"), ("rela", "__mmap_switched")):
+        symbols = [(entry, "Tload_counter"), (boot, "t" + name), (memset, "T__memset"),
+                   (start, "Tstext"), (start + 4, "A_etext")]
+        if layout == "relative":
+            symbols.extend([(0x4000, "D_edata"), (0x4000, "D__bss_start"),
+                            (0x5140, "B__bss_stop")])
+        data = make_image(start, layout=layout, extra_symbols=symbols)
+        rela = len(data) - 24
+        data.extend(bytes(0x3E10 - len(data)))
+        struct.pack_into("<I", data, 4, branch(4, start))
+        struct.pack_into("<Q", data, 16, 0x6000)
+        struct.pack_into("<I", data, memset, RET)
+        # adr_l x0, start; mov x1, xzr; adr_l x2, stop; sub x2, x2, x0;
+        # bl __memset; dsb ishst. The alignment gap is not file data or BSS.
+        struct.pack_into("<8I", data, boot, 0x90000020, 0x91000000, 0xAA1F03E1,
+                         0xB0000022, 0x91050042, 0xCB000042,
+                         branch(boot + 24, memset) | 1 << 31, 0xD5033A9F)
+        struct.pack_into("<III", data, entry, 0x90000028, 0xB9402900, RET)
+        path.write_bytes(data)
+        segments = [neverd, "segments", *opts, "--json"]
+        mapped = json.loads(subprocess.check_output(segments, text=True))
+        assert len(mapped) == 2 and mapped[1]["flags"] == "RW-", mapped
+        assert int(mapped[1]["va"], 16) == base + 0x4000, mapped
+        assert int(mapped[1]["size"], 16) == 0x1140, mapped
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + entry:#x}",
+                            "-o", str(output)], check=True)
+            text = output.read_text()
+            expected = f"unk_{base:X} + {0x4028}" if route else f"unk_{base + 0x4028:X}"
+            assert expected in text and "__builtin_trap" not in text, text
+        corrupt = [boot + 8, boot + 24, boot + 28, 17]
+        if layout == "rela":
+            corrupt.extend([4, rela, rela + 8, rela + 23])
+        else:
+            corrupt.append(boot + 17)  # Disagree with the named __bss_stop.
+        for at in corrupt:
+            damaged = bytearray(data)
+            damaged[at] ^= 0x40
+            path.write_bytes(damaged)
+            assert len(json.loads(subprocess.check_output(segments, text=True))) == 1, at
+
+
+def check_early_boot_tables(neverd, folder):
+    path, output = folder / "tables.Image", folder / "tables.c"
+    start, base = 0x220, 0x630000
+    entry, create, enable = 0x100, 0x140, 0x180
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    symbols = [(entry, "Tcheck_page_table"), (create, "t__create_page_tables"),
+               (enable, "T__enable_mmu"), (enable + 24, "Tafter_mmu")]
+    for first, moved in ((25, False), (1, False), (1, True)):
+        data = make_image(start, extra_symbols=symbols)
+        struct.pack_into("<Q", data, 16, 0xC000)
+        # adrp; add; cmp; cset w0,eq; ret. No file bytes at the comparison address.
+        struct.pack_into("<5I", data, entry, 0x90000048, 0x91000108,
+                         0xEB08001F, 0x1A9F17E0, RET)
+        pair = create if first == 25 else enable
+        struct.pack_into("<II", data, pair, 0x90000020 | first, 0x90000040 | (first + 1))
+        write = enable if pair == create else enable + 8
+        if moved:
+            struct.pack_into("<II", data, write, 0xAA0103E3, 0xAA0203E4)
+            first, write = 3, write + 8
+        struct.pack_into("<II", data, write, 0xD5182000 | first, 0xD5182020 | (first + 1))
+        path.write_bytes(data)
+        for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+            subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + entry:#x}",
+                            "-o", str(output)], check=True)
+            source = output.read_text()
+            assert ("swapper_pg_dir" in source if not route else "unk_" in source), source
+        data[write + 4] ^= 1  # TTBR1 no longer receives the second page.
+        path.write_bytes(data)
+        result = subprocess.run([neverd, "decompile", *opts, f"--func={base + entry:#x}",
+                                 "--llvm", "-o", str(output)], capture_output=True, text=True)
+        assert result.returncode and "incomplete relocatable" in result.stderr, result
+
+
+def check_legacy_bug(neverd, folder):
+    path, output = folder / "legacy-bug.Image", folder / "legacy-bug.c"
+    start, base, link = 0x220, 0x620000, 0xFFFF800012000000
+    entry, table = 0x100, 0x180
+    data = make_image(start, version="3.18.0", layout="absolute", extra_symbols=[
+        (entry, "Told_bug"), (entry + 8, "Tafter_bug"),
+        (table, "R__start___bug_table"), (table + 24, "R__stop___bug_table")])
+    struct.pack_into("<II", data, entry, NOP, 0xE7F001F2)
+    struct.pack_into("<QQII", data, table, link + entry + 4, link + BANNER_OFFSET, 39, 0)
+    path.write_bytes(data)
+    cmd = [neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
+           f"--load-base={base:#x}", f"--func={base + entry:#x}", "-o", str(output)]
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        subprocess.run([*cmd, *route], check=True)
+        source = output.read_text()
+        assert '__asm__ volatile(".inst 0xE7F001F2"' in source, source
+        assert "__builtin_unreachable()" in source and "__builtin_trap" not in source, source
+    for at in (entry + 4, table, table + 15, table + 20):
+        bad = bytearray(data)
+        bad[at] ^= 1
+        path.write_bytes(bad)
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        assert result.returncode and "decode failure" in result.stderr, result
 
 
 def check_text_only_contracts(neverd, folder):
@@ -1681,6 +1878,92 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
         assert call and re.search(rf"\*\(u?int64_t \*\){call[1]}\b", switched[call.end():]), switched
 
 
+def check_instrumented_calls(neverd, folder):
+    path, output = folder / "instrumented.Image", folder / "instrumented.c"
+    start, base = 0x400, 0x640000
+    spin, release, rcu, asan, dynamic, log = 0x100, 0x120, 0x140, 0x160, 0x180, 0x1A0
+    scheduler, wrapper, atomic, trace = 0x200, 0x240, 0x280, 0x300
+    fmt = 0x380
+    symbols = [(spin, "T_raw_spin_unlock_irq"), (release, "Tlock_release"),
+               (rcu, "trcu_eqs_enter_common"), (asan, "T__asan_load4_noabort"),
+               (dynamic, "T__asan_storeN_noabort"), (log, "Tprintk"),
+               (scheduler, "t__schedule"), (wrapper, "Tcall_atomic"),
+               (atomic, "T__ll_sc_atomic_fetch_add"), (atomic + 40, "Tafter_atomic"),
+               (trace, "Ttrace_calls"), (fmt, "rmessage")]
+    data = make_image(start, version="4.14.285", extra_symbols=symbols)
+
+    def words(at, *ops):
+        struct.pack_into(f"<{len(ops)}I", data, at, *ops)
+
+    def call(at, to):
+        return branch(at, to) | 1 << 31
+
+    def message(at):
+        delta = fmt - at
+        return 0x10000000 | ((delta & 3) << 29) | ((delta >> 2) << 5)
+
+    # The unused nested slot in x1 does not shift the address out of x2.
+    words(spin, RET)
+    words(release, 0xF9000002, RET)
+    words(rcu, 0x52800020, RET)
+    words(asan, RET)
+    words(dynamic, RET)
+    words(log, RET)
+    data[fmt:fmt + 5] = b"x=%d\0"
+    # The physical word spill retains only a byte of parameter data.
+    words(scheduler, PUSH_LR, 0xD10043FF, 0xB9000FE0, call(scheduler + 12, rcu),
+          0xB9400FE8, 0x12000101, 0xD538D089, 0xB9000121, 0x910043FF, POP_LR, RET)
+    # Keep x8 live through an LL/SC helper which saves and restores it.
+    words(wrapper, PUSH_LR, 0xAA0203E8, call(wrapper + 8, atomic),
+          0xB9000100, POP_LR, RET)
+    words(atomic, 0xF81F0FE8, 0xF9800031, 0x885F7C30, 0x0B000211, 0x8808FC31,
+          0x35FFFFA8, 0xD5033BBF, 0x2A1003E0, 0xF84107E8, RET)
+    words(trace, PUSH_LR, call(trace + 4, asan), 0xD538D080, 0x52800201,
+          call(trace + 16, dynamic), 0xD538D080, call(trace + 24, spin),
+          0xD538D080, 0xAA1E03E2, call(trace + 36, release),
+          message(trace + 40), 0x528000E1, call(trace + 48, log),
+          message(trace + 52), 0x52800101, call(trace + 60, log), POP_LR, RET)
+    path.write_bytes(data)
+    cmd = [neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
+           f"--load-base={base:#x}", "-o", str(output)]
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+        def decompile(at):
+            proc = subprocess.run([*cmd, *route, f"--func={base + at:#x}"],
+                                  text=True, capture_output=True)
+            assert not proc.returncode, proc.stderr
+            return output.read_text()
+
+        source = decompile(scheduler)
+        assert "uint8_t preempt" in source and "rcu_eqs_enter_common();" in source, source
+        assert "__builtin_trap" not in source, source
+        source = decompile(wrapper)
+        assert "__ll_sc_atomic_fetch_add(" in source and "__builtin_trap" not in source, source
+        source = decompile(trace)
+        assert "void __asan_load4_noabort(uint64_t" in source, source
+        assert re.search(r"void __asan_storeN_noabort\(uint64_t[^,]*, uint64_t", source), source
+        assert len(re.findall(r"(?m)^ +(?:\w+ = )?printk\(", source)) == 2, source
+        assert "__builtin_trap" not in source, source
+        # Keeping the symbol but changing the actual restore to x9 must
+        # not make x8 a preserved register.
+        changed = bytearray(data)
+        struct.pack_into("<I", changed, atomic + 32, 0xF84107E9)
+        path.write_bytes(changed)
+        assert "__builtin_trap" in decompile(wrapper)
+        # A build that tests the user flag still receives an argument.
+        changed = bytearray(data)
+        struct.pack_into("<III", changed, rcu, 0x35000040, 0x52800020, RET)
+        path.write_bytes(changed)
+        source = decompile(scheduler)
+        assert re.search(r"(?m)^ +rcu_eqs_enter_common\([^)]+", source), source
+        if not route:
+            # HighC must not invent the upper bytes of an observed word.
+            changed = bytearray(data)
+            struct.pack_into("<I", changed, scheduler + 20, 0x2A0803E1)  # mov w1,w8
+            path.write_bytes(changed)
+            assert "__builtin_trap" in decompile(scheduler)
+        path.write_bytes(data)
+
+
 def check_legacy_calls(neverd, folder):
     start, base = 0x1000, 0x530000
     path, output = folder / "old.Image", folder / "old.c"
@@ -1990,6 +2273,17 @@ def check_idle_poll_shared_graph(neverd, folder, start, base, *, elf=False):
 
 def check_idle_poll_loop(neverd, folder, start, base, *, elf=False):
     poll, helper = start + 0xC0, start + 0x220
+    # The trace stub leaves PWR_EVENT_EXIT in w0. Only the second
+    # implementation installs a result before authenticating LR.
+    traces = []
+    for i, extra in enumerate(((), (0x52800020,))):
+        at = poll + i * 0x80
+        code = (BTI, PACIASP, PUSH_LR, 0x12800000, 0x52800001,
+                branch(at + 20, helper) | 1 << 31, *extra, POP_LR, AUTIASP, RET)
+        traces.append((at, code, bool(extra)))
+    check_idle_poll_bodies(neverd, folder, start, base, elf, traces,
+                          [(helper, "ttrace_cpu_idle_rcuidle.193", (BTI, RET))],
+                          result_types=("void", "int32_t"))
     push_x19_lr, pop_x19_lr = 0xA9BF7BF3, 0xA8C17BF3
     sub_w19_one = 0x71000673
     tbnz_w19_bit1 = 0x37000013 | (1 << 19) | (2 << 5)
@@ -2115,6 +2409,8 @@ def check_alternatives(neverd):
 
 def check_calls(neverd):
     with tempfile.TemporaryDirectory() as directory:
+        check_instrumented_calls(neverd, Path(directory))
+    with tempfile.TemporaryDirectory() as directory:
         check_legacy_calls(neverd, Path(directory))
         check_cold_fragment(neverd, Path(directory), 0x220, 0x530000)
         check_stripped_nvhe(neverd, Path(directory), 0x140)
@@ -2146,6 +2442,10 @@ def main():
             check_raw_kernel_platform(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))
+            check_efi_sections(args.neverd, Path(directory))
+            check_startup_bss(args.neverd, Path(directory))
+            check_early_boot_tables(args.neverd, Path(directory))
+            check_legacy_bug(args.neverd, Path(directory))
             check_text_only_contracts(args.neverd, Path(directory))
             check_boot_page(args.neverd, Path(directory))
             for elf in (False, True):

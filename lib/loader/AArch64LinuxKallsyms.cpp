@@ -11,6 +11,7 @@
 
 #include "AArch64LinuxKallsyms.h"
 
+#include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 
@@ -19,6 +20,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -40,6 +42,30 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       llvm::all_of(Hash, llvm::isHexDigit))
     Name = Base;
   using ABI = AArch64LinuxRoutineABI;
+  // Fixed-width KASAN callbacks take just the address. Only the N forms
+  // take a byte count. Do not match the reporting hooks or arbitrary clones.
+  if (auto Access = Name; Access.consume_front("__asan_load") ||
+                          Access.consume_front("__asan_store")) {
+    Access.consume_back("_noabort");
+    if (Access == "N")
+      return ABI::KASANRange;
+    if (Access == "1" || Access == "2" || Access == "4" || Access == "8" ||
+        Access == "16")
+      return ABI::KASANAccess;
+    return std::nullopt;
+  }
+  if (auto Fetch = Name; Fetch.consume_front("__ll_sc_atomic")) {
+    const bool Wide = Fetch.consume_front("64");
+    if (!Fetch.consume_front("_fetch_"))
+      return std::nullopt;
+    const auto [Op, Order] = Fetch.split('_');
+    if ((Op == "add" || Op == "sub" || Op == "and" || Op == "andnot" ||
+         Op == "or" || Op == "xor") &&
+        (Fetch == Op || Order == "release" || Order == "acquire" ||
+         Order == "relaxed"))
+      return Wide ? ABI::AtomicFetch64 : ABI::AtomicFetch;
+    return std::nullopt;
+  }
   // ThinLTO adds a decimal module ID to promoted local definitions.
   // Do not bind arbitrary clones: their argument lists can differ.
   if (const auto [Base, Id] = Name.rsplit(".llvm.");
@@ -47,6 +73,11 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
        Base == "flush_smp_call_function_queue") &&
       !Id.empty() && llvm::all_of(Id, llvm::isDigit))
     Name = Base;
+  // Older Clang disambiguates identically named static trace helpers
+  // with a decimal suffix when linking translation units.
+  if (auto Id = Name; Id.consume_front("trace_cpu_idle_rcuidle.") &&
+                      !Id.empty() && llvm::all_of(Id, llvm::isDigit))
+    return ABI::TraceCPUIdle;
   if (auto Clone = Name; Clone.consume_front("cpu_idle_poll.isra.") &&
                          !Clone.empty() && llvm::all_of(Clone, llvm::isDigit))
     return ABI::CPUIdlePoll;
@@ -69,8 +100,8 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("__cpu_suspend_enter", ABI::SuspendEnter)
       .Cases({"cpu_do_suspend", "cpu_do_resume"}, ABI::SuspendRegisters)
       .Cases({"ret_from_fork", "__primary_switch", "__primary_switched",
-              "secondary_entry", "secondary_startup", "cpu_resume",
-              "__bp_harden_hyp_vecs"},
+              "__mmap_switched", "secondary_entry", "secondary_startup",
+              "cpu_resume", "__bp_harden_hyp_vecs"},
              ABI::TailBranchContinuation)
       .Case("__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper)
       .Case("__guest_enter", ABI::KVMGuestEntry)
@@ -84,10 +115,17 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
       .Case("cpu_idle_poll", ABI::CPUIdlePoll)
       .Case("cpuidle_select", ABI::CPUIdleSelect)
-      .Case("trace_cpu_idle", ABI::TraceCPUIdle)
+      .Cases({"trace_cpu_idle", "trace_cpu_idle_rcuidle"}, ABI::TraceCPUIdle)
       .Case("hrtimer_cancel", ABI::HRTimerCancel)
       .Case("finish_task_switch", ABI::FinishTaskSwitch)
-      .Case("rcu_note_context_switch", ABI::RCUNoteContextSwitch)
+      .Cases({"rcu_note_context_switch", "rcu_note_context_switch.cfi"},
+             ABI::RCUNoteContextSwitch)
+      .Case("rcu_prepare_for_idle", ABI::RCUPrepareForIdle)
+      .Case("sched_ttwu_pending", ABI::PendingWakeups)
+      .Case("ktime_get", ABI::KernelTime)
+      .Case("walt_ktime_clock", ABI::WALTClock)
+      .Case("wq_worker_waking_up", ABI::WorkerWakingUp)
+      .Case("warn_slowpath_null", ABI::WarnSlowpathNull)
       .Case("fortify_panic", ABI::FortifyPanic)
       .Case("__fortify_panic", ABI::FortifyPanicSizes)
       .Case("tlb_remove_table", ABI::TLBRemoveTable)
@@ -162,6 +200,22 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("__schedule", ABI::Schedule)
       .Case("warn_slowpath_fmt", ABI::WarnSlowpathFormat)
       .Case("warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint)
+      .Cases({"printk", "_printk"}, ABI::Printk)
+      .Case("panic", ABI::Panic)
+      .Case("rcu_eqs_enter_common", ABI::RCUEnterCommon)
+      .Case("lock_release", ABI::LockRelease)
+      .Cases({"_raw_spin_lock", "_raw_spin_lock_irq", "_raw_spin_lock_bh",
+              "_raw_spin_unlock", "_raw_spin_unlock_irq",
+              "_raw_spin_unlock_bh"},
+             ABI::RawSpinLock)
+      .Case("_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave)
+      .Case("_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore)
+      .Cases({"rcu_irq_enter", "rcu_irq_exit", "rcu_irq_enter.cfi",
+              "rcu_irq_exit.cfi", "rcu_idle_enter.cfi", "rcu_idle_exit.cfi",
+              "irq_work_run", "irq_work_run.cfi", "arch_cpu_idle",
+              "arch_cpu_idle.cfi", "trace_hardirqs_on", "trace_hardirqs_off",
+              "quiet_vmstat", "quiet_vmstat.cfi", "__sanitizer_cov_trace_pc"},
+             ABI::VoidFunction)
       .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
               "arch_cpu_idle_exit", "ct_idle_enter", "ct_idle_exit",
               "cpuhp_report_idle_dead", "default_idle_call",
@@ -369,6 +423,119 @@ bool recoverTextOrigin(KernelSymbols &Symbols, llvm::ArrayRef<uint8_t> Bytes,
   return true;
 }
 
+// Some relocatable Images predate CONFIG_KALLSYMS_BASE_RELATIVE. Linkers
+// left absolute kallsyms slots zero and emitted an ordered run of RELATIVE
+// relocations, except for absolute linker constants already in the table.
+// The first symbol aliases _text: r_offset - r_addend is the file offset
+// of the table. Require one such run and check the boot branch independently.
+bool readRelocatedAddresses(KernelSymbols &Symbols,
+                            llvm::ArrayRef<uint8_t> Bytes, size_t Begin,
+                            size_t Text, size_t BootEntry) {
+  const uint64_t Size = aarch64LinuxImageSize(Bytes);
+  if (Size < Bytes.size() || Symbols.linkedAddress(0))
+    return false;
+  constexpr size_t RelaSize = 24;
+  constexpr auto Relative = llvm::ELF::R_AARCH64_RELATIVE;
+  size_t At = 0;
+  va_t Base = 0;
+  for (size_t I = Begin + Symbols.Offsets.size(); I + RelaSize <= Bytes.size();
+       I += 8) {
+    if (readLE<uint64_t>(&Bytes[I + 8]) != Relative)
+      continue;
+    const auto Addend = readLE<uint64_t>(&Bytes[I + 16]);
+    if (!Addend || Addend % 4096 || Addend > InvalidVA - Size ||
+        readLE<uint64_t>(&Bytes[I]) != Addend + Begin)
+      continue;
+    if (At)
+      return false;
+    At = I;
+    Base = Addend;
+  }
+  if (!At)
+    return false;
+  const size_t Count = Symbols.count();
+  auto &Values = Symbols.RelocatedAddresses;
+  Values.reserve(Count);
+  for (size_t I = 0; I < Count; ++I) {
+    va_t Value = readLE<uint64_t>(&Symbols.Offsets[I * 8]);
+    if (!Value) {
+      if (At + RelaSize > Bytes.size() ||
+          readLE<uint64_t>(&Bytes[At]) != Base + Begin + I * 8 ||
+          readLE<uint64_t>(&Bytes[At + 8]) != Relative)
+        return false;
+      Value = readLE<uint64_t>(&Bytes[At + 16]);
+      At += RelaSize;
+    }
+    if (Value < Base || Value - Base > Size)
+      return false;
+    Values.push_back(Value);
+  }
+  const unsigned PC =
+      branch::A64Branch.matches(readLE<uint32_t>(Bytes.data())) ? 0 : 4;
+  const auto Word = readLE<uint32_t>(&Bytes[PC]);
+  return Values[Text] == Base && branch::A64Branch.matches(Word) &&
+         Values[BootEntry] - Base < Bytes.size() &&
+         branch::a64BranchTarget(Word, PC) == Values[BootEntry] - Base;
+}
+
+// Before head.S started passing page directories to __enable_mmu, it
+// either installed a pair prepared by __create_page_tables (x25/x26)
+// or formed both page addresses locally. Only publish the two addresses,
+// not synthetic page contents, when both TTBR writes agree.
+void readBootPageTables(KernelSymbols &Symbols, llvm::ArrayRef<uint8_t> Bytes,
+                        va_t Create, va_t Enable, uint64_t EnableSize) {
+  if (EnableSize < 8 || llvm::any_of(
+                            Symbols.LinkerAddresses,
+                            [](const auto &S) {
+                              return S.second == "_end" ||
+                                     S.second == "idmap_pg_dir" ||
+                                     S.second == "swapper_pg_dir";
+                            }))
+    return;
+  const va_t Base = Symbols.ImageBase;
+  const uint64_t Size = aarch64LinuxImageSize(Bytes);
+  if (Size < branch::A64PageBytes || Size <= Bytes.size() ||
+      Size > InvalidVA - Base)
+    return;
+  const auto word = [&](va_t At) {
+    return readLE<uint32_t>(&Bytes[At - Base]);
+  };
+  for (va_t I = Enable; I <= Enable + EnableSize - 8; I += 4) {
+    const unsigned Reg = word(I) & aarch64::kRdMask;
+    if (word(I) != (0xd5182000 | Reg) ||
+        word(I + 4) != (0xd5182020 | (Reg + 1)))
+      continue;
+    va_t Pair;
+    if (Reg == 25 && Create != InvalidVA)
+      Pair = Create;
+    else if (Reg == 1 && I - Enable >= 8)
+      Pair = I - 8;
+    else if (Reg == 3 && I - Enable >= 16 && word(I - 8) == 0xaa0103e3 &&
+             word(I - 4) == 0xaa0203e4)
+      Pair = I - 16; // mov x3,x1; mov x4,x2
+    else
+      return;
+    const unsigned First = Reg == 25 ? 25 : 1;
+    if ((word(Pair) & aarch64::kADRP_FixedBits) !=
+            (aarch64::kADRP_Op | First) ||
+        (word(Pair + 4) & aarch64::kADRP_FixedBits) !=
+            (aarch64::kADRP_Op | (First + 1)))
+      return;
+    const auto Idmap =
+        *aarch64::decodePCRelativeAddress(word(Pair), Pair - Base);
+    const auto Swapper =
+        *aarch64::decodePCRelativeAddress(word(Pair + 4), Pair + 4 - Base);
+    if (Idmap < Bytes.size() || Idmap >= Swapper ||
+        Swapper > Size - branch::A64PageBytes ||
+        (Symbols.BSSStop && Base + Idmap < *Symbols.BSSStop))
+      return;
+    Symbols.InferredBootTables = true;
+    Symbols.LinkerAddresses.emplace_back(Base + Idmap, "idmap_pg_dir");
+    Symbols.LinkerAddresses.emplace_back(Base + Swapper, "swapper_pg_dir");
+    return;
+  }
+}
+
 // Resolve the name stream against every 256th-symbol marker and the symbol
 // count. Address validation below establishes the boot header's origin.
 std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
@@ -389,7 +556,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     AArch64LinuxRoutineABI ABI;
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
-  std::optional<size_t> StartText, EndText, BootEntry;
+  std::optional<size_t> StartText, EndText, BootEntry, CreateTables, EnableMMU;
   std::optional<size_t> JumpStart, JumpEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
   std::optional<size_t> RodataStart, RodataEnd;
@@ -454,7 +621,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'a':
           if (!matches("arm64_notify_") && !matches("abort_guest_exit_") &&
-              !matches("arch_cpu_idle_") && !matches("arch_local_irq_enable"))
+              !matches("arch_cpu_idle") && !matches("arch_local_irq_enable"))
             continue;
           break;
         case 'b':
@@ -469,7 +636,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'r':
           if (!matches("ret_") && !matches("rcu_irq_") &&
-              !matches("rcu_idle_") &&
+              !matches("rcu_idle_") && !matches("rcu_prepare_for_idle") &&
+              !matches("rcu_eqs_enter_common") &&
               !matches("rcu_nocb_flush_deferred_wakeup") &&
               !matches("rcu_note_context_switch") &&
               !matches("read_sanitised_ftr_reg") && !matches("reserved_pg_dir"))
@@ -491,9 +659,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'k':
           if (!matches("kretprobe_trampoline") && !matches("kallsyms_names") &&
-              !matches("kvm_skip_instr32") && !matches("kvm_vgic_") &&
-              !matches("kvm_timer_vcpu_") && !matches("kvm_arm_init_debug") &&
-              !matches("kvm_arm_timer_"))
+              !matches("ktime_get") && !matches("kvm_skip_instr32") &&
+              !matches("kvm_vgic_") && !matches("kvm_timer_vcpu_") &&
+              !matches("kvm_arm_init_debug") && !matches("kvm_arm_timer_"))
             continue;
           break;
         case 'v':
@@ -506,15 +674,16 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'i':
           if (!matches("invalidate_icache_range") && !matches("init_") &&
-              !matches("idmap_pg_dir"))
+              !matches("idmap_pg_dir") && !matches("irq_work_run"))
             continue;
           break;
         case 's':
           if (!matches("sync_icache_aliases") && !matches("spectre_") &&
               !matches("switch_to_vhe") && !matches("secondary_") &&
               !matches("shmem_read_header") && !matches("schedule") &&
-              !matches("smccc_soc_init") && !matches("swapper_pg_dir") &&
-              !matches("stext") && !matches("start_kernel"))
+              !matches("sched_ttwu_pending") && !matches("smccc_soc_init") &&
+              !matches("swapper_pg_dir") && !matches("stext") &&
+              !matches("start_kernel"))
             continue;
           break;
         case 'm':
@@ -523,25 +692,32 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
               !matches("mte_suspend_enter"))
             continue;
           break;
+        case 'q':
+          if (!matches("quiet_vmstat"))
+            continue;
+          break;
         case 'p':
           if (!matches("psci_0_2_get_version") &&
               !matches("psci_cpu_suspend_enter") &&
-              !matches("preempt_schedule") && !matches("primary_entry"))
+              !matches("preempt_schedule") && !matches("primary_entry") &&
+              !matches("printk") && !matches("panic"))
             continue;
           break;
         case 't':
           if (!matches("tramp_exit_") && !matches("tramp_pg_dir") &&
               !matches("task_work_run") && !matches("tick_nohz_idle_") &&
               !matches("tick_check_broadcast_expired") &&
-              !matches("trace_cpu_idle") && !matches("tlb_remove_table"))
+              !matches("trace_cpu_idle") && !matches("tlb_remove_table") &&
+              !matches("trace_hardirqs_"))
             continue;
           break;
         case 'w':
-          if (!matches("work_pending") && !matches("warn_slowpath_fmt"))
+          if (!matches("work_pending") && !matches("warn_slowpath_") &&
+              !matches("walt_ktime_clock") && !matches("wq_worker_waking_up"))
             continue;
           break;
         case 'l':
-          if (!matches("linux_banner"))
+          if (!matches("linux_banner") && !matches("lock_release"))
             continue;
           break;
         default:
@@ -572,6 +748,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         StartText = I;
       else if (Symbol == "primary_entry" || Symbol == "stext")
         BootEntry = I;
+      else if (Symbol == "__create_page_tables")
+        CreateTables = I;
+      else if (Symbol == "__enable_mmu")
+        EnableMMU = I;
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
@@ -647,6 +827,11 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       if (Size > CountAt)
         return false;
       Symbols.Offsets = Bytes.slice(CountAt - Size, Count * 8);
+      if (Alignment == Wide.Alignment && Text && BootEntry &&
+          !Symbols.linkedAddress(*Text) &&
+          !readRelocatedAddresses(Symbols, Bytes, CountAt - Size, *Text,
+                                  *BootEntry))
+        return false;
     } else {
       size_t Begin;
       if (TrailingOffsets) {
@@ -722,9 +907,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.ReadOnlyStart = address(*ReadOnlyStart);
   if (ReadOnlyEnd)
     Symbols.ReadOnlyEnd = address(*ReadOnlyEnd);
-  if (EData)
-    Symbols.EData = address(*EData);
-  // BSS boundaries are virtual addresses beyond the file-backed bytes.
+  // The linker can align _edata and BSS beyond the file-backed bytes.
   const auto virtualAddress =
       [&](std::optional<size_t> Index) -> std::optional<va_t> {
     if (Index)
@@ -736,6 +919,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   for (auto &[Index, Name] : LinkerAddresses)
     if (const auto Address = virtualAddress(Index))
       Symbols.LinkerAddresses.emplace_back(*Address, std::move(Name));
+  Symbols.EData = virtualAddress(EData);
   Symbols.BSSStart = virtualAddress(BSSStart);
   Symbols.BSSStop = virtualAddress(BSSStop);
   if (AltStart)
@@ -773,6 +957,14 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     const auto End = Next < Count ? address(Next) : std::nullopt;
     return {*Begin, End && *End > *Begin ? *End - *Begin : 0};
   };
+  if (EnableMMU) {
+    va_t Create = InvalidVA;
+    if (CreateTables)
+      if (const auto [At, Len] = bounds(*CreateTables); Len >= 8)
+        Create = At;
+    const auto [Enable, Size] = bounds(*EnableMMU);
+    readBootPageTables(Symbols, Bytes, Create, Enable, Size);
+  }
   if (HypPhysvirtOffset) {
     if (const auto [Addr, Size] = bounds(*HypPhysvirtOffset); Size == 8)
       Symbols.HypPhysvirtOffset = Addr;
@@ -941,7 +1133,8 @@ size_t KernelSymbols::marker(size_t Group) const {
 
 va_t KernelSymbols::linkedAddress(size_t Index) const {
   if (Addresses == Encoding::Absolute)
-    return readLE<uint64_t>(&Offsets[Index * 8]);
+    return RelocatedAddresses.empty() ? readLE<uint64_t>(&Offsets[Index * 8])
+                                      : RelocatedAddresses[Index];
   const uint32_t Word = readLE<uint32_t>(&Offsets[Index * 4]);
   if (Addresses == Encoding::PCRelative)
     return RelativeBase + Index * 4 + int32_t(Word);

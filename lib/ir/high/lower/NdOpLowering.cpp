@@ -18,12 +18,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "AnalysisCall.h"
+#include "HighEntryStackOffsets.h"
 
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
@@ -118,6 +120,93 @@ void MedToHighConverter::lowerGenericAssign(HighFunc &Func, const MedOp &CurOp,
 // lowerStore
 //===----------------------------------------------------------------------===//
 
+// AAPCS64 specifies only the low bytes of a narrow argument. A compiler
+// may nevertheless spill Wn whole and mask each reload. Never evaluate
+// the unspecified suffix just to write such a private slot. This is not
+// an ABI extension: the proof applies only to this store, not to Wn.
+static bool readsOnlySpillPrefix(const MedFunc &Func, const MedOp &Store,
+                                 unsigned Prefix,
+                                 detail::HighEntryStackOffsets &Frame) {
+  const auto &Slot = Store.Inputs[0];
+  const auto Width = Store.Inputs[1].Size;
+  if (Width != 4 || !Prefix || Prefix >= Width || Func.SkippedSSA ||
+      !Func.CompleteLiftCoverage || Func.AnalystStackFrame ||
+      !Func.UnsafeIndirectBranchAddresses.empty() ||
+      medLeavesOtherRegisters(Func) ||
+      !Frame.inPrivateFrame(Slot, Width, Func.FrameSize))
+    return false;
+
+  const auto escapes = [&](const MedVar &V) {
+    return Frame.isFrameAddress(V) && Frame.mayOverlap(V, 1, Slot, Width);
+  };
+  llvm::SmallVector<const MedOp *, 4> Reloads;
+  size_t Definitions = 0;
+  for (const auto &Block : Func.Blocks) {
+    const size_t Count = Block.Phis.size() + Block.Ops.size();
+    if (!Frame.spendSpillWork(1 + Count))
+      return false;
+    Definitions += Count;
+    for (const auto &Phi : Block.Phis)
+      if (!Frame.isFrameAddress(Phi.Output) &&
+          llvm::any_of(Phi.Args,
+                       [&](const auto &Arm) { return escapes(Arm.second); }))
+        return false;
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead || &Op == &Store)
+        continue;
+      if (Op.Output.Kind == MedVar::Reg && escapes(Op.Output))
+        return false;
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        if (Op.Opcode == NdOp::STORE && escapes(Op.Inputs[1]))
+          return false;
+        const auto &Address = Op.Inputs[0];
+        const unsigned Bytes =
+            Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+        if (!Frame.isFrameAddress(Address) ||
+            !Frame.mayOverlap(Address, Bytes, Slot, Width))
+          continue;
+        if (Op.Opcode != NdOp::LOAD || Bytes != Width ||
+            Frame.offsetFrom(Address, Slot) != 0 ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        Reloads.push_back(&Op);
+        continue;
+      }
+      for (unsigned K = 0; K < Op.NumInputs; ++K) {
+        const auto &V = Op.Inputs[K];
+        if (escapes(V) ||
+            (K == 0 && Op.MemoryOrdering != NdMemoryOrdering::None &&
+             Frame.isFrameAddress(V) &&
+             Frame.mayOverlap(V, Op.Output.Size, Slot, Width)) ||
+            ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+             Frame.isFrameAddress(V) && !Frame.isFrameAddress(Op.Output)))
+          return false;
+      }
+    }
+  }
+  if (Reloads.empty())
+    return false;
+  MedByteDemand Demand(getTargetRegInfo(Arch::AArch64), false);
+  Demand.reserve(Definitions);
+  for (const auto &Call : Func.CallInfos)
+    for (const auto &Arg : Call.Args) {
+      if (!Frame.spendSpillWork(1) || escapes(Arg))
+        return false;
+      Demand.need(Arg, medBytesOf(Arg));
+    }
+  for (const auto &Block : Func.Blocks) {
+    for (const auto &Phi : Block.Phis)
+      Demand.define(Phi);
+    for (const auto &Op : Block.Ops)
+      Demand.define(Op);
+  }
+  Demand.settle();
+  return llvm::all_of(Reloads, [&](const MedOp *Reload) {
+    return !(Demand.bytesRead(Reload->Output) >> Prefix);
+  });
+}
+
 void MedToHighConverter::lowerStore(HighFunc &Func, const MedOp &CurOp) {
   HighStmt S;
   S.Kind = StmtKind::Store;
@@ -143,6 +232,26 @@ void MedToHighConverter::lowerStore(HighFunc &Func, const MedOp &CurOp) {
       S.StoreVal = HighExpr::makeVar(CurOp.Inputs[1]);
     else
       S.StoreVal = medvarToExpr(CurOp.Inputs[1]);
+    const auto &Value = S.StoreVal;
+    if (TargetArch == Arch::AArch64 && Image && Image->AArch64LinuxKernel &&
+        CurMed && CurMed->SourceParametersBound && CurMed->SourceTypeHint &&
+        CurOp.MemoryOrdering == NdMemoryOrdering::None &&
+        CurOp.MemoryAddressSpace == NdMemoryAddressSpace::Default && Value &&
+        Value->Kind == ExprKind::BinOp && Value->Op == NdOp::CONCAT &&
+        Value->Operands.size() == 2 &&
+        Value->Operands[0]->Kind == ExprKind::Undef &&
+        Value->Operands[1]->Kind == ExprKind::Var &&
+        Value->Operands[1]->Var.Kind == MedVar::Param) {
+      indexMedDefinitions();
+      const auto &Low = Value->Operands[1];
+      if (Low->Type && Low->Type->Kind == NdTypeKind::Int &&
+          readsOnlySpillPrefix(*CurMed, CurOp, Low->Type->Size,
+                               *EntryStackOffsets)) {
+        auto Extended = HighExpr::makeUnary(NdOp::INT_ZEXT, Low);
+        Extended->Type = Value->Type;
+        S.StoreVal = std::move(Extended);
+      }
+    }
   }
   Func.Body.push_back(std::move(S));
 }

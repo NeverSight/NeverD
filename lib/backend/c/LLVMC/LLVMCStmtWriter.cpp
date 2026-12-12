@@ -5055,6 +5055,15 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     // immediate before using it in assembly. Synthetic failure sites keep
     // their own reason and address.
     const std::string Text = machine_instruction_text::get(Call);
+    if (IID == llvm::Intrinsic::trap && !llvm_control_flow_failure::get(Call) &&
+        Text == intrinsicInstructionText(Intrinsic::Udf_A64,
+                                         kAArch64LegacyBugWord)) {
+      if (!AfterCxxThrow) {
+        emitIndent(Indent);
+        OS << aarch64LegacyBugC() << ";\n";
+      }
+      return true;
+    }
     llvm::StringRef Operand(Text);
     if (Operand.consume_front("brk #") &&
         !llvm_control_flow_failure::get(Call)) {

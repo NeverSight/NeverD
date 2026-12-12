@@ -9,6 +9,7 @@
 #include "neverd/ir/low/LowScalarConstant.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterBody.h"
@@ -334,7 +335,12 @@ void visitScalarValues(const LowBlock &Block, RegisterConstants &Registers,
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
         (Op.Opcode == NdOp::INTRINSIC && !mipsScalarLowShapeIsValid(Op) &&
          !onlyChecksForAFault(IntrinsicId) &&
-         !intrinsicWritesOnlyItsOutput(IntrinsicId))) {
+         !intrinsicWritesOnlyItsOutput(IntrinsicId) &&
+         // A scalar PAC or AUT changes only its destination on the
+         // continuing path. In particular AUTIASP invalidates LR, not
+         // an integer literal just installed in w0. Do not fold the
+         // authenticated value itself or extend this to branches.
+         !aarch64PAuthOperation(IntrinsicId))) {
       Registers.clear();
       Temps.clear();
       continue;

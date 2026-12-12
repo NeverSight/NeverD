@@ -45,6 +45,7 @@
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/X86/X86FaultFetch.h"
+#include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -2857,6 +2858,33 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       }
       const DecodedInsn &DI = Unit.Head;
       if (Sz <= 0) {
+        // A table-backed legacy BUG word is intentionally unallocated.
+        // Keep the whole encoding as the undefined-instruction payload.
+        if (Img.AArch64LinuxKernel && !Replacement && Remain >= 4 &&
+            readLE<uint32_t>(Seg->Data.data() + Off) == kAArch64LegacyBugWord &&
+            Img.AArch64LinuxKernel->isFatalBugAt(Cur, Img) &&
+            !Img.hasBytePatchIn(Cur, 4) &&
+            !Img.hasUnappliedCodeRelocation(Cur, 4) &&
+            Img.hasExecutableCodeOwnerRange(Cur, 4) &&
+            instructionFitsCurrentOwnership(Cur, 4)) {
+          InsnRecord Rec;
+          Rec.Addr = Cur;
+          Rec.Size = 4;
+          Rec.Mode = Dec.currentMode();
+          Rec.IsRet = Rec.IsOpaqueTerminator = true;
+          LowOp &Trap = Rec.Ops.emplace_back();
+          Trap.Opcode = NdOp::INTRINSIC;
+          Trap.Addr = Cur;
+          Trap.Inputs[0] = NdVar::cst(unsigned(Intrinsic::Udf_A64), 4);
+          Trap.Inputs[1] = NdVar::cst(kAArch64LegacyBugWord, 4);
+          Trap.NumInputs = 2;
+          Insns[Cur] = std::move(Rec);
+          ++DecodedInstructionCount;
+          DecodedInstructionAddresses.insert(Cur);
+          ++LiftedInstructionCount;
+          LiftedInstructionAddresses.insert(Cur);
+          break;
+        }
         // Preserve the failed decode. A paged continuation may bind a known
         // terminal fetch fault only if its entire span belongs to this path.
         if (Img.Arch == Arch::X64 && PathMode == InstructionMode::Default) {
