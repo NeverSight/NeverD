@@ -27,6 +27,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/pipeline/Limits.h"
 
@@ -48,20 +49,23 @@ std::optional<unsigned> formatRegister(Arch A, uint64_t Register) {
   return gprFamilyOf(A, Register);
 }
 
-/// The C string at \p Address, when the program cannot change it: in memory
-/// it reads but neither writes nor executes.
+/// The complete C string at \p Address in read-only data. Mach-O's
+/// __cstring shares __TEXT's protection with its instruction sections.
 std::optional<std::vector<uint16_t>> constantFormat(const BinaryImage &Img,
                                                     va_t Address) {
   const Segment *Seg = Img.getSegmentFor(Address);
   const Section *Sec = Img.getSectionFor(Address);
   if (!Address || !Seg || !Seg->isReadable() || Seg->isWritable() ||
-      (Sec ? Sec->isWritable() || Sec->isExecutable() : Seg->isExecutable()))
+      (Sec ? Sec->isWritable() || sectionHoldsInstructions(Img, *Sec)
+           : Seg->isExecutable()))
     return std::nullopt;
   std::vector<uint16_t> Units;
   for (uint32_t I = 0;
        I < ::neverd::limits::pipeline::kPipelineFormattedCallsMaxUnits &&
        Address <= InvalidVA - I;
        ++I) {
+    if (!Seg->contains(Address + I) || (Sec && !Sec->contains(Address + I)))
+      return std::nullopt;
     const uint8_t *Byte = Img.readVA(Address + I, 1);
     if (!Byte)
       return std::nullopt;

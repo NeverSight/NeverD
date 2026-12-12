@@ -1692,6 +1692,61 @@ TEST(SysVCallContract, ACallTwoPathsShareTakesTheArgumentsBothFormatsName) {
   EXPECT_FALSE(FiveArguments.match(Different)) << Different;
 }
 
+TEST(SysVCallContract, MachOConstantFormatMustFitTheReadOnlyDataSection) {
+  // Linked Mach-O sections inherit __TEXT's execute permission. Only the
+  // format and one integer reach printf, even if later registers are live.
+  constexpr va_t Stub = Text + 0x80, Format = 0x402000;
+  auto Img = makeImportImage(std::vector<uint8_t>(0x90, 0xCC),
+                             {{Text, "report"}}, {{Stub, "_printf"}});
+  Img.Format = BinaryFormat::MachO;
+  addReadOnlyData(Img, Format, "+%d\n");
+  Segment &Data = Img.Segments.back();
+  Data.Name = "__TEXT";
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Section Strings;
+  Strings.Name = "__cstring";
+  Strings.SegmentName = Data.Name;
+  Strings.VA = Format;
+  Strings.Size = Data.Size;
+  Strings.Flags = Data.Flags;
+  Strings.Type = llvm::MachO::S_CSTRING_LITERALS;
+  Img.Sections.push_back(Strings);
+  LowFunc F;
+  F.Entry = Text;
+  F.Blocks.resize(1);
+  auto &Block = F.Blocks.front();
+  Block.Id = 0;
+  Block.StartAddr = Text;
+  LowOp Load, Call;
+  Load.Opcode = NdOp::COPY;
+  Load.Output = NdVar::reg(x86reg::RDI, 8);
+  Load.addInput(NdVar::cst(Format, 8));
+  Call.Opcode = NdOp::CALL;
+  Call.Addr = Text + 7;
+  Call.addInput(NdVar::cst(Stub, 8));
+  Block.Ops = {Load, Call};
+  auto Bind = [&] {
+    std::map<va_t, FormattedCall> Calls;
+    pipeline_detail::collectFormattedCalls(Img, F, Calls);
+    return Calls;
+  };
+  const auto Calls = Bind();
+  ASSERT_EQ(Calls.count(Call.Addr), 1u);
+  const auto &Args = Calls.at(Call.Addr).Arguments;
+  ASSERT_EQ(Args.size(), 2u);
+  EXPECT_EQ(Args[1].Register, x86reg::RSI);
+  EXPECT_EQ(Args[1].Bytes, 4);
+  auto &Section = Img.Sections.back();
+  Section.Type |= llvm::MachO::S_ATTR_SOME_INSTRUCTIONS;
+  EXPECT_TRUE(Bind().empty());
+  Section = Strings;
+  Section.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  EXPECT_TRUE(Bind().empty());
+  Section = Strings;
+  --Section.Size; // The terminator is outside the section.
+  EXPECT_TRUE(Bind().empty());
+}
+
 TEST(SysVCallContract, JoinedFormatsRequireCompleteCompatibleReachingValues) {
   constexpr va_t Stub = Text + 0x80, First = 0x402000, Second = First + 0x20;
   for (const auto Format : {BinaryFormat::ELF, BinaryFormat::MachO})
@@ -1975,9 +2030,9 @@ TEST(SysVCallContract, AMachOVariadicImportTakesItsFixedParameters) {
   // Go's darwin libc trampolines jump to the stub of `_fcntl`, which Mach-O
   // spells with one more underscore than C's `fcntl`. The tables name the
   // routine by its C name: its two fixed parameters reach it, where the
-  // trampoline called fcntl() with no argument. Where the loader pairs the
-  // trampoline with the import (pairVariadicImportJumps), it is fcntl's
-  // stub, which passes the one variadic argument fcntl reads on too.
+  // trampoline called fcntl() with no argument. When the loader pairs the
+  // trampoline with the import, a tail jump also preserves an optional
+  // operand without reading one on commands that take none.
   constexpr va_t Trampoline = Text, Stub = Text + 0x40;
   std::vector<uint8_t> Code(0x50, 0xCC);
   std::vector<uint8_t> Jump = {0xE9}; // jmp fcntl
@@ -1996,11 +2051,19 @@ TEST(SysVCallContract, AMachOVariadicImportTakesItsFixedParameters) {
     const std::string Forward = body(Source, "fcntl_trampoline");
     ASSERT_FALSE(Forward.empty()) << Source;
     EXPECT_EQ(Forward.find("fcntl()"), std::string::npos) << Forward;
-    EXPECT_TRUE(llvm::Regex("fcntl\\([^,]*arg0[^,]*, [^,]*arg1").match(Forward))
-        << Forward;
-    if (Paired)
-      EXPECT_NE(Forward.find("fcntl(arg0, arg1, argument2)"), std::string::npos)
+    if (Paired) {
+      EXPECT_NE(Forward.find("__attribute__((naked)) int fcntl_trampoline("
+                             "int arg0, int arg1, ...)"),
+                std::string::npos)
           << Forward;
+      EXPECT_NE(Forward.find("__asm__(\"jmp _fcntl\");"), std::string::npos)
+          << Forward;
+      EXPECT_EQ(Forward.find("va_arg("), std::string::npos) << Forward;
+    } else {
+      EXPECT_TRUE(
+          llvm::Regex("fcntl\\([^,]*arg0[^,]*, [^,]*arg1").match(Forward))
+          << Forward;
+    }
   }
 }
 
