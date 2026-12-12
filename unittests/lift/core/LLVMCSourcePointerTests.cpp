@@ -269,14 +269,13 @@ TEST(LLVMCSourcePointers, ACalledIATEntryDoesNotDeclareASecondDataObject) {
   llvm::SMDiagnostic Error;
   auto Module = llvm::parseAssemblyString(R"(
 target datalayout = "e-p:64:64"
-@__nd_data_1000.image = external global [4104 x i8], align 4096, !neverd.source.image-storage !0
+@__nd_data_2000 = external global i64
 define i32 @read_id() {
-  %slot = load volatile i64, ptr getelementptr (i8, ptr @__nd_data_1000.image, i64 4096), align 8
+  %slot = load volatile i64, ptr @__nd_data_2000, align 8
   %callee = inttoptr i64 %slot to ptr
   %r = call i32 %callee()
   ret i32 %r
 }
-!0 = !{}
 )",
                                           Error, Context);
   ASSERT_TRUE(Module) << Error.getMessage().str();
@@ -289,6 +288,15 @@ define i32 @read_id() {
   Entry.Module = "kernel32.dll";
   Entry.IATAddr = 0x2000;
   Image.Imports.push_back(Entry);
+  Segment Data;
+  Data.Name = ".idata";
+  Data.VA = Entry.IATAddr;
+  Data.Size = sizeof(uint64_t);
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.assign(Data.Size, 0xFF);
+  Image.Segments.push_back(std::move(Data));
+  ASSERT_TRUE(Image.recordImportStorageSlot(
+      Entry.IATAddr, Entry.Name, 0, ImportStorageEvidence::ImportDirectory));
   Symbol Slot;
   Slot.Name = Entry.Name;
   Slot.Addr = Entry.IATAddr;
@@ -299,6 +307,8 @@ define i32 @read_id() {
   std::string Source;
   llvm::raw_string_ostream Out(Source);
   ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+  EXPECT_NE(Source.find("GetCurrentProcessId(void);"), std::string::npos)
+      << Source;
   EXPECT_NE(Source.find("GetCurrentProcessId()"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("extern uint8_t GetCurrentProcessId;"),
             std::string::npos)
