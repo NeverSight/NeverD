@@ -632,6 +632,7 @@ TEST(FastAArch64, ReturnsAResultACallTakesWhereItWasLeft) {
       {{0x401000, "main"}, {0x401040, "produce"}, {0x401050, "consume"}});
   const std::string Produce = functionText(Text, "produce");
   EXPECT_NE(Produce.find("return 5;"), std::string::npos) << Produce;
+  EXPECT_NE(Produce.find("return x0;"), std::string::npos) << Produce;
   const std::string Main = functionText(Text, "main");
   EXPECT_NE(Main.find("consume("), std::string::npos) << Main;
 }

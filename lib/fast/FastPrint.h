@@ -165,7 +165,7 @@ private:
   bool branch(uint32_t X, const Statement &End, uint32_t Next);
   bool table(uint32_t X, const Statement &End, uint32_t Next);
   Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
-  bool arm(Arm Kind, uint32_t To, uint32_t Next, const Statement *End);
+  bool arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next);
   void jump(Arm Kind, uint32_t To, const Statement *End);
   const Statement *endOf(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);
@@ -293,8 +293,11 @@ private:
   /// The block that only returns which \p Block is, or leads to through
   /// blocks that write nothing; NoBlock when there is none.
   uint32_t returnAt(uint32_t Block) const;
-  /// Writes \p Block again, without a label.
-  void copy(uint32_t Block);
+  /// Whether a shared return would read an integer result only another
+  /// path wrote, on the edge from \p From to \p To.
+  bool unwrittenResult(uint32_t From, uint32_t To) const;
+  /// Writes the return reached from \p From again, without a label.
+  void copy(uint32_t From, uint32_t Tail);
   /// Finds the stores that only save a register the convention preserves:
   /// the incoming value of such a register put in a frame slot that nothing
   /// else writes and that is read only to put the value back. Where a path

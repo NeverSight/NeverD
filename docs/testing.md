@@ -16273,7 +16273,9 @@ kept where it decides that it fails or where two ways each check, the
 flags of an addition left unevaluated before a return and before a jump to
 a block that reads none, as many operations in both, and those a later
 block reads kept, a second jump on one comparison and a carry around a
-loop, jump tables whose guards lie
+loop, a caller that observes a high-byte write to a general register or
+the high half of a vector write and keeps a register its callee leaves
+alone, jump tables whose guards lie
 on several ways in, as the larger of two bounds, an equality of a choice, a
 clamp and a test that rules out the top value bound them, past a check of the
 index against a length, a mask too wide for a table and a loop that leaves
@@ -16304,8 +16306,12 @@ that return their value where a caller reads it in a later block or around a
 loop or hands it back, where a word of data holds their address, a register
 written in part before a call of a function read later that does not make a
 parameter of what that function does not take, or where the image's dynamic
-table names them, that the text is
-the same for any number of workers, and that the texts given apart make the
+table names them. Sharing one return instruction gives the same text as
+separate exits when one path leaves the result register untouched. Both
+lines name the shared instruction. A result written before the branch,
+computed at the join, or passed in an argument register (AArch64 and Go)
+is kept. The tests also check that the text is the same for any number
+of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
 frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
 representation of `neverd_ir_view_json` (`*FastView*`): a statement's line

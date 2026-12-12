@@ -17084,6 +17084,13 @@ frame of the function it starts only, not of another function of the list
 that lies among its code. The second pass reads each function with those facts
 and writes its text.
 
+During the backward pass that finds unused flags, the evaluator records
+which register cells each block writes. The function summary includes all
+register outputs, even dead ones. The block masks used for loops and stack
+arguments also account for calls and the module save slot. These sets depend
+on the operations and edges, so a retry with different value assumptions
+reuses them. A new graph gets a fresh pass.
+
 The route refuses instead of guessing. A function with an instruction that
 does not decode or lift, with x87 code whose register stack does not agree,
 or with a computed jump it cannot resolve is named in the output with the
@@ -17197,6 +17204,13 @@ the result when every path left in it what an instruction wrote and nothing
 read since, and no path left the like in the integer one: a register written
 to be read again, such as one holding the address a number is loaded from,
 was a place to work in.
+
+When the printer copies a shared return onto an incoming edge, it checks
+whether a path to the end of that predecessor wrote the integer result.
+If the return simply reads a dedicated result register that only another
+path wrote, this edge gives back no value. A register that can carry an
+argument, a value supplied by unwinding or a result computed at the exit
+itself still has a source. This decision applies only to the copied exit.
 
 Where registers have four bytes, a function may return a value of 64 bits in
 the integer result register and the second one, as `edx:eax`, `r1:r0`,

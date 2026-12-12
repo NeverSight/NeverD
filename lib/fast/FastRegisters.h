@@ -238,6 +238,9 @@ struct RegisterModel {
   uint32_t IntegerResult = UINT32_MAX;
   uint32_t IntegerResultHigh = UINT32_MAX;
   uint32_t FloatResult = UINT32_MAX;
+  /// The convention cannot pass an argument or a result address in the
+  /// integer result cell. Its incoming value alone is then no result.
+  bool DedicatedIntegerResult = false;
   /// The cells the unwinder enters an Itanium landing pad with the exception
   /// object and its selector in (landingPadRegisters), or UINT32_MAX.
   uint32_t ExceptionObject = UINT32_MAX;

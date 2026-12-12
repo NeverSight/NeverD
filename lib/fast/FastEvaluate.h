@@ -366,6 +366,9 @@ public:
   /// The operations the last evaluation read: those of the blocks it
   /// reached whose result something may see.
   uint64_t seenOperations() const { return SeenOperations; }
+  /// The register cells below 64 that the function's operations write,
+  /// before accounting for callees and the module save slot.
+  uint64_t ownWrites() const;
   /// The cells the last evaluation was given to assume and found not to
   /// hold.
   uint64_t droppedCells() const { return DroppedCells; }
@@ -556,8 +559,6 @@ private:
   /// The cells below 64, as a mask, that the blocks of the loop \p Head
   /// heads write: the blocks that reach an edge back to it.
   uint64_t loopWrites(uint32_t Head);
-  /// Fills BlockWrites, where not yet done for the graph evaluated.
-  void knowBlockWrites();
   /// Where arguments are passed on the stack: the cells below 64 a path
   /// from the function's start to block \p Wanted may have written, found
   /// the first time a block asks, for it and the blocks before it.
@@ -687,7 +688,6 @@ private:
   /// By block: the flags that may be read where it starts, once
   /// markAllUnseen() has reached it.
   std::vector<uint64_t> FlagsIn;
-  std::vector<uint8_t> FlagsKnown;
   /// The bytes of the register file the flags below cell 64 lie in: an
   /// operand that covers more than one byte of them reads each flag it
   /// covers.
@@ -785,10 +785,10 @@ private:
   /// it leads to unchanged, as the others do. Given up register by register,
   /// as the way from one pad may change a register the others leave.
   llvm::SmallVector<uint32_t, 4> ExceptionGivenUp;
-  /// The cells below 64 each block writes, as a mask; filled when a loop
-  /// first asks.
+  /// The register writes of the blocks visited by markAllUnseen, and
+  /// each block's writes including calls and the module save slot.
+  uint64_t RegisterWrites = 0;
   std::vector<uint64_t> BlockWrites;
-  bool BlockWritesKnown = false;
   /// By block, as writtenBefore() finds them in the graph's order: the
   /// cells below 64 a path from the function's start to it may have
   /// written, whether that is known yet, and how far the order is done.

@@ -162,6 +162,12 @@ RegisterModel machineModel(const BinaryImage &Image) {
 RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   RegisterModel Model = machineModel(Image);
   Model.LittleEndian = archLittleEndian(Image.Arch);
-  Model.KeepsPreservedRegisters = !goRuntimeImage(Image);
+  const bool Go = goRuntimeImage(Image);
+  Model.KeepsPreservedRegisters = !Go;
+  Model.DedicatedIntegerResult =
+      !Go && Model.IntegerResult != UINT32_MAX &&
+      Model.IntegerResult != Model.ResultAddress &&
+      std::ranges::find(Model.IntegerArguments, Model.IntegerResult) ==
+          Model.IntegerArguments.end();
   return Model;
 }

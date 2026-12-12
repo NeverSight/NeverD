@@ -63,6 +63,21 @@ bool isPure(NdOp Opcode) {
   }
 }
 
+/// Cells covered by a register output. A partial write touches its
+/// whole cell, and a wide one can extend over the cells that follow.
+uint64_t outputCells(const RegisterModel &Registers, const NdVar &Out,
+                     uint32_t &First) {
+  unsigned Within = 0;
+  if (!Registers.locate(Out.Offset, First, Within) || First >= 64)
+    return 0;
+  uint64_t Mask = uint64_t(1) << First;
+  const unsigned Width = Registers.cellBytes(First);
+  for (unsigned Byte = Width, C = First + 1; Byte < Within + Out.Size && C < 64;
+       Byte += Width, ++C)
+    Mask |= uint64_t(1) << C;
+  return Mask;
+}
+
 } // namespace
 
 BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
@@ -1076,15 +1091,15 @@ void BlockEvaluator::snapshotResults(Statement &S) {
 void BlockEvaluator::markAllUnseen() {
   const FunctionGraph &G = *Graph;
   Unseen.assign(Function->Ops.size(), 0);
+  // Until the reverse walk reaches a successor, it may read every flag.
   FlagsIn.assign(G.Blocks.size(), ~uint64_t(0));
-  FlagsKnown.assign(G.Blocks.size(), 0);
+  BlockWrites.assign(G.Blocks.size(), 0);
+  RegisterWrites = 0;
   SeenOperations = 0;
   // Backwards over the order, which reaches a block's successors before
   // it but for the edges that close loops.
-  for (auto It = G.Order.rbegin(); It != G.Order.rend(); ++It) {
-    FlagsIn[*It] = markUnseen(*It, flagsOut(*It));
-    FlagsKnown[*It] = 1;
-  }
+  for (uint32_t Id : llvm::reverse(G.Order))
+    FlagsIn[Id] = markUnseen(Id, flagsOut(Id));
 }
 
 uint64_t BlockEvaluator::flagsOut(uint32_t Id) const {
@@ -1095,7 +1110,7 @@ uint64_t BlockEvaluator::flagsOut(uint32_t Id) const {
   // What a block of the function may read where it starts; every flag for
   // one not reached yet, which only an edge that closes a loop leads to.
   const auto At = [&](uint32_t To) {
-    return To != NoBlock && FlagsKnown[To] ? FlagsIn[To] : ~uint64_t(0);
+    return To != NoBlock ? FlagsIn[To] : ~uint64_t(0);
   };
   // A way out of the function, by a return, a jump or a fall into another
   // function, a call that does not come back or a stop, passes on only
@@ -1122,9 +1137,18 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
   // Backwards over the block. Where it ends the flags of FlagsOut may be
   // read; inside it a flag is dead from a write back to the read or write
   // before it. A temporary lives within its instruction.
-  uint64_t LiveFlags = FlagsOut;
+  // Count even outputs that are dead here. A loop needs all possible
+  // writes, and the summary needs just the function's own register writes.
+  uint64_t LiveFlags = FlagsOut, Own = 0, Extra = 0;
   for (uint32_t I = B.First + B.Count; I-- > B.First;) {
     const ExploredInstruction &Insn = Function->Instructions[I];
+    // A callee that can take its arguments off the stack can also
+    // change the stack pointer, even where a call normally preserves it.
+    if (Insn.Calls) {
+      Extra |= Unpreserved;
+      if (Registers.CalleesMayTakeArguments && Registers.StackPointer < 64)
+        Extra |= uint64_t(1) << Registers.StackPointer;
+    }
     LiveTemps.clear();
     for (uint32_t K = Insn.First + Insn.Count; K-- > Insn.First;) {
       const LowOp &Op = Function->Ops[K];
@@ -1135,15 +1159,21 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         Seen = Live != LiveTemps.end();
         if (Seen)
           LiveTemps.erase(Live);
-      } else if (Op.Output.isReg() && Op.Output.Size == 1) {
-        uint32_t Cell = 0;
-        unsigned Within = 0;
-        if (Registers.locate(Op.Output.Offset, Cell, Within) &&
-            Registers.TruthValued[Cell] && Cell < 64) {
+      } else if (Op.Output.isReg() && Op.Output.Size) {
+        uint32_t Cell = UINT32_MAX;
+        const uint64_t Writes = outputCells(Registers, Op.Output, Cell);
+        Own |= Writes;
+        // A new stack pointer names a different module save slot.
+        if (Registers.ModuleSave < 64 && Cell == Registers.StackPointer)
+          Extra |= uint64_t(1) << Registers.ModuleSave;
+        if (Op.Output.Size == 1 && Writes && Registers.TruthValued[Cell]) {
           Seen = (LiveFlags >> Cell) & 1;
           LiveFlags &= ~(uint64_t(1) << Cell);
         }
       }
+      // Any store can overlap that slot.
+      if (Op.Opcode == NdOp::STORE && Registers.ModuleSave < 64)
+        Extra |= uint64_t(1) << Registers.ModuleSave;
       if (!Seen && Droppable) {
         Unseen[K] = 1;
         continue;
@@ -1154,14 +1184,15 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         if (In.isTemp()) {
           if (!llvm::is_contained(LiveTemps, In.Offset))
             LiveTemps.push_back(In.Offset);
-        } else if (In.isReg()) {
+        } else if (In.isReg() && In.Offset < FlagBytesEnd &&
+                   (In.Offset >= FlagBytesBegin ||
+                    In.Offset + In.Size > FlagBytesBegin)) {
           uint32_t Cell = 0;
           unsigned Within = 0;
           if (Registers.locate(In.Offset, Cell, Within) && Cell < 64 &&
               Registers.TruthValued[Cell])
             LiveFlags |= uint64_t(1) << Cell;
-          if (In.Size > 1 && In.Offset < FlagBytesEnd &&
-              In.Offset + In.Size > FlagBytesBegin)
+          if (In.Size > 1)
             for (uint64_t Byte = In.Offset + 1; Byte < In.Offset + In.Size;
                  ++Byte)
               if (Registers.locate(Byte, Cell, Within) && Cell < 64 &&
@@ -1171,6 +1202,8 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       }
     }
   }
+  RegisterWrites |= Own;
+  BlockWrites[Id] = Own | Extra;
   return LiveFlags;
 }
 
@@ -2011,56 +2044,18 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   return bearsOutGiven(Id);
 }
 
-void BlockEvaluator::knowBlockWrites() {
-  if (!BlockWritesKnown) {
-    // The cells below 64 each block's operations write. A call writes
-    // what it does not preserve.
-    uint64_t Unpreserved = 0;
-    for (uint32_t C = 0; C < 64 && C < Registers.CellCount; ++C)
-      if (!Registers.CallPreserved[C])
-        Unpreserved |= uint64_t(1) << C;
-    BlockWrites.assign(Graph->Blocks.size(), 0);
-    for (uint32_t Id : Graph->Order) {
-      const Block &B = Graph->Blocks[Id];
-      uint64_t Mask = 0;
-      for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
-        const ExploredInstruction &Insn = Function->Instructions[I];
-        // A callee that may take its arguments off the stack moves the
-        // stack pointer too, by what is known of it or by an amount the
-        // loop has to bring back.
-        if (Insn.Calls)
-          Mask |= Unpreserved | (Registers.CalleesMayTakeArguments &&
-                                         Registers.StackPointer < 64
-                                     ? uint64_t(1) << Registers.StackPointer
-                                     : 0);
-        for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
-          // A store may be one to the slot the module register is kept
-          // in, which has a cell of its own.
-          if (Function->Ops[K].Opcode == NdOp::STORE &&
-              Registers.ModuleSave < 64)
-            Mask |= uint64_t(1) << Registers.ModuleSave;
-          const NdVar &Out = Function->Ops[K].Output;
-          if (!Out.isReg() || !Out.Size)
-            continue;
-          uint32_t C = 0;
-          unsigned Within = 0;
-          if (!Registers.locate(Out.Offset, C, Within))
-            continue;
-          // Another stack pointer has another such slot.
-          if (C == Registers.StackPointer && Registers.ModuleSave < 64)
-            Mask |= uint64_t(1) << Registers.ModuleSave;
-          const unsigned Width = Registers.cellBytes(C);
-          for (unsigned Byte = 0; Byte < Within + Out.Size && C < 64;
-               Byte += Width, ++C)
-            Mask |= uint64_t(1) << C;
-        }
-      }
-      BlockWrites[Id] = Mask;
+uint64_t BlockEvaluator::ownWrites() const {
+  if (Graph->Order.size() == Graph->Blocks.size())
+    return RegisterWrites;
+  // The summary covers the entire walk, even blocks no path reaches
+  // after a computed jump is resolved.
+  uint64_t All = 0;
+  for (const LowOp &Op : Function->Ops)
+    if (Op.Output.isReg() && Op.Output.Size) {
+      uint32_t Cell = UINT32_MAX;
+      All |= outputCells(Registers, Op.Output, Cell);
     }
-    InLoop.assign(Graph->Blocks.size(), 0);
-    LoopStamp = 0;
-    BlockWritesKnown = true;
-  }
+  return All;
 }
 
 uint64_t BlockEvaluator::writtenBefore(uint32_t Wanted) {
@@ -2070,7 +2065,6 @@ uint64_t BlockEvaluator::writtenBefore(uint32_t Wanted) {
   // either may bring any cell written.
   const llvm::ArrayRef<uint32_t> Order = Graph->evaluationOrder();
   if (WrittenUpTo == 0) {
-    knowBlockWrites();
     WrittenBefore.assign(Graph->Blocks.size(), 0);
     WrittenKnown.assign(Graph->Blocks.size(), 0);
   }
@@ -2089,7 +2083,8 @@ uint64_t BlockEvaluator::writtenBefore(uint32_t Wanted) {
 }
 
 uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
-  knowBlockWrites();
+  if (InLoop.empty())
+    InLoop.assign(Graph->Blocks.size(), 0);
   // The loop's blocks: those that reach an edge back to the head without
   // passing the head.
   ++LoopStamp;
@@ -2117,8 +2112,6 @@ uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
 bool BlockEvaluator::evaluateOnce() {
   const FunctionGraph &G = *Graph;
   FunctionBody &B = *Body;
-  BlockWritesKnown = false;
-  markAllUnseen();
   B.clear();
   B.Blocks.resize(G.Blocks.size());
   WrittenUpTo = 0;
@@ -2265,6 +2258,10 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         ConstantCell = Known.Cell;
         ConstantBits = Known.Bits;
       }
+  // Changing an assumption never changes the operations or graph.
+  InLoop.clear();
+  LoopStamp = 0;
+  markAllUnseen();
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was
