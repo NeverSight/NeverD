@@ -206,11 +206,21 @@ different handler. Keep the existing raw-call contract for an unproved
 selector. Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
-Check the next calls too. The idle tick and deferred RCU wakeup helpers take
-no arguments. Inspect kernel/smp.c before assigning the queue signature.
-The private 5.10 and 5.15 helper takes warn_cpu_offline. Its 6.1 through
-6.18 public namesake takes no arguments. Exercise both forms on the flat
-and linked inputs, including LLVM C at O0.
+
+Trace the following calls through both the main loop and split cold blocks.
+The idle tick and deferred RCU wakeup helpers, `cpuhp_report_idle_dead`
+and `default_idle_call` take no arguments and return void. Check
+`kernel/smp.c` for the signature of `flush_smp_call_function_queue`. Its
+private 5.10 and 5.15 implementation takes `warn_cpu_offline`. The public
+6.1 through 6.18 implementation takes no arguments. Exercise both forms on
+flat and linked inputs, including LLVM C at O0.
+
+For `cpuidle_select`, follow x2 from the stack byte initialized before
+the call to the reload after it. A governor callback can change that byte.
+Check all three arguments and the conditional call to
+`tick_nohz_idle_retain_tick` in optimized LLVM C as well. With an omitted
+output pointer the optimizer can fold the branch even when O0 retains it.
+
 Clang and GCC can erase the unused source return. When a GCC clone joins
 several exits, inspect each x0 input to the return PHI. A path that leaves
 the current-task address from SP_EL0 or the operand of a tracepoint test

@@ -1168,10 +1168,20 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
 def check_idle_calls(neverd, folder, start, base, *, elf=False):
     caller = start + 0xC0
     names = ("arch_cpu_idle_enter", "tick_nohz_idle_enter",
+             "cpuhp_report_idle_dead", "default_idle_call",
              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
              "arch_cpu_idle_exit", "rcu_nocb_flush_deferred_wakeup",
              "flush_smp_call_function_queue")
     helpers = [(start + 0x180 + i * 16, name) for i, name in enumerate(names)]
+    choose, select = start + 0x110, start + 0x220
+    retain = next(at for at, name in helpers if name == "tick_nohz_idle_retain_tick")
+    # x0 and x1 carry the driver and device. x2 addresses a local byte
+    # initialized to true. The governor can clear it through cpuidle_select.
+    choice = (BTI, 0xA9BE7BFD, 0x52800028, 0x910073E2, 0x390073E8,
+              branch(choose + 20, select) | 1 << 31, 0x394073E8, 0x35000048,
+              branch(choose + 32, retain) | 1 << 31, 0x52800000, 0xA8C27BFD, RET)
+    # Forward the three input registers unchanged through an indirect call.
+    delegate = (BTI, PUSH_LR, 0xD5384108, 0xF9401D08, 0xD63F0100, POP_LR, RET)
     path = folder / ("wakeup.vmlinux" if elf else "wakeup.Image")
     options = [] if elf else ["--loader=binary", "--processor=aarch64",
                               f"--load-base={base:#x}"]
@@ -1184,7 +1194,8 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 ops.append(0x52800020)  # mov w0, #1 (warn_cpu_offline)
             ops.append(branch(caller + 4 * len(ops), at) | 1 << 31)
         ops.extend((POP_LR, RET))
-        symbols = [(caller, "idle_calls", ops)]
+        symbols = [(caller, "idle_calls", ops), (choose, "choose_tick", choice),
+                   (select, "cpuidle_select", delegate)]
         # The 5.15 private implementation tests its boolean input before
         # performing a side effect. A bare ret would consume no arguments.
         private_queue = (BTI, 0x36000040, DSB, RET)  # tbz w0, #0, .+8
@@ -1195,6 +1206,7 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                           indexed_kallsyms=public,
                           extra_symbols=[(at, "T" + name) for at, name, _ in symbols],
                           symbol_prefixes=("Tarch_cpu_idle_", "Ttick_nohz_idle_",
+                                           "Tcpuhp_report_", "Tdefault_idle_", "Tcpuidle_",
                                            "Trcu_nocb_", "Tflush_smp_call_function_"))
         for at, _, body in symbols:
             struct.pack_into("<" + "I" * len(body), data, at, *body)
@@ -1203,12 +1215,23 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                 (name, 0x12, 1, at, 4 * len(body)) for at, name, body in symbols])
         path.write_bytes(data)
         for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
-            proc = subprocess.run([neverd, "decompile", str(path), *options, *route,
-                                   f"--func={base + caller:#x}", "-o", str(output)],
-                                  text=True, capture_output=True)
-            assert proc.returncode == 0, proc.stderr
-            source = output.read_text()
-            assert "__builtin_trap" not in source, source
+            def decompile(entry):
+                proc = subprocess.run([neverd, "decompile", str(path), *options, *route,
+                                       f"--func={base + entry:#x}", "-o", str(output)],
+                                      text=True, capture_output=True)
+                assert proc.returncode == 0, proc.stderr
+                source = output.read_text()
+                assert "__builtin_trap" not in source, source
+                return source
+
+            if public:
+                choice_source = decompile(choose)
+                assert re.search(r"(?m)^ +[^;\n]*\bcpuidle_select\([^,;\n]+,[^,;\n]+,"
+                                 r"[^,;\n]*&[^,;\n]+\);", choice_source), choice_source
+                assert "if (" in choice_source, choice_source
+                assert "tick_nohz_idle_retain_tick();" in choice_source, choice_source
+
+            source = decompile(caller)
             for name in names if public else names[:-1]:
                 assert f"void {name}(void);" in source, source
                 assert re.search(rf"(?m)^ +{name}\(\);", source), source

@@ -73,6 +73,7 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("create_hyp_mappings", ABI::KVMHypMappings)
       .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
       .Case("cpu_idle_poll", ABI::CPUIdlePoll)
+      .Case("cpuidle_select", ABI::CPUIdleSelect)
       .Case("trace_cpu_idle", ABI::TraceCPUIdle)
       .Case("hrtimer_cancel", ABI::HRTimerCancel)
       .Case("finish_task_switch", ABI::FinishTaskSwitch)
@@ -141,7 +142,8 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
              ABI::VoidFunction)
       .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
       .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
-              "arch_cpu_idle_exit", "tick_nohz_idle_enter",
+              "arch_cpu_idle_exit", "cpuhp_report_idle_dead",
+              "default_idle_call", "tick_nohz_idle_enter",
               "tick_nohz_idle_stop_tick", "tick_nohz_idle_restart_tick",
               "tick_nohz_idle_retain_tick", "tick_nohz_idle_exit",
               "flush_smp_call_function_from_idle",
@@ -331,7 +333,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'c':
           if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
-              !matches("clear_page") && !matches("check_and_switch_context") &&
+              !matches("cpuhp_report_idle_dead") &&
+              !matches("cpuidle_select") && !matches("clear_page") &&
+              !matches("check_and_switch_context") &&
               !matches("create_hyp_mappings"))
             continue;
           break;

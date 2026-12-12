@@ -23250,16 +23250,22 @@ in boot Images. Android common 5.10 uses a version-scoped fallback for Images
 without table symbols. Both C routes pin the proven input prefix and keep the
 first four result registers available.
 
-The idle tick, architecture entry and exit, and deferred RCU wakeup helpers
-take no arguments and return void. This prevents a later helper from
-consuming stale x0 after an idle call. Linux 6.x from 6.1 exposes the
-zero-argument `flush_smp_call_function_queue`. Its private 5.10 and 5.15
-namesake takes a boolean, so the loader checks the release before assigning
-the public signature. The zero-argument contract for
-`cpu_idle_poll` leaves result recovery to the body. A caller-only selection
-uses the bounded call-signature reader and shared return-path proof before
-building register SSA. An ordinary exit that supplies no result can
-establish a void call when the other exits leave untyped call state or
+The idle tick, architecture entry and exit, deferred RCU wakeup, CPU offline
+notification and default idle helpers take no arguments and return void.
+This prevents a later helper from consuming stale x0 after an idle call.
+Linux 6.x releases starting with 6.1 expose a zero-argument function named
+`flush_smp_call_function_queue`. Its private 5.10 and 5.15 namesake takes
+a boolean, so the loader checks the release before assigning the public
+signature. The `cpuidle_select` wrapper forwards its driver, device and
+writable `stop_tick` byte pointer to an indirect governor callback. Keeping
+the third argument exposes the local store and reload across this call to
+both C projections, preserving the decision to stop or retain the tick.
+
+The zero-argument contract for `cpu_idle_poll` leaves result recovery to
+the body. A caller-only selection uses the bounded call-signature reader
+and shared return-path proof before building register SSA. An ordinary
+exit that supplies no result can establish a void call when the other
+exits leave untyped call state or
 full-width x0 scratch. The scratch check uses byte demand from the body
 alone, including a load address or the operand of a tracepoint test.
 Separate PHIs can share an SSA definition and then merge at another

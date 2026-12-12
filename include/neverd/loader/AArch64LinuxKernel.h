@@ -122,7 +122,8 @@ enum class AArch64LinuxRoutineABI {
   RCUNoteContextSwitch,
   FortifyPanic,
   FinishTaskSwitch,
-  FlushSMPCallQueue
+  FlushSMPCallQueue,
+  CPUIdleSelect
 };
 
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {

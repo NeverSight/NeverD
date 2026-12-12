@@ -339,6 +339,13 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("rq"));
     Hint.Parameters = {
         {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect) {
+    // The governor can update the caller's stop_tick byte through x2.
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {
+        {"drv", NdType::makePtr(NdType::makeNamedRecord("cpuidle_driver"))},
+        {"dev", NdType::makePtr(NdType::makeNamedRecord("cpuidle_device"))},
+        {"stop_tick", NdType::makePtr(NdType::makeInt(1, false))}};
   } else if (ABI == AArch64LinuxRoutineABI::HRTimerCancel) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
