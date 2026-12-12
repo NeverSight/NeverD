@@ -1148,36 +1148,23 @@ Open, in order:
   here. Compare such outputs with temporaries' numbers normalized: one early
   change renumbers a whole unit. The armv7 Linux C++ probes' output is
   unchecked: no arm-linux-gnueabihf sysroot is here.
-- **Windows CI lanes.** The first Windows run that reached the exception-flow
-  tests (48254568945) failed them for the lanes' own reasons, then fixed: CR
-  LF in captured output (Go tests), cl's shared vc140.pdb (C1041), /EHsc
-  letting cl assume the fixtures' extern "C" throwers never throw, the
-  Microsoft runtime's uncaught count during a catch copy, and rustc taking
-  Git's link. Run 48408064619 (7725c77555) reached them again; open:
-  translated Go still ends in 0xC0000409 (STATUS_STACK_BUFFER_OVERRUN, a fast
-  fail) on every run of `DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes`
-  even with the jump buffer's frame cleared, where Wine runs it, so a native
-  check of the longjmp target or a shadow stack is the next suspect; HighC's
-  /Od FH4 programs end the same way with no output; LLVM C leaves the /Od FH4
-  scalar fixture's MSVC flow unlowered (its readable form keeps `try`, which
-  C rejects); and HighC's /O2 FH3 class fixture calls a member without its
-  `this`. Every MsvcSourceEH test and the Go test fail there.
+- **Windows exception-source qualification.** Windows 10 ran the 24
+  MSVC-built FH3/FH4 programs from run 48924124207 against both C views.
+  All 48 traces matched with the Microsoft VC runtime. Both views of the
+  optimized Rust MSVC panic fixture also matched the original. Earlier Go
+  runs fast-failed in the UCRT because the fixture driver passed `_IOLBF`
+  to `setvbuf`. With `_IONBF`, 12 Go profiles matched both the normal output
+  and the unrecovered panic message and status on Windows 10.
 - **Microsoft C++ exceptions.** HighC lowers FH3/FH4 functions through
   `neverd_eh_msvc_invoke`; `NeverDMsvcSourceEHTests` runs clang-built FH3
   fixtures under Wine, so CI Linux skips it. Tables the C cannot state keep
   the readable form with the reason in the analysis-only note. LLVM C
   lowers them in the module printed C is made from (emitSourceMsvcCxx),
-  single functions and whole images alike. Open: the native Windows lane
-  of NeverDMsvcSourceEHTests (with the Rust panic fixture) and the arm64
-  macOS lane of NeverDItaniumSourceEHTests run only on CI, untried there
-  yet (fixtures
-  built by cl.exe for FH4 and by rustc for x86_64-pc-windows-msvc panics,
-  whose catches name `rust_panic`; translated C by clang-cl) is the only
-  qualification of FH4 and Rust on Windows; catch blocks embedded in their
-  parent; exception specifications; frames aligned at run time; FH4
-  destructor unwind actions are written but no fixture reaches them; Rust
-  fills its ThrowInfo at run time, which a single function's C cannot state
-  again; continuation roots from a catch funclet's code where the tables
+  single functions and whole images alike. The Windows replay covers
+  cleanup, rethrow, catch-by-value, catch-by-reference, catch ladders and
+  nested catches. Open cases include catch blocks embedded in their parent,
+  exception specifications, dynamically aligned frames, runtime-populated
+  Rust ThrowInfo and continuation roots inferred from code when the tables
   give none (the MSVC FH4 catch-all of the corpus probe at 0x140002BD2
   returns 0x1400012CC, which a dead second `lea` follows, and its parent
   holds no code there); an exception that leaves a translated unwind
@@ -1278,24 +1265,10 @@ Open, in order:
   tables (see the MSVC bridge above). The MSVC probes' whole-image LLVM C
   still prints `try` and `throw`, the unlowered /Od FH4 flow, which C does
   not compile; their HighC compiles against MinGW headers.
-- **macOS arm64 Rust `panic=abort` (run 48624205045).** LLVM C's second run
-  ends in a bus error: `std::panicking::begin_panic`'s closure calls a code
-  address that points into the image storage copy (`unk_100000000 + 2988`,
-  not executable). resolveLiftedCodeAddress takes a code address that is no
-  authenticated function entry as storage data (tryResolveGlobalData), so
-  0x100000BAC was likely no known entry of the Mach-O (no symbol, no
-  LC_FUNCTION_STARTS entry the loader trusts); Linux arm64 passes the
-  fixture under qemu-user. Needs the macOS binary. The HighC unit's `cannot
-  apply asm label to function after its first use` is fixed (the unit's own
-  prototype carries the image symbol's label).
-- **Windows MSVC lane, after run 48624205045's fixes.** Open until the next
-  run shows them, with the C the test now prints: HighC /Od programs that
-  crash with 0xC0000005 (TranslatedThrows FH3 and FH4, CleanupsAndARethrow,
-  ClassCatches), and the Rust fixture's HighC reference to
-  `core::ptr::drop_in_place<...>` by the PDB's name, which no object defines.
-  The /O2 FH4 ladder now retains the catch continuations that jump to a
-  shared epilogue. On the MSVC input from run 48924124207, both views of
-  `ladder` and `nested` compile for Windows x64. Native execution is pending.
+- **macOS arm64 Rust `panic=abort`.** Run 48922832031 passed the LLVM C
+  abort route and all unwind fixtures. HighC's link of the abort fixture
+  lost the mangled symbol of a `core::ptr::drop_in_place<T>` instantiation
+  also named by a vtable. Native requalification is in progress.
 - **LLVM C: an unwind action no symbol names.** In a single function's unit
   LLVM C refuses an FH4 destructor-object action whose function the unit
   does not define and no stated symbol names (`the unwind action at ... is
