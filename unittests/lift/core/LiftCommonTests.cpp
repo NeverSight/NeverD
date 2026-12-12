@@ -105,6 +105,41 @@ TEST(LiftStateBase, ExcessOperandsLeaveNoPartialOperationOrSequenceGap) {
   EXPECT_EQ(Original.Inputs[0].Provenance, ConstantAddressProvenance::Unknown);
 }
 
+TEST(LiftStateBase, ReusedStorageStartsWithDefaultOperationFields) {
+  std::vector<LowOp> Ops(2);
+  const NdVar Address = NdVar::dataAddress(0x2000, 8, 0x1ff0);
+  for (LowOp &Op : Ops) {
+    for (NdVar &Input : Op.Inputs)
+      Input = Address;
+    Op.ConsumesX87Argument = true;
+    Op.X87ScratchSlots = 1;
+    Op.X87ImportArguments = 2;
+  }
+  Ops.clear();
+  LiftStateBase State(0x1000, 4, Ops);
+  const NdVar Result = State.makeTemp(4);
+  State.emit(NdOp::LOAD, Result, {Address}, NdMemoryOrdering::Acquire,
+             NdMemoryAddressSpace::X86GS);
+  State.emitVoidIntrinsic(Intrinsic::MIPSSync);
+  ASSERT_EQ(Ops.size(), 2u);
+
+  LowOp Load;
+  Load.Opcode = NdOp::LOAD;
+  Load.MemoryOrdering = NdMemoryOrdering::Acquire;
+  Load.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  Load.Addr = 0x1000;
+  Load.Output = Result;
+  Load.addInput(Address);
+  EXPECT_EQ(Ops[0], Load);
+
+  LowOp Sync;
+  Sync.Opcode = NdOp::INTRINSIC;
+  Sync.Addr = 0x1000;
+  Sync.Seq = 1;
+  Sync.addInput(NdVar::cst(static_cast<uint64_t>(Intrinsic::MIPSSync), 2));
+  EXPECT_EQ(Ops[1], Sync);
+}
+
 TEST(TextEncoding, EscapesOnlyMalformedUTF8Bytes) {
   std::string Input = "ascii:";
   Input.append("\xe4\xb8\xad", 3); // U+4E2D, a legal three-byte sequence.

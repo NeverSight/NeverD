@@ -18749,6 +18749,11 @@ work; retained metadata is bounded by the symbolic-node limit. Each successor
 still applies its own demand policy and proves values and feasible edges.
 The cache contains no memory values, alias facts, predicates or certificates.
 
+`LiftStateBase` starts ordinary operations and intrinsics from the same
+constant default `LowOp`. This initializes every input, including its space
+and address owner, before the lifter fills the operands. Operand count
+checks happen before appending an operation or advancing its sequence number.
+
 `LiftStateBase` allocates instruction-local temporary byte ranges for all three
 machine lifters. Each allocation reserves its complete size rounded up to the
 eight-byte granule, so live wide intermediates cannot overwrite one another in
