@@ -250,11 +250,12 @@ TEST_F(SBFRegisterTraceTest, RouteExitRestoresOnlyItsMatchingCaller) {
 
 TEST_F(SBFRegisterTraceTest, ProjectedWordNeedsASurvivingObservation) {
   load(Version::V0, {0x7a, 4, 0, 0, 23, 0, 0, 0, // 0: [r4] = 23 (u64)
-                     0x72, 4, 6, 0, 0,  0, 0, 0, // 1: [r4 + 6] = 0 (u8)
+                     0x72, 4, 6, 0, 1,  0, 0, 0, // 1: [r4 + 6] = 1 (u8)
                      0x95, 0, 0, 0, 0,  0, 0, 0});
   capture({0, 1, 2}, 4, kHeapStart);
   const std::array<uint64_t, 2> Words{kHeapStart, kHeapStart + 8};
-  RegisterTraceOrigin Origin{1, 1, 4, Words};
+  const unsigned Selected[] = {4};
+  RegisterTraceOrigin Origin{1, 1, Selected, Words};
   auto Check = [&] {
     return checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin);
   };
@@ -272,11 +273,83 @@ TEST_F(SBFRegisterTraceTest, ProjectedWordNeedsASurvivingObservation) {
   EXPECT_EQ(Word(kHeapStart + 8).ValueKind, RegisterValue::Kind::Unknown);
   Origin.Step = Origin.Slot = 2;
   (void)llvm::cantFail(Check());
-  EXPECT_EQ(Word(kHeapStart).ValueKind, RegisterValue::Kind::Unknown);
+  EXPECT_EQ(Word(kHeapStart).ValueKind, RegisterValue::Kind::Constant);
+  EXPECT_EQ(Word(kHeapStart).Value, 23U + (1ULL << 48));
   Origin.Step = 0;
   auto Invalid = Check();
   ASSERT_FALSE(Invalid);
   llvm::consumeError(Invalid.takeError());
+}
+
+TEST_F(SBFRegisterTraceTest, ProjectedWordsRequireEveryByteInOneLifetime) {
+  load(Version::V0, {0x62, 4, 1, 0, 1, 2, 3, 4, // [r4 + 1] = low half
+                     0x62, 4, 5, 0, 5, 6, 7, 8, // [r4 + 5] = high half
+                     0x95, 0, 0, 0, 0, 0, 0, 0});
+  capture({0, 1, 2}, 4, kHeapStart);
+  const unsigned Selected[] = {4, 6};
+  const uint64_t Words[] = {kHeapStart + 1, kHeapStart + 9};
+  RegisterTraceOrigin Origin{1, 1, Selected, Words};
+  auto Check = [&] {
+    (void)llvm::cantFail(
+        checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin));
+    return Origin.Facts.Scratch.Values
+        .loadValues({RegisterValue::Kind::Constant, Words[0], 0}, 8)
+        .singleton();
+  };
+  EXPECT_EQ(Check().ValueKind, RegisterValue::Kind::Unknown);
+  Origin.Step = Origin.Slot = 2;
+  const auto Complete = Check();
+  EXPECT_EQ(Complete.ValueKind, RegisterValue::Kind::Constant);
+  EXPECT_EQ(Complete.Value, 0x0807060504030201ULL);
+  EXPECT_EQ(Origin.Facts[6].ValueKind, RegisterValue::Kind::Constant);
+  EXPECT_EQ(Origin.Facts[5].ValueKind, RegisterValue::Kind::Unknown);
+  const unsigned Invalid[] = {4, kRegisterCount};
+  Origin.Registers = Invalid;
+  auto Bad = checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin);
+  ASSERT_FALSE(Bad);
+  llvm::consumeError(Bad.takeError());
+}
+
+TEST_F(SBFRegisterTraceTest, DiscardsObservedBytesFromReturnedFrame) {
+  load(Version::V3, {0x85, 0x10, 0,    0,    2, 0, 0, 0, // 0: call 3
+                     0x95, 0,    0,    0,    0, 0, 0, 0, // 1: entry exit
+                     0x95, 0,    0,    0,    0, 0, 0, 0,
+                     0x61, 0xa2, 0xf8, 0xff, 0, 0, 0, 0, // [r10-8]
+                     0x61, 0xa3, 0xfc, 0xff, 0, 0, 0, 0, // [r10-4]
+                     0x95, 0,    0,    0,    0, 0, 0, 0});
+  const uint64_t Top = kStackStart + 2 * Program.Config.StackFrameSize;
+  capture({0, 3, 4, 5, 1}, kFramePointerRegister, Top);
+  const uint64_t Words[] = {Top - 8};
+  const unsigned Selected[] = {2};
+  RegisterTraceOrigin Origin{3, 5, Selected, Words};
+  auto Read = [&] {
+    (void)llvm::cantFail(
+        checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin));
+    return Origin.Facts.Scratch.Values
+        .loadValues({RegisterValue::Kind::Constant, Words[0], 0}, 8)
+        .singleton();
+  };
+  EXPECT_EQ(Read().ValueKind, RegisterValue::Kind::Constant);
+  Origin.Step = 4;
+  Origin.Slot = 1;
+  EXPECT_EQ(Read().ValueKind, RegisterValue::Kind::Unknown);
+}
+
+TEST_F(SBFRegisterTraceTest, RouteRequiresBothProjectedOperands) {
+  load(Version::V0, {0x0f, 0x62, 0, 0, 0, 0, 0, 0, // add r2, r6
+                     0x8d, 0,    0, 0, 2, 0, 0, 0, 0x95, 0, 0, 0, 0, 0, 0, 0});
+  capture({0}, 2, Program.Low.TextAddress + 2 * kInstructionSize);
+  const unsigned Selected[] = {2, 6};
+  RegisterTraceOrigin Origin{0, 0, Selected, {}};
+  auto Replay = [&](llvm::ArrayRef<unsigned> RegsToKeep) {
+    Origin.Registers = RegsToKeep;
+    (void)llvm::cantFail(
+        checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin));
+    return llvm::cantFail(proveCallXRoute(Program, {0, 1}, &Origin.Facts));
+  };
+  EXPECT_EQ(Replay(Selected), 2U);
+  EXPECT_FALSE(Replay(llvm::ArrayRef(Selected).take_front()));
+  EXPECT_FALSE(Replay(llvm::ArrayRef(Selected).take_back()));
 }
 
 TEST_F(SBFRegisterTraceTest, LastCallHasNoObservedTarget) {

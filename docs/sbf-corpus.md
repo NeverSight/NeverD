@@ -108,13 +108,17 @@ A measured target still requires a register trace.
 
 For an origin taken from a verified LiteSVM invocation, supply
 `--trace-registers`, `--trace-program-id`, `--origin-step` and
-`--origin-register` with the route. The register value comes from that row,
-whose PC must equal the first route slot. The optional comma-separated
-`--origin-words` selects scratch addresses. A word requires an earlier complete
-store or load and survives until an overlapping write, a host call or a frame
-lifetime boundary invalidates it. The report identifies the trace digest, row,
-register and observed word addresses. Only these projected facts carry into
-the route. Its subsequent conditions can differ from the recorded execution.
+`--origin-register` with the route. For example, `--origin-register=2,6` takes
+both values from the same row, whose PC must equal the first route slot.
+The report gives the trace digest and row, plus `register` for one register
+or `registers` for several. The optional comma-separated `--origin-words`
+selects scratch addresses. Each reported word requires eight observed bytes.
+Completed loads and stores can contribute different bytes, with newer
+observations replacing the bytes they cover. Host calls clear scratch facts.
+Guest frame transitions invalidate the affected frame, or all scratch facts
+when the frame bounds are unknown. Only the selected registers and surviving
+complete words carry into the route. Its subsequent conditions can differ
+from the recorded execution.
 
 ### Repeated runs and artifact ownership
 

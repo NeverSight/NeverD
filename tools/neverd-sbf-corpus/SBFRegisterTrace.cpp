@@ -64,20 +64,15 @@ public:
     const Operation Op = I.Info->Op;
     const unsigned Width = I.Info->Width / kBitsPerByte;
     if (Op == Operation::Load) {
-      const uint64_t Address = Before(I.Src) + I.Offset;
-      if (Width == sizeof(uint64_t) && llvm::binary_search(Requested, Address))
-        Known[Address] = After(I.Dst);
+      observeBytes(Before(I.Src) + I.Offset, Width, After(I.Dst));
     } else if (Op == Operation::Store) {
-      const uint64_t Address = Before(I.Dst) + I.Offset;
-      invalidate(Address, Width);
-      if (Width == sizeof(uint64_t) && llvm::binary_search(Requested, Address))
-        Known[Address] =
-            I.Info->Form == OperandForm::StoreReg
-                ? Before(I.Src)
-                : normalizeImmediate(
-                      I.Immediate,
-                      semanticTraits(*I.Info, Program.Low.TheVersion)
-                          .Immediate);
+      const uint64_t Value =
+          I.Info->Form == OperandForm::StoreReg
+              ? Before(I.Src)
+              : normalizeImmediate(
+                    I.Immediate,
+                    semanticTraits(*I.Info, Program.Low.TheVersion).Immediate);
+      observeBytes(Before(I.Dst) + I.Offset, Width, Value);
     } else if (I.Info->isCall() || I.Info->isExit()) {
       if (I.Call == CallKind::Syscall ||
           (I.Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
@@ -90,30 +85,36 @@ public:
       // A new or popped frame has no certified lifetime across the boundary.
       const auto Top = I.Info->isExit() ? Before(kFramePointerRegister)
                                         : After(kFramePointerRegister);
-      invalidate(Top - Program.Config.StackFrameSize,
-                 Program.Config.StackFrameSize);
+      Known.invalidate(Top - Program.Config.StackFrameSize,
+                       Program.Config.StackFrameSize);
     }
   }
 
   void bind(MachineState &State) const {
-    for (const auto &[Address, Value] : Known)
-      State.Scratch.Values.write(Address,
-                                 {RegisterValue::Kind::Constant, Value, 0});
+    for (uint64_t Address : Requested)
+      if (auto Value = Known.readWord(Address))
+        State.Scratch.Values.write(Address,
+                                   {RegisterValue::Kind::Constant, *Value, 0});
   }
 
 private:
-  void invalidate(uint64_t Address, uint64_t Width) {
-    if (Address > UINT64_MAX - Width) {
-      Known.clear();
+  void observeBytes(uint64_t Address, unsigned Width, uint64_t Value) {
+    // A completed access can straddle two requested words. Retain only
+    // accesses that overlap the projection, including unaligned ones.
+    if (!isScratchRange(Address, Width)) {
+      Known.invalidate(Address, Width);
       return;
     }
-    constexpr auto LastByte = sizeof(uint64_t) - 1;
-    Known.erase(Known.lower_bound(Address < LastByte ? 0 : Address - LastByte),
-                Known.lower_bound(Address + Width));
+    auto It = llvm::lower_bound(Requested, Address - (sizeof(uint64_t) - 1));
+    if (It == Requested.end() || *It >= Address + Width)
+      return;
+    uint8_t Bytes[sizeof(uint64_t)];
+    llvm::support::endian::write64le(Bytes, Value);
+    Known.write(Address, llvm::ArrayRef(Bytes).take_front(Width));
   }
 
   std::vector<uint64_t> Requested;
-  std::map<uint64_t, uint64_t> Known;
+  MemoryModel Known;
 };
 } // namespace
 
@@ -159,7 +160,9 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
         "incomplete or mismatched register and instruction rows");
   std::optional<ObservedScratchWords> Scratch;
   if (Origin) {
-    if (Origin->Step >= Steps || Origin->Register >= kRegisterCount ||
+    if (Origin->Step >= Steps || Origin->Registers.empty() ||
+        llvm::any_of(Origin->Registers,
+                     [](unsigned Reg) { return Reg >= kRegisterCount; }) ||
         llvm::any_of(Origin->WordAddresses, [](uint64_t Address) {
           return !isScratchRange(Address, sizeof(uint64_t));
         }))
@@ -207,8 +210,9 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
         return llvm::createStringError(
             "trace origin slot differs from route start");
       Origin->Facts = {};
-      Origin->Facts.Registers[Origin->Register] = {
-          RegisterValue::Kind::Constant, Word(Step, Origin->Register), 0};
+      for (unsigned Reg : Origin->Registers)
+        Origin->Facts.Registers[Reg] = {RegisterValue::Kind::Constant,
+                                        Word(Step, Reg), 0};
       if (Scratch)
         Scratch->bind(Origin->Facts);
     }
