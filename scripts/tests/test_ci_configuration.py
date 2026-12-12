@@ -874,6 +874,34 @@ find() { return 0; }
             "the compiler cache must not introduce a prebuilt-LLVM fast path",
         )
 
+    def test_native_exception_source_dispatch_requires_each_applicable_fixture(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        native = source.split("  native-source-eh:\n", 1)[1]
+        dispatch = source.split("      native_source_eh_only:\n", 1)[1].split("      native_cpu_only:\n", 1)[0]
+        self.assertIn("default: false", dispatch)
+        full = source.split("  build-and-test:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertIn("!inputs.native_source_eh_only", full)
+        oracle = source.split("  windows-context-oracle:\n", 1)[1].split("    runs-on:", 1)[0]
+        self.assertIn("!inputs.native_source_eh_only", oracle)
+        self.assertIn("if: ${{ inputs.native_source_eh_only }}", native)
+
+        for runner, owner, pattern, minimum in (
+            ("windows-latest", "NeverDMsvcSourceEHTests", "MsvcSourceEH.*", 7),
+            ("macos-15", "NeverDItaniumSourceEHTests",
+             "ItaniumSourceEH.*-*WithGCC:*.TheGraphDrawsTheCallsOfOneRowAsOneBlock", 24),
+        ):
+            row = native.split("- runner: " + runner, 1)[1].split("- runner:", 1)[0]
+            self.assertIn("owner: " + owner, row)
+            self.assertIn("filter: '" + pattern + "'", row)
+            self.assertIn("minimum: " + str(minimum), row)
+
+        self.assertIn('--target neverd copy_sigs "${{ matrix.owner }}" NeverDGoSourceEHTests', native)
+        self.assertEqual(native.count("scripts/run_gtest_qualification.py"), 2)
+        self.assertIn("--filter 'GoSourceEH.*' --min-tests 1", native)
+        go = self.workflow_step_containing(native, "Compare native Go defer, panic and recovery traces")
+        self.assertIn("!cancelled() && steps.source_eh_build.outcome == 'success'", go)
+        self.assertIn("if-no-files-found: error", native)
+
     def test_native_cpu_dispatch_keeps_default_ci_and_requires_selected_native_evidence(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         native = source.split("  native-cpu:\n", 1)[1].split(

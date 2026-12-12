@@ -16,6 +16,7 @@
 #include "gtest/gtest.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Object/COFF.h"
@@ -34,6 +35,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -55,6 +57,34 @@ struct Scratch {
     return File.str().str();
   }
 };
+
+/// Save this linked image and its linker PDB if this configuration fails.
+/// A GoogleTest case runs several configurations in the same scratch directory.
+auto keepFailedOriginal(const Scratch &Dir, std::string Configuration) {
+  const auto *Test = testing::UnitTest::GetInstance()->current_test_info();
+  const int First = Test->result()->total_part_count();
+  return llvm::scope_exit(
+      [&Dir, Test, First, Configuration = std::move(Configuration)] {
+        const char *Root = std::getenv("NEVERD_TEST_MSVC_EH_FAILURES");
+        if (!Root || !*Root)
+          return;
+        for (int I = First; I < Test->result()->total_part_count(); ++I) {
+          if (!Test->result()->GetTestPartResult(I).failed())
+            continue;
+          llvm::SmallString<256> Destination(Root);
+          llvm::sys::path::append(Destination, Test->name(), Configuration);
+          const auto EC = llvm::sys::fs::create_directories(Destination);
+          ASSERT_FALSE(EC) << Destination.str().str() << ": " << EC.message();
+          for (const char *Name : {"original.exe", "original.pdb"}) {
+            llvm::SmallString<256> File(Destination);
+            llvm::sys::path::append(File, Name);
+            const auto Error = llvm::sys::fs::copy_file(Dir.file(Name), File);
+            EXPECT_FALSE(Error) << File.str().str() << ": " << Error.message();
+          }
+          return;
+        }
+      });
+}
 
 bool writeFile(const std::string &Path, llvm::StringRef Text) {
   std::error_code EC;
@@ -324,11 +354,8 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       ASSERT_EQ(Steps.CompileC(Options, Code, Object), 0) << Translated;
       Objects.push_back(Object);
     };
-    for (const std::string &Function : F.Functions) {
-      Translate(Function);
-      if (testing::Test::HasFatalFailure())
-        return;
-    }
+    for (const std::string &Function : F.Functions)
+      ASSERT_NO_FATAL_FAILURE(Translate(Function));
     const std::string FrameHandler = Dir.file(Route + "neverd_eh_msvc.obj");
     const std::string Trampoline =
         Dir.file(Route + "neverd_eh_msvc_x86_64.obj");
@@ -378,9 +405,7 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
       bool Added = false;
       for (const std::string &Symbol : undefinedSymbols(Printed))
         if (!Asked.count(Symbol)) {
-          Translate(Symbol);
-          if (testing::Test::HasFatalFailure())
-            return;
+          ASSERT_NO_FATAL_FAILURE(Translate(Symbol));
           Added = true;
         }
       if (!Added)
@@ -482,6 +507,8 @@ std::string withoutCarriageReturns(const std::string &Printed) {
       ASSERT_EQ(run(*CL, Args, Dir, Output), 0) << Output;
       const std::string Original = Dir.file("original.exe");
       ASSERT_EQ(Steps.Link({Whole}, Original, Output), 0) << Output;
+      const auto Capture = keepFailedOriginal(
+          Dir, std::string(FH3 ? "FH3-" : "FH4-") + (Level + 1));
       std::string Want;
       ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
       ASSERT_EQ(Want, F.NativeExpected.empty() ? F.Expected : F.NativeExpected);
@@ -1234,7 +1261,10 @@ fn main() {
   std::vector<std::string> Build{"-C",   "opt-level=2", "-g",
                                  Source, "-o",          Original};
   Build.insert(Build.end(), Linker.begin(), Linker.end());
+  Build.insert(Build.end(),
+               {"-C", "link-arg=/PDB:" + Dir.file("original.pdb")});
   ASSERT_EQ(run(Rustc, Build, Dir, Output), 0) << Output;
+  const auto Capture = keepFailedOriginal(Dir, "Rust-O2");
   const std::string Expected =
       "drop 0\ndrop 1\ndrop 2\nnormal = 7\nhook\ndrop 1\ndrop 2\n"
       "panic = -3\nhook\ndrop 1\nmain caught 5\n";
