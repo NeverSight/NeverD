@@ -87,4 +87,12 @@ NEVERD_HEADER_LIBRARY(UefiX86, "uefi-x86", UefiX86, ILP32, Microsoft, Portable)
 NEVERD_HEADER_LIBRARY(UefiARM64, "uefi-arm64", UefiARM64, LLP64, Microsoft,
                       Portable)
 
+// The shared kernel declarations use the target's own long and pointer sizes.
+NEVERD_HEADER_LIBRARY(LinuxKernelARM64, "linux-kernel-arm64", LinuxKernel,
+                      LP64, Itanium, Portable)
+NEVERD_HEADER_LIBRARY(LinuxKernelX64, "linux-kernel-x64", LinuxKernel, LP64,
+                      Itanium, Portable)
+NEVERD_HEADER_LIBRARY(LinuxKernelX86, "linux-kernel-x86", LinuxKernel, ILP32,
+                      I386SystemV, Portable)
+
 #undef NEVERD_HEADER_LIBRARY

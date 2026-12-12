@@ -1,0 +1,552 @@
+//===- BTFTypeImport.cpp - Local types from Linux BTF ---------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "neverd/types/BTFTypeImport.h"
+
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/types/Limits.h"
+#include "neverd/types/LocalTypes.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/Twine.h"
+#include "llvm/DebugInfo/BTF/BTF.h"
+#include "llvm/Support/Error.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace neverd::types {
+namespace {
+
+using namespace llvm::BTF;
+using Bytes = llvm::ArrayRef<uint8_t>;
+
+struct Table {
+  Bytes Types;
+  llvm::StringRef Strings;
+};
+
+// The LLVM object reader requires an ObjectFile. A linked Image has lost
+// the ELF framing. Use the same checked byte reader for both containers;
+// never cast a potentially unaligned type stream to native structs.
+std::optional<Table> tableAt(Bytes Data) {
+  if (Data.size() < HeaderSize || readLE<uint16_t>(Data.data()) != MAGIC ||
+      Data[2] != VERSION || Data[3])
+    return std::nullopt;
+  const auto Word = [&](size_t I) { return readLE<uint32_t>(Data.data() + I); };
+  const uint32_t H = Word(4), T = Word(8), N = Word(12), S = Word(16),
+                 L = Word(20);
+  if (H < HeaderSize || H % 4 || T % 4 || N % 4 || !N || !L ||
+      uint64_t(T) + N > S || uint64_t(H) + S + L > Data.size())
+    return std::nullopt;
+  Data = Data.drop_front(H);
+  if (Data[S] || Data[size_t(S) + L - 1])
+    return std::nullopt;
+  return Table{
+      Data.slice(T, N),
+      llvm::StringRef(reinterpret_cast<const char *>(Data.data() + S), L)};
+}
+
+struct Entry {
+  llvm::StringRef Name;
+  const uint8_t *Payload;
+  uint32_t Value; // size in bytes or a referenced type ID
+  uint16_t Count;
+  uint8_t Kind;
+  bool Flag;
+
+  uint32_t word(unsigned Offset) const {
+    return readLE<uint32_t>(Payload + Offset);
+  }
+
+  bool record() const {
+    return Kind == BTF_KIND_STRUCT || Kind == BTF_KIND_UNION;
+  }
+  bool enumeration() const {
+    return Kind == BTF_KIND_ENUM || Kind == BTF_KIND_ENUM64;
+  }
+};
+
+std::optional<unsigned> payloadBytes(unsigned Kind, unsigned Count) {
+  switch (Kind) {
+  case BTF_KIND_STRUCT:
+  case BTF_KIND_UNION:
+    return Count * BTFMemberSize;
+  case BTF_KIND_ENUM:
+    return Count * BTFEnumSize;
+  case BTF_KIND_ENUM64:
+    return Count * BTFEnum64Size;
+  case BTF_KIND_FUNC_PROTO:
+    return Count * BTFParamSize;
+  case BTF_KIND_DATASEC:
+    return Count * BTFDataSecVarSize;
+  case BTF_KIND_FUNC:
+    if (Count <= 2)
+      return 0; // linkage
+    return std::nullopt;
+  }
+  if (Count)
+    return std::nullopt;
+  switch (Kind) {
+  case BTF_KIND_INT:
+  case BTF_KIND_VAR:
+  case BTF_KIND_DECL_TAG:
+    return 4;
+  case BTF_KIND_ARRAY:
+    return BTFArraySize;
+  case BTF_KIND_PTR:
+  case BTF_KIND_FWD:
+  case BTF_KIND_TYPEDEF:
+  case BTF_KIND_VOLATILE:
+  case BTF_KIND_CONST:
+  case BTF_KIND_RESTRICT:
+  case BTF_KIND_FLOAT:
+  case BTF_KIND_TYPE_TAG:
+    return 0;
+  default:
+    return std::nullopt;
+  }
+}
+
+std::optional<Builtin> integer(unsigned Size, bool Signed,
+                               llvm::StringRef Name = {}) {
+  switch (Size) {
+  case 1:
+    if (Name == "char")
+      return Builtin::Char;
+    return Signed ? Builtin::SChar : Builtin::UChar;
+  case 2:
+    return Signed ? Builtin::Short : Builtin::UShort;
+  case 4:
+    return Signed ? Builtin::Int : Builtin::UInt;
+  case 8:
+    return Signed ? Builtin::LongLong : Builtin::ULongLong;
+  case 16:
+    return Signed ? Builtin::Int128 : Builtin::UInt128;
+  default:
+    return std::nullopt;
+  }
+}
+
+class Reader {
+  const Table &Input;
+  TypeLibrary &Library;
+  BTFTypeImportStats Stats;
+  // BTF IDs are dense; zero denotes void. Only named declarations need a
+  // name index. Anonymous records and function types are shared by ID.
+  std::vector<Entry> Types{{}};
+  std::vector<TypeExprRef> Cache;
+  std::vector<uint8_t> Active;
+  llvm::StringMap<uint32_t> Names;
+  std::vector<LocalType> Declarations;
+  std::vector<uint32_t> IDs;
+  size_t NameBytes = limits::types::kBTFMaxNameBytes;
+  bool Failed = false;
+
+  llvm::StringRef name(uint32_t Off) {
+    if (!Off)
+      return {};
+    if (Off < Input.Strings.size()) {
+      auto Tail = Input.Strings.drop_front(Off).take_front(NameBytes + 1);
+      size_t N = Tail.find('\0');
+      if (N != llvm::StringRef::npos) {
+        NameBytes -= N;
+        return Tail.take_front(N);
+      }
+    }
+    Failed = true;
+    return {};
+  }
+
+  bool index() {
+    size_t Fields = 0;
+    Bytes Data = Input.Types;
+    while (!Data.empty()) {
+      if (Data.size() < CommonTypeSize ||
+          Types.size() > limits::types::kBTFMaxTypes)
+        return false;
+      const uint32_t Info = readLE<uint32_t>(Data.data() + 4);
+      const uint8_t Kind = (Info >> 24) & 31;
+      const uint16_t Count = Info & MAX_VLEN;
+      const auto Length = payloadBytes(Kind, Count);
+      if ((Info & 0x60ff0000) || !Length ||
+          *Length > Data.size() - CommonTypeSize ||
+          (Fields += Count) > limits::types::kBTFMaxFields)
+        return false;
+      Types.push_back(
+          {name(readLE<uint32_t>(Data.data())), Data.data() + CommonTypeSize,
+           readLE<uint32_t>(Data.data() + 8), Count, Kind, bool(Info >> 31)});
+      if (Failed)
+        return false;
+      Data = Data.drop_front(CommonTypeSize + *Length);
+    }
+    return true;
+  }
+
+  bool valid(const Entry &T) {
+    const auto Ref = [&](uint32_t ID) { return ID < Types.size(); };
+    switch (T.Kind) {
+    case BTF_KIND_INT: {
+      const auto Bits = T.word(0);
+      return integer(T.Value, false).has_value() && (Bits & 255) &&
+             ((Bits >> 16) & 255) + (Bits & 255) <= T.Value * 8;
+    }
+    case BTF_KIND_ARRAY:
+      return T.word(0) && Ref(T.word(0)) && Ref(T.word(4));
+    case BTF_KIND_ENUM:
+    case BTF_KIND_ENUM64:
+      return T.Value <= 8 && integer(T.Value, T.Flag).has_value();
+    case BTF_KIND_STRUCT:
+    case BTF_KIND_UNION:
+      for (unsigned I = 0; I < T.Count; ++I) {
+        unsigned At = I * BTFMemberSize;
+        const uint32_t Bits = T.word(At + 8);
+        if (!T.word(At + 4) || !Ref(T.word(At + 4)) ||
+            (T.Flag ? (Bits & 0xffffff) + (Bits >> 24) : Bits) >
+                uint64_t(T.Value) * 8)
+          return false;
+      }
+      return true;
+    case BTF_KIND_FUNC_PROTO:
+      for (unsigned I = 0; I < T.Count; ++I) {
+        const auto ID = T.word(I * BTFParamSize + 4);
+        if (!Ref(ID) || (!ID && I + 1 != T.Count))
+          return false;
+      }
+      return Ref(T.Value);
+    case BTF_KIND_DATASEC:
+      for (unsigned I = 0; I < T.Count; ++I)
+        if (!Ref(T.word(I * BTFDataSecVarSize)))
+          return false;
+      return true;
+    case BTF_KIND_FLOAT:
+      return true;
+    case BTF_KIND_FWD:
+      return T.Value == 0;
+    case BTF_KIND_FUNC:
+      return Ref(T.Value) && Types[T.Value].Kind == BTF_KIND_FUNC_PROTO;
+    default:
+      return Ref(T.Value);
+    }
+  }
+
+  void declare(uint32_t ID, TypeKind Kind) {
+    const Entry &T = Types[ID];
+    auto [It, Inserted] = Names.try_emplace(T.Name, IDs.size());
+    if (!Inserted) {
+      const uint32_t Index = It->getValue();
+      const uint32_t Old = IDs[Index];
+      if (T.Kind == BTF_KIND_TYPEDEF && T.Value == Old) {
+        Declarations[Index].TypedefNamed = true;
+        Cache[ID] = Cache[Old];
+        return;
+      }
+      if (T.Kind == BTF_KIND_FWD && Cache[Old]->NamedKind == Kind) {
+        Cache[ID] = Cache[Old];
+        return;
+      }
+      // C tags from distinct translation units can share a name but not
+      // a layout. Keep each edge bound to its own ID, even through pointers.
+      Stats.Conflicts.push_back(T.Name.str());
+      std::string Unique = (T.Name + "__btf_" + llvm::Twine(ID)).str();
+      auto Result = Names.try_emplace(Unique, IDs.size());
+      if (!Result.second) {
+        Failed = true;
+        return;
+      }
+      It = Result.first;
+    }
+    LocalType &Local = Declarations.emplace_back();
+    IDs.push_back(ID);
+    Local.Name = It->getKey().str();
+    Local.Origin = TypeOrigin::BTF;
+    Local.Kind = Kind;
+    Cache[ID] = makeNamed(Local.Name, Kind);
+  }
+
+  // Follow only the by-value size chain. Pointers break recursion; record
+  // sizes are explicit, including for later definitions and empty structs.
+  bool fits(uint32_t ID, uint64_t Available) const {
+    for (unsigned I = 0; I < limits::types::kBTFMaxDepth; ++I) {
+      const Entry &T = Types[ID];
+      switch (T.Kind) {
+      case BTF_KIND_TYPEDEF:
+      case BTF_KIND_TYPE_TAG:
+      case BTF_KIND_CONST:
+      case BTF_KIND_VOLATILE:
+      case BTF_KIND_RESTRICT:
+        ID = T.Value;
+        break;
+      case BTF_KIND_ARRAY:
+        if (!T.word(8))
+          return true;
+        Available /= T.word(8);
+        ID = T.word(0);
+        break;
+      case BTF_KIND_PTR:
+        return pointerBytes(Library.dataModel()) <= Available;
+      default:
+        return (T.record() || T.enumeration() || T.Kind == BTF_KIND_INT ||
+                T.Kind == BTF_KIND_FLOAT) &&
+               T.Value <= Available;
+      }
+    }
+    return false;
+  }
+
+  TypeExprRef memberRecord(const Entry &T, unsigned Depth) {
+    auto R = std::make_shared<RecordDef>();
+    R->Union = T.Kind == BTF_KIND_UNION;
+    R->Size = T.Value;
+    R->Members.reserve(T.Count);
+    for (unsigned I = 0; I < T.Count; ++I) {
+      const unsigned At = I * BTFMemberSize;
+      const uint32_t ID = T.word(At + 4), Bits = T.word(At + 8);
+      Member &M = R->Members.emplace_back();
+      M.Name = name(T.word(At)).str();
+      M.Type = expression(ID, Depth + 1);
+      if (!M.Type || Failed)
+        return {};
+      M.BitOffset = T.Flag ? Bits & 0xffffff : Bits;
+      M.BitWidth = T.Flag ? Bits >> 24 : 0;
+      // Older BTF can carry a bit-field width on the integer itself.
+      const Entry &Field = Types[ID];
+      if (!T.Flag && Field.Kind == BTF_KIND_INT &&
+          (Field.word(0) & 255) != Field.Value * 8) {
+        M.BitOffset += (Field.word(0) >> 16) & 255;
+        M.BitWidth = Field.word(0) & 255;
+      }
+      if (!M.BitWidth) {
+        if (!fits(ID, (R->Size * 8 - M.BitOffset) / 8))
+          return {};
+        continue;
+      }
+      const Entry *Base = &Field;
+      for (unsigned J = 0;
+           J < limits::types::kBTFMaxDepth &&
+           (Base->Kind == BTF_KIND_TYPEDEF || Base->Kind == BTF_KIND_CONST ||
+            Base->Kind == BTF_KIND_VOLATILE || Base->Kind == BTF_KIND_TYPE_TAG);
+           ++J)
+        Base = &Types[Base->Value];
+      if ((Base->Kind != BTF_KIND_INT && !Base->enumeration()) ||
+          M.BitWidth > Base->Value * 8 ||
+          M.BitOffset + M.BitWidth > R->Size * 8)
+        return {};
+      const uint32_t Unit = Base->Value * 8;
+      M.StorageBitOffset = M.BitOffset / Unit * Unit;
+      if (M.BitOffset + M.BitWidth > M.StorageBitOffset + Unit)
+        M.StorageBitOffset = M.BitOffset / 8 * 8;
+    }
+    return makeRecord(std::move(R));
+  }
+
+  TypeExprRef enumeration(const Entry &T) {
+    auto E = std::make_shared<EnumDef>();
+    const bool Wide = T.Kind == BTF_KIND_ENUM64;
+    E->Underlying = *integer(T.Value, T.Flag);
+    E->Values.reserve(T.Count);
+    for (unsigned I = 0; I < T.Count; ++I) {
+      unsigned At = I * (Wide ? BTFEnum64Size : BTFEnumSize);
+      uint64_t Value = T.word(At + 4);
+      if (Wide)
+        Value |= uint64_t(T.word(At + 8)) << 32;
+      E->Values.push_back({name(T.word(At)).str(), Value, {}});
+    }
+    return makeEnum(std::move(E));
+  }
+
+  TypeExprRef build(const Entry &T, unsigned Depth) {
+    switch (T.Kind) {
+    case BTF_KIND_INT: {
+      if ((T.word(0) & (4u << 24)) && T.Value == 1)
+        return makeBuiltin(Builtin::Bool);
+      const bool Signed = T.word(0) & (1u << 24);
+      if (T.Value == Library.builtinBytes(Builtin::Long) &&
+          (T.Name == "long" || T.Name == "long int" ||
+           T.Name == "unsigned long" || T.Name == "long unsigned int"))
+        return makeBuiltin(Signed ? Builtin::Long : Builtin::ULong);
+      return makeBuiltin(*integer(T.Value, Signed, T.Name));
+    }
+    case BTF_KIND_FLOAT:
+      if (T.Value == 4)
+        return makeBuiltin(Builtin::Float);
+      if (T.Value == 8)
+        return makeBuiltin(Builtin::Double);
+      if (T.Value == Library.builtinBytes(Builtin::LongDouble))
+        return makeBuiltin(Builtin::LongDouble);
+      return {};
+    case BTF_KIND_STRUCT:
+    case BTF_KIND_UNION:
+      return memberRecord(T, Depth);
+    case BTF_KIND_ENUM:
+    case BTF_KIND_ENUM64:
+      return enumeration(T);
+    case BTF_KIND_ARRAY:
+      if (auto E = expression(T.word(0), Depth + 1))
+        return makeArray(std::move(E), T.word(8));
+      return {};
+    case BTF_KIND_PTR:
+      if (auto E = expression(T.Value, Depth + 1))
+        return makePointer(std::move(E), pointerBytes(Library.dataModel()));
+      return {};
+    case BTF_KIND_CONST:
+    case BTF_KIND_VOLATILE:
+      if (auto E = expression(T.Value, Depth + 1))
+        return qualified(std::move(E), T.Kind == BTF_KIND_CONST,
+                         T.Kind == BTF_KIND_VOLATILE);
+      return {};
+    case BTF_KIND_RESTRICT:
+    case BTF_KIND_TYPE_TAG:
+    case BTF_KIND_TYPEDEF:
+      return expression(T.Value, Depth + 1);
+    case BTF_KIND_FUNC_PROTO: {
+      auto F = std::make_shared<FunctionDef>();
+      F->Return = expression(T.Value, Depth + 1);
+      if (!F->Return)
+        return {};
+      F->Params.reserve(T.Count);
+      for (unsigned I = 0; I < T.Count; ++I) {
+        const uint32_t ID = T.word(I * BTFParamSize + 4);
+        if (!ID) {
+          F->Variadic = true;
+          break;
+        }
+        auto P = expression(ID, Depth + 1);
+        if (!P)
+          return {};
+        F->Params.push_back(
+            {name(T.word(I * BTFParamSize)).str(), std::move(P)});
+      }
+      return makeFunction(std::move(F));
+    }
+    default:
+      return {};
+    }
+  }
+
+  TypeExprRef expression(uint32_t ID, unsigned Depth) {
+    if (Cache[ID])
+      return Cache[ID];
+    if (Depth > limits::types::kBTFMaxDepth || Active[ID])
+      return {};
+    Active[ID] = true;
+    Cache[ID] = build(Types[ID], Depth);
+    Active[ID] = false;
+    return Cache[ID];
+  }
+
+public:
+  Reader(const Table &Input, TypeLibrary &Library)
+      : Input(Input), Library(Library) {}
+
+  llvm::Expected<BTFTypeImportStats> run() {
+    if (!index())
+      return llvm::createStringError("invalid or oversized BTF type stream");
+    Cache.resize(Types.size());
+    Active.resize(Types.size());
+    Cache[0] = makeBuiltin(Builtin::Void);
+    for (uint32_t I = 1; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (!valid(T))
+        return llvm::createStringError("invalid BTF type %u (kind %u)", I,
+                                       unsigned(T.Kind));
+      // Prefer the full record for unqualified layout queries, even if
+      // an unrelated enum in another unit used the tag first.
+      if (!T.Name.empty() && T.record())
+        declare(I,
+                T.Kind == BTF_KIND_UNION ? TypeKind::Union : TypeKind::Struct);
+    }
+    for (uint32_t I = 1; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (T.enumeration() && !T.Name.empty())
+        declare(I, TypeKind::Enum);
+    }
+    for (uint32_t I = 1; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (T.Kind == BTF_KIND_FWD && !T.Name.empty())
+        declare(I, T.Flag ? TypeKind::Union : TypeKind::Struct);
+    }
+    for (uint32_t I = 1; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (T.Kind == BTF_KIND_TYPEDEF && !T.Name.empty())
+        declare(I, TypeKind::Typedef);
+    }
+    for (size_t I = 0; I < Declarations.size(); ++I) {
+      auto &Local = Declarations[I];
+      const Entry &T = Types[IDs[I]];
+      if (T.Kind == BTF_KIND_FWD) {
+        auto Forward = std::make_shared<RecordDef>();
+        Forward->Union = T.Flag;
+        Forward->Defined = false;
+        Local.Record = std::move(Forward);
+        ++Stats.DeclaredOnly;
+        continue;
+      }
+      auto Body = build(T, 0);
+      if (!Body || Failed)
+        return llvm::createStringError("unrepresentable BTF definition %u (%s)",
+                                       IDs[I], Local.Name.c_str());
+      Local.TypedefNamed |= T.Kind == BTF_KIND_TYPEDEF;
+      if (Body->Kind == TypeExprKind::Record && !Body->Const &&
+          !Body->Volatile) {
+        Local.Record = Body->Record;
+        Local.Kind = Local.Record->Union ? TypeKind::Union : TypeKind::Struct;
+        if (Local.Record->Union)
+          ++Stats.Unions;
+        else
+          ++Stats.Structs;
+      } else if (Body->Kind == TypeExprKind::Enum && !Body->Const &&
+                 !Body->Volatile) {
+        Local.Enum = Body->Enum;
+        Local.Kind = TypeKind::Enum;
+        ++Stats.Enums;
+      } else {
+        Local.Target = std::move(Body);
+      }
+    }
+    if (Failed)
+      return llvm::createStringError("invalid BTF type name");
+    for (auto &Local : Declarations)
+      Library.define(std::move(Local));
+    return std::move(Stats);
+  }
+};
+
+} // namespace
+
+llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
+                                                  bool FlatImage) {
+  std::optional<Table> Input;
+  if (!FlatImage) {
+    Input = tableAt(Data);
+    if (!Input)
+      return llvm::createStringError("invalid .BTF header");
+  } else {
+    const llvm::StringRef Raw(reinterpret_cast<const char *>(Data.data()),
+                              Data.size());
+    const llvm::StringRef Magic("\x9f\xeb\x01\x00", 4);
+    for (size_t Pos = Raw.find(Magic); Pos != llvm::StringRef::npos;
+         Pos = Raw.find(Magic, Pos + 4)) {
+      if (auto Candidate = tableAt(Data.drop_front(Pos))) {
+        if (Input)
+          return llvm::createStringError("ambiguous embedded BTF tables");
+        Input = Candidate;
+      }
+    }
+    if (!Input)
+      return BTFTypeImportStats{};
+  }
+  return Reader(*Input, Into).run();
+}
+
+} // namespace neverd::types

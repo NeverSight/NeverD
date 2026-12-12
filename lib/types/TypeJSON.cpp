@@ -171,6 +171,8 @@ llvm::StringRef originName(TypeOrigin Origin) {
     return "pdb";
   case TypeOrigin::DWARF:
     return "dwarf";
+  case TypeOrigin::BTF:
+    return "btf";
   case TypeOrigin::Header:
     return "header";
   case TypeOrigin::User:

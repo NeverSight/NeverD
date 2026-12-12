@@ -256,6 +256,7 @@ constexpr OriginChoice Origins[] = {
     {"", QT_TRANSLATE_NOOP("neverd::gui::LocalTypesView", "All types")},
     {"pdb", QT_TRANSLATE_NOOP("neverd::gui::LocalTypesView", "From the PDB")},
     {"dwarf", QT_TRANSLATE_NOOP("neverd::gui::LocalTypesView", "From DWARF")},
+    {"btf", QT_TRANSLATE_NOOP("neverd::gui::LocalTypesView", "From BTF")},
     {"header",
      QT_TRANSLATE_NOOP("neverd::gui::LocalTypesView", "From system headers")},
     {"user", QT_TRANSLATE_NOOP("neverd::gui::LocalTypesView", "Declared")}};
@@ -884,7 +885,7 @@ void LocalTypesView::listed(const QJsonObject &payload) {
   pagination_->setEnabled(true);
   const bool paged = listPage_->maximum() > 1;
   pagination_->setVisible(paged);
-  qint64 fromPdb = 0, fromDwarf = 0, fromHeaders = 0, declared = 0;
+  qint64 fromPdb = 0, fromDwarf = 0, fromBtf = 0, fromHeaders = 0, declared = 0;
   for (const QJsonValue &value : types) {
     const QJsonObject type = value.toObject();
     const QString name = type.value("name").toString();
@@ -893,6 +894,7 @@ void LocalTypesView::listed(const QJsonObject &payload) {
     const QString from = type.value("origin").toString();
     fromPdb += from == QLatin1String("pdb");
     fromDwarf += from == QLatin1String("dwarf");
+    fromBtf += from == QLatin1String("btf");
     fromHeaders += from == QLatin1String("header");
     declared += from == QLatin1String("user");
     if (!origin.isEmpty() && from != origin)
@@ -971,6 +973,7 @@ void LocalTypesView::listed(const QJsonObject &payload) {
     if (!origins.isEmpty()) {
       fromPdb = origins.value("pdb").toInteger();
       fromDwarf = origins.value("dwarf").toInteger();
+      fromBtf = origins.value("btf").toInteger();
       fromHeaders = origins.value("header").toInteger();
       declared = origins.value("user").toInteger();
     }
@@ -984,6 +987,8 @@ void LocalTypesView::listed(const QJsonObject &payload) {
       parts << tr("%n from the PDB", "", int(fromPdb));
     if (fromDwarf)
       parts << tr("%n from DWARF", "", int(fromDwarf));
+    if (fromBtf)
+      parts << tr("%n from BTF", "", int(fromBtf));
     if (fromHeaders)
       parts << tr("%n from system headers", "", int(fromHeaders));
     if (declared)

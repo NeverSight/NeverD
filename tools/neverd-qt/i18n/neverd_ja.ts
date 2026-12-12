@@ -5941,10 +5941,20 @@ Target %1</source>
         <source>From DWARF</source>
         <translation>DWARF から</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>BTF から</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
             <numerusform>DWARF から %n 個</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>BTF から %n 個</numerusform>
         </translation>
     </message>
     <message>

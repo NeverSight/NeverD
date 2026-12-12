@@ -1116,6 +1116,12 @@ segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
 
+For Linux kernels, **From BTF** selects types read from the loaded arm64
+Image or the linked arm64 or x86 kernel ELF. **From system headers** shows
+the common kernel declarations. Without BTF or matching DWARF, do not
+expect build-dependent records such as `task_struct`. For a compressed
+x86 boot kernel, load its uncompressed vmlinux to read BTF.
+
 Local Types displays up to 256 rows at a time. When the results span
 several pages, Previous, the page number and Next appear below the list.
 The first row stays in place as you filter. Search, origin filters and

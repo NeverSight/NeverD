@@ -6026,6 +6026,10 @@ Target %1</source>
         <source>From DWARF</source>
         <translation>من DWARF</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>من BTF</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
@@ -6035,6 +6039,17 @@ Target %1</source>
             <numerusform>%n من DWARF</numerusform>
             <numerusform>%n من DWARF</numerusform>
             <numerusform>%n من DWARF</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>%n من BTF</numerusform>
+            <numerusform>%n من BTF</numerusform>
+            <numerusform>%n من BTF</numerusform>
+            <numerusform>%n من BTF</numerusform>
+            <numerusform>%n من BTF</numerusform>
+            <numerusform>%n من BTF</numerusform>
         </translation>
     </message>
     <message>

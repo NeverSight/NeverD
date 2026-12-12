@@ -21,6 +21,14 @@ namespace neverd::limits::types {
 // include/neverd/types/TypeFit.h
 inline constexpr size_t kTypeFitLimit = 50;
 
+// lib/types/BTFTypeImport.cpp
+/// Keep the ID index, decoded members, and expanded names bounded even
+/// when a small string table is referenced by every field.
+inline constexpr size_t kBTFMaxTypes = 1u << 20;
+inline constexpr size_t kBTFMaxFields = 1u << 20;
+inline constexpr size_t kBTFMaxNameBytes = 64u << 20;
+inline constexpr unsigned kBTFMaxDepth = 64;
+
 // lib/types/DWARFTypeImport.cpp
 /// How deep a type expression nests: pointers, arrays, qualifiers and the
 /// anonymous records defined in place.

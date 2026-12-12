@@ -4687,6 +4687,24 @@ before nesting. It reports a record whose nesting does not flatten back to the
 stream's member list, or whose members cannot sit where they say
 (`layoutProblem`).
 
+Local Types uses the kernel's own metadata before any header library.
+For a recognized arm64 Linux Image, including GKI, search the loaded bytes
+once on demand for a unique bounded BTF stream. For linked arm64, x86-64
+and i386 kernels read the allocated .BTF section. A version string or an
+ELF section named .BTF alone does not identify a kernel. Modules can use
+split IDs and must not be interpreted as a standalone base table.
+
+`importBTFTypes` indexes the type stream by ID and resolves tags before
+typedefs. Named recursion stays a reference, anonymous definitions stay
+inline. Sizes and member bit offsets come from BTF, not from the host ABI.
+Keep distinct layouts with colliding names separate and report conflicts.
+The API's `btf` origin distinguishes these records from header defaults.
+Kernel headers follow the target's data model and never imply user-space
+libc prototypes. A kernel without native type data still has common list,
+tree, time and reference-count types. Do not fill configuration-dependent
+records such as task_struct from another release. Compressed x86 boot
+images require the corresponding uncompressed ELF for native type data.
+
 `importDWARFTypes` reads every named structure, union, class, enumeration
 and typedef of a program's DWARF units, C's, C++'s, Rust's and Go's, which
 a session with DWARF reads as its local types (`DWARFDebugContext::

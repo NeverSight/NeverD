@@ -1,4 +1,5 @@
 add_neverd_unittest(NeverDTypesTests
+  BTFTypeImportTests.cpp
   DWARFTypeImportTests.cpp
   HeaderLibraryCallModelTests.cpp
   HeaderLibraryTests.cpp
