@@ -13,6 +13,45 @@ namespace {
 using namespace neverd;
 using namespace neverd::a64_parity_test;
 
+// Alias identity is observable even when two HINTs lift to the same LowIR.
+// Compare the live operands with full decoding, including the BTI landing kind.
+TEST_F(A64NativeParity, HintAliasIdentityAndLift) {
+  Decoder Reference;
+  ASSERT_TRUE(Reference.init(Arch::AArch64));
+  cs_insn Native{};
+  cs_detail Detail{};
+  for (unsigned Imm = 0; Imm < 128; ++Imm) {
+    SCOPED_TRACE(Imm);
+    const uint32_t Word = 0xd503201fu | (Imm << 5);
+    const bool Accepted =
+        a64native::tryDecode(Word, kParityOutcomeAddress, Native, Detail);
+    // NOP, PAuth prologue/epilogue and all four BTI forms are hot paths.
+    if (Imm == 0 || Imm == 25 || Imm == 29 || Imm == 32 || Imm == 34 ||
+        Imm == 36 || Imm == 38)
+      ASSERT_TRUE(Accepted);
+    if (!Accepted)
+      continue;
+
+    DecodedInsn Full;
+    ASSERT_EQ(Reference.decodeOne(Native.bytes, Native.size,
+                                  kParityOutcomeAddress, Full),
+              4);
+    ASSERT_EQ(Full.Id, Native.id);
+    ASSERT_EQ(Full.Raw->is_alias, Native.is_alias);
+    EXPECT_EQ(Full.Raw->alias_id, Native.alias_id);
+    const auto &Expected = Full.Raw->detail->aarch64;
+    ASSERT_EQ(Expected.op_count, Detail.aarch64.op_count);
+    if (Expected.op_count) {
+      const auto &Op = Detail.aarch64.operands[0];
+      ASSERT_EQ(Expected.operands[0].type, Op.type);
+      ASSERT_EQ(Expected.operands[0].sysop.sub_type, Op.sysop.sub_type);
+      EXPECT_EQ(Expected.operands[0].sysop.alias.bti, Op.sysop.alias.bti);
+    }
+    EXPECT_EQ(checkOneReuse(O, Native, Detail, Word, kParityOutcomeAddress),
+              "");
+  }
+}
+
 // Control flow: B/BL immediate range, B.cond over every condition (+ the BC.cond
 // decline), CBZ/CBNZ, TBZ/TBNZ over the bit-position range, and RET/BR/BLR over
 // the register field.

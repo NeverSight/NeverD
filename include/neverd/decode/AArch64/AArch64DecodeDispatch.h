@@ -57,11 +57,12 @@ namespace a64native {
 ///   * Conditional select (CSEL/CSINC/CSINV/CSNEG + cset/cinc/cneg) and
 ///     conditional compare (CCMP/CCMN)
 ///   * Integer & FP/SIMD load/store (unsigned-offset, register-offset,
-///     unscaled, pre/post-index) and load/store pair
+///     unscaled, pre/post-index), load/store pair and W/X LDAR, STLR, LDAPR
 ///   * Scalar FP: FMOV (register, general GPR<->FP, 8-bit immediate),
 ///     FADD/FSUB/FMUL/FDIV/FMAX/FMIN/FMAXNM/FMINNM/FNMUL, FABS/FNEG/FSQRT,
 ///     FCVT (precision convert), and FCMP/FCMPE
-///   * Control flow (B/BL/B.cond/CBZ/CBNZ/TBZ/TBNZ/RET/BR/BLR), NOP, BRK
+///   * Control flow (B/BL/B.cond/CBZ/CBNZ/TBZ/TBNZ/RET/BR/BLR), BRK
+///   * HINT aliases: NOP, BTI and pointer authentication
 inline bool tryDecode(uint32_t Word, va_t Addr, cs_insn &Insn,
                       cs_detail &Detail) {
   if ((Word & 0x1F000000u) == 0x10000000u)
@@ -108,8 +109,8 @@ inline bool tryDecode(uint32_t Word, va_t Addr, cs_insn &Insn,
   if (((Word >> 23) & 0x3Fu) == 0x24u)
     return decodeLogicalImm(Word, Addr, Insn, Detail);
 
-  if (Word == 0xD503201Fu)
-    return decodeHintNop(Word, Addr, Insn, Detail);
+  if ((Word & 0xfffff01fu) == 0xd503201fu)
+    return decodeHint(Word, Addr, Insn, Detail);
 
   if ((Word & 0x3B000000u) == 0x39000000u && ((Word >> 26) & 1u) == 0u)
     return decodeLdStUnsignedImm(Word, Addr, Insn, Detail);
@@ -133,6 +134,13 @@ inline bool tryDecode(uint32_t Word, va_t Addr, cs_insn &Insn,
 
   if (((Word >> 24) & 0x7Fu) == 0x1Eu && ((Word >> 21) & 1u) == 1u)
     return decodeScalarFP(Word, Addr, Insn, Detail);
+
+  // W/X LDAR and STLR differ in bit 22. Fix both unused register
+  // fields: exclusive transfers have different operands and side effects.
+  if ((Word & 0xbfbffc00u) == 0x889ffc00u)
+    return decodeOrderedGpr(Word, Addr, Insn, Detail,
+                            Word & (1u << 22) ? AARCH64_INS_LDAR
+                                              : AARCH64_INS_STLR);
 
   return decodeControlFlow(Word, Addr, Insn, Detail);
 }

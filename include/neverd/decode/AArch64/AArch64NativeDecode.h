@@ -39,10 +39,10 @@
 ///      mnemonic text / alias flags is unnecessary — only the operand detail
 ///      the lifter reads must match.
 ///
-/// The produced `cs_insn` intentionally leaves `mnemonic`/`op_str` empty: the
-/// lift and CFG paths read operands and the instruction id, never the rendered
-/// text (the SDK disassembly path, which does read the text, keeps using
-/// Capstone).  `id` is set to the canonical instruction id for the class.
+/// The native path does not render disassembly. Some aliases set a mnemonic
+/// consumed during lifting; it is not a reliable indicator of which decoder
+/// ran. Use the full decoder for rendered text. The instruction id is the
+/// canonical id for the class.
 ///
 /// This is an umbrella header: it is the include every caller uses, and the
 /// decoder itself is split across the headers below.  AArch64DecodeDispatch.h

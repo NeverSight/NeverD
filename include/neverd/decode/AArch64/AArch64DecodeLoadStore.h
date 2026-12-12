@@ -153,6 +153,20 @@ inline bool decodeLdStUnsignedImmFP(uint32_t Word, va_t Addr, cs_insn &Insn,
   return true;
 }
 
+/// Ordered W/X transfers use [Xn|SP] without writeback. Leave narrow
+/// forms to Capstone: their memory width is not the W register width.
+inline bool decodeOrderedGpr(uint32_t Word, va_t Addr, cs_insn &Insn,
+                             cs_detail &Detail, unsigned Id) {
+  const bool Store = Id == AARCH64_INS_STLR;
+  cs_aarch64 &A = begin(Insn, Detail, Word, Addr, Id);
+  A.op_count = 2;
+  setReg(A.operands[0], gpr(Word & 31u, /*Is64=*/(Word >> 30) == 3));
+  A.operands[0].access = Store ? CS_AC_READ : CS_AC_WRITE;
+  setMem(A.operands[1], gprSP((Word >> 5) & 31u, /*Is64=*/true), 0);
+  A.operands[1].access = Store ? CS_AC_WRITE : CS_AC_READ;
+  return true;
+}
+
 /// Load/store register (register offset and unscaled/pre/post-index):
 /// bits[29:27]==0b111, bits[25:24]==0b00, V(bit26)==0.  Sub-form by bit21 and
 /// bits[11:10]:
@@ -160,8 +174,7 @@ inline bool decodeLdStUnsignedImmFP(uint32_t Word, va_t Addr, cs_insn &Insn,
 ///   * bit21==0, [11:10]==0b00 : unscaled signed imm9  (LDUR/STUR family)
 ///   * bit21==0, [11:10]==0b01 : post-index  (LDR family, writeback)
 ///   * bit21==0, [11:10]==0b11 : pre-index   (LDR family, writeback)
-/// The unprivileged ([11:10]==0b10, bit21==0) and atomic/PAC (bit21==1,
-/// [11:10]!=0b10) forms are declined.
+/// The unprivileged and atomic/PAC forms are declined except for W/X LDAPR.
 inline bool decodeLdStImm9OrReg(uint32_t Word, va_t Addr, cs_insn &Insn,
                                 cs_detail &Detail) {
   const unsigned Size = (Word >> 30) & 3u;
@@ -172,8 +185,12 @@ inline bool decodeLdStImm9OrReg(uint32_t Word, va_t Addr, cs_insn &Insn,
 
   if (Bit21) {
     // Register offset: option=bits[15:13], S=bit12, Rm=bits[20:16].
-    if (Op4 != 2)
-      return false; // only [11:10]==10 is the register-offset form.
+    if (Op4 != 2) {
+      // LDAPR shares the atomic class. Never generalize this to RMW forms.
+      if ((Word & 0xbffffc00u) == 0xb8bfc000u)
+        return decodeOrderedGpr(Word, Addr, Insn, Detail, AARCH64_INS_LDAPR);
+      return false;
+    }
     const unsigned Option = (Word >> 13) & 0x7u;
     if (((Option >> 1) & 1u) == 0u)
       return false; // option 0b0x0 / 0b0x1 with bit1==0 is reserved.
