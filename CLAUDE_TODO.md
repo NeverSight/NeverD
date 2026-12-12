@@ -1224,7 +1224,10 @@ Open, in order:
   go1.26.5's -N -l sync.(*Once).doSlow, states its recovery: only a join the
   path reads keeps it out. Native comparisons now cover Linux arm64,
   both macOS architectures and both Windows architectures. The arm64
-  Windows runtime must retain the frame saved by `setjmp`. The mixed-result
+  Windows runtime must retain the frame saved by `setjmp`. The Go 1.26.5
+  `runtime.throw` control matched normal return and fatal exit without
+  recovery on eight targets in runs 48941449310 and 48941817459. Android
+  arm64 and iOS device builds have link coverage only. The mixed-result
   support described below requires proof of the result locations. Other
   two-result functions can still expose only the first result in C.
   The test uses host threads to stand in for goroutines. The image storage

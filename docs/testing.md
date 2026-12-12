@@ -29777,6 +29777,20 @@ and all 16 on the [Android API 35 emulator](https://github.com/NeverSight/NeverD
 The first run's Android emulator could not locate its virtual device.
 Its Android arm64 and iOS device jobs each linked eight programs.
 
+`GoSourceEH.RuntimeThrowDoesNotRunDefersOrRecover` checks a separate Go
+1.26.5 fatal path. The normal call prints `7` and exits successfully.
+The other call registers a defer that would panic on either result of
+`recover()`, then calls `runtime.throw`. Require exit 2 and the first line
+`fatal error: terminal control`. The check excludes the runtime stack dump.
+Both C views at `-O0` and `-O2` matched both paths in 64 comparisons across
+Linux, macOS and Windows on x86-64 and arm64, the Android x86-64 emulator
+and the iOS arm64 Simulator. [Run 48941449310](https://github.com/NeverSight/NeverD/actions/runs/48941449310)
+covered seven execution targets and linked four programs each for Android
+arm64 and iOS devices. Its Simulator job could not launch the original
+after extraction. [Run 48941817459](https://github.com/NeverSight/NeverD/actions/runs/48941817459)
+restored the executable bit on the same input and passed all eight Simulator
+comparisons.
+
 For MSVC whole-image coverage, translate the scalar FH3 and FH4 `/Od`
 images and the FH4 `/O2` catch ladder in both views. Compile the six C
 units without comments against the UCRT and Windows SDK headers with
