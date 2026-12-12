@@ -38,6 +38,7 @@
 #include "MapPromptDialog.h"
 #include "NativeWindowStates.h"
 #include "NavigationBand.h"
+#include "ObjectInspectorView.h"
 #include "OutputWindow.h"
 #include "PaintCheck.h"
 #include "PatchEditor.h"
@@ -3704,6 +3705,17 @@ private slots:
     QTRY_VERIFY(inspected);
   }
 
+  void objectInspectorHasNoPagerWithoutATable() {
+    ObjectInspectorView view(QString::fromLocal8Bit(TEST_WORKER));
+    auto *previous = view.findChild<QPushButton *>("objectPreviousPage");
+    auto *next = view.findChild<QPushButton *>("objectNextPage");
+    auto *status = view.findChild<QLabel *>("objectStatus");
+    QVERIFY(previous && next && status);
+    view.show();
+    QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
+    QVERIFY(!previous->isVisible() && !next->isVisible());
+  }
+
   void commandButtonsExposeTheirKeys_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -3762,13 +3774,27 @@ private slots:
             {QKeySequence(Qt::Key_Insert), QKeySequence(QKeySequence::Delete)},
             "type-libraries");
     inspect(ActionId::ViewPathfinder,
-            {"pathfinderAdd", "pathfinderExclude", "pathfinderRemove",
-             "pathfinderUp", "pathfinderDown"},
-            {QKeySequence(Qt::Key_Insert), QKeySequence(Qt::Key_Insert),
-             QKeySequence(QKeySequence::Delete),
+            {"pathfinderRemove", "pathfinderUp", "pathfinderDown"},
+            {QKeySequence(QKeySequence::Delete),
              QKeySequence(Qt::ALT | Qt::Key_Up),
              QKeySequence(Qt::ALT | Qt::Key_Down)},
             "pathfinder");
+    // Insert belongs to different lists. The two adjacent buttons should
+    // name their actions rather than showing two identical shortcut hints.
+    const auto insert =
+        QKeySequence(Qt::Key_Insert).toString(QKeySequence::NativeText);
+    for (const auto &[name, label] :
+         {std::pair{"pathfinderAdd", PathfinderView::tr("Add a waypoint")},
+          std::pair{"pathfinderExclude",
+                    PathfinderView::tr("Exclude a function")}}) {
+      auto *button =
+          bench.window->findChild<QToolButton *>(QLatin1String(name));
+      QVERIFY(button);
+      QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+      QCOMPARE(button->text(), label);
+      QVERIFY(button->toolTip().contains(insert));
+      QVERIFY(button->accessibleName().contains(label));
+    }
     bench.window->disassembly()->focusContent();
     bench.action(ActionId::SearchInView)->trigger();
     auto *find = bench.window->findChild<FindInViewDialog *>();

@@ -15,6 +15,7 @@
 #endif
 
 NEVERD_UNWIND_UI_VALUE(kWidthCharacters, 90)
+NEVERD_UNWIND_UI_VALUE(kStatusHeightLines, 11)
 NEVERD_UNWIND_UI_VALUE(kHeightLines, 30)
 NEVERD_UNWIND_UI_TEXT(kContext, "UnwindInfoDialog")
 NEVERD_UNWIND_UI_TEXT(kOperation, "unwind_frame")

@@ -322,6 +322,10 @@ open beside the disassembly.
 
 Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
 
+**Unwind information** opens with a short status message for the selected
+address. A report expands the window to show its sources. If just one
+source is absent, its section says so alongside the available information.
+
 **Disassembly** is the whole image as one address-ordered listing in the classic
 format: segment headers, function headers with their attributes and stack
 variables, unwind frame markers, `proc`/`endp`, `loc_` and `locret_` labels,
@@ -920,7 +924,8 @@ instruction that refers to it, where Enter goes. A function on a path can be
 promoted to a waypoint or excluded from every path; Ins chooses a waypoint
 among the functions and imports, Del removes one and Alt+Up or Alt+Down moves
 it. The **Exclusions** panel lists the functions no path passes, and
-**Options** follow data references too, keep only the shortest paths or bound
+Ins in that list adds an exclusion instead of a waypoint. **Options**
+follow data references too, keep only the shortest paths or bound
 a segment's depth (16 references by default, at most 64). The project keeps
 the waypoints and exclusions with the user's place, this machine the options.
 Where IDA opens a Pathfinder for each path, NeverD keeps one, which Shift+F9
@@ -1101,7 +1106,10 @@ C++ member pointers are shown as explicitly identified
 ABI storage, with their owner and target retained in the layout response.
 
 Buttons in Local Types, Type Libraries, Pathfinder, Declare and Find show
-shortcut hints. The main toolbars use icons only, with shortcuts in their tooltips.
+shortcut hints. In Pathfinder, **Add a waypoint** and **Exclude a function**
+show their names because each list uses Ins for a different action. Their
+tooltips still show the key. The main toolbars use icons only, with shortcuts
+in their tooltips.
 The title-bar command center shows only the filename; Ctrl+Shift+P still opens
 the command palette. Context menus show the same keys. **Options → Shortcuts**
 searches by action, key or scope, includes commands with no assigned key, and distinguishes

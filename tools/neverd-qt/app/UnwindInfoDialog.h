@@ -33,6 +33,7 @@ private:
   void refresh();
   void contextChanged();
   void clear();
+  void setReportVisible(bool Visible);
   bool sameProgram() const;
   void present(const QJsonValue &Value);
 
@@ -44,7 +45,9 @@ private:
   quint64 Generation = 0;
   bool Connected = false;
   bool Supported = false;
+  QLabel *Intro;
   QLabel *Status;
+  QWidget *Sources;
   QPlainTextEdit *Dwarf;
   QPlainTextEdit *Compact;
   QPlainTextEdit *Instruction;

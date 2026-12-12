@@ -71,17 +71,17 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
                                    QWidget *Parent)
     : QDialog(Parent), Queries(&Service), QueryPC(PC),
       Epoch(Service.sessionEpoch()), Project(Service.projectId()),
-      Revision(Service.revision()), Status(new QLabel(this)),
-      Dwarf(new QPlainTextEdit(this)), Compact(new QPlainTextEdit(this)),
-      Instruction(new QPlainTextEdit(this)),
+      Revision(Service.revision()), Intro(new QLabel(translated(kIntro), this)),
+      Status(new QLabel(this)), Sources(new QWidget(this)),
+      Dwarf(new QPlainTextEdit(Sources)), Compact(new QPlainTextEdit(Sources)),
+      Instruction(new QPlainTextEdit(Sources)),
       Reload(new QPushButton(translated(kRefresh), this)) {
   setObjectName(kDialogObject);
   setWindowTitle(translated(kTitle).arg(hexAddress(QueryPC)));
   setWindowIcon(icon(kIcon));
   resize(fontMetrics().averageCharWidth() * kWidthCharacters,
-         fontMetrics().height() * kHeightLines);
+         fontMetrics().height() * kStatusHeightLines);
   auto *Layout = new QVBoxLayout(this);
-  auto *Intro = new QLabel(translated(kIntro), this);
   Intro->setTextFormat(Qt::PlainText);
   Intro->setWordWrap(true);
   Layout->addWidget(Intro);
@@ -92,9 +92,11 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
   Status->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                   Qt::TextSelectableByKeyboard);
   Layout->addWidget(Status);
+  auto *Sections = new QVBoxLayout(Sources);
+  Sections->setContentsMargins(0, 0, 0, 0);
   const auto AddSource = [&](QPlainTextEdit *View, const char *Title,
                              const char *Object) {
-    auto *Label = new QLabel(translated(Title), this);
+    auto *Label = new QLabel(translated(Title), Sources);
     Label->setTextFormat(Qt::PlainText);
     Label->setWordWrap(true);
     Label->setBuddy(View);
@@ -102,8 +104,8 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
     View->setAccessibleName(translated(Title));
     View->setReadOnly(true);
     View->setTabChangesFocus(true);
-    Layout->addWidget(Label);
-    Layout->addWidget(View);
+    Sections->addWidget(Label);
+    Sections->addWidget(View);
     return Label;
   };
   AddSource(Dwarf, kDwarfTitle, kDwarfObject);
@@ -112,6 +114,8 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
   Instruction->hide();
   InstructionLabel->hide();
   AddSource(Compact, kCompactTitle, kCompactObject);
+  Layout->addWidget(Sources, 1);
+  setReportVisible(false);
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   Reload->setObjectName(kRefreshObject);
   Reload->setEnabled(false);
@@ -142,10 +146,22 @@ bool UnwindInfoDialog::sameProgram() const {
          Project == Queries->projectId();
 }
 
+void UnwindInfoDialog::setReportVisible(bool Visible) {
+  // Only grow the initial status window. Refresh must not collapse a report
+  // or undo a size the user chose while the request was in flight.
+  if (Visible && height() == fontMetrics().height() * kStatusHeightLines)
+    resize(width(), fontMetrics().height() * kHeightLines);
+  Intro->setVisible(Visible);
+  Sources->setVisible(Visible);
+  Status->setAlignment(Visible ? Qt::AlignLeading | Qt::AlignVCenter
+                               : Qt::AlignCenter);
+}
+
 void UnwindInfoDialog::clear() {
   ++Generation;
   if (Queries)
     Queries->unsubscribeOwner(this);
+  setReportVisible(false);
   Instruction->clear();
   Instruction->hide();
   InstructionLabel->hide();
@@ -244,5 +260,6 @@ void UnwindInfoDialog::present(const QJsonValue &Value) {
     InstructionLabel->show();
   }
   Compact->setPlainText(sourceText(Report.value(kCompactRecipe)));
+  setReportVisible(true);
 }
 } // namespace neverd::gui

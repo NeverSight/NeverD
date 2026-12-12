@@ -176,8 +176,11 @@ private slots:
     auto *Fields = View.findChild<QTableWidget *>("objectFields");
     auto *Details = View.findChild<QPlainTextEdit *>("objectDetails");
     auto *Status = View.findChild<QLabel *>("objectStatus");
-    QVERIFY(Filter && Fields && Details && Status);
+    auto *Previous = View.findChild<QPushButton *>("objectPreviousPage");
+    auto *Next = View.findChild<QPushButton *>("objectNextPage");
+    QVERIFY(Filter && Fields && Details && Status && Previous && Next);
     QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 1, 15000);
+    QVERIFY(!Previous->isVisible() && !Next->isVisible());
     const auto First = Details->toPlainText();
     QVERIFY(First.contains("macho.header.magic"));
     Details->selectAll();
@@ -199,6 +202,7 @@ private slots:
     Search("nonexistent-field");
     QTRY_COMPARE_WITH_TIMEOUT(Status->text(), "No results", 15000);
     QCOMPARE(Fields->rowCount(), 0);
+    QVERIFY(!Previous->isVisible() && !Next->isVisible());
     QVERIFY(Details->toPlainText().isEmpty());
     Search("magic");
     QTRY_COMPARE_WITH_TIMEOUT(Details->toPlainText(), First, 15000);

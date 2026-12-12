@@ -9,6 +9,7 @@
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
 #include "ChooserView.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
@@ -119,23 +120,28 @@ PathfinderView::PathfinderView(Session &session, const AddressSpace &space,
   layout->setContentsMargins(4, 4, 4, 4);
 
   auto *commands = new QWidget(this);
-  auto *commandLayout = new QHBoxLayout(commands);
-  commandLayout->setContentsMargins(0, 0, 0, 0);
-  const auto commandButton = [&](const char *iconName, const char *name) {
-    auto *button = new QToolButton(commands);
+  auto *commandLayout = new FlowLayout(commands);
+  const auto commandButton = [](QLayout *row, const char *iconName,
+                                const char *name) {
+    auto *button = new QToolButton(row->parentWidget());
     button->setObjectName(QString::fromLatin1(name));
     button->setIcon(icon(QString::fromLatin1(iconName)));
     button->setAutoRaise(true);
-    commandLayout->addWidget(button);
+    row->addWidget(button);
     return button;
   };
-  add_ = commandButton("function_create", "pathfinderAdd");
-  exclude_ = commandButton("pathfinder_exclude", "pathfinderExclude");
-  remove_ = commandButton("function_delete", "pathfinderRemove");
-  up_ = commandButton("up", "pathfinderUp");
-  down_ = commandButton("down", "pathfinderDown");
-  clear_ = commandButton("output_clear", "pathfinderClear");
-  commandLayout->addStretch(1);
+  add_ = commandButton(commandLayout, "function_create", "pathfinderAdd");
+  exclude_ =
+      commandButton(commandLayout, "pathfinder_exclude", "pathfinderExclude");
+  // Wrap the list controls together so the two move buttons never split.
+  auto *tools = new QWidget(commands);
+  auto *toolLayout = new QHBoxLayout(tools);
+  toolLayout->setContentsMargins(0, 0, 0, 0);
+  remove_ = commandButton(toolLayout, "function_delete", "pathfinderRemove");
+  up_ = commandButton(toolLayout, "up", "pathfinderUp");
+  down_ = commandButton(toolLayout, "down", "pathfinderDown");
+  clear_ = commandButton(toolLayout, "output_clear", "pathfinderClear");
+  commandLayout->addWidget(tools);
   makeRowShrinkable(*commands);
   layout->addWidget(commands);
 
@@ -214,6 +220,8 @@ PathfinderView::PathfinderView(Session &session, const AddressSpace &space,
   status_ = new QLabel(this);
   status_->setObjectName(QStringLiteral("pathfinderStatus"));
   makeStatusLine(*status_);
+  status_->setTextFormat(Qt::PlainText);
+  status_->setWordWrap(true);
   layout->addWidget(status_);
 
   for (auto [toggle, panel] : {std::pair(exclusionsToggle_, exclusionsPanel_),
@@ -308,13 +316,21 @@ PathfinderView::PathfinderView(Session &session, const AddressSpace &space,
   connect(&session_, &Session::unloaded, this, &PathfinderView::unload);
   showWaypoints();
   keepTranslated(*this, [this, depthLabel] {
-    const auto command = [](QToolButton *button, const QString &text,
-                            const QKeySequence &key) {
+    const auto command = [this](QToolButton *button, const QString &text,
+                                const QKeySequence &key) {
       button->setToolTip(
           key.isEmpty() ? text
                         : QStringLiteral("%1 (%2)").arg(
                               text, key.toString(QKeySequence::NativeText)));
-      setShortcutHint(*button, key);
+      // Both lists use Insert. Name the two actions on the toolbar and
+      // keep the list-specific shortcut in the tooltip.
+      if (button == add_ || button == exclude_) {
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setText(text);
+        button->setAccessibleName(button->toolTip());
+      } else {
+        setShortcutHint(*button, key);
+      }
     };
     command(add_, tr("Add a waypoint"), listKey(ListKey::Add));
     command(exclude_, tr("Exclude a function"), listKey(ListKey::Add));

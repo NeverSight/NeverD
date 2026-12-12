@@ -193,9 +193,12 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
 
   auto *Footer = new QHBoxLayout;
   Previous = new QPushButton(tr("Previous"), this);
+  Previous->setObjectName(QStringLiteral("objectPreviousPage"));
   Next = new QPushButton(tr("Next"), this);
+  Next->setObjectName(QStringLiteral("objectNextPage"));
   Status = new QLabel(this);
   Status->setObjectName(QStringLiteral("objectStatus"));
+  Status->setProperty("statusLine", true);
   Status->setTextFormat(Qt::PlainText);
   Status->setWordWrap(true);
   ShowEncoding = new QPushButton(tr("Field Hex"), this);
@@ -382,8 +385,8 @@ void ObjectInspectorView::requestPage() {
   Total = 0;
   const QSignalBlocker Block(Table);
   Table->setRowCount(0);
-  showField();
   send(Reply::Page, Request);
+  showField();
 }
 
 bool ObjectInspectorView::canReadBytes(const QJsonObject &Range) const {
@@ -1041,8 +1044,18 @@ void ObjectInspectorView::updateActions() {
   Undo->setEnabled(Idle && HistoryIndex > 0);
   Redo->setEnabled(Idle && HistoryIndex + 1 < History.size());
   Cancel->setEnabled(!Idle);
-  Previous->setEnabled(Idle && Offset > 0);
-  Next->setEnabled(Idle && Offset + kPageRows < Total);
+  // A page request clears the rows before the new count arrives. Keep the
+  // buttons in place, disabled, until we know whether the list still pages.
+  const bool HasTable = HasInput && Structure->currentItem();
+  if (Idle || !HasTable) {
+    const bool Paged = HasTable && (Offset > 0 || Total > kPageRows);
+    Previous->setVisible(Paged);
+    Next->setVisible(Paged);
+  }
+  Previous->setEnabled(Idle && HasTable && Offset > 0);
+  Next->setEnabled(Idle && HasTable && Offset + kPageRows < Total);
+  for (auto *Button : {ShowEncoding, ShowTarget, Disassemble})
+    Button->setVisible(HasTable);
   const auto Encoding = location(Row, "encoding", QStringLiteral("file"));
   const auto Target = location(Row, "target", QStringLiteral("file"));
   ShowEncoding->setEnabled(Idle && canReadBytes(Encoding));
