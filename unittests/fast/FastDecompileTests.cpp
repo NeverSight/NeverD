@@ -3608,6 +3608,43 @@ TEST(FastDecompile, KeepsASaveWhoseSlotsOwnAddressIsAValue) {
       << Text;
 }
 
+// The slot of a pushed register is hidden only if no access overlaps it,
+// other than its own restore. Test both ends and a shorter read at the
+// same offset, as well as adjacent reads and an ordinary restore.
+TEST(FastDecompile, DistinguishesAdjacentAndOverlappingRegisterSaves) {
+  const auto ShowsSave = [&](uint8_t Displacement, bool Narrow) {
+    std::vector<uint8_t> Code{0x53}; // push rbx
+    if (!Narrow)
+      Code.push_back(0x48);
+    Code.insert(Code.end(),
+                {0x8b, 0x44, 0x24, Displacement, // mov (e)ax, [rsp+off]
+                 0x5b, 0xc3});                   // pop rbx; ret
+    const auto Text = fasttest::decompile(sysvCaller(Code, "puts"),
+                                          {{0x401000, "read_frame"}});
+    EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+    return Text.find("= rbx;") != std::string::npos;
+  };
+  EXPECT_FALSE(ShowsSave(0xf8, false));
+  EXPECT_TRUE(ShowsSave(0xf9, false));
+  EXPECT_TRUE(ShowsSave(0, true));
+  EXPECT_TRUE(ShowsSave(7, false));
+  EXPECT_FALSE(ShowsSave(8, false));
+}
+
+// A slot below the entry stack pointer can extend into bytes above it,
+// though the text only groups slots below the pointer into local arrays.
+TEST(FastDecompile, SeesAnOverlapAcrossTheEntryStackPointer) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x89, 0x5c, 0x24, 0xf9, // mov [rsp-7], rbx
+      0x8b, 0x04, 0x24,             // mov eax, [rsp]
+      0xc3,                         // ret
+  };
+  const auto Text =
+      fasttest::decompile(sysvCaller(Code, "puts"), {{0x401000, "f"}});
+  EXPECT_NE(Text.find("local_7 = rbx;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return return_address;"), std::string::npos) << Text;
+}
+
 std::string decompileBoundSlot() {
   BinaryImage Image;
   Image.Arch = Arch::X64;
