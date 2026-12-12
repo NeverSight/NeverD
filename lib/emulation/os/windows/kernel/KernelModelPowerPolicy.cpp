@@ -53,13 +53,9 @@ KernelModel::callProviderExport(const KernelExportRegistry::Export &Export,
     return policyError("unsupported provider callback");
   const uint64_t PDO = Arguments[0], IRP = Arguments[1];
   const auto Wake = ProviderWakeIRPs.find(PDO);
-  const auto Call = IRPCalls.find(CurrentGuestCall.ID);
   if (Export.Binding != PDO || Wake == ProviderWakeIRPs.end() ||
       Wake->second.IRP != IRP || Wake->second.CancelRoutine != Export.Address ||
-      Wake->second.FrameworkEpoch ||
-      CurrentGuestCall.Owner != GuestCallOwner::WDM || Call == IRPCalls.end() ||
-      Call->second.Kind != IRPCallKind::Cancel ||
-      !Call->second.AwaitingCallback || Call->second.IRP != IRP ||
+      Wake->second.FrameworkEpoch || !isCancelCall(CurrentGuestCall, IRP) ||
       !CancelLock.Callback || !CancelLock.Held || CancelLock.IRP != IRP ||
       CancelLock.Owner != CurrentExecution)
     return policyError("provider cancel callback requires its active owner");

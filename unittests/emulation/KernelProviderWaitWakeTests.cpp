@@ -185,6 +185,33 @@ TEST_F(KernelProviderWaitWake, ProviderThunkIsPrivateAndRequiresActiveToken) {
   EXPECT_EQ(Result.Requests.back().IOStatus, framework::RequestCancelled);
 }
 
+TEST_F(KernelProviderWaitWake, OnlyTheCancelContinuationCanClaimTheLock) {
+  const uint64_t IRP = arm();
+  const auto Routine = get(IRP + IRPCancelRoutineOffset);
+  EXPECT_EQ(call("IoCancelIrp", {IRP}), 0u);
+  const auto Cancel = pending(Routine);
+
+  // DriverSession restores the parent before starting a nested callback.
+  // Both frames use the caller's thread, but own different executions.
+  Model->enterExecution(1, 1);
+  const auto Parent = Model->captureExecutionContext();
+  EXPECT_EQ(Parent.IRQL, scheduler::PassiveLevel);
+  success(Model->beginGuestCall(Cancel.Token));
+  EXPECT_EQ(Model->currentIRQL(), scheduler::DispatchLevel);
+  rejected(Model->call("IoReleaseCancelSpinLock", {scheduler::PassiveLevel}),
+           "current cancel lock owner");
+  Model->enterExecution(2, 1, {GuestCallOwner::Framework, Cancel.Token.ID});
+  rejected(Model->call("IoReleaseCancelSpinLock", {scheduler::PassiveLevel}),
+           "current cancel lock owner");
+  Model->enterExecution(11, 1, Cancel.Token);
+  EXPECT_EQ(invoke(Cancel), 0u);
+  finish(Cancel, 0, 1);
+  success(Model->restoreExecutionContext(Parent));
+  EXPECT_EQ(Model->currentIRQL(), scheduler::PassiveLevel);
+  EXPECT_TRUE(Result.Requests.back().Completed);
+  EXPECT_EQ(Result.Requests.back().IOStatus, framework::RequestCancelled);
+}
+
 TEST_F(KernelProviderWaitWake, CancellationBeforeBusReceiptCompletesAtReceipt) {
   EXPECT_EQ(call("PoRequestPowerIrp",
                  {FDO, uint8_t(DevicePowerRequest::WaitWake),

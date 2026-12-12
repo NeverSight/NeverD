@@ -79,6 +79,10 @@ llvm::Error KernelModel::beginGuestCall(GuestCallToken Token) {
   }
   if (Token.Owner == GuestCallOwner::DMA)
     return beginDMACall(Token.ID);
+  // Raise only after the caller's execution context has been saved.
+  if (CancelLock.Held && CancelLock.Callback &&
+      isCancelCall(Token, CancelLock.IRP))
+    CurrentIRQL = scheduler::DispatchLevel;
   if (Token.Owner != GuestCallOwner::Interrupt)
     return llvm::Error::success();
   auto IRQL = Interrupts.beginCall(Token.ID, CurrentIRQL, Scheduler.now100ns());

@@ -420,14 +420,11 @@ llvm::Expected<uint64_t>
 KernelModel::cancelUsbIdle(const KernelExportRegistry::Export &Export,
                            llvm::ArrayRef<uint64_t> Arguments) {
   const auto *Submission = UsbIdle.submission(Arguments[0]);
-  const auto Call = IRPCalls.find(CurrentGuestCall.ID);
   if (!Submission || Submission->Key.IRP != Arguments[1] ||
       Export.Binding != Arguments[0] ||
-      CurrentGuestCall.Owner != GuestCallOwner::WDM || Call == IRPCalls.end() ||
-      Call->second.Kind != IRPCallKind::Cancel ||
-      !Call->second.AwaitingCallback || Call->second.IRP != Arguments[1] ||
-      !CancelLock.Callback || !CancelLock.Held ||
-      CancelLock.IRP != Arguments[1] || CancelLock.Owner != CurrentExecution)
+      !isCancelCall(CurrentGuestCall, Arguments[1]) || !CancelLock.Callback ||
+      !CancelLock.Held || CancelLock.IRP != Arguments[1] ||
+      CancelLock.Owner != CurrentExecution)
     return usbError("cancel callback requires its active provider owner");
   const auto Key = Submission->Key;
   auto Plan = UsbIdle.planCompletion(Key, UsbIdleCompletionCause::Cancel);

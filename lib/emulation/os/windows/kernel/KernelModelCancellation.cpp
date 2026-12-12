@@ -105,6 +105,28 @@ llvm::Error KernelModel::releaseCancelSpinLock(uint64_t OldIRQL) {
   return llvm::Error::success();
 }
 
+bool KernelModel::isCancelCall(GuestCallToken Token, uint64_t IRP) const {
+  if (Token.Owner != GuestCallOwner::WDM)
+    return false;
+  const auto Call = IRPCalls.find(Token.ID);
+  return Call != IRPCalls.end() && Call->second.Kind == IRPCallKind::Cancel &&
+         Call->second.AwaitingCallback && Call->second.IRP == IRP;
+}
+
+void KernelModel::bindCancelCallback() {
+  // Re-entering the parent to save its context must not consume the child's
+  // lock. Scheduled cancellation has an invocation instead of a WDM token.
+  const auto &Active = Scheduler.active();
+  const bool Scheduled =
+      !CurrentGuestCall.ID && Active &&
+      Active->Kind == KernelScheduler::CallbackKind::WDMCancel &&
+      Active->Object == CancelLock.IRP;
+  if (!Scheduled && !isCancelCall(CurrentGuestCall, CancelLock.IRP))
+    return;
+  CancelLock.Owner = CurrentExecution;
+  CancelLock.CallbackExecution = CurrentExecution;
+}
+
 llvm::Expected<uint64_t> KernelModel::cancelIRP(uint64_t IRP) {
   auto *Request = requestForIRP(IRP);
   if (!Request || Request->Completed ||
@@ -145,7 +167,6 @@ llvm::Expected<uint64_t> KernelModel::cancelIRP(uint64_t IRP) {
   CancelLock.IRP = IRP;
   CancelLock.OldIRQL = OldIRQL;
   CancelLock.CallbackIRQL = OldIRQL;
-  CurrentIRQL = scheduler::DispatchLevel;
   return 0;
 }
 

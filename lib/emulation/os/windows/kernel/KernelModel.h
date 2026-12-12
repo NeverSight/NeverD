@@ -279,10 +279,8 @@ public:
             KernelScheduler::CallbackKind::SystemThread &&
         CurrentThreadKey == Scheduler.active()->ID)
       ApcStates.try_emplace(CurrentThreadKey, ApcState{1, 0});
-    if (CancelLock.Held && CancelLock.Callback && !CancelLock.Owner) {
-      CancelLock.Owner = Identity;
-      CancelLock.CallbackExecution = Identity;
-    }
+    if (CancelLock.Held && CancelLock.Callback && !CancelLock.Owner)
+      bindCancelCallback();
   }
   /// A synchronous nested callback retains its parent's process and memory
   /// authority while keeping its own execution and resource ownership.
@@ -1106,6 +1104,8 @@ private:
   std::map<uint64_t, uint64_t> WorkReferences;
   std::map<uint64_t, GuestCallToken> ScheduledModelContinuations;
   llvm::Error processRequestCancellations();
+  bool isCancelCall(GuestCallToken Token, uint64_t IRP) const;
+  void bindCancelCallback();
   llvm::Expected<uint64_t> acquireCancelSpinLock(uint64_t OldIRQL);
   llvm::Error releaseCancelSpinLock(uint64_t OldIRQL);
   llvm::Expected<uint64_t> cancelIRP(uint64_t IRP);
