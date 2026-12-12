@@ -13056,6 +13056,12 @@ in `ELFARM32ModeTest.OwnPLTBindingProvesOnlyUnreadArgumentGaps` has
 one definition that overwrites R1 and another that reads it. Both C
 routes must retain the unknown value diagnostic for the reader only.
 
+`ELFARM32ModeTest.OnlyAFrameGuardComparisonLeavesNoIntegerResult`
+checks the Thumb return contract on a stripped shared image. Both writers
+must keep the failure call and distinguish a guard from a result set after
+the comparison, a different global, exit or frame word, an observed result
+and a possible floating-point return.
+
 The 32-bit register-pair fixture separately checks that both C routes preserve
 an observed 64-bit return through a call on i386 (including PIC call/pop),
 ARM32, Thumb-1, and Thumb-2. Its edge and random-word oracles check the complete

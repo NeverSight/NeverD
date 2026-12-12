@@ -6410,6 +6410,15 @@ by the double it left in XMM0, and the return contracts read such a return
 as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
+
+On linked ARM32 ELF, a guard in R0 is only evidence for an unused
+integer result. The return analysis checks the imported guard, its
+entry-frame save, the reload at the same offset and an inequality edge
+to a terminal `__stack_chk_fail`. A caller that observes the result,
+a write to D0 or an existing register-pair result prevents this
+classification from making the function void. The check, memory
+operations and failure call remain in the generated program.
+
 A call remodeled to return a record in registers (`modelCallStructReturn`)
 hands each field to the reads after it until the next call that returns in or
 clobbers the field's register (`callClobbersRegister`), in the call's block

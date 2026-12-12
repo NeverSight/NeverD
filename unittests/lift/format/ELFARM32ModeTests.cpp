@@ -1228,7 +1228,7 @@ word_reader:
 .endm
 caller pass_pair, word_sink
 caller pass_words, word_reader
- )");
+)");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
@@ -1250,6 +1250,102 @@ caller pass_words, word_reader
       EXPECT_EQ(Body.find("__builtin_trap") != std::string::npos, Read) << Body;
       if (!Read)
         EXPECT_NE(Body.find(", 0, 0x17, 7)"), std::string::npos) << Body;
+    }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, OnlyAFrameGuardComparisonLeavesNoIntegerResult) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("guarded", R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3
+.text
+.thumb
+.macro guarded name, symbol, failure, result, offset
+.p2align 2
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r7, lr}
+  sub sp, #8
+  ldr r1, .Lsave_offset\@
+.Lsave_pc\@:
+  add r1, pc
+  ldr r1, [r1]
+  ldr r1, [r1]
+  str r1, [sp, #4]
+  ldr r1, [r0]
+  adds r1, #1
+  str r1, [r0]
+  str r1, [sp]
+  ldr r0, [sp, #\offset]
+  ldr r1, .Lcheck_offset\@
+.Lcheck_pc\@:
+  add r1, pc
+  ldr r1, [r1]
+  ldr r1, [r1]
+.if \result == 2
+  vmov.f64 d0, #1.0
+.endif
+  cmp r1, r0
+.if \result == 1
+  bne .Lfailed\@
+  movs r0, #17
+  add sp, #8
+  pop {r7, pc}
+.else
+  itt eq
+  addeq sp, #8
+  popeq {r7, pc}
+.endif
+.Lfailed\@:
+  bl \failure
+.p2align 2
+.Lsave_offset\@:
+  .long \symbol(GOT_PREL)-(.Lsave_pc\@+4-.)
+.Lcheck_offset\@:
+  .long \symbol(GOT_PREL)-(.Lcheck_pc\@+4-.)
+.size \name, .-\name
+.endm
+
+guarded bump_count, __stack_chk_guard, __stack_chk_fail, 0, 4
+guarded bump_value, __stack_chk_guard, __stack_chk_fail, 1, 4
+guarded other_global, other_guard, __stack_chk_fail, 0, 4
+guarded other_exit, __stack_chk_guard, abort, 0, 4
+guarded other_slot, __stack_chk_guard, __stack_chk_fail, 0, 0
+guarded fp_result, __stack_chk_guard, __stack_chk_fail, 2, 4
+guarded observed_guard, __stack_chk_guard, __stack_chk_fail, 0, 4
+
+.globl read_guard
+.type read_guard,%function
+.thumb_func
+read_guard:
+  push {r7, lr}
+  bl observed_guard
+  adds r0, #1
+  pop {r7, pc}
+.size read_guard, .-read_guard
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile", tmpFile("guarded.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    EXPECT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("void fp_result("), std::string::npos) << C.out;
+    EXPECT_NE(C.out.find("void bump_count("), std::string::npos) << C.out;
+    EXPECT_NE(C.out.find("__stack_chk_fail()"), std::string::npos) << C.out;
+    for (const char *Name : {"bump_value", "other_global", "other_exit",
+                             "other_slot", "observed_guard"}) {
+      const std::string Type = LLVM ? "uint32_t " : "int32_t ";
+      EXPECT_NE(C.out.find(Type + Name + "("), std::string::npos)
+          << Name << C.out;
     }
   }
 }

@@ -834,10 +834,11 @@ typed call argument printed.
   the optimized Thumb image, `luaH_get` and `luaH_getstr` each return
   one word. Their declarations still use `int32_t` for the returned
   pointer.
-- **ARM32 return width for the Lua parser's `statement`.** The source
-  routine returns `void`. On some paths its callers reach another call
-  before an explicit overwrite of R1. The current proof retains a
-  64-bit return. Check whether those callees actually consume R1.
+- **ARM32 return types outside optimized Thumb.** The optimized Thumb
+  parser's `statement` now returns `void` in both full-image and selected
+  HighC runs. The ARM-state and unoptimized variants still infer a single
+  word. A hard-float guard comparison can also coexist with a D0 result,
+  as in `luaL_optnumber`. Prove the floating-point result separately.
 - **Thumb table branches with an unproved selector range.** In optimized
   Lua, `propagatemark` and `str_pack` each have a TBH whose selector
   still lacks a proved domain. The C emitter stops at the indirect branch.

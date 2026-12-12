@@ -6,6 +6,11 @@
 
 #include "neverd/ir/med/MedStackGuard.h"
 
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 
 #include <optional>
@@ -152,6 +157,151 @@ MedStackGuard::MedStackGuard(const MedFunc &Func, Arch Target) {
     (void)Read;
     if (!ReadElsewhere.count(Key))
       Values.try_emplace(Key, 1);
+  }
+}
+
+MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image)
+    : MedStackGuard(Func, Image.Arch) {
+  if (Image.Arch != Arch::ARM || !Image.isELF() || Image.IsRelocatable ||
+      Func.Blocks.empty() || Image.ImportStubIndices.empty())
+    return;
+
+  // A compiler-generated comparison branches to a terminal failure call
+  // on mismatch. An arbitrary comparison of a global with a local is not
+  // evidence that the return register holds no result.
+  llvm::SmallDenseMap<int, va_t, 2> Failures;
+  for (const auto &Block : Func.Blocks) {
+    if (!Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
+        Block.Ops.empty())
+      continue;
+    const auto &Op = Block.Ops.back();
+    if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+      continue;
+    const auto Target = Op.Inputs[0].ConstVal;
+    const auto *Import = Image.findImportStubAt(Target);
+    if (Import && Import->Name == "__stack_chk_fail" &&
+        !Image.functionHasBytePatch(Target))
+      Failures.try_emplace(Block.Id, Block.StartAddr);
+  }
+  if (Failures.empty())
+    return;
+
+  // The integer comparison alone says nothing about a result in the
+  // floating-point bank or one recovered as a register pair.
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Word = TRI.integerReturnWordBytes();
+  if (!Func.MultiReturn.empty() ||
+      (Func.ReturnType && (Func.ReturnType->Kind != NdTypeKind::Int ||
+                           Func.ReturnType->Size > Word)))
+    return;
+  MedValueMap<const MedOp *> Defs;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == TRI.FPReturnReg)
+        return;
+      if (isValue(Op.Output))
+        Defs.try_emplace(medValueKey(Op.Output), &Op);
+    }
+  const auto Def = [&](const MedVar &V) -> const MedOp * {
+    if (!isValue(V))
+      return nullptr;
+    const auto It = Defs.find(medValueKey(V));
+    return It == Defs.end() ? nullptr : It->second;
+  };
+  const auto WordLoad = [&](const MedVar &V) -> const MedOp * {
+    const auto *Op = Def(V);
+    return Op && Op->Opcode == NdOp::LOAD && Op->NumInputs == 1 &&
+                   Op->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+                   Op->Output.Size == Word
+               ? Op
+               : nullptr;
+  };
+  const auto Constant = [&](const MedVar &V) -> std::optional<uint32_t> {
+    if (V.isConst())
+      return uint32_t(V.ConstVal);
+    const auto *Op = Def(V);
+    if (Op && Op->Opcode == NdOp::COPY && Op->NumInputs == 1 &&
+        Op->Inputs[0].isConst())
+      return uint32_t(Op->Inputs[0].ConstVal);
+    return std::nullopt;
+  };
+  // Linked Thumb code addresses the import slot with PC plus a signed
+  // literal. Only the relative offset can be read from the image. The GOT
+  // binding supplies identity, never the run-time value of either load.
+  const auto SlotOf = [&](const MedVar &V) -> std::optional<uint32_t> {
+    if (auto Slot = Constant(V))
+      return Slot;
+    const auto *Add = Def(V);
+    if (!Add || Add->Opcode != NdOp::INT_ADD || Add->NumInputs != 2 ||
+        Add->Output.Size != Word || !Add->Inputs[1].isConst())
+      return std::nullopt;
+    const auto *Load = WordLoad(Add->Inputs[0]);
+    if (!Load)
+      return std::nullopt;
+    const auto Literal = Constant(Load->Inputs[0]);
+    if (!Literal)
+      return std::nullopt;
+    const auto Offset = Image.readImmutableARMLiteral(*Literal, Word);
+    if (!Offset)
+      return std::nullopt;
+    return uint32_t(*Offset + Add->Inputs[1].ConstVal);
+  };
+  const auto Guard = [&](const MedVar &V) {
+    const auto *Load = WordLoad(V);
+    const auto *Pointer = Load ? WordLoad(Load->Inputs[0]) : nullptr;
+    if (!Pointer)
+      return false;
+    const auto Slot = SlotOf(Pointer->Inputs[0]);
+    if (!Slot)
+      return false;
+    const auto Bindings = Image.collectImportStorageSlot(*Slot);
+    const auto It = Bindings.Slots.find(*Slot);
+    return It != Bindings.Slots.end() && It->second.Addend == 0 &&
+           It->second.Name == "__stack_chk_guard";
+  };
+
+  EntryStackOffsetProof Frame(Func, Image.Arch, Image.abiFormat(),
+                              Func.EntryKind);
+  std::optional<int64_t> Saved;
+  for (const auto &Op : Func.Blocks.front().Ops)
+    if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+        Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        Guard(Op.Inputs[1])) {
+      Saved = Frame.offset(Op.Inputs[0]);
+      break;
+    }
+  if (!Saved || *Saved > -int64_t(Word))
+    return;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.Succs.size() != 2 || Block.Ops.empty())
+      continue;
+    const auto &Branch = Block.Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+        !Branch.Inputs[0].isConst() || !llvm::any_of(Block.Succs, [&](int Id) {
+          const auto It = Failures.find(Id);
+          return It != Failures.end() &&
+                 It->second == Branch.Inputs[0].ConstVal;
+        }))
+      continue;
+    const auto *Compare = Def(Branch.Inputs[1]);
+    if (!Compare || Compare->Opcode != NdOp::INT_NOTEQUAL ||
+        Compare->NumInputs != 2)
+      continue;
+    for (unsigned I : {0u, 1u}) {
+      const auto *Reload = WordLoad(Compare->Inputs[1 - I]);
+      if (!Reload || !Guard(Compare->Inputs[I]) ||
+          Frame.offset(Reload->Inputs[0]) != Saved)
+        continue;
+      for (const auto &Input : {Compare->Inputs[0], Compare->Inputs[1]})
+        Values.try_emplace(medValueKey(Input), 1);
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+            (Op.Inputs[0] == Compare->Inputs[0] ||
+             Op.Inputs[0] == Compare->Inputs[1]) &&
+            isValue(Op.Output))
+          Values.try_emplace(medValueKey(Op.Output), 1);
+      break;
+    }
   }
 }
 
