@@ -144,3 +144,101 @@ aeabi_ulmod_stack_thumb:
     add sp, #8
     pop {r4, pc}
     .size aeabi_ulmod_stack_thumb, .-aeabi_ulmod_stack_thumb
+
+// Thumb IT blocks whose skipped way drops what a register held: the
+// caller's value there is no argument.
+    .thumb
+    .globl it_skip_test_callee_thumb
+    .type it_skip_test_callee_thumb, %function
+    .thumb_func
+it_skip_test_callee_thumb:
+    ldrb r0, [r1, #4]
+    bx lr
+    .size it_skip_test_callee_thumb, .-it_skip_test_callee_thumb
+
+// `itt ne; ldrbne r3; tstne r3` tests r3 only where the load ran.
+    .globl it_skip_test_thumb
+    .type it_skip_test_thumb, %function
+    .thumb_func
+it_skip_test_thumb:
+    push {r4, lr}
+    ldr r1, [r0, #12]
+    cmp r1, #0
+    itt ne
+    ldrbne r3, [r1, #5]
+    tstne r3, #0x18
+    beq 1f
+    bl it_skip_test_callee_thumb
+1:  pop {r4, pc}
+    .size it_skip_test_thumb, .-it_skip_test_thumb
+
+    .globl it_skip_test_caller_thumb
+    .type it_skip_test_caller_thumb, %function
+    .thumb_func
+it_skip_test_caller_thumb:
+    push {r4, lr}
+    bl it_skip_test_thumb
+    pop {r4, pc}
+    .size it_skip_test_caller_thumb, .-it_skip_test_caller_thumb
+
+// The same test in a loop: what r3 held is merged only round the loop.
+    .globl it_skip_loop_thumb
+    .type it_skip_loop_thumb, %function
+    .thumb_func
+it_skip_loop_thumb:
+    push {r4, lr}
+1:  ldr r1, [r0, #12]
+    cmp r1, #0
+    itt ne
+    ldrbne r3, [r1, #5]
+    tstne r3, #0x18
+    beq 2f
+    ldr r0, [r0, #16]
+    bl it_skip_test_callee_thumb
+    b 3f
+2:  ldr r0, [r0, #20]
+3:  cmp r0, #0
+    bne 1b
+    pop {r4, pc}
+    .size it_skip_loop_thumb, .-it_skip_loop_thumb
+
+// A way that never touches r3 brings what it held to the exit as well.
+    .globl it_skip_exit_thumb
+    .type it_skip_exit_thumb, %function
+    .thumb_func
+it_skip_exit_thumb:
+    cmp r1, #0
+    beq 1f
+    cmp r0, #0
+    itt ne
+    ldrbne r3, [r0, #5]
+    tstne r3, #0x18
+    beq 1f
+    movs r0, #1
+1:  bx lr
+    .size it_skip_exit_thumb, .-it_skip_exit_thumb
+
+// lua_getlocal's `ite ne; ldrne r3; addeq r3, r0, #12`.
+    .globl ite_load_select_thumb
+    .type ite_load_select_thumb, %function
+    .thumb_func
+ite_load_select_thumb:
+    cmp r1, #0
+    ite ne
+    ldrne r3, [r1, #12]
+    addeq r3, r0, #12
+    ldr r0, [r3]
+    bx lr
+    .size ite_load_select_thumb, .-ite_load_select_thumb
+
+// Where the load is skipped the caller's r3 is returned: an argument.
+    .globl it_skip_keeps_r3_thumb
+    .type it_skip_keeps_r3_thumb, %function
+    .thumb_func
+it_skip_keeps_r3_thumb:
+    cmp r0, #0
+    it ne
+    ldrne r3, [r0, #5]
+    mov r0, r3
+    bx lr
+    .size it_skip_keeps_r3_thumb, .-it_skip_keeps_r3_thumb

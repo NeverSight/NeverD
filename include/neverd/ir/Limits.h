@@ -1096,6 +1096,11 @@ inline constexpr int kMaxBorrowedOutputBytes = 256;
 // lib/ir/high/HighVariableEdits.cpp
 inline constexpr int kMaxVariableEditNesting = 200;
 
+// lib/ir/med/pass/MedDominatedSelects.cpp
+/// Ways foldUnobservedPhiArms walks on from one PHI arm before it takes what
+/// the arm brings as observed.
+inline constexpr unsigned kUnobservedArmWalkBlocks = 64;
+
 } // namespace neverd::limits::ir
 
 #endif // NEVERD_IR_LIMITS_H

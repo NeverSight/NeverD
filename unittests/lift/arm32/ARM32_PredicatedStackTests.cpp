@@ -209,6 +209,24 @@ std::string definitionBody(const std::string &Source, const std::string &Name) {
   return {};
 }
 
+/// The count of parameters the definition of \p Name in \p Source takes,
+/// or -1 where nothing defines it.
+int parameterCount(const std::string &Source, const std::string &Name) {
+  for (size_t At = Source.find(" " + Name + "("); At != std::string::npos;
+       At = Source.find(" " + Name + "(", At + 1)) {
+    const size_t LineEnd = Source.find('\n', At);
+    if (LineEnd == std::string::npos || LineEnd == 0 ||
+        Source[LineEnd - 1] != '{')
+      continue;
+    const size_t Open = At + Name.size() + 2;
+    const std::string List = Source.substr(Open, Source.find(')', Open) - Open);
+    if (List.empty() || List == "void")
+      return 0;
+    return 1 + static_cast<int>(std::count(List.begin(), List.end(), ','));
+  }
+  return -1;
+}
+
 TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
   auto ImageOrErr = loadBinary(std::filesystem::path(TEST_OBJ_DIR) /
                                "test_predicated_pop_arm.o");
@@ -291,6 +309,46 @@ TEST(ARM32PredicatedStack, PredicatedReturnsDecompileWithoutTraps) {
   const std::string Body = definitionBody(Source, "pred_it_skip_select_thumb");
   EXPECT_EQ(Body.find("arg2"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("arg3"), std::string::npos) << Body;
+}
+
+// What a Thumb IT block's skipped way leaves in a register is no argument
+// where nothing reads it there: `itt ne; ldrbne r3, [r1, #5]; tstne r3,
+// #0x18` tests r3 only where it loaded it, and `ite ne; ldrne r3, [r1,
+// #12]; addeq r3, r0, #12` selects r0 + 12 where the load is skipped, also
+// round a loop and on another way to the exit.
+TEST(ARM32PredicatedStack, AnITBlockSkippedWayTakesNoArgument) {
+  auto ImageOrErr = loadBinary(std::filesystem::path(TEST_OBJ_DIR) /
+                               "test_predicated_pop_arm.o");
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  const BinaryImage &Img = *ImageOrErr;
+  const std::pair<const char *, int> Expected[] = {
+      {"it_skip_test_thumb", 1},
+      {"it_skip_test_caller_thumb", 1},
+      {"it_skip_loop_thumb", 1},
+      {"it_skip_exit_thumb", 2},
+      {"ite_load_select_thumb", 2},
+      // Where the load is skipped the caller's r3 is returned.
+      {"it_skip_keeps_r3_thumb", 4}};
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  for (const auto &[Name, Count] : Expected) {
+    const Symbol *Sym = Img.findSymbol(Name);
+    ASSERT_NE(Sym, nullptr) << Name;
+    Opts.OnlyFunctionEntries.insert(Sym->Addr);
+  }
+  const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
+  for (const auto &[Name, Count] : Expected)
+    EXPECT_EQ(parameterCount(Source, Name), Count) << Name << "\n" << Source;
 }
 
 } // namespace

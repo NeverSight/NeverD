@@ -823,16 +823,11 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
-- **Thumb: a register only the skipped way of an IT block keeps stays a
-  parameter.** `ite ne; ldrne r3, [r5, #0xc]; addeq r3, r0, #0xc` (a clang
-  Thumb Lua's `lua_getlocal`, `lua_setlocal`) guards the load and selects
-  r0 + 12 where the guard skips it. The MedIR body reads nothing of the old
-  R3 (`foldUnobservedPhiArms`), but ARM parameters follow the call-graph
-  register summary, whose liveness still reads R3 on the skipped way: the
-  definition keeps an unused placeholder and its callers pass 0. Lifting an
-  IT block as one if/else (its then and else instructions on two paths,
-  with no guard and no select) would remove both; otherwise the summary's
-  liveness needs the same edge rule.
+- **Thumb: an outgoing tail call keeps an extra incoming register.** In
+  clang's optimized Thumb Lua, `lua_setlocal` takes three parameters after
+  the IT-block fold. `lua_getlocal` still takes four. Its NULL-debug-record
+  path tail-calls the three-parameter `luaF_getlocalname`. Check which
+  outgoing registers the tail-call summary observes on that path.
 - **ARM: a call through the PLT to the image's own routine is opaque.**
   A clang Thumb Lua calls its own exported `luaL_optinteger` and
   `lua_pushinteger` through their PLT entries, which get no summary:
