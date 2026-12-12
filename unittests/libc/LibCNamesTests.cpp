@@ -1686,3 +1686,16 @@ TEST(ReturnsDoubleWord, TakesTheTargetWord) {
   EXPECT_FALSE(returnsDoubleWord("__popcountti2", 8));
   EXPECT_FALSE(returnsDoubleWord("strcmp", 8));
 }
+
+TEST(ReturnsDoubleWord, ArmRuntimeDoubleResultsUseTheCorePair) {
+  for (const char *Name :
+       {"__aeabi_i2d", "__aeabi_ui2d", "__aeabi_l2d", "__aeabi_ul2d",
+        "__aeabi_f2d", "__aeabi_dadd", "__aeabi_dsub", "__aeabi_drsub",
+        "__aeabi_dmul", "__aeabi_ddiv"}) {
+    EXPECT_TRUE(returnsDoubleWord(Name, 4)) << Name;
+    EXPECT_FALSE(returnsDoubleWord(Name, 8)) << Name;
+  }
+  EXPECT_FALSE(returnsDoubleWord("__aeabi_d2f", 4));
+  EXPECT_FALSE(returnsDoubleWord("__aeabi_dcmpeq", 4));
+  EXPECT_FALSE(returnsDoubleWord("__aeabi_l2d_extra", 4));
+}

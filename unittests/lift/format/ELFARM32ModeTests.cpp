@@ -1191,6 +1191,131 @@ callee:
   EXPECT_EQ(Image->Mode, InstructionMode::MixedARMThumb);
 }
 
+// Runtime helpers use base PCS words even in a hard-float caller. Make
+// all four core registers available so every unused lane is observable.
+TEST_F(ELFARM32ModeTest, RuntimeHelperCallsRespectCoreWordCounts) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("runtime_words", R"(
+.syntax unified
+.arch armv7-a
+.eabi_attribute 28, 1  @ Tag_ABI_VFP_args
+.text
+.macro probe name, target
+.globl \name
+.type \name,%function
+\name:
+  push {r4, lr}
+  movs r0, #1
+  movs r1, #2
+  movs r2, #3
+  movs r3, #4
+  bl \target
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+.thumb
+probe from_long, __aeabi_l2d
+probe to_long, __aeabi_d2lz
+probe from_int, __aeabi_i2d
+probe from_single, __aeabi_f2d
+probe compare_single, __aeabi_fcmplt
+.arm
+probe shift_pair, __aeabi_llsl
+probe add_pair, __aeabi_dadd
+probe other, __aeabi_l2d_extra
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("runtime_words.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (const char *Call :
+         {"__aeabi_l2d(1, 2)", "__aeabi_d2lz(1, 2)", "__aeabi_i2d(1)",
+          "__aeabi_f2d(1)", "__aeabi_fcmplt(1, 2)", "__aeabi_llsl(1, 2, 3)",
+          "__aeabi_dadd(1, 2, 3, 4)", "__aeabi_l2d_extra(1, 2, 3, 4)"})
+      EXPECT_NE(C.out.find(Call), std::string::npos) << Call << "\n" << C.out;
+  }
+}
+
+// No instruction reads the high word between the two imports. Both
+// words still feed the addition, whose high word alone reaches the caller.
+// A local body that writes only r0 cannot promise a second word by name.
+TEST_F(ELFARM32ModeTest, RuntimePairReachesTheNextCallThroughThePLT) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("runtime_pair", R"(
+.syntax unified
+.arch armv7-a
+.eabi_attribute 28, 1  @ Tag_ABI_VFP_args
+.text
+.thumb
+.macro chain name, source
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  movs r0, #7
+  bl \source
+  movs r2, #0
+  movs r3, #0
+  bl __aeabi_dadd
+  mov r0, r1
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+chain chain_ok, __aeabi_i2d
+chain chain_other, __aeabi_i2d_extra
+chain chain_single, __aeabi_i2f
+.globl __aeabi_ui2d
+.type __aeabi_ui2d,%function
+.thumb_func
+__aeabi_ui2d:
+  movs r0,#9
+  bx lr
+.size __aeabi_ui2d, .-__aeabi_ui2d
+chain chain_local, __aeabi_ui2d
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ELFMetadata);
+  ASSERT_TRUE(Image->ELFMetadata->Flags & llvm::ELF::EF_ARM_ABI_FLOAT_HARD);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("runtime_pair.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (std::string_view Name :
+         {"chain_ok", "chain_other", "chain_single", "chain_local"}) {
+      SCOPED_TRACE(Name);
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find("__aeabi_dadd("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
+                Name == "chain_ok")
+          << Body;
+      if (Name == "chain_ok") {
+        EXPECT_NE(Body.find("__aeabi_i2d(7)"), std::string::npos) << Body;
+        const std::string_view High = LLVM ? ".field_1" : ">> 32";
+        const auto First = Body.find(High);
+        ASSERT_NE(First, std::string::npos) << Body;
+        EXPECT_NE(Body.find(High, First + High.size()), std::string::npos)
+            << Body;
+      }
+    }
+  }
+}
+
 // An unknown r4 is passed in r0 ahead of two actual arguments. A callee
 // can ignore it only if no byte is observed and its return cannot carry
 // the incoming r0 back to the caller.

@@ -846,6 +846,25 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       if (MF.ReturnType && MF.ReturnType->Kind == NdTypeKind::Int &&
           MF.ReturnType->Size == 2 * TRI.PointerSize)
         I64RetCallees.insert(MF.Entry);
+    // The base PCS result of an imported Arm runtime helper can feed
+    // the next call without an explicit read of either word. Keep local
+    // definitions subject to the return proof above, even behind a stub.
+    if (Img.Arch == Arch::ARM) {
+      const auto &Sources = Result.callArgumentSources();
+      for (va_t Target : llvm::make_first_range(Img.ImportStubIndices)) {
+        const Import *Stub = Img.findImportStubAt(Target);
+        if (!Stub)
+          continue;
+        const auto Name = cNameOfSymbol(Stub->Name, Img.Format, Img.Arch);
+        if (!Name.starts_with("__aeabi_") ||
+            !libc::returnsDoubleWord(Name, TRI.integerReturnWordBytes()) ||
+            Img.functionHasBytePatch(Target))
+          continue;
+        const auto Source = Sources.find(Stub->IATAddr);
+        if (Source == Sources.end() || Source->second == Stub->IATAddr)
+          I64RetCallees.insert(Target);
+      }
+    }
     if (!I64RetCallees.empty()) {
       // Re-lift every DIRECT caller of an i64 callee from LowIR with the
       // i64-callee set known, so the call is modeled as defining the EDX:EAX

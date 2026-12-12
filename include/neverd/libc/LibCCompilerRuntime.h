@@ -20,8 +20,9 @@
 
 namespace neverd::libc {
 
-/// The Arm run-time ABI's integer division helpers, each of a dividend and
-/// a divisor.  Names are canonical, without their leading underscores.
+/// Arm run-time ABI helpers use the base procedure call standard, including
+/// the floating-point helpers in a VFP build. Count core register words.
+/// Names are canonical, without their leading underscores.
 inline constexpr auto kCompilerRuntimeArity = std::to_array<LibCArityEntry>({
     // Two words.  A compiler calls them with whatever it last left in R2 and
     // R3, which they never read.  The divmod forms return the quotient in R0
@@ -35,6 +36,56 @@ inline constexpr auto kCompilerRuntimeArity = std::to_array<LibCArityEntry>({
     // LowToMedConverter::modelArmDivModCalls models.
     {"aeabi_ldivmod", {4, 0}},
     {"aeabi_uldivmod", {4, 0}},
+    // Integer shifts take a register pair and a single count.
+    {"aeabi_llsl", {3, 0}},
+    {"aeabi_llsr", {3, 0}},
+    {"aeabi_lasr", {3, 0}},
+    // Other binary operations on long longs take two pairs.
+    {"aeabi_lmul", {4, 0}},
+    {"aeabi_lcmp", {4, 0}},
+    {"aeabi_ulcmp", {4, 0}},
+    // Conversions consume the width of the input alone.
+    {"aeabi_i2d", {1, 0}},
+    {"aeabi_ui2d", {1, 0}},
+    {"aeabi_i2f", {1, 0}},
+    {"aeabi_ui2f", {1, 0}},
+    {"aeabi_f2iz", {1, 0}},
+    {"aeabi_f2uiz", {1, 0}},
+    {"aeabi_f2lz", {1, 0}},
+    {"aeabi_f2ulz", {1, 0}},
+    {"aeabi_f2d", {1, 0}},
+    {"aeabi_l2d", {2, 0}},
+    {"aeabi_ul2d", {2, 0}},
+    {"aeabi_l2f", {2, 0}},
+    {"aeabi_ul2f", {2, 0}},
+    {"aeabi_d2iz", {2, 0}},
+    {"aeabi_d2uiz", {2, 0}},
+    {"aeabi_d2lz", {2, 0}},
+    {"aeabi_d2ulz", {2, 0}},
+    {"aeabi_d2f", {2, 0}},
+    // Binary arithmetic and comparisons returning a value in core registers.
+    {"aeabi_fadd", {2, 0}},
+    {"aeabi_fsub", {2, 0}},
+    {"aeabi_frsub", {2, 0}},
+    {"aeabi_fmul", {2, 0}},
+    {"aeabi_fdiv", {2, 0}},
+    {"aeabi_fcmpeq", {2, 0}},
+    {"aeabi_fcmplt", {2, 0}},
+    {"aeabi_fcmple", {2, 0}},
+    {"aeabi_fcmpge", {2, 0}},
+    {"aeabi_fcmpgt", {2, 0}},
+    {"aeabi_fcmpun", {2, 0}},
+    {"aeabi_dadd", {4, 0}},
+    {"aeabi_dsub", {4, 0}},
+    {"aeabi_drsub", {4, 0}},
+    {"aeabi_dmul", {4, 0}},
+    {"aeabi_ddiv", {4, 0}},
+    {"aeabi_dcmpeq", {4, 0}},
+    {"aeabi_dcmplt", {4, 0}},
+    {"aeabi_dcmple", {4, 0}},
+    {"aeabi_dcmpge", {4, 0}},
+    {"aeabi_dcmpgt", {4, 0}},
+    {"aeabi_dcmpun", {4, 0}},
 });
 
 } // namespace neverd::libc

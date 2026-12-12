@@ -205,7 +205,7 @@ const char *headerOfDataObject(std::string_view Name);
 const char *typeOfDataObject(std::string_view Name);
 
 /// Whether the compiler runtime routine C name \p Name returns a double-word
-/// integer in a register pair on a target of \p WordBytes registers
+/// result in core registers on a target of \p WordBytes registers
 /// (CompilerRuntimeDoubleWord.def): `__udivdi3` on a 32-bit target, and
 /// `__udivti3` on a 64-bit one.
 bool returnsDoubleWord(std::string_view Name, unsigned WordBytes);
