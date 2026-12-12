@@ -8,6 +8,7 @@
 
 #include "neverd/sbf/SBFIR.h"
 #include "neverd/sbf/runtime/SBFSemantics.h"
+#include "neverd/sbf/runtime/SBFSyscalls.h"
 #include "neverd/sbf/solana/SBFPubkey.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/SHA256.h"
@@ -78,6 +79,22 @@ public:
                     I.Immediate,
                     semanticTraits(*I.Info, Program.Low.TheVersion).Immediate);
       observeBytes(Before(I.Dst) + I.Offset, Width, Value);
+    } else if (I.Call == CallKind::Syscall && I.Syscall) {
+      // Only the write windows affect prior observations. The trace does not
+      // observe the bytes written by the host, even for a copy.
+      for (const auto &Window : getSyscallMemory(I.Syscall->ID)) {
+        if (Window.Access != SyscallMemoryAccess::Write)
+          continue;
+        const uint64_t Base = Before(argumentRegister(Window.Argument));
+        if (const auto Bytes = Window.fixedBytes())
+          invalidate(Base, *Bytes);
+        else if (const auto Length = Window.lengthArgument())
+          invalidate(Base, Before(argumentRegister(*Length)));
+        else {
+          Known.clear();
+          return;
+        }
+      }
     } else if (I.Info->isCall() || I.Info->isExit()) {
       if (I.Call == CallKind::Syscall ||
           (I.Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
@@ -138,6 +155,8 @@ private:
   }
 
   void invalidate(uint64_t Address, uint64_t Width) {
+    if (!Width)
+      return;
     if (Address > UINT64_MAX - Width) {
       Known.clear();
       return;

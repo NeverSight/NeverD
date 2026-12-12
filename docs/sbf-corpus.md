@@ -126,7 +126,11 @@ The report gives the trace digest and row, plus `register` for one register
 or `registers` for several. The optional comma-separated `--origin-words`
 selects scratch addresses. Each reported word requires eight observed bytes.
 Completed loads and stores can contribute different bytes, with newer
-observations replacing the bytes they cover. Host calls clear scratch facts.
+observations replacing the bytes they cover. For a resolved host call, the
+runtime syscall table and the recorded arguments identify its write ranges.
+Overlapping words are discarded, even for a one-byte overlap. A zero-length
+write discards nothing. Unresolved host effects, unbounded writes and wrapping
+ranges clear all scratch facts. A host copy does not certify its destination.
 Guest frame transitions invalidate the affected frame, or all scratch facts
 when the frame bounds are unknown. Only the selected registers and surviving
 complete words carry into the route. Its subsequent conditions can differ
