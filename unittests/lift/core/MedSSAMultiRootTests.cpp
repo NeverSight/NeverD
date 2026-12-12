@@ -1366,6 +1366,27 @@ TEST(MedCxxContinuationFrame, CatchResumeAndNormalPathAddressTheSameLocal) {
   EXPECT_EQ(Loads, 2u);
 }
 
+TEST(MedCxxContinuationFrame, CatchResumeKeepsAJumpToASharedEpilogue) {
+  auto Image = makeFixedSEHFrameImage();
+  auto &Code = Image.Segments.front().Data;
+  Code[0x20] = 0xeb; // jmp 0x30, the ordinary return path.
+  Code[0x21] = 0x0e;
+  auto Low = makeFixedCxxContinuationFrame(Image);
+  auto Med = LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+  ASSERT_TRUE(verifyMedFunc(Med, "cxx-jump-continuation"));
+  const auto Resume = llvm::find_if(Med.Blocks, [&](const MedBlock &Block) {
+    return Block.StartAddr == Low.Entry + 0x20;
+  });
+  ASSERT_NE(Resume, Med.Blocks.end());
+  ASSERT_EQ(Resume->Succs.size(), 1u);
+  const auto &Epilogue = Med.Blocks[Resume->Succs.front()];
+  EXPECT_EQ(Epilogue.StartAddr, Low.Entry + 0x30);
+  const auto Load = llvm::find_if(
+      Epilogue.Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::LOAD; });
+  ASSERT_NE(Load, Epilogue.Ops.end());
+  EXPECT_EQ(entrySPOffset(Med, Load->Inputs[0]), -100);
+}
+
 TEST(MedCxxContinuationFrame, ProtectedSourcesFollowCompactedBlockIdentities) {
   for (bool Synchronous : {false, true}) {
     SCOPED_TRACE(Synchronous);

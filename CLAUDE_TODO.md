@@ -1291,10 +1291,11 @@ Open, in order:
 - **Windows MSVC lane, after run 48624205045's fixes.** Open until the next
   run shows them, with the C the test now prints: HighC /Od programs that
   crash with 0xC0000005 (TranslatedThrows FH3 and FH4, CleanupsAndARethrow,
-  ClassCatches), the /O2 FH4 ladder's `handler also has an ordinary entry
-  role` (the message now names the decoded blocks that enter it), and the
-  Rust fixture's HighC reference to `core::ptr::drop_in_place<...>` by the
-  PDB's name, which no object defines.
+  ClassCatches), and the Rust fixture's HighC reference to
+  `core::ptr::drop_in_place<...>` by the PDB's name, which no object defines.
+  The /O2 FH4 ladder now retains the catch continuations that jump to a
+  shared epilogue. On the MSVC input from run 48924124207, both views of
+  `ladder` and `nested` compile for Windows x64. Native execution is pending.
 - **LLVM C: an unwind action no symbol names.** In a single function's unit
   LLVM C refuses an FH4 destructor-object action whose function the unit
   does not define and no stated symbol names (`the unwind action at ... is
