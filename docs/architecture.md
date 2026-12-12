@@ -14157,6 +14157,18 @@ contract before SSA construction even if the next call consumes both
 words without an intervening instruction. A binding to a local definition
 still requires proof from its body.
 
+For ordinary scalar math imports the image selects the calling convention.
+The base AAPCS32 convention passes a leading double in two consecutive words.
+`aapcs32FloatingArgumentWords` supplies the same physical count to the
+prototype and call recovery passes. A call reads its outgoing stack slots
+even when the caller never reloads them. This keeps the third argument of
+`fma` live. Both halves must be available before MedIR can form a double.
+The VFP variant retains its floating registers. Each mixed call restores
+source order even when LLVM reuses an existing declaration. For example,
+`ldexp` takes its integer exponent in `r2` under the base convention and
+in `r0` with VFP. A floating result such as `atof` also follows the image
+convention even though its only argument is a pointer.
+
 When a GNU large-file declaration returns an `off64_t`, LLVM C preserves
 the scalar's bits in a two-word LLVM result with a single bit cast.
 `LibCLargeFile.def` distinguishes `ftello64` and `lseek64` from functions
@@ -15782,12 +15794,21 @@ the proof.
 
 A linked ARM32 PLT entry can also identify the local definition whose
 integer result an instruction reads. Demand crosses this binding only
-when the straight-line continuation reads both original register words.
-A loop merge or arguments implicit at a later call cannot establish it.
+when the caller reads both original register words. Once it reads `r0`,
+it may read `r1` after a conditional branch on the physical fallthrough
+edge if that block has a single predecessor and the high word survives.
+A loop merge or arguments implicit at a later call cannot establish demand.
 Every return of the definition still has to satisfy the pair proof. At
 another call to the same stub the high word may be tested before a branch
 whose successors read the halves. A matching physical read lets that
-caller model the pair before SSA. Other callers keep their own evidence.
+caller model the pair before SSA.
+
+A wrapper can preserve the result of an independently verified local PLT
+call across an error check. This requires a caller that stores both words
+together and an unbroken path from the provider to the return. A register
+write, a merge or an intervening call blocks forwarding. Once verified,
+the wrapper also supplies both words to a caller that immediately passes
+them to another function.
 
 The high register is caller-saved, so nothing else of the caller's can be
 there, and the callee's body must still confirm the pair: a callee that
