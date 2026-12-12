@@ -124,14 +124,13 @@ TEST(GoEHCorpus, DeclaresEveryPclnTabGeneration) {
     Architectures.insert(Expectation.ExpectedArch);
     BuildModes.insert(Expectation.BuildMode);
   }
-  EXPECT_EQ(Generations, (std::set<std::string>{"go1.2", "go1.16", "go1.18",
-                                                "go1.20"}));
-  EXPECT_EQ(Formats, (std::set<BinaryFormat>{BinaryFormat::ELF,
-                                             BinaryFormat::COFF,
-                                             BinaryFormat::MachO}));
+  EXPECT_EQ(Generations,
+            (std::set<std::string>{"go1.2", "go1.16", "go1.18", "go1.20"}));
+  EXPECT_EQ(Formats,
+            (std::set<BinaryFormat>{BinaryFormat::ELF, BinaryFormat::COFF,
+                                    BinaryFormat::MachO}));
   EXPECT_EQ(Architectures, (std::set<Arch>{Arch::X64, Arch::AArch64}));
-  EXPECT_EQ(BuildModes,
-            (std::set<std::string>{"exe", "pie", "c-shared"}));
+  EXPECT_EQ(BuildModes, (std::set<std::string>{"exe", "pie", "c-shared"}));
 }
 
 // A Go image publishes nothing else: it carries no exception directory for its
@@ -175,15 +174,14 @@ TEST(GoEHCorpus, LocatesPclnTabWhereTheLinkerLeftIt) {
     EXPECT_EQ(Module.PtrSize, Expectation.PclnTabPointerSize);
     EXPECT_EQ(Module.FunctionCount, Expectation.PclnTabFunctionCount);
 
-    const Section *Table =
-        Image->getSectionByName(Expectation.PclnTabSection);
+    const Section *Table = Image->getSectionByName(Expectation.PclnTabSection);
     if (!Table) {
       ADD_FAILURE() << "no section named " << Expectation.PclnTabSection;
       continue;
     }
     EXPECT_TRUE(Table->contains(Module.PcHeaderVA))
-        << "pcHeader 0x" << llvm::utohexstr(Module.PcHeaderVA)
-        << " is outside " << Expectation.PclnTabSection;
+        << "pcHeader 0x" << llvm::utohexstr(Module.PcHeaderVA) << " is outside "
+        << Expectation.PclnTabSection;
     if (Expectation.PclnTabAtSectionStart)
       EXPECT_EQ(Module.PcHeaderVA, Table->VA);
     else

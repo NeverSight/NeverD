@@ -1749,15 +1749,12 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     OmitCleanupRetTo.insert(nullptr);
     {
       llvm::SaveAndRestore<bool> Inside(InLexicalFinally, true);
-      const auto LastWritten =
-          llvm::find_if(llvm::reverse(Clause.Body),
-                        [&](const llvm::BasicBlock *BB) {
-                          return !writesNoBlock(*BB);
-                        });
+      const auto LastWritten = llvm::find_if(
+          llvm::reverse(Clause.Body),
+          [&](const llvm::BasicBlock *BB) { return !writesNoBlock(*BB); });
       llvm::SaveAndRestore<const llvm::BasicBlock *> Last(
-          LexicalFinallyLast, LastWritten == Clause.Body.rend()
-                                  ? nullptr
-                                  : *LastWritten);
+          LexicalFinallyLast,
+          LastWritten == Clause.Body.rend() ? nullptr : *LastWritten);
       llvm::SaveAndRestore<std::string> End(LexicalFinallyEnd, std::string());
       ++Indent;
       WriteBody();
