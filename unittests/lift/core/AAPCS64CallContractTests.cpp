@@ -1225,6 +1225,14 @@ TEST(AAPCS64CallContract, AFunctionTakingResultStorageKeepsANativeEntry) {
     // The symbol names an entry that takes the storage in X8 and hands it
     // to the body in the register the body's C takes it in, X1; the caller
     // calls the body, as C calls it.
+    llvm::SmallVector<llvm::StringRef> Lines;
+    llvm::StringRef(Source).split(Lines, '\n');
+    const auto Body = llvm::find_if(Lines, [](llvm::StringRef Line) {
+      return Line.contains(" neverd_x8_body_fill_pair(") &&
+             Line.trim().ends_with("{");
+    });
+    ASSERT_NE(Body, Lines.end()) << Source;
+    EXPECT_TRUE(Body->starts_with("static __attribute__((used)) ")) << Source;
     EXPECT_NE(Source.find("#if __neverd_aarch64_x8"), std::string::npos)
         << Source;
     EXPECT_NE(Source.find("mov x1, x8\\n\\tb \" __neverd_x8_symbol("

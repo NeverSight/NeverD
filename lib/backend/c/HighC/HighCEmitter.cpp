@@ -2437,6 +2437,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     bool Refused = false;
     if (!aarch64ResultEntryRegister(Function, Refused))
       return;
+    OS << "static ";
     if (Function.DoesNotReturn)
       OS << "_Noreturn ";
     OS << declaredAs(ReturnType,

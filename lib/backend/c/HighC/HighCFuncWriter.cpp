@@ -7178,6 +7178,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
           declaredAs(ReturnType, EntryDeclarator + ")"), ResultEntryName,
           *ResultRegister, FName, DeclaredParameters,
           ReturnType && ReturnType->Kind != NdTypeKind::Void);
+    // The native entry refers to this private body by its assembly name.
+    if (ResultRegister)
+      OS << "static __attribute__((used)) ";
     OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
     if (Func.AArch64SVEContextRestore) {
       writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);

@@ -10371,8 +10371,10 @@ LLVM C and HighC's plain form, states the native boundary where it is built
 for AArch64 (`__neverd_aarch64_x8`, `AArch64ResultStorageC.h`). A function
 that takes the storage keeps its symbol for a native entry, a naked function
 that moves X8 to the register its C takes the storage in and branches to its
-body, `neverd_x8_body_` and the function's name, which the unit's own direct
-calls call. A call that hands the storage to code that is no such body (an
+body, whose name starts with `neverd_x8_body_`. Direct calls in the same
+translation unit can call the body. Its C definition has internal linkage and
+carries `__attribute__((used))` so the compiler retains the branch target even
+when the naked entry supplies its only reference. A call that hands the storage to code that is no such body (an
 import, a function the unit leaves out, a call through a pointer) passes it in
 X8 through `neverd_aarch64_call_with_result` (`neverd_abi.h`,
 `neverd_abi_aarch64.S`), which moves the storage to X8 and the callee's
