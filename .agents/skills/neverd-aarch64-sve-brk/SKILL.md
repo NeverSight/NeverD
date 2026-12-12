@@ -73,6 +73,13 @@ row contents, and a canary at the buffer end. Test the table path both
 taken and skipped on an emulator with SME2 support. A working ZA path alone
 does not demonstrate ZT0 support.
 
+For inlined matrix transfers around calls, check the kernel's declared
+`void (void)` entry, all decoded boundaries, both paths of each alternative
+and the last branch (which can jump back into the body). Reject static keys,
+byte patches and unowned gaps. Relink the physical frame at its original VA
+and compare the full ELF extent plus each normalized alternatives record.
+Count this as physical replay, not as a recovered portable C matrix ABI.
+
 ```sh
 python3 scripts/build.py "$build_dir" --target NeverDAArch64DecodeValidityTests NeverDAArch64SVEPredicateTests
 ctest --test-dir "$build_dir" -C Release --no-tests=error --output-on-failure \

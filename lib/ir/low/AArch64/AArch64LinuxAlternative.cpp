@@ -30,11 +30,14 @@ aarch64LinuxAlternativesFrom(const BinaryImage &Image, va_t Address) {
 
 bool aarch64LinuxAlternativeIsCurrent(const BinaryImage &Image,
                                       const AArch64LinuxAlternative &Alt) {
+  if (Image.BytePatchRanges.empty())
+    return true;
   const auto &Kernel = *Image.AArch64LinuxKernel;
-  return Image.BytePatchRanges.empty() ||
-         (!Image.hasBytePatchIn(Alt.Site, Alt.Size) &&
-          !Image.hasBytePatchIn(Alt.Replacement, Alt.Size) &&
-          !Image.hasBytePatchIn(Kernel.TableStart, Kernel.TableSize));
+  const auto [Callback, Extent] = Kernel.NopCallback;
+  const auto Size = Extent && Alt.Replacement == Callback ? Extent : Alt.Size;
+  return !Image.hasBytePatchIn(Alt.Site, Alt.Size) &&
+         !Image.hasBytePatchIn(Alt.Replacement, Size) &&
+         !Image.hasBytePatchIn(Kernel.TableStart, Kernel.TableSize);
 }
 
 void liftLinuxAlternative(const AArch64LinuxAlternative &Alt,

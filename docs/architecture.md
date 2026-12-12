@@ -3121,7 +3121,11 @@ SME2 ZT0 loads and stores. `A64_SmeStateTransfer` keeps the instruction
 word, the base and, for ZA, the W selector. Its side effect includes the
 physical matrix or table and memory. Neither is a Z register or a scalar.
 Only a proven movable context can project these effects as one body; the
-ordinary call ABI cannot carry them. Other ZA tile forms remain unsupported.
+ordinary call ABI cannot carry them. A kernel `void (void)` context that
+transfers matrix state around calls keeps its physical frame, labels and
+alternatives together. Require complete contiguous instruction boundaries
+inside the symbol and a terminal exit. A byte patch, static key or unknown
+entry contract prevents this projection. Other ZA tile forms remain unsupported.
 
 Serial and sharded LLVM pipelines both return semantic refusals through the
 pipeline result without publishing a partial module or source map.
@@ -18512,8 +18516,12 @@ where a block the optimizer removes leaves no address at all.
 `freeze` prints as its operand when the operand has one bit pattern in C
 whatever LLVM says of it (`freezeHasDefinedCProjection`): the wrapping integer
 operations, bounded shifts, funnel shifts and byte or bit reversals, loads, a
-call's result or one member of it, the result of assembly, and an address
-constant. A division or remainder asks nothing of its divisor, which LLVM
+call's result or one member of it, and an address constant. A compare-exchange
+pair or either field reuses the single captured exchange after checking the
+expected and replacement values. An AArch64 system-register read needs the
+exact side-effecting MRS template and output constraints; arbitrary inline
+assembly is not evidence of a defined result. A division or remainder asks
+nothing of its divisor, which LLVM
 makes immediate undefined behavior when poison or zero, as C does: only the
 dividend can be the poison a freeze defines. A signed one also needs the
 dividend to be LLVM's own value or the divisor known not to be -1, since the
@@ -23412,6 +23420,25 @@ of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
 
+For a one-word direct branch, a callback record naming the exact executable
+entry of `alt_cb_patch_nops` with zero replacement length supplies the NOP
+arm. Strip the callback flag, not the capability. The callback itself is
+code, not replacement storage. Keep both successors even when the unchanged
+branch exits the function. Where the paths rejoin before a switch guard,
+earlier edge filters can leave a merge in the index and a single live-in
+in the comparison. Match only when every arm carries that same live-in.
+
+A large linked image can have more data pointers than one module ownership
+scan can visit. If the table bounds are complete, index the image's pointer
+targets once on demand and query the closed interval including one-past.
+Retain the originating slot for every alias. The same owner, write and escape
+checks apply; unreadable fields or exhausted work still block publication.
+No section name substitutes for read-only mapping evidence. A relocated
+trace event class system pointer can identify a separate object immediately
+after the complete table envelope, even for individually described slots.
+Require the named object, its exact NUL-terminated system string, the class
+and the matching relocated probe. This does not exempt any other alias.
+
 For non-EFI files, the little-endian arm64 Image header, reserved fields,
 allocation and in-file boot branch take precedence over a COFF machine-zero
 guess. File identification, automatic loading and native buffers use the
@@ -23502,6 +23529,12 @@ callee ABI proof, including a leaf with no prologue. An embedded text start
 with a call-entry instruction also bounds a speculative trap continuation.
 Both C routes stop a trap's linear continuation at alternative storage,
 including when the replacement contains only a system or memory operation.
+A kernel `panic` call has no return edge. Require an established kernel
+and exact defined functions for kernel-only termination names; they are not
+general C library names. Flat images expose those global text names and
+the Rust runtime functions recognized by the shared no-return catalog. This stops a terminal call before a following type word, without
+assigning a C prototype to a Rust function or treating every final BL as
+non-returning.
 
 The kernel bug table distinguishes terminal BUG entries from resumable WARN
 entries using a flag even though both encode BRK with the same immediate.

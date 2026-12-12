@@ -1170,7 +1170,7 @@ MedFunc LowToMedConverter::convertFunction(
                    });
              }));
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
-  bool MayTransferQ = false, HasPhysicalSVE = false;
+  bool MayTransferQ = false, HasPhysicalSVE = false, HasMatrixTransfer = false;
   bool CopiesAArch64ContextSP = false, HasAArch64SystemRegister = false;
   bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
@@ -1269,6 +1269,7 @@ MedFunc LowToMedConverter::convertFunction(
         HasMIPSScalarValues |= mips::isScalarIntrinsic(Id);
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
+        HasMatrixTransfer |= Id == Intrinsic::A64_SmeStateTransfer;
         if (Id == Intrinsic::A64_SveRegisterTransfer ||
             Id == Intrinsic::A64_SmeStateTransfer ||
             Id == Intrinsic::A64_SvePtrue)
@@ -2524,7 +2525,9 @@ MedFunc LowToMedConverter::convertFunction(
         const auto ABI = Kernel->RoutineABIs.find(Low.Entry);
         if (ABI != Kernel->RoutineABIs.end() &&
             (aarch64LinuxHasPhysicalEntry(ABI->second) ||
-             aarch64LinuxMemoryRoutine(ABI->second)))
+             aarch64LinuxMemoryRoutine(ABI->second) ||
+             (HasMatrixTransfer &&
+              ABI->second == AArch64LinuxRoutineABI::VoidFunction)))
           PhysicalEntryABI = ABI->second;
         else if (ABI == Kernel->RoutineABIs.end() &&
                  Kernel->ColdContinuations.contains(Low.Entry))

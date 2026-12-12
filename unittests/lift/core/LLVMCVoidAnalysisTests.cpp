@@ -792,6 +792,72 @@ int main(void) {
                   {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(LLVMCVoidAnalysis, FreezeCapturesOneCompareExchangeAndBothFields) {
+  for (bool FreezePair : {false, true}) {
+    llvm::LLVMContext Context;
+    llvm::Module Module("frozen-cmpxchg", Context);
+    Module.setDataLayout("e-p:64:64-i64:64");
+    llvm::IRBuilder<> B(Context);
+    auto *I64 = B.getInt64Ty();
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {B.getPtrTy(), I64, I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "capture_cas", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    llvm::Value *Pair = B.CreateAtomicCmpXchg(
+        F->getArg(0), F->getArg(1), F->getArg(2), llvm::MaybeAlign(8),
+        llvm::AtomicOrdering::AcquireRelease, llvm::AtomicOrdering::Acquire);
+    if (FreezePair)
+      Pair = B.CreateFreeze(Pair);
+    auto *Old = B.CreateExtractValue(Pair, 0);
+    auto *OK = B.CreateExtractValue(Pair, 1);
+    if (!FreezePair) {
+      Old = B.CreateFreeze(Old);
+      OK = B.CreateFreeze(OK);
+    }
+    B.CreateRet(B.CreateAdd(Old, B.CreateZExt(OK, I64)));
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, {}));
+    EXPECT_EQ(llvm::StringRef(Source).count("__atomic_compare_exchange_n("),
+              1u);
+    Source += R"(
+int main(void) {
+  uint64_t cell = 37;
+  if (capture_cas(&cell, 37, 80) != 38 || cell != 80) return 1;
+  if (capture_cas(&cell, 37, 96) != 80 || cell != 80) return 2;
+  return 0;
+}
+)";
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Source, {Level});
+  }
+}
+
+TEST(LLVMCVoidAnalysis, FreezeReusesOnlyARecognizedSystemRegisterRead) {
+  for (const char *Text : {"mrs $0, tcr_el1", "mrs $0, tcr_el1; nop"}) {
+    llvm::LLVMContext Context;
+    llvm::Module Module("frozen-system-register", Context);
+    llvm::IRBuilder<> B(Context);
+    auto *Type = llvm::FunctionType::get(B.getInt64Ty(), false);
+    auto *F = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                     "capture_register", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    auto *Read = llvm::InlineAsm::get(Type, Text, "=r,~{memory}", true);
+    B.CreateRet(B.CreateFreeze(B.CreateCall(Read)));
+    neverd::CEmitterOptions Options;
+    Options.TheArch = neverd::Arch::AArch64;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (llvm::StringRef(Text).contains(';')) {
+      EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, Out, Options),
+                   std::runtime_error);
+    } else {
+      ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, Options));
+      EXPECT_EQ(llvm::StringRef(Source).count("__arm_rsr64(\"tcr_el1\")"), 1u);
+    }
+  }
+}
+
 TEST(LLVMCVoidAnalysis, FrozenOddWidthShiftsKeepAllDefinedResults) {
   llvm::LLVMContext Context;
   llvm::Module Module("frozen-odd-shifts", Context);

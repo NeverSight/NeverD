@@ -6307,6 +6307,17 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     if (B && B->K == ResolverValueExpr::Kind::Constraint && B->Input &&
         B->Input->Size == B->Size)
       return sameResolverValueForEdge(A, B->Input, Depth + 1);
+    // Predicate reconstruction omits earlier edge filters, so it can fold
+    // a join to a live-in while the use retains differently constrained
+    // arms. Match only if every arm still carries that exact live-in. Keep
+    // the original merge (and all its path constraints) for the proof.
+    if (A && B && A->K == ResolverValueExpr::Kind::Root &&
+        A->Root.starts_with("L:") && B->K == ResolverValueExpr::Kind::Merge &&
+        A->Size == B->Size && !B->Inputs.empty())
+      return std::all_of(B->Inputs.begin(), B->Inputs.end(),
+                         [&](const ResolverValue &Arm) {
+                           return sameResolverValueForEdge(A, Arm, Depth + 1);
+                         });
     // A named predecessor merge is the same block-entry lane throughout one
     // immutable graph snapshot even when two recursive reconstructions have
     // accumulated a different prefix of its back-edge arms.  The symbolic

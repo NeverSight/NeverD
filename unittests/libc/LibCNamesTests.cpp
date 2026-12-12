@@ -12,6 +12,7 @@
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/libc/WindowsCRT.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include <gtest/gtest.h>
@@ -1169,6 +1170,10 @@ TEST(IsNoReturnFunction, RustRoutinesDeclaredToReturnNever) {
         "__RINvNtCsbAqs9W1eE8G_4core9panicking13assert_failedyyEB4_",
         "__RNvNtNtCsbAqs9W1eE8G_4core9panicking11panic_const"
         "24panic_const_add_overflow",
+        "_RNvNtNtCs123_4core3num9int_log1030panic_for_nonpositive_argument",
+        "_RNvNtCs123_4core3num23from_str_radix_panic_ct",
+        "_RNvNtCs123_4core3num23from_str_radix_panic_rt",
+        "_RNvNtCs123_4core3num22from_ascii_radix_panic",
         "__RNvNtNtCsbAqs9W1eE8G_4core5slice5index16slice_index_fail",
         "__RNvNtCsl2jJwwz0T1e_5alloc7raw_vec12handle_error",
         "__RNvCs9wFQrvczXsK_7___rustc17rust_begin_unwind",
@@ -1180,7 +1185,8 @@ TEST(IsNoReturnFunction, RustRoutinesDeclaredToReturnNever) {
   // std::process::id return; __rust_start_panic returns when no unwinder
   // takes the panic; a crate's own `panicking::panic` is not core's.
   for (const char *Name :
-       {"_RNvNtCsgejaSCmAoRz_3std6thread9panicking",
+       {"_RNvNtCs123_4core3num20from_str_radix_panic",
+        "_RNvNtCsgejaSCmAoRz_3std6thread9panicking",
         "__RNvNtNtCsgejaSCmAoRz_3std9panicking11panic_count8increase",
         "_RNvNtCsgejaSCmAoRz_3std7process2id",
         "__RNvCs9wFQrvczXsK_7___rustc18___rust_start_panic",
@@ -1359,6 +1365,23 @@ TEST(IsNoReturnTarget, ACookieCheckReportsAMismatchThroughNoReturn) {
   const NoReturnTargetIndex Index(Img);
   EXPECT_TRUE(Index.contains(Img, FailureVA));
   EXPECT_FALSE(Index.contains(Img, FailureVA + 0x10));
+}
+
+TEST(IsNoReturnTarget, KernelExitNeedsAStatedKernelDefinition) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.addSymbol("do_exit", 0x1000, 4, true);
+  Img.addSymbol("do_exit_helper", 0x1004, 4, true);
+  Img.addSymbol("kthread_exit", 0x1008, 4, false);
+  Img.addSymbol("vpanic", 0x100c, 4, true).Origin = NameOrigin::Synthesized;
+  EXPECT_FALSE(isNoReturnTarget(Img, 0x1000));
+  EXPECT_FALSE(NoReturnTargetIndex(Img).contains(Img, 0x1000));
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const NoReturnTargetIndex Index(Img);
+  for (va_t Addr : {0x1000, 0x1004, 0x1008, 0x100c}) {
+    EXPECT_EQ(isNoReturnTarget(Img, Addr), Addr == 0x1000);
+    EXPECT_EQ(Index.contains(Img, Addr), Addr == 0x1000);
+  }
 }
 
 TEST(IsNoReturnTarget, IndexPreservesFirstNamesAndImportPrecedence) {

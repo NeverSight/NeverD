@@ -26,9 +26,11 @@ namespace neverd {
 
 struct BinaryImage;
 
-/// Bit 15 selects a callback record instead of a CPU capability.
+/// A callback record keeps the CPU capability in the lower 15 bits.
+inline constexpr uint16_t kAArch64LinuxAlternativeCallback = 1u << 15;
+
 constexpr bool isAArch64LinuxAlternativeCapability(uint64_t Value) {
-  return Value < (1u << 15);
+  return Value < kAArch64LinuxAlternativeCallback;
 }
 
 struct AArch64LinuxAlternative {
@@ -190,6 +192,9 @@ struct AArch64LinuxPhysicalPatch {
 struct AArch64LinuxKernelMetadata {
   va_t TableStart = 0;
   uint64_t TableSize = 0;
+  /// Address and extent of alt_cb_patch_nops. Its code is not replacement
+  /// storage; edits anywhere in the helper invalidate its selectors.
+  std::pair<va_t, uint64_t> NopCallback{};
   bool Android12 = false;
   bool Android13HostSetup = false;
   /// Sorted by patch site. Records contain a control transfer in either arm.

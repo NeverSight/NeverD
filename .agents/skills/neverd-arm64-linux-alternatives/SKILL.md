@@ -42,6 +42,20 @@ patch range. Check that storage bytes never claim an independent entry or
 contribute to the function's contiguous extent. A callback record requires
 its callback's patch behavior. [Linux patch application](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/alternative.c)
 
+Check `alt_cb_patch_nops` by exact executable entry, callback bit, zero
+replacement length and a one-word B at the site. Do not follow callback code
+as a patch body. Check both successor addresses, an interior callback
+address, an unknown callback and overlapping records. For a switch after a
+join, verify the bound on every incoming lane and retain a bypass negative.
+Compare the actual dispatch in all three C outputs for Image and vmlinux;
+a successful export can still contain an unproved indirect-branch trap.
+When the ELF places a table in a writable segment, verify the relocation
+inventory including the last pointer, aliases and one-past, never assume
+read-only storage from a section name. If a trace system string starts at
+the exclusive end, require its bytes, the event class and matching relocated
+probe. Test independent pointers to the same address, a string inside the
+table, and both contiguous and split storage ranges.
+
 Use the kernel declaration to decide what a cache helper returns. A data-cache
 loop leaves a cursor in x0. Keep the void wrappers and the error-returning
 entries distinct, including a signed int result for invalidate_icache_range
@@ -329,6 +343,12 @@ through a PHI, compare a low mask and a mask observing an unknown upper
 bit. Test each in HighC, LLVMC and LLVMC O0. A version-zero register
 definition in a later block can dominate an earlier read of its W view.
 Keep the incoming parameter path distinct from that local definition.
+
+For a decode error just past an ELF function, check whether its last BL
+targets kernel `panic` or a Rust runtime declaration returning `!`. Confirm
+that flat kallsyms and ELF supply the same identity. Check a returning
+near-name, and replay without the termination fact before accepting a
+shorter CFG. Neither a final BL nor a following type word proves no return.
 
 In `schedule_tail`, compare `preempt_schedule` and its `_notrace` variant.
 Both take no arguments and return void. Check the conditional path after

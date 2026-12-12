@@ -14,6 +14,7 @@
 #include "neverd/Common.h"
 #include "neverd/libc/LibCFortify.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/libc/WindowsCRT.h"
@@ -558,8 +559,15 @@ bool isIndirectCallDispatchThunk(std::string_view Name) {
 }
 
 namespace {
+bool isNoReturnKernelDefinition(const BinaryImage &Img, const Symbol &Sym) {
+  return Img.AArch64LinuxKernel && Sym.IsFunc &&
+         Sym.Origin == NameOrigin::Stated &&
+         isLinuxKernelNoReturnName(Sym.Name);
+}
+
 bool isNoReturnKernelRoutine(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
+         ABI == AArch64LinuxRoutineABI::Panic ||
          ABI == AArch64LinuxRoutineABI::FortifyPanic ||
          ABI == AArch64LinuxRoutineABI::FortifyPanicSizes;
 }
@@ -654,7 +662,7 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
            !(OwnNames && isProgramDefinableNoReturn(Name));
   };
   if (const Symbol *Sym = Img.findSymbolAt(Target))
-    if (DefinedNoReturn(Sym->Name))
+    if (isNoReturnKernelDefinition(Img, *Sym) || DefinedNoReturn(Sym->Name))
       return true;
   if (const Export *Exp = Img.findExportAt(Target))
     if (DefinedNoReturn(Exp->Name))
@@ -725,7 +733,7 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
     llvm::DenseMap<va_t, uint64_t> SymbolWords;
     for (const Symbol &Sym : Img.Symbols)
       if (!Sym.IsSection && FirstAt(SymbolWords, Sym.Addr) &&
-          DefinedNoReturn(Sym.Name))
+          (isNoReturnKernelDefinition(Img, Sym) || DefinedNoReturn(Sym.Name)))
         Targets.insert(Sym.Addr);
     llvm::DenseMap<va_t, uint64_t> ExportWords;
     for (const Export &Exp : Img.Exports)
@@ -791,7 +799,8 @@ bool NoReturnTargetIndex::contains(const BinaryImage &Img, va_t Target) const {
     return NoReturn(Name) && !(OwnNames && isProgramDefinableNoReturn(Name));
   };
   if (const Symbol *Sym = Img.findSymbolAt(Target))
-    It->second = DefinedNoReturn(Sym->Name);
+    It->second =
+        isNoReturnKernelDefinition(Img, *Sym) || DefinedNoReturn(Sym->Name);
   else if (ResolveName)
     if (std::optional<std::string> Name = ResolveName(Target))
       It->second = DefinedNoReturn(*Name);
