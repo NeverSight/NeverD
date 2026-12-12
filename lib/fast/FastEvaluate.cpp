@@ -14,6 +14,7 @@
 
 #include "FastImageBytes.h"
 #include "FastImageNames.h"
+#include "FastOperation.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/fast/Limits.h"
@@ -538,7 +539,7 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
   };
   // The first write of the stack pointer adds the bytes to it as the call
   // left it: LEAVE first gives it the frame register's value.
-  for (const LowOp &Op : Function->Ops[*Next]) {
+  for (const WalkOp &Op : Function->Ops[*Next]) {
     if (!IsStackPointer(Op.Output))
       continue;
     return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
@@ -1149,10 +1150,10 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         Extra |= uint64_t(1) << Registers.StackPointer;
     }
     LiveTemps.clear();
-    const llvm::ArrayRef<LowOp> Ops = Function->Ops[Insn];
+    const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
     const size_t First = Function->Ops.offset(Insn);
     for (size_t K = Ops.size(); K-- > 0;) {
-      const LowOp &Op = Ops[K];
+      const WalkOp &Op = Ops[K];
       const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
       bool Seen = true;
       if (Op.Output.isTemp()) {
@@ -1208,7 +1209,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
   return LiveFlags;
 }
 
-void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
+void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
   const unsigned SizeA = Values.node(A).Size, SizeB = Values.node(B).Size;
   // An operand narrower than the width an operation works at is read as
   // the emulator of these operations reads it: with zeros above it, or
@@ -1268,12 +1269,12 @@ void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   InstructionAt = Insn.Address;
-  const llvm::ArrayRef<LowOp> Ops = Function->Ops[Insn];
+  const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
   const size_t First = Function->Ops.offset(Insn);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
     if (Unseen[First + Index])
       continue;
-    const LowOp &Op = Ops[Index];
+    const WalkOp &Op = Ops[Index];
     if (isPure(Op.Opcode)) {
       if (Op.NumInputs > 3)
         return fail(std::string("the operation ") + ndOpName(Op.Opcode) +
@@ -2052,7 +2053,7 @@ uint64_t BlockEvaluator::ownWrites() const {
   // after a computed jump is resolved.
   uint64_t All = 0;
   for (const ExploredInstruction &Insn : Function->Instructions)
-    for (const LowOp &Op : Function->Ops[Insn])
+    for (const WalkOp &Op : Function->Ops[Insn])
       if (Op.Output.isReg() && Op.Output.Size) {
         uint32_t Cell = UINT32_MAX;
         All |= outputCells(Registers, Op.Output, Cell);

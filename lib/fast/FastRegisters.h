@@ -16,10 +16,11 @@
 #ifndef NEVERD_LIB_FAST_FASTREGISTERS_H
 #define NEVERD_LIB_FAST_FASTREGISTERS_H
 
+#include "FastOperation.h"
 #include "FastValue.h"
 
 #include "neverd/Common.h"
-#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/NdOps.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -60,7 +61,7 @@ struct IntrinsicUse {
   uint8_t FloatingTouched = 0;
   /// Every operation of the instruction the intrinsic belongs to, itself
   /// among them.
-  llvm::ArrayRef<LowOp> InstructionOps;
+  llvm::ArrayRef<WalkOp> InstructionOps;
   /// The address space of the memory the intrinsic reads, and how to read
   /// it: \p Bytes at \p Address, in the order the instruction reads.
   uint8_t Space = 0;
@@ -355,7 +356,7 @@ struct RegisterModel {
   /// mode, or the flags floating operations raise. A function with one keeps
   /// that environment's floating operations as the lifter wrote them. Null
   /// where no instruction of the architecture does.
-  uint8_t (*TouchesFloatingEnvironment)(llvm::ArrayRef<LowOp> Ops) = nullptr;
+  uint8_t (*TouchesFloatingEnvironment)(llvm::ArrayRef<WalkOp> Ops) = nullptr;
   /// A callee nothing is known of may take the arguments it was passed
   /// off the stack as it returns, as several conventions of one platform
   /// have it; false where the platform's convention has every callee leave
@@ -563,18 +564,18 @@ inline constexpr unsigned MIPSConditionCodeCount = 8;
 IntrinsicMeaning readMIPSIntrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 IntrinsicMeaning readMIPSIntrinsicNaN2008(ValueGraph &Values,
                                           const IntrinsicUse &Use);
-uint8_t touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+uint8_t touchesMIPSFloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 /// RISC-V's floating instructions, with integer registers of four bytes and
 /// of eight.
 IntrinsicMeaning readRISCV32Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 IntrinsicMeaning readRISCV64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
-uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 /// x86's floating environments: MXCSR, SSE's, and x87's control word.
 enum : uint8_t { X86SSEEnvironment = 1, X87Environment = 2 };
-uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
                     const CallFacts *Facts, bool &ReturnsOnStack,
                     std::string &Why);

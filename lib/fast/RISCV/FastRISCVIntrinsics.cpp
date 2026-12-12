@@ -31,6 +31,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../FastOperation.h"
 #include "../FastRegisters.h"
 
 #include "neverd/ir/NdOps.h"
@@ -68,8 +69,8 @@ bool signedInteger(FPValue V) { return V == FPValue::W || V == FPValue::L; }
 } // namespace
 
 uint8_t
-neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
-  return llvm::any_of(Ops, [](const LowOp &Op) {
+neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<WalkOp> Ops) {
+  return llvm::any_of(Ops, [](const WalkOp &Op) {
     return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
            Op.Inputs[0].isConst() &&
            static_cast<Intrinsic>(Op.Inputs[0].Offset) ==

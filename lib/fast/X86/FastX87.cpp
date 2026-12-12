@@ -29,11 +29,13 @@
 
 #include "../FastExplore.h"
 #include "../FastGraph.h"
+#include "../FastOperation.h"
 #include "../FastRegisters.h"
 #include "../FastSummary.h"
 
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -111,7 +113,7 @@ StackUse stackUse(const ExploredFunction &Function,
       Use.Partial = true;
     return (Slot - Insn.StackIn) & (StackRegisters - 1);
   };
-  for (const LowOp &Op : Function.Ops[Insn]) {
+  for (const WalkOp &Op : Function.Ops[Insn]) {
     if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
         Op.Inputs[0].isConst() &&
         static_cast<Intrinsic>(Op.Inputs[0].Offset) == Intrinsic::X87Fninit)
@@ -182,13 +184,13 @@ int leftByCall(const ExploredFunction &Function, const FunctionGraph &Graph,
 
 /// The slot an import is bound to that the call in \p Ops goes through,
 /// where it reads one: the address the jump's own load reads.
-va_t callSlot(llvm::ArrayRef<LowOp> Ops) {
-  for (const LowOp &Call : Ops) {
+va_t callSlot(llvm::ArrayRef<WalkOp> Ops) {
+  for (const WalkOp &Call : Ops) {
     if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs < 1)
       continue;
     if (Call.Inputs[0].isConst())
       return Call.Inputs[0].Offset;
-    for (const LowOp &Load : Ops)
+    for (const WalkOp &Load : Ops)
       if (Load.Opcode == NdOp::LOAD && Load.Output == Call.Inputs[0] &&
           Load.NumInputs == 1 && Load.Inputs[0].isConst())
         return Load.Inputs[0].Offset;
@@ -293,7 +295,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       if (Named)
         if (const unsigned By =
                 ((EmptyTop - Holds) - Insn.StackIn) & (StackRegisters - 1)) {
-          for (LowOp &Op : Function.Ops[Insn]) {
+          for (WalkOp &Op : Function.Ops[Insn]) {
             shift(Op.Output, By);
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               shift(Op.Inputs[Input], By);

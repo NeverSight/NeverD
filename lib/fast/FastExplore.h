@@ -17,6 +17,8 @@
 #ifndef NEVERD_LIB_FAST_FASTEXPLORE_H
 #define NEVERD_LIB_FAST_FASTEXPLORE_H
 
+#include "FastOperation.h"
+
 #include "neverd/Common.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/LowIR.h"
@@ -25,6 +27,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Allocator.h"
 
 #include <cstdint>
 #include <optional>
@@ -118,15 +121,20 @@ static_assert(sizeof(ExploredInstruction) <= 40,
 /// chunks through Current belong to the walk. The rest are reused on demand.
 class WalkOperations {
 public:
-  /// Where to append one instruction. Its count is set after lifting it.
-  std::vector<LowOp> &start(ExploredInstruction &Insn);
-  llvm::ArrayRef<LowOp> operator[](const ExploredInstruction &Insn) const {
-    return llvm::ArrayRef<LowOp>(Chunks[Insn.Chunk].Ops)
+  /// Keep the operations of one instruction or one part of a guarded
+  /// instruction. Its range initially refers to the lifter's scratch space.
+  void append(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted);
+  llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
+    return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
-  llvm::MutableArrayRef<LowOp> operator[](const ExploredInstruction &Insn) {
-    return llvm::MutableArrayRef<LowOp>(Chunks[Insn.Chunk].Ops)
+  llvm::MutableArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) {
+    return llvm::MutableArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
+  }
+  /// A later instruction can change where a guarded part leads.
+  void replaceLast(const ExploredInstruction &Insn, const LowOp &Op) {
+    (*this)[Insn].back() = WalkOp(Op, extraInputs(Op));
   }
   /// Position in the walk, for the evaluator's per-operation bits.
   size_t offset(const ExploredInstruction &Insn) const {
@@ -137,16 +145,18 @@ public:
                           : Chunks[Current].Base + Chunks[Current].Ops.size();
   }
   void clear() {
+    Extra.Reset();
     Current = 0;
     if (!Chunks.empty())
       Chunks.front().Ops.clear();
   }
 
 private:
-  void nextChunk();
+  NdVar *extraInputs(const LowOp &Op);
+  llvm::BumpPtrAllocator Extra;
   struct Chunk {
     size_t Base = 0;
-    std::vector<LowOp> Ops;
+    std::vector<WalkOp> Ops;
   };
   std::vector<Chunk> Chunks;
   uint32_t Current = 0;
@@ -379,6 +389,8 @@ private:
   /// instruction but a lifted one changes.
   uint8_t StackTop = 0;
   Decoder Dec;
+  /// Reused for one execution unit at a time, including any delay slot.
+  std::vector<LowOp> Lifted;
   bool Ready = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.

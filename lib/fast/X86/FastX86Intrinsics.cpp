@@ -33,6 +33,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../FastOperation.h"
 #include "../FastRegisters.h"
 
 #include "neverd/ir/NdOps.h"
@@ -74,7 +75,7 @@ Rounding immediateRounding(uint64_t Immediate) {
 
 /// The constant input \p Index of \p Op, counting the intrinsic's name as
 /// input 0.
-std::optional<uint64_t> constantInput(const LowOp &Op, unsigned Index) {
+std::optional<uint64_t> constantInput(const WalkOp &Op, unsigned Index) {
   if (Index >= Op.NumInputs || !Op.Inputs[Index].isConst())
     return std::nullopt;
   return Op.Inputs[Index].Offset;
@@ -82,7 +83,7 @@ std::optional<uint64_t> constantInput(const LowOp &Op, unsigned Index) {
 
 /// Whether \p Op is an intrinsic this reads as plain operations, from what
 /// the operation itself says: its name, controls and widths.
-bool readsAsPlain(const LowOp &Op) {
+bool readsAsPlain(const WalkOp &Op) {
   if (Op.Opcode != NdOp::INTRINSIC)
     return false;
   const std::optional<uint64_t> Name = constantInput(Op, 0);
@@ -142,8 +143,8 @@ bool readsAsPlain(const LowOp &Op) {
 }
 
 /// The operation of \p Ops that is a floating instruction's whole effect.
-const LowOp *numericalState(llvm::ArrayRef<LowOp> Ops) {
-  for (const LowOp &Op : Ops)
+const WalkOp *numericalState(llvm::ArrayRef<WalkOp> Ops) {
+  for (const WalkOp &Op : Ops)
     if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
         Op.Inputs[0].isConst() &&
         isX86FPNumericalStateIntrinsic(
@@ -154,7 +155,8 @@ const LowOp *numericalState(llvm::ArrayRef<LowOp> Ops) {
 
 } // namespace
 
-uint8_t neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
+uint8_t
+neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops) {
   // SSE's by LDMXCSR and STMXCSR, and by a read or write of MXCSR that is
   // no part of a floating instruction's effect; x87's by a write of its
   // control word, and the loads, saves and resets of its environment; and
@@ -162,7 +164,7 @@ uint8_t neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
   // An x87 instruction that rounds by the control word reads it as part of
   // its own effect; FNSTCW reads it for the program.
   const auto X87Rounds = [&] {
-    return llvm::any_of(Ops, [](const LowOp &Op) {
+    return llvm::any_of(Ops, [](const WalkOp &Op) {
       if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
           !Op.Inputs[0].isConst())
         return false;
@@ -173,7 +175,7 @@ uint8_t neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
     });
   };
   uint8_t Touched = 0;
-  for (const LowOp &Op : Ops) {
+  for (const WalkOp &Op : Ops) {
     if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
         !Op.Inputs[0].isConst())
       continue;
@@ -269,7 +271,7 @@ IntrinsicMeaning neverd::fast::readX86Intrinsic(ValueGraph &Values,
   }
   // The MXCSR value an instruction read in is the one it gives back.
   if (Id == Intrinsic::X86ReadMXCSR) {
-    const LowOp *State = numericalState(Use.InstructionOps);
+    const WalkOp *State = numericalState(Use.InstructionOps);
     if (Use.OutputBytes != 4 || !State || !readsAsPlain(*State))
       return Meaning;
     return Is(Plain);
@@ -279,8 +281,8 @@ IntrinsicMeaning neverd::fast::readX86Intrinsic(ValueGraph &Values,
       Meaning.Kind = IntrinsicMeaning::IsNothing;
     return Meaning;
   }
-  const LowOp *Self = nullptr;
-  for (const LowOp &Op : Use.InstructionOps)
+  const WalkOp *Self = nullptr;
+  for (const WalkOp &Op : Use.InstructionOps)
     if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
         Op.Inputs[0].isConst() && Op.Inputs[0].Offset == Use.Which)
       Self = &Op;

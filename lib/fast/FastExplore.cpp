@@ -12,6 +12,7 @@
 #include "FastExplore.h"
 
 #include "FastKeys.h"
+#include "FastOperation.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/decode/InstructionRelocations.h"
@@ -30,7 +31,9 @@
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <memory>
 #include <tuple>
+#include <type_traits>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -465,35 +468,42 @@ void FunctionExplorer::extend(ExploredFunction &Function,
     walk(Function);
 }
 
-void WalkOperations::nextChunk() {
-  // A short walk can grow its first vector only as far as it needs.
-  if (Chunks.empty()) {
-    Chunks.emplace_back();
-    return;
-  }
-  const size_t Base = size();
-  if (++Current == Chunks.size()) {
-    Chunks.emplace_back();
-    Chunks.back().Ops.reserve(limits::kWalkChunkOperations);
-  }
-  Chunks[Current].Base = Base;
-  Chunks[Current].Ops.clear();
+NdVar *WalkOperations::extraInputs(const LowOp &Op) {
+  constexpr unsigned Inline = WalkOp::Operands::Inline;
+  if (Op.NumInputs <= Inline)
+    return nullptr;
+  // Resetting the walk releases all extra operands without destructors.
+  static_assert(std::is_trivially_destructible_v<NdVar>);
+  const size_t Count = Op.NumInputs - Inline;
+  NdVar *More = Extra.Allocate<NdVar>(Count);
+  std::uninitialized_copy_n(Op.Inputs + Inline, Count, More);
+  return More;
 }
 
-std::vector<LowOp> &WalkOperations::start(ExploredInstruction &Insn) {
-  // One vector instruction can add thousands of operations. When it grows
-  // the chunk, use the remaining space before moving to the next one.
-  const auto Full = [](const std::vector<LowOp> &Ops) {
-    const size_t Target =
-        std::max(limits::kWalkChunkOperations, Ops.capacity());
-    return Ops.size() >= Target - limits::kWalkChunkSpare;
-  };
-  if (Chunks.empty() || Full(Chunks[Current].Ops))
-    nextChunk();
+void WalkOperations::append(ExploredInstruction &Insn,
+                            llvm::ArrayRef<LowOp> Lifted) {
+  const auto Part = Lifted.slice(Insn.First, Insn.Count);
+  if (Chunks.empty())
+    Chunks.emplace_back();
+  // The count is known now. Keep the whole instruction together, even
+  // when a single vector instruction needs a chunk of its own.
+  const auto &Previous = Chunks[Current].Ops;
+  if (!Previous.empty() &&
+      Previous.size() + Part.size() >
+          std::max(limits::kWalkChunkOperations, Previous.capacity())) {
+    const size_t Base = size();
+    if (++Current == Chunks.size())
+      Chunks.emplace_back();
+    Chunk &Next = Chunks[Current];
+    Next.Base = Base;
+    Next.Ops.clear();
+    Next.Ops.reserve(std::max(limits::kWalkChunkOperations, Part.size()));
+  }
+  auto &Stored = Chunks[Current].Ops;
   Insn.Chunk = Current;
-  auto &Ops = Chunks[Current].Ops;
-  Insn.First = static_cast<uint32_t>(Ops.size());
-  return Ops;
+  Insn.First = static_cast<uint32_t>(Stored.size());
+  for (const LowOp &Op : Part)
+    Stored.emplace_back(Op, extraInputs(Op));
 }
 
 void FunctionExplorer::walk(ExploredFunction &Function) {
@@ -525,7 +535,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       ExploredInstruction Stop;
       Stop.Address = Cur;
       Stop.Size = 1;
-      Function.Ops.start(Stop);
+      Function.Ops.append(Stop, {});
       Stop.Leaves = Transfer::Stop;
       Instructions.push_back(Stop);
     };
@@ -586,7 +596,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           ExploredInstruction Stop;
           Stop.Address = Cur;
           Stop.Size = static_cast<uint16_t>(Trap);
-          Function.Ops.start(Stop);
+          Function.Ops.append(Stop, {});
           Stop.Leaves = Transfer::Stop;
           Instructions.push_back(Stop);
           break;
@@ -639,7 +649,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Insn.Address = Cur;
       Insn.Size = static_cast<uint16_t>(Size);
       Insn.SlotAt = Unit.HasDelaySlot ? Unit.Head.Size : 0;
-      std::vector<LowOp> &Ops = Function.Ops.start(Insn);
+      std::vector<LowOp> &Ops = Lifted;
+      Ops.clear();
       const InstructionRelocations Relocations =
           instructionRelocations(Image, DI);
       try {
@@ -652,7 +663,6 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       } catch (const UnliftedInstruction &Failure) {
         StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
         if (AfterCall && Following == 0) {
-          Ops.resize(Insn.First);
           LeaveUnread(Failure.what());
           break;
         }
@@ -980,17 +990,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             if (From.Calls || (From.Leaves != Transfer::None && !From.Threaded))
               return;
             // The operation kept to spare after what the part does.
-            LowOp &Last = Function.Ops[From].back();
-            Last = LowOp();
+            LowOp Last;
             From.Threaded = From.Address + From.Size != To;
-            From.Leaves = Transfer::None;
-            From.Target = InvalidVA;
+            if (From.Threaded) {
+              Last.Opcode = NdOp::BRANCH;
+              Last.addInput(Destination);
+            }
+            Function.Ops.replaceLast(From, Last);
+            From.Leaves = From.Threaded ? Transfer::Jump : Transfer::None;
+            From.Target = From.Threaded ? To : InvalidVA;
             if (!From.Threaded)
               return;
-            Last.Opcode = NdOp::BRANCH;
-            Last.addInput(Destination);
-            From.Leaves = Transfer::Jump;
-            From.Target = To;
           }
           From.LeavesFunction = startsAnotherFunction(To);
           if (!From.LeavesFunction)
@@ -1120,6 +1130,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             if (Refused)
               return;
             Run.Guard = Instructions.size();
+            Function.Ops.append(Insn, Ops);
             Instructions.push_back(Insn);
             Rest.Address = Cur + 1;
             Rest.Size = static_cast<uint16_t>(Size - 1);
@@ -1184,6 +1195,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Straddles && Continues)
         return Refuse("the instruction at " + hex(Cur) +
                       " runs into the function at " + hex(Boundary));
+      Function.Ops.append(Insn, Ops);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

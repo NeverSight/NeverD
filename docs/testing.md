@@ -16369,6 +16369,10 @@ is kept. A long chain of additions followed by a short function checks
 the value, instruction count and live and total operation counts across
 chunks and after reuse. A scalar result must survive a single x86 vector
 instruction whose operations exceed the chunk target.
+The walk storage test expands a full set of inputs and a three-input
+atomic operation back to LowIR after replacing the lifter's scratch data.
+It checks address ownership, memory ordering, operand edits, offsets across
+chunks and reuse for a second function.
 Alternating ARM stores under opposite conditions
 must still form two arms of one test when the walk crosses a chunk boundary.
 The tests also check that the text is the same for any number

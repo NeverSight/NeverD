@@ -17169,15 +17169,21 @@ One forward scan places each instruction on the first matching or later
 statement, or on the last statement if none follows. Printing a caller
 again replaces its map. Plain text exports omit this work.
 
-The FAST walk stores lifted operations in chunks. It starts a new chunk
-only between instructions so the lifter can append all the operations of
-one instruction to a single vector. When a single instruction grows the
-vector past the chunk target, later instructions can use the extra space.
-Earlier chunks stay in place when a large function grows. Each
-instruction records its chunk and range, which still identify its operations
-after the walk sorts the instructions by address. A chunk's base plus the
-local index gives the operation's position in the whole walk. A new walk
-reuses storage starting at the first chunk and counts only its own operations.
+The FAST walk lifts one execution unit at a time into a reusable vector of
+ordinary LowIR operations. After resolving transfers and guarded parts it
+keeps each part's operations together in one chunk. The exact count is known
+before the append, so an unusually large instruction can start its own chunk.
+Each instruction records its chunk and range. The chunk's base plus the local
+index gives the operation's position even after the walk sorts instructions
+by address.
+
+A `WalkOp` stores the first two inputs inline and takes space for any further
+inputs from the walk's arena. All active operands keep their width, provenance
+and owning address. The register stack pass can rename registers in either
+part. The evaluator uses the same intrinsic result binding rule as LowIR.
+Extending the walk keeps earlier operands valid. Starting a new function
+resets the arena and reuses the chunks. The checker rebuilds ordinary
+LowIR operations for the emulator.
 
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all

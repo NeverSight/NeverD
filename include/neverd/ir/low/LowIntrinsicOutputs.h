@@ -17,14 +17,18 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace neverd {
 
-inline std::vector<NdVar>
-collectLowIntrinsicOutputBindings(const LowOp &Instruction,
-                                  llvm::ArrayRef<LowOp> Following,
-                                  uint8_t OutputCount) {
+/// The compact FAST walk and ordinary LowIR keep the same operand identity
+/// and instruction boundaries for these transports.
+template <typename Operation>
+inline std::vector<NdVar> collectLowIntrinsicOutputBindings(
+    const Operation &Instruction,
+    llvm::ArrayRef<std::type_identity_t<Operation>> Following,
+    uint8_t OutputCount) {
   std::vector<NdVar> Outputs;
   Outputs.reserve(OutputCount);
   for (const auto &Write : Following) {
