@@ -1,4 +1,4 @@
-//===- FastX86WindowsImports.cpp - What 32-bit Windows imports pop --------===//
+//===- FastX86WindowsImports.cpp - Windows call declarations ----------===//
 //
 // NeverD Decompiler
 //
@@ -9,11 +9,12 @@
 /// return, as the image and the declarations NeverD carries say: a routine
 /// of the C library takes nothing off, a Windows API routine its arguments,
 /// and a routine its import library names as taking some bytes or none
-/// takes off those.
+/// takes off those. Fixed argument positions for Windows x64 calls.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "../FastRegisters.h"
+#include "FastWin64Arguments.h"
 #include "FastX86ImportPops.h"
 
 #include "neverd/libc/LibCNames.h"
@@ -28,6 +29,7 @@
 #include "llvm/ADT/StringSet.h"
 
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -68,19 +70,34 @@ struct ImportRow {
   bool Known;
 };
 
+struct KernelRow {
+  uint32_t Offset;
+  uint32_t Length;
+  uint32_t First;
+  uint32_t Count;
+};
+
 #include "FastX86ImportPops.inc"
 
-X86ImportDeclaration lookup(llvm::ArrayRef<ImportRow> Rows,
-                            const unsigned char *Names, llvm::StringRef Name) {
-  const auto NameOf = [Names](const ImportRow &Row) {
-    return llvm::StringRef(reinterpret_cast<const char *>(Names + Row.Offset),
-                           Row.Length);
+template <typename Row, size_t N>
+const Row *findRow(const Row (&Rows)[N], const unsigned char *Names,
+                   llvm::StringRef Name) {
+  const auto NameOf = [Names](const Row &R) {
+    return llvm::StringRef(reinterpret_cast<const char *>(Names + R.Offset),
+                           R.Length);
   };
-  const auto It = llvm::lower_bound(
-      Rows, Name, [&](const ImportRow &Row, llvm::StringRef Key) {
-        return NameOf(Row) < Key;
+  const auto It =
+      llvm::lower_bound(Rows, Name, [&](const Row &R, llvm::StringRef Key) {
+        return NameOf(R) < Key;
       });
-  if (It == Rows.end() || NameOf(*It) != Name)
+  return It != std::end(Rows) && NameOf(*It) == Name ? It : nullptr;
+}
+
+template <size_t N>
+X86ImportDeclaration lookup(const ImportRow (&Rows)[N],
+                            const unsigned char *Names, llvm::StringRef Name) {
+  const auto *It = findRow(Rows, Names, Name);
+  if (!It)
     return {};
   return {true, It->Known ? std::optional<int>(It->Bytes) : std::nullopt};
 }
@@ -101,6 +118,27 @@ neverd::fast::x86ImportDeclaration(types::HeaderLibrary Library,
     if (const auto *Function = Headers->findPrototype(Name))
       return {true, x86DeclaredPops(*Headers, *Function)};
   return {};
+}
+
+std::optional<Win64Arguments>
+neverd::fast::x64WindowsKernelArguments(const BinaryImage &Image,
+                                        llvm::StringRef Name) {
+  if (!Image.DynInfo.PESubsystem ||
+      types::peHeaderImageKind(*Image.DynInfo.PESubsystem) !=
+          types::HeaderImageKind::WindowsKernel)
+    return std::nullopt;
+#ifdef NEVERD_FAST_X86_IMPORT_INDEX
+  if (const auto *Row = findRow(KernelArguments, KernelNames, Name))
+    return Win64Arguments(KernelWidths + Row->First,
+                          KernelWidths + Row->First + Row->Count);
+#else
+  const auto *Kernel =
+      types::headerLibrary(types::HeaderLibrary::WindowsKernelX64);
+  const auto *User = types::headerLibrary(types::HeaderLibrary::WindowsUserX64);
+  if (Kernel && User)
+    return win64KernelDeclaration(*Kernel, *User, Name);
+#endif
+  return std::nullopt;
 }
 
 bool neverd::fast::windowsUserImage(const BinaryImage &Image) {

@@ -16554,6 +16554,12 @@ the function saved and calls a routine nothing is known of, read with the
 frame the runtime enters it with, and its filter read as a function of its
 own; and a call whose caller releases the word it pushed for it right
 after, read as leaving its arguments.
+The Win64 cases in `FastX86WindowsTests.cpp` compare every configured
+kernel and user declaration against direct header lookup. They cover
+conflicting native service signatures, missing types and indirect results.
+`FastDecompile.Kernel*` checks the headings and calls that use those
+declarations, including unused stack arguments, partial register writes,
+an adjacent local and a callee with a truncated instruction.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add read as C's operations, and a conversion that rounds toward

@@ -24,6 +24,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <array>
 #include <cstdint>
 
 namespace neverd::fast {
@@ -58,6 +59,9 @@ struct ArgumentShape {
   /// convention leaves before an argument of two words: bit K is word K. A
   /// call passes none of them and its heading names none.
   uint32_t StackSkipped = 0;
+  /// Declared widths at the four Win64 register positions. Zero leaves
+  /// the whole register visible to the call.
+  std::array<uint8_t, 4> RegisterBytes{};
 };
 
 /// Whether \p Shape does not take its stack word \p K.

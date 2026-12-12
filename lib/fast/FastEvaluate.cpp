@@ -1071,6 +1071,18 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
           Callee && Callee->ArgumentsKnown) {
         Taken = Callee->Arguments.Stack;
         Widths = &Callee->Arguments;
+        // A partial register write can leave an unrelated incoming value
+        // in the high bytes. Keep the full cell for subsequent instructions
+        // and take only the declared part for this call.
+        if (Callee->Declared)
+          for (unsigned I = 0;
+               I < Widths->Integers && I < Widths->RegisterBytes.size(); ++I) {
+            const unsigned Bytes = Widths->RegisterBytes[I];
+            Value &V = Body->Operands[S.FirstOperand + I];
+            if (Bytes && Bytes < Word &&
+                Values.node(V).Kind == ValueKind::Piece)
+              V = Values.bytes(V, 0, Bytes);
+          }
         Count = Pushed && (Callee->Variadic || Callee->Counted)
                     ? std::max<unsigned>(Taken, Shown)
                     : Taken;

@@ -16927,6 +16927,20 @@ wider than its addresses, and on a 64-bit machine that keeps the high byte
 first a narrower argument lies at the high end of its word: those images
 list none.
 
+For Win64 kernel images, FAST supplements the fixed kernel catalog with
+the configured kernel headers. A native service absent from those headers
+requires both `Nt` and `Zw` declarations in the user headers. The available
+declarations must agree on integer argument positions and widths.
+`FastWin64Arguments.h` excludes variadic functions, unresolved widths,
+floating arguments and indirect results. Native builds index the layouts
+at build time. Cross builds use the same rules directly.
+
+Definitions and calls share these layouts. A call that passes a byte in
+a partially written register takes just that byte, leaving the register
+itself intact. A declared signature remains available to callers even
+when the first pass cannot read the body. The declaration supplies no
+register write information and cannot suppress a decoding error.
+
 An Itanium landing pad that no path of its function reaches starts as the
 unwinder enters it (`BlockEvaluator::enterLandingPad`). The registers
 `landingPadRegisters` names print as `eh_exception` and `eh_selector`, the

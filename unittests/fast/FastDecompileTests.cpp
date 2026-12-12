@@ -1887,6 +1887,91 @@ TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
       << Out;
 }
 
+// This small implementation uses no arguments. The kernel declaration
+// still defines what a caller passes, including an unused byte on the stack.
+TEST(FastDecompile, KernelHeadingsUseDeclaredArgumentPositions) {
+  constexpr uint8_t Code[] = {0x31, 0xc0, 0xc3}; // xor eax, eax; ret
+  const auto Heading = [&](const char *Name, uint16_t Subsystem = 1) {
+    const auto Image = win64Caller(Code, Subsystem, "unused.dll", "unused");
+    return fasttest::decompile(Image, {{0x401000, Name}});
+  };
+  EXPECT_NE(Heading("KeSetPriorityThread")
+                .find("KeSetPriorityThread(uint64_t rcx, uint64_t rdx)"),
+            std::string::npos);
+  EXPECT_NE(Heading("HalFreeCommonBuffer").find("uint8_t stack_28)"),
+            std::string::npos);
+  for (const char *Name : {"NtQueryTimer", "ZwQueryTimer"})
+    EXPECT_NE(Heading(Name).find("uint64_t r9, uint64_t stack_28)"),
+              std::string::npos)
+        << Name;
+  // The native declarations disagree, are variadic, or do not exist.
+  for (const char *Name :
+       {"ZwFlushInstructionCache", "NtFlushInstructionCache",
+        "ZwWaitForWorkViaWorkerFactory", "NtWaitForWorkViaWorkerFactory",
+        "DbgPrint", "ZwQueryTimerSuffix"})
+    EXPECT_NE(Heading(Name).find(std::string(Name) + "()"), std::string::npos)
+        << Name;
+  EXPECT_NE(Heading("KeSetPriorityThread", /*Console=*/3)
+                .find("KeSetPriorityThread()"),
+            std::string::npos);
+}
+
+TEST(FastDecompile, KernelCallsPassOnlyTheDeclaredStackPrefix) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x38,                   // sub rsp, 0x38
+      0x48, 0xc7, 0x44, 0x24, 0x28, 7, 0, 0, 0, // mov qword [rsp+0x28], 7
+      0x48, 0x89, 0x54, 0x24, 0x20,             // mov [rsp+0x20], rdx
+      0x45, 0x31, 0xc9,                         // xor r9d, r9d
+      0x45, 0x31, 0xc0,                         // xor r8d, r8d
+      0xba, 1,    0,    0,    0,                // mov edx, 1
+      0xff, 0x15, 0xdd, 0x1f, 0,    0,          // call [0x403000]
+      0x48, 0x83, 0xc4, 0x38,                   // add rsp, 0x38
+      0xc3,                                     // ret
+  };
+  const auto Image =
+      win64Caller(Code, /*Native=*/1, "ntoskrnl.exe", "ZwQueryTimer");
+  const auto Text = fasttest::decompile(Image, {{0x401000, "query"}});
+  EXPECT_NE(Text.find("ZwQueryTimer(rcx, 1, 0, 0, rdx)"), std::string::npos)
+      << Text;
+}
+
+TEST(FastDecompile, KernelCallsReadOnlyTheDeclaredPartOfARegister) {
+  constexpr uint8_t Code[] = {
+      0x41, 0xb0, 1,                // mov r8b, 1
+      0xba, 1,    0,    0,    0,    // mov edx, 1
+      0xff, 0x15, 0xf2, 0x1f, 0, 0, // call [0x403000]
+      0xc3,                         // ret
+  };
+  const auto Call = [&](const char *Name) {
+    const auto Image = win64Caller(Code, /*Native=*/1, "ntoskrnl.exe", Name);
+    return fasttest::decompile(Image, {{0x401000, "caller"}});
+  };
+  const auto Narrow = Call("KeSetEvent");
+  EXPECT_NE(Narrow.find("KeSetEvent(rcx, 1, 1)"), std::string::npos) << Narrow;
+  EXPECT_EQ(Narrow.find("r8"), std::string::npos) << Narrow;
+  // A pointer consumes the entire third register, including its old bits.
+  const auto Wide = Call("ObReferenceObjectByHandle");
+  EXPECT_NE(Wide.find("r8 & 0xffffffffffffff00"), std::string::npos) << Wide;
+}
+
+// A declaration describes the call even if the first pass cannot read
+// the callee. The truncated instruction must still be reported.
+TEST(FastDecompile, KernelCallsKeepDeclarationsForUnreadBodies) {
+  constexpr uint8_t Code[] = {
+      0xe8, 1, 0, 0, 0, // call 0x401006
+      0xc3,             // ret
+      0x0f,             // incomplete instruction
+  };
+  const auto Image = win64Caller(Code, /*Native=*/1, "unused.dll", "unused");
+  const auto Text = fasttest::decompile(
+      Image, {{0x401000, "caller"}, {0x401006, "KeSetPriorityThread"}});
+  EXPECT_NE(Text.find("KeSetPriorityThread at 0x401006 is left out"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("KeSetPriorityThread(rcx, rdx)"), std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");

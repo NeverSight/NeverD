@@ -29,6 +29,7 @@
 #include "FastValue.h"
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
+#include "X86/FastWin64Arguments.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/FastBytecode.h"
@@ -1970,8 +1971,8 @@ bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
   return true;
 }
 
-/// What a routine the Windows headers declare (WindowsKernelRoutines.inc)
-/// takes, by its name: the prototype outranks what its body reads. The
+/// What a routine declared by the Windows headers takes, by its name.
+/// The prototype outranks what its body reads. The
 /// parameters past the registers are words on the stack after the home
 /// area, each as wide as the prototype says.
 std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
@@ -1981,18 +1982,31 @@ std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
     return std::nullopt;
   const libc::WindowsKernelPrototype *Prototype =
       libc::windowsKernelPrototype(std::string_view(Name.data(), Name.size()));
-  if (!Prototype)
-    return std::nullopt;
-  ArgumentShape Shape;
   const unsigned Positions = Registers.IntegerArguments.size();
-  Shape.Integers = std::min<unsigned>(Prototype->ArgCount, Positions);
+  std::optional<Win64Arguments> FromHeaders;
+  llvm::ArrayRef<uint8_t> Widths;
+  if (Prototype)
+    Widths =
+        llvm::ArrayRef(Prototype->ArgWidths).take_front(Prototype->ArgCount);
+  else {
+    FromHeaders = x64WindowsKernelArguments(Image, Name);
+    if (!FromHeaders ||
+        FromHeaders->size() > Positions + fast::limits::kMaxStackArguments)
+      return std::nullopt;
+    Widths = *FromHeaders;
+  }
+  ArgumentShape Shape;
+  Shape.Integers = std::min<unsigned>(Widths.size(), Positions);
+  std::copy_n(Widths.begin(),
+              std::min<size_t>(Shape.Integers, Shape.RegisterBytes.size()),
+              Shape.RegisterBytes.begin());
   // The arguments past the registers are words on the stack, each as wide
   // as the prototype says.
-  if (Registers.ListsStackArguments && Prototype->ArgCount > Positions) {
+  if (Registers.ListsStackArguments && Widths.size() > Positions) {
     Shape.Stack = static_cast<uint8_t>(std::min<unsigned>(
-        Prototype->ArgCount - Positions, fast::limits::kMaxStackArguments));
+        Widths.size() - Positions, fast::limits::kMaxStackArguments));
     for (unsigned K = 0; K < Shape.Stack; ++K)
-      setStackArgumentBytes(Shape, K, Prototype->ArgWidths[Positions + K],
+      setStackArgumentBytes(Shape, K, Widths[Positions + K],
                             Registers.AddressBytes);
   }
   return Shape;
@@ -3002,6 +3016,11 @@ llvm::Error run(const BinaryImage &Image,
         Declared[I] = 1;
       }
   }
+  // A declaration also describes calls to a function whose first walk
+  // failed. It supplies no evidence about the body or its register writes.
+  const auto HasArguments = [&](size_t I) {
+    return Summaries[I].Read || Declared[I];
+  };
   // The integer positions counted only because ones after them are taken,
   // whose cells the function neither reads nor passes on itself: a floating
   // argument at such a position takes it.
@@ -3114,7 +3133,7 @@ llvm::Error run(const BinaryImage &Image,
         Callee = &Known->Arguments;
       } else if (!F.ThroughSlot) {
         const auto Index = DefinedLike.find(F.Target);
-        if (Index != DefinedLike.end() && Summaries[Index->second].Read)
+        if (Index != DefinedLike.end() && HasArguments(Index->second))
           Callee = &Shape[Index->second];
       }
       if (Callee && !Declared[I])
@@ -3144,7 +3163,7 @@ llvm::Error run(const BinaryImage &Image,
     for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
       ResolvedLater Resolved{I, &L, NoFunction, true};
       const auto Index = DefinedLike.find(L.Target);
-      if (Index != DefinedLike.end() && Summaries[Index->second].Read) {
+      if (Index != DefinedLike.end() && HasArguments(Index->second)) {
         const size_t Callee = Index->second;
         if (Summaries[Callee].ThunkSlot == InvalidVA) {
           if (!SavesAll[Callee])
@@ -3334,11 +3353,11 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t>().swap(CalleeOf);
   std::vector<size_t>().swap(CalleeFrom);
   for (size_t I = 0; I < Count; ++I)
-    if (Summaries[I].Read) {
+    if (HasArguments(I)) {
       CalleeFacts &Known = Facts.Functions[Entries[I]];
       if (Summaries[I].ThunkSlot == InvalidVA) {
         Known.Arguments = Shape[I];
-        Known.ResultAddressKnown = true;
+        Known.ResultAddressKnown = Summaries[I].Read;
         Known.Variadic = SavesAll[I];
         Known.Declared = Declared[I];
       } else if (SameName[I] != NoFunction) {
@@ -3354,14 +3373,14 @@ llvm::Error run(const BinaryImage &Image,
         // passes is read from the call.
         Known.ArgumentsKnown = false;
       }
-      Known.WritesKnown = true;
+      Known.WritesKnown = Summaries[I].Read;
       Known.Writes = Writes[I];
     }
   for (const auto &[Stub, Own] : StubsOfOwn)
-    if (Summaries[Own].Read) {
+    if (HasArguments(Own)) {
       CalleeFacts &Known = Facts.Functions[Stub];
       Known.Arguments = Shape[Own];
-      Known.ResultAddressKnown = true;
+      Known.ResultAddressKnown = Summaries[Own].Read;
       Known.Variadic = SavesAll[Own];
     }
 

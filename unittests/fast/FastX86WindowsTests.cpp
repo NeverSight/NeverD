@@ -20,6 +20,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/X86/FastWin64Arguments.h"
 #include "../../lib/fast/X86/FastX86ImportPops.h"
 #include "FastTestImage.h"
 
@@ -31,6 +32,7 @@
 
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -239,6 +241,73 @@ TEST(FastX86Windows, MatchesEveryConfiguredImportDeclaration) {
     EXPECT_FALSE(
         fast::x86ImportDeclaration(Library, "nd_missing_import").Found);
   }
+}
+
+TEST(FastX86Windows, MatchesEveryConfiguredWin64KernelDeclaration) {
+  const auto *Kernel =
+      types::headerLibrary(types::HeaderLibrary::WindowsKernelX64);
+  const auto *User = types::headerLibrary(types::HeaderLibrary::WindowsUserX64);
+  ASSERT_NE(Kernel, nullptr);
+  ASSERT_NE(User, nullptr);
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.DynInfo.PESubsystem = 1;
+  for (const auto *Library : {Kernel, User})
+    for (const auto &Entry : Library->prototypes()) {
+      const auto Name = Entry.getKey();
+      EXPECT_EQ(fast::x64WindowsKernelArguments(Image, Name),
+                fast::win64KernelDeclaration(*Kernel, *User, Name))
+          << Name.str();
+    }
+  const auto Empty =
+      fast::x64WindowsKernelArguments(Image, "KeQueryTimeIncrement");
+  ASSERT_TRUE(Empty);
+  EXPECT_TRUE(Empty->empty());
+  constexpr auto WithSuffix =
+      llvm::StringLiteral::withInnerNUL("KeSetPriorityThread\0suffix");
+  EXPECT_FALSE(fast::x64WindowsKernelArguments(Image, WithSuffix));
+  EXPECT_FALSE(fast::x64WindowsKernelArguments(Image, ""));
+  Image.DynInfo.PESubsystem.reset();
+  EXPECT_FALSE(fast::x64WindowsKernelArguments(Image, "KeSetPriorityThread"));
+}
+
+TEST(FastX86Windows, RequiresAFixedWin64IntegerLayout) {
+  types::TypeLibrary Kernel, User;
+  types::FunctionDef F;
+  F.Return = types::makeBuiltin(types::Builtin::Void);
+  F.Params.push_back({"count", types::makeBuiltin(types::Builtin::Int)});
+  const auto Declare = [&](types::TypeLibrary &Library, const char *Name) {
+    Library.definePrototype(Name, std::make_shared<types::FunctionDef>(F));
+  };
+  Declare(User, "NtExample");
+  EXPECT_FALSE(fast::win64KernelDeclaration(Kernel, User, "NtExample"));
+  Declare(User, "ZwExample");
+  EXPECT_TRUE(fast::win64KernelDeclaration(Kernel, User, "NtExample"));
+  F.Params.front().Type = types::makeBuiltin(types::Builtin::UShort);
+  Declare(Kernel, "ZwExample");
+  EXPECT_FALSE(fast::win64KernelDeclaration(Kernel, User, "NtExample"));
+  EXPECT_FALSE(fast::win64KernelDeclaration(Kernel, User, "ZwExample"));
+
+  F.Variadic = true;
+  EXPECT_FALSE(fast::win64IntegerArguments(Kernel, F));
+  F.Variadic = false;
+  F.Convention = types::CallingConvention::Vectorcall;
+  EXPECT_FALSE(fast::win64IntegerArguments(Kernel, F));
+  F.Convention = types::CallingConvention::Win64;
+  F.Params.front().Type = types::makeNamed("Unknown", types::TypeKind::Typedef);
+  EXPECT_FALSE(fast::win64IntegerArguments(Kernel, F));
+  F.Params.front().Type = types::makeBuiltin(types::Builtin::Float);
+  EXPECT_FALSE(fast::win64IntegerArguments(Kernel, F));
+
+  auto Record = std::make_shared<types::RecordDef>();
+  Record->Size = 16;
+  F.Params.front().Type = types::makeRecord(Record);
+  const auto Indirect = fast::win64IntegerArguments(Kernel, F);
+  ASSERT_TRUE(Indirect);
+  EXPECT_EQ(*Indirect, fast::Win64Arguments{8});
+  F.Return = F.Params.front().Type;
+  EXPECT_FALSE(fast::win64IntegerArguments(Kernel, F));
 }
 
 // A Windows API routine takes its arguments off the stack as it returns:
