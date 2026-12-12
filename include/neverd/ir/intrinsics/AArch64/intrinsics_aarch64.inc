@@ -224,3 +224,6 @@ A64_ShadowCallStackPop,
 // Direction, the shared slice/address multiple and the register bank are
 // part of the instruction word, not a fixed-width scalar load or store.
 A64_SmeStateTransfer,
+
+// FEAT_LSUI: original unprivileged atomic, including discarded results.
+A64_LsuiAtomic,

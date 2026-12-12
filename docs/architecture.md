@@ -2006,6 +2006,16 @@ reject a different requested architecture before accessing the record. Raw
 classification remains available without detail; direct BL targets use the shared encoding
 decoder. MOVPRFX follower evidence belongs to the same occurrence.
 
+The native operand decoder remains a strict subset of Capstone. Newer
+FEAT_LSUI unprivileged atomics (CAST, LDTADD, LDTCLR, LDTSET and SWPT)
+use a separate encoding check on native misses and on full decoder
+rejections. Both paths share operand roles, including store aliases.
+The single LowIR effect keeps the original word and effective ordering:
+discarding the old value suppresses acquire, not the memory access.
+HighC and LLVM/LLVMC use the unprivileged instruction and a memory clobber,
+not an ordinary privileged atomic. Reassembly requires an LSUI-capable
+assembler. An SP base cannot be rebound as an ordinary pointer.
+
 Function discovery's bounded AArch64 reachability probe uses the same lift
 admission and instruction handlers. It retains the control transfers and their
 operands. Value operations and implicit register extensions are unnecessary

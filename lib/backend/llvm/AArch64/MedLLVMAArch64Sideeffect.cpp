@@ -205,7 +205,7 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
                                            llvm::IRBuilder<> &Builder) {
   if (isAArch64AddressStoreIntrinsic(IC) ||
       IC == Intrinsic::A64_ShadowCallStackPush ||
-      IC == Intrinsic::A64_SveVectorCount) {
+      IC == Intrinsic::A64_LsuiAtomic || IC == Intrinsic::A64_SveVectorCount) {
     // Void machine operations use the same validation as value operations.
     (void)emitAArch64IntrinsicValue(Op, IC, Builder);
     return true;

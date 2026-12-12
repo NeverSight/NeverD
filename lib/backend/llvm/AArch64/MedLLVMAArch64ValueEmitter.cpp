@@ -21,6 +21,7 @@
 
 #define DEBUG_TYPE "neverd-med-llvm-aarch64-value"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64LinuxAlternative.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
@@ -784,6 +785,39 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
     auto *OutTy = sizeToType(Op.Output.Size);
     return Count->getType() == OutTy ? Count
                                      : Builder.CreateZExtOrTrunc(Count, OutTy);
+  }
+
+  if (IC == I::A64_LsuiAtomic) {
+    if (!aarch64LSUIMedShapeIsValid(Op))
+      throw std::invalid_argument(AArch64LSUI::Malformed);
+    const AArch64LSUI Form{static_cast<uint32_t>(Op.Inputs[3].ConstVal)};
+    if (Form.base() == 31)
+      throw std::invalid_argument(AArch64LSUI::UnsupportedSP);
+    // An ordinary atomicrmw would lose the access regime. Keep the
+    // instruction, but still resolve the base to the same rebuilt object
+    // used by neighboring atomics, loads and stores.
+    auto *Ty = sizeToType(Form.bytes());
+    auto *Address =
+        resolveAtomicMemoryPtr(Op.Inputs[2], Form.bytes(), Ty, Builder);
+    const auto Value = [&](unsigned Index) {
+      auto *V = getVar(Op.Inputs[Index], Builder);
+      return V->getType()->isPointerTy() ? Builder.CreatePtrToInt(V, Ty)
+                                         : Builder.CreateZExtOrTrunc(V, Ty);
+    };
+    llvm::SmallVector<llvm::Value *, 3> Args{Value(1), Address};
+    llvm::SmallVector<llvm::Type *, 3> Types{Ty, Address->getType()};
+    if (Form.tied()) {
+      Args.push_back(Value(4));
+      Types.push_back(Ty);
+    }
+    auto *Type = llvm::FunctionType::get(
+        Form.discard() ? Builder.getVoidTy() : Ty, Types, false);
+    const char *Constraints = Form.tied()      ? "=r,0,r,r,~{memory}"
+                              : Form.discard() ? "r,r,~{memory}"
+                                               : "=r,r,r,~{memory}";
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(Type, Form.assembly(false), Constraints, true),
+        Args, Form.discard() ? "" : "lsui.old");
   }
 
   const bool IsScalarAtomicRMW =

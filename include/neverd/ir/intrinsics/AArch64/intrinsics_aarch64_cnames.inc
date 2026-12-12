@@ -195,6 +195,7 @@ C(Intrinsic::A64_LinuxAlternativeApplied, "neverd_arm64_alternative_applied");
 C(Intrinsic::A64_ShadowCallStackPush, "neverd_arm64_shadow_call_stack_push");
 C(Intrinsic::A64_ShadowCallStackPop, "neverd_arm64_shadow_call_stack_pop");
 C(Intrinsic::A64_SmeStateTransfer, "neverd_arm64_sme_state_transfer");
+C(Intrinsic::A64_LsuiAtomic, "neverd_arm64_lsui_atomic");
 C(Intrinsic::A64LinuxSyscall, "neverd_a64_linux_syscall");
 
 #define NEVERD_A64_PAUTH_LR_OPERATION(Id, Mnemonic, ...)                       \

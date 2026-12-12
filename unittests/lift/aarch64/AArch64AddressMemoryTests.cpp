@@ -935,28 +935,58 @@ TEST(AArch64AddressMemory, SourceTemporariesCannotCaptureEitherInput) {
 #endif
 }
 
+static MedFunc decodedMemoryLeaf(uint32_t Word) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::MachO;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = kEntry;
+  Text.Size = Text.FileSz = 2 * kWordBytes;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  writeLE<uint32_t>(Text.Data.data(), Word);
+  writeLE<uint32_t>(Text.Data.data() + kWordBytes, kReturn);
+  Image.Segments.push_back(Text);
+  Decoder Dec;
+  EXPECT_TRUE(Dec.init(Image));
+  Dec.setStrict(true);
+  const auto Low = CFGBuilder().build(Image, Dec, kEntry, kName);
+  LowToMedConverter Converter;
+  Converter.setBinaryImage(&Image);
+  return Converter.convert(Low, Arch::AArch64, BinaryFormat::MachO);
+}
+
+TEST(AArch64AddressMemory, UnprivilegedAtomicProjectionsKeepTiesAndDiscards) {
+  // A privileged atomic builtin is not an equivalent implementation.
+  // Exercise the tied CAS input, the old-value result, and a store alias.
+  for (auto [Word, Assembly] :
+       {std::pair{0xc9c0fc41u, "casalt %x0, %x3, [%x2]"},
+        std::pair{0x19e10440u, "ldtaddal %w1, %w0, [%x2]"},
+        std::pair{0x59e18440u, "swptal %x1, %x0, [%x2]"},
+        std::pair{0x5961145fu, "sttclrl %x0, [%x1]"}}) {
+    SCOPED_TRACE(Assembly);
+    const auto Function = decodedMemoryLeaf(Word);
+    ASSERT_TRUE(verifyMedFunc(Function, kName));
+    llvm::LLVMContext Context;
+    auto Module =
+        MedLLVMEmitter().emit({Function}, Context, kName, Arch::AArch64);
+    ASSERT_TRUE(Module);
+    for (unsigned Route = 0; Route != 3; ++Route) {
+      if (Route == 2)
+        optimizeMemory(*Module);
+      const auto Source = memorySource(Function, *Module, Route != 0);
+      EXPECT_NE(Source.find(Assembly), std::string::npos) << Source;
+      EXPECT_NE(Source.find("\"memory\""), std::string::npos) << Source;
+      if (llvm::StringRef(Assembly).starts_with("cas"))
+        EXPECT_NE(Source.find("\"0\"("), std::string::npos) << Source;
+    }
+  }
+}
+
 TEST(AArch64AddressMemory, DecodedFunctionReachesBothCProjectionsAndExecutes) {
   for (bool Scaled : {false, true}) {
-    BinaryImage Image;
-    Image.Arch = Arch::AArch64;
-    Image.Format = BinaryFormat::MachO;
-    Image.Bits = Bitness::Bits64;
-    Segment Text;
-    Text.VA = kEntry;
-    Text.Size = Text.FileSz = 2 * kWordBytes;
-    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
-    Text.Data.resize(Text.Size);
-    writeLE<uint32_t>(Text.Data.data(), Scaled ? kABIScaled : kABIFirst);
-    writeLE<uint32_t>(Text.Data.data() + kWordBytes, kReturn);
-    Image.Segments.push_back(Text);
-    Decoder Dec;
-    ASSERT_TRUE(Dec.init(Image));
-    Dec.setStrict(true);
-    const auto Low = CFGBuilder().build(Image, Dec, kEntry, kName);
-    LowToMedConverter Converter;
-    Converter.setBinaryImage(&Image);
-    const auto Function =
-        Converter.convert(Low, Arch::AArch64, BinaryFormat::MachO);
+    const auto Function = decodedMemoryLeaf(Scaled ? kABIScaled : kABIFirst);
     ASSERT_TRUE(verifyMedFunc(Function, kName));
     ASSERT_EQ(Function.Params.size(), 2);
     llvm::LLVMContext Context;

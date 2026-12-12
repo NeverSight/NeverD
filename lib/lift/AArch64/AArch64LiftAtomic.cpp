@@ -11,8 +11,10 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/decode/AArch64/AArch64AtomicEncoding.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Debug.h"
@@ -26,6 +28,31 @@ namespace neverd {
 
 bool AArch64Lifter::liftAtomic(LiftState &S, const cs_insn *Insn,
                                const cs_aarch64 &ARM64) {
+  if (Insn->id >= a64atomic::kLSUIFirst) {
+    const AArch64LSUI Form{readLE<uint32_t>(Insn->bytes)};
+    if (!Form.valid() || Insn->id != a64atomic::lsuiId(Form) ||
+        ARM64.op_count != (Form.storeAlias() ? 2 : 3))
+      return false;
+    const auto Base = operandEffAddr(S, ARM64.operands[ARM64.op_count - 1]);
+    const auto Word = NdVar::scalar(Form.Word, sizeof(uint32_t));
+    const auto Src = operandRead(
+        S, ARM64.operands[Form.compare() && Form.discard() ? 1 : 0]);
+    const auto Order = Form.ordering();
+    // A single effect consumes the old inputs before publishing the result,
+    // even with Rs == Rt. A discarded result is still a memory operation.
+    const auto Old = Form.discard() ? NdVar{} : S.makeTemp(Form.bytes());
+    if (Form.tied())
+      S.emitIntrinsic(Intrinsic::A64_LsuiAtomic, Old,
+                      {Src, Base, Word, operandRead(S, ARM64.operands[1])},
+                      Order);
+    else
+      S.emitIntrinsic(Intrinsic::A64_LsuiAtomic, Old, {Src, Base, Word}, Order);
+    if (!Form.discard())
+      S.emit(NdOp::COPY, operandWrite(ARM64.operands[Form.compare() ? 0 : 1]),
+             {Old});
+    return true;
+  }
+
   // Byte/halfword variants (mnemonic suffix 'b'/'h') access 1/2 bytes even
   // though the register operands are always W/X.  The memory access width and
   // the value that participates in the op must use this size, not the register.

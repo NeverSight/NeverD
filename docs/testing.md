@@ -6990,6 +6990,11 @@ covers every ZA selector, offset and base, both directions, and the
 separate ZT0 forms. `NeverDAArch64SVEPredicateTests` checks the actual
 loop and optional table tail through both source projections and native
 code generation. Calls and relocations must invalidate the leaf proof.
+For the SHA-3 vector operations, check both 64-bit lanes against independent
+rotates, not just native/full agreement. The LSUI extension is outside the
+Capstone subset. Verify full, light and lift-only decoding, discarded
+registers, ordering, aliases and invalid encodings. Check the tied compare
+input and memory clobber in HighC and in LLVMC before and after optimization.
 Use `NEVERD_PARITY_BIN` with a raw arm64 image for a whole-buffer differential
 walk. This includes embedded data and rejected words; report fast-path
 coverage separately on a fixed set of instruction positions. A fallback is
