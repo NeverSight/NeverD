@@ -3927,6 +3927,10 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       } else {
         break;
       }
+    // A scalar bitcast normally reads its memcpy temporary. When the copy
+    // is omitted, spell undef's zero refinement in the destination type.
+    if (isFloatingPointBitcast(*Copy) && llvm::isa<llvm::UndefValue>(Root))
+      return "((" + typeToCLLVM(Copy->getType()) + ")0)";
     const auto *Call = llvm::dyn_cast<llvm::CallInst>(Root);
     const bool Missing =
         Call && Call->arg_empty() && llvm_source_unknown::isValue(Call);

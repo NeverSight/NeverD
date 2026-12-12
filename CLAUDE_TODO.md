@@ -1318,10 +1318,10 @@ Open, in order:
   (`internal/runtime/sys.OnesCount64`, `runtime.extractHeapBitsSmall`)
   returned a three-word record its declaration did not, and callers took
   `.field_0` of the scalar. The darwin units need a macOS SDK to check.
-- **LLVM C: a bit cast of undef printed by a name nothing declares.** IR
-  `%bits = bitcast i64 undef to double; ret double %bits` prints
-  `return bits0;` with no declaration or assignment (found with
-  hand-written IR, not seen in corpus output); `bitcast i64 0` is fine.
+- **LLVM C bit casts of undef.** Fixed: when a scalar floating-point bit
+  cast has no temporary, the generated C reads the zero chosen for LLVM
+  undef in the destination type. Both directions compile and run in
+  `LLVMCValues.OmittedFloatingBitcastsOfUndefHaveTypedResults`.
 - **Go's darwin libc trampolines forward fixed parameters only.** Fixed
   (pairVariadicImportJumps): a function that is one direct jump to the stub
   of an import its C library declares variadic is that import's stub, which

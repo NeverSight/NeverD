@@ -8959,6 +8959,32 @@ int main(void) {
   compileAndRun(Source, "-O0");
 }
 
+TEST(LLVMCValues, OmittedFloatingBitcastsOfUndefHaveTypedResults) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"IR(
+define double @as_double() {
+  %bits = bitcast i64 undef to double
+  ret double %bits
+}
+define i64 @as_word() {
+  %frozen = freeze double poison
+  %word = bitcast double %frozen to i64
+  ret i64 %word
+}
+)IR",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  Source +=
+      "\nint main(void) { return as_double() != 0.0 || as_word() != 0; }\n";
+  compileAndRun(Source);
+}
+
 // Missing state none of whose observed bits it decides is not read. An MSVC
 // CRT routine joins RAX unset on one path with a call's result and returns
 // AL after `mov al, 1`; Go's runtime.f64equal keeps CL's SETNP byte of an
