@@ -57,6 +57,7 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
 
   subject_ = new QLabel(tr("Reading the declaration…"), this);
   subject_->setObjectName(QStringLiteral("setTypeSubject"));
+  subject_->setProperty("statusLine", true);
   subject_->setWordWrap(true);
   layout->addWidget(subject_);
 

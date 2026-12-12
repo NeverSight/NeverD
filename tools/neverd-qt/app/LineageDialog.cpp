@@ -909,9 +909,12 @@ void LineageDialog::save() {
   Session.save(Path);
 }
 bool LineageDialog::event(QEvent *Event) {
+  // Only layout and resize require post-processing. In particular a deferred
+  // delete can finish the dialog inside the base event handler.
+  if (Event->type() != QEvent::LayoutRequest && Event->type() != QEvent::Resize)
+    return QDialog::event(Event);
   const auto Result = QDialog::event(Event);
-  if (layout() && (Event->type() == QEvent::LayoutRequest ||
-                   Event->type() == QEvent::Resize)) {
+  if (layout()) {
     // Include the custom frame's content margins, as well as the layout's
     // own margins. Explicit baseline minima otherwise prevent Qt from growing
     // either axis when translated controls or theme fonts need more room.

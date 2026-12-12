@@ -13,6 +13,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
 #include "LineageSession.h"
 #include "ShrinkableRow.h"
 #include "SingleLineText.h"
@@ -211,6 +212,7 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   connect(&Session, &LineageSession::changed, this, &LineagePageView::buttons);
   connect(Table->selectionModel(), &QItemSelectionModel::currentRowChanged,
           this, [this] { emit selectionChanged(selected()); });
+  activateOnReturn(*Table);
   connect(Table, &QTableView::activated, this,
           [this] { emit activated(selected()); });
   connect(Table, &QWidget::customContextMenuRequested, this,

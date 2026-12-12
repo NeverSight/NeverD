@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "Icons.h"
+#include "Language.h"
 #include "ShortcutHint.h"
 
 #include <QAction>
@@ -173,9 +174,7 @@ QToolBar *ActionRegistry::buildFocusToolbar(QWidget *parent) const {
   toolbar->setFixedHeight(::neverd::limits::gui_config::kTitleBarHeight);
   const auto *focus = action(ActionId::ViewFocusMode);
   const auto describe = [toolbar, focus] {
-    QString title = focus->text();
-    title.remove(QLatin1Char('&'));
-    toolbar->setAccessibleName(title);
+    toolbar->setAccessibleName(withoutMnemonic(focus->text()));
   };
   connect(focus, &QAction::changed, toolbar, describe);
   describe();
@@ -196,10 +195,7 @@ void ActionRegistry::retranslate() {
     action->setText(text);
     QString tip = translated("Actions", Specs[i].tip);
     action->setStatusTip(tip);
-    QString plain = text;
-    plain.remove(QLatin1Char('&'));
-    if (plain.endsWith(QStringLiteral("...")))
-      plain.chop(3);
+    const QString plain = commandTitle(text);
     const QString keys = shortcutHint(action->shortcuts());
     action->setToolTip(
         keys.isEmpty() ? plain : QStringLiteral("%1 (%2)").arg(plain, keys));

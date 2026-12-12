@@ -290,9 +290,10 @@ NeverD is the active application. Without idle-time analysis the indicator stays
 idle until a query builds the reference index.
 
 Every window is a dock: drag tabs to split, stack or float them. Each group's
-current tab shares the page background. A thin line under the icon and title
-shows which pane has focus. In high contrast, a line across the top identifies
-each group's current tab instead. A tab shows its close button while it is
+current tab shares the page background. In light and dark themes, the focused
+pane's title has the strongest contrast, without a line under the tab. In
+high contrast, a line across the top identifies each group's current tab.
+A tab shows its close button while it is
 current or under the pointer. Docking tabs use the same workbench style and
 close-button dimensions on every desktop.
 Floating windows keep an inner title bar: drag it onto a docking target,
@@ -1054,7 +1055,13 @@ so typing in a field or dialog keeps normal text editing. **Options →
 Shortcuts** lists every command with its key. Menus, buttons and labels
 underline their access keys while Alt is held, as on Windows and GNOME, and a
 menu that Alt and its letter opened keeps them until it closes; Alt and the
-letter work either way. In a dialog, Return presses the default button, usually
+letter work either way. In translations that put the access key in parentheses
+after a command, the menu shows that suffix with the other access keys. Window
+titles, the command palette and shortcut help omit the access-key markup.
+If a filter in the palette or shortcut help matches nothing, **No results**
+appears in the list. It is a message, not a command.
+
+In a dialog, Return presses the default button, usually
 **OK**, from a check box or radio button too, as in IDA and on Windows, where
 GNOME would toggle the box; Space toggles it. Alt+P, Alt+O, Return thus states
 that a function does not return.
@@ -1168,10 +1175,15 @@ title.
 
 Menu commands keep their icons when switched on. A check mark appears at the
 end of the row, after any shortcut, on the right in left-to-right languages
-and on the left in right-to-left languages.
+and on the left in right-to-left languages. In light and dark dialogs, checked
+options have a quieter fill than the main action. Input fields have their
+own outline, which brightens on focus in the dark theme. The cross-reference
+and jump lists share the same inset as the buttons below them.
 
-The controls are the workbench's own too. A combo box's list, such as the
-pseudocode view's representations, drops below it and reads as a menu: a
+The pseudocode and IR views show the representation selector as a toolbar
+label with a chevron. It gains a background on hover or when open, and an
+outline on focus. High contrast keeps the outline visible at rest.
+A combo box's list drops below it and reads as a menu: a
 4-pixel inset, highlights with rounded corners, the menu's colors. Submenus,
 tree branches, sorted columns and the arrows that scroll a tab bar take the
 workbench's chevrons, message boxes its icons, and Qt's file dialog, which the

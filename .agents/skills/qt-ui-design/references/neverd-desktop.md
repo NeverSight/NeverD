@@ -39,18 +39,21 @@ states").
 | `Base` | `#1E1E1E` | `#FFFFFF` | Lists and read-only text; code views and listings fill with the same value from `CodeBackground` and `ListingBackground` in `ThemeColors.def` |
 | `TitleBar`, `MenuBar`, `ToolBar` | `#2D2D2D` | `#F3F3F3` | The one band above the windows |
 | `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions; the edge of a push button |
-| `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#9D9D9D`, `#6E6E6E` | `#3B3B3B`, `#717171`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
+| `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#A1A7AE`, `#6E6E6E` | `#3B3B3B`, `#656C73`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state |
-| `TabActiveBorder` | `#6487A7` | `#587F9F` | Inset line under the active tab's icon and title |
-| `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames and a focused field's outline |
+| `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
+| `TabActiveBorder` | `#6487A7` | `#587F9F` | Selected vertical tabs; high contrast uses its own top edge on every selected tab |
+| `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames |
 | `ListSelection` | `#04395E` | `#0060C0` | Selected rows in analysis tables and combo box lists |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted items in menus and selected Functions rows |
 | `MenuSelectionText` | `#FFFFFF` | `#292929` | Text in highlighted menu items and selected Functions rows |
 | `CommandPaletteSelection` | `#307E9F` | `#307E9F` | Current command in the command palette, with its shortcut in white |
-| `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
+| `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window |
+| `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
-| `Input`, `InputBorder` | `#3C3C3C`, `#3C3C3C` | `#FFFFFF`, `#CECECE` | Fields |
+| `Input`, `InputBorder`, `FieldFocus` | `#2D2F32`, `#4B4F54`, `#729FC3` | `#FFFFFF`, `#C4C9CE`, `#426F94` | A field, its edge and the edge with focus |
+| `PlaceholderText` | `#A0A6AC` | `#697078` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Controls that cannot act ("Control states") |
 
 The accent, the main button, keyboard focus and selection are four roles;
@@ -79,21 +82,21 @@ In logical pixels, which Qt scales for the screen.
 
 | What | Size | Where |
 | --- | --- | --- |
-| Spacing | A 4-pixel scale. Dialogs that place their own lines take 16 around the content, 8 between groups and 4 between the lines of one group; other windows keep Qt's layout spacing | `kLoadQuestionDialogMargin` and its neighbors in `Config.h`; "Hierarchy and proportion" |
+| Spacing | A 4-pixel scale. Dialogs default to 16 around the content and 8 between groups. A layout that sets its own spacing keeps it, such as 4 within a group of related lines. | `kWorkbenchStyleDialogMargin`, `kWorkbenchStyleDialogSpacing` and `kLoadQuestionDialogMargin` in `Config.h`; "Hierarchy and proportion" |
 | Between two panes of controls | 13, with a hairline in the middle | `kPaneGutter` in `ResourceLimits.h` |
 | Between panes that are surfaces | A 1-pixel line that the pointer grabs over 5 | `QSplitter::handle` in `theme.qss`; `kDockingSeparatorLineWidth`, `kDockingSeparatorGrabWidth` |
 | Binary comparison's command rows | 2 within a group, 12 between groups | `kComparisonCommandSpacing`, `kComparisonCommandGroupSpacing` |
 | A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
-| Corners | 2 for fields and push buttons; 3 for tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
+| Corners | 3 for fields, push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
 | Title bar | 35 high; window controls 46 wide; the command center 22 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
 | Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
-| Tab | Padding 10 by 5; active mark 3 above the bottom | `kWorkbenchStyleTabPadding`, `kWorkbenchStyleTabMarkBottomInset` |
+| Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
 | Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24 | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
@@ -204,16 +207,26 @@ judge each change in the real window.
   margins and color match the other views.
 - Separate the selected page from the focused pane. Idle tabs share the bar;
   `TabHover` and `TabHoverText` sit between idle and current in emphasis.
-  The current tab joins its page, but only the
-  focused dock group gets a line under the icon and title, clear of the close
-  button. Full-width blue tops on every pane competed with the navigation
-  band. In high contrast, where the fills match, keep the top line on every
-  selected tab. The keyboard focus frame is independent of both.
+  The current tab joins its page. Emphasize the focused group's title rather
+  than drawing a line immediately above the controls. In high contrast,
+  where the fills match, keep the top line on every selected tab. The
+  keyboard focus frame is independent of both.
+- A toolbar's representation selector is a choice, not a text field.
+  `CodeView` sets `QComboBox::setFrame(false)` to use the adjacent buttons'
+  hover and open fills. Leave the chevron and the keyboard focus outline;
+  keep the usual field edge in high contrast and in dialog forms.
 - Show a control when it helps. A dock tab shows its close button only while it
   is current or hovered, and the hidden button keeps its space so the tabs do
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
+- Keep the translated action and its binding intact. For display, use
+  `withoutMnemonic` to hide access keys, including suffixes such as `(&F)`,
+  while keeping literal ampersands and the menu's ellipsis. Use
+  `commandTitle` for a window title or tooltip without the ellipsis.
+- In the command palette and shortcut help, show “No results” over the
+  empty list, not in a dummy row. Clear the filter and check that the
+  message disappears and the palette has a current command again.
 - Every list shows each row's icon in the first column (`itemIcon` in
   `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
   Functions and Names by kind (`functions`,
@@ -516,8 +529,8 @@ rules below do, not from taste.
   label 7.6:1). On 2026-12-02 the user found the selection blue it had
   (`#04395E`, `#0060C0`, under white) too ugly behind the pseudocode window's
   Fast toggle and under the open Optimization menu, and asked for the best.
-  Candidates rendered in the window in both themes: the hover gray itself is
-  the selector's gray, so an active Fast read as a second drop-down; a 20%
+  Candidates rendered in the window in both themes: the hover gray matched
+  the old selector's fill, so an active Fast read as a second drop-down; a 20%
   accent tint was still blue; `#C8C8C8` in Light+ looked dull. The high
   contrast themes keep Visual Studio Code's `actionBar.toggledBackground`.
   `AppearanceTests::aToolButtonThatIsOnTakesAQuietGray` holds the rule.
@@ -551,9 +564,9 @@ rules below do, not from taste.
   Code's `secondaryHoverBackground` (`#45494E` Dark+, `#CCCCCC` Light Modern).
   A disabled control never shows hover: Qt's style sheet sets `:hover` only
   for enabled widgets, and the `:disabled` rules follow the `:hover` ones.
-- Frame keyboard focus around the whole control in the `Focus` color, the
-  color of the fields' focus border, as Visual Studio Code draws its
-  `focusBorder`. `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
+- Frame keyboard focus around the whole control in the `Focus` color. Input
+  fields change their own edge to `FieldFocus` instead of adding a frame.
+  `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
   button's face, a check box's or radio button's box with its label, a tab,
   a dock's tab. A push button keeps a line of the surface it stands on between
   the frame and its face, as Visual Studio Code sets its focus border off a
@@ -921,8 +934,6 @@ strings in eleven languages:
 - Single-line controls differ in height by type at 11 points: line edit 30,
   combo box and button 31, spin box 33 pixels. One height would move every
   window in every theme.
-- The cross-references list runs to its dialog's edges while the jump lists
-  are inset by the dialog's margin. Its code says the list is meant to.
 - Form labels end in a colon in some dialogs and not in others, and the
   comparison's review windows carry "— NeverD" in their titles where other
   windows do not.
@@ -1577,6 +1588,18 @@ diff does not establish the appearance of a Qt widget.
     a part, and compare before with after per window: first the widget
     trees, then the pixels. Never start two runs at once on one input
     directory, and stop a run by its process id.
+12. Put Pseudocode beside another dock. Move focus between their contents
+    without changing either page. In Light+ and Dark+ the stronger title
+    must follow focus without a stripe or a shift of the close button.
+    In both high contrast themes each current tab keeps its top edge.
+    Hover the representation selector, open it, dismiss with Escape and
+    reach it by Tab. Check the chevron, hover and open fills, and focus
+    outline against the adjacent tools. Compare with a framed dialog combo.
+    An idle selector grabbed alone has transparent edge and fill in ordinary
+    themes; grab the whole toolbar to judge it on its actual background.
+    Run `dockTabTitleFollowsPaneFocus` and
+    `codeSelectorReadsAsAToolRatherThanAField` in `neverd-qt-appearance-tests`
+    at 100%, 125%, 150%, 175% and 200%.
 
 When reporting an audit, connect each finding to its consequence and proposed
 change: for example, a timestamp beside the filename hides a build suffix, so

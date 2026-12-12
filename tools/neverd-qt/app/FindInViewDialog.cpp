@@ -45,7 +45,9 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Wrap->setObjectName(QStringLiteral("findInViewWrap"));
   Wrap->setChecked(true);
   Status->setObjectName(QStringLiteral("findInViewStatus"));
+  Status->setProperty("statusLine", true);
   Scope->setObjectName(QStringLiteral("findInViewScope"));
+  Scope->setProperty("statusLine", true);
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));
   Next->setDefault(true);

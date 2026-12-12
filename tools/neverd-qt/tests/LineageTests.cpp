@@ -141,6 +141,16 @@ private slots:
       Reports.append(Path);
     }
   }
+  void closeAfterResizingReleasesTheWindow() {
+    auto *View = new LineageDialog(TEST_LINEAGE_WORKER);
+    QSignalSpy Closed(View, &QObject::destroyed);
+    View->show();
+    QVERIFY(QTest::qWaitForWindowExposed(View));
+    View->resize(View->size() + QSize(32, 24));
+    View->reject();
+    QTRY_COMPARE(Closed.size(), 1);
+  }
+
   void panesStandApartAndReturnStaysInTheWindow() {
     // The pages' tabs stood on the line between the panes, and the snapshot
     // list was set in from the commands above it.  The window has no default

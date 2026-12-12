@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
 #include "ScreenRoom.h"
 
 #include "neverd/diff/Limits.h"
@@ -99,6 +100,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
                                                           QHeaderView::Stretch);
   LeftLayout->addWidget(FunctionTable, 1);
   auto *Right = new QSplitter(Qt::Vertical, Split);
+  Right->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   Right->setChildrenCollapsible(false);
   auto *Top = new QWidget(Right);
   auto *TopLayout = new QVBoxLayout(Top);
@@ -299,6 +301,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
                         {"call", Call["id"]},
                         {"refresh", AccessesStopped}});
   });
+  activateOnReturn(*SliceTable);
   connect(SliceTable, &QTableView::activated, this,
           [this](const QModelIndex &Index) {
             if (SliceTable->model() != Accesses)

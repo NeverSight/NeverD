@@ -121,6 +121,7 @@
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QSpinBox>
@@ -234,6 +235,19 @@ protected:
   }
 };
 
+/// Keep an empty filter's feedback outside the model: it is not a command
+/// that Return can activate. The viewport excludes headings and scroll bars.
+QLabel *noResultsLabel(QAbstractItemView &view) {
+  auto *label = new QLabel(ChooserView::tr("No results"), view.viewport());
+  label->setProperty("emptyState", true);
+  label->setAttribute(Qt::WA_TransparentForMouseEvents);
+  label->setAlignment(Qt::AlignCenter);
+  label->hide();
+  auto *layout = new QVBoxLayout(view.viewport());
+  layout->addWidget(label);
+  return label;
+}
+
 void applyCommandPaletteSelection(QListWidget &commands) {
   const auto &theme = Theme::instance();
   if (theme.highContrast()) {
@@ -300,16 +314,10 @@ public:
     setWindowIcon(icon(QStringLiteral("xrefs")));
     resize(760, 360);
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(view_);
     auto *buttons = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    // The list runs to the dialog's edges; the buttons keep the usual margin.
-    auto *footer = new QVBoxLayout;
-    const int margin = style()->pixelMetric(QStyle::PM_LayoutRightMargin);
-    footer->setContentsMargins(margin, 0, margin, margin);
-    footer->addWidget(buttons);
-    layout->addLayout(footer);
+    layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
       chosen_ = view_->currentAddress();
       accept();
@@ -2805,6 +2813,7 @@ void MainWindow::addAnalysisSection() {
          "Save the project to keep it. The input binary stays unchanged."),
       dialog);
   explanation->setWordWrap(true);
+  explanation->setProperty("statusLine", true);
   layout->addWidget(explanation);
   auto *form = new QFormLayout;
   auto *path = new QLineEdit(dialog);
@@ -4584,8 +4593,9 @@ void MainWindow::showCalculator() {
 }
 
 void MainWindow::showAbout() {
+  const QString title = tr("About NeverD");
   auto *dialog = new QMessageBox(
-      QMessageBox::NoIcon, tr("About NeverD"),
+      QMessageBox::NoIcon, title,
       tr("<h3>NeverD %1</h3><p>Interactive disassembler and decompiler "
          "workbench.</p><p>Licensed under the GNU Affero General Public "
          "License v3. Most icons are <a "
@@ -4600,6 +4610,9 @@ void MainWindow::showAbout() {
           .arg(QCoreApplication::applicationVersion()),
       QMessageBox::Ok, commandView());
   dialog->setObjectName(QStringLiteral("aboutDialog"));
+  // QMessageBox suppresses its native title on macOS. Our title bar reads
+  // the QWidget caption instead.
+  dialog->QWidget::setWindowTitle(title);
   dialog->setIconPixmap(
       windowIcon().pixmap(style()->pixelMetric(QStyle::PM_MessageBoxIconSize)));
   showModelessDialog(dialog, dialog->parentWidget());
@@ -4777,6 +4790,15 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
                            "not UTF-8; it wins when other code pages read "
                            "them too"));
   if (preferred->count() > 1) {
+    // The popup is as wide as the field. Its inset and scroll bar used to
+    // leave room only for "windo…-1250" and similar abbreviated names.
+    if (preferred->count() > preferred->maxVisibleItems()) {
+      auto *choices = preferred->view();
+      choices->ensurePolished();
+      preferred->setMinimumWidth(
+          preferred->sizeHint().width() +
+          choices->verticalScrollBar()->sizeHint().width());
+    }
     if (!common.isEmpty())
       form->addRow(tr("Code pages:"), detect);
     else
@@ -4909,8 +4931,7 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   const bool hex = hexActive_;
   auto *dialog = new QDialog(commandView());
   dialog->setObjectName(QStringLiteral("locationChooser"));
-  dialog->setWindowTitle(
-      actions_.action(command)->text().remove(QLatin1Char('&')));
+  dialog->setWindowTitle(commandTitle(actions_.action(command)->text()));
   dialog->resize(::neverd::limits::gui_config::kLocationChooserDialogSize);
   dialog->setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(dialog);
@@ -4973,6 +4994,7 @@ void MainWindow::showShortcuts() {
   auto *note = new QLabel(
       tr("List commands take priority while their list has focus."), dialog);
   note->setWordWrap(true);
+  note->setProperty("statusLine", true);
   layout->addWidget(note);
   auto *filter = new QLineEdit(dialog);
   filter->setObjectName(QStringLiteral("shortcutsFilter"));
@@ -4995,7 +5017,7 @@ void MainWindow::showShortcuts() {
                        const QString &scope, const QIcon &icon = {}) {
     auto *item = new QTreeWidgetItem(tree);
     item->setIcon(0, icon.isNull() ? noIcon : icon);
-    item->setText(0, QString(text).remove(QLatin1Char('&')));
+    item->setText(0, withoutMnemonic(text));
     const auto hint = shortcutHint(keys);
     item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
     item->setData(1, UnassignedKeyDelegate::UnassignedRole, hint.isEmpty());
@@ -5027,18 +5049,24 @@ void MainWindow::showShortcuts() {
   tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
   tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-  connect(filter, &QLineEdit::textChanged, dialog, [tree](const QString &text) {
-    const QString query = text.trimmed();
-    for (int row = 0; row < tree->topLevelItemCount(); ++row) {
-      auto *item = tree->topLevelItem(row);
-      bool matches = item->data(1, Qt::UserRole)
-                         .toString()
-                         .contains(query, Qt::CaseInsensitive);
-      for (int column = 0; column < tree->columnCount(); ++column)
-        matches |= item->text(column).contains(query, Qt::CaseInsensitive);
-      item->setHidden(!matches);
-    }
-  });
+  auto *empty = noResultsLabel(*tree);
+  connect(filter, &QLineEdit::textChanged, dialog,
+          [tree, empty](const QString &text) {
+            const QString query = text.trimmed();
+            bool any = false;
+            for (int row = 0; row < tree->topLevelItemCount(); ++row) {
+              auto *item = tree->topLevelItem(row);
+              bool matches = item->data(1, Qt::UserRole)
+                                 .toString()
+                                 .contains(query, Qt::CaseInsensitive);
+              for (int column = 0; column < tree->columnCount(); ++column)
+                matches |=
+                    item->text(column).contains(query, Qt::CaseInsensitive);
+              item->setHidden(!matches);
+              any |= matches;
+            }
+            empty->setVisible(!any);
+          });
   layout->addWidget(tree);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
@@ -5076,12 +5104,13 @@ void MainWindow::showCommandPalette() {
       std::nullopt, list, SecondaryTextDelegate::SelectedHint::FullContrast));
   layout->addWidget(filter);
   layout->addWidget(list, 1);
-  const auto populate = [this, list](const QString &text) {
+  auto *empty = noResultsLabel(*list);
+  const auto populate = [this, list, empty](const QString &text) {
     list->clear();
     for (auto *action : actions_.allActions()) {
       if (!action->isEnabled())
         continue;
-      const QString label = action->text().remove(QLatin1Char('&'));
+      const QString label = withoutMnemonic(action->text());
       if (!text.isEmpty() && !label.contains(text, Qt::CaseInsensitive))
         continue;
       auto *item = new QListWidgetItem(action->icon(), label, list);
@@ -5091,6 +5120,7 @@ void MainWindow::showCommandPalette() {
     }
     if (list->count())
       list->setCurrentRow(0);
+    empty->setVisible(!list->count());
   };
   populate({});
   connect(filter, &QLineEdit::textChanged, dialog, populate);
@@ -5832,6 +5862,8 @@ void MainWindow::editStackFrame(int mode) {
                       tr(". Reset the obsolete corrections before editing."),
             &dialog);
         label->setWordWrap(true);
+        if (stale.isEmpty())
+          label->setProperty("statusLine", true);
         layout->addWidget(label);
         QLineEdit *after = nullptr;
         QComboBox *basis = nullptr;
@@ -6071,6 +6103,7 @@ void MainWindow::editCallType(bool resetAll) {
                            .arg(call.value("instruction").toString()),
                        &dialog);
         subject->setWordWrap(true);
+        subject->setProperty("statusLine", true);
         layout->addWidget(subject);
         layout->addWidget(new QLabel(
             tr("C declaration (include ... for a variadic call):"), &dialog));

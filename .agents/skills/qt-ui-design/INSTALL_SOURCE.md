@@ -88,3 +88,9 @@ and its checklist item came the same day, when the user asked for every
 other window with the same fault. The status line rule first said to make the
 action a flat button with an icon; the user found the icon jarring and the
 old face fine, so it now keeps the face, trimmed to the line's height.
+
+On 2026-12-12 the NeverD window review added the empty-filter check in
+section 1.8 and the desktop profile's guidance on dialog controls and
+translated commands. The review of Pseudocode's tab and selector together
+led to the split-view guidance in section 1.7, its checklist item and the
+profile's rendering checks for pane focus and toolbar choices.

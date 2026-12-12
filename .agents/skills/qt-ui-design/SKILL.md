@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.25"
+  version: "1.26"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.7: a status line's action keeps the face every command has, text only, trimmed to the line's height and inset from its end (a flat button with a colored glyph was jarring); a row's end inset is a trailing space; a tab page that opens with controls keeps them a step below the tabs. Section 1.8: measure touching controls in every window's widget dump"
+  changelog: "Sections 1.7–1.8: distinguish pane focus from tab selection, toolbar choices from form fields, and empty results from commands. Add NeverD rendering and keyboard checks."
 ---
 # Qt UI Design
 
@@ -262,6 +262,10 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Give such a row a widget and a layout of its own, with margins and spacing set explicitly. A layout added inside another inherits that layout's spacing and has no margins: in a view that stacks its parts with no spacing, the row's buttons meet face to face, its text touches them, and they touch the tabs above and the headings below. Two plates of nearly one gray that meet read as one two-toned block, and the user calls the colors ugly.
 - Flat (borderless) commands suit a row that has icons or stands on a band of its own. Text-only flat commands read as labels; keep their faces until they have icons.
 
+**Read a tab and the toolbar below it together.**
+- In a split view, each pane has a current page but only one pane has focus. Join the current tab to its page and give the focused pane's title the strongest contrast. Avoid stacking a tab underline over a field border. Keep keyboard focus visible independently, and give selection a distinct edge when high contrast makes the surfaces identical.
+- A non-editable view selector beside toolbar buttons can show just its label and chevron at rest. Match the buttons' hover and open fills, and keep a visible focus outline. Leave ordinary form fields framed. Change the paint, not the hit area or layout.
+
 **Gutters, dividers and alignment.**
 - No control touches a divider or the next pane. Leave at least the layout's spacing on either side of a dividing line.
 - A divider is a hairline in the middle of its room. Its grab area may be wider than the line, but is never painted whole: a band beside a field, in the field's own gray, merges with the field.
@@ -290,6 +294,7 @@ A polished main screen says little about the rest. Defects collect in the window
 - List every dialog class, every dialog built inline in a function, every pane, every menu and context menu, and every prompt that only a file or a state can raise. A walk through the menus misses the windows a button inside another window opens, those a selection enables, and those shown while a file loads.
 - Keep one table of window against capture. An empty cell is a window nobody looked at; the report says so.
 - Capture each window as it first opens and again holding content. Complaints are about first sight as often as about a busy state, and some commands only appear with content.
+- Filter a command list down to no matches, press Return, then clear the filter. The empty message must not be a selectable command, and clearing the filter must restore usable results.
 - Run the commands from each kind of place they act on (a listing line, a source line that calls, a function with a frame), and record what a command said when it opened nothing, so "nothing to show here" stays apart from "missed".
 
 **Capture what the user sees.**
@@ -501,6 +506,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Motion: are animations ≤ 400 ms, functional, and does a reduced-motion path exist?
 - [ ] Typography: are body text ≥ 16 px and no more than three type sizes used per screen?
 - [ ] Keyboard: is every interactive element reachable and operable by keyboard alone?
+- [ ] Split views: when focus moves between panes, can you still identify both current tabs, the focused pane and the keyboard target without any controls shifting? Check the selector below the tabs at rest, on hover and with its menu open.
 - [ ] Colour: are all colours token-based or semantically named? Is colour paired with a second cue for all state changes?
 - [ ] Crispness: at 100% scale, do straight icon strokes and 1 px lines cover whole pixels, so thin elements show their real colour? At 125%, does each border and hairline still take one whole device pixel?
 - [ ] States: does every control read differently at rest, under the pointer, pressed, with keyboard focus, checked and disabled, in every theme, and does a disabled control stay legible rather than vanish or look enabled?

@@ -110,6 +110,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Layout->addWidget(Splitter, 1);
   Status = new QLabel(this);
   Status->setObjectName(QStringLiteral("pluginManagerStatus"));
+  Status->setProperty("statusLine", true);
   Status->setWordWrap(true);
   Status->setText(tr("Import a plugin manifest to add workbench commands or "
                      "views."));

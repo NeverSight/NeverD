@@ -85,7 +85,7 @@ QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); w
    color's outline while it has focus, and a faint plate while it cannot take
    input, as Windows 11 keeps one under a disabled text box or combo box.  A
    text edit that only shows text keeps the rule's fill and its corners. */
-QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; border: 1px solid transparent; border-radius: 2px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
+QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled, QPlainTextEdit[readOnly="false"]:disabled, QTextEdit[readOnly="false"]:disabled { color: ${DisabledText}; placeholder-text-color: ${DisabledText}; }

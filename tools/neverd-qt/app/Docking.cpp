@@ -132,7 +132,7 @@ public:
 
   void init() override {
     Group::init();
-    // Moving between panes changes their active marks without changing tabs.
+    // Moving between panes changes title emphasis without changing tabs.
     auto *tabs = KDDockWidgets::QtCommon::View_qt::asQWidget(group()->tabBar());
     connect(this, &Group::isFocusedChanged, tabs,
             qOverload<>(&QWidget::update));

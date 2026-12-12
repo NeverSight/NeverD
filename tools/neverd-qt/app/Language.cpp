@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QLibraryInfo>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTranslator>
 
@@ -32,6 +33,29 @@ QTranslator &qtTranslator() {
   return translator;
 }
 } // namespace
+
+QString withoutMnemonic(QString text) {
+  if (!text.contains(u'&'))
+    return text;
+  // In several translations the access key is a suffix, before or after
+  // the ellipsis. Hiding just the ampersand would leave a stray "(F)".
+  static const QRegularExpression appended(
+      QStringLiteral("\\s*[(\\x{FF08}]&[^&][)\\x{FF09}](?=(?:…|\\.{3})?$)"));
+  text.remove(appended);
+  for (qsizetype i = 0; i < text.size(); ++i)
+    if (text.at(i) == u'&')
+      text.remove(i, 1);
+  return text;
+}
+
+QString commandTitle(const QString &action) {
+  QString name = withoutMnemonic(action);
+  if (name.endsWith(QStringLiteral("...")))
+    name.chop(3);
+  else if (name.endsWith(u'…'))
+    name.chop(1);
+  return name.trimmed();
+}
 
 const QVector<Language> &languages() {
   static const QVector<Language> list = [] {

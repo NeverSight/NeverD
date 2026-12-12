@@ -3877,6 +3877,8 @@ CodeView::CodeView(Session &session, const QString &representation,
   auto *bar = new QHBoxLayout(barRow);
   bar->setContentsMargins(4, 2, 4, 2);
   bar->setSpacing(0);
+  // A toolbar choice beside Fast and Optimization, not a form field.
+  selector_->setFrame(false);
   selector_->addItem(QString(), representation);
   updateRepresentations();
   bar->addWidget(selector_);

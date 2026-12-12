@@ -53,6 +53,7 @@ InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
          "when you enter them."),
       this);
   Note->setWordWrap(true);
+  Note->setProperty("statusLine", true);
   Layout->addWidget(Note);
   auto *Tabs = new QTabWidget(this);
   Layout->addWidget(Tabs, 1);
@@ -103,6 +104,7 @@ InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
                     "not prove accessibility or separation."),
                  this);
   FrameNote->setWordWrap(true);
+  FrameNote->setProperty("statusLine", true);
   State->addRow(FrameNote);
   Number(State, "entry_frame_alignment", tr("Entry RSP alignment"));
   Number(State, "entry_frame_residue", tr("Entry RSP residue"));
@@ -126,6 +128,7 @@ InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
          "does not permit incomplete source or add memory assumptions."),
       this);
   WorkNote->setWordWrap(true);
+  WorkNote->setProperty("statusLine", true);
   Work->addRow(WorkNote);
   Number(Work, "max_nodes", tr("Control-flow nodes"));
   Number(Work, "max_contexts_per_address", tr("Contexts per address"));

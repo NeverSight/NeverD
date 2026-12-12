@@ -146,9 +146,8 @@ inline constexpr int kChooserViewEmptyMargin = 24;
 
 // tools/neverd-qt/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;
-/// Between the representation selector and the Fast toggle: the toggle's
-/// checked fill keeps clear of the selector's field, a step of the 4-pixel
-/// scale.
+/// The representation selector and the Fast toggle leave one step of the
+/// 4-pixel scale between their hover and checked fills.
 inline constexpr int kCodeViewSelectorGap = 4;
 
 // tools/neverd-qt/app/Docking.cpp
@@ -356,11 +355,15 @@ inline constexpr qreal kWorkbenchStyleMenuSecondaryOpacity = 0.7;
 /// sides and with this much room above and below it.
 inline constexpr int kWorkbenchStyleMenuSeparatorInset = 6;
 inline constexpr int kWorkbenchStyleMenuSeparatorMargin = 4;
+/// Default insets for dialog content. Explicit layouts (e.g. Quick Start)
+/// keep their own margins, and nested layouts keep their compact spacing.
+inline constexpr int kWorkbenchStyleDialogMargin = 16;
+inline constexpr int kWorkbenchStyleDialogSpacing = 8;
 /// The corners of the boxes the workbench style paints, as Visual Studio Code
 /// rounds them: a field's and a push button's, a tool button's, a check box's,
 /// a group's frame, and a card's that stands on a view.  A radio button is a
 /// circle, half of its box.
-inline constexpr qreal kWorkbenchStyleControlRadius = 2.0;
+inline constexpr qreal kWorkbenchStyleControlRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleToolButtonRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleCheckBoxRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleGroupBoxRadius = 3.0;
@@ -373,8 +376,6 @@ inline constexpr int kWorkbenchStyleTabIconRoom = 12;
 /// in from the tab's end.  Qt's common style kept this room itself until
 /// Qt 6.11, which reads it from PM_TabBarTabHSpace, none in this style.
 inline constexpr int kWorkbenchStyleTabButtonInset = 4;
-/// Leave space between the active tab's mark and the first line of content.
-inline constexpr int kWorkbenchStyleTabMarkBottomInset = 3;
 /// A field's text keeps this room from the field's edge: the pixel of
 /// border and the four of padding that theme.qss gives a line edit, a combo
 /// box and a spin box.  A spin box's text keeps it from the box's buttons

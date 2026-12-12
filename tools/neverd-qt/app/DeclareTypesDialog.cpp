@@ -50,6 +50,7 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
          "named as one of the program's replaces it."),
       this);
   hint->setWordWrap(true);
+  hint->setProperty("statusLine", true);
   language_ = new QComboBox(this);
   language_->setObjectName(QStringLiteral("declareLanguage"));
   for (const auto &entry : Languages)

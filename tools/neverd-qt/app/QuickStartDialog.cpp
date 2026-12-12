@@ -5,6 +5,7 @@
 #include "DevicePixels.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
+#include "Language.h"
 #include "ProjectDatabase.h"
 #include "ScreenRoom.h"
 #include "SettingsKeys.h"
@@ -26,7 +27,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
@@ -133,19 +133,6 @@ QFont sized(QFont font, int pixels, QFont::Weight weight = QFont::Normal) {
   font.setPixelSize(pixels);
   font.setWeight(weight);
   return font;
-}
-
-/// \p text without its mnemonic marks, as it is painted.  The "(&X)" that
-/// Chinese, Japanese, Korean and Arabic titles append goes whole: the key cap
-/// shows its letter.
-QString withoutMnemonic(QString text) {
-  static const QRegularExpression Appended(
-      QStringLiteral("\\s*[(\\x{FF08}]&[^&][)\\x{FF09}]$"));
-  text.remove(Appended);
-  for (qsizetype At = 0; At < text.size(); ++At)
-    if (text.at(At) == u'&')
-      text.remove(At, 1);
-  return text;
 }
 
 /// The letter \p title marks as its access key, which its key cap shows and

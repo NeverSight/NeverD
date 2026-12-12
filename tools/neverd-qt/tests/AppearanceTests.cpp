@@ -12,6 +12,7 @@
 #include "ActionRegistry.h"
 #include "AddressSpace.h"
 #include "ChooserView.h"
+#include "CodeView.h"
 #include "ComparisonDialog.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
@@ -35,6 +36,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -1087,7 +1089,11 @@ private slots:
                                theme.chrome(QStringLiteral("Menu")));
       const int middle = row.top() + row.height() / 2;
       QCOMPARE(at(row.left(), middle), outline);
-      QCOMPARE(at(row.right(), middle), outline);
+      // The menu snaps the far edge, not the start of the last logical
+      // pixel. At 150% the latter can already be inside the highlight.
+      QCOMPARE(image.pixelColor(qRound((row.right() + 1) * dpr) - 1,
+                                qRound(middle * dpr)),
+               outline);
       QVERIFY(withinTolerance(at(row.left() + 2, middle), tint, 1));
       // Its text stays legible on the tint.
       qreal best = 1;
@@ -1135,15 +1141,30 @@ private slots:
     const QPoint origin = view.viewport()->mapTo(&view, QPoint());
     const qreal dpr = image.devicePixelRatio();
     const auto at = [&](const QPoint &point) {
-      return image.pixelColor(qRound((point.x() + origin.x()) * dpr),
-                              qRound((point.y() + origin.y()) * dpr));
+      return image.pixelColor(qFloor((point.x() + origin.x() + 0.5) * dpr),
+                              qFloor((point.y() + origin.y() + 0.5) * dpr));
     };
     const QRect first = view.visualRect(model.index(1, 0));
     const QRect second = view.visualRect(model.index(1, 1));
     const QColor outline = theme.chrome(QStringLiteral("ListSelectionBorder"));
+    // Qt paints a one-logical-pixel style sheet border over the selection.
+    // At 125% even the most covered pixel can be only 3/4 border. Compare
+    // its actual coverage rather than accepting an arbitrary nearby color.
+    const auto tint = over(theme.chrome(QStringLiteral("ListSelection")),
+                           theme.chrome(QStringLiteral("Base")));
+    const auto horizontalEdge = [&](QPoint point) {
+      const qreal start = (point.y() + origin.y()) * dpr;
+      const qreal pixel = qFloor(start + dpr / 2);
+      const qreal coverage = qMin(start + dpr, pixel + 1) - qMax(start, pixel);
+      if (coverage == 1)
+        return at(point) == outline;
+      QColor stroke = outline;
+      stroke.setAlphaF(coverage);
+      return withinTolerance(at(point), over(stroke, tint), 1);
+    };
     const int middle = first.center().y();
-    QCOMPARE(at(QPoint(first.center().x(), first.top())), outline);
-    QCOMPARE(at(QPoint(second.center().x(), second.bottom())), outline);
+    QVERIFY(horizontalEdge(QPoint(first.center().x(), first.top())));
+    QVERIFY(horizontalEdge(QPoint(second.center().x(), second.bottom())));
     QCOMPARE(at(QPoint(first.left(), middle)), outline);
     QCOMPARE(at(QPoint(second.right(), middle)), outline);
     QVERIFY(at(QPoint(first.right(), middle)) != outline);
@@ -1215,6 +1236,40 @@ private slots:
       QCOMPARE(cube == header, theme.highContrast());
       QCOMPARE(glyph(1).cacheKey(), icon("function_library").cacheKey());
       QCOMPARE(glyph(2).cacheKey(), icon("imports").cacheKey());
+    }
+  }
+
+  void commandsKeepAccessKeysOutOfCaptions() {
+    QCOMPARE(withoutMnemonic("Save && &Close"), QString("Save & Close"));
+    QCOMPARE(withoutMnemonic("Jump to function (&F)..."),
+             QString("Jump to function..."));
+    QCOMPARE(commandTitle("跳转到函数(&F)..."), QString("跳转到函数"));
+    QCOMPARE(commandTitle("跳转到函数…（&F）"), QString("跳转到函数"));
+    QCOMPARE(commandTitle("Go to &name…"), QString("Go to name"));
+    QCOMPARE(commandTitle("R&&D (F)"), QString("R&D (F)"));
+  }
+
+  void fieldsAndCheckedOptionsStayDistinctFromCommands() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      const auto input = theme.chrome("Input");
+      const auto checked = theme.chrome("CheckboxChecked");
+      QVERIFY(input != theme.chrome("Button"));
+      QVERIFY(checked != theme.chrome("ButtonPrimary"));
+      QVERIFY(contrast(QColor(Qt::white), checked) >= 4.5);
+      QVERIFY(contrast(theme.chrome("CheckboxCheckedBorder"),
+                       theme.chrome("Window")) >= 3.0);
+      QVERIFY(contrast(theme.chrome("FieldFocus"), input) >= 3.0);
+      QLineEdit field;
+      field.ensurePolished();
+      const auto hint = field.palette().color(QPalette::PlaceholderText);
+      QCOMPARE(hint, theme.chrome("PlaceholderText"));
+      QVERIFY(contrast(hint, input) >= 4.5);
+      QVERIFY(contrast(theme.chrome("SecondaryText"), theme.chrome("Window")) >=
+              4.5);
     }
   }
 
@@ -2631,6 +2686,45 @@ private slots:
     }
   }
 
+  void codeSelectorReadsAsAToolRatherThanAField() {
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
+    Session session(QStringLiteral("unused-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    auto *selector = view.findChild<QComboBox *>();
+    QVERIFY(selector && !selector->hasFrame());
+    view.resize(640, 260);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      view.text()->setFocus();
+      selector->setAttribute(Qt::WA_UnderMouse, false);
+      // Read the straight top edge and the space above the lettering.
+      const auto color = [&](int y) {
+        const QImage image = selector->grab().toImage();
+        return image.pixelColor(image.width() / 2,
+                                qRound(y * image.devicePixelRatio()));
+      };
+      if (theme.highContrast()) {
+        QCOMPARE(color(0), theme.chrome("InputBorder"));
+        continue;
+      }
+      // The selector paints neither edge nor fill over the toolbar.
+      QCOMPARE(color(0).alpha(), 0);
+      QCOMPARE(color(2).alpha(), 0);
+      selector->setAttribute(Qt::WA_UnderMouse, true);
+      QCOMPARE(color(2), theme.chrome("ToolBarHover"));
+      selector->setAttribute(Qt::WA_UnderMouse, false);
+      selector->setFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(selector->hasFocus());
+      QCOMPARE(color(0), theme.chrome("FieldFocus"));
+    }
+  }
+
   void hoveringATabDoesNotMakeItLookCurrent() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
@@ -2663,13 +2757,16 @@ private slots:
       tab.state |= QStyle::State_MouseOver;
       const auto hover = draw();
       tab.state |= QStyle::State_Selected;
+      const auto unfocused = draw();
+      tab.state |= QStyle::State_Active;
       const auto current = draw();
       QVERIFY(idle < hover);
-      QVERIFY(hover < current);
+      QVERIFY(hover < unfocused);
+      QVERIFY(unfocused < current);
     }
   }
 
-  void dockTabMarkFollowsPaneFocus_data() {
+  void dockTabTitleFollowsPaneFocus_data() {
     QTest::addColumn<int>("mode");
     QTest::newRow("dark") << int(Theme::Mode::Dark);
     QTest::newRow("light") << int(Theme::Mode::Light);
@@ -2677,7 +2774,7 @@ private slots:
     QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
   }
 
-  void dockTabMarkFollowsPaneFocus() {
+  void dockTabTitleFollowsPaneFocus() {
     QFETCH(int, mode);
     Theme &theme = Theme::instance();
     const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
@@ -2700,25 +2797,31 @@ private slots:
     for (auto *dock : {&right, &left}) {
       dock->widget()->setFocus(Qt::MouseFocusReason);
       QTRY_VERIFY(dock->widget()->hasFocus());
+      qreal focused = 1, other = 1;
       for (auto *bar : bars) {
         const QImage image = bar->grab(bar->tabRect(0)).toImage();
+        const auto fill = theme.chrome("TabActive");
+        auto &strength = bar->tabText(0) == dock->title() ? focused : other;
         QRect ink;
         for (int y = 0; y < image.height(); ++y)
-          for (int x = 0; x < image.width(); ++x)
-            if (image.pixelColor(x, y) == mark)
+          for (int x = 0; x < image.width(); ++x) {
+            const auto pixel = image.pixelColor(x, y);
+            strength = std::max(strength, contrast(pixel, fill));
+            if (pixel == mark)
               ink |= QRect(x, y, 1, 1);
+          }
         // High contrast needs a visible selection even in the other pane:
         // there the current and background tabs have the very same fill.
         if (theme.highContrast()) {
           QVERIFY(!ink.isEmpty());
           QCOMPARE(ink.top(), 0);
-        } else if (bar->tabText(0) == dock->title()) {
-          QVERIFY(ink.top() > image.height() / 2);
-          QVERIFY(ink.bottom() < image.height() - 1);
-          QVERIFY(ink.left() > 0 && ink.right() < image.width() - 1);
         } else {
           QVERIFY(ink.isEmpty());
         }
+      }
+      if (!theme.highContrast()) {
+        QVERIFY(other >= 4.5);
+        QVERIFY(focused > other);
       }
     }
   }

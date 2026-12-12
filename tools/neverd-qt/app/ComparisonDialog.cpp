@@ -24,6 +24,7 @@
 #include "DialogReturnKey.h"
 #include "FlowLayout.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
 #include "ModelessDialog.h"
 #include "ScreenRoom.h"
 #include "Theme.h"
@@ -774,6 +775,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
               selectFunction(Side->currentData().toString(),
                              R["address"].toString());
           });
+  activateOnReturn(*InstructionTable);
   connect(InstructionTable, &QTableView::activated, this,
           [this](const QModelIndex &I) {
             const auto R = Instructions->row(I.row());

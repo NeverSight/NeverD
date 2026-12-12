@@ -5,6 +5,13 @@
 
 namespace neverd::gui {
 
+/// Display a translated action without access-key markup, retaining literal
+/// ampersands and any ellipsis that signals a further step.
+QString withoutMnemonic(QString text);
+
+/// The name used in a window title or tooltip, without a trailing ellipsis.
+QString commandTitle(const QString &action);
+
 struct Language {
   QString code;     ///< Settings and resource spelling, such as "zh-CN".
   QString selfName; ///< The language's own name for menus.

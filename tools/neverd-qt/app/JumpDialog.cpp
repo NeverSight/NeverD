@@ -73,6 +73,7 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                    ::neverd::limits::gui_config::kJumpDialogWidth -
                        ::neverd::limits::gui_config::kJumpDialogListWidth});
   layout->addWidget(split, 1);
+  hint_->setProperty("statusLine", true);
   layout->addWidget(hint_);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

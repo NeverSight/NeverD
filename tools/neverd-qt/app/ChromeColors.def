@@ -32,7 +32,7 @@ NEVERD_CHROME_COLOR(Highlight, "#0060C0", "#04395E", "#0F4A85", "#008000")
 NEVERD_CHROME_COLOR(HighlightedText, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF")
 NEVERD_CHROME_COLOR(ToolTipBase, "#F3F3F3", "#252526", "#FFFFFF", "#0C141F")
 NEVERD_CHROME_COLOR(ToolTipText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(PlaceholderText, "#8E8E8E", "#8C8C8C", "#B2292929",
+NEVERD_CHROME_COLOR(PlaceholderText, "#697078", "#A0A6AC", "#B2292929",
                     "#B2FFFFFF")
 NEVERD_CHROME_COLOR(Link, "#006AB1", "#3794FF", "#0F4A85", "#21A6FF")
 NEVERD_CHROME_COLOR(LinkVisited, "#795E9E", "#C586C0", "#0F4A85", "#21A6FF")
@@ -154,13 +154,14 @@ NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#B9B9B9", "#5D5D5D", "#006BBD",
 NEVERD_CHROME_COLOR(WindowEdge, "#38000000", "#B3000000", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(WindowShadow, "#30000000", "#66000000", "#00000000",
                     "#00000000")
-// Idle tabs share the strip. The current one joins the page; only the active
-// pane adds a blue-gray mark. In high contrast every selection needs its line.
+// Current tabs join their pages. Only the focused pane's title has full
+// emphasis. High contrast needs a line where the page and strip match.
 NEVERD_CHROME_COLOR(TabBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabHover, "#EFEFEF", "#29292A", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(TabHoverText, "#515151", "#C3C3C3", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(TabActiveText, "#333333", "#FFFFFF", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabHoverText, "#595959", "#B4B4B4", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabUnfocusedText, "#494949", "#C8C8C8", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabActiveText, "#242424", "#FFFFFF", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabInactiveText, "#6D6D6D", "#969696", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveBorder, "#587F9F", "#6487A7", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(TabSeparator, "#F3F3F3", "#252526", "#0F4A85", "#6FC3DF")
@@ -183,10 +184,13 @@ NEVERD_CHROME_COLOR(ListSelectionText, "#FFFFFF", "#FFFFFF", "#292929",
 NEVERD_CHROME_COLOR(ListSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
 // Status lines and legends, which describe rather than act.
-NEVERD_CHROME_COLOR(SecondaryText, "#717171", "#9D9D9D", "#B2292929",
+NEVERD_CHROME_COLOR(SecondaryText, "#656C73", "#A1A7AE", "#B2292929",
                     "#B2FFFFFF")
-NEVERD_CHROME_COLOR(Input, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(InputBorder, "#CECECE", "#3C3C3C", "#0F4A85", "#6FC3DF")
+// A field sits below the commands beside it. Its focus ring is distinct
+// from the primary action, even in a long row of inputs.
+NEVERD_CHROME_COLOR(Input, "#FFFFFF", "#2D2F32", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#4B4F54", "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(FieldFocus, "#426F94", "#729FC3", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DisabledBorder, "#E5E5E5", "#3C3C3C", "#7F7F7F", "#A5A5A5")
 // A button or field that cannot act recedes to a faint plate (#AARRGGBB): the
 // button gray at 40%, as Visual Studio Code fades a disabled button whole and
@@ -198,11 +202,12 @@ NEVERD_CHROME_COLOR(ControlDisabled, "#66E7E7E7", "#663A3D41", "#00000000",
                     "#00000000")
 NEVERD_CHROME_COLOR(ControlDisabledBorder, "#0A000000", "#00000000", "#7F7F7F",
                     "#A5A5A5")
-NEVERD_CHROME_COLOR(CheckboxBackground, "#FFFFFF", "#3C3C3C", "#FFFFFF",
+NEVERD_CHROME_COLOR(CheckboxBackground, "#FFFFFF", "#2D2F32", "#FFFFFF",
                     "#000000")
-NEVERD_CHROME_COLOR(CheckboxBorder, "#919191", "#6B6B6B", "#0F4A85", "#6FC3DF")
-NEVERD_CHROME_COLOR(CheckboxChecked, "#007ACC", "#0E639C", "#0F4A85", "#000000")
-NEVERD_CHROME_COLOR(CheckboxCheckedBorder, "#007ACC", "#0E639C", "#0F4A85",
+NEVERD_CHROME_COLOR(CheckboxBorder, "#858B91", "#777E85", "#0F4A85", "#6FC3DF")
+// Checked options record state, rather than sharing the main button's fill.
+NEVERD_CHROME_COLOR(CheckboxChecked, "#496F8C", "#365873", "#0F4A85", "#000000")
+NEVERD_CHROME_COLOR(CheckboxCheckedBorder, "#496F8C", "#719AB9", "#0F4A85",
                     "#6FC3DF")
 NEVERD_CHROME_COLOR(HeaderBackground, "#F3F3F3", "#252526", "#FFFFFF",
                     "#000000")

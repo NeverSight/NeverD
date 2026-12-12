@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "DevicePixels.h"
 #include "Icons.h"
+#include "Language.h"
 #include "Theme.h"
 
 #include <QAbstractButton>
@@ -341,7 +342,7 @@ DeviceBox disabledFace() {
   return face;
 }
 
-/// A field's box: the input fill and gray outline, and the focus color's
+/// A field's box: the input fill and gray outline, and the field focus
 /// outline while it has focus; a plate that recedes while it cannot take
 /// input (disabledFace).  A text edit, which the style sheet frames as it
 /// frames every scroll area, takes its outline only with focus and shows
@@ -356,11 +357,24 @@ DeviceBox fieldFace(const QWidget &field) {
     face.borderWidth = 0;
     return face;
   }
+  // A frameless selector belongs to a toolbar. Keep the chevron, but only
+  // paint a face on interaction. High contrast keeps the field outline.
+  if (const auto *combo = qobject_cast<const QComboBox *>(&field);
+      combo && !combo->hasFrame() && !Theme::instance().highContrast()) {
+    const auto option = paintedOption<QComboBox, QStyleOptionComboBox>(*combo);
+    if (option.state & (QStyle::State_On | QStyle::State_Sunken))
+      face.fill = chrome("ToolButtonChecked");
+    else if (option.state & QStyle::State_MouseOver)
+      face.fill = chrome("ToolBarHover");
+    if (option.state & QStyle::State_HasFocus)
+      face.border = chrome("FieldFocus");
+    return face;
+  }
   face.fill = chrome("Input");
   if (editor && !field.hasFocus())
     face.borderWidth = 0;
   else
-    face.border = chrome(field.hasFocus() ? "Focus" : "InputBorder");
+    face.border = chrome(field.hasFocus() ? "FieldFocus" : "InputBorder");
   return face;
 }
 
@@ -483,7 +497,7 @@ std::optional<DeviceBox> faceOf(const QWidget &widget) {
 }
 
 /// A check box's, radio button's or list item's box and its mark, as the
-/// theme drew them through the style sheet: the accent and a white mark while
+/// theme drew them through the style sheet: a quiet fill and white mark while
 /// on, the focus color's outline under the pointer, and only an outline while
 /// it cannot act.  A list's boxes neither answer the pointer nor dim.
 void paintIndicator(QStyle::PrimitiveElement element,
@@ -544,7 +558,8 @@ QColor tabText(const QStyleOptionTab &tab) {
   if (!(tab.state & QStyle::State_Enabled))
     return chrome("DisabledText");
   if (tab.state & QStyle::State_Selected)
-    return chrome("TabActiveText");
+    return chrome(tab.state & QStyle::State_Active ? "TabActiveText"
+                                                   : "TabUnfocusedText");
   return chrome(tab.state & QStyle::State_MouseOver ? "TabHoverText"
                                                     : "TabInactiveText");
 }
@@ -554,20 +569,6 @@ bool verticalTab(const QStyleOptionTab &tab) {
          tab.shape == QTabBar::RoundedWest ||
          tab.shape == QTabBar::TriangularEast ||
          tab.shape == QTabBar::TriangularWest;
-}
-
-/// Under the icon and title, clear of the buttons at either end.
-QRect tabMark(const QStyleOptionTab &tab) {
-  namespace config = ::neverd::limits::gui_config;
-  const auto room = [](const QSize &button) {
-    return button.isEmpty()
-               ? 0
-               : button.width() + config::kWorkbenchStyleTabButtonInset;
-  };
-  QRect mark = tabContents(tab.rect).adjusted(room(tab.leftButtonSize), 0,
-                                              -room(tab.rightButtonSize), 0);
-  mark.setBottom(tab.rect.bottom() - config::kWorkbenchStyleTabMarkBottomInset);
-  return QStyle::visualRect(tab.direction, tab.rect, mark);
 }
 
 /// Where the widget on a tab's leading or trailing side stands, its close
@@ -624,6 +625,18 @@ WorkbenchStyle::WorkbenchStyle()
 int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
                                 const QWidget *widget) const {
   switch (metric) {
+  case PM_LayoutLeftMargin:
+  case PM_LayoutTopMargin:
+  case PM_LayoutRightMargin:
+  case PM_LayoutBottomMargin:
+    if (qobject_cast<const QDialog *>(widget))
+      return ::neverd::limits::gui_config::kWorkbenchStyleDialogMargin;
+    break;
+  case PM_LayoutHorizontalSpacing:
+  case PM_LayoutVerticalSpacing:
+    if (qobject_cast<const QDialog *>(widget))
+      return ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+    break;
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
   // A tab's padding is its room (CT_TabBarTab), and its label stays put when
@@ -634,8 +647,9 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
   case PM_TabBarTabShiftVertical:
     return 0;
   default:
-    return QProxyStyle::pixelMetric(metric, option, widget);
+    break;
   }
+  return QProxyStyle::pixelMetric(metric, option, widget);
 }
 
 QRect WorkbenchStyle::subElementRect(SubElement element,
@@ -732,8 +746,8 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
   }
   // Keyboard focus frames the control with a thin line of the focus color, as
   // Visual Studio Code draws its focus border, in place of Fusion's tinted box
-  // behind the label.  The fields' focus border is the same color.  As in
-  // Fusion, focus that the pointer gave draws none.
+  // behind the label. Fields draw their own focus border in fieldFace.
+  // As in Fusion, focus that the pointer gave draws none.
   if (element == PE_FrameFocusRect && option) {
     if (!(option->state & State_KeyboardFocusChange))
       return;
@@ -775,8 +789,8 @@ void WorkbenchStyle::drawControl(ControlElement element,
                                  const QStyleOption *option, QPainter *painter,
                                  const QWidget *widget) const {
   namespace config = ::neverd::limits::gui_config;
-  // Selection joins a tab to its page. The inset mark locates the active
-  // pane, distinct from the keyboard focus frame around the tab itself.
+  // The selected tab joins its page. Its title shows which pane is active;
+  // the keyboard focus frame around the tab itself remains independent.
   if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option)) {
     if (element == CE_TabBarTabShape) {
       const bool selected = tab->state & State_Selected;
@@ -791,10 +805,6 @@ void WorkbenchStyle::drawControl(ControlElement element,
         paintDeviceBox(
             *painter, tab->rect,
             DeviceBox{QColor(), chrome("TabActiveBorder"), 1, Qt::TopEdge});
-      else if (selected && (tab->state & State_Active))
-        paintDeviceBox(
-            *painter, tabMark(*tab),
-            DeviceBox{QColor(), chrome("TabActiveBorder"), 1, Qt::BottomEdge});
       return;
     }
     if (element == CE_TabBarTabLabel) {
@@ -965,10 +975,9 @@ void WorkbenchStyle::drawControl(ControlElement element,
   text.setWidth(text.width() - item->reservedShortcutWidth);
   // Keep the gap between columns even when the label and shortcut are
   // Latin text in a right-to-left menu.
-  int flags = visualAlignment(direction, Qt::AlignLeft | Qt::AlignVCenter) |
-              Qt::TextShowMnemonic | Qt::TextDontClip | Qt::TextSingleLine;
-  if (!styleHint(SH_UnderlineShortcut, item, widget))
-    flags |= Qt::TextHideMnemonic;
+  const int flags =
+      visualAlignment(direction, Qt::AlignLeft | Qt::AlignVCenter) |
+      Qt::TextDontClip | Qt::TextSingleLine;
   painter->setPen(theme.chrome(!enabled   ? QStringLiteral("DisabledText")
                                : selected ? QStringLiteral("MenuSelectionText")
                                           : QStringLiteral("MenuText")));
@@ -986,7 +995,11 @@ void WorkbenchStyle::drawControl(ControlElement element,
     painter->setOpacity(1.0);
     label = label.left(tab);
   }
-  painter->drawText(visualRect(direction, rect, text), flags, label.toString());
+  const bool keys = styleHint(SH_UnderlineShortcut, item, widget);
+  painter->drawText(visualRect(direction, rect, text),
+                    keys ? flags | Qt::TextShowMnemonic : flags,
+                    keys ? label.toString()
+                         : withoutMnemonic(label.toString()));
   if (item->checkType != QStyleOptionMenuItem::NotCheckable && item->checked) {
     const QRect slot(contents.right() + 1, rect.top(),
                      config::kWorkbenchStyleMenuItemPaddingRight,
@@ -1223,9 +1236,12 @@ void WorkbenchStyle::polish(QWidget *widget) {
     widget->setWindowFlag(Qt::NoDropShadowWindowHint);
   // The combo box's own delegates draw items themselves; a styled delegate
   // draws them as the style sheet's item rules say, like a menu's.
-  if (auto *combo = qobject_cast<QComboBox *>(widget);
-      combo && !qobject_cast<QStyledItemDelegate *>(combo->itemDelegate()))
-    combo->setItemDelegate(new QStyledItemDelegate(combo));
+  if (auto *combo = qobject_cast<QComboBox *>(widget)) {
+    if (!combo->hasFrame())
+      combo->setAttribute(Qt::WA_Hover);
+    if (!qobject_cast<QStyledItemDelegate *>(combo->itemDelegate()))
+      combo->setItemDelegate(new QStyledItemDelegate(combo));
+  }
   // A heading too long for its column ends in an ellipsis; Qt's header
   // otherwise centers it and cuts off both of its ends.  A column across a
   // table starts as wide as its heading, in every language.

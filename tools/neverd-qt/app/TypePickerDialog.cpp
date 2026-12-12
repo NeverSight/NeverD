@@ -170,8 +170,9 @@ public:
     const QColor lit = selected ? text : theme.color(ColorRole::MatchHighlight);
     painter->save();
     QRect rect = item.rect.adjusted(6, 0, -10, 0);
-    icon(QStringLiteral("local_types"))
-        .paint(painter, QRect(rect.left(), rect.center().y() - 8, 16, 16));
+    rowIcon(QStringLiteral("local_types"))
+        .paint(painter, QRect(rect.left(), rect.center().y() - 8, 16, 16),
+               Qt::AlignCenter, selected ? QIcon::Selected : QIcon::Normal);
     rect.setLeft(rect.left() + 24);
 
     // From the right: origin, size, the pointer's place, the fit.
@@ -365,6 +366,7 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
 
   auto *bottom = new QHBoxLayout;
   summary_ = new QLabel(this);
+  summary_->setProperty("statusLine", true);
   summary_->setObjectName(QStringLiteral("typePickerSummary"));
   bottom->addWidget(summary_, 1);
   if (parameter_) {

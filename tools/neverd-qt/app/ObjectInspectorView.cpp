@@ -11,6 +11,8 @@
 
 #include "ObjectInspectorView.h"
 
+#include "../ResourceLimits.h"
+
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -126,6 +128,7 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Layout->addLayout(Controls);
 
   auto *Split = new QSplitter(Qt::Horizontal, this);
+  Split->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   auto *Sidebar = new QWidget(Split);
   auto *SidebarLayout = new QVBoxLayout(Sidebar);
   SidebarLayout->setContentsMargins(0, 0, 0, 0);

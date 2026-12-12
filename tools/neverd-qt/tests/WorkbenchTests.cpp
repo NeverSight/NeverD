@@ -3020,6 +3020,35 @@ private slots:
     }
   }
 
+  void emptyCommandFiltersHaveNoActivatableRows() {
+    Workbench bench;
+    for (auto command :
+         {ActionId::OptionsPalette, ActionId::OptionsShortcuts}) {
+      const bool palette = command == ActionId::OptionsPalette;
+      bench.action(command)->trigger();
+      QPointer<QDialog> dialog =
+          visibleDialog(palette ? "commandPalette" : "shortcutsDialog");
+      QVERIFY(dialog);
+      auto *field = dialog->findChild<QLineEdit *>();
+      auto *list = dialog->findChild<QAbstractItemView *>();
+      QVERIFY(field && list);
+      auto *label = list->viewport()->findChild<QLabel *>();
+      QVERIFY(label && label->property("emptyState").toBool());
+      QVERIFY(!label->isVisible());
+      field->setText(QStringLiteral("z_no_matching_command_9817"));
+      QTRY_VERIFY(label->isVisible());
+      QCOMPARE(label->text(), ChooserView::tr("No results"));
+      QVERIFY(label->testAttribute(Qt::WA_TransparentForMouseEvents));
+      if (palette)
+        QVERIFY(!list->currentIndex().isValid());
+      field->clear();
+      QTRY_VERIFY(!label->isVisible());
+      if (palette)
+        QVERIFY(list->currentIndex().isValid());
+      dialog->reject();
+    }
+  }
+
   void commandPaletteSelectionIsLocal_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -3513,6 +3542,8 @@ private slots:
   void theEncodingsLabelStandsBesideTheFirstEncoding() {
     // One field held every encoding's box, and the form centered its label
     // on that field's first lines: seven pixels below the box it names.
+    // Measure code pages with the workbench's inset popup and delegate.
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
@@ -3557,6 +3588,18 @@ private slots:
       for (const auto *box : boxes)
         QCOMPARE(box->mapTo(dialog, QPoint()).x(),
                  first->mapTo(dialog, QPoint()).x());
+      if (auto *codePages = dialog->findChild<QComboBox *>();
+          codePages && codePages->isVisible()) {
+        codePages->showPopup();
+        auto *choices = codePages->view();
+        const int available = choices->viewport()->width();
+        const int needed = choices->sizeHintForColumn(0);
+        codePages->hidePopup();
+        QVERIFY2(available >= needed,
+                 qPrintable(QStringLiteral("code pages need %1, have %2")
+                                .arg(needed)
+                                .arg(available)));
+      }
     });
     answer.start(10);
     bench.action(ActionId::OptionsStrings)->trigger();
