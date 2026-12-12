@@ -127,6 +127,8 @@ private:
   bool matchesText(FieldKey, bool SearchMatched = false) const;
   bool matchesRange(const Field &) const;
   bool orderedBefore(FieldKey, FieldKey) const;
+  auto rowOrder() const;
+  void buildRowHeap();
   void keep(FieldKey, llvm::function_ref<Field()> Materialize);
   llvm::StringRef File;
   const Query &Request;
@@ -134,6 +136,7 @@ private:
   llvm::json::Array Diagnostics, Tables;
   uint64_t Matches = 0;
   std::vector<Field> Rows;
+  std::vector<size_t> RowHeap;
   bool HasTable = false;
 };
 

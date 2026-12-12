@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <numeric>
 
 using namespace llvm;
 using namespace llvm::object;
@@ -645,6 +646,18 @@ void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
   });
 }
 
+auto Report::rowOrder() const {
+  return [this](size_t A, size_t B) {
+    return orderedBefore(Rows[A].key(), Rows[B].key());
+  };
+}
+
+void Report::buildRowHeap() {
+  RowHeap.resize(Rows.size());
+  std::iota(RowHeap.begin(), RowHeap.end(), size_t{0});
+  std::make_heap(RowHeap.begin(), RowHeap.end(), rowOrder());
+}
+
 void Report::keep(FieldKey Key, function_ref<Field()> Materialize) {
   const auto Index = Matches++;
   if (Request.Sort.empty()) {
@@ -652,20 +665,26 @@ void Report::keep(FieldKey Key, function_ref<Field()> Materialize) {
       Rows.push_back(Materialize());
     return;
   }
-  // A sorted page only retains the prefix needed to select that page.
-  const auto Needed = Request.Offset + Request.Limit;
-  const auto Before = [this](const Field &A, const Field &B) {
-    return orderedBefore(A.key(), B.key());
-  };
-  if (Rows.size() == Needed) {
-    if (!orderedBefore(Key, Rows.front().key()))
-      return;
-    std::pop_heap(Rows.begin(), Rows.end(), Before);
-    Rows.back() = Materialize();
-  } else {
+  // Keep the requested prefix. Rows stay in their slots while the heap
+  // reorders their indices.
+  if (Rows.size() < Request.Offset + Request.Limit) {
     Rows.push_back(Materialize());
+    // Native symbol IDs include the table and entry index, so their heap
+    // can be built in one pass. Other tables can have equivalent keys:
+    // keep their incremental heap order at page boundaries.
+    if (!wants("symbols")) {
+      RowHeap.push_back(Rows.size() - 1);
+      std::push_heap(RowHeap.begin(), RowHeap.end(), rowOrder());
+    }
+    return;
   }
-  std::push_heap(Rows.begin(), Rows.end(), Before);
+  if (RowHeap.empty())
+    buildRowHeap();
+  if (!orderedBefore(Key, Rows[RowHeap.front()].key()))
+    return;
+  std::pop_heap(RowHeap.begin(), RowHeap.end(), rowOrder());
+  Rows[RowHeap.back()] = Materialize();
+  std::push_heap(RowHeap.begin(), RowHeap.end(), rowOrder());
 }
 
 void Report::diagnostic(StringRef Code, StringRef Message) {
@@ -739,17 +758,18 @@ json::Object Report::finish() {
   size_t First = 0;
   if (!Request.Sort.empty()) {
     First = std::min<uint64_t>(Request.Offset, Rows.size());
-    const auto Before = [this](const Field &A, const Field &B) {
-      return orderedBefore(A.key(), B.key());
-    };
-    // The heap holds the requested prefix. Order its last page in place.
-    for (size_t End = Rows.size(); End > First; --End)
-      std::pop_heap(Rows.begin(), Rows.begin() + End, Before);
+    if (First < Rows.size()) {
+      if (RowHeap.empty())
+        buildRowHeap();
+      // Extract only the visible page from the retained prefix.
+      for (size_t End = RowHeap.size(); End > First; --End)
+        std::pop_heap(RowHeap.begin(), RowHeap.begin() + End, rowOrder());
+    }
   }
   for (size_t Index = First; Index < Rows.size(); ++Index) {
     if (stopped())
       return failure("cancelled", "Object inspection cancelled");
-    Page.push_back(encodeField(Rows[Index]));
+    Page.push_back(encodeField(Rows[RowHeap.empty() ? Index : RowHeap[Index]]));
   }
   return json::Object{{"schema_version", 1},
                       {"status", "ok"},
