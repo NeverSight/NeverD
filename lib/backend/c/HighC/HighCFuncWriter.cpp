@@ -6984,6 +6984,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     return;
   }
   if (EmitFunctionWrapper) {
+    if (isLocalWin64Definition(Func.Entry))
+      OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64
                               ? x86UD0EntryBody(Opts.Image, Func)
                               : std::nullopt;

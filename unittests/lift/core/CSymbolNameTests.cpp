@@ -1941,6 +1941,34 @@ TEST(CSymbolNames, ASelectedDefinitionKeepsItsSymbolBesideItsCleanup) {
   }
 }
 
+TEST(CSymbolNames, SelectedWin64UnitsKeepSharedCleanupCopiesLocal) {
+  const HighFunc Cleanup = function("shared_cleanup", 0x1200, {});
+  for (const char *Name : {"first_parent", "second_parent"}) {
+    const HighFunc Parent =
+        function(Name, 0x1100, {callStatement("shared_cleanup", 0x1200)});
+    for (const bool Whole : {false, true}) {
+      SCOPED_TRACE(Name);
+      SCOPED_TRACE(Whole);
+      CEmitterOptions Options;
+      Options.TheArch = Arch::X64;
+      Options.Format = BinaryFormat::COFF;
+      Options.PrecallEntry = Parent.Entry;
+      Options.WholeProgram = Whole;
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      ASSERT_TRUE(HighCEmitter().emit({Parent, Cleanup}, OS, Options));
+      OS.flush();
+      for (const char *Ending : {";", " {"}) {
+        const std::string Local =
+            std::string("static uint64_t shared_cleanup(void)") + Ending;
+        EXPECT_EQ(Text.find(Local) != NotFound, !Whole) << Text;
+      }
+      EXPECT_EQ(Text.find(std::string("static uint64_t ") + Name), NotFound)
+          << Text;
+    }
+  }
+}
+
 TEST(CSymbolNames, TheCOfOneFunctionDefinesItsSymbol) {
   // A translated function links back into the program by the image's symbol
   // for it where its identifier is another: Rust's drop glue for a crate's

@@ -3150,6 +3150,10 @@ definition where its identifier is another, and a C function to take no label.
 whose caller names its definitions itself, as the Objective-C source
 projection does (`CEmitterOptions::LinkDefinitionsByImageSymbol` off), to
 take no label, and a unit with the default to take one.
+`CSymbolNames.ASelectedDefinitionKeepsItsSymbolBesideItsCleanup` checks
+that a single-function HighC unit keeps the requested function's original
+link name when its native EH cleanup also has a definition in that unit.
+The multi-function export keeps its existing identifiers.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.

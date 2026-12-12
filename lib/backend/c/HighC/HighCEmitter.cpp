@@ -2159,7 +2159,9 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
 }
 
 void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
-  const auto NativeFrameConvention = [&](const HighFunc &Function) {
+  const auto WriteDefinitionAttributes = [&](const HighFunc &Function) {
+    if (isLocalWin64Definition(Function.Entry))
+      OS << "static ";
     if (isMIPS(Opts.TheArch))
       OS << mips::sourceCompilerCAttribute(
           Opts.TheArch, Opts.Image,
@@ -2442,7 +2444,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (typeToC(ReturnType) != typeToC(Signature->ReturnType) ||
         Convention != Signature->Convention)
       ConflictingSourceNativeSignatures.insert(Name);
-    NativeFrameConvention(Function);
+    WriteDefinitionAttributes(Function);
     OS << sourceConventionAttribute(Convention);
     if (Function.DoesNotReturn)
       OS << "_Noreturn ";
@@ -2489,7 +2491,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       Declarator += ", ...";
     if (ParamCount == 0)
       Declarator += "void";
-    NativeFrameConvention(*Function);
+    WriteDefinitionAttributes(*Function);
     if (Function->SourceTypeHint)
       OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
     OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
@@ -2552,7 +2554,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     const auto ReturnType = DeclaredReturnType(*Function);
     if (WriteRecordDeclaration(*Function, ReturnType))
       continue;
-    NativeFrameConvention(*Function);
+    WriteDefinitionAttributes(*Function);
     if (Function->SourceTypeHint)
       OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
     if (Function->DoesNotReturn)

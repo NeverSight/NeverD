@@ -727,6 +727,13 @@ public:
                 ? Entry == Opts.PrecallEntry
                 : DefinedFunctionsByAddress.size() == 1);
   }
+  /// A selected Win64 C unit includes local copies of its handlers and
+  /// unwind actions. Two separately emitted parents can use the same action.
+  bool isLocalWin64Definition(va_t Entry) const {
+    return Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF &&
+           !Opts.WholeProgram && Opts.LinkDefinitionsByImageSymbol &&
+           Opts.PrecallEntry != InvalidVA && Entry != Opts.PrecallEntry;
+  }
   /// BinaryImage::findSymbolAt(\p Addr), from the emitter's index of the
   /// image where it prepared one.
   const Symbol *imageSymbolAt(va_t Addr) const;
