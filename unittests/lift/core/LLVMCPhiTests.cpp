@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/c/pass/LLVMC/LLVMCPasses.h"
 
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/IRBuilder.h"
@@ -74,6 +75,54 @@ void compileAndRun(const std::string &Source,
   Result = llvm::sys::ExecuteAndWait(BinaryPath, {BinaryPath}, std::nullopt,
                                      Redirects, 30, 0, &Error);
   ASSERT_EQ(Result, 0) << Error << '\n' << Source;
+}
+
+TEST(LLVMCValues, VoidReturnDropsOnlyUnobservedRegisterCycles) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i32 @tick()
+    define i64 @poll(i64 %high, ptr %ptr) {
+    entry:
+      %tick = call i32 @tick()
+      %low = zext i32 %tick to i64
+      %word = or i64 %high, %low
+      br label %loop
+    loop:
+      %a = phi i64 [ %word, %entry ], [ %b, %back ]
+      %again = icmp ne i32 %tick, 0
+      br i1 %again, label %back, label %exit
+    back:
+      %b = phi i64 [ %a, %loop ]
+      br label %loop
+    exit:
+      %read = load i64, ptr %ptr
+      store i64 %read, ptr %ptr
+      ret i64 %a
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  auto &Fn = *Module->getFunction("poll");
+  auto &Entry = Fn.getEntryBlock();
+  auto &Word = *Entry.getTerminator()->getPrevNode();
+  auto &Loop = *Entry.getTerminator()->getSuccessor(0);
+  auto &Back = *Loop.getTerminator()->getSuccessor(0);
+  for (bool Forwarded : {false, true}) {
+    neverd::LLVMCAnalysisState State;
+    if (Forwarded) {
+      State.ForwardedLoads[&Fn.back().front()] = &Loop.front();
+      State.DeadFrameStores.insert(&Fn.back().front());
+    }
+    neverd::analyzeVoidDeadChain(State, Fn);
+    EXPECT_EQ(State.DeadFrameStores.count(&Word), !Forwarded);
+    EXPECT_EQ(State.DeadFrameStores.count(&Loop.front()), !Forwarded);
+    EXPECT_EQ(State.DeadFrameStores.count(&Back.front()), !Forwarded);
+    EXPECT_FALSE(State.DeadFrameStores.count(&Entry.front()));
+    EXPECT_FALSE(
+        State.DeadFrameStores.count(Loop.getTerminator()->getPrevNode()));
+  }
 }
 
 TEST(LLVMCValues, FoldedStoreArmsPublishTheirOutgoingPhiValues) {

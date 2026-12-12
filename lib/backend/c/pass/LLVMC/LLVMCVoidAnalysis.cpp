@@ -15,13 +15,9 @@
 #include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/c/pass/LLVMC/LLVMCPasses.h"
 
-#include "llvm/IR/Constants.h"
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/IntrinsicInst.h"
-
-#include <functional>
-#include <map>
-#include <set>
-#include <vector>
 
 namespace neverd {
 
@@ -36,47 +32,63 @@ bool analyzeVoidReturn(const LLVMCAnalysisState &State, llvm::Function &Fn) {
 }
 
 void analyzeVoidDeadChain(LLVMCAnalysisState &State, llvm::Function &Fn) {
-  // A forwarded frame read prints the value forwarding found, so that value
-  // is read wherever the read is: the read's users are the value's too.
-  std::map<const llvm::Value *, std::vector<const llvm::Value *>> ReadsOf;
-  for (const auto &[Read, Value] : State.ForwardedLoads)
-    if (Value && Value != Read)
-      ReadsOf[Value].push_back(Read);
-  std::set<const llvm::Value *> VoidDead;
-  std::function<void(const llvm::Value *)> Collect;
-  Collect = [&](const llvm::Value *V) {
-    if (!V || VoidDead.count(V))
-      return;
-    auto *Inst = llvm::dyn_cast<llvm::Instruction>(V);
-    if (!Inst)
-      return;
-    // Discarding a return carrier does not discard memory effects or control
-    // flow. Share the same eligibility gate as ordinary dead-value cleanup.
-    if (!llvmc::canDropDeadFrameValue(*Inst))
-      return;
-    auto Dead = [&](const llvm::User *U) {
-      if (llvm::isa<llvm::ReturnInst>(U) || VoidDead.count(U))
-        return true;
-      const auto *UI = llvm::dyn_cast<llvm::Instruction>(U);
-      return UI && State.DeadFrameStores.count(UI);
-    };
-    bool AllDead = llvm::all_of(Inst->users(), Dead);
-    if (const auto Reads = ReadsOf.find(V); AllDead && Reads != ReadsOf.end())
-      for (const llvm::Value *Read : Reads->second)
-        AllDead &= llvm::all_of(Read->users(), Dead);
-    if (AllDead) {
-      VoidDead.insert(V);
-      for (unsigned I = 0; I < Inst->getNumOperands(); ++I)
-        Collect(Inst->getOperand(I));
-    }
+  if (Fn.getReturnType()->isVoidTy())
+    return;
+
+  // A machine return can be the only consumer of a loop-carried register.
+  // Find its removable slice first: waiting for every user to be dead
+  // before visiting a PHI would keep the whole cycle, including edge
+  // copies that read unspecified bytes. Calls and effects are never in it.
+  using Inst = const llvm::Instruction *;
+  llvm::SmallPtrSet<Inst, 32> Dead;
+  llvm::SmallVector<Inst, 32> Work;
+  auto collect = [&](const llvm::Value *V) {
+    if (auto *I = llvm::dyn_cast_if_present<llvm::Instruction>(V))
+      if (llvmc::canDropDeadFrameValue(*I) && Dead.insert(I).second)
+        Work.push_back(I);
   };
-  for (auto &BB : Fn)
-    for (auto &Inst : BB)
-      if (auto *RI = llvm::dyn_cast<llvm::ReturnInst>(&Inst))
-        if (RI->getReturnValue())
-          Collect(RI->getReturnValue());
-  for (auto *V : VoidDead)
-    State.DeadFrameStores.insert(llvm::cast<llvm::Instruction>(V));
+  for (const auto &BB : Fn)
+    if (auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator()))
+      collect(Ret->getReturnValue());
+  if (Work.empty())
+    return;
+  const auto inputs = [&](Inst I, auto visit) {
+    for (const auto &Op : I->operands())
+      visit(Op.get());
+    // A forwarded read also consumes what will actually be printed.
+    if (const auto It = State.ForwardedLoads.find(I);
+        It != State.ForwardedLoads.end())
+      visit(It->second);
+  };
+  while (!Work.empty())
+    inputs(Work.pop_back_val(), collect);
+
+  // Every use outside the slice (except an omitted return or dead store)
+  // keeps its producers live. Walk backwards once, including around PHIs.
+  for (Inst I : Dead)
+    if (llvm::any_of(I->users(), [&](const llvm::User *U) {
+          const auto *User = llvm::dyn_cast<llvm::Instruction>(U);
+          return !User ||
+                 (!llvm::isa<llvm::ReturnInst>(User) && !Dead.contains(User) &&
+                  !State.DeadFrameStores.count(User));
+        }))
+      Work.push_back(I);
+  const auto keep = [&](const llvm::Value *V) {
+    if (const auto *I = llvm::dyn_cast_if_present<llvm::Instruction>(V))
+      if (Dead.erase(I))
+        Work.push_back(I);
+  };
+  for (Inst I : Work)
+    Dead.erase(I);
+  // A forwarded load can itself be elided. Its replacement is still
+  // printed at live uses, even if the load is in DeadFrameStores.
+  for (const auto &[Read, Value] : State.ForwardedLoads)
+    if (const auto *I = llvm::dyn_cast<llvm::Instruction>(Read);
+        !I || !Dead.contains(I))
+      keep(Value);
+  while (!Work.empty())
+    inputs(Work.pop_back_val(), keep);
+  State.DeadFrameStores.insert(Dead.begin(), Dead.end());
 }
 
 } // namespace neverd

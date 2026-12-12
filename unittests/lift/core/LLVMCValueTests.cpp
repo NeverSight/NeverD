@@ -5870,12 +5870,9 @@ int main(void) { return add_twice() == 1 ? 0 : 1; }
   compileAndRun(Source, "-O0");
 }
 
-// A join that carries missing state prints its copies even where nothing
-// after it reads the join, and one of them reads the result of a callee
-// that returns nothing, which the call, printed alone, assigns to no
-// variable. The copy reads the undefined value the call left, zero: before,
-// it read a variable nothing assigned.
-TEST(LLVMCValues, AJoinCopyOfANothingReturningCallReadsZero) {
+// The loop carries the result of a void call solely to a void return.
+// Drop the unused copies, not the call or the live induction variable.
+TEST(LLVMCValues, AReturnOnlyJoinOfAVoidCallNeedsNoCopy) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;
   auto Module = llvm::parseAssemblyString(R"(
@@ -5918,13 +5915,10 @@ exit:
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
-  // The call prints alone, and the copy after it reads zero.
-  const size_t Call = Source.find("    bump(i");
-  ASSERT_NE(Call, std::string::npos) << Source;
-  const size_t Copy = Source.find('\n', Call) + 1;
-  const llvm::StringRef Next =
-      llvm::StringRef(Source).substr(Copy, Source.find('\n', Copy) - Copy);
-  EXPECT_TRUE(Next.ends_with(" = ((uint64_t)0);")) << Source;
+  EXPECT_NE(Source.find("    bump(i"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("carry"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("back"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
   Source += R"(
 int main(void) {
   walk(6);
