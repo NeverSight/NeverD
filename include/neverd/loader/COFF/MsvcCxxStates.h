@@ -36,6 +36,17 @@ inline constexpr uint32_t MsvcHandlerQualifiers = 0xF;
 /// HT_IsStdDotDot: catch (...), which names no type.
 inline constexpr uint32_t MsvcCatchAllAdjective = 0x40;
 
+/// The plain-C bridge owns x64 FH3 and FH4 tables. Their /GS-wrapped
+/// personalities also require a cookie check before C++ dispatch.
+inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
+  return isCxxPersonality(Personality) &&
+         Personality != ExceptionPersonality::CxxFrameHandlerX86;
+}
+
+/// Why the C bridge cannot execute this guarded frame, or empty for a
+/// personality that carries no Microsoft C++ GS check.
+std::string msvcCxxCookieRefusal(ExceptionPersonality Personality);
+
 /// Why translated C cannot state the tables of \p EH, or empty when it can:
 /// tables the loader did not read whole, states that form no one unwind
 /// graph, an exception specification (which calls `unexpected` rather than

@@ -34,8 +34,19 @@ coff_loader::msvcThrowInfoRefusal(va_t Address,
   return {};
 }
 
+std::string
+coff_loader::msvcCxxCookieRefusal(ExceptionPersonality Personality) {
+  if (!msvcSourceCxxPersonality(Personality) ||
+      !isGSWrappedPersonality(Personality))
+    return {};
+  return std::string(getExceptionPersonalityName(Personality)) +
+         " requires GS cookie validation before C++ exception dispatch";
+}
+
 std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
                                               const BinaryImage &Image) {
+  if (auto Why = msvcCxxCookieRefusal(EH.Personality); !Why.empty())
+    return Why;
   if (!EH.Cxx)
     return "it has no C++ tables";
   const CxxExceptionInfo &Cxx = *EH.Cxx;

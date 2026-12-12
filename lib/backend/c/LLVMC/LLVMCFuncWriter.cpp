@@ -10512,6 +10512,7 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
       (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) ||
        Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute) ||
        Fn.hasFnAttribute(GoSourceRefusalAttribute) ||
+       Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal) ||
        functionHasWindowsEHPads(Fn) || functionNeedsAnalysisOnlyEHWrap(Fn) ||
        carriesSEHScopeTable(Fn))) {
     writeAnalysisOnlyFunction(Fn);
@@ -10521,6 +10522,10 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
 }
 
 void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
+  if (const auto Cookie =
+          Fn.getFnAttribute(windows_eh_md::MsvcSourceCookieRefusal);
+      Cookie.isValid())
+    OS << "#error \"" << Cookie.getValueAsString() << "\"\n";
   if (Opts.EmitComments) {
     if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
       OS << "/* neverd.analysis-only: tentative control flow or deferred "

@@ -281,14 +281,14 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
       }
       continue;
     }
-    if (!Func->ExceptionMetadata || !Func->ExceptionMetadata->Cxx)
+    if (!Func->ExceptionMetadata ||
+        !coff_loader::msvcSourceCxxPersonality(
+            Func->ExceptionMetadata->Personality))
       continue;
     const ExceptionFunction &EH = *Func->ExceptionMetadata;
-    if (EH.Personality != ExceptionPersonality::CxxFrameHandler3 &&
-        EH.Personality != ExceptionPersonality::CxxFrameHandler4)
-      continue;
     SourceMsvcPlan &Into = SourceMsvcPlans[Entry];
-    Into.NativeFuncInfoVA = EH.Cxx->NativeFuncInfoVA;
+    if (EH.Cxx)
+      Into.NativeFuncInfoVA = EH.Cxx->NativeFuncInfoVA;
     try {
       Plan(*Func, Into);
     } catch (const std::invalid_argument &Why) {
@@ -520,6 +520,11 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
   if (Planned == SourceMsvcPlans.end() && Throws == SourceMsvcThrows.end())
     return false;
   if (Planned != SourceMsvcPlans.end() && !Planned->second.Refusal.empty()) {
+    if (Func.ExceptionMetadata)
+      if (auto Why = coff_loader::msvcCxxCookieRefusal(
+              Func.ExceptionMetadata->Personality);
+          !Why.empty())
+        LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceCookieRefusal, Why);
     LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceRefusal,
                        Planned->second.Refusal);
     return false;

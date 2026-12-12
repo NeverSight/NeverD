@@ -23666,6 +23666,11 @@ image symbol's label the definition links by.
 lowers the vs2019 MSVC FH4 /O2 probe in both views: the function whose
 handler lists its continuation keeps its executable form, and its handler
 record states that continuation and its count.
+`WindowsEHCorpus.ASelectedGSWrappedCatchRequiresItsCookieCheck` selects
+`0x1400010F0` from the stripped VS2019 FH3 and FH4 `/GS /O2` probes. Their
+cookie offsets are 128 and 112 respectively. Both plain-C views must retain
+the exception metadata and a `#error` identifying the cookie check that
+executable C would need during exception dispatch.
 `MsvcSourceEH` prints the C of every translated object when a translated
 program ends otherwise than the original, and of each object the linker
 names when it fails to link, so a failure on the Windows runner shows the C

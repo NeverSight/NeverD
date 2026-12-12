@@ -119,8 +119,7 @@ bool HighCWriter::lowersMsvcExceptions(const HighFunc &Func) const {
       !Func.ExceptionMetadata->Cxx)
     return false;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
-  return (EH.Personality == ExceptionPersonality::CxxFrameHandler3 ||
-          EH.Personality == ExceptionPersonality::CxxFrameHandler4) &&
+  return coff_loader::msvcSourceCxxPersonality(EH.Personality) &&
          !MsvcRefusals.count(&Func);
 }
 

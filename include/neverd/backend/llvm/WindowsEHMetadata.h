@@ -45,6 +45,10 @@ inline constexpr unsigned MsvcSourceInvokeFrameOperand = 5;
 /// their readable form.
 inline constexpr llvm::StringLiteral
     MsvcSourceRefusal("neverd.source.msvc-eh-refusal");
+/// Source-only: a /GS-wrapped C++ frame whose protection the plain-C
+/// trampoline cannot perform. It cannot be compiled as an unguarded frame.
+inline constexpr llvm::StringLiteral
+    MsvcSourceCookieRefusal("neverd.source.msvc-eh-cookie-refusal");
 /// Source-only, on such a function: the funclets its tables name, its catch
 /// blocks and unwind funclets, which a unit that prints it defines.
 inline constexpr llvm::StringLiteral

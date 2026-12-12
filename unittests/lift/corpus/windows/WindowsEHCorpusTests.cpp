@@ -317,13 +317,14 @@ TEST(WindowsEHCorpus, LiftsFocusedMSVCX64FH3Probe) {
   expectFocusedX64FH3ProbeLift("cxx_eh_probe", "msvc");
 }
 
-std::filesystem::path strippedFH4Probe() {
+std::filesystem::path strippedCxxProbe(StringRef Format = "fh4") {
   return std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
-         "corpus/windows-eh/msvc/vs2019/x86_64/fh4/gs/o2/abi-probe/"
-         "cxx_eh_probe-msvc-x86_64-fh4-gs-o2.exe";
+         "corpus/windows-eh/msvc/vs2019/x86_64" / Format.str() /
+         "gs/o2/abi-probe" /
+         ("cxx_eh_probe-msvc-x86_64-" + Format + "-gs-o2.exe").str();
 }
 
-void decompileStrippedFH4(const std::string &Input, StringRef Entry, bool LLVM,
+void decompileStrippedCxx(const std::string &Input, StringRef Entry, bool LLVM,
                           std::string &Source) {
   ASSERT_TRUE(std::filesystem::is_regular_file(Input));
   SmallString<128> Output;
@@ -354,7 +355,7 @@ TEST(WindowsEHCorpus, AnUnnamedFH4DestructorIsLocalToItsSelectedParent) {
       SCOPED_TRACE(LLVM);
       SCOPED_TRACE(Entry.str());
       std::string Source;
-      ASSERT_NO_FATAL_FAILURE(decompileStrippedFH4(strippedFH4Probe().string(),
+      ASSERT_NO_FATAL_FAILURE(decompileStrippedCxx(strippedCxxProbe().string(),
                                                    Entry, LLVM, Source));
       SmallVector<StringRef> Lines;
       StringRef(Source).split(Lines, '\n');
@@ -378,8 +379,30 @@ TEST(WindowsEHCorpus, AnUnnamedFH4DestructorIsLocalToItsSelectedParent) {
     }
 }
 
+TEST(WindowsEHCorpus, ASelectedGSWrappedCatchRequiresItsCookieCheck) {
+  for (StringRef Format : {"fh3", "fh4"})
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(Format.str());
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(decompileStrippedCxx(
+          strippedCxxProbe(Format).string(), "0x1400010F0", LLVM, Source));
+      const llvm::StringRef C(Source);
+      const StringRef Offset = Format == "fh4" ? "112" : "128";
+      const StringRef Personality =
+          Format == "fh4" ? "__GSHandlerCheck_EH4" : "__GSHandlerCheck_EH";
+      EXPECT_TRUE(C.contains(
+          ("gs.cookie_offset=" + Offset + ", ehandler=1, uhandler=1").str()));
+      EXPECT_TRUE(C.contains("neverd.analysis-only"));
+      EXPECT_TRUE(C.contains(("#error \"" + Personality +
+                              " requires GS cookie "
+                              "validation before C++ exception dispatch\"")
+                                 .str()));
+    }
+}
+
 TEST(WindowsEHCorpus, AThrowTableCannotUseTheInteriorOfAnotherFunction) {
-  const auto Input = strippedFH4Probe().string();
+  const auto Input = strippedCxxProbe().string();
   auto Reader = Loader::create(Input);
   ASSERT_NE(Reader, nullptr);
   auto Image = Reader->load(Input);
@@ -405,7 +428,7 @@ TEST(WindowsEHCorpus, AThrowTableCannotUseTheInteriorOfAnotherFunction) {
     SCOPED_TRACE(LLVM);
     std::string Source;
     ASSERT_NO_FATAL_FAILURE(
-        decompileStrippedFH4(Path.str().str(), "0x140001180", LLVM, Source));
+        decompileStrippedCxx(Path.str().str(), "0x140001180", LLVM, Source));
     EXPECT_TRUE(StringRef(Source).contains("neverd.analysis-only"));
     EXPECT_TRUE(StringRef(Source).contains("callback at 0x140001051"));
   }
