@@ -16,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
+#include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/object/ELFLayout.h"
@@ -236,13 +237,18 @@ bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
   const uint64_t Page = maximumELFProtectionPageSize(Arch);
   if (!DynamicImage || !Page)
     return false;
+  const bool Bionic =
+      runsUnderLinux(*this) &&
+      elfInterpreterLibC(ELFMetadata->Interpreter) == LinuxLibC::Bionic;
   for (const ELFProgramHeader &Header : ELFMetadata->ProgramHeaders) {
     if (Header.Type != llvm::ELF::PT_GNU_RELRO ||
         Header.MemorySize > InvalidVA - Header.VirtualAddress)
       continue;
-    // Relocation protection excludes an incomplete final page. Use the
-    // target's largest possible granule, never this analysis host's page.
-    const va_t End = (Header.VirtualAddress + Header.MemorySize) & ~(Page - 1);
+    // Bionic's _phdr_table_set_gnu_relro_prot rounds the end up. Credit
+    // only bytes the header names. Other loaders may leave a partial final
+    // page writable, so use the target's largest possible granule there.
+    const va_t DeclaredEnd = Header.VirtualAddress + Header.MemorySize;
+    const va_t End = Bionic ? DeclaredEnd : DeclaredEnd & ~(Page - 1);
     if (Addr >= Header.VirtualAddress && Addr < End && Width <= End - Addr)
       return true;
   }

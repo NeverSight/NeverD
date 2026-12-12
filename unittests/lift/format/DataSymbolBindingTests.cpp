@@ -1159,6 +1159,42 @@ define i8 @bump_byte() {
   EXPECT_TRUE(exec(Program.string(), {}).ok());
 }
 
+TEST(DataSymbolBindings, BionicProtectsTheDeclaredRelroTail) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Entry = 0x10000;
+  Segment Data;
+  Data.VA = 0x190000;
+  Data.Size = 0x30000;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Image.Segments.push_back(Data);
+  Image.ELFMetadata.emplace();
+  auto &ELF = *Image.ELFMetadata;
+  ELF.Type = llvm::ELF::ET_DYN;
+  ELF.ProgramHeaders.push_back(
+      {llvm::ELF::PT_GNU_RELRO, 0, 0, Data.VA, 0x28aa8, 0x28aa8, 0x10000});
+  // The Android arm64 Go defer fixture stores a funcval in the final
+  // partial 64 KiB granule. Only an identified loader may guarantee it.
+  for (const char *Path :
+       {"/system/bin/linker64", "/apex/com.android.runtime/bin/linker64"}) {
+    ELF.Interpreter = Path;
+    EXPECT_TRUE(Image.readOnlyAfterRelocations(0x1b5960, 8));
+    EXPECT_TRUE(Image.readOnlyAfterRelocations(0x1b8aa0, 8));
+    EXPECT_FALSE(Image.readOnlyAfterRelocations(0x1b8aa1, 8));
+    EXPECT_FALSE(Image.readOnlyAfterRelocations(0x1b8aa8, 1));
+  }
+  for (const char *Path :
+       {"", "/lib/ld-linux-aarch64.so.1", "/system/bin/linker64.extra"}) {
+    ELF.Interpreter = Path;
+    EXPECT_FALSE(Image.readOnlyAfterRelocations(0x1b5960, 8));
+  }
+  ELF.Interpreter = "/system/bin/linker64";
+  ELF.ProgramHeaders.clear();
+  EXPECT_FALSE(Image.readOnlyAfterRelocations(0x1b5960, 8));
+}
+
 TEST(DataSymbolBindings, ExactSymbolKindAddendAndPermissionsOwnTheBinding) {
   BinaryImage Image;
   Image.Format = BinaryFormat::ELF;

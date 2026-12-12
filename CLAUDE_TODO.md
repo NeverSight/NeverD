@@ -1251,8 +1251,9 @@ Open, in order:
   need an ARM64 funclet bridge. Run 48932062390 supplies the C++ scalar
   entry at `0x140003DA0` and Rust entries at `0x14000156C` and `0x1400015F4`.
   Both plain-C views reject those entries even with comments removed.
-  Android x86-64 and iOS Simulator passed the mobile cases. Android arm64
-  and iOS device builds have link evidence only. See docs/testing.md.
+  Android arm64 under QEMU with Bionic and iOS Simulator each matched
+  42 comparisons. The iPhoneOS build linked 22 programs. Android and iOS
+  hardware execution remains open. See docs/testing.md.
 - **MSVC whole-image C.** Both views of three MSVC images compile at
   `-O0` and `-O2` with SDK headers and comments removed. The two startup
   routines with C-specific SEH remain analysis-only. The selected scalar

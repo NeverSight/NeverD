@@ -29854,11 +29854,19 @@ both views at both optimization levels produced the original sequence
 | macOS x86-64 Mach-O | C++, Rust and Go | macOS 15, Apple Clang 17, rustc 1.93.1, Go 1.26.5 | Native fixture replay | Both C views matched all 48 C++ executions at `-O0` and `-O2` in [run 48939203490](https://github.com/NeverSight/NeverD/actions/runs/48939203490). Rust unwind and abort matched in all 14 comparisons in [run 48932384468](https://github.com/NeverSight/NeverD/actions/runs/48932384468). Ten Go profiles matched both paths in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
 | Windows arm64 PE | Go and Rust | Windows 11 build 26200, Microsoft CRT, Go 1.26.5, rustc 1.93.1 | Native fixture replay | All 20 Go comparisons and 12 CRT controls matched in [run 48932062390](https://github.com/NeverSight/NeverD/actions/runs/48932062390). All 16 Rust abort comparisons matched in [run 48934102950](https://github.com/NeverSight/NeverD/actions/runs/48934102950). C++ and Rust unwind remain open. |
 | Android x86-64 ELF | C++, Go and Rust | API 35 emulator, NDK r30, Go 1.26.5, rustc 1.93.1 | Emulator replay | [run 48933475192](https://github.com/NeverSight/NeverD/actions/runs/48933475192) matched 18 comparisons after Android RELR rebasing. |
-| Android arm64 ELF | C++, Go and Rust | NDK r30, API 29 | Cross-link | Ten translated programs linked across [run 48928231876](https://github.com/NeverSight/NeverD/actions/runs/48928231876) and [run 48932636874](https://github.com/NeverSight/NeverD/actions/runs/48932636874). Execution remains open. |
-| iOS arm64 Simulator | C++, Go and Rust | Xcode 16.4, SDK 18.5, Go 1.26.5, rustc 1.93.1 | Simulator replay | Ten C++ and Go comparisons matched in [run 48928231876](https://github.com/NeverSight/NeverD/actions/runs/48928231876). All eight Rust comparisons matched in [run 48932636874](https://github.com/NeverSight/NeverD/actions/runs/48932636874). |
-| iOS arm64 device | C++, Go and Rust | Xcode 16.4, SDK 18.5 | Cross-link | The same runs linked ten programs for the device ABI. Execution on a device remains open. |
+| Android arm64 ELF | C++, Go and Rust | Android 13 Bionic, QEMU 10.2.1 user mode | Local replay | All 42 comparisons matched using the 22 programs from [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). Hardware execution remains open. |
+| iOS arm64 Simulator | C++, Go and Rust | Xcode 16.4, SDK 18.5, Go 1.26.5, rustc 1.93.1 | Simulator replay | All 42 comparisons matched in [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). |
+| iOS arm64 device | C++, Go and Rust | Xcode 16.4, SDK 18.5 | Cross-link | [Run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658) linked all 22 programs and checked their platform. Device execution remains open. |
 
-Each mobile replay compares the scalar C++ trace in both C views, two Go
+The expanded arm64 runs include five Go configurations. In the initial
+Android replay ten normal paths failed because defer function values
+in the last partial protection page lost their binding. The rerun used
+the declared Bionic RELRO extent. The local Android comparison checks
+SHA-256 before execution, normal and caught output in full, and the first
+diagnostic and exit status for fatal Go and aborting Rust cases. It uses
+the host Linux kernel. The Android CI job itself only builds the binaries.
+
+The original mobile suite compares the scalar C++ trace in both C views, two Go
 builds on normal and unrecovered panic paths, and Rust unwind and abort
 builds on normal and panic paths. The Rust fixture observes the panic hook,
 drop order, payload and process status. The first Android x86-64 attempt in
