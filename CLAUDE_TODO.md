@@ -1221,20 +1221,22 @@ Open, in order:
   views, and its linux/arm64 builds translate and compile in both views. A
   deferreturn path two ways reach with registers apart it never reads, as
   go1.26.5's -N -l sync.(*Once).doSlow, states its recovery: only a join the
-  path reads keeps it out. Open, in order: the macOS and Windows CI lanes have
-  not yet run the test (it now runs there), and Linux arm64 has no runner; two-result Go functions return only their first
-  result in C; goroutines the translated code starts (`go`, channels) are no
-  support routine (the test's threads stand for them); the image storage's
-  provider must relocate the image's addresses in it (the test's does from PE
-  base relocations and Mach-O rebases, and places an ELF executable's at its
-  address), and a code address in data stays the original's code; HighC prints the
+  path reads keeps it out. Native comparisons now cover Linux arm64,
+  both macOS architectures and both Windows architectures. The arm64
+  Windows runtime must retain the frame saved by `setjmp`. The mixed-result
+  support described below requires proof of the result locations. Other
+  two-result functions can still expose only the first result in C.
+  The test uses host threads to stand in for goroutines. The image storage
+  provider must relocate pointers using PE base relocations, Mach-O rebases
+  or ELF relocations, or place a fixed executable at its original address.
+  Code addresses in Go data still refer to the original code. HighC prints the
   statements after a write barrier routine, which never returns, as if it did
   (dead code), and declares the runtime entries whose calls it rewrote.
-  Goroutines, cgo and signal-delivered panics refuse; panic(nil), a
-  `*runtime.PanicNilError` since Go 1.21 whose type descriptor the support
-  library cannot name, ends the program as a fatal error does (the image's
-  `type:*runtime.PanicNilError`, which `runtime.gopanic` loads, would give
-  recover() its value).
+  Goroutines, cgo and signal-delivered panics remain unsupported.
+  Go 1.18 through 1.20 support recovery of `panic(nil)` with a matching
+  build record and pclntab. Later runtimes need the type descriptor for
+  `*runtime.PanicNilError` and the effective `GODEBUG=panicnil` setting.
+  The support library reports a fatal error without that evidence.
 - **Whole-image LLVM C traps in small Go returns.** Fixed (keepBlockedBodies):
   a function that sets only a byte of its result register, as
   `runtime.f64equal` does with SETNP into CL, returned `(x_known ? x :
@@ -1261,16 +1263,20 @@ Open, in order:
   SEH regions (the CRT startup's) print as `__try`, which Clang compiles for
   a MinGW target only with `-fms-extensions` and GCC not at all; the unit
   does not say so.
-- **Rust beyond x86-64 Linux.** The Linux arm64 unwind and abort fixtures
-  ran through both C views under QEMU and on native Linux arm64 hardware
-  in run 48927914089. On Windows 10 the optimized x64 MSVC fixture matched
-  both C routes.
-  On native macOS arm64 both routes matched the three unwind fixtures and
-  the three execution paths of the abort fixture recorded below.
-  Whole-image syntax checks covered additional Linux arm64 and Darwin corpus
-  probes. The earlier MSVC `/Od` whole-image LLVM C check found unlowered
-  `try` and `throw` constructs. The individual fixture runs above qualify the
-  selected entries they exercised.
+- **Rust beyond x86-64 Linux.** The Linux arm64 and Intel macOS replays
+  matched the unwind and abort fixtures in runs 48927914089 and 48932384468.
+  Windows x64 matched the optimized MSVC fixture. Windows arm64 matched
+  16 abort comparisons in run 48934102950. Its FH3 unwind cases still
+  need an ARM64 funclet bridge. Run 48932062390 supplies the C++ scalar
+  entry at `0x140003DA0` and Rust entries at `0x14000156C` and `0x1400015F4`.
+  Both plain-C views reject those entries even with comments removed.
+  Android x86-64 and iOS Simulator passed the mobile cases. Android arm64
+  and iOS device builds have link evidence only. See docs/testing.md.
+- **MSVC whole-image C.** Both views of three MSVC images compile at
+  `-O0` and `-O2` with SDK headers and comments removed. The two startup
+  routines with C-specific SEH remain analysis-only. The selected scalar
+  fixture also exercises the UCRT inline `printf` definition. An open alias
+  used to drop the printed integer on both optimized FH3 and FH4 paths.
 - **macOS arm64 Rust `panic=abort`.** Run 48922832031 passed LLVM C and
   exposed a HighC link failure when a call and a vtable named different
   `core::ptr::drop_in_place<T>` instances. HighC preserves each mangled
@@ -1322,13 +1328,14 @@ Open, in order:
   of an import its C library declares variadic is that import's stub, which
   both C backends write as passing the bounded variadic argument on with
   `va_arg`, and its callers call the import. On darwin-arm64 the trampolines
-  called fcntl() and open() with no argument at all. Open: a stub's own
-  `--func` rendering on Mach-O (`neverd decompile --func` at a `__stubs`
-  entry) still passes nothing and calls its parameters unread, where a whole
-  load writes the stub.
-- **SEH local-unwind anchors.** `anchorDispatcherEntries` places a local
-  unwind's anchor before the first statement of its block without the check
-  landing pads now have, that folding moved no later code ahead of it.
+  called fcntl() and open() with no argument at all. Selected direct-jump
+  trampolines now pass both arguments and the optional operand in both C
+  views on Intel and arm64 macOS (run 48928306720). The underlying raw
+  `__stubs` entry is a separate selection.
+- **SEH local-unwind anchors.** Fixed. Both parent and handler targets
+  reject a landing past folded work. The negative case in
+  `LocalUnwindNeverEntersPastFoldedWork` checks that the search cannot
+  substitute a later statement for the rejected anchor.
 - **Debug names of frame locals.** DWARF's `resolveVariable` takes offsets
   from the CFA, while LLVM C (`debugFrameVariable`) and HighC pass
   displacements from the entry stack pointer, 8 bytes apart on x86-64; PDB's

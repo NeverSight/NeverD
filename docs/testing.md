@@ -29723,24 +29723,48 @@ support files its `neverd.support` note names, and requiring the program to
 print what the original prints and end as it ends, at -O0 and -O2. A lane is
 qualified where both views pass on that operating system's own runner.
 
+The manual `ci.yml` input `native_source_eh_only` builds the production CLI
+and the source test binaries on Windows x64 and macOS arm64. Dispatch with
+`gh workflow run ci.yml --ref <branch> -f native_source_eh_only=true`.
+Each platform uploads a `native-source-eh-<runner>` artifact with the
+discovered test names, XML results and qualification records. A skipped
+selected case fails qualification. The Windows job also retains the
+original EXE and PDB for any failing MSVC comparison.
+
 | Lane | Language and runtime | Toolchain | Suite | Status |
 | --- | --- | --- | --- | --- |
 | Linux x86-64 ELF | C++, Itanium, libstdc++ | Clang 18, GCC 13 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | qualified (CI) |
 | Linux x86-64 ELF | Go, open-coded and registered defers, `-N -l` | Go 1.26.5 (corpus release) | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | Go | Go 1.26.5 | `NeverDGoSourceEHTests` | qualified (CI) |
-| macOS arm64 Mach-O | C++, Itanium, libc++abi | Apple Clang | `NeverDItaniumSourceEHTests` | qualified for the Apple Clang fixtures in [run 48715108557](https://github.com/NeverSight/NeverD/actions/runs/48715108557/job/149748627623), including catch matching and rethrow in both views at -O0 and -O2. The GNU C++ and x86-64 graph tests skipped on this host. |
-| macOS arm64 Mach-O | Rust | rustc 1.93.1 | `NeverDItaniumSourceEHTests` | [Run 48922832031](https://github.com/NeverSight/NeverD/actions/runs/48922832031/job/150465954880) passed all three unwind fixtures and the LLVM C abort route. The HighC abort link lacked the Rust instance symbol for `drop_in_place`. |
+| macOS arm64 Mach-O | C++, Rust and Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | In [run 48928499325](https://github.com/NeverSight/NeverD/actions/runs/48928499325), all 24 selected C++ and Rust tests and both Go tests passed. Both C views matched the panic hook and SIGABRT on the Rust abort paths. |
 | Windows x64 PE | C++, MSVC FH4 and FH3 | MSVC 14.52.37025 at /Od and /O2, Clang C | `NeverDMsvcSourceEHTests` | Six fixtures, four compiler profiles and two C routes matched the original exit status and output in 48 Windows 10 executions with Microsoft VC runtime 14.44.35211. The replay used the EXE/PDB pairs from [run 48924124207](https://github.com/NeverSight/NeverD/actions/runs/48924124207) and Clang-compiled fixture dependencies. |
 | Windows x64 PE | Rust, MSVC panics | rustc 1.93.1 `x86_64-pc-windows-msvc`, opt-level 2 | `NeverDMsvcSourceEHTests` | The original and both C routes exited successfully and printed the same 88 bytes on Windows 10 with the Microsoft VC runtime. |
 | Windows x64 PE | Go | Go 1.26.5, Microsoft static UCRT | `NeverDGoSourceEHTests` | Twelve profiles ran on Windows 10. The normal output matched after newline normalization. An unrecovered panic produced the original first diagnostic line and exit code 2 in every profile. |
-| Linux arm64 ELF | C++, Itanium, libstdc++ | Clang 23, lld | `NeverDItaniumSourceEHTests` | both views passed at -O0 and -O2 under QEMU user mode. The suite enables native arm64 execution. A native result is pending. |
-| Linux arm64 ELF | Rust, `panic=unwind` and `panic=abort` | rustc 1.93.1, lld | `NeverDItaniumSourceEHTests` | both views passed under QEMU user mode. A native result is pending. |
-| Linux arm64 ELF | Go | Go 1.26.5, GNU ld, Clang 23 | `NeverDGoSourceEHTests` | Both tests passed on QEMU with the AArch64 glibc sysroot. This covers both C routes, optimized and `-N -l` Go defers, normal and unrecovered panic paths. Native hardware execution is pending. |
-| macOS x86-64 Mach-O | C++, Rust, Go | Apple Clang, rustc 1.93.1, Go 1.26.5 | `NeverDItaniumSourceEHTests`, `NeverDGoSourceEHTests` | the scalar C++ fixture produced x86-64 Mach-O objects in both views at -O0 and -O2 in a local cross-target check. Both suites enable Intel macOS execution. Native results are pending. |
-| Windows arm64 PE | Rust, Go | | | open: no fixture or runner |
-| Android ELF (arm64, x86-64) | Rust, Go | | | open: no fixture or runner |
-| iOS Mach-O, device and simulator | Rust, Go | | | open: no fixture or runner |
+| Linux arm64 ELF | C++, Rust and Go | Clang 23, rustc 1.93.1, Go 1.26.5, glibc | Native fixture replay | [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089) matched the C++ rethrow and four Rust fixtures on arm64 hardware. Ten Go profiles matched normal and unrecovered panic outcomes. |
+| macOS x86-64 Mach-O | C++, Rust and Go | macOS 15.8.3, Apple Clang, rustc 1.93.1, Go 1.26.5 | Native fixture replay | All 18 comparisons of C++ rethrow and Rust unwind and abort passed in [run 48932384468](https://github.com/NeverSight/NeverD/actions/runs/48932384468). Ten Go profiles matched both paths in [run 48927914089](https://github.com/NeverSight/NeverD/actions/runs/48927914089). |
+| Windows arm64 PE | Go and Rust | Windows 11 build 26200, Microsoft CRT, Go 1.26.5, rustc 1.93.1 | Native fixture replay | All 20 Go comparisons and 12 CRT controls matched in [run 48932062390](https://github.com/NeverSight/NeverD/actions/runs/48932062390). All 16 Rust abort comparisons matched in [run 48934102950](https://github.com/NeverSight/NeverD/actions/runs/48934102950). C++ and Rust unwind remain open. |
+| Android x86-64 ELF | C++, Go and Rust | API 35 emulator, NDK r30, Go 1.26.5, rustc 1.93.1 | Emulator replay | [run 48933475192](https://github.com/NeverSight/NeverD/actions/runs/48933475192) matched 18 comparisons after Android RELR rebasing. |
+| Android arm64 ELF | C++, Go and Rust | NDK r30, API 29 | Cross-link | Ten translated programs linked across [run 48928231876](https://github.com/NeverSight/NeverD/actions/runs/48928231876) and [run 48932636874](https://github.com/NeverSight/NeverD/actions/runs/48932636874). Execution remains open. |
+| iOS arm64 Simulator | C++, Go and Rust | Xcode 16.4, SDK 18.5, Go 1.26.5, rustc 1.93.1 | Simulator replay | Ten C++ and Go comparisons matched in [run 48928231876](https://github.com/NeverSight/NeverD/actions/runs/48928231876). All eight Rust comparisons matched in [run 48932636874](https://github.com/NeverSight/NeverD/actions/runs/48932636874). |
+| iOS arm64 device | C++, Go and Rust | Xcode 16.4, SDK 18.5 | Cross-link | The same runs linked ten programs for the device ABI. Execution on a device remains open. |
+
+Each mobile replay compares the scalar C++ trace in both C views, two Go
+builds on normal and unrecovered panic paths, and Rust unwind and abort
+builds on normal and panic paths. The Rust fixture observes the panic hook,
+drop order, payload and process status. The first Android x86-64 attempt in
+run 48928231876 lost four Go diagnostics. Only the later Android replay
+counts toward the result. These observations cover the listed fixtures.
+They do not establish support for all desktop cases on mobile targets.
+
+For MSVC whole-image coverage, translate the scalar FH3 and FH4 `/Od`
+images and the FH4 `/O2` catch ladder in both views. Compile the six C
+units without comments against the UCRT and Windows SDK headers with
+`clang --target=x86_64-pc-windows-msvc -std=c11 -fms-extensions -fno-strict-aliasing -c`
+at both `-O0` and `-O2`. The twelve objects check declarations and code
+generation. The CRT functions `__scrt_common_main_seh` and
+`__scrt_is_nonwritable_in_current_image` retain analysis-only notes.
+The selected-function native test checks the actual value printed by the
+optimized scalar catch as well as the function's return value.
 
 Boundaries qualified with the lanes above: an original C++ helper's throw
 through translated cleanup frames into a translated catch, and an original

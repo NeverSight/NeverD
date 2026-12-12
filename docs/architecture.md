@@ -827,7 +827,10 @@ provider supplies the image's bytes and relocates the image's own addresses
 in them to the array, or places the array at the image's address, as the
 translated-C tests' provider does (`OriginalImageStorage.h`: from ELF
 RELATIVE relocations, PE base relocations and Mach-O rebases and chained
-fixups, or by placing an ELF executable's storage at its address). A code
+fixups, or by placing an ELF executable's storage at its address). ELF
+`SHT_RELR` and `SHT_ANDROID_RELR` share the same direct-address and bitmap
+decoder. This matters for Go strings on Android, where the length can
+survive even when the pointer still addresses the original image. A code
 address in the array relocated so would address the array's copy of the
 code, which does not run: LLVM C names, after the storage's declaration, the
 function each code slot of an image object its code takes the address of
@@ -840,8 +843,11 @@ fixture's payload vtable held the storage's copy of each method)
 and the provider stores that function there, as the tests' provider does,
 whose harness translates the local ones, so a Rust payload's vtable a
 translated panic hands the runtime calls the functions. Go code is left
-out: it calls through its own closure words. HighC defines such an object
-with its slots naming the functions. A slot the loader binds to a symbol,
+out: it calls through its own closure words. HighC ordinarily defines such
+an object with its slots naming the functions. Selected Rust functions on
+Intel and arm64 macOS instead share the original Mach-O storage across
+translation units. Vtable entries bind to the corresponding translated
+functions by their distinct linker symbols. A slot the loader binds to a symbol,
 which the program can change after it did and so reads from the storage,
 LLVM C names likewise, for each such slot its code reads
 (`/* neverd.image-data: 0x<slot>=<symbol> ... */`, `imageDataSlotsNote`; a
@@ -10101,7 +10107,11 @@ integer field. A landing pad whose first instructions folded away, as a pad
 entered past another pad's lone branch to it, keeps an anchor where its code
 printed, nested or not (`anchorDispatcherEntries`), unless folding moved later
 code ahead of that point, which a jump there would skip; HighC then leaves the
-function out unless the pad heads a loop. HighC prints a call that may unwind
+function out unless the pad heads a loop. The same check applies to an SEH
+local-unwind target in either the parent or its handler. An instruction
+folded across the target prevents an anchor there. The search distinguishes
+that refusal from an absent target so a later statement cannot stand in for
+the lost entry. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
 as the bytes it loaded, as it takes a load instruction's. LLVM C declares and
@@ -10276,12 +10286,32 @@ slot of such a frame is the storage's memory, since a funclet reads the frame
 at any offset, a spill the body never reads back included. The trampoline's
 language handler asks the function's try blocks about a C++ exception as
 `__CxxFrameHandler3` asks the original's (by the decorated type names and the
-qualifiers), builds the catch object with the exception counted in flight
-(`__processing_throw`), as the runtime counts it while it builds one, and hands
+qualifiers), builds the catch object with the Microsoft runtime's existing
+in-flight exception count and hands
 the exception to `__CxxFrameHandler3` with a catch of anything of its own, whose
 funclet runs the translated catch block before the frames below unwind, as a
 Microsoft catch funclet runs. The invoke then returns the continuation the
 block returned, which a switch turns into a jump to that continuation's label.
+The Wine builtin CRT needs a separate adjustment of `__processing_throw`
+during catch-object construction. Only the test configuration for that CRT
+enables the adjustment. A copy constructor can observe the difference
+through `std::uncaught_exceptions()`.
+
+The two C views check `coff_loader::msvcCxxBridgeRefusal` before projecting
+Microsoft C++ dispatch. Windows arm64 needs its own funclet bridge. An x64
+GS-wrapped C++ handler must validate the cookie on search and unwind.
+For either missing operation the generated C retains a `#error` even after
+comments are stripped. The decision is specific to the C bridge and leaves
+the native IR path independent.
+
+On Windows, a selected call can still link to a UCRT routine whose inline
+definition is visible in the same C unit. HighC uses the header's type for
+an otherwise untyped Win64 variadic alias so Clang preserves the arguments
+after the format string. In a whole image both C views keep local copies
+of UCRT routines distinct from the SDK declarations. LLVM C checks the IAT
+address and the declared callee before treating a printed name as evidence
+of an additional data reference.
+
 A catch funclet's own calls go through the invoke too, with the frame the
 funclet is given and a floor: the state its catch block runs in, below which
 the invoke that ran the block unwinds. That invoke asks only the try blocks
@@ -10353,6 +10383,9 @@ closure slots (`neverd_go_enter`), fills its own `jmp_buf` in its own body
 (`neverd_go_deferproc`), runs its deferred calls on return
 (`neverd_go_deferreturn`) and ends the activation (`neverd_go_leave`); the
 library keeps the record, so C need not know a platform's `jmp_buf`.
+The Windows x64 helper clears the saved frame for a register-only restore.
+On Windows arm64 the CRT unwinds to the saved frame, so the helper keeps
+the frame recorded by `setjmp`.
 `neverd_go_panic` runs the pending deferred calls of each activation from the
 newest, each taken off its frame before it runs, an open-coded one by clearing
 its bit. A deferred call that recovers ends that panic and every panic begun in
