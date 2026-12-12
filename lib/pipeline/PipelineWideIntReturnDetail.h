@@ -21,13 +21,14 @@ struct MedFunc;
 struct MedOp;
 struct TargetRegInfo;
 
-/// Every return must carry a computed high word, or forward a tail call whose
-/// complete return contract the caller authenticates. Independent entries and
-/// unmodelled calls cannot supply a missing carrier.
+/// Every return must carry a computed high word, forward a known tail
+/// call, or preserve both words of a call authenticated by ForwardsPair.
+/// Independent entries and unmodelled calls cannot supply a missing carrier.
 bool returnsRegisterPairI64(
     const MedFunc &Func, const TargetRegInfo &TRI,
     llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
-    bool ShiftReturnsInputOnZero = false);
+    bool ShiftReturnsInputOnZero = false,
+    llvm::function_ref<bool(const MedOp &)> ForwardsPair = nullptr);
 
 bool returnsRegisterPairI64(const MedFunc &Func, const TargetRegInfo &TRI);
 

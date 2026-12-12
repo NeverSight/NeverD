@@ -1754,6 +1754,57 @@ use_branch:
   pop {r4,pc}
 .size use_branch, .-use_branch
 
+.globl use_split
+.type use_split,%function
+.thumb_func
+use_split:
+  push {r4, r5, r6, lr}
+  mov r4, r1
+  bl pair_value
+  mov r5, r0
+  mov r0, r4
+  cmp r0, #1
+  bne .Lskip
+  mov r0, r5
+  mov r6, r1
+  eors r0, r6
+.Lskip:
+  pop {r4, r5, r6, pc}
+.size use_split, .-use_split
+
+.macro wrapper name, replace
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  mov r4, r1
+  bl pair_value
+  cmp r4, #7
+  bne 1f
+  bl abort
+1:
+  .if \replace
+    movs r0, #17
+  .endif
+  pop {r4, pc}
+.size \name, .-\name
+.globl save_\name
+.type save_\name,%function
+.thumb_func
+save_\name:
+  push {r4, lr}
+  sub sp, #8
+  bl \name
+  strd r0, r1, [sp]
+  eors r0, r1
+  add sp, #8
+  pop {r4, pc}
+.size save_\name, .-save_\name
+.endm
+wrapper forward_pair, 0
+wrapper change_low, 1
+
 .globl unused_word
 .type unused_word,%function
 .thumb_func
@@ -1799,7 +1850,13 @@ discard_loop:
         << C.out;
     EXPECT_NE(C.out.find(Prefix + "32_t unused_word("), std::string::npos)
         << C.out;
-    for (const auto *Name : {"use_pair", "use_branch"}) {
+    // A saved pair at the caller cannot prove that a wrapper preserved
+    // both words. The call and every path to a return must agree.
+    EXPECT_NE(C.out.find(Prefix + "64_t forward_pair("), std::string::npos)
+        << C.out;
+    EXPECT_NE(C.out.find(Prefix + "32_t change_low("), std::string::npos)
+        << C.out;
+    for (const auto *Name : {"use_pair", "use_branch", "use_split"}) {
       const auto Start = neverd::test::cDefinitionAt(C.out, Name);
       ASSERT_NE(Start, std::string::npos) << C.out;
       const auto End = C.out.find("\n}", Start);

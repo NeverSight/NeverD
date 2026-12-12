@@ -164,6 +164,40 @@ TEST_P(RegisterPairReturnTest, KnownTailCallDoesNotJustifyAnotherReturn) {
   EXPECT_FALSE(returnsRegisterPairI64(Func, TRI, Known));
 }
 
+TEST_P(RegisterPairReturnTest, ForwardedPairNeedsAnUnbrokenPath) {
+  const auto &TRI = getTargetRegInfo(GetParam());
+  MedFunc Func;
+  Func.Blocks.resize(2);
+  auto &Entry = Func.Blocks[0];
+  auto &Exit = Func.Blocks[1];
+  Entry.Id = 0;
+  Exit.Id = 1;
+  Entry.Succs = {1};
+  Exit.Preds = {0};
+  Entry.Ops = {call()};
+  Exit.Ops = {returning()};
+  auto Accepts = [&] {
+    return returnsRegisterPairI64(
+        Func, TRI, [](const MedOp &) { return false; }, false,
+        [](const MedOp &Call) { return Call.Inputs[0].ConstVal == 0x2000; });
+  };
+  EXPECT_FALSE(returnsRegisterPairI64(Func, TRI));
+  EXPECT_TRUE(Accepts());
+  MedOp Change = defineHigh();
+  Change.Output.RegOff = TRI.IntReturnReg;
+  Entry.Ops.push_back(Change);
+  EXPECT_FALSE(Accepts());
+  Entry.Ops.back() = call();
+  Entry.Ops.back().Inputs[0] = MedVar::makeConst(0x3000, 4);
+  EXPECT_FALSE(Accepts());
+  Entry.Ops.pop_back();
+  Exit.Preds.push_back(2);
+  EXPECT_FALSE(Accepts());
+  Exit.Preds.pop_back();
+  Exit.Phis.emplace_back().Output = Change.Output;
+  EXPECT_FALSE(Accepts());
+}
+
 TEST(RegisterPairReturnPipeline, CallerLivenessCannotWidenAnIncompleteCallee) {
   for (bool ImportThunk : {false, true}) {
     SCOPED_TRACE(ImportThunk);

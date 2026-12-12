@@ -218,16 +218,27 @@ public:
                                       TRI.PointerSize, TRI.TheArch);
   }
 
-  bool highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex) const {
+  bool
+  highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex,
+                  llvm::function_ref<bool(const MedOp &)> ForwardsPair) const {
+    bool PairIntact = true;
     const MedBlock *Block = &ReturnBlock;
     size_t End = ReturnIndex;
     std::set<int> Seen;
     while (Seen.insert(Block->Id).second) {
       for (size_t I = End; I-- > 0;) {
         const MedOp &Op = Block->Ops[I];
-        if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
-            !Op.PreservesCallerSaved)
-          return false;
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+          if (PairIntact && ForwardsPair && ForwardsPair(Op))
+            return true;
+          if (!Op.PreservesCallerSaved)
+            return false;
+          PairIntact = false;
+        }
+        if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+            (Op.Output.RegOff == TRI.IntReturnReg ||
+             Op.Output.RegOff == TRI.IntReturnReg2))
+          PairIntact = false;
         if (Op.Output.Kind != MedVar::Reg ||
             Op.Output.RegOff != TRI.IntReturnReg2 || !Op.Output.Size)
           continue;
@@ -253,7 +264,11 @@ public:
         }
         return true;
       }
-      for (const PhiNode &Phi : Block->Phis)
+      for (const PhiNode &Phi : Block->Phis) {
+        if (Phi.Output.Kind == MedVar::Reg &&
+            (Phi.Output.RegOff == TRI.IntReturnReg ||
+             Phi.Output.RegOff == TRI.IntReturnReg2))
+          PairIntact = false;
         if (Phi.Output.Kind == MedVar::Reg &&
             Phi.Output.RegOff == TRI.IntReturnReg2 &&
             Phi.Output.Size >= TRI.PointerSize)
@@ -266,6 +281,7 @@ public:
                                         Op.Output.RegOff == TRI.IntReturnReg &&
                                         Op.Output.Size;
                                }));
+      }
       if (Block->Preds.size() != 1 || !Block->ExceptionalPreds.empty())
         return false;
       const auto Pred = Blocks.find(Block->Preds.front());
@@ -283,7 +299,8 @@ public:
 bool returnsRegisterPairI64(
     const MedFunc &Func, const TargetRegInfo &TRI,
     llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
-    bool ShiftReturnsInputOnZero) {
+    bool ShiftReturnsInputOnZero,
+    llvm::function_ref<bool(const MedOp &)> ForwardsPair) {
   if (TRI.PointerSize != 4 || !TRI.IntReturnReg2)
     return false;
   PairReturnEvidence Evidence(Func, TRI, ShiftReturnsInputOnZero);
@@ -294,7 +311,7 @@ bool returnsRegisterPairI64(
       if (Return.Opcode != NdOp::RETURN)
         continue;
       SawReturn = true;
-      if (Evidence.highWordReaches(Block, I) ||
+      if (Evidence.highWordReaches(Block, I, ForwardsPair) ||
           Evidence.forwardsInputOnZero(Block, I))
         continue;
       if (!I)
