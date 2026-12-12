@@ -37,6 +37,7 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextCursor>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -169,6 +170,7 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   FieldDetails = new QPlainTextEdit(Details);
   FieldDetails->setObjectName(QStringLiteral("objectDetails"));
   FieldDetails->setReadOnly(true);
+  FieldDetails->setUndoRedoEnabled(false);
   Hex = new QPlainTextEdit(Details);
   Hex->setObjectName(QStringLiteral("objectFileHex"));
   Hex->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -375,6 +377,7 @@ void ObjectInspectorView::requestPage() {
   Request["sort"] = Sort;
   Request["descending"] = Descending;
   Total = 0;
+  const QSignalBlocker Block(Table);
   Table->setRowCount(0);
   showField();
   send(Reply::Page, Request);
@@ -452,6 +455,7 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
     showSummary(Report);
   } else if (Pending == Reply::Page) {
     showPage(Report);
+    return;
   } else if (Pending == Reply::StageBytes) {
     const auto Field = std::exchange(PendingField, {});
     stageBytes(Field, Report["bytes"].toString());
@@ -631,7 +635,12 @@ void ObjectInspectorView::showField() {
     Text += tr("\nRaw bytes: %1").arg(Bytes);
   if (Row["id"].isString())
     Text += tr("\nField ID: %1").arg(Row["id"].toString());
-  FieldDetails->setPlainText(Text.trimmed());
+  // Replace the read-only text in place without resetting the editor layout.
+  QTextCursor Cursor(FieldDetails->document());
+  Cursor.select(QTextCursor::Document);
+  Cursor.insertText(Text.trimmed());
+  Cursor.movePosition(QTextCursor::Start);
+  FieldDetails->setTextCursor(Cursor);
   updateActions();
 }
 
