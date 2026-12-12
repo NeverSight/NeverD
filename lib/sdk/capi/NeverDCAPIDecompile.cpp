@@ -38,7 +38,6 @@
 #include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/COFFException.h"
-#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -67,93 +66,6 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 namespace neverd::sdk {
-
-bool Session::prepareMsvcSourceBodies(va_t Entry, PipelineDepth Depth,
-                                      std::set<va_t> &Bodies) {
-  const bool X64ThrowInfo = Img.Arch == Arch::X64 && Img.isCOFF();
-  if (!X64ThrowInfo) {
-    const MedFunc *Root = findMedFunc(Entry);
-    if (!Root || !Root->ExceptionMetadata || !Root->ExceptionMetadata->Cxx)
-      return true;
-  }
-  // A throw's second argument becomes known in MedIR, after the initial
-  // function detection. Analyze any newly named, in-image callbacks with the
-  // original selection so their calls have the same recovered contracts.
-  std::set<va_t> Roots = OnlyFunctionEntries;
-  for (;;) {
-    Bodies.clear();
-    std::set<va_t> Missing;
-    std::vector<va_t> Work = {Entry};
-    Bodies.insert(Entry);
-    for (size_t I = 0; I < Work.size(); ++I) {
-      const auto Add = [&](va_t Address) {
-        if (Address && Bodies.insert(Address).second)
-          Work.push_back(Address);
-      };
-      // A linkable symbol represents the callback in another unit. An
-      // unnamed callback must be code at the exact address the table gives.
-      const auto AddCallback = [&](va_t Address) {
-        if (!Address || !Img.statedFunctionNameAt(Address).empty() ||
-            !Img.isFunctionEntryCandidateAt(Address))
-          return;
-        const ExceptionFunction *Owner =
-            Img.ExceptionMetadata.findFunction(Address);
-        if (Owner && Owner->CodeRange.Begin != Address)
-          return;
-        if (const LowFunc *Low = findLowFunc(Address)) {
-          if (Low->hasCompleteLiftCoverage() &&
-              Low->UnsafeIndirectBranchAddresses.empty())
-            Add(Address);
-        } else if (!Roots.count(Address))
-          Missing.insert(Address);
-      };
-      const MedFunc *Func = findMedFunc(Work[I]);
-      if (!Func)
-        continue;
-      if (const auto &EH = Func->ExceptionMetadata; EH && EH->Cxx) {
-        for (const CxxUnwindAction &Action : EH->Cxx->UnwindMap) {
-          if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
-            Add(Action.ActionVA);
-          else if (X64ThrowInfo && Action.isDestructor() &&
-                   EH->ParseStatus == ExceptionParseStatus::Complete &&
-                   EH->Cxx->hasValidStateGraph())
-            AddCallback(Action.ActionVA);
-        }
-        for (const CxxTryBlock &Try : EH->Cxx->TryBlocks)
-          for (const CxxCatchHandler &Handler : Try.Handlers)
-            Add(Handler.HandlerVA);
-      }
-      if (!X64ThrowInfo)
-        continue;
-      for (const MedCallInfo &Call : Func->CallInfos) {
-        llvm::StringRef Name = Call.TargetName;
-        Name.consume_front("__imp_");
-        if (!isMsvcCxxThrowCallName(Name) || Call.Args.size() != 2 ||
-            !Call.Args[1].isConst() || !Call.Args[1].ConstVal)
-          continue;
-        const Import *Import = Img.findImportAt(Call.TargetAddr);
-        if (!isMsvcCxxThrowCallName(
-                Import ? llvm::StringRef(Import->Name)
-                       : Img.statedFunctionNameAt(Call.TargetAddr)))
-          continue;
-        if (auto Info =
-                coff_loader::readX64ThrowInfo(Img, Call.Args[1].ConstVal))
-          for (va_t Callback : Info->callbacks())
-            AddCallback(Callback);
-      }
-    }
-    if (Missing.empty() || OnlyFunctionEntries.empty() ||
-        UsingAnalystCallContracts)
-      return true;
-    Roots.insert(Missing.begin(), Missing.end());
-    // These bodies belong to this source projection. Keep the user's
-    // selection across navigation and later whole-image queries.
-    llvm::SaveAndRestore Selection(OnlyFunctionEntries, Roots);
-    clearPipelineResult();
-    if (!ensurePipeline(Depth))
-      return false;
-  }
-}
 
 struct IRFunctionView {
   struct Origin {
