@@ -166,6 +166,14 @@ bool InternalNoReturnIndex::decodeScreenedRange(
                                     static_cast<size_t>(End - At), At, Unit)
             : 0;
     if (Size <= 0) {
+      // A sized ARM function may contain literal pools. The ELF mapping
+      // symbols name their exact extent, including pools before further code.
+      // The CFG proof still checks whether any reachable path enters one.
+      if (const ARMCodeRegion *Region = Img.armMappingRegionAt(At);
+          Region && Region->Kind == ARMCodeRegionKind::Data) {
+        At = Region->End;
+        continue;
+      }
       // A linker pads a function to the next one's alignment with zero
       // bytes, the last of which no x86 instruction fits in before the next
       // function starts (ld64 after a call that never returns).  Every

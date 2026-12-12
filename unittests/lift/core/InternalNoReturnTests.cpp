@@ -724,6 +724,40 @@ TEST(InternalNoReturn, ScreenPreservesReachabilityThroughPaddingAndTraps) {
   EXPECT_FALSE(screen({0x90, 0x0f}));
 }
 
+TEST(InternalNoReturn, AThumbCalleesLiteralPoolIsNotCode) {
+  // The caller calls the leaf, then clears r0 and loops. The leaf loads a
+  // literal and branches over it to a loop. Both literal halfwords encode
+  // bx lr if they are read as Thumb instructions.
+  constexpr va_t Callee = Base + 8;
+  auto Image = imageWith({0x00, 0xf0, 0x02, 0xf8, // bl callee
+                          0x00, 0x20, 0xfe, 0xe7, // movs r0, #0; b .
+                          0x00, 0x48, 0x01, 0xe0, // ldr r0, pool; b after
+                          0x70, 0x47, 0x70, 0x47, // pool: .word 0x47704770
+                          0xfe, 0xe7},            // after: b after
+                         {{Base, "caller"}, {Callee, "leaf"}});
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Image.Symbols[0].Size = Callee - Base;
+  Image.Symbols[1].Size = Image.Segments.front().Data.size() - (Callee - Base);
+  Image.ARMCodeRegions = {{Base, Callee + 4, ARMCodeRegionKind::Thumb},
+                          {Callee + 4, Callee + 8, ARMCodeRegionKind::Data},
+                          {Callee + 8, Callee + 10, ARMCodeRegionKind::Thumb}};
+  EXPECT_TRUE(callAtBaseEndsItsBlock(Image));
+  // A genuine bx lr at the branch destination returns to the caller.
+  auto &Code = Image.Segments.front().Data;
+  Code[16] = 0x70;
+  Code[17] = 0x47;
+  EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+  // Redirect the branch into the literal. Even with no remaining return
+  // instruction, the unknown destination cannot prove this call terminates.
+  Code[10] = 0xff;
+  Code[11] = 0xe7;
+  Code[16] = 0xfe;
+  Code[17] = 0xe7;
+  EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+}
+
 TEST(InternalNoReturn, ZeroPaddingBeforeTheNextFunctionReturnsNothing) {
   // handle: push rbp; mov rbp, rsp; call stop, then zero bytes up to the
   // next function, the last of which begins no instruction that fits, as

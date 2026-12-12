@@ -835,12 +835,6 @@ typed call argument printed.
   and `setallfields` passes `lua_pushinteger` the padding register R1 as
   an argument, both as traps. Resolving such a stub to the routine it
   starts would give these calls the routine's own summary and result.
-- **ARM: some calls of a routine that never returns go on.** The same Lua
-  calls `luaG_runerror`, `error_expected`, `lexerror` and `error`, each
-  proved never to return, and at some call sites (18) the CFG still goes
-  on past the call into the literal pool that follows it, which traps
-  ("goes on at ..., where the image maps no code"). Resolving its Thumb
-  table branches adds six more.
 - **ARM: a stack canary left in R1 widens the return.** The same Lua's
   `luaH_getstr` loads its canary into R1 for the check (`ldr r1, [sp,
   #0x14]; ...; popeq {r7, pc}`), so every return leaves it there and the
