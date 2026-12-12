@@ -2447,6 +2447,40 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
                               "the index of its jump table");
   EXPECT_TRUE(LeftOut->Lines.empty());
   EXPECT_TRUE(LeftOut->Instructions.empty());
+  // Refining either's arguments prints outer again. Only the final call
+  // and return, and one placement per instruction, survive.
+  const auto Rewritten = llvm::find_if(
+      Output.Functions, [](const auto &F) { return F.Entry == Outer; });
+  ASSERT_NE(Rewritten, Output.Functions.end());
+  EXPECT_EQ(Rewritten->Lines.size(), 2u);
+  EXPECT_EQ(Rewritten->Instructions.size(), 4u);
+}
+
+TEST(FastDecompile, PlacesInstructionsByAddressAcrossASharedReturn) {
+  // test %edi, %edi; je store; mov $11, %eax; done: ret
+  // store: mov %esi, (%rdi); jmp done
+  const uint8_t Bytes[] = {0x85, 0xff, 0x74, 6,    0xb8, 11,   0,
+                           0,    0,    0xc3, 0x89, 0x37, 0xeb, 0xfb};
+  fast::FastDecompileOutput Out;
+  auto Error = fast::fastDecompileFunctions(sysvCaller(Bytes, "puts"),
+                                            {{0x401000, "f"}}, Out);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &F = Out.Functions.front();
+  ASSERT_EQ(F.Lines.size(), 4u) << F.Text;
+  // The store precedes both returns in the text but follows the shared
+  // ret in memory. The ret goes to its first line. The final jump has no
+  // statement at or after it, so it goes to the store.
+  const auto Branch = F.Lines[0].first;
+  const auto Store = F.Lines[1].first;
+  const auto Return = F.Lines[2].first;
+  EXPECT_EQ(F.Lines[1].second, 0x40100au);
+  EXPECT_EQ(F.Lines[2].second, 0x401009u);
+  EXPECT_EQ(F.Lines[3].second, 0x401009u);
+  const std::vector<std::pair<va_t, uint32_t>> Expected = {
+      {0x401000, Branch}, {0x401002, Branch}, {0x401004, Return},
+      {0x401009, Return}, {0x40100a, Store},  {0x40100c, Store}};
+  EXPECT_EQ(F.Instructions, Expected) << F.Text;
 }
 
 TEST(FastDecompile, DeclaresTheFrameSlotsItNames) {

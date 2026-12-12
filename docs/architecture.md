@@ -17092,6 +17092,13 @@ frame of the function it starts only, not of another function of the list
 that lies among its code. The second pass reads each function with those facts
 and writes its text.
 
+For a viewer, the worker builds the navigation map while it still has the
+function's instructions in address order. It keeps the statement lines in
+text order and sorts a temporary list of their addresses and line numbers.
+One forward scan places each instruction on the first matching or later
+statement, or on the last statement if none follows. Printing a caller
+again replaces its map. Plain text exports omit this work.
+
 The FAST walk stores lifted operations in chunks. It starts a new chunk
 only between instructions so the lifter can append all the operations of
 one instruction to a single vector. When a single instruction grows the

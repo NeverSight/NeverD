@@ -16365,7 +16365,10 @@ must still form two arms of one test when the walk crosses a chunk boundary.
 The tests also check that the text is the same for any number
 of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
-frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
+frame-slot declarations. Navigation checks cover a shared return printed
+twice, a store whose position in the text differs from its address order,
+a jump past the last statement address and a caller printed again after
+argument refinement. `NeverDSessionCAPITests` pages the `fast`
 representation of `neverd_ir_view_json` (`*FastView*`): a statement's line
 anchored to its instruction, a function left out paged as its note with the
 reason, the text kept through the default pipeline's analysis and selection
