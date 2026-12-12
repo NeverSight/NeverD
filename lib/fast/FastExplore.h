@@ -366,10 +366,14 @@ private:
   /// Whether \p Address starts another function: an entry of the image that
   /// is neither this function's own nor a part the image gives to it.
   bool startsAnotherFunction(va_t Address);
+  /// Whether a known entry belongs to another function.
+  bool separateEntry(va_t Address);
+  /// Whether this walk has already started an instruction at \p Address.
+  bool seen(va_t Address) const;
   /// Sets the decoder up for the image, as the route reads it.
   bool initDecoder();
-  /// The lowest such start above \p Address, or InvalidVA.
-  va_t boundaryAfter(va_t Address);
+  /// The first separate entry from \p Next onwards, or InvalidVA.
+  va_t boundaryFrom(const va_t *Next);
   /// Makes [CodeBegin, CodeEnd) a run of code that holds \p Address, as the
   /// loader owns it; false when the address is not code with bytes.
   bool enterCode(va_t Address);
@@ -448,6 +452,13 @@ private:
   va_t Current = 0;
   const std::vector<va_t> *CurrentExceptionEntries = nullptr;
   llvm::DenseMap<va_t, bool> OwnedParts;
+  /// The next listed entry, and the first one belonging to a different
+  /// function. An intervening entry can be a fragment or an exception pad.
+  va_t NextEntry = InvalidVA;
+  va_t EntryBoundary = InvalidVA;
+  /// Instruction starts near the entry when every path uses the same
+  /// mode. Other addresses need the full map.
+  std::vector<uint64_t> SeenWords;
   llvm::DenseMap<va_t, InstructionMode> Seen;
   struct PathEntry {
     va_t Address;

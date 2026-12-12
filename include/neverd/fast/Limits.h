@@ -21,6 +21,10 @@ namespace neverd::fast::limits {
 /// run into data or another function's code, and the function is left out.
 inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 
+/// Bytes from the function entry whose instruction starts a single-mode
+/// walk records by bit. More distant starts use the address map.
+inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
+
 /// Target operations per chunk of a walk. One instruction can require
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;

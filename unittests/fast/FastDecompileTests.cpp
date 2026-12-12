@@ -22,6 +22,8 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/WorkerThreadCount.h"
 
@@ -203,6 +205,79 @@ TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
   EXPECT_NE(Function.find("add_one(uint64_t rdi)"), std::string::npos) << Text;
   EXPECT_NE(Function.find("return (uint32_t)(rdi + 1);"), std::string::npos)
       << Function;
+}
+
+TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0xeb, 0x02, // Jump to the import stub at Text + 4.
+      0xc3, 0xc3, 0xc3, 0xc3,
+      0x90, // A separate path falls through into the next listed entry.
+      0xc3,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Text, Text + 7};
+  const va_t Stubs[] = {Text + 4};
+  fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  Explorer.setImportStubs(Stubs);
+  fast::ExploredFunction Function;
+  Explorer.explore(Text, Function);
+  ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+  ASSERT_EQ(Function.Instructions.size(), 1u);
+  EXPECT_TRUE(Function.Instructions.front().LeavesFunction);
+  Explorer.extend(Function, {Text + 6});
+  ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+  ASSERT_EQ(Function.Instructions.size(), 2u);
+  EXPECT_TRUE(Function.Instructions.back().FallsIntoEntry);
+  Explorer.extend(Function, {Text + 7});
+  EXPECT_NE(Function.Refusal.find("another function starts"),
+            std::string::npos);
+}
+
+TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
+  constexpr va_t Entry = 0x401000;
+  constexpr va_t Far = Entry + fast::limits::kWalkBitmapBytes;
+  constexpr uint8_t Ret[] = {0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Entry;
+  const va_t Starts[] = {Entry - 1,  Entry,   Entry + 63,
+                         Entry + 64, Far - 1, Far};
+  for (va_t Address : Starts)
+    fasttest::mapBytes(Image, ".text", Address,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Ret), std::end(Ret));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Entry};
+  fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  fast::ExploredFunction Function;
+  size_t Budget = 0;
+  Explorer.setReadBudget(&Budget, nullptr);
+  for (unsigned Walk = 0; Walk < 2; ++Walk) {
+    Budget = std::size(Starts);
+    Explorer.explore(Entry, Function);
+    Explorer.extend(Function, Starts);
+    Explorer.extend(Function, Starts);
+    ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    ASSERT_EQ(Function.Instructions.size(), std::size(Starts));
+    EXPECT_EQ(Budget, 0u);
+    for (size_t I = 0; I < std::size(Starts); ++I)
+      EXPECT_EQ(Function.Instructions[I].Address, Starts[I]);
+  }
 }
 
 TEST(FastDecompile, ReadsAFunctionWhoseLastJumpHoldsAnotherEntry) {

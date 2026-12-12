@@ -218,11 +218,17 @@ bool FunctionExplorer::initDecoder() {
 bool FunctionExplorer::startsAnotherFunction(va_t Address) {
   if (Address == Current)
     return false;
-  if (!std::binary_search(Entries.begin(), Entries.end(), Address))
+  if ((Address > Current && Address < NextEntry) ||
+      !std::binary_search(Entries.begin(), Entries.end(), Address))
     return !ImportStubs.empty() && Address >= ImportStubs.front() &&
            Address <= ImportStubs.back() &&
            std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
-  if (std::binary_search(CurrentExceptionEntries->begin(),
+  return separateEntry(Address);
+}
+
+bool FunctionExplorer::separateEntry(va_t Address) {
+  if (Address == Current ||
+      std::binary_search(CurrentExceptionEntries->begin(),
                          CurrentExceptionEntries->end(), Address))
     return false;
   const auto [Owned, New] = OwnedParts.try_emplace(Address, false);
@@ -232,11 +238,9 @@ bool FunctionExplorer::startsAnotherFunction(va_t Address) {
   return !Owned->second;
 }
 
-va_t FunctionExplorer::boundaryAfter(va_t Address) {
-  for (const auto *Next =
-           std::upper_bound(Entries.begin(), Entries.end(), Address);
-       Next != Entries.end(); ++Next)
-    if (startsAnotherFunction(*Next))
+va_t FunctionExplorer::boundaryFrom(const va_t *Next) {
+  for (; Next != Entries.end(); ++Next)
+    if (separateEntry(*Next))
       return *Next;
   return InvalidVA;
 }
@@ -341,6 +345,7 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
     return;
   }
   Seen.clear();
+  SeenWords.clear();
   Pending.clear();
   OwnedParts.clear();
   Current = Entry;
@@ -444,8 +449,21 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
     for (va_t Address : llvm::reverse(Function.ExceptionEntries))
       Pending.push_back({Address, std::nullopt});
   }
+  // Every path starting in [Entry, EntryBoundary) has the same
+  // fall-through boundary. Only [Entry, NextEntry) is free of other
+  // listed entries. A jump in that gap can still name an import stub.
+  const auto *After = std::upper_bound(Entries.begin(), Entries.end(), Entry);
+  NextEntry = After == Entries.end() ? InvalidVA : *After;
+  EntryBoundary = boundaryFrom(After);
   Pending.push_back({Entry, std::nullopt});
   walk(Function);
+}
+
+bool FunctionExplorer::seen(va_t Address) const {
+  const uint64_t Offset = Address - Current;
+  if (Address >= Current && Offset / 64 < SeenWords.size())
+    return (SeenWords[Offset / 64] >> (Offset % 64)) & 1;
+  return Seen.count(Address);
 }
 
 void FunctionExplorer::extend(ExploredFunction &Function,
@@ -461,7 +479,7 @@ void FunctionExplorer::extend(ExploredFunction &Function,
                          ", where another function starts";
       return;
     }
-    if (!isAddressKey(Target) || !Seen.count(Target))
+    if (!isAddressKey(Target) || !seen(Target))
       Pending.push_back({Target, std::nullopt});
   }
   if (!Pending.empty())
@@ -521,7 +539,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Run.Open = false;
     // The first start of another function above this path's start: reaching
     // it by falling through leaves the function.
-    const va_t Boundary = boundaryAfter(Cur);
+    const va_t Boundary = Cur >= Entry && Cur < EntryBoundary
+                              ? EntryBoundary
+                              : boundaryFrom(std::upper_bound(
+                                    Entries.begin(), Entries.end(), Cur));
     // Whether the instruction before this one is a call that, as far as
     // the walk knows, comes back here.
     bool AfterCall = false;
@@ -557,13 +578,24 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                       (Incoming
                            ? " conflicts with the incoming path or code mapping"
                            : " is not known"));
-      const auto [Previous, FirstVisit] =
-          Seen.try_emplace(Cur, Dec.currentMode());
-      if (!FirstVisit) {
-        if (ModeByAddress && Previous->second != Dec.currentMode())
-          return Refuse("paths reach " + hex(Cur) +
-                        " in different instruction modes");
-        break;
+      const uint64_t Offset = Cur - Entry;
+      if (!ModeByAddress && Cur >= Entry && Offset < limits::kWalkBitmapBytes) {
+        const size_t Word = Offset / 64;
+        const uint64_t Bit = uint64_t{1} << (Offset % 64);
+        if (Word >= SeenWords.size())
+          SeenWords.resize(Word + 1);
+        if (SeenWords[Word] & Bit)
+          break;
+        SeenWords[Word] |= Bit;
+      } else {
+        const auto [Previous, FirstVisit] =
+            Seen.try_emplace(Cur, Dec.currentMode());
+        if (!FirstVisit) {
+          if (ModeByAddress && Previous->second != Dec.currentMode())
+            return Refuse("paths reach " + hex(Cur) +
+                          " in different instruction modes");
+          break;
+        }
       }
       if (InstructionBudget) {
         if (!*InstructionBudget)
