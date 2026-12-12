@@ -190,29 +190,43 @@ bool usesPreGo112Record(const ImageReader &R, const FuncLayout &L,
   return PreGo112Votes > Go112Votes;
 }
 
-/// Address of the \p Index-th funcdata payload.  Absent both when the function
-/// declares fewer tables and when it declares the table but has no data for
-/// it.  \p GoFuncBase is ignored on the pointer layout, where each entry is
-/// already a relocated address.
-std::optional<uint8_t> readArgumentComponents(const ImageReader &R, va_t VA) {
+/// Count traceback argument components. Retain their common spill run only
+/// when every entry is a contiguous pointer-width scalar.
+std::optional<uint8_t>
+readArgumentComponents(const ImageReader &R, va_t VA,
+                       std::optional<uint8_t> &ScalarOffset) {
+  ScalarOffset.reset();
   unsigned Components = 0;
+  std::optional<uint8_t> First;
+  bool AllScalar = true;
   for (unsigned Read = 0; Read < TraceArgsMaxLen; ++Read) {
     const std::optional<uint8_t> Byte = R.u8(VA++);
     if (!Byte)
       return std::nullopt;
     switch (*Byte) {
     case TraceArgsEndSeq:
+      if (AllScalar)
+        ScalarOffset = First;
       return static_cast<uint8_t>(Components);
     case TraceArgsStartAgg:
     case TraceArgsEndAgg:
+      AllScalar = false;
       continue;
     case TraceArgsDotdotdot:
       return std::nullopt;
     case TraceArgsOffsetTooLarge:
+      AllScalar = false;
       ++Components;
       continue;
     default:
-      if (*Byte >= TraceArgsSpecial || !R.u8(VA++))
+      if (*Byte >= TraceArgsSpecial || ++Read >= TraceArgsMaxLen)
+        return std::nullopt;
+      if (const auto Width = R.u8(VA++)) {
+        if (!First)
+          First = *Byte;
+        AllScalar &= *Width == R.pointerSize() &&
+                     *Byte == *First + Components * R.pointerSize();
+      } else
         return std::nullopt;
       ++Components;
     }
@@ -220,6 +234,10 @@ std::optional<uint8_t> readArgumentComponents(const ImageReader &R, va_t VA) {
   return std::nullopt;
 }
 
+/// Address of the \p Index-th funcdata payload.  Absent both when the function
+/// declares fewer tables and when it declares the table but has no data for
+/// it.  \p GoFuncBase is ignored on the pointer layout, where each entry is
+/// already a relocated address.
 std::optional<va_t> getFuncDataAddress(const ImageReader &R,
                                        const FuncLayout &L, const RawFunc &F,
                                        unsigned Index, va_t GoFuncBase) {

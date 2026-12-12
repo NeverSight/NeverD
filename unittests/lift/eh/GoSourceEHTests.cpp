@@ -132,6 +132,9 @@ struct GoFixture {
   /// The function the version-sensitive fixture calls with a nil panic on
   /// Go 1.20 and a non-nil panic on later releases.
   const char *PanicFunction = nullptr;
+  /// A mixed-result declaration whose register count is ambiguous without
+  /// DWARF.
+  const char *AmbiguousWithoutDWARF = nullptr;
 };
 
 /// Recovers a panic in place, rewrites named results in deferred calls,
@@ -529,6 +532,24 @@ void translateAndRun(const GoFixture &F, llvm::StringRef GoFlags, View Into,
                         "module fixture\n\ngo 1." +
                             std::to_string(std::min(Minor, 22)) + "\n"));
   ASSERT_EQ(run(Go, Build, Dir, Output, Environment), 0) << Output;
+  if (F.AmbiguousWithoutDWARF) {
+    const std::string Stripped = Dir.file("without-dwarf");
+    ASSERT_EQ(run(Go,
+                  {"build", "-C", Dir.Path.str().str(), "-ldflags=-w", "-o",
+                   Stripped, "."},
+                  Dir, Output, Environment),
+              0)
+        << Output;
+    std::vector<std::string> Args = {"decompile", "--func",
+                                     F.AmbiguousWithoutDWARF, "--language=c"};
+    if (Into == View::LLVMC)
+      Args.push_back("--llvm");
+    Args.insert(Args.end(), {"-o", Dir.file("without-dwarf.c"), Stripped});
+    EXPECT_NE(run(NEVERD_BINARY, Args, Dir, Output), 0);
+    EXPECT_NE(Output.find("requires an authenticated register-return layout"),
+              std::string::npos)
+        << Output;
+  }
   const bool LegacyNilPanic = F.PanicFunction && Minor < 21;
   std::vector<std::string> RunArguments;
   if (LegacyNilPanic)
@@ -789,6 +810,70 @@ int main(int argc, char **argv) {
     EXPECT_EQ(Got, Want);
   }
 }
+
+#if defined(__linux__) && defined(__x86_64__)
+TEST(GoSourceEH, RegisterAndStackResultsReachTheirCaller) {
+  constexpr const char *Source = R"go(package main
+
+type Words [11]uintptr
+type Layout [23]uintptr
+
+//go:noinline
+func frames(input *uintptr) (w Words, more bool) {
+	for i := range w { w[i] = *input + uintptr(i+1) }
+	return w, *input != 0
+}
+
+//go:noinline
+func layout(a, b *uintptr) (*uintptr, *uintptr, Layout) {
+	var x Layout
+	for i := range x { x[i] = *a + *b + uintptr(3*i+1) }
+	return a, b, x
+}
+
+//go:noinline
+func observe(input uintptr) uintptr {
+	other := input + 17
+	r, ok := frames(&input)
+	p, q, x := layout(&input, &other)
+	if p != &input || q != &other || ok != (input != 0) { panic("wrong registers") }
+	var sum uintptr
+	for i, word := range r {
+		if word != input + uintptr(i+1) { panic("wrong frame result") }
+		sum += word
+	}
+	for i, word := range x {
+		if word != input + other + uintptr(3*i+1) { panic("wrong layout result") }
+		sum += word
+	}
+	return sum
+}
+func main() { println(observe(0), observe(3), observe(19)) }
+)go";
+  constexpr const char *Driver = R"c(#include <inttypes.h>
+#include <stdio.h>
+extern uint64_t observe(uint64_t) __asm__("main.observe");
+int main(void) {
+  printf("%" PRIu64 " %" PRIu64 " %" PRIu64 "\n", observe(0), observe(3), observe(19));
+  return 0;
+}
+)c";
+  const GoFixture F{Source,
+                    {"main.observe", "main.frames", "main.layout"},
+                    Driver,
+                    nullptr,
+                    "main.layout"};
+  for (const View Into : {View::HighC, View::LLVMC}) {
+    SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+    std::string Want, Got;
+    translateAndRun(F, "", Into, "-O2", Want, Got);
+    if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+      return;
+    EXPECT_EQ(Want, "1239 1410 2322\nexit 0: 1239 1410 2322\n");
+    EXPECT_EQ(Got, Want);
+  }
+}
+#endif
 
 TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
   const GoFixture F{DeferFixture,

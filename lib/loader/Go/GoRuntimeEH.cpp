@@ -560,7 +560,8 @@ void parseGoExceptions(BinaryImage &Img) {
         if (ArgInfoIndexed)
           if (const std::optional<va_t> Table = getFuncDataAddress(
                   R, Layout, G.Raw, FuncDataArgInfo, MD.GoFuncBase)) {
-            Frame.ArgumentComponents = readArgumentComponents(R, *Table);
+            Frame.ArgumentComponents =
+                readArgumentComponents(R, *Table, Frame.ScalarArgumentOffset);
             // The compiler leaves the first parameter out of a function
             // whose symbol names type arguments, taking it for a generic
             // dictionary (`EmitArgInfo`): it is one for a shape function,

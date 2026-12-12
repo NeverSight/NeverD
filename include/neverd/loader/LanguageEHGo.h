@@ -310,6 +310,9 @@ struct GoFrameArguments {
   /// table leaves out of a function whose symbol names type arguments: none
   /// where the table is absent or elides some.
   std::optional<uint8_t> ArgumentComponents;
+  /// First traceback offset when all entries are contiguous, pointer-width
+  /// scalar words. With all inputs in registers, this is their spill area.
+  std::optional<uint8_t> ScalarArgumentOffset;
 };
 
 /// Whether the Go runtime routine \p Name (`runtime.gopanic`) never returns

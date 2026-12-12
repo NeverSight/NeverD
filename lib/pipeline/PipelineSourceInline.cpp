@@ -295,6 +295,8 @@ SourceInlineResult specializeUnavailableSourceCalls(
   }
   recoverModuleCallAbi(Image, Recovered, Names, true, true);
   prepareRecoveredSourceStackAccesses(Image, Recovered, Recovered.LowFuncs);
+  if (!projectGoMixedResultFrames(Image, Recovered, /*FailsRun=*/true, Debug))
+    return {};
 
   SourceInlineResult Result;
   Result.Sources = std::make_shared<LLVMSourceMap>();

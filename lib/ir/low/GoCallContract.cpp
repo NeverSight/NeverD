@@ -788,6 +788,25 @@ std::optional<uint32_t> goFrameArgumentBytes(const BinaryImage &Img,
   return Record ? Record->Bytes : std::nullopt;
 }
 
+std::optional<uint32_t> goLargeStackResultBytes(const BinaryImage &Img,
+                                                va_t Entry) {
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::ELF ||
+      !usesGoRegisterArguments(Img, Entry))
+    return std::nullopt;
+  const GoFrameArguments *Record = goFunctionRecord(Img, Entry);
+  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
+  const size_t Bank = goIntegerArgumentRegisters(Img.Arch).size();
+  if (!Record || !Record->Bytes || !Record->ArgumentComponents ||
+      !*Record->ArgumentComponents || *Record->ArgumentComponents >= Bank ||
+      !Record->ScalarArgumentOffset ||
+      *Record->ScalarArgumentOffset <= Bank * Word ||
+      *Record->ScalarArgumentOffset % Word ||
+      *Record->Bytes !=
+          *Record->ScalarArgumentOffset + *Record->ArgumentComponents * Word)
+    return std::nullopt;
+  return *Record->ScalarArgumentOffset;
+}
+
 bool goRecordsFunction(const BinaryImage &Img, va_t Entry) {
   return goFunctionRecord(Img, Entry) != nullptr;
 }

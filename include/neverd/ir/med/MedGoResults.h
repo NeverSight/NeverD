@@ -14,6 +14,7 @@
 #define NEVERD_IR_MED_MEDGORESULTS_H
 
 #include "neverd/Common.h"
+#include "neverd/debug/GoMixedResultLayout.h"
 #include "neverd/ir/med/MedIR.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -188,6 +189,18 @@ struct GoStackCall {
 /// in place.  A call whose stack pointer is not known stores none.
 void storeGoStackCallResults(MedFunc &Func, Arch A,
                              const std::map<uint32_t, GoStackCall> &Sites);
+
+/// The C-facing parameters and registered result of a mixed Go signature.
+MedFunc goMixedResultDeclaration(Arch A, const GoMixedResultLayout &Layout);
+
+/// Project an authenticated Go ABIInternal stack result as an explicit
+/// caller-owned buffer, retaining the ordinary registered results. Sites
+/// identify direct calls by CallSiteId. The caller discards the function on
+/// failure so a partially projected declaration is never emitted.
+bool projectGoMixedResults(MedFunc &Func, Arch A,
+                           const GoMixedResultLayout *Own,
+                           const std::map<uint32_t, GoMixedResultLayout> &Sites,
+                           std::string &Why);
 
 /// Whether the operation at \p Index of a block's \p Ops is a store
 /// storeGoStackCallResults added after a call: one at the call's address,

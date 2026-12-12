@@ -1366,6 +1366,8 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
 bool refuseObservedCallReturnReads(const BinaryImage &Image,
                                    PipelineResult &Result, bool FailsRun,
                                    const DebugContext *Dbg) {
+  if (!projectGoMixedResultFrames(Image, Result, FailsRun, Dbg))
+    return false;
   std::vector<size_t> Pending;
   for (size_t I = 0; I < Result.MedFuncs.size(); ++I)
     if (!Result.MedFuncs[I].CallReturnReads.empty())

@@ -704,6 +704,9 @@ struct MedFunc {
   /// address, and no register carries one: Go code before Go's internal ABI
   /// (goTakesStackArguments).  integerArgumentLayoutOf gives its layout.
   bool StackArgumentsOnly = false;
+  /// This source projection passes or receives Go stack result storage.
+  /// Register argument recovery must restore those explicit buffer calls.
+  bool GoStackResultBuffer = false;
   /// The results a Go stack-ABI function stores in its caller's frame, in
   /// the order of the result registers of Go's internal ABI, which each of
   /// its returns hands them back in (materializeGoStackResults): the stack

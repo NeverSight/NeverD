@@ -305,6 +305,11 @@ goRegisterArgumentLayout(Arch A, llvm::ArrayRef<uint64_t> Registers);
 std::optional<uint32_t> goFrameArgumentBytes(const BinaryImage &Img,
                                              va_t Entry);
 
+/// The large caller-owned result area before all integer input spill homes.
+/// Exact traceback offsets and the complete frame bound exclude stack inputs.
+std::optional<uint32_t> goLargeStackResultBytes(const BinaryImage &Img,
+                                                va_t Entry);
+
 /// Whether the `pclntab` records a function starting at \p Entry, whether
 /// or not its record gives a size (GoModuleInfo::FrameArguments): a block
 /// NeverD splits off a function's interior is no such function.

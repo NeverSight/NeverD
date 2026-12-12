@@ -18,6 +18,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/LLVMContext.h"
@@ -276,6 +277,35 @@ llvm::ArrayRef<Routine> routines(Arch A) {
 
 const std::vector<uint8_t> &code(Arch A) {
   return A == Arch::X64 ? x64Code() : arm64Code();
+}
+
+TEST(GoStackResults, LargeResultAreaEndsAtTheAuthenticatedInputSpills) {
+  GoTestImage Image;
+  GoModuleInfo &Module = Image.Img.ExceptionMetadata.GoModule.emplace();
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kCode, kCode + 1}};
+  Module.FrameArguments.push_back({kCode, 200, 2, 184});
+  EXPECT_EQ(goLargeStackResultBytes(Image.Img, kCode), 184u);
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode + 1));
+
+  GoFrameArguments &Frame = Module.FrameArguments.front();
+  Frame.Bytes = 208;
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
+  Frame.Bytes = 200;
+  Frame.ScalarArgumentOffset.reset();
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
+  Frame.ScalarArgumentOffset = 184;
+  Module.GoAssembly = Module.GoCode;
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
+  Module.GoAssembly.clear();
+  Module.RegisterArguments = false;
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
+  Module.RegisterArguments = true;
+  Image.Img.Format = BinaryFormat::MachO;
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
+  Image.Img.Format = BinaryFormat::ELF;
+  Image.Img.Arch = Arch::AArch64;
+  EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
 }
 
 TEST(GoStackResults, ACallReturnsTheResultItsCalleeStores) {

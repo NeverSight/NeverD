@@ -462,7 +462,9 @@ bool usesPreGo112Record(const ImageReader &R, const FuncLayout &L,
 /// it elides some or is malformed: each scalar an argument is made of, a
 /// struct's or array's fields each, which takes one register at most under
 /// Go's internal ABI.
-std::optional<uint8_t> readArgumentComponents(const ImageReader &R, va_t VA);
+std::optional<uint8_t>
+readArgumentComponents(const ImageReader &R, va_t VA,
+                       std::optional<uint8_t> &ScalarOffset);
 
 std::optional<va_t> getFuncDataAddress(const ImageReader &R,
                                        const FuncLayout &L, const RawFunc &F,

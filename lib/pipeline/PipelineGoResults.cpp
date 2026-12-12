@@ -12,7 +12,9 @@
 
 #include "PipelineCallAbiDetail.h"
 #include "PipelineReturnModelingDetail.h"
+#include "PipelineSourceStackAccesses.h"
 
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -27,6 +29,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include <functional>
 #include <map>
@@ -51,6 +54,88 @@ bool entryCopy(const MedOp &Op) {
 }
 
 } // namespace
+
+bool projectGoMixedResultFrames(const BinaryImage &Img, PipelineResult &Result,
+                                bool FailsRun, const DebugContext *Dbg) {
+  if (Img.Arch != Arch::X64 || !Img.ExceptionMetadata.GoModule)
+    return true;
+  std::map<va_t, std::optional<GoMixedResultLayout>> Layouts;
+  const auto Query = [&](va_t Entry) -> const GoMixedResultLayout * {
+    auto [It, New] = Layouts.try_emplace(Entry);
+    if (New && Dbg && Dbg->hasInfo()) {
+      auto L = Dbg->resolveGoMixedResultLayout(Entry);
+      const auto Bytes = goLargeStackResultBytes(Img, Entry);
+      if (L && Bytes && L->StackResultBytes == *Bytes &&
+          !L->StackResultOffset &&
+          goFrameArgumentBytes(Img, Entry) == L->ArgumentFrameBytes &&
+          L->ArgumentFrameBytes == *Bytes + L->RegisterInputs.size() * 8 &&
+          llvm::all_of(L->RegisterInputs, [](uint16_t W) { return W == 8; }) &&
+          L->PointerInputs.size() == L->RegisterInputs.size() &&
+          (L->RegisterResults.empty() ||
+           (L->RegisterResults.size() == 1 &&
+            (L->RegisterResults[0] == 1 || L->RegisterResults[0] == 2 ||
+             L->RegisterResults[0] == 4 || L->RegisterResults[0] == 8)) ||
+           L->RegisterResults == std::vector<uint16_t>{8, 8}))
+        It->second = std::move(L);
+    }
+    return It->second ? &*It->second : nullptr;
+  };
+  std::map<size_t, std::string> Refused;
+  std::set<va_t> Called;
+  for (size_t I = 0; I < Result.MedFuncs.size(); ++I) {
+    MedFunc &Func = Result.MedFuncs[I];
+    std::string Why;
+    const auto Checked = [&](va_t Entry) -> const GoMixedResultLayout * {
+      if (!goLargeStackResultBytes(Img, Entry))
+        return nullptr;
+      const GoMixedResultLayout *L = Query(Entry);
+      if (!L)
+        Why = "Go stack result at 0x" + llvm::utohexstr(Entry) +
+              " requires an authenticated register-return layout";
+      return L;
+    };
+    const GoMixedResultLayout *Own = Checked(Func.Entry);
+    if (Own && Func.SourceParametersBound)
+      Why = "a source-bound Go declaration already owns the result ABI";
+    std::map<uint32_t, GoMixedResultLayout> Sites;
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+            !Op.Dead && !Op.DoesNotReturn)
+          if (const auto *L = Checked(Op.Inputs[0].ConstVal)) {
+            if (!usesGoRegisterArguments(Img, Func.Entry) || Op.SourceCallHint)
+              Why = "Go mixed-result call lacks a compiled Go caller and an "
+                    "unbound register signature";
+            else if (!Op.CallSiteId)
+              Why = "Go mixed-result call lacks its source identity";
+            else {
+              Sites.emplace(Op.CallSiteId, *L);
+              Called.insert(Op.Inputs[0].ConstVal);
+            }
+          }
+    if (Why.empty() && projectGoMixedResults(Func, Img.Arch, Own, Sites, Why))
+      continue;
+    std::string Error = "source MedIR failed for " + Func.Name + ": " + Why;
+    if (FailsRun) {
+      Result.Error = std::move(Error);
+      return false;
+    }
+    Refused.emplace(I, std::move(Error));
+  }
+  omitRefusedFunctions(Result, Refused);
+  for (const MedFunc &Func : Result.MedFuncs)
+    Called.erase(Func.Entry);
+  llvm::erase_if(Result.OmittedCalleeDeclarations,
+                 [&](const MedFunc &D) { return Called.count(D.Entry); });
+  for (const va_t Entry : Called) {
+    MedFunc Declaration =
+        goMixedResultDeclaration(Img.Arch, *Layouts.at(Entry));
+    Declaration.Entry = Entry;
+    Declaration.Name = Img.getFunctionNameAt(Entry);
+    Result.OmittedCalleeDeclarations.push_back(std::move(Declaration));
+  }
+  return true;
+}
 
 void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result) {
   // Go's internal ABI returns a call's integer results in RAX, RBX, RCX,

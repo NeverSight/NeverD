@@ -94,6 +94,12 @@ bool refusalFailsRun(const PipelineOptions &Options);
 void omitRefusedFunctions(PipelineResult &Result,
                           const std::map<size_t, std::string> &Refused);
 
+/// Expose authenticated Go register/stack results through the caller-owned
+/// frame in the C routes. A stripped, ambiguous call is refused.
+bool projectGoMixedResultFrames(const BinaryImage &Image,
+                                PipelineResult &Result, bool FailsRun,
+                                const DebugContext *Dbg);
+
 /// Settle the deferred CALL return-slot loads of every function
 /// (validateObservedCallReturnReads) once call ABI recovery is complete and
 /// before any source cleanup. A run omits each function that still observes

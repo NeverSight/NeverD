@@ -2106,6 +2106,8 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
         Func, TargetArch, Fmt,
         GoFrameBytes
             ? goStackArgumentLayout(TargetArch).EntryStackBase + *GoFrameBytes
+        : Image && goLargeStackResultBytes(*Image, Func.Entry)
+            ? goStackArgumentLayout(TargetArch).EntryStackBase
             : GoArgumentSpillBegin.value_or(
                   GoRegisterArgumentsOnly
                       ? goStackArgumentLayout(TargetArch).EntryStackBase
