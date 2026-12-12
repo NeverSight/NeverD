@@ -281,9 +281,8 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
       }
       continue;
     }
-    if (!Func->ExceptionMetadata ||
-        !coff_loader::msvcSourceCxxPersonality(
-            Func->ExceptionMetadata->Personality))
+    if (!Func->ExceptionMetadata || !coff_loader::msvcSourceCxxPersonality(
+                                        Func->ExceptionMetadata->Personality))
       continue;
     const ExceptionFunction &EH = *Func->ExceptionMetadata;
     SourceMsvcPlan &Into = SourceMsvcPlans[Entry];

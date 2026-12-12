@@ -503,7 +503,6 @@ void HighCWriter::prepareFunctionIdentifiers(
     FunctionIdentifiersBySourceName.try_emplace(SourceName, Identifier);
     FunctionIdentifiersBySourceName.try_emplace(RenderedName.str(), Identifier);
   }
-
 }
 
 void HighCWriter::prepareExternalFunctionIdentifiers(
@@ -2615,12 +2614,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     // glibc's `__isoc23_sscanf`.  The unit declares it itself.  A routine
     // the tables list (`calloc`) stays the header's.
     const auto Defined = DefinedFuncs.find(Name);
-    const bool CopiedRoutine = Defined != DefinedFuncs.end() &&
-                               Defined->second &&
-                               HeaderRoutineCopies.count(Defined->second) &&
-                               (!copiesHeaderRoutine(Name, Opts.Format) ||
-                                externalPrototype(Name)) &&
-                               headerRoutineOfStub(*Defined->second) == Name;
+    const bool CopiedRoutine =
+        Defined != DefinedFuncs.end() && Defined->second &&
+        HeaderRoutineCopies.count(Defined->second) &&
+        (!copiesHeaderRoutine(Name, Opts.Format) || externalPrototype(Name)) &&
+        headerRoutineOfStub(*Defined->second) == Name;
     if ((DefinedFuncs.count(Name) ||
          DefinedFunctionsByIdentifier.count(Name)) &&
         !SourceRuntimeLinkNames.count(Name) && !CopiedRoutine)

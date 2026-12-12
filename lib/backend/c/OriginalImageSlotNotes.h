@@ -50,7 +50,8 @@ inline std::string originalImageCodeSlotsNote(const BinaryImage &Image,
     else if (const Section *Holder = Image.getSectionFor(Address)) {
       End = std::min<va_t>(
           Holder->VA + Holder->Size,
-          Address + va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords);
+          Address +
+              va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords);
       if (SymbolStarts.empty()) {
         for (const Symbol &Sym : Image.Symbols)
           SymbolStarts.push_back(Sym.Addr);

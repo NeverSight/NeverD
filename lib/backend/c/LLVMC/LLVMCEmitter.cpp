@@ -3603,8 +3603,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
                Fn.isDeclaration() && Source != SourceImportPrototypes.end())
       OS << sourceImportDeclaration(Source->second, Name);
     else {
-      const std::string Linkage =
-          isLocalSourceDefinition(Fn) ? "static " : "";
+      const std::string Linkage = isLocalSourceDefinition(Fn) ? "static " : "";
       if (OnlyFunction && !Fn.isDeclaration()) {
         // Its definition decides its prototype, linkage included, as a
         // whole unit's does, and is written after this declaration.

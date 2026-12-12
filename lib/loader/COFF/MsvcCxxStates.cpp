@@ -84,8 +84,8 @@ std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
 }
 
 uint32_t coff_loader::msvcSourceHandlerFlags(const BinaryImage &Image,
-                                            const CxxExceptionInfo &Parent,
-                                            const CxxCatchHandler &Handler) {
+                                             const CxxExceptionInfo &Parent,
+                                             const CxxCatchHandler &Handler) {
   const uint32_t Qualifiers = Handler.Adjectives & MsvcHandlerQualifiers;
   const ExceptionFunction *Child =
       Image.ExceptionMetadata.findFunction(Handler.HandlerVA);

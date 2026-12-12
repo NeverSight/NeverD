@@ -4809,7 +4809,8 @@ TEST(AAPCS64CallContract, AJumpToAVariadicImportsStubIsThatStub) {
         } else {
           EXPECT_NE(Stub.find("va_arg(arguments, void *)"), std::string::npos)
               << Stub;
-          EXPECT_NE(Stub.find("fcntl(arg0, arg1, argument2)"), std::string::npos)
+          EXPECT_NE(Stub.find("fcntl(arg0, arg1, argument2)"),
+                    std::string::npos)
               << Stub;
         }
         // Declared before the body that takes its address as it is defined.

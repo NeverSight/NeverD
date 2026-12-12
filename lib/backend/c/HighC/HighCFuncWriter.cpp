@@ -1455,7 +1455,8 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
           c_stub::variadicStubName(functionIdentifier(Func), Import,
                                    Func.Entry),
           Import, importSlotIdentifier(Slot), libc::libcVariadicForward(Import),
-          Opts.libcVariant(), Opts.TheArch, Opts.Format, Opts.Image, Func.Entry);
+          Opts.libcVariant(), Opts.TheArch, Opts.Format, Opts.Image,
+          Func.Entry);
       return;
     }
   // So does one of a variadic routine this file defines, which the image

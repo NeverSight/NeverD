@@ -1418,9 +1418,9 @@ struct Session {
       // Recovery rebuilds CallInfos. Reapply the same source observation
       // proof as module emission before caching these single-function views.
       prepareRecoveredSourceStackAccesses(Img, Recovery, PipeResult.LowFuncs);
-      if (llvm::any_of(Recovery.MedFuncs, [](const MedFunc &F) {
-            return F.GoStackResultBuffer;
-          }) &&
+      if (llvm::any_of(
+              Recovery.MedFuncs,
+              [](const MedFunc &F) { return F.GoStackResultBuffer; }) &&
           !projectGoMixedResultFrames(Img, Recovery, /*FailsRun=*/true,
                                       decompileDebug())) {
         setError(Recovery.Error);
