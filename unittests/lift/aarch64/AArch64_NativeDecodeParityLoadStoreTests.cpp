@@ -84,7 +84,12 @@ TEST_F(A64NativeParity, MemoryOperationPhasesAndOverlap) {
 }
 
 TEST_F(A64NativeParity, LiteralUnprivilegedAndTagTransfers) {
-  for (uint32_t Base : {0x18000000u, 0x58000000u, 0x98000000u, 0xd8000000u})
+  cs_insn Insn{};
+  cs_detail Detail{};
+  EXPECT_FALSE(
+      a64native::tryDecode(0xdc000011u, kParityOutcomeAddress, Insn, Detail));
+  for (uint32_t Base : {0x18000000u, 0x58000000u, 0x98000000u, 0xd8000000u,
+                        0x1c000000u, 0x5c000000u, 0x9c000000u})
     for (uint32_t Imm : {1u, 0x3ffffu, 0x40000u, 0x7ffffu})
       expectNative(Base | (Imm << 5) | 17u, 0xffffffc010000000ULL);
   for (unsigned Hint = 0; Hint < 32; ++Hint)

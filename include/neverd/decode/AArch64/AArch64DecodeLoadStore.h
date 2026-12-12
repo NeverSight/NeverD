@@ -103,17 +103,21 @@ inline void setPrefetch(cs_aarch64_op &Op, unsigned PrfOp) {
 inline bool decodeLiteral(uint32_t Word, va_t Addr, cs_insn &Insn,
                           cs_detail &Detail) {
   const unsigned Opc = Word >> 30;
+  const bool SIMD = Word & (1u << 26);
+  if (SIMD && Opc == 3)
+    return false;
   const int64_t Field = (Word >> 5) & 0x7ffffu;
   const int64_t Disp = ((Field ^ 0x40000) - 0x40000) * 4;
   auto &A = begin(Insn, Detail, Word, Addr,
-                  Opc == 3   ? AARCH64_INS_PRFM
-                  : Opc == 2 ? AARCH64_INS_LDRSW
-                             : AARCH64_INS_LDR);
+                  Opc == 3            ? AARCH64_INS_PRFM
+                  : !SIMD && Opc == 2 ? AARCH64_INS_LDRSW
+                                      : AARCH64_INS_LDR);
   A.op_count = 2;
   if (Opc == 3)
     setPrefetch(A.operands[0], Word & 31u);
   else {
-    setReg(A.operands[0], gpr(Word & 31u, Opc != 0));
+    setReg(A.operands[0],
+           SIMD ? fpReg(Word & 31u, 4u << Opc) : gpr(Word & 31u, Opc != 0));
     A.operands[0].access = CS_AC_WRITE;
   }
   setMem(A.operands[1], AARCH64_REG_INVALID,

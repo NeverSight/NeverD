@@ -6,7 +6,7 @@
 ///
 /// \file
 /// AES (AESE/AESD/AESMC/AESIMC), SHA1/SHA2/SHA512, SM3, SM4 and
-/// BCAX handlers, plus the FMULX/FNMUL and SDOT/UDOT vector
+/// SHA3 handlers, plus the FMULX/FNMUL and SDOT/UDOT vector
 /// extras that share this dispatch group.
 ///
 //===----------------------------------------------------------------------===//
@@ -219,6 +219,53 @@ bool liftCrypto(AArch64Lifter &L, AArch64Lifter::LiftState &S,
     break;
   }
 
+  case AARCH64_INS_EOR3: {
+    // The SVE forms sharing these IDs have a different register bank.
+    if (ARM64.operands[0].vas != AARCH64LAYOUT_VL_16B)
+      return false;
+    const NdVar Dst = L.operandWrite(ARM64.operands[0]);
+    const NdVar AB = S.makeTemp(Dst.Size);
+    S.emit(NdOp::INT_XOR, AB,
+           {L.operandRead(S, ARM64.operands[1]),
+            L.operandRead(S, ARM64.operands[2])});
+    S.emit(NdOp::INT_XOR, Dst, {AB, L.operandRead(S, ARM64.operands[3])});
+    break;
+  }
+  case AARCH64_INS_RAX1:
+  case AARCH64_INS_XAR: {
+    if (ARM64.operands[0].vas != AARCH64LAYOUT_VL_2D)
+      return false;
+    // RAX1 = A xor ROL(B, 1); XAR = ROR(A xor B, imm6). Rotate each
+    // doubleword separately and publish only after both reads (Rd can alias).
+    const NdVar Dst = L.operandWrite(ARM64.operands[0]);
+    const NdVar A = L.operandRead(S, ARM64.operands[1]);
+    const NdVar B = L.operandRead(S, ARM64.operands[2]);
+    const bool XAR = Insn->id == AARCH64_INS_XAR;
+    const unsigned Shift = XAR ? ARM64.operands[3].imm : 63;
+    NdVar Input = B;
+    if (XAR) {
+      if (!Shift) {
+        S.emit(NdOp::INT_XOR, Dst, {A, B});
+        break;
+      }
+      Input = S.makeTemp(Dst.Size);
+      S.emit(NdOp::INT_XOR, Input, {A, B});
+    }
+    auto rotate = [&](unsigned Offset) {
+      const NdVar Lane = S.makeTemp(8), Lo = S.makeTemp(8), Hi = S.makeTemp(8),
+                  Result = S.makeTemp(8);
+      S.emit(NdOp::SUBBYTES, Lane, {Input, NdVar::cst(Offset, 4)});
+      S.emit(NdOp::INT_RIGHT, Lo, {Lane, NdVar::cst(Shift, 8)});
+      S.emit(NdOp::INT_LEFT, Hi, {Lane, NdVar::cst(64 - Shift, 8)});
+      S.emit(NdOp::INT_OR, Result, {Lo, Hi});
+      return Result;
+    };
+    const NdVar Rotated = XAR ? Dst : S.makeTemp(Dst.Size);
+    S.emit(NdOp::CONCAT, Rotated, {rotate(8), rotate(0)});
+    if (!XAR)
+      S.emit(NdOp::INT_XOR, Dst, {A, Rotated});
+    break;
+  }
   // BCAX — bit clear and xor. Dst = a ^ (b & ~C).
   case AARCH64_INS_BCAX: {
     if (ARM64.op_count < 4)

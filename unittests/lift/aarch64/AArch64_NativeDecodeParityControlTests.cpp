@@ -163,6 +163,7 @@ TEST_F(A64NativeParity, CondCompareSweep) {
 TEST_F(A64NativeParity, BrkSweep) {
   const va_t A = 0xD80000;
   for (uint32_t Imm : {0u, 1u, 0x100u, 0x800u, 0xDEADu, 0xFFFFu}) {
+    expectNative(0xd4400000u | (Imm << 5)); // HLT, including #0 and #0xffff
     uint32_t W = 0xD4200000u | (Imm << 5);
     std::string D = checkOne(O, W, A);
     EXPECT_TRUE(D.empty()) << D;
