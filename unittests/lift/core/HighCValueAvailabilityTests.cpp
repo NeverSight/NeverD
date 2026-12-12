@@ -658,6 +658,47 @@ TEST(HighCValueAvailability, ALabelDoesNotSuppressARetainedKnownJoin) {
                   {Level});
 }
 
+TEST(HighCValueAvailability, ASelectedUnknownIsCheckedOnlyAtItsObservation) {
+  HighFunc F = diamond();
+  const auto X = local(100), Y = local(101);
+  auto Choice =
+      HighExpr::makeBinop(NdOp::SELECT, param(0), HighExpr::makeConst(37, 1));
+  Choice->Operands.push_back(X);
+  Choice->Type = NdType::makeInt(1, false);
+  F.Body = {assign(X, HighExpr::makeUndef(1)), assign(Y, Choice),
+            condition(param(1), {result(Y)}),
+            result(HighExpr::makeConst(37, 1))};
+  const auto Source = emit(F);
+  for (const char *Level : {"-O0", "-O2"}) {
+    // The same unknown arm may be carried without a use, or demanded.
+    compileAndRun(Source + trapHarness("0, 1", "0, 0"), {Level});
+    compileAndRun(Source + "int main(void) { return observed(1, 1) != 37; }\n",
+                  {Level});
+  }
+}
+
+TEST(HighCValueAvailability, NestedSelectsKeepTheirNormalObservation) {
+  HighFunc F = diamond();
+  const auto X = local(100), Y = local(101);
+  const auto Known = HighExpr::makeConst(37, 1);
+  auto Inner = HighExpr::makeBinop(NdOp::SELECT, param(0), Known);
+  Inner->Operands.push_back(X);
+  Inner->Type = X->Type;
+  auto IsTwo =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, param(1), HighExpr::makeConst(2, 1));
+  auto Outer = HighExpr::makeBinop(NdOp::SELECT, IsTwo, Inner);
+  Outer->Operands.push_back(Known);
+  Outer->Type = X->Type;
+  F.Body = {assign(X, HighExpr::makeUndef(1)),
+            assign(Y, HighExpr::makeUndef(1)),
+            condition(param(1), {assign(Y, Outer)}), result(Y)};
+  const auto Source = emit(F);
+  for (const char *Level : {"-O0", "-O2"}) {
+    compileAndRun(Source + trapHarness("0, 2", "0, 1"), {Level});
+    compileAndRun(Source + trapHarness("1, 0", "1, 2"), {Level});
+  }
+}
+
 TEST(HighCValueAvailability, RetainedDeadJoinsParticipateInDeferredTransport) {
   HighFunc F = diamond();
   F.Body = {assign(local(100), HighExpr::makeConst(37, 1)),

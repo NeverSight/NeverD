@@ -604,7 +604,8 @@ void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
   }
 }
 
-bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
+bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
+                                           const HighExpr *SelectedAs) {
   if (!Stmt.Dst || !Stmt.Val ||
       (Stmt.Dst->Kind != ExprKind::Var && Stmt.Dst->Kind != ExprKind::Phi))
     return false;
@@ -619,6 +620,27 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
     emitIndent(Indent);
     OS << callStatementText(*Stmt.Val) << "\n";
     writeVoidCallDestination(Stmt, Indent);
+    return true;
+  }
+  if (isDeferredScalarSelect(*Stmt.Val)) {
+    // Each edge copies its own payload and flag. Evaluate the condition
+    // once and leave effects in the chosen arm.
+    const auto Before = DeferredFlagsProvedOne;
+    HighStmt Arm;
+    Arm.Kind = StmtKind::Assign;
+    Arm.Dst = Stmt.Dst;
+    emitIndent(Indent);
+    OS << "if (" << exprStr(*Stmt.Val->Operands[0]) << ") {\n";
+    Arm.Val = Stmt.Val->Operands[1];
+    writeDeferredUnknownCopy(Arm, Indent + 1, Stmt.Val.get());
+    DeferredFlagsProvedOne = Before;
+    emitIndent(Indent);
+    OS << "} else {\n";
+    Arm.Val = Stmt.Val->Operands[2];
+    writeDeferredUnknownCopy(Arm, Indent + 1, Stmt.Val.get());
+    emitIndent(Indent);
+    OS << "}\n";
+    DeferredFlagsProvedOne.erase(Flag->second);
     return true;
   }
   const DeferredAssignment Transfer = deferredAssignment(*Stmt.Val);
@@ -667,11 +689,14 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent) {
     llvm::SaveAndRestore<bool> Transport(ReadingDeferredPayload,
                                          Available != "1");
     Payload = exprStr(*Stmt.Val);
+    if (SelectedAs)
+      Payload = assignedText(SelectedAs->Type, *Stmt.Val, std::move(Payload));
     // Availability changes when the value may be read, not its C carrier.
     // A typed call result still needs the destination's normal conversion.
     const TypeRef Declared = declaredTypeNamed(Name);
-    Payload = assignedText(Declared ? Declared : Stmt.Dst->Type, *Stmt.Val,
-                           std::move(Payload));
+    Payload =
+        assignedText(Declared ? Declared : Stmt.Dst->Type,
+                     SelectedAs ? *SelectedAs : *Stmt.Val, std::move(Payload));
   }
   // The zero is only an unavailable payload. It cannot become a recovered
   // machine value: every observation checks the accompanying availability.
