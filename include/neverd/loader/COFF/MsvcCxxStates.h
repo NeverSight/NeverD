@@ -70,6 +70,13 @@ struct MsvcCxxPart {
   int32_t Floor = -1;
 };
 
+/// Flags for the C support handler descriptor. The low bits retain the type
+/// matching qualifiers. An FH4 catch with its own state table unwinds its
+/// own locals before the parent resumes unwinding at the try's low state.
+uint32_t msvcSourceHandlerFlags(const BinaryImage &Image,
+                                const CxxExceptionInfo &Parent,
+                                const CxxCatchHandler &Handler);
+
 /// What the function at \p Entry is to the tables \p Cxx.
 MsvcCxxPart msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry);
 

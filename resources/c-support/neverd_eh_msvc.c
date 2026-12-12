@@ -232,7 +232,7 @@ int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
     const intptr_t To = (Record->ExceptionFlags & NeverdTargetUnwind)
                             ? Function->tries[NEVERD_SLOT(Frame, SlotTry)].low
                             : NEVERD_SLOT(Frame, SlotFloor);
-    unwindStates(Function, parentOf(Frame), stateOf(Frame), To);
+    unwindStates(Function, parentOf(Frame), NEVERD_SLOT(Frame, SlotState), To);
     return NeverdContinueSearch;
   }
   if (!isCxxException(Record))
@@ -350,6 +350,14 @@ uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
   const neverd_eh_msvc_handler *Handler =
       &Try->handlers[NEVERD_SLOT(Frame, SlotHandler)];
   const intptr_t Outer = NEVERD_SLOT(Frame, SlotActiveTry);
+  const intptr_t PreviousState = NEVERD_SLOT(Frame, SlotState);
+  /* Search while the catch runs starts above its try. For unwinding, the
+     parent remains at the state the target unwind left live when the
+     funclet owns the catch-local states in a separate table. */
+  NEVERD_SLOT(Frame, SlotState) =
+      Handler->adjectives & NEVERD_EH_MSVC_INDEPENDENT_CATCH_STATES
+          ? Try->low
+          : Try->high + 1;
   NEVERD_SLOT(Frame, SlotActiveTry) = NEVERD_SLOT(Frame, SlotTry) + 1;
   uintptr_t Continuation =
       Handler->block(0, (uintptr_t)parentOf((void *)Frame));
@@ -358,6 +366,7 @@ uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
   if (Continuation < (uintptr_t)Handler->continuation_count)
     Continuation = Handler->continuations[Continuation];
   NEVERD_SLOT(Frame, SlotActiveTry) = Outer;
+  NEVERD_SLOT(Frame, SlotState) = PreviousState;
   *(uintptr_t *)NEVERD_SLOT(Frame, SlotContinuation) = Continuation;
   return (uint64_t)&neverd_eh_msvc_caught;
 }

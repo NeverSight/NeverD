@@ -616,8 +616,8 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
         Type = cString(*coff_loader::readTypeDescriptorName(
             *Opts.Image, Handler.TypeDescriptorVA));
       OS << (J ? ", " : "") << "{0x"
-         << llvm::utohexstr(Handler.Adjectives &
-                            coff_loader::MsvcHandlerQualifiers)
+         << llvm::utohexstr(
+                coff_loader::msvcSourceHandlerFlags(*Opts.Image, Cxx, Handler))
          << ", " << Type << ", " << Handler.CatchObjectOffset
          << ", (uintptr_t (*)(uintptr_t, uintptr_t))"
          << FunctionNamed(Handler.HandlerVA, "catch block") << ", {";

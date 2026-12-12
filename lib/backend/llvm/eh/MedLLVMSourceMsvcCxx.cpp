@@ -469,8 +469,8 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
                                                     : 0));
       Handlers.push_back(llvm::ConstantStruct::get(
           HandlerTy,
-          {llvm::ConstantInt::get(I64, Handler.Adjectives &
-                                           coff_loader::MsvcHandlerQualifiers),
+          {llvm::ConstantInt::get(
+               I64, coff_loader::msvcSourceHandlerFlags(*Img, Cxx, Handler)),
            Type, Int(Handler.CatchObjectOffset),
            sourceMsvcFunction(Handler.HandlerVA),
            llvm::ConstantArray::get(ContinuationsTy, Continuations),

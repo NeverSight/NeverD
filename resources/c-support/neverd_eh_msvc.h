@@ -77,6 +77,9 @@ typedef struct neverd_eh_msvc_unwind {
 #define NEVERD_EH_MSVC_UNALIGNED 0x4
 #define NEVERD_EH_MSVC_REFERENCE 0x8
 
+/* The funclet uses its own FH4 state table for catch-local objects. */
+#define NEVERD_EH_MSVC_INDEPENDENT_CATCH_STATES 0x10
+
 typedef struct neverd_eh_msvc_handler {
   intptr_t adjectives;
   /* The decorated name of the type caught (".H" for int, ".?AUE@@" for a

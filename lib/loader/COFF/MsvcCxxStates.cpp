@@ -6,6 +6,7 @@
 
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -51,6 +52,23 @@ std::string coff_loader::msvcCxxTablesRefusal(const ExceptionFunction &EH,
     }
   }
   return {};
+}
+
+uint32_t coff_loader::msvcSourceHandlerFlags(const BinaryImage &Image,
+                                            const CxxExceptionInfo &Parent,
+                                            const CxxCatchHandler &Handler) {
+  const uint32_t Qualifiers = Handler.Adjectives & MsvcHandlerQualifiers;
+  const ExceptionFunction *Child =
+      Image.ExceptionMetadata.findFunction(Handler.HandlerVA);
+  if (!Child || Child->CodeRange.Begin != Handler.HandlerVA ||
+      Child->ParseStatus != ExceptionParseStatus::Complete || !Child->Cxx ||
+      !Child->Cxx->IsCatchFunclet || !Parent.NativeFuncInfoVA ||
+      !Child->Cxx->NativeFuncInfoVA ||
+      Child->Cxx->NativeFuncInfoVA == Parent.NativeFuncInfoVA)
+    return Qualifiers;
+  // The source descriptor ABI in neverd_eh_msvc.h.
+  constexpr uint32_t IndependentCatchStates = 0x10;
+  return Qualifiers | IndependentCatchStates;
 }
 
 MsvcCxxPart coff_loader::msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry) {
