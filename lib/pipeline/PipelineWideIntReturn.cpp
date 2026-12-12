@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
@@ -95,6 +96,51 @@ bool returnsRV32Counter(const LowFunc &F, const TargetRegInfo &TRI) {
          Branch.Inputs[0].isConst() &&
          Branch.Inputs[0].Offset == Loop.StartAddr &&
          Branch.Inputs[1] == Compare.Output;
+}
+
+// A direct call followed by an unconditional native store of both result
+// words supplies caller-side demand for the result of each of its tail exits.
+// Take the stored values from the original instruction, before SSA propagates
+// other registers' values into those operands.
+void collectStoredPairResults(const LowFunc &Func, const TargetRegInfo &TRI,
+                              std::set<va_t> &Targets) {
+  for (const LowBlock &Block : Func.Blocks) {
+    const auto &Insns = Block.InstructionBoundaries;
+    for (size_t I = 1; I < Insns.size(); ++I) {
+      const auto &Call = Insns[I - 1], &Store = Insns[I];
+      if (Call.Control != LowInstructionControl::Call ||
+          Store.Control != LowInstructionControl::None ||
+          Store.ControlFlags != LowInstructionControlFlag::None ||
+          Store.Address < Call.Address ||
+          Store.Address - Call.Address != Call.Size)
+        continue;
+      const auto CallOps = checkedInstructionOperations(Block, Call);
+      if (!CallOps || CallOps->empty())
+        continue;
+      const LowOp &Transfer = CallOps->back();
+      if (Transfer.Opcode != NdOp::CALL || Transfer.NumInputs != 1 ||
+          !Transfer.Inputs[0].isConst())
+        continue;
+      const auto Ops = checkedInstructionOperations(Block, Store);
+      if (!Ops)
+        continue;
+      bool Low = false, High = false;
+      for (const LowOp &Op : *Ops) {
+        if (Op.Output.isReg() && (Op.Output.Offset == TRI.IntReturnReg ||
+                                  Op.Output.Offset == TRI.IntReturnReg2))
+          break;
+        if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+            !Op.Inputs[1].isReg() || Op.Inputs[1].Size != TRI.PointerSize)
+          continue;
+        Low |= Op.Inputs[1].Offset == TRI.IntReturnReg;
+        High |= Op.Inputs[1].Offset == TRI.IntReturnReg2;
+        if (Low && High) {
+          Targets.insert(Transfer.Inputs[0].Offset);
+          break;
+        }
+      }
+    }
+  }
 }
 
 bool isDoubleWordShift(llvm::StringRef Name) {
@@ -370,11 +416,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       // quadratic in a 12k-block function.
       struct CarriedResultIndex {
         std::map<int, const MedBlock *> ById;
+        std::optional<std::set<va_t>> UnreadHighResults;
         std::map<std::tuple<int, int, int>, std::set<int>> PhiBlocksByArg;
       };
       std::map<const MedFunc *, CarriedResultIndex> CarriedResultIndexes;
-      auto carriedResultIndex =
-          [&](const MedFunc &MF) -> const CarriedResultIndex & {
+      auto carriedResultIndex = [&](const MedFunc &MF) -> CarriedResultIndex & {
         auto [It, Inserted] = CarriedResultIndexes.try_emplace(&MF);
         if (!Inserted)
           return It->second;
@@ -394,18 +440,27 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         }
         return It->second;
       };
-      auto lowResultLoopCarried = [&](const MedFunc &MF, const MedBlock &B,
+      auto lowResultLoopCarried = [&](size_t FunctionIndex, const MedFunc &MF,
+                                      const MedBlock &B,
                                       const MedOp &Call) -> bool {
         if (Call.Output.Kind != MedVar::Reg ||
             Call.Output.RegOff != TRI.IntReturnReg)
           return false;
 
-        const CarriedResultIndex &Index = carriedResultIndex(MF);
+        CarriedResultIndex &Index = carriedResultIndex(MF);
         const auto PhiBlocks =
             Index.PhiBlocksByArg.find({static_cast<int>(Call.Output.Kind),
                                        Call.Output.Id, Call.Output.SSAVer});
         if (PhiBlocks == Index.PhiBlocksByArg.end())
           return false;
+        if (Img.Arch == Arch::ARM && FunctionIndex < Result.LowFuncs.size() &&
+            Result.LowFuncs[FunctionIndex].Entry == MF.Entry) {
+          if (!Index.UnreadHighResults)
+            Index.UnreadHighResults =
+                armCallsWithUnreadHighResult(Result.LowFuncs[FunctionIndex]);
+          if (Index.UnreadHighResults->count(Call.Addr))
+            return false;
+        }
 
         // A loop header need not be an immediate successor of the call block:
         // size-oriented ARM code commonly branches through a separate latch.
@@ -436,11 +491,12 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
 
       // Direct threaded calls: the callee is the constant target.
       std::set<va_t> ThreadedTargets;
-      for (const auto &MF : Result.MedFuncs)
+      for (const auto &[Index, MF] : llvm::enumerate(Result.MedFuncs))
         for (const auto &Blk : MF.Blocks)
           for (const auto &Op : Blk.Ops)
             if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
-                Op.Inputs[0].isConst() && lowResultLoopCarried(MF, Blk, Op))
+                Op.Inputs[0].isConst() &&
+                lowResultLoopCarried(Index, MF, Blk, Op))
               ThreadedTargets.insert(Op.Inputs[0].ConstVal);
       if (!ThreadedTargets.empty())
         for (const auto &MF : Result.MedFuncs)
@@ -454,11 +510,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       // constant operand outside a direct call's target slot (a bare 0 is a
       // literal).
       bool HasThreadedIndirect = false;
-      for (const auto &MF : Result.MedFuncs)
+      for (const auto &[Index, MF] : llvm::enumerate(Result.MedFuncs))
         for (const auto &Blk : MF.Blocks)
           for (const auto &Op : Blk.Ops)
             if (Op.Opcode == NdOp::INDIR_CALL &&
-                lowResultLoopCarried(MF, Blk, Op))
+                lowResultLoopCarried(Index, MF, Blk, Op))
               HasThreadedIndirect = true;
       if (HasThreadedIndirect) {
         std::map<va_t, const MedFunc *> ByEntry;
@@ -495,11 +551,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         // first (folds an ARM32 PC-relative literal-pool pointer that never
         // appears as a constant operand); fall back to the address-taken i64
         // callee when the target is an opaque runtime pointer.
-        for (const auto &MF : Result.MedFuncs)
+        for (const auto &[Index, MF] : llvm::enumerate(Result.MedFuncs))
           for (const auto &Blk : MF.Blocks)
             for (const auto &Op : Blk.Ops) {
               if (Op.Opcode != NdOp::INDIR_CALL ||
-                  !lowResultLoopCarried(MF, Blk, Op) || Op.NumInputs < 1)
+                  !lowResultLoopCarried(Index, MF, Blk, Op) || Op.NumInputs < 1)
                 continue;
               std::optional<va_t> Tgt =
                   resolveCallTargetVA(MF, Img, Op.Inputs[0]);
@@ -547,6 +603,16 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       for (va_t Entry : WideRetCallees)
         if (!ByEntry.count(Entry))
           Proven.insert(Entry);
+      std::set<va_t> StoredPairTargets;
+      if (Img.Arch == Arch::ARM)
+        for (const LowFunc &LF : Result.LowFuncs)
+          collectStoredPairResults(LF, TRI, StoredPairTargets);
+      auto canInferPair = [](const MedFunc &F) {
+        return !F.SourceTypeHint && !F.SourceParametersBound &&
+               F.MultiReturn.empty() && !F.SkippedSSA &&
+               (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
+      };
+      std::map<va_t, bool> IndependentPairEvidence;
       bool Changed;
       do {
         Changed = false;
@@ -554,12 +620,31 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           if (Proven.count(Entry))
             continue;
           const MedFunc &Callee = *ByEntry.at(Entry);
+          const bool StoredPair =
+              StoredPairTargets.count(Entry) && canInferPair(Callee);
+          std::set<va_t> TailTargets;
           auto TailReturnsPair = [&](const MedOp &Call) {
             if (Call.NumInputs != 1 || !Call.Inputs[0].isConst())
               return false;
-            if (Call.Opcode == NdOp::CALL &&
-                Proven.count(Call.Inputs[0].ConstVal))
-              return true;
+            if (Call.Opcode == NdOp::CALL) {
+              const va_t Target = Call.Inputs[0].ConstVal;
+              if (Proven.count(Target))
+                return true;
+              const auto It = ByEntry.find(Target);
+              if (StoredPair && It != ByEntry.end()) {
+                auto [Evidence, Inserted] =
+                    IndependentPairEvidence.try_emplace(Target, false);
+                if (Inserted) {
+                  const MedFunc &F = *It->second;
+                  Evidence->second =
+                      canInferPair(F) && returnsRegisterPairI64(F, TRI);
+                }
+                if (Evidence->second) {
+                  TailTargets.insert(Target);
+                  return true;
+                }
+              }
+            }
             const Import *Import = Img.findImportAt(Call.Inputs[0].ConstVal);
             // An opaque import's caller reading EDX/R1 cannot override the
             // import's ABI. Only a declared double-word runtime is evidence.
@@ -571,6 +656,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           if (!returnsRegisterPairI64(Callee, TRI, TailReturnsPair,
                                       Shifts.count(Entry)))
             continue;
+          // A rejected exit also invalidates demand on its siblings. Publish
+          // the independently authenticated targets only with the whole parent.
+          Proven.insert(TailTargets.begin(), TailTargets.end());
           Proven.insert(Entry);
           Changed = true;
           for (const MedBlock &Block : Callee.Blocks)
@@ -733,8 +821,12 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       // not the return register: the post-SSA heuristic still rewires the
       // straight-line / loop-carried reads (a wide-temp direct call is
       // already remodeled, so it is skipped here).
-      for (auto &MF : Result.MedFuncs) {
-        modelCallWideIntReturn(MF, Img.Arch, &I64RetCallees);
+      for (auto [Index, MF] : llvm::enumerate(Result.MedFuncs)) {
+        const LowFunc *Low = Index < Result.LowFuncs.size() &&
+                                     Result.LowFuncs[Index].Entry == MF.Entry
+                                 ? &Result.LowFuncs[Index]
+                                 : nullptr;
+        modelCallWideIntReturn(MF, Img.Arch, &I64RetCallees, Low);
         debugVerifyMedFunc(MF, "modelCallWideIntReturn(forced)");
       }
     }

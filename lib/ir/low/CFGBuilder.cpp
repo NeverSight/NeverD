@@ -55,6 +55,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <capstone/arm.h>
 #include <cassert>
 #include <compare>
 #include <cstring>
@@ -2399,7 +2400,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // resolver leaves without a proved target stays unsafe; a table it proves
   // owns the edges the graph keeps.
   for (const auto &[Addr, Rec] : Insns)
-    if ((Rec.RejectedScalarBranch || Rec.RejectedComputedTargets) &&
+    if ((Rec.RejectedScalarBranch || Rec.RejectedComputedTargets ||
+         Rec.IsTableBranch) &&
         ReachableInsnAddrs.count(Addr) && hasNoProvedTarget(Rec))
       Func.UnsafeIndirectBranchAddresses.insert(Addr);
   if (UnsafeJumpTableBranches)
@@ -2910,6 +2912,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       Rec.Mode = Dec.currentMode();
       Rec.Immediate = Dec.returnImmediate(DI);
       Rec.TargetMode = Dec.controlTargetMode(DI, Rec.Mode);
+      Rec.IsTableBranch = Img.Arch == Arch::ARM &&
+                          (DI.Id == ARM_INS_TBB || DI.Id == ARM_INS_TBH);
       Rec.FpuTopIn = Dec.getX86FpuTop();
       const InstructionRelocations Relocations =
           Replacement ? InstructionRelocations{}

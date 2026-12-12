@@ -1220,7 +1220,8 @@ public:
   std::string provedEntryOperandText(const HighExpr &Call, size_t Index,
                                      const HighExpr &Operand) const;
   void collectDeferredUnknowns(const HighFunc &Func);
-  bool writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent);
+  bool writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
+                                const HighExpr *SelectedAs = nullptr);
   /// What the destination of \p Stmt, a call that returns nothing, holds
   /// after the call: its deferred availability flag clears, or a declared
   /// destination takes an unknown value.
@@ -1237,6 +1238,7 @@ public:
                                   bool RequireIntegerPayload = true) const;
   static unsigned deferredPrefixDemand(const HighExpr &Value,
                                        const HighExpr &Source);
+  static bool isDeferredScalarSelect(const HighExpr &Value);
   const HighExpr *deferredScalarSource(const HighExpr &Value) const;
   bool isCtorSourceExpr(const HighExpr *Op) const;
   /// isUnknownCallOperand, asking \p UnknownOnly whether a name is in

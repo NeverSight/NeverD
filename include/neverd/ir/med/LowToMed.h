@@ -62,7 +62,7 @@ public:
     // What the converter read from another image does not describe this one.
     if (I != Image) {
       RuntimeRoutineCalls.reset();
-      LongDivModCalls.reset();
+      ArmDivModCalls.reset();
       CodePointerTargets.reset();
     }
     Image = I;
@@ -448,13 +448,12 @@ private:
   /// into that intrinsic: it takes no argument and clobbers no register but
   /// its result.  Runs before buildSsa.
   void liftRuntimeRoutineCalls(MedFunc &Func);
-  /// Model each direct call to the Arm run-time ABI's 64-bit divmod helpers
-  /// (`__aeabi_ldivmod`, `__aeabi_uldivmod`) whole.  The call returns its
-  /// quotient in R1:R0 and leaves the remainder in R3:R2, the dividend less
-  /// the quotient times the divisor, which wrapping arithmetic makes exact
-  /// for every nonzero divisor.  The call itself stays, so a zero divisor
-  /// still reaches the runtime's `__aeabi_ldiv0`.  Runs before buildSsa.
-  void modelLongDivModCalls(MedFunc &Func);
+  /// Define both result registers of a direct ARM divmod call before SSA.
+  /// The 32-bit helpers return quotient and remainder in R0 and R1. The
+  /// 64-bit helpers return the quotient in R1:R0 and leave the remainder
+  /// in R3:R2. The remainder is the dividend minus the quotient times the
+  /// divisor. Keeping the call preserves the runtime's zero-divisor handling.
+  void modelArmDivModCalls(MedFunc &Func);
   /// Record which GPRs a direct call's callee never writes.
   void bindScalarCall(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                       const FloatingCallArguments &Signature, bool TailCall);
@@ -619,10 +618,9 @@ private:
   /// use.  See liftRuntimeRoutineCalls.
   const std::map<va_t, Intrinsic> *SharedRuntimeRoutineCalls = nullptr;
   std::optional<std::map<va_t, Intrinsic>> RuntimeRoutineCalls;
-  /// The addresses that name a 64-bit divmod helper (its imports' stubs and
-  /// slots, and its symbols), built from Image on first use.  See
-  /// modelLongDivModCalls.
-  std::optional<std::set<va_t>> LongDivModCalls;
+  /// Direct divmod call targets, from import stubs, slots and function
+  /// symbols. A true value denotes a helper with 64-bit operands.
+  std::optional<std::map<va_t, bool>> ArmDivModCalls;
 
   /// The code addresses the image's relocated code pointers hold: those the
   /// run gave (setCodePointerTargets), else built from Image on first use.
@@ -655,6 +653,13 @@ private:
 /// low->med conversion.
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees = nullptr);
+void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
+                            const std::set<va_t> *ForceI64Callees,
+                            const LowFunc *SourceLow);
+
+/// ARM direct calls whose continuation overwrites R1 before any observed or
+/// implicit use. A loop merge alone cannot prove a pair at these sites.
+std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func);
 
 /// Take each bit of a status image (an x86 PUSHF, an ARM MRS of APSR) whose
 /// modelled flag no instruction defined since its root was entered, or since

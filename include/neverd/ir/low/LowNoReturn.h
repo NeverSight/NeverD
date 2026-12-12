@@ -46,6 +46,15 @@ inline bool mayLinkX86ExceptionRegistration(Arch TheArch,
          (!Constant || Address == 0);
 }
 
+/// A complete graph may end exclusively in loops. On ARM even a proven
+/// terminator on one path needs complete control-flow coverage: the other
+/// edge of a conditional instruction can stop at an unread literal pool or
+/// have an unknown table target and thus have no block in the graph.
+inline bool hasNoReturnPathEvidence(Arch TheArch, bool SawTerminator,
+                                    bool CompleteControlFlow) {
+  return CompleteControlFlow || (TheArch != Arch::ARM && SawTerminator);
+}
+
 bool isArchitecturalNoReturn(const LowOp &Op);
 inline bool isArchitecturalNoReturn(const LowOp &Op, Arch) {
   return isArchitecturalNoReturn(Op);

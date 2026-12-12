@@ -810,17 +810,26 @@ void HighCWriter::collectDeferredUnknowns(const HighFunc &Func) {
         printedForwardedVar(Name, 0) != Name)
       return;
     const unsigned Width = deferredPrefixDemand(*Stmt.Dst, *Stmt.Dst);
-    Widths.push_back(Width);
-    if (const auto *Low = Width ? deferredLowPart(*Stmt.Val) : nullptr;
-        Low && Low->Type->Size < Width)
-      Partial.insert(Name);
-    CValueTransfer<std::string> Transfer{
-        Name, std::nullopt,
-        knownVoidCall(*Stmt.Val) || isDeferredUnknownInput(Stmt.Val.get())};
-    const HighExpr *Value = deferredScalarSource(*Stmt.Val);
-    if (Value && (Value->Kind == ExprKind::Var || Value->Kind == ExprKind::Phi))
-      Transfer.Source = copyForwardName(varName(Value->Var));
-    Transfers.push_back(std::move(Transfer));
+    const auto addTransfer = [&](const HighExpr &Arm) {
+      Widths.push_back(Width);
+      if (const auto *Low = Width ? deferredLowPart(Arm) : nullptr;
+          Low && Low->Type->Size < Width)
+        Partial.insert(Name);
+      CValueTransfer<std::string> Transfer{Name, std::nullopt,
+                                           knownVoidCall(Arm) ||
+                                               isDeferredUnknownInput(&Arm)};
+      const HighExpr *Value = deferredScalarSource(Arm);
+      if (Value &&
+          (Value->Kind == ExprKind::Var || Value->Kind == ExprKind::Phi))
+        Transfer.Source = copyForwardName(varName(Value->Var));
+      Transfers.push_back(std::move(Transfer));
+    };
+    if (isDeferredScalarSelect(*Stmt.Val)) {
+      addTransfer(*Stmt.Val->Operands[1]);
+      addTransfer(*Stmt.Val->Operands[2]);
+    } else {
+      addTransfer(*Stmt.Val);
+    }
   });
   const auto Deferred = deferredCValues(Transfers);
   if (!Partial.empty()) {

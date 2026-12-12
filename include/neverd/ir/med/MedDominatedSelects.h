@@ -37,8 +37,10 @@ bool foldDominatedSelects(MedFunc &Func);
 /// r0, #0xc` skips the load where Z is set and then selects r0 + 12: what R3
 /// held before is never read.  A merge of a register that only fed such an
 /// arm goes too, where no call, return or intrinsic after it could read the
-/// register before every way on writes it.  Requires SSA; returns whether
-/// any arm was replaced.
+/// register before every way on writes it. For an ARM argument register the
+/// proof follows copies, pure operations and successor PHIs on each feasible
+/// path. An unused entry copy can then be removed before ABI discovery.
+/// Requires SSA and returns whether any arm was replaced.
 bool foldUnobservedPhiArms(MedFunc &Func);
 
 /// Replace with zero each PHI arm of \p Func that brings what an earlier

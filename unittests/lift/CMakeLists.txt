@@ -3844,6 +3844,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_extern_table_arm.c
   arm32/test_return_join_arm.c
   arm32/test_predicated_pop_arm.s
+  arm32/test_jumptable_tbb_elf_arm.s
   arm32/test_inline_state_domain_arm.s
   arm32/test_frame_pointer_void_arm.s
   arm32/test_refused_functions_arm.s
@@ -3855,6 +3856,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_coprocessor_arm.s
   arm32/test_status_registers_arm.s
   arm32/test_register_pair_returns_arm.s
+  arm32/test_register_pair_callback_arm.s
   arm32/test_thread_pointer_import_arm.s
   arm32/test_thread_pointer_defined_arm.s
   arm32/test_thumb_pc_reads.s

@@ -14748,8 +14748,8 @@ TEST_F(JTE_ARM32, NormalizedMergedStatesRequireEveryArmInRange) {
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
   neverd::Decoder Decoder;
   ASSERT_TRUE(Decoder.init(Image->Arch, Image->Mode));
-  for (const char *Name : {"arm_inline_merged_states",
-                           "arm_inline_merged_outside"}) {
+  for (const char *Name :
+       {"arm_inline_merged_states", "arm_inline_merged_outside"}) {
     SCOPED_TRACE(Name);
     const auto *Entry = Image->findSymbol(Name);
     ASSERT_NE(Entry, nullptr);
@@ -14776,6 +14776,10 @@ static fs::path indexIdentityARMObj() {
 
 static fs::path incompleteDomainARMObj() {
   return fs::path(TEST_OBJ_DIR) / "test_jumptable_incomplete_domain_arm.obj";
+}
+
+static fs::path tableBranchELFARMObj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_tbb_elf_arm.o";
 }
 
 static fs::path predicatedModuleEscapeARMObj() {
@@ -14854,12 +14858,57 @@ TEST_F(JTE_ARM32, TBBInclusiveGuardFollowsExactFrameSpillReload) {
   expectSwitchNotOnLoadedEntry(Body, "i8");
 }
 
+// An ELF `$d` mapping symbol marks the table after TBB/TBH as data. That
+// table is the instruction's PC, and it still bases every target.
+TEST_F(JTE_ARM32, ELFTableBranchTargetsTakeTheirBaseFromADataTable) {
+  auto R = liftToLLVMIRUnopt(tableBranchELFARMObj());
+  ASSERT_EQ(R.exitCode, 0) << R.err;
+  const std::string Byte = llvmFunctionBody(R.out, "elf_tbb_copied_index");
+  ASSERT_FALSE(Byte.empty()) << R.out;
+  for (const char *Case :
+       {"i32 0, label", "i32 1, label", "i32 2, label", "i32 3, label"})
+    EXPECT_NE(Byte.find(Case), std::string::npos) << Case << "\n" << Byte;
+  const std::string Half = llvmFunctionBody(R.out, "elf_tbh_index");
+  ASSERT_FALSE(Half.empty()) << R.out;
+  EXPECT_NE(Half.find("i32 0, label"), std::string::npos) << Half;
+  EXPECT_NE(Half.find("i32 1, label"), std::string::npos) << Half;
+  EXPECT_EQ(Half.find("i32 2, label"), std::string::npos) << Half;
+}
+
+TEST_F(JTE_ARM32, ELFTableBranchRejectsTargetInMappedData) {
+  auto Image = neverd::loadBinary(tableBranchELFARMObj());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  const auto *Entry = Image->findSymbol("elf_tbb_data_target");
+  ASSERT_NE(Entry, nullptr);
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(*Image));
+  neverd::CFGBuilder Builder;
+  const auto Low = Builder.build(*Image, Decoder, Entry->Addr, Entry->Name);
+  EXPECT_TRUE(Low.JumpTables.empty());
+  EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
+  EXPECT_FALSE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
+  auto R = liftToLowIR(tableBranchELFARMObj());
+  ASSERT_EQ(R.exitCode, 0) << R.err;
+  const auto Body = lowFunctionBody(R.out, "elf_tbb_data_target");
+  ASSERT_FALSE(Body.empty()) << R.out;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  for (const char *Name : {"elf_bx_tail", "elf_mov_pc_tail"}) {
+    const auto Tail = lowFunctionBody(R.out, Name);
+    ASSERT_FALSE(Tail.empty()) << Name << "\n" << R.out;
+    EXPECT_NE(Tail.find("INDIR_CALL"), std::string::npos) << Name << "\n"
+                                                          << Tail;
+    EXPECT_NE(Tail.find("RETURN"), std::string::npos) << Name << "\n" << Tail;
+  }
+}
+
 TEST_F(JTE_ARM32, PredicatedMaskDoesNotNarrowTheUntakenPath) {
   auto R = liftToLowIR(incompleteDomainARMObj());
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::string Body = lowFunctionBody(R.out, "arm_tbb_predicated_mask");
   ASSERT_FALSE(Body.empty()) << R.out;
-  EXPECT_NE(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x8FC:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x8FD:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x8FE:4"), std::string::npos) << Body;
@@ -14871,7 +14920,8 @@ TEST_F(JTE_ARM32, PredicatedMaskOffsetDoesNotCreateACompleteDomain) {
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::string Body = lowFunctionBody(R.out, "arm_tbb_predicated_offset");
   ASSERT_FALSE(Body.empty()) << R.out;
-  EXPECT_NE(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x906:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x907:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x908:4"), std::string::npos) << Body;
@@ -14883,7 +14933,8 @@ TEST_F(JTE_ARM32, PredicatedMaskTaintSurvivesLowByteExtraction) {
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::string Body = lowFunctionBody(R.out, "arm_tbb_predicated_mask_low8");
   ASSERT_FALSE(Body.empty()) << R.out;
-  EXPECT_NE(Body.find("INDIR_CALL"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x910:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x911:4"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("cst:0x912:4"), std::string::npos) << Body;

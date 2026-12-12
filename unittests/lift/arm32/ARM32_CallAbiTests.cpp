@@ -207,6 +207,99 @@ std::string definitionOf(const std::string &C, const std::string &Name) {
 }
 } // namespace
 
+// Two incoming edges set both outgoing AAPCS32 stack words to different
+// values. A halfword store on each edge leaves the upper bytes unknown.
+TEST_F(ARM32_CallAbi, DifferentIncomingStackWordsReachTheJoinedCall) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target compilation requires Clang";
+  const auto Assembly = tmpFile("joined-stack-words.s");
+  const auto Object = tmpFile("joined-stack-words.o");
+  std::ofstream(Assembly) << R"S(
+.syntax unified
+.thumb
+.globl consume_six
+.type consume_six,%function
+.thumb_func
+consume_six:
+  adds r0,r1
+  adds r0,r2
+  adds r0,r3
+  ldr r1,[sp]
+  adds r0,r1
+  ldr r1,[sp,#4]
+  add.w r0,r0,r1,lsl #1
+  bx lr
+.size consume_six,.-consume_six
+.macro caller name, partial, offset=0
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,r5,r6,lr}
+  sub sp,#8
+  cmp r0,#0
+  beq 1f
+  movs r4,#17
+  movs r5,#18
+  .if \partial
+  str r4,[sp,#\offset]
+  strh r5,[sp,#\offset+4]
+  .else
+  strd r4,r5,[sp,#\offset]
+  .endif
+  b 2f
+1:movs r5,#51
+  movs r6,#52
+  str r5,[sp,#\offset]
+  .if \partial
+  strh r6,[sp,#\offset+4]
+  .else
+  str r6,[sp,#\offset+4]
+  .endif
+2:.if \offset
+  add sp,#8
+  pop.w {r4,r5,r6,lr}
+  b.w consume_six
+  .else
+  bl consume_six
+  add sp,#8
+  pop {r4,r5,r6,pc}
+  .endif
+.size \name,.-\name
+.endm
+caller stack_pair_join,0
+caller stack_pair_partial,1
+// Tail calls put their arguments above the restored 24-byte frame.
+caller stack_pair_tail,0,24
+caller stack_pair_tail_partial,1,24
+)S";
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"-target", "thumbv7-linux-gnueabihf", "-c",
+                               Assembly.string(), "-o", Object.string()});
+  ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err;
+  const auto Decompiled = decompileToHighC(Object);
+  ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+  std::ifstream Input(tmpFile("decompiled_high.c"));
+  ASSERT_TRUE(Input.good());
+  const std::string C((std::istreambuf_iterator<char>(Input)),
+                      std::istreambuf_iterator<char>());
+  for (const char *Name : {"stack_pair_partial", "stack_pair_tail_partial"}) {
+    const std::string Partial = definitionOf(C, Name);
+    const size_t Missing = Partial.find("__builtin_trap()");
+    ASSERT_NE(Missing, std::string::npos) << Partial;
+    EXPECT_EQ(Partial.find("__builtin_trap()", Missing + 1), std::string::npos)
+        << Partial;
+  }
+  source_call_execution_test::compileAndRun(C + R"C(
+int main(void) {
+  return stack_pair_join(1, 2, 3, 4) != 63 ||
+         stack_pair_join(0, 2, 3, 4) != 164 ||
+         stack_pair_tail(1, 2, 3, 4) != 63 ||
+         stack_pair_tail(0, 2, 3, 4) != 164;
+}
+)C");
+}
+
 // A 64-bit argument takes an even-odd register pair: r3 (after three narrow
 // arguments) or r1 (after one) carries nothing, and the caller never sets it.
 // Neither callee reads the register, so each call passes zero there.  In

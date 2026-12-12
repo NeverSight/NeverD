@@ -132,6 +132,22 @@ std::string HighCWriter::deferredReadTest(const std::string &Name,
          std::to_string(Bytes ? std::min(Bytes, Width->second) : Width->second);
 }
 
+bool HighCWriter::isDeferredScalarSelect(const HighExpr &Value) {
+  if (Value.Kind != ExprKind::BinOp || Value.Op != NdOp::SELECT ||
+      Value.Operands.size() != 3 || !Value.Operands[0] || !Value.Type ||
+      Value.Type->Kind != NdTypeKind::Int || Value.Type->IsEnum ||
+      isSourceBooleanType(Value.Type))
+    return false;
+  // The transfer graph records the two immediate inputs. A nested selection
+  // keeps ordinary expression emission, including its depth limits.
+  const auto scalarArm = [&](const ExprPtr &Arm) {
+    return Arm && Arm->Type && Arm->Type->Kind == NdTypeKind::Int &&
+           Arm->Type->Size == Value.Type->Size &&
+           !(Arm->Kind == ExprKind::BinOp && Arm->Op == NdOp::SELECT);
+  };
+  return scalarArm(Value.Operands[1]) && scalarArm(Value.Operands[2]);
+}
+
 const HighExpr *HighCWriter::deferredScalarSource(const HighExpr &Value) const {
   const HighExpr *E = peelIntegerViewOps(&Value);
   // XOR with a literal is total and reversible. An unused updated payload can
@@ -186,7 +202,10 @@ unsigned HighCWriter::deferredPrefixDemand(const HighExpr &Value,
 HighCWriter::DeferredAssignment
 HighCWriter::deferredAssignment(const HighExpr &Value) const {
   using c_availability::FlagWrite;
-  if (knownVoidCall(Value) || isDeferredUnknownInput(&Value))
+  // A selected scalar transports the availability of the arm taken. A
+  // straight-line proof cannot establish which incoming flag it copied.
+  if (isDeferredScalarSelect(Value) || knownVoidCall(Value) ||
+      isDeferredUnknownInput(&Value))
     return {FlagWrite::Unknown, {}};
   const HighExpr *Source = deferredScalarSource(Value);
   if (Source &&

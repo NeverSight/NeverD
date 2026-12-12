@@ -11,6 +11,7 @@
 
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 
 #include <vector>
 
@@ -560,5 +561,279 @@ TEST(MedDominatedSelects, ABranchBackIntoTheBlockDecidesNoArm) {
   B3.Ops.push_back(ret(Out));
   EXPECT_FALSE(foldUnobservedPhiArms(Func));
   EXPECT_FALSE(Func.Blocks[1].Phis[1].Args[1].second.isConst());
+}
+} // namespace
+
+TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
+  // `cmp r0, #0; itt ne; ldrbne r3, [r0, #5]; tstne r3, #0x18; beq out;
+  // bl f; out: bx lr`, the load an instruction guard:
+  //   block 0 (0x1000): r3 as entered; z = r0 == 0; branch to block 2
+  //                     (0x1020) where z
+  //   block 1 (0x1010): l = load r0; fall into block 2
+  //   block 2 (0x1020): p = phi(r3, l); t = p & 0x18; nz = !z;
+  //                     n = nz ? t == 0 : z; branch to block 4 (0x1040)
+  //                     where n
+  //   block 3 (0x1030): call f; fall into block 4
+  //   block 4 (0x1040): return
+  // Where block 0 skips the load the test keeps z, which goes straight on
+  // to the return: what R3 held is never read, so neither its arm nor the
+  // copy that declares it on entry stays.  Both stay where that way meets a
+  // call that takes registers its operands do not name, where z does not
+  // decide the branch, and for R1, which a return hands back.
+  enum class Variant {
+    Drops,
+    CallOnTheWay,
+    Undecided,
+    ReturnRegister,
+    RenamedSeedWithLiveInput,
+    DeepCondition,
+    CrossBlockSelect,
+    MissingFallthrough
+  };
+  for (const Variant V :
+       {Variant::Drops, Variant::CallOnTheWay, Variant::Undecided,
+        Variant::ReturnRegister, Variant::RenamedSeedWithLiveInput,
+        Variant::DeepCondition, Variant::CrossBlockSelect,
+        Variant::MissingFallthrough}) {
+    SCOPED_TRACE(static_cast<int>(V));
+    const auto Arm32 = [](int Id, uint64_t RegOff) {
+      MedVar Var;
+      Var.Id = Id;
+      Var.Size = 4;
+      Var.SSAVer = 0;
+      Var.Kind = MedVar::Reg;
+      Var.RegOff = RegOff;
+      Var.TheArch = Arch::ARM;
+      return Var;
+    };
+    const auto Temp = [](int Id, uint16_t Size) {
+      MedVar Var = value(Id, Size);
+      Var.TheArch = Arch::ARM;
+      return Var;
+    };
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(5);
+    for (int I = 0; I < 5; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
+    }
+    const MedVar R0 = Arm32(1, 0), R2 = Arm32(2, 8);
+    const MedVar Incoming = Arm32(3, V == Variant::ReturnRegister ? 4 : 12);
+    MedVar R = Incoming;
+    if (V == Variant::RenamedSeedWithLiveInput)
+      R.SSAVer = 1;
+    MedVar P = R;
+    P.SSAVer = 2;
+    const MedVar Z = Temp(10, 1), Loaded = Temp(11, 4), T = Temp(12, 4),
+                 NZ = Temp(13, 1), E = Temp(14, 1), N = Temp(15, 1),
+                 W = Temp(16, 1);
+    auto &B0 = Func.Blocks[0], &B1 = Func.Blocks[1], &B2 = Func.Blocks[2],
+         &B3 = Func.Blocks[3], &B4 = Func.Blocks[4];
+    B0.Succs = {1, 2};
+    B0.Ops.push_back(operation(NdOp::COPY, R, {Incoming}));
+    if (V == Variant::RenamedSeedWithLiveInput)
+      B0.Ops.push_back(operation(NdOp::STORE, {}, {R0, Incoming}));
+    B0.Ops.push_back(
+        operation(NdOp::INT_EQUAL, Z, {R0, MedVar::makeConst(0, 4)}));
+    B0.Ops.push_back(
+        operation(NdOp::INT_EQUAL, W, {R2, MedVar::makeConst(0, 4)}));
+    B0.Ops.push_back(branch(0x1020, Z));
+    B1.Preds = {0};
+    B1.Succs = {2};
+    B1.Ops.push_back(operation(NdOp::LOAD, Loaded, {R0}));
+    B2.Preds = {0, 1};
+    B2.Succs = {3, 4};
+    PhiNode Phi;
+    Phi.Output = P;
+    Phi.Args = {{0, R}, {1, Loaded}};
+    B2.Phis = {Phi};
+    B2.Ops.push_back(
+        operation(NdOp::INT_AND, T, {P, MedVar::makeConst(0x18, 4)}));
+    B2.Ops.push_back(operation(NdOp::BOOL_NOT, NZ, {Z}));
+    B2.Ops.push_back(
+        operation(NdOp::INT_EQUAL, E, {T, MedVar::makeConst(0, 4)}));
+    MedVar Guard = NZ;
+    if (V == Variant::DeepCondition) {
+      // Each link is the condition of the next selection. Exhausting the
+      // proof budget must leave the path to the opaque call open.
+      for (int I = 0; I < 256; ++I) {
+        MedVar Next = Temp(20 + I, 1);
+        B2.Ops.push_back(operation(
+            NdOp::SELECT, Next,
+            {Guard, MedVar::makeConst(1, 1), MedVar::makeConst(0, 1)}));
+        Guard = Next;
+      }
+    }
+    B2.Ops.push_back(operation(NdOp::SELECT, N, {Guard, E, Z}));
+    const bool Independent =
+        V == Variant::Undecided || V == Variant::MissingFallthrough;
+    B2.Ops.push_back(branch(0x1040, Independent ? W : N));
+    if (V == Variant::MissingFallthrough)
+      B2.Succs = {4};
+    B3.Preds = {2};
+    B3.Succs = {4};
+    MedOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.addInput(MedVar::makeConst(0x2000, 4));
+    B3.Ops.push_back(Call);
+    B4.Preds = {2, 3};
+    if (V == Variant::CallOnTheWay)
+      B4.Ops.push_back(Call);
+    B4.Ops.push_back(ret(MedVar::makeConst(0, 4)));
+    if (V == Variant::CrossBlockSelect) {
+      MedBlock Split;
+      Split.Id = 5;
+      Split.StartAddr = 0x1050;
+      Split.Ops.assign(B2.Ops.end() - 2, B2.Ops.end());
+      B2.Ops.resize(B2.Ops.size() - 2);
+      Split.Preds = {2};
+      Split.Succs = B2.Succs;
+      B2.Succs = {5};
+      B3.Preds = {5};
+      B4.Preds = {5, 3};
+      Func.Blocks.push_back(std::move(Split));
+    }
+    const bool Drops = V == Variant::Drops ||
+                       V == Variant::RenamedSeedWithLiveInput ||
+                       V == Variant::CrossBlockSelect;
+    EXPECT_EQ(foldUnobservedPhiArms(Func), Drops);
+    EXPECT_EQ(Func.Blocks[2].Phis.front().Args[0].second.isConst(), Drops);
+    EXPECT_FALSE(Func.Blocks[2].Phis.front().Args[1].second.isConst());
+    const bool Declared = Func.Blocks[0].Ops.front().Opcode == NdOp::COPY &&
+                          Func.Blocks[0].Ops.front().Output.RegOff == R.RegOff;
+    EXPECT_EQ(Declared, !Drops || V == Variant::RenamedSeedWithLiveInput);
+  }
+}
+
+namespace {
+struct ThumbArgumentMerge {
+  MedFunc Func;
+  MedVar Incoming = value(3, 4);
+  MedVar Merged;
+  MedVar Repeat = value(20, 1);
+
+  ThumbArgumentMerge(uint16_t Width, bool Backedge) {
+    Incoming.Kind = MedVar::Reg;
+    Incoming.TheArch = Arch::ARM;
+    Incoming.RegOff = 12; // R3
+    Incoming.Size = Width;
+    Incoming.SSAVer = 0;
+    Merged = Incoming;
+    Merged.SSAVer = 1;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(3);
+    for (int I = 0; I < 3; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
+    }
+    auto &Entry = Func.Blocks[0], &Merge = Func.Blocks[1],
+         &Other = Func.Blocks[2];
+    Entry.Ops.push_back(operation(NdOp::COPY, Incoming, {Incoming}));
+    Entry.Ops.push_back(
+        operation(NdOp::LOAD, Repeat, {MedVar::makeConst(0x2000, 4)}));
+    PhiNode P;
+    P.Output = Merged;
+    const int OtherPred = Backedge ? 1 : 2;
+    P.Args = {{0, Incoming}, {OtherPred, MedVar::makeConst(0, Width)}};
+    Merge.Phis.push_back(P);
+    Merge.Preds = {0, OtherPred};
+    if (Backedge) {
+      Entry.Succs = {1};
+      Merge.Succs = {1, 2};
+      Other.Preds = {1};
+      Other.Ops.push_back(ret(MedVar::makeConst(0, 4)));
+    } else {
+      Entry.Succs = {1, 2};
+      Entry.Ops.push_back(branch(Merge.StartAddr, Repeat));
+      Other.Preds = {0};
+      Other.Succs = {1};
+    }
+  }
+};
+
+TEST(MedDominatedSelects, AnEntryFlagCopyCanPrecedeAnARMArgumentCopy) {
+  for (bool ReadsArgument : {false, true}) {
+    SCOPED_TRACE(ReadsArgument);
+    ThumbArgumentMerge F(4, /*Backedge=*/false);
+    MedBlock &Entry = F.Func.Blocks[0], &Merge = F.Func.Blocks[1];
+    MedVar Flag = F.Repeat;
+    Flag.Kind = MedVar::Flag;
+    Flag.TheArch = Arch::ARM;
+    Flag.SSAVer = 0;
+    Flag.Id = 21;
+    Flag.RegOff = armreg::CFLAG;
+    Entry.Ops.insert(Entry.Ops.begin(), operation(NdOp::COPY, Flag, {Flag}));
+    if (ReadsArgument)
+      Entry.Ops.insert(Entry.Ops.begin() + 2,
+                       operation(NdOp::STORE, {},
+                                 {MedVar::makeConst(0x3000, 4), F.Incoming}));
+    const MedVar Selected = value(22, 4);
+    Merge.Ops.push_back(operation(
+        NdOp::SELECT, Selected, {F.Repeat, MedVar::makeConst(0, 4), F.Merged}));
+    Merge.Ops.push_back(ret(Selected));
+
+    EXPECT_TRUE(foldUnobservedPhiArms(F.Func));
+    ASSERT_GE(Entry.Ops.size(), 2u);
+    EXPECT_EQ(Entry.Ops.front().Output, Flag);
+    EXPECT_EQ(Entry.Ops[1].Output == F.Incoming, ReadsArgument);
+    EXPECT_TRUE(Merge.Phis.front().Args.front().second.isConst());
+  }
+}
+
+TEST(MedDominatedSelects, LoopCarriedArgumentIsReadOnTheNextIteration) {
+  for (bool UsePhiDirectly : {false, true}) {
+    SCOPED_TRACE(UsePhiDirectly);
+    ThumbArgumentMerge F(4, /*Backedge=*/true);
+    MedBlock &Loop = F.Func.Blocks[1];
+    const MedVar Saved = value(11, 4), Previous = value(12, 4);
+    const MedVar Zero = MedVar::makeConst(0, 4);
+    PhiNode Prev;
+    Prev.Output = Previous;
+    // On the backedge Merged becomes zero. A PHI taking Merged from
+    // that same edge must still see its value on the previous iteration.
+    Prev.Args = {{0, Zero}, {1, UsePhiDirectly ? F.Merged : Saved}};
+    Loop.Phis.push_back(Prev);
+    Loop.Ops.push_back(
+        operation(NdOp::STORE, {}, {MedVar::makeConst(0x2004, 4), Previous}));
+    Loop.Ops.push_back(
+        operation(NdOp::SELECT, Saved, {F.Repeat, F.Merged, Zero}));
+    MedVar Cleared = F.Merged;
+    ++Cleared.SSAVer;
+    Loop.Ops.push_back(operation(NdOp::COPY, Cleared, {Zero}));
+    Loop.Ops.push_back(branch(Loop.StartAddr, F.Repeat));
+    EXPECT_FALSE(foldUnobservedPhiArms(F.Func));
+    EXPECT_EQ(Loop.Phis.front().Args.front().second, F.Incoming);
+  }
+}
+
+TEST(MedDominatedSelects, NarrowWritePreservesSignExtendedArgumentAtCall) {
+  for (bool ExplicitArgs : {false, true}) {
+    SCOPED_TRACE(ExplicitArgs);
+    ThumbArgumentMerge F(1, /*Backedge=*/false);
+    MedBlock &Merge = F.Func.Blocks[1];
+    const MedVar Selected = value(11, 1), Zero = MedVar::makeConst(0, 1);
+    Merge.Ops.push_back(
+        operation(NdOp::SELECT, Selected, {F.Repeat, F.Merged, Zero}));
+    MedVar Full = F.Merged, Low = F.Merged;
+    Full.SSAVer = 2;
+    Full.Size = 4;
+    Low.SSAVer = 3;
+    Merge.Ops.push_back(operation(NdOp::INT_SEXT, Full, {Selected}));
+    Merge.Ops.push_back(operation(NdOp::COPY, Low, {Zero}));
+    MedOp Call = operation(NdOp::CALL, {}, {MedVar::makeConst(0x3000, 4)});
+    if (ExplicitArgs) {
+      Call.CalleeRegisterArgs = 4;
+      for (unsigned I = 0; I < 3; ++I)
+        Call.addInput(MedVar::makeConst(0, 4));
+      MedVar WholeRegister = Low;
+      WholeRegister.Size = 4;
+      Call.addInput(WholeRegister);
+    }
+    Merge.Ops.push_back(Call);
+    Merge.Ops.push_back(ret(MedVar::makeConst(0, 4)));
+    EXPECT_FALSE(foldUnobservedPhiArms(F.Func));
+    EXPECT_EQ(Merge.Phis.front().Args.front().second, F.Incoming);
+  }
 }
 } // namespace

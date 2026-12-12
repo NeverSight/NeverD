@@ -96,6 +96,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -158,22 +159,24 @@ void LowToMedConverter::liftRuntimeRoutineCalls(MedFunc &Func) {
     }
 }
 
-void LowToMedConverter::modelLongDivModCalls(MedFunc &Func) {
+void LowToMedConverter::modelArmDivModCalls(MedFunc &Func) {
   if (!Image || TargetArch != Arch::ARM)
     return;
-  if (!LongDivModCalls) {
-    LongDivModCalls.emplace();
-    const auto Helper = [](llvm::StringRef Name) {
-      return Name == "__aeabi_ldivmod" || Name == "__aeabi_uldivmod";
+  if (!ArmDivModCalls) {
+    ArmDivModCalls.emplace();
+    const auto Record = [&](va_t Addr, llvm::StringRef Name) {
+      if (Name == "__aeabi_idivmod" || Name == "__aeabi_uidivmod")
+        ArmDivModCalls->try_emplace(Addr, false);
+      else if (Name == "__aeabi_ldivmod" || Name == "__aeabi_uldivmod")
+        ArmDivModCalls->try_emplace(Addr, true);
     };
     for (const auto &[Addr, Name] : Image->getImportAddressNames())
-      if (Helper(Name))
-        LongDivModCalls->insert(Addr);
+      Record(Addr, Name);
     for (const Symbol &Sym : Image->Symbols)
-      if (Sym.IsFunc && !Sym.IsSection && Helper(Sym.Name))
-        LongDivModCalls->insert(Sym.Addr);
+      if (Sym.IsFunc && !Sym.IsSection)
+        Record(Sym.Addr, Sym.Name);
   }
-  if (LongDivModCalls->empty())
+  if (ArmDivModCalls->empty())
     return;
   const auto &TRI = getTargetRegInfo(TargetArch);
   const auto Word = static_cast<uint16_t>(TRI.PointerSize);
@@ -215,34 +218,54 @@ void LowToMedConverter::modelLongDivModCalls(MedFunc &Func) {
     return LowFirst ? Operation(NdOp::CONCAT, Addr, Output, {Second, First})
                     : Operation(NdOp::CONCAT, Addr, Output, {First, Second});
   };
+  const auto Split = [&](va_t Addr, const MedVar &Result, const MedVar &First,
+                         const MedVar &Second) {
+    return std::array{
+        Operation(
+            NdOp::SUBBYTES, Addr, First,
+            {Result, MedVar::makeConst(TRI.integerReturnWordOffset(0), Word)}),
+        Operation(
+            NdOp::SUBBYTES, Addr, Second,
+            {Result, MedVar::makeConst(TRI.integerReturnWordOffset(1), Word)})};
+  };
   for (MedBlock &Block : Func.Blocks)
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       MedOp &Call = Block.Ops[I];
       if (Call.Opcode != NdOp::CALL || Call.NumInputs < 1 ||
-          !Call.Inputs[0].isConst() ||
-          !LongDivModCalls->count(Call.Inputs[0].ConstVal) ||
-          Call.Output.Kind != MedVar::Reg ||
+          !Call.Inputs[0].isConst() || Call.Output.Kind != MedVar::Reg ||
           Call.Output.RegOff != TRI.IntReturnReg)
+        continue;
+      const auto Helper = ArmDivModCalls->find(Call.Inputs[0].ConstVal);
+      if (Helper == ArmDivModCalls->end())
         continue;
       const va_t Addr = Call.Addr;
       const MedVar R0 = Register(TRI.IntParamRegs[0]),
-                   R1 = Register(TRI.IntParamRegs[1]),
-                   R2 = Register(TRI.IntParamRegs[2]),
+                   R1 = Register(TRI.IntParamRegs[1]);
+      if (!Helper->second) {
+        // The ABI returns the quotient in R0 and the remainder in R1. Define
+        // both before SSA so a join can take the remainder on just this edge.
+        Call.Output = Temp();
+        const auto Words = Split(Addr, Call.Output, R0, R1);
+        Block.Ops.insert(Block.Ops.begin() + I + 1, Words.begin(), Words.end());
+        I += Words.size();
+        continue;
+      }
+      const MedVar R2 = Register(TRI.IntParamRegs[2]),
                    R3 = Register(TRI.IntParamRegs[3]);
       const MedVar Dividend = Temp(), Divisor = Temp(), Quotient = Temp(),
                    Product = Temp(), Remainder = Temp();
       const MedOp Before[] = {Pair(Addr, Dividend, R0, R1),
                               Pair(Addr, Divisor, R2, R3)};
       Call.Output = Quotient;
-      const auto Word0 = MedVar::makeConst(TRI.integerReturnWordOffset(0), 4);
-      const auto Word1 = MedVar::makeConst(TRI.integerReturnWordOffset(1), 4);
+      const auto QuotientWords = Split(Addr, Quotient, R0, R1);
+      const auto RemainderWords = Split(Addr, Remainder, R2, R3);
       const MedOp After[] = {
-          Operation(NdOp::SUBBYTES, Addr, R0, {Quotient, Word0}),
-          Operation(NdOp::SUBBYTES, Addr, R1, {Quotient, Word1}),
+          QuotientWords[0],
+          QuotientWords[1],
           Operation(NdOp::INT_MULT, Addr, Product, {Quotient, Divisor}),
           Operation(NdOp::INT_SUB, Addr, Remainder, {Dividend, Product}),
-          Operation(NdOp::SUBBYTES, Addr, R2, {Remainder, Word0}),
-          Operation(NdOp::SUBBYTES, Addr, R3, {Remainder, Word1})};
+          RemainderWords[0],
+          RemainderWords[1]};
       Block.Ops.insert(Block.Ops.begin() + I + 1, std::begin(After),
                        std::end(After));
       Block.Ops.insert(Block.Ops.begin() + I, std::begin(Before),
@@ -2700,8 +2723,8 @@ MedFunc LowToMedConverter::convertFunction(
     debugVerifyMedFunc(Func, "neutralizeStackProbeCalls");
     liftRuntimeRoutineCalls(Func);
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
-    modelLongDivModCalls(Func);
-    debugVerifyMedFunc(Func, "modelLongDivModCalls");
+    modelArmDivModCalls(Func);
+    debugVerifyMedFunc(Func, "modelArmDivModCalls");
 
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");
@@ -2838,7 +2861,7 @@ MedFunc LowToMedConverter::convertFunction(
     // Model a call's 64-bit integer return on 32-bit targets (i386 EDX:EAX,
     // ARM32 R1:R0): the lifter did not model the call as defining the high-half
     // register, so reconnect post-call reads of it to the call's high result.
-    modelCallWideIntReturn(Func, TargetArch);
+    modelCallWideIntReturn(Func, TargetArch, nullptr, &SourceLow);
     debugVerifyMedFunc(Func, "modelCallWideIntReturn");
 
     // Post-SSA pass: fix sub-register reads that should reference a loop PHI.
