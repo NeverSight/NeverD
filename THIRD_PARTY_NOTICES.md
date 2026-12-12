@@ -20,7 +20,7 @@ links the license. The notices also ship beside the executable under
 `licenses/icons` and in installed desktop packages. The license grants no rights
 to Microsoft's names, logos or trademarks. The icons for operand formats are
 glyph outlines of the JetBrains Mono NL font above; the control chrome, the
-quick start's glyphs and the logo are NeverD's own.
+quick start's glyphs and the logo are NeverD's.
 
 ## SQLite
 

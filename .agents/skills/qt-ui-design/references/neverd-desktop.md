@@ -135,12 +135,14 @@ In logical pixels, which Qt scales for the screen.
   icon shows what its commands share; a tall menu scrolls in one column
   ("Icon family", "Workbench chrome").
 - Icons: Codicons, the icons of Visual Studio Code (CC BY 4.0), on a 16-pixel
-  grid, with a few drawn for NeverD. Each takes one solid color for its group
-  of commands from the `Icon...` roles of `ChromeColors.def`, set for every
-  theme: amber for files and transformations, blue for navigation and views,
-  orange for search, teal for lists and windows, green for edit, red for
-  analysis, cyan for the library and settings. No color is violet or lavender
-  ("Icon family"). `IconSet.def` records every icon, its group and its source.
+  grid; operand formats outlined from JetBrains Mono NL; control chrome, quick
+  start glyphs and the logo NeverD's. Each Codicon and outlined glyph takes
+  one solid color for its group of commands from the `Icon...` roles of
+  `ChromeColors.def`, set for every theme: amber for files and
+  transformations, blue for navigation and views, orange for search, teal for
+  lists and windows, green for edit, red for analysis, cyan for the library
+  and settings. No color is violet or lavender ("Icon family"). `IconSet.def`
+  records every icon, whose it is and its group.
   A command that varies another keeps its icon and marks the difference;
   judge a draft on the dark menu first ("Icon family").
 - Crisp lines: straight strokes on whole pixels at 100%, and chrome lines on
@@ -1018,8 +1020,9 @@ Choosing a command's icon:
   whose subject it is, unmodified, and record it in `IconSet.def` as
   `"Codicons: <name>"` with the group whose color it takes. Browse the
   release's `src/icons`, and draw an icon for NeverD only when none fits: a
-  single path drawn in `currentColor` on the 16-pixel grid, recorded with a
-  description of what it shows.
+  single path on the 16-pixel grid, recorded as `"NeverD: <what it shows>"`.
+  An outlined operand glyph is `"JetBrains Mono NL: <text>"`. Name whose it is
+  first; never call an icon original.
 - A command that varies another keeps the subject of its icon and marks the
   difference, so the two stay apart in one menu: a repeat takes the history
   icon of the settings, and one level of a stack its own mark.

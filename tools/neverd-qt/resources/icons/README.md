@@ -8,8 +8,8 @@ commands whose color it takes, and where it comes from.
 | --- | --- | --- | --- |
 | Codicons | 140 icons, 123 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
 | Operand formats | 8 `operand_*` icons | glyph outlines of JetBrains Mono NL | SIL OFL 1.1, with the font in `../fonts` |
-| Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | authored for NeverD | AGPL-3.0-only |
-| Window icon | `app`, from `docs/assets` | the NeverD logo | AGPL-3.0-only |
+| Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
+| Window icon | `app`, from `docs/assets` | NeverD (the logo) | AGPL-3.0-only |
 
 ## Codicons
 
@@ -83,9 +83,9 @@ The workbench unit tests fail when an icon file is not in the record or a
 recorded icon has no file, when an icon leaves the 16 px grid (a chrome glyph
 takes the size of the control part it draws), when it is not drawn in what its
 source calls for (`currentColor` for a Codicon or outlined text, a listed color
-for the rest), when a group has no color in a theme or an icon does not take
-its group's color, and when one embeds a raster image, text, an external
-reference, a script or an editor's metadata.
+for NeverD's), when a group has no color in a theme or an icon does not take
+its group's color, when the record omits whose the icon is, and when one embeds
+a raster image, text, an external reference, a script or an editor's metadata.
 
 `scripts/check_gui_icons.py`, run by the GUI workflow, fails when a horizontal
 or vertical stroke or an unstroked fill edge falls between two pixels at the
