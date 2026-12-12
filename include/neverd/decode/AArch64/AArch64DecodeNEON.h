@@ -80,6 +80,29 @@ inline bool decodeCrypto(uint32_t Word, va_t Addr, cs_insn &Insn,
     A.operands[1].access = CS_AC_READ;
     return true;
   }
+  // SHA-3 instructions have a write-only destination. Ra and the
+  // rotation amount occupy overlapping fields in the four-operand forms.
+  const bool ThreeInputs = (Word & 0xffc08000u) == 0xce000000u;
+  const bool Rotate = (Word & 0xffe00000u) == 0xce800000u;
+  if (ThreeInputs || Rotate || (Word & 0xffe0fc00u) == 0xce608c00u) {
+    const unsigned Id =
+        ThreeInputs ? (Word & (1u << 21) ? AARCH64_INS_BCAX : AARCH64_INS_EOR3)
+                    : (Rotate ? AARCH64_INS_XAR : AARCH64_INS_RAX1);
+    auto &A = begin(Insn, Detail, Word, Addr, Id);
+    const unsigned Size = ThreeInputs ? 0 : 3;
+    setVector(A.operands[0], Rd, Size, true, CS_AC_WRITE);
+    setVector(A.operands[1], Rn, Size, true);
+    setVector(A.operands[2], (Word >> 16) & 31u, Size, true);
+    A.op_count = 3;
+    if (ThreeInputs)
+      setVector(A.operands[A.op_count++], (Word >> 10) & 31u, Size, true);
+    else if (Rotate) {
+      setImm(A.operands[3], (Word >> 10) & 63u);
+      A.operands[3].access = CS_AC_READ;
+      ++A.op_count;
+    }
+    return true;
+  }
   const unsigned Size = Word >> 31 ? 3 : 2;
   unsigned Id, ScalarBytes = 0;
   bool Two = false;
@@ -338,6 +361,14 @@ inline bool decodeVectorRegisters(uint32_t Word, va_t Addr, cs_insn &Insn,
   }
   unsigned Id;
   switch (Word & 0xbf20fc00u) {
+  case 0x2e209c00u:
+    if (Size)
+      return false;
+    Id = AARCH64_INS_PMUL;
+    break;
+  case 0x2e208400u:
+    Id = AARCH64_INS_SUB;
+    break;
   case 0x0e208400u:
     Id = AARCH64_INS_ADD;
     break;
@@ -371,19 +402,21 @@ inline bool decodeVectorRegisters(uint32_t Word, va_t Addr, cs_insn &Insn,
     Id = Size == 0 ? AARCH64_INS_AND : AARCH64_INS_ORR;
     Size = 0;
     break;
-  case 0x2e201c00u:
-    if (Size != 0 && Size != 3)
-      return false;
-    Id = Size == 3 ? AARCH64_INS_BIF : AARCH64_INS_EOR;
+  case 0x2e201c00u: {
+    static constexpr unsigned Logic[] = {AARCH64_INS_EOR, AARCH64_INS_BSL,
+                                         AARCH64_INS_BIT, AARCH64_INS_BIF};
+    Id = Logic[Size];
     Size = 0;
     break;
+  }
   default:
     return false;
   }
   if (Size == 3 && !Q)
     return false;
   auto &A = begin(Insn, Detail, Word, Addr, Id);
-  Detail.writeback = Id == AARCH64_INS_BIF;
+  Detail.writeback =
+      Id == AARCH64_INS_BIF || Id == AARCH64_INS_BIT || Id == AARCH64_INS_BSL;
   setVector(A.operands[0], Rd, Size, Q,
             Detail.writeback ? CS_AC_READ_WRITE : CS_AC_WRITE);
   setVector(A.operands[1], Rn, Size, Q);

@@ -13,6 +13,7 @@
 #include "neverd/decode/AArch64/AArch64NativeDecode.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/NativeOperands.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -108,6 +109,86 @@ struct OwnedInsn {
 };
 
 } // namespace
+
+TEST(AArch64DecodeOccurrence, UnprivilegedAtomicsPreserveAccessAndOrdering) {
+  using Order = NdMemoryOrdering;
+  struct Case {
+    uint32_t Word;
+    const char *Mnemonic, *Operands;
+    Order Ordering;
+    unsigned Bytes;
+  };
+  constexpr Case Forms[] = {
+      {0xc9807c41, "cast", "x0, x1, [x2]", Order::Relaxed, 8},
+      {0xc9c0fc41, "casalt", "x0, x1, [x2]", Order::AcquireRelease, 8},
+      {0xc9df7c41, "casat", "xzr, x1, [x2]", Order::Relaxed, 0},
+      {0x19e80528, "ldtaddal", "w8, w8, [x9]", Order::AcquireRelease, 4},
+      {0x59a11440, "ldtclra", "x1, x0, [x2]", Order::Acquire, 8},
+      {0x19613440, "ldtsetl", "w1, w0, [x2]", Order::Release, 4},
+      {0x592187e0, "swpt", "x1, x0, [sp]", Order::Relaxed, 8},
+      {0x19e1045f, "ldtaddal", "w1, wzr, [x2]", Order::Release, 0},
+      {0x5961145f, "sttclrl", "x1, [x2]", Order::Release, 0},
+  };
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::AArch64));
+  D.setStrict(true);
+  for (const auto &F : Forms) {
+    SCOPED_TRACE(F.Mnemonic);
+    std::vector<LowOp> Reference;
+    for (const auto Path : Routes) {
+      DecodedInsn I;
+      ASSERT_EQ(decode(D, Route::Full, kCall, I), kWordBytes);
+      ASSERT_EQ(decode(D, Path, F.Word, I), kWordBytes);
+      ASSERT_TRUE(D.hasAArch64OperandDetail(I));
+      EXPECT_STREQ(I.Raw->mnemonic, F.Mnemonic);
+      EXPECT_STREQ(I.Raw->op_str, F.Operands);
+      const auto &A = I.Raw->detail->aarch64;
+      ASSERT_GE(A.op_count, 2);
+      const auto &Memory = A.operands[A.op_count - 1];
+      EXPECT_EQ(Memory.type, AARCH64_OP_MEM);
+      EXPECT_EQ(Memory.access, CS_AC_READ_WRITE);
+      const auto Access = describeNativeOperands(D, I, Arch::AArch64);
+      EXPECT_FALSE(Access.Registers.empty());
+      for (const auto &R : Access.Registers)
+        EXPECT_FALSE(R.Write && (R.Name == "lr" || R.Name == "x30"));
+      std::vector<LowOp> Ops;
+      D.liftToLow(I, Ops);
+      if (Path == Route::Full)
+        Reference = Ops;
+      else
+        expectSameOps(Ops, Reference);
+      unsigned Effects = 0;
+      for (const auto &Op : Ops)
+        if (Op.Opcode == NdOp::INTRINSIC) {
+          ++Effects;
+          ASSERT_GE(Op.NumInputs, 4);
+          EXPECT_EQ(Op.Inputs[0].Offset,
+                    static_cast<unsigned>(Intrinsic::A64_LsuiAtomic));
+          EXPECT_EQ(Op.Inputs[3], NdVar::scalar(F.Word, 4));
+          EXPECT_EQ(Op.Output.Size, F.Bytes);
+          EXPECT_EQ(Op.MemoryOrdering, F.Ordering);
+        }
+      EXPECT_EQ(Effects, 1u);
+    }
+    D.setText(false);
+    DecodedInsn I;
+    ASSERT_EQ(decode(D, Route::Fast, F.Word, I), kWordBytes);
+    std::vector<LowOp> Ops;
+    D.liftToLow(I, Ops);
+    expectSameOps(Ops, Reference);
+    D.setText(true);
+    D.setDetail(false);
+    ASSERT_EQ(decode(D, Route::Full, F.Word, I), kWordBytes);
+    EXPECT_FALSE(D.hasAArch64OperandDetail(I));
+    EXPECT_STREQ(I.Raw->op_str, F.Operands);
+    D.setDetail(true);
+  }
+  for (auto Word : {0x19222444u, 0x89807c41u}) // no LDTEOR or W-form CAST
+    for (auto Path : Routes) {
+      DecodedInsn I;
+      EXPECT_EQ(decode(D, Path, Word, I), 0);
+    }
+}
 
 TEST(AArch64DecodeOccurrence, ClassificationNeverReusesOldOperands) {
   for (const auto &Case : Cases)

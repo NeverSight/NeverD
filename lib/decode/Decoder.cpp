@@ -459,8 +459,10 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   const bool Decoded =
       X86 && Text ? X86_disasmIterText(Handle, &Code, &Remaining, &PC, InsnBuf)
                   : cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
-  return Decoded || (X86 && (decodePrefixedX86Fence(Bytes, Len, Addr) ||
-                             decodeX86MpxFallback(Bytes, Len, Addr)));
+  return Decoded ||
+         (X86 && (decodePrefixedX86Fence(Bytes, Len, Addr) ||
+                  decodeX86MpxFallback(Bytes, Len, Addr))) ||
+         (AArch64 && decodeAArch64LSUI(Bytes, Len, Addr));
 }
 
 LLVM_ATTRIBUTE_NOINLINE bool Decoder::decodeMIPSProfile(const uint8_t *Bytes,

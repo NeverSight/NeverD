@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/decode/AArch64/AArch64AtomicEncoding.h"
 #include "neverd/decode/AArch64/AArch64NativeDecode.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPrefix.h"
@@ -18,6 +19,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 
 namespace neverd {
@@ -104,6 +106,49 @@ bool Decoder::hasAArch64OperandDetail(const DecodedInsn &Insn) const {
          Insn.Raw->detail == Occurrence.Operands;
 }
 
+bool Decoder::decodeAArch64LSUI(const uint8_t *Bytes, size_t Len, va_t Addr) {
+  using namespace a64native;
+  if (Len < sizeof(uint32_t))
+    return false;
+  const AArch64LSUI Form{readLE<uint32_t>(Bytes)};
+  if (!Form.valid())
+    return false;
+
+  // A classification-only decoder need not own an operand buffer. Never
+  // leave a borrowed stack address or the previous implicit accesses in it.
+  cs_detail Scratch;
+  auto *Saved = InsnBuf->detail;
+  auto &D = Saved ? *Saved : Scratch;
+  D.regs_read_count = D.regs_write_count = D.groups_count = 0;
+  auto &A = begin(*InsnBuf, D, Form.Word, Addr, a64atomic::lsuiId(Form));
+  InsnBuf->detail = Saved;
+  const bool Wide = Form.bytes() == 8;
+  const auto Rs = gpr(Form.source(), Wide), Rt = gpr(Form.target(), Wide);
+  const auto Rn = gprSP(Form.base(), true);
+  setReg(A.operands[0], Rs);
+  A.operands[0].access = Form.compare() ? CS_AC_READ_WRITE : CS_AC_READ;
+  A.op_count = 1;
+  if (!Form.storeAlias()) {
+    setReg(A.operands[1], Rt);
+    A.operands[1].access = Form.compare() ? CS_AC_READ : CS_AC_WRITE;
+    ++A.op_count;
+  }
+  auto &Mem = A.operands[A.op_count++];
+  setMem(Mem, Rn, 0);
+  Mem.access = CS_AC_READ_WRITE;
+  if (Text) {
+    setMnem(*InsnBuf, Form.mnemonic().c_str());
+    const auto Name = [&](aarch64_reg R) { return cs_reg_name(Handle, R); };
+    if (Form.storeAlias())
+      std::snprintf(InsnBuf->op_str, sizeof(InsnBuf->op_str), "%s, [%s]",
+                    Name(Rs), Name(Rn));
+    else
+      std::snprintf(InsnBuf->op_str, sizeof(InsnBuf->op_str), "%s, %s, [%s]",
+                    Name(Rs), Name(Rt), Name(Rn));
+  }
+  return true;
+}
+
 int Decoder::decodeAArch64ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
                                   DecodedInsn &Out) {
   if (!beginDecode(Out))
@@ -134,7 +179,10 @@ int Decoder::decodeAArch64ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
                     (static_cast<uint32_t>(Bytes[1]) << 8) |
                     (static_cast<uint32_t>(Bytes[2]) << 16) |
                     (static_cast<uint32_t>(Bytes[3]) << 24);
-    if (a64native::tryDecode(Word, Addr, *InsnBuf, *InsnBuf->detail)) {
+    // Keep the extension out of tryDecode: its accept set is checked
+    // independently against Capstone. Only pay for it on a native miss.
+    if (a64native::tryDecode(Word, Addr, *InsnBuf, *InsnBuf->detail) ||
+        decodeAArch64LSUI(Bytes, Len, Addr)) {
       Out.Addr = InsnBuf->address;
       Out.Size = static_cast<uint16_t>(InsnBuf->size);
       Out.Id = InsnBuf->id;

@@ -10,6 +10,8 @@
 #ifndef NEVERD_DECODE_AARCH64_AARCH64ATOMICENCODING_H
 #define NEVERD_DECODE_AARCH64_AARCH64ATOMICENCODING_H
 
+#include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
+
 #include <algorithm>
 #include <capstone/capstone.h>
 #include <cstdint>
@@ -89,6 +91,15 @@ inline constexpr Encoding Encodings[] = {
 };
 #undef ATOMIC_IDS
 #undef NEVERD_A64_OPCODE
+
+// The pinned Capstone predates FEAT_LSUI. Keep the extension outside
+// its instruction and alias ranges. W and X forms share an ID as in LSE.
+inline constexpr unsigned kLSUIFirst = AARCH64_INS_ALIAS_END + 1;
+inline constexpr unsigned kLSUICompare = 9; // after SWPT (op 8)
+inline constexpr unsigned lsuiId(AArch64LSUI Form) {
+  return kLSUIFirst + 4 * (Form.compare() ? kLSUICompare : Form.operation()) +
+         2 * Form.acquireBit() + Form.release();
+}
 
 } // namespace neverd::a64atomic
 

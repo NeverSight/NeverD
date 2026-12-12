@@ -8,7 +8,11 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/support/BinaryEncoding.h"
+
+#include <bit>
 
 namespace {
 
@@ -69,6 +73,40 @@ TEST_F(A64NativeParity, MatrixTransfersRetainTheirOperandClass) {
     }
 }
 
+TEST_F(A64NativeParity, SHA3UsesEveryInputAndRotatesWithinLanes) {
+  constexpr uint64_t A[] = {0x8000000000000001ULL, 0x3436353029305832ULL};
+  constexpr uint64_t B[] = {0x7312041939072279ULL, 0x8000000000000002ULL};
+  constexpr uint64_t C[] = {0xf5f6f7f8f9fafbfcULL, 0xc2c4c6c8caccced0ULL};
+  const auto Check = [&](uint32_t Word, uint64_t Lo, uint64_t Hi) {
+    SCOPED_TRACE(Word);
+    expectNative(Word);
+    std::vector<LowOp> Ops;
+    ASSERT_TRUE(O.lift(Word, kParityOutcomeAddress, Ops));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    NdOpEmulator Emu(Img);
+    unsigned Register = 1;
+    for (auto *Lanes : {A, B, C}) {
+      uint8_t Bytes[16];
+      writeLE<uint64_t>(Bytes, Lanes[0]);
+      writeLE<uint64_t>(Bytes + 8, Lanes[1]);
+      Emu.setRegisterBytes(a64reg::V(Register++), Bytes);
+    }
+    for (const LowOp &Op : Ops)
+      ASSERT_TRUE(Emu.step(Op));
+    const auto Output = Emu.getRegisterBytes(a64reg::V(Word & 31));
+    ASSERT_TRUE(Output && Output->size() == 16);
+    EXPECT_EQ(readLE<uint64_t>(Output->data()), Lo);
+    EXPECT_EQ(readLE<uint64_t>(Output->data() + 8), Hi);
+  };
+  // Overlap each destination with a different input.
+  Check(0xce020c23u, A[0] ^ B[0] ^ C[0], A[1] ^ B[1] ^ C[1]);
+  Check(0xce628c22u, A[0] ^ std::rotl(B[0], 1), A[1] ^ std::rotl(B[1], 1));
+  for (unsigned N = 0; N != 64; ++N)
+    Check(0xce820021u | (N << 10), std::rotr(A[0] ^ B[0], N),
+          std::rotr(A[1] ^ B[1], N));
+}
+
 TEST_F(A64NativeParity, VectorCryptoAndPermutations) {
   for (uint32_t Word :
        {0x5e0400ecu, 0x5e0411acu, 0x5e0421acu, 0x5e08316au, 0x5e28098du,
@@ -76,6 +114,23 @@ TEST_F(A64NativeParity, VectorCryptoAndPermutations) {
         0x0e20e0c6u, 0x4ee0e0c0u, 0x4ed02801u, 0x4ed06802u, 0x4e200842u,
         0x6e2058c6u, 0x6e288cc6u, 0x6eeb1cc5u, 0x4e31a8c0u, 0x0e012c00u})
     expectNative(Word);
+}
+
+TEST_F(A64NativeParity, ReplicateListsAndDestructiveImmediates) {
+  for (uint32_t Q : {0u, 1u << 30}) {
+    for (unsigned Size = 0; Size != 4; ++Size) {
+      for (uint32_t Base : {0x0d40c01fu, 0x0d60c01fu, 0x0d40e01fu, 0x0d60e01fu})
+        for (uint32_t Post : {0u, 0x00820000u, 0x009f0000u})
+          expectNative(Base | Q | (Size << 10) | Post);
+      if (Q || Size != 3)
+        expectNative(0x2e228420u | Q | (Size << 22)); // SUB
+    }
+    for (unsigned Mode = 1; Mode < 12; Mode += 2)
+      expectNative(0x0f000420u | (Mode << 12) | Q); // ORR (immediate)
+    for (uint32_t Base : {0x2e229c20u, 0x2e621c20u, 0x2ea21c20u})
+      expectNative(Base | Q); // PMUL, BSL, BIT
+  }
+  expectNative(0xce3623f4u); // BCAX
 }
 
 TEST_F(A64NativeParity, VectorOperandsAndWriteback) {

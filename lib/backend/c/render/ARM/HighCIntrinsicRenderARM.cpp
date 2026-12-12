@@ -24,6 +24,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
@@ -890,6 +891,34 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
   }
   if (!aarch64ExceptionReturnShapeIsValid(Id, Ops.size() + 1, ResultBytes))
     throw std::invalid_argument(kAArch64ExceptionReturnMalformed);
+  if (Id == I::A64_LsuiAtomic) {
+    const auto Word = Ops.size() >= 3 ? constantOperand(Ops[2]) : std::nullopt;
+    if (!Word || *Word > UINT32_MAX || OperandBytes.size() != Ops.size())
+      throw std::invalid_argument(AArch64LSUI::Malformed);
+    const AArch64LSUI Form{static_cast<uint32_t>(*Word)};
+    if (!Form.hasShape(Ops.size(), ResultBytes, OperandBytes[0],
+                       OperandBytes[1], OperandBytes[2],
+                       Ops.size() == 4 ? OperandBytes[3] : 0))
+      throw std::invalid_argument(AArch64LSUI::Malformed);
+    if (Form.base() == 31)
+      throw std::invalid_argument(AArch64LSUI::UnsupportedSP);
+    const std::string Type = Form.bytes() == 8 ? "uint64_t" : "uint32_t";
+    std::string Asm = "__asm__ volatile(\"" + Form.assembly(true) + "\" : ";
+    std::string Old;
+    if (!Form.discard()) {
+      Old = aarch64PAuthTemporary("__old",
+                                  {Ops[0], Ops[1], Form.tied() ? Ops[3] : ""});
+      Asm += "\"=r\"(" + Old + ")";
+    }
+    Asm += Form.tied() ? " : \"0\"((" : " : \"r\"((";
+    Asm += Type + ")(" + Ops[0] + ")), \"r\"((uintptr_t)(" + Ops[1] + "))";
+    if (Form.tied())
+      Asm += ", \"r\"((uint64_t)(" + Ops[3] + "))";
+    Asm += " : \"memory\")";
+    return Form.discard()
+               ? Asm
+               : "({ " + Type + " " + Old + "; " + Asm + "; " + Old + "; })";
+  }
   if (isAArch64ShadowCallStackAccess(Id)) {
     const bool Push = Id == I::A64_ShadowCallStackPush;
     if (Ops.size() != (Push ? 1 : 0) || ResultBytes != (Push ? 0 : 8) ||

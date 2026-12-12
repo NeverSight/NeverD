@@ -21,6 +21,7 @@
 #include "neverd/ir/X86/X87Value.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuthLoad.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
@@ -109,6 +110,21 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
          aarch64_sve::cpaOperation(
              static_cast<Intrinsic>(Op.Inputs[0].ConstVal))
              .has_value();
+}
+
+inline bool aarch64LSUIMedShapeIsValid(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) ||
+      Op.Inputs[0].ConstVal !=
+          static_cast<unsigned>(Intrinsic::A64_LsuiAtomic) ||
+      Op.NumInputs < 4 || !Op.Inputs[3].isConst() ||
+      Op.Inputs[3].ConstVal > UINT32_MAX || !Op.IntrinsicOutputs.empty() ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const AArch64LSUI Form{static_cast<uint32_t>(Op.Inputs[3].ConstVal)};
+  return Form.hasShape(Op.NumInputs - 1, Op.Output.Size, Op.Inputs[1].Size,
+                       Op.Inputs[2].Size, Op.Inputs[3].Size,
+                       Op.NumInputs == 5 ? Op.Inputs[4].Size : 0) &&
+         Form.ordering() == Op.MemoryOrdering;
 }
 
 inline bool aarch64AddressMemoryMedShapeIsValid(const MedOp &Op) {
@@ -744,6 +760,10 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   // The argument registers remain live; outgoing stack slots still need proof.
   if (isAArch64ShadowCallStackAccess(Id))
     return !RegistersOnly;
+  // An LSUI operation can write a stack argument, but only the explicit
+  // destination changes register setup.
+  if (Id == Intrinsic::A64_LsuiAtomic)
+    return !RegistersOnly || !aarch64LSUIMedShapeIsValid(Op);
   // Both Linux patch selectors define only their explicit temporary.
   if (Id == Intrinsic::A64_LinuxAlternativeApplied)
     return false;

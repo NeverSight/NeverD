@@ -215,6 +215,9 @@ inline bool decodeControlFlow(uint32_t Word, va_t Addr, cs_insn &Insn,
   unsigned Id;
   unsigned Imm = (Word >> 5) & 0xffffu;
   switch (Word & 0xffe0001fu) {
+  case 0xd4400000u:
+    Id = AARCH64_INS_HLT;
+    break;
   case 0xd4200000u:
     Id = AARCH64_INS_BRK;
     break;
