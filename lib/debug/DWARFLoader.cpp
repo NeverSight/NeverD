@@ -15,6 +15,7 @@
 #include "neverd/debug/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -335,6 +336,8 @@ struct DWARFDebugContext::Impl {
   std::map<va_t, FunctionSym> FuncMap;
   std::vector<FunctionSym> FuncList;
   std::map<va_t, AuthenticatedReturnValueState> ReturnValueStates;
+  /// Entries queried after loading, guarded by ContextMutex.
+  mutable std::map<va_t, std::optional<GoMixedResultLayout>> GoMixedResults;
   std::map<va_t, std::vector<AuthenticatedRecordParameter>> RecordParameters;
   llvm::Triple::ArchType MachineArch = llvm::Triple::UnknownArch;
 
@@ -443,12 +446,17 @@ struct DWARFDebugContext::Impl {
   std::optional<std::pair<TypeRef, AuthenticatedReturnValueState>>
   goReturnValue(llvm::DWARFDie Die, va_t Entry,
                 RecordSignatureTypes &Records) const;
+  std::optional<GoMixedResultLayout>
+  goMixedResultLayout(llvm::DWARFDie Die) const;
   std::vector<Location> decodeLocations(llvm::DWARFDie Die,
                                         llvm::dwarf::Attribute Attr,
                                         llvm::DWARFUnit *Unit,
                                         bool IsFrameBase) const;
   VariableExtentLookup lookupLocal(va_t FuncAddr, va_t UsePC, int64_t Offset,
                                    StackCoordinate Coordinate) const;
+  /// Read the subprogram with only its current unit resident. The caller
+  /// holds ContextMutex for the lifetime of the returned DIE.
+  llvm::DWARFDie functionDie(const FunctionInfo &Function) const;
   /// The subprogram's locals. The caller holds ContextMutex.
   const std::vector<LocalObject> &localsFor(va_t Entry,
                                             const FunctionInfo &Function) const;
@@ -2020,6 +2028,87 @@ DWARFDebugContext::Impl::goReturnValue(llvm::DWARFDie Die, va_t Entry,
   return std::pair{std::move(Return), State};
 }
 
+std::optional<GoMixedResultLayout>
+DWARFDebugContext::Impl::goMixedResultLayout(llvm::DWARFDie Die) const {
+  if (!Die.isValid() || !ofGoUnit(Die) || !goRegisterABIUnit(Die) ||
+      Die.getDwarfUnit()->getAddressByteSize() != 8 ||
+      !llvm::StringRef(
+           Die.getDeclFile(
+               llvm::DILineInfoSpecifier::FileLineInfoKind::RawValue))
+           .ends_with(".go"))
+    return std::nullopt;
+
+  // An out-of-line copy may describe only the values it keeps; the
+  // abstract subprogram describes all the parameters in declaration order.
+  if (Die.find(llvm::dwarf::DW_AT_abstract_origin))
+    Die = Die.getAttributeValueAsReferencedDie(
+        llvm::dwarf::DW_AT_abstract_origin);
+  if (!Die.isValid() || Die.find(llvm::dwarf::DW_AT_specification))
+    return std::nullopt;
+  const size_t BankSize = goIntegerArgumentRegisters(Arch::X64).size();
+  const unsigned Word = Die.getDwarfUnit()->getAddressByteSize();
+  GoMixedResultLayout Layout;
+  bool AtResults = false;
+  for (llvm::DWARFDie Parameter : Die.children()) {
+    if (Parameter.getTag() == llvm::dwarf::DW_TAG_unspecified_parameters)
+      return std::nullopt;
+    if (Parameter.getTag() != llvm::dwarf::DW_TAG_formal_parameter)
+      continue;
+    const auto Out = llvm::dwarf::toUnsigned(
+        Parameter.findRecursively(llvm::dwarf::DW_AT_variable_parameter));
+    if (!Out || *Out > 1 || (!*Out && AtResults))
+      return std::nullopt;
+    AtResults |= *Out != 0;
+    const llvm::DWARFDie Type = unqualifiedType(declaredTypeDie(Parameter));
+    if (!Type.isValid())
+      return std::nullopt;
+    const auto Scalar = classifyReturnValue(Type);
+    if (Scalar.Kind == AuthenticatedReturnKind::Integer ||
+        Scalar.Kind == AuthenticatedReturnKind::Pointer) {
+      if (!llvm::isPowerOf2_64(Scalar.Size) || Scalar.Size > Word ||
+          (Scalar.Kind == AuthenticatedReturnKind::Pointer &&
+           Scalar.Size != Word))
+        return std::nullopt;
+      auto &Bank = AtResults ? Layout.RegisterResults : Layout.RegisterInputs;
+      if (Bank.size() == BankSize)
+        return std::nullopt;
+      Bank.push_back(Scalar.Size);
+      continue;
+    }
+    if (!AtResults || Layout.StackResultBytes ||
+        (Type.getTag() != llvm::dwarf::DW_TAG_structure_type &&
+         Type.getTag() != llvm::dwarf::DW_TAG_array_type))
+      return std::nullopt;
+    ValueLayout Fields;
+    const auto Shape = layOut(Type, 0, 0, Fields);
+    if (!Shape || !Shape->Align || Shape->Align > Word ||
+        Shape->Bytes <= BankSize * Word || Shape->Bytes % Word ||
+        Shape->Bytes > UINT32_MAX || !Fields.LeavesKnown ||
+        Fields.Leaves.size() <= BankSize)
+      return std::nullopt;
+    // More integer scalars than the whole result bank force the aggregate
+    // onto the stack. A large floating point record can fit its own bank.
+    uint64_t End = 0;
+    for (const NdScalarLeaf &Field : Fields.Leaves) {
+      if (Field.Floating || !llvm::isPowerOf2_64(Field.Size) ||
+          Field.Size > Word || Field.Offset < End)
+        return std::nullopt;
+      End = uint64_t(Field.Offset) + Field.Size;
+    }
+    Layout.StackResultBytes = static_cast<uint32_t>(Shape->Bytes);
+  }
+  if (!Layout.StackResultBytes || Layout.RegisterResults.empty())
+    return std::nullopt;
+  uint64_t FrameBytes = Layout.StackResultBytes;
+  for (const uint16_t Width : Layout.RegisterInputs)
+    FrameBytes = llvm::alignTo(FrameBytes, Width) + Width;
+  FrameBytes = llvm::alignTo(FrameBytes, Word);
+  if (FrameBytes > UINT32_MAX)
+    return std::nullopt;
+  Layout.ArgumentFrameBytes = static_cast<uint32_t>(FrameBytes);
+  return Layout;
+}
+
 std::vector<DWARFDebugContext::Impl::Location>
 DWARFDebugContext::Impl::decodeLocations(llvm::DWARFDie Die,
                                          llvm::dwarf::Attribute Attr,
@@ -2509,23 +2598,17 @@ void DWARFDebugContext::Impl::parseCompileUnits(
     DwarfCtx = std::move(Fresh);
 }
 
-const std::vector<DWARFDebugContext::Impl::LocalObject> &
-DWARFDebugContext::Impl::localsFor(va_t Entry,
-                                   const FunctionInfo &Function) const {
-  if (CachedLocalValid && CachedLocalEntry == Entry)
-    return CachedLocals;
-  CachedLocals.clear();
-  CachedLocalEntry = Entry;
-  CachedLocalValid = true;
+llvm::DWARFDie
+DWARFDebugContext::Impl::functionDie(const FunctionInfo &Function) const {
   if (!Function.HasLocalDie || !Object)
-    return CachedLocals;
+    return {};
   if (!LocalUnitReady || LocalUnitIndex != Function.LocalUnitIndex ||
       !LocalCtx || !LocalUnit) {
     LocalCtx = llvm::DWARFContext::create(*Object);
     LocalUnit = nullptr;
     LocalUnitReady = false;
     if (!LocalCtx)
-      return CachedLocals;
+      return {};
     unsigned Seen = 0;
     for (auto &CU : LocalCtx->compile_units()) {
       if (Seen++ != Function.LocalUnitIndex)
@@ -2537,9 +2620,19 @@ DWARFDebugContext::Impl::localsFor(va_t Entry,
     }
   }
   if (!LocalUnit)
+    return {};
+  return LocalUnit->getDIEForOffset(Function.LocalDieOffset);
+}
+
+const std::vector<DWARFDebugContext::Impl::LocalObject> &
+DWARFDebugContext::Impl::localsFor(va_t Entry,
+                                   const FunctionInfo &Function) const {
+  if (CachedLocalValid && CachedLocalEntry == Entry)
     return CachedLocals;
-  const llvm::DWARFDie Die =
-      LocalUnit->getDIEForOffset(Function.LocalDieOffset);
+  CachedLocals.clear();
+  CachedLocalEntry = Entry;
+  CachedLocalValid = true;
+  const llvm::DWARFDie Die = functionDie(Function);
   if (!Die.isValid())
     return CachedLocals;
   parseFunctionLocals(Die, Function.Ranges, CachedLocals);
@@ -2976,6 +3069,23 @@ DWARFDebugContext::resolveAuthenticatedRecordParameters(va_t Entry) const {
   for (const auto &Parameter : It->second)
     if (!Registers.insert(Parameter.Register).second)
       return {};
+  return It->second;
+}
+
+std::optional<GoMixedResultLayout>
+DWARFDebugContext::resolveGoMixedResultLayout(va_t Entry) const {
+  if (!hasAuthenticatedFunctionSignatures() ||
+      PImpl->MachineArch != llvm::Triple::x86_64 || !PImpl->Object->isELF() ||
+      PImpl->SubprogramExtents.isAmbiguous(Entry))
+    return std::nullopt;
+  const auto Function = PImpl->Functions.find(Entry);
+  if (Function == PImpl->Functions.end() || !Function->second.HasLocalDie)
+    return std::nullopt;
+  std::lock_guard<std::mutex> Guard(PImpl->ContextMutex);
+  const auto [It, Inserted] = PImpl->GoMixedResults.try_emplace(Entry);
+  if (Inserted)
+    It->second =
+        PImpl->goMixedResultLayout(PImpl->functionDie(Function->second));
   return It->second;
 }
 

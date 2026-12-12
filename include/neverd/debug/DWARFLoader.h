@@ -159,6 +159,8 @@ public:
   bool hasAuthenticatedObjectExtents() const override;
   std::vector<AuthenticatedRecordParameter>
   resolveAuthenticatedRecordParameters(va_t Entry) const override;
+  std::optional<GoMixedResultLayout>
+  resolveGoMixedResultLayout(va_t Entry) const override;
   bool hasInfo() const override;
 
   /// Runs \p Use on the DWARF this context read, for a reader that walks

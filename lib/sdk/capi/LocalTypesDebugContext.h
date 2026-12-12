@@ -154,6 +154,10 @@ public:
   resolveAuthenticatedReturnValueState(va_t Addr) const override {
     return Inner.resolveAuthenticatedReturnValueState(Addr);
   }
+  std::optional<GoMixedResultLayout>
+  resolveGoMixedResultLayout(va_t Entry) const override {
+    return Inner.resolveGoMixedResultLayout(Entry);
+  }
   bool hasAuthenticatedObjectExtents() const override {
     return Inner.hasAuthenticatedObjectExtents();
   }

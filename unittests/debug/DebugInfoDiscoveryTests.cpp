@@ -1358,6 +1358,9 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
           {{DW_AT_name, DW_FORM_string},
            {DW_AT_variable_parameter, DW_FORM_flag},
            {DW_AT_type, DW_FORM_ref4}});
+  declare(7, DW_TAG_array_type, true,
+          {{DW_AT_byte_size, DW_FORM_data1}, {DW_AT_type, DW_FORM_ref4}});
+  declare(8, DW_TAG_subrange_type, false, {{DW_AT_count, DW_FORM_data1}});
   appendULEB(Abbrev, 0);
 
   std::vector<uint8_t> Info;
@@ -1384,6 +1387,22 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
   appendULEB(Info, 3);
   text("string");
   Info.push_back(16);
+  const uint32_t Float = here();
+  appendULEB(Info, 2);
+  text("float64");
+  Info.push_back(8);
+  Info.push_back(DW_ATE_float);
+  const auto array = [&](uint32_t Element) {
+    const uint32_t Offset = here();
+    appendULEB(Info, 7);
+    Info.push_back(184);
+    appendU32LE(Info, Element);
+    appendULEB(Info, 8);
+    Info.push_back(23);
+    Info.push_back(0);
+    return Offset;
+  };
+  const uint32_t IntegerArray = array(Int), FloatArray = array(Float);
   // File 1 is Go source, 2 assembly, and 3 what the compiler generates.
   uint64_t Next = 0x1000;
   const auto function = [&](llvm::StringRef Name, uint8_t File) {
@@ -1423,6 +1442,19 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
   result("~r0", Int);
   result("~r1", Int);
   Info.push_back(0);
+  const auto mixed = [&](llvm::StringRef Name, bool Two, uint32_t Stack) {
+    function(Name, 1);
+    input("a", {DW_OP_reg0});
+    input("b", {DW_OP_reg3});
+    result("~r0", Int);
+    if (Two)
+      result("~r1", Int);
+    result(Two ? "~r2" : "~r1", Stack);
+    Info.push_back(0);
+  };
+  mixed("main.mixedOne", false, IntegerArray);
+  mixed("main.mixedTwo", true, IntegerArray);
+  mixed("main.floatAggregate", true, FloatArray);
   function("runtime.asm", 2);
   Info.push_back(0);
   function("type:.eq.main.T", 3);
@@ -2358,6 +2390,30 @@ TEST(DWARFGoSignatures, ARegisterABIResultIsTheReturnValue) {
   }
   EXPECT_TRUE(Go.ByName.at("main.text").Params.empty());
   EXPECT_TRUE(Go.ByName.at("main.two").Params.empty());
+}
+
+TEST(DWARFGoSignatures, EqualInputAndFrameSizesHaveDistinctResultRegisters) {
+  const GoDWARFFunctions Go = loadGoDWARFFixture(/*RegisterABI=*/true);
+  ASSERT_NE(Go.Context, nullptr);
+  for (const auto &[Name, Results] :
+       {std::pair{"main.mixedOne", 1u}, std::pair{"main.mixedTwo", 2u}}) {
+    SCOPED_TRACE(Name);
+    const va_t Entry = Go.ByName.at(Name).Addr;
+    const auto Layout = Go.Context->resolveGoMixedResultLayout(Entry);
+    ASSERT_TRUE(Layout);
+    EXPECT_EQ(Layout->RegisterInputs, (std::vector<uint16_t>{8, 8}));
+    EXPECT_EQ(Layout->RegisterResults, (std::vector<uint16_t>(Results, 8)));
+    EXPECT_EQ(Layout->StackResultOffset, 0u);
+    EXPECT_EQ(Layout->StackResultBytes, 184u);
+    EXPECT_EQ(Layout->ArgumentFrameBytes, 200u);
+    EXPECT_FALSE(Go.Context->resolveGoMixedResultLayout(Entry + 1));
+  }
+  EXPECT_FALSE(Go.Context->resolveGoMixedResultLayout(
+      Go.ByName.at("main.floatAggregate").Addr));
+  const GoDWARFFunctions ABI0 = loadGoDWARFFixture(/*RegisterABI=*/false);
+  ASSERT_NE(ABI0.Context, nullptr);
+  EXPECT_FALSE(ABI0.Context->resolveGoMixedResultLayout(
+      ABI0.ByName.at("main.mixedOne").Addr));
 }
 
 TEST(DWARFGoSignatures, AStackABIFunctionReturnsNoRegisterValue) {

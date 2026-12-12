@@ -15,6 +15,7 @@
 #define NEVERD_DEBUG_DEBUGCONTEXT_H
 
 #include "neverd/Common.h"
+#include "neverd/debug/GoMixedResultLayout.h"
 #include "neverd/ir/SourceTypeHint.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/support/LoadProgress.h"
@@ -410,6 +411,14 @@ public:
   /// authenticating argument signatures or object extents.
   virtual bool hasAuthenticatedReturnDeclarations() const {
     return hasAuthenticatedFunctionSignatures();
+  }
+
+  /// The Go register ABI placement of a source function at this exact entry,
+  /// where authenticated type information describes one large stack result
+  /// alongside scalar register results.
+  virtual std::optional<GoMixedResultLayout>
+  resolveGoMixedResultLayout(va_t) const {
+    return std::nullopt;
   }
 };
 
