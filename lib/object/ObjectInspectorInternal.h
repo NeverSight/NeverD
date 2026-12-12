@@ -18,6 +18,7 @@
 #include "llvm/Object/Binary.h"
 #include "llvm/Support/Error.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -139,7 +140,7 @@ private:
   llvm::json::Array Diagnostics, Tables;
   uint64_t Matches = 0;
   std::vector<Field> Rows;
-  std::vector<size_t> RowHeap;
+  std::vector<std::size_t> RowHeap;
   bool HasTable = false;
 };
 
