@@ -2204,6 +2204,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   struct CallUse {
     uint16_t ResultBytes = 0;
     bool IntegerCallsOnly = true;
+    bool Win64WordPairCallsOnly = true;
   };
   std::map<std::string, CallUse> CallUses;
   const bool Win64 =
@@ -2248,6 +2249,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                     "HighC callees disagree on MIPS instruction mode");
             }
           CallUse &Use = CallUses[Name];
+          Use.Win64WordPairCallsOnly &= E.Win64WordPairCall;
           if (Win64 && Use.IntegerCallsOnly)
             Use.IntegerCallsOnly = c_detail::isWin64IntegerCall(E);
           uint16_t &Bytes = Use.ResultBytes;
@@ -2850,6 +2852,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         OS << "\")";
       }
       OS << ";" << LinkComment << "\n";
+    } else if (const auto Use = CallUses.find(Name);
+               Win64 && Use != CallUses.end() &&
+               Use->second.Win64WordPairCallsOnly) {
+      OS << "extern unsigned __int128 __attribute__((swiftcall)) " << Declared
+         << "(uint64_t)" << LinkLabel << ";" << LinkComment << "\n";
     } else if (!ConflictingSourceNativeSignatures.count(Name) &&
                !ConflictingDebugExternSigs.count(Name) &&
                DebugExternSigs.count(Name)) {

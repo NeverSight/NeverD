@@ -6847,6 +6847,20 @@ std::string LLVMCWriter::indirectCalleeType(const llvm::CallBase &Call,
           "unsupported preserved indirect-call convention");
     break;
   }
+  if (Call.hasFnAttr(LLVMWin64WordPairCall)) {
+    const auto *Pair = llvm::dyn_cast<llvm::StructType>(Type->getReturnType());
+    if (Opts.TheArch != Arch::X64 || Opts.Format != BinaryFormat::COFF ||
+        (Call.getCallingConv() != llvm::CallingConv::C &&
+         Call.getCallingConv() != llvm::CallingConv::Win64) ||
+        !Pair || Pair->getNumElements() != 2 ||
+        !Pair->getElementType(0)->isIntegerTy(64) ||
+        !Pair->getElementType(1)->isIntegerTy(64) || Type->isVarArg() ||
+        Type->getNumParams() != 1 ||
+        (!Type->getParamType(0)->isIntegerTy(64) &&
+         !Type->getParamType(0)->isPointerTy()))
+      throw std::runtime_error("invalid Win64 register-pair call signature");
+    Convention = "__attribute__((swiftcall)) ";
+  }
   // A typed member's callee takes its type's parameters, which its calls
   // pass (printedCallArgLimit).
   unsigned Params = Type->getNumParams();
@@ -7417,6 +7431,9 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
         CalleeName = aarch64PAuthRawCalleeC(CalleeName);
     }
   }
+  if (Call.getCalledFunction() && Call.hasFnAttr(LLVMWin64WordPairCall))
+    CalleeName = "((" + indirectCalleeType(Call, /*Strict=*/false) + ")" +
+                 CalleeName + ")";
   if (Call.getCalledFunction() &&
       isX86FastFailName(Call.getCalledFunction()->getName())) {
     CalleeName = "__fastfail";

@@ -173,6 +173,8 @@ struct HighExpr {
   /// MedOp::VariadicVectorCount: the vector registers a call to a variadic
   /// callee loads (System V's AL), or a negative value for none.
   int8_t VariadicVectorCount = -1;
+  /// A native Win64 word argument and register-pair result, proved in MedIR.
+  bool Win64WordPairCall = false;
   std::shared_ptr<const SourceCallTypeHint> SourceCallHint;
   /// Complete scalar C projection of an omitted callee, owned by module call
   /// recovery. Its explicit result-buffer parameter is not a native ABI claim.

@@ -25,6 +25,29 @@ inline bool isWholeIntegerReturnPair(llvm::ArrayRef<MedReturnReg> Fields,
          Fields[0].Size == TRI.PointerSize && Fields[1].Size == TRI.PointerSize;
 }
 
+/// The bounded callee summary places its only input word in RCX, with
+/// no vector or stack inputs. Analyst, variadic and non-platform calls
+/// retain their own contracts.
+inline bool hasSingleWin64WordArgument(const MedOp &Call) {
+  return Call.Opcode == NdOp::CALL && Call.NumInputs == 2 &&
+         Call.Inputs[0].isConst() && Call.Inputs[1].Size == sizeof(uint64_t) &&
+         Call.RegisterContract == CallRegisterContract::Platform &&
+         !Call.SourceCallHint && !Call.ScalarCallSignature &&
+         Call.CalleeRegisterArgs == 1 && Call.CalleeVectorArgs == 0 &&
+         Call.CalleeStackArgs == 0 && Call.CalleeVariadicFrom < 0 &&
+         Call.CalleeVariadicRegisterFrom < 0;
+}
+
+/// A native x64 Windows function called with a word in RCX, whose proven
+/// result occupies RAX and RDX. Clang's swiftcall carrier for this exact
+/// scalar signature uses those registers and the Win64 home area.
+inline bool isWin64WordPairCall(const MedOp &Call, Arch A, BinaryFormat F) {
+  return A == Arch::X64 && F == BinaryFormat::COFF &&
+         hasSingleWin64WordArgument(Call) && Call.RegisterReturnFields &&
+         isWholeIntegerReturnPair(*Call.RegisterReturnFields,
+                                  getTargetRegInfo(A));
+}
+
 /// The whole register's join supplies an aggregate return field. Narrow
 /// read views may coexist in any order, but do not replace the other bytes.
 /// The caller checks the field width and incoming definitions separately.

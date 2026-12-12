@@ -25,6 +25,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
+#include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -225,6 +226,8 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
               Image ? Image->abiFormat() : BinaryFormat::Unknown))
         CallExpr->FloatingCallSignature =
             std::make_shared<FloatingCallArguments>(std::move(*Signature));
+  CallExpr->Win64WordPairCall = isWin64WordPairCall(
+      CurOp, TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   CallExpr->DoesNotReturn = CurOp.DoesNotReturn;
   const bool X87Result =
       CurOp.Output.Kind == MedVar::Reg && CurOp.Output.Size == 10 &&

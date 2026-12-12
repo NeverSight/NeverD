@@ -6445,6 +6445,14 @@ call gives it RDX is proven. A routine one of whose paths leaves RDX
 unwritten, a Rust `None` among them, keeps the single register and its calls
 do not change, and so does Go code, whose results Go's internal ABI gives.
 The 8 Rust Windows images lose 776 placeholders and no other output changes.
+A selected Win64 caller can establish the same pair for an omitted native
+callee. Its call summary must place one eight-byte input in RCX and count
+zero vector and stack arguments. The bounded callee reader then proves the
+two result writes on every return. Both C writers use Clang's `swiftcall`
+function-pointer type for this physical signature. On x64 Windows it keeps
+the Win64 home area and register preservation mask, and returns the two
+words in RAX and RDX. This also carries Rust's panic payload through the
+normal return of a catch funclet's exception bridge.
 An arm64 routine whose callers read X0 and X1 returns that record where
 every return writes both (`recoverStructReturnFromBody`). One that returns
 what its call of another returned in X1, as gimli's `Object::section` returns

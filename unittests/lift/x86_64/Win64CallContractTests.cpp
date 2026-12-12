@@ -36,6 +36,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
@@ -8527,6 +8528,79 @@ TEST(Win64CallContract, RegisterQueryWindowsSourceCompilesWithItsHeaders) {
       ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions));
     } else
       ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+    source_call_execution_test::checkSyntax(
+        Source, {"--target=x86_64-pc-windows-msvc", "-ffreestanding"});
+  }
+}
+
+TEST(Win64CallContract, ASelectedCallerUsesTheOmittedRoutinesWin64WordPair) {
+  constexpr va_t Pair = Text + 0x30;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  // Save the input pointer across an observable call, then return its two
+  // words in RAX:RDX. The retained caller passes it in RCX and adds both.
+  std::vector<uint8_t> Producer = {0x56,                   // push rsi
+                                   0x48, 0x83, 0xEC, 0x20, // sub rsp, 32
+                                   0x48, 0x89, 0xCE};      // mov rsi, rcx
+  const auto Observe = throughSlot(Pair + Producer.size(), slot(0));
+  Producer.insert(Producer.end(), Observe.begin(), Observe.end());
+  Producer.insert(Producer.end(), {0x48, 0x8B, 0x06,       // mov rax,[rsi]
+                                   0x48, 0x8B, 0x56, 0x08, // mov rdx,[rsi+8]
+                                   0x48, 0x83, 0xC4, 0x20, 0x5E, 0xC3});
+  put(Code, Pair, Producer);
+  std::vector<uint8_t> Use = {0x48, 0x83, 0xEC, 0x28, 0xE8};
+  const auto Displacement = rel32(Text + Use.size() + 4, Pair);
+  Use.insert(Use.end(), Displacement.begin(), Displacement.end());
+  Use.insert(Use.end(), {0x48, 0x01, 0xD0, // add rax, rdx
+                         0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Text, Use);
+  const auto Image =
+      makeImage(std::move(Code), {{Text, "use_pair"}, {Pair, "pair"}},
+                {"neverd_test_observe"});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text};
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const MedOp *Call = nullptr;
+    for (const MedBlock &Block : Result.MedFuncs[0].Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+            Op.Inputs[0].ConstVal == Pair)
+          Call = &Op;
+    ASSERT_NE(Call, nullptr);
+    ASSERT_TRUE(isWin64WordPairCall(*Call, Image.Arch, Image.Format));
+    EXPECT_FALSE(isWin64WordPairCall(*Call, Arch::X64, BinaryFormat::ELF));
+    EXPECT_FALSE(isWin64WordPairCall(*Call, Arch::AArch64, BinaryFormat::COFF));
+    MedOp Other = *Call;
+    Other.CalleeVectorArgs = 1;
+    EXPECT_FALSE(isWin64WordPairCall(Other, Image.Arch, Image.Format));
+    Other = *Call;
+    Other.CalleeStackArgs = 1;
+    EXPECT_FALSE(isWin64WordPairCall(Other, Image.Arch, Image.Format));
+    Other = *Call;
+    Other.CalleeRegisterArgs = -1;
+    EXPECT_FALSE(isWin64WordPairCall(Other, Image.Arch, Image.Format));
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    if (LLVM) {
+      ASSERT_TRUE(Result.LlvmModule);
+      ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions));
+    } else {
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    }
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    EXPECT_NE(Source.find("__attribute__((swiftcall))"), std::string::npos)
+        << Source;
     source_call_execution_test::checkSyntax(
         Source, {"--target=x86_64-pc-windows-msvc", "-ffreestanding"});
   }

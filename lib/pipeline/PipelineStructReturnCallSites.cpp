@@ -145,6 +145,8 @@ std::vector<MedOp> registerRecordExtracts(
   return Extracts;
 }
 
+} // namespace
+
 /// Every direct call of a function of this module whose register record is
 /// proven (MedFunc::MultiReturn) returns that record, wherever its caller
 /// reads the results.  modelCallStructReturn remodels only a call whose own
@@ -152,9 +154,12 @@ std::vector<MedOp> registerRecordExtracts(
 /// (`x = c ? g(a) : h(b);`), which then read what the call clobbered.  A
 /// call already remodeled writes a temp; one whose result register is no
 /// field of the record is left alone, since no field defines its reads.
-void materializeRecordCallSites(PipelineResult &Result,
-                                const TargetRegInfo &TRI) {
+void materializeX64RecordCallSites(
+    PipelineResult &Result, const TargetRegInfo &TRI,
+    const std::map<va_t, std::vector<MedReturnReg>> &Omitted) {
   std::map<va_t, const std::vector<MedReturnReg> *> Records;
+  for (const auto &[Entry, Shape] : Omitted)
+    Records.emplace(Entry, &Shape);
   for (const MedFunc &MF : Result.MedFuncs)
     if (MF.MultiReturn.size() >= 2)
       Records.emplace(MF.Entry, &MF.MultiReturn);
@@ -171,6 +176,8 @@ void materializeRecordCallSites(PipelineResult &Result,
           continue;
         const auto It = Records.find(Op.Inputs[0].ConstVal);
         if (It == Records.end() ||
+            (Omitted.count(Op.Inputs[0].ConstVal) &&
+             !hasSingleWin64WordArgument(Op)) ||
             llvm::none_of(*It->second, [&](const MedReturnReg &F) {
               return F.RegOff == Op.Output.RegOff &&
                      (F.Size ? F.Size : 8) == Op.Output.Size;
@@ -187,8 +194,6 @@ void materializeRecordCallSites(PipelineResult &Result,
       }
   }
 }
-
-} // namespace
 
 std::vector<InPlaceRecordCall>
 inPlaceRecordCalls(const MedFunc &Caller,
@@ -278,7 +283,7 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
                                            PipelineResult &Result) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   if (Img.Arch == Arch::X64) {
-    materializeRecordCallSites(Result, TRI);
+    materializeX64RecordCallSites(Result, TRI, {});
     return;
   }
   if (Img.Arch == Arch::AArch64 && TRI.PointerSize == 8) {

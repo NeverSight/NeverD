@@ -2423,6 +2423,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
     ItaniumCallOutsideBridge = E.CallSiteAddr;
+  if (E.Win64WordPairCall && !calledDefinition(E)) {
+    if (Opts.TheArch != Arch::X64 || Opts.Format != BinaryFormat::COFF ||
+        E.Operands.size() != 1 || !E.Operands.front())
+      throw std::runtime_error("invalid Win64 register-pair call signature");
+    return "((unsigned __int128 (__attribute__((swiftcall)) *)(uint64_t))(void "
+           "*)" +
+           callIdentifier(E) + ")((uint64_t)(" + exprStr(*E.Operands[0]) + "))";
+  }
   // A call that hands its callee result storage in X8 as native code does,
   // unless the source states the call (renderSourceCallExpr).
   if (E.IndirectResultArgument && E.IntrinsicId == Intrinsic::None &&
@@ -4327,6 +4335,10 @@ HighCWriter::debugFunctionCalled(const HighExpr &E) const {
 }
 
 std::optional<FunctionSym> HighCWriter::debugCallee(const HighExpr &E) const {
+  // A PDB compiled with Rust line tables can give every routine void ().
+  // The proven external call has its physical argument and result types.
+  if (E.Win64WordPairCall && !calledDefinition(E))
+    return std::nullopt;
   if (const auto Found = VirtualCallees.find(&E);
       Found != VirtualCallees.end() && Found->second.Compatible)
     return Found->second.Function;
@@ -4900,6 +4912,8 @@ void HighCWriter::collectCtorSourceNames(const HighFunc &Func) {
 TypeRef HighCWriter::knownCallReturnType(const HighExpr &E) const {
   if (E.Kind != ExprKind::Call || E.IntrinsicId != Intrinsic::None)
     return {};
+  if (E.Win64WordPairCall && !calledDefinition(E))
+    return E.Type;
   if (E.SourceCallHint &&
       E.SourceCallHint->CallKind == SourceCallTypeHint::Kind::Analyst)
     return callResultType(E);

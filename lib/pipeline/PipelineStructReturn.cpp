@@ -10,6 +10,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "PipelineCallAbiDetail.h"
 #include "PipelineReturnModelingDetail.h"
 
 #include "neverd/ir/TargetRegInfo.h"
@@ -319,7 +320,12 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
       for (const MedOp &Op : Block.Ops)
         if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
             Op.Inputs[0].isConst() && Op.Output.Kind == MedVar::Reg &&
-            !Op.SourceCallHint && ByEntry.count(Op.Inputs[0].ConstVal))
+            !Op.SourceCallHint &&
+            (ByEntry.count(Op.Inputs[0].ConstVal) ||
+             (hasSingleWin64WordArgument(Op) &&
+              !Img.findImportAt(Op.Inputs[0].ConstVal) &&
+              !Result.CallPrototypeArguments.count(Op.Inputs[0].ConstVal) &&
+              !Result.CallUserPrototypes.count(Op.Inputs[0].ConstVal))))
           Targets.emplace(Op.CallSiteId, Op.Inputs[0].ConstVal);
     if (Targets.empty())
       continue;
@@ -356,6 +362,23 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
             Target != Targets.end() && IsRead(Identity(Clobber.Value)))
           Read.insert(Target->second);
   }
+  if (Read.empty())
+    return;
+  // A selected function can call an image routine whose body it does not
+  // emit. The bounded reader proves its fields on every return, just as for
+  // a retained body. Neither field can be an unchanged incoming argument.
+  std::map<va_t, std::vector<MedReturnReg>> Omitted;
+  for (auto It = Read.begin(); It != Read.end();) {
+    if (ByEntry.count(*It)) {
+      ++It;
+    } else {
+      Omitted.emplace(*It, Pair);
+      It = Read.erase(It);
+    }
+  }
+  confirmOmittedStructReturns(Img, Result, Omitted, {});
+  if (!Omitted.empty())
+    materializeX64RecordCallSites(Result, TRI, Omitted);
   if (Read.empty())
     return;
   // The routines whose calls give \p MF's returns their RDX: the calls the

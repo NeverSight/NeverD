@@ -38,6 +38,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/low/X86/X87ImportCall.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariadicArguments.h"
@@ -2217,6 +2218,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         CalleeTy, Callable, CoercedArgs, AuthenticationBundles,
         CalleeTy->getReturnType()->isVoidTy() ? "" : "call");
     Call->setCallingConv(Callee->getCallingConv());
+    if (Callee->isDeclaration() &&
+        isWin64WordPairCall(Op, TargetArch, TargetFormat))
+      Call->addFnAttr(llvm::Attribute::get(*Ctx, LLVMWin64WordPairCall));
     // The call hands its callee result storage in X8, which a native callee
     // takes in that register (stateAArch64IndirectResults).
     if (CI && CI->IndirectResultArgument && TargetArch == Arch::AArch64)
