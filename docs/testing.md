@@ -16732,8 +16732,9 @@ signatures) and `NeverDArm64LinuxKallsyms` (table layouts, address origins
 and MOPS). The Calls group includes legacy warning arguments, observable
 frame links, ThinLTO queue helpers, idle poll literal widths and nested
 callback joins with and without a post-call w2 write. Kallsyms checks
-versioned scheduler signatures, text-only BUG/WARN
-evidence and the boot clearing loop in Images without an allocation size.
+versioned scheduler signatures, the masked preemption argument at the
+RCU call site, text-only BUG/WARN evidence and the boot clearing loop
+in Images without an allocation size.
 Running `scripts/tests/test_arm64_linux_alternatives.py` with only
 `--neverd` still runs every group. The fixtures need no external kernel.
 

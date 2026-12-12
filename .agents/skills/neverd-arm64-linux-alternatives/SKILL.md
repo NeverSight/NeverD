@@ -290,7 +290,12 @@ Compare `__schedule`, `finish_task_switch` and `rcu_note_context_switch`
 at the same release. Check the 3.18/3.19 change in the
 [run queue argument](https://github.com/torvalds/linux/blob/v3.19/kernel/sched/core.c),
 then the preempt flag and mode transitions. Check signedness on declarations
-as well as definitions. On text-only builds, compare the numeric banner
+as well as definitions. Inspect the actual calls as well: a declaration
+and a compilable error expression can hide a missing side effect. Reject
+`bad source call` and check that a masked byte passed from `__schedule` to
+`rcu_note_context_switch` still reaches the helper exactly once. Compare
+the byte before and after C's integer promotions, not just the type of the
+printed arithmetic. On text-only builds, compare the numeric banner
 to the release, version and machine in the UTS record; neither a string
 literal nor the filename establishes the ABI. Keep decimal ThinLTO suffixes
 distinct from arbitrary clones. Trace nested PHIs before counting a callback

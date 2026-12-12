@@ -1365,18 +1365,28 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
       return bad("missing argument expression");
     const auto &Argument = *E.Operands[I];
     const std::string ArgumentText = exprStr(Argument);
-    TypeRef Carrier = Argument.Type;
-    if (const auto Printed = printedIntegerType(Argument))
-      Carrier = NdType::makeInt(Printed->first, Printed->second);
-    else if (Argument.Kind == ExprKind::Var || Argument.Kind == ExprKind::Phi)
-      if (auto Declared = declaredParamType(Argument.Var);
-          Declared && Declared->Kind == NdTypeKind::Float)
-        Carrier = Declared;
     const auto &Parameter = Signature.Parameters[I];
     const auto SourceType =
         Parameter.TheRole == SourceParameterTypeHint::Role::SwiftErrorResult
             ? Parameter.Type->Pointee
             : Parameter.Type;
+    TypeRef Carrier = Argument.Type;
+    if (const auto Printed = printedIntegerType(Argument)) {
+      // C promotes narrow arithmetic such as a byte masked with 1 to
+      // int. The cast in sourceValue restores the exact argument width
+      // when the IR and the declaration agree. Do not truncate a wider
+      // machine carrier or reinterpret a promoted value as floating bits.
+      const bool Promoted = Printed->first == 4 && Carrier &&
+                            Carrier->Kind == NdTypeKind::Int &&
+                            (Carrier->Size == 1 || Carrier->Size == 2) &&
+                            SourceType && SourceType->Kind == NdTypeKind::Int &&
+                            SourceType->Size == Carrier->Size;
+      if (!Promoted)
+        Carrier = NdType::makeInt(Printed->first, Printed->second);
+    } else if (Argument.Kind == ExprKind::Var || Argument.Kind == ExprKind::Phi)
+      if (auto Declared = declaredParamType(Argument.Var);
+          Declared && Declared->Kind == NdTypeKind::Float)
+        Carrier = Declared;
     // A machine register may carry a null pointer through a subregister (for
     // example W0 on AArch64).  Preserve the exact zero as a C null pointer
     // constant instead of requiring the integer carrier to have pointer width.

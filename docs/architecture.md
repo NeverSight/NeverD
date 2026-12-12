@@ -23343,7 +23343,11 @@ source declarations whose arity cannot be determined from the instruction
 bytes alone. `__schedule` returns void. It takes no arguments in 3.16–4.3,
 a preemption flag from 4.4, an unsigned mode from 5.15 and a signed mode
 from 6.12. `rcu_note_context_switch` changes from a CPU number to no
-arguments in 3.19, then to a preemption flag in 4.12. Before 3.19
+arguments in 3.19, then to a preemption flag in 4.12. In HighC, masking
+an 8-bit flag can produce an `int` expression under C integer promotion.
+When the IR argument and declared integer parameter agree on the same
+byte or halfword width, the call casts back to that width. This is not
+permission to truncate a wider IR argument. Before 3.19
 `finish_task_switch` takes the run queue and previous task and returns
 void; later it takes the previous task and returns the run queue.
 Both `preempt_schedule`

@@ -1029,6 +1029,12 @@ def check_text_only_contracts(neverd, folder):
         struct.pack_into("<64s", data, 0x400, f"Linux version {version} (fixture)\n".encode())
         for at in (schedule, rcu, idle):
             struct.pack_into("<III", data, at, BTI, 0x52800020, RET)
+        forward_flag = parameter == rcu_arg == "uint8_t preempt"
+        if forward_flag:
+            # and w0, w0, #1. C promotes this byte to int, but the call
+            # must still pass the low bit to the RCU helper exactly once.
+            struct.pack_into("<6I", data, schedule, BTI, PUSH_LR, 0x12000000,
+                             branch(schedule + 12, rcu) | 1 << 31, POP_LR, RET)
         path.write_bytes(data)
         for route in routes:
             for at, decl in ((schedule, f"__schedule({parameter})"),
@@ -1037,6 +1043,11 @@ def check_text_only_contracts(neverd, folder):
                 text = source(at, route)
                 assert (f"void {decl} " in text or
                         f"void {decl.replace('(void)', '()')} " in text), (version, route, text)
+                if at == schedule and forward_flag:
+                    calls = re.findall(r"(?m)^ +rcu_note_context_switch\(([^;]+)\);", text)
+                    assert len(calls) == 1 and "preempt" in calls[0], text
+                    assert re.search(r"& (?:0x)?1\b", calls[0]), text
+                    assert "bad source call" not in text, text
 
     for offset in (0x200 + 2 * 65, 0x400 + len("Linux version ")):
         bad = bytearray(data)
