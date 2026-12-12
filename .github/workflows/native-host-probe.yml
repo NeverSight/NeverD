@@ -1,0 +1,30 @@
+name: Native Rust abort replay
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check fixture integrity
+        run: |
+          tar -xf payload.tgz
+          shasum -a 256 -c SHA256SUMS
+          file payload/*
+          uname -msr
+          sw_vers
+          chmod +x payload/*
+      - name: Compare three executions of each fixture
+        run: python3 replay.py
+      - name: Preserve runtime receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-abort-arm64-receipts
+          path: receipts.json
+          if-no-files-found: error
