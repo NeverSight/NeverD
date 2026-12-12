@@ -436,18 +436,45 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               Pred != Blocks->end())
             Writes = Pred->second;
       }
-      bool PassedReturn = Writes != &Blk;
-      for (auto RIt = Writes->Ops.rbegin(); RIt != Writes->Ops.rend(); ++RIt) {
-        if (Writes != &Blk &&
+      const bool ARMPair = WantPair && TargetArch == Arch::ARM;
+      std::set<int> Seen;
+      size_t End = Writes == &Blk ? &Op - Blk.Ops.data() : Writes->Ops.size();
+      for (;;) {
+        if (!End) {
+          // ARM guards can separate either word from the epilogue. Keep
+          // each newest definition and follow only an unambiguous edge
+          // for the missing word. The scalar fallback would lose R1.
+          if (!ARMPair || (RetVar && HiVar))
+            break;
+          if (!SawReturnView)
+            if (const auto *Phi = aggregateReturnPhi(*Writes, IntRetOff)) {
+              SawReturnView = true;
+              if (isAuthoritativeIntegerReturnView(Phi->Output))
+                RetVar = &Phi->Output;
+            }
+          if (!HiVar)
+            if (const auto *Phi = aggregateReturnPhi(*Writes, HiRetOff))
+              HiVar = &Phi->Output;
+          if ((SawReturnView && HiVar) || Writes->Preds.size() != 1 ||
+              !Writes->ExceptionalPreds.empty() ||
+              Writes->isFunctionEntry(CurMedFunc->Entry) ||
+              !Seen.insert(Writes->Id).second)
+            break;
+          const auto *Blocks = uniqueBlocksById();
+          if (!Blocks)
+            break;
+          const auto Pred = Blocks->find(Writes->Preds.front());
+          if (Pred == Blocks->end())
+            break;
+          Writes = Pred->second;
+          End = Writes->Ops.size();
+          continue;
+        }
+        const auto *RIt = &Writes->Ops[--End];
+        if ((Writes != &Blk || ARMPair) &&
             (RIt->Opcode == NdOp::CALL || RIt->Opcode == NdOp::INDIR_CALL ||
              !RIt->IntrinsicOutputs.empty()))
           break;
-        if (&*RIt == &Op) {
-          PassedReturn = true;
-          continue;
-        }
-        if (!PassedReturn)
-          continue;
         if (RIt->Output.Kind != MedVar::Reg || RIt->Output.Size == 0)
           continue;
 
@@ -474,7 +501,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           if (isAuthoritativeIntegerReturnView(RIt->Output))
             RetVar = &RIt->Output;
         }
-        if (WantPair && RIt->Output.RegOff == HiRetOff) {
+        if (WantPair && RIt->Output.RegOff == HiRetOff &&
+            (!ARMPair || !HiVar)) {
           // A SUBBYTES that extracts the high PointerSize bytes (e.g. ARM
           // `vmov rLo,rHi,dN` lowers the high register to SUBBYTES(d,4)) is a
           // genuine high half; only a sub-register narrowing at another

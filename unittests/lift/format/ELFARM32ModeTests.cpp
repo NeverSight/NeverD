@@ -1739,6 +1739,35 @@ scalar_result:
 .endm
 read use_pair, pair_value
 read use_scalar, scalar_result
+
+.macro checked_pair name, high_first
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  .if \high_first
+    lsrs r1, r0, #28
+  .else
+    adds r0, #1
+  .endif
+  cmp r0, #7
+  beq 1f
+  .if \high_first
+    adds r0, #1
+  .else
+    lsrs r1, r0, #28
+  .endif
+  pop {r4, pc}
+1:
+  bl abort
+.size \name, .-\name
+.endm
+checked_pair high_first, 1
+checked_pair low_first, 0
+read use_high_first, high_first
+read use_low_first, low_first
+
 .globl use_branch
 .type use_branch,%function
 .thumb_func
@@ -1781,7 +1810,10 @@ use_split:
   mov r4, r1
   bl pair_value
   cmp r4, #7
+  beq 2f
+  cmp r4, #13
   bne 1f
+2:
   bl abort
 1:
   .if \replace
@@ -1835,36 +1867,65 @@ discard_loop:
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
-    std::vector<std::string> Args{"decompile",
+    const auto Output = tmpFile("observed-pair.c");
+    std::vector<std::string> Args{"decompile", "-o", Output.string(),
                                   tmpFile("observed_pair.so").string()};
     if (LLVM)
       Args.push_back("--llvm");
     const auto C = exec(ndBin(), Args);
     ASSERT_TRUE(C.ok()) << C.err;
+    std::ifstream Input(Output);
+    const std::string Source(std::istreambuf_iterator<char>(Input), {});
     const std::string Prefix = LLVM ? "uint" : "int";
-    EXPECT_NE(C.out.find(Prefix + "64_t pair_value("), std::string::npos)
-        << C.out;
+    EXPECT_NE(Source.find(Prefix + "64_t pair_value("), std::string::npos)
+        << Source;
     // An explicit reader of an unwritten R1 and a loop that discards a
     // defined R1 both fail to justify a pair.
-    EXPECT_NE(C.out.find(Prefix + "32_t scalar_result("), std::string::npos)
-        << C.out;
-    EXPECT_NE(C.out.find(Prefix + "32_t unused_word("), std::string::npos)
-        << C.out;
+    EXPECT_NE(Source.find(Prefix + "32_t scalar_result("), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(Prefix + "32_t unused_word("), std::string::npos)
+        << Source;
     // A saved pair at the caller cannot prove that a wrapper preserved
     // both words. The call and every path to a return must agree.
-    EXPECT_NE(C.out.find(Prefix + "64_t forward_pair("), std::string::npos)
-        << C.out;
-    EXPECT_NE(C.out.find(Prefix + "32_t change_low("), std::string::npos)
-        << C.out;
+    EXPECT_NE(Source.find(Prefix + "64_t forward_pair("), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(Prefix + "32_t change_low("), std::string::npos)
+        << Source;
     for (const auto *Name : {"use_pair", "use_branch", "use_split"}) {
-      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
-      ASSERT_NE(Start, std::string::npos) << C.out;
-      const auto End = C.out.find("\n}", Start);
-      ASSERT_NE(End, std::string::npos) << C.out;
-      const auto Body = C.out.substr(Start, End - Start);
+      const auto Start = neverd::test::cDefinitionAt(Source, Name);
+      ASSERT_NE(Start, std::string::npos) << Source;
+      const auto End = Source.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << Source;
+      const auto Body = Source.substr(Start, End - Start);
       EXPECT_NE(Body.find("= pair_value("), std::string::npos) << Body;
       EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
     }
+
+    // The high word of a pair forwarded through a conditional epilogue
+    // must reach both the wrapper's caller and the caller's XOR.
+    const auto Harness = tmpFile("observed-pair-run.c");
+    std::ofstream(Harness) << Source << R"(
+int main(void) {
+  if (forward_pair(0x71234567, 1) != INT64_C(0x771234568))
+    return 1;
+  if (save_forward_pair(0x71234567, 1) != (0x71234568 ^ 7))
+    return 2;
+  if (use_split(0x71234567, 1) != (0x71234568 ^ 7) ||
+      use_split(0x71234567, 2) != 2)
+    return 3;
+  // The increment changes the top nibble between the two definitions.
+  if (use_high_first(0x6fffffff) != (0x70000000 ^ 6))
+    return 4;
+  return use_low_first(0x6fffffff) != (0x70000000 ^ 7);
+}
+)";
+    const auto Executable = tmpExecutable("observed-pair");
+    const auto Compiled =
+        exec(NEVERD_TEST_CLANG, {"-std=gnu11", "-O2", Harness.string(), "-o",
+                                 Executable.string()});
+    ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << Source;
+    const auto Ran = exec(Executable.string(), {});
+    EXPECT_TRUE(Ran.ok()) << Ran.err << "\n" << Source;
   }
 }
 
