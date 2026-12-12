@@ -150,6 +150,60 @@ void publishGoSymbols(BinaryImage &Img, llvm::ArrayRef<GoFunction> Funcs) {
   pairVariadicImportJumps(Img);
 }
 
+/// Identify register-ABI releases whose recover() can stop a nil panic and
+/// return nil. The Go 1.20 pclntab magic alone covers later releases too.
+bool hasLegacyNilPanic(const BinaryImage &Img, const GoModuleInfo &Module) {
+  // cmd/link emits the inline build record into its own ELF or Mach-O
+  // section, or at the start of PE's data section with internal linking.
+  const char *Name;
+  switch (Img.Format) {
+  case BinaryFormat::ELF:
+    Name = section_names::elf::GoBuildInfo;
+    break;
+  case BinaryFormat::MachO:
+    Name = section_names::macho::GoBuildInfo;
+    break;
+  case BinaryFormat::COFF:
+    Name = section_names::coff::Data;
+    break;
+  default:
+    return false;
+  }
+  const Section *Sec = Img.getSectionByName(Name);
+  constexpr llvm::StringLiteral Magic = "\xff Go buildinf:";
+  constexpr unsigned HeaderBytes = 32;
+  // Go 1.18+ encodes the release as a uvarint length then the string. Only
+  // official release names with a single-byte length are admitted here.
+  if (!Sec || Sec->FileSz <= HeaderBytes || Sec->Size <= HeaderBytes ||
+      Sec->VA % 16)
+    return false;
+  const uint8_t *Bytes = Img.readVA(Sec->VA, HeaderBytes + 1);
+  if (!Bytes ||
+      llvm::StringRef(reinterpret_cast<const char *>(Bytes), Magic.size()) !=
+          Magic ||
+      Bytes[Magic.size()] != Module.PtrSize || Bytes[Magic.size() + 1] != 2 ||
+      !std::all_of(Bytes + Magic.size() + 2, Bytes + HeaderBytes,
+                   [](uint8_t Byte) { return Byte == 0; }))
+    return false;
+  const unsigned Length = Bytes[HeaderBytes];
+  const unsigned Total = HeaderBytes + 1 + Length;
+  if (!Length || Length >= 128 || Total > Sec->FileSz || Total > Sec->Size ||
+      !(Bytes = Img.readVA(Sec->VA, Total)))
+    return false;
+  llvm::StringRef Version(
+      reinterpret_cast<const char *>(Bytes + HeaderBytes + 1), Length);
+  const bool MatchesFormat =
+      (Module.PclnTabMagic == Go118Magic &&
+       (Version.consume_front("go1.18") || Version.consume_front("go1.19"))) ||
+      (Module.PclnTabMagic == Go120Magic && Version.consume_front("go1.20"));
+  if (!MatchesFormat || Version.empty())
+    return MatchesFormat;
+  unsigned Patch;
+  return Version.consume_front(".") &&
+         !(Version.size() > 1 && Version.front() == '0') &&
+         !Version.getAsInteger(10, Patch);
+}
+
 } // namespace
 
 bool hasGoRuntimeMetadata(const BinaryImage &Img) {
@@ -395,6 +449,8 @@ void parseGoExceptions(BinaryImage &Img) {
   if (Header->Magic == Go118Magic || Header->Magic == Go120Magic) {
     Module.RegisterArguments =
         Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64;
+    Module.LegacyNilPanic =
+        Module.RegisterArguments && hasLegacyNilPanic(Img, Module);
     for (const GoFunction &G : Funcs)
       if (G.Raw.PcSP != 0 && (G.Raw.Flag & FuncFlagAsm) &&
           G.CodeRange.isValid())

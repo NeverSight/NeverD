@@ -370,7 +370,7 @@ bool MedLLVMEmitter::emitSourceGo(
 
   for (const auto &[Call, Kind] : Runtime) {
     llvm::IRBuilder<> B(Call);
-    const std::string Name = goSupportRoutine(Kind);
+    const std::string Name = goSupportRoutine(Kind, Img);
     llvm::CallInst *New = nullptr;
     switch (Kind) {
     case GoSupportCall::Panic:

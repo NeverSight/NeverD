@@ -134,6 +134,7 @@ constexpr const char *EhFrame = "__eh_frame";
 constexpr const char *GccExceptTab = "__gcc_except_tab";
 constexpr const char *CompactUnwind = "__compact_unwind";
 constexpr const char *GoPclnTab = "__gopclntab";
+constexpr const char *GoBuildInfo = "__go_buildinfo";
 constexpr const char *TextSeg = "__TEXT";
 constexpr const char *DataSeg = "__DATA";
 constexpr const char *DataConstSeg = "__DATA_CONST";

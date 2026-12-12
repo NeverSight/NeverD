@@ -374,6 +374,9 @@ struct GoModuleInfo {
   /// compiled takes its arguments in registers (the internal ABI, amd64 since
   /// Go 1.17), and the pclntab marks the functions Go assembled.
   bool RegisterArguments = false;
+  /// The linker build record and pclntab identify Go 1.18 to 1.20. A nil
+  /// panic in this runtime still runs defers and recover() returns nil.
+  bool LegacyNilPanic = false;
   /// The code of every Go function whose record carries the assembly flag
   /// (`FuncFlagAsm`), sorted, with adjacent functions merged.  Go 1.18 added
   /// the flag, so an earlier image records none.

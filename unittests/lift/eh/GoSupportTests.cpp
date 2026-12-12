@@ -497,6 +497,31 @@ int main(void) {
 }
 )c";
 
+constexpr const char *LegacyNilPanicProgram = R"c(
+static void recover_nil(void) {
+  const void *data = &boom;
+  const int eligible = neverd_go_claim((const void *)recover_nil);
+  const void *type = neverd_go_recover(eligible, &data);
+  printf("recover: %s\n", eligible && !type && !data ? "nil" : "unexpected");
+}
+
+static void older(void) { puts("older defer"); }
+
+int main(void) {
+  frame f = {0};
+  neverd_go_frame *activation = neverd_go_enter(&f, &f.bits, f.slots);
+  if (!_setjmp(*neverd_go_resume(activation))) {
+    DEFER(f, 0, older, 0);
+    DEFER(f, 1, recover_nil, 0);
+    neverd_go_panic_legacy(NULL, NULL);
+  }
+  neverd_go_deferreturn(activation);
+  neverd_go_leave(activation);
+  puts("resumed");
+  neverd_go_panic_legacy(NULL, NULL);
+}
+)c";
+
 constexpr const char *GoexitProgram = R"c(
 static void report(void) {
   const int eligible = neverd_go_claim((const void *)report);
@@ -629,6 +654,21 @@ TEST(GoSupport, APanicNothingRecoversEndsTheProcessWithStatusTwo) {
   std::string Output;
   EXPECT_EQ(buildAndRun(Dir, FatalProgram, "-O2", Output), 2) << Output;
   EXPECT_EQ(Output, "before\npanic: boom\n");
+}
+
+TEST(GoSupport, LegacyNilPanicResumesWithANilInterface) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    std::string Output;
+    EXPECT_EQ(buildAndRun(Dir, LegacyNilPanicProgram, Level, Output), 2)
+        << Output;
+    EXPECT_EQ(Output, "recover: nil\nolder defer\nresumed\npanic: nil\n");
+  }
 }
 
 TEST(GoSupport, APanicOfNilEndsTheProcessAsAFatalError) {

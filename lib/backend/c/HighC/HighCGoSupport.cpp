@@ -474,7 +474,7 @@ bool HighCWriter::writeGoStatement(const HighStmt &Stmt, int Indent) {
   const auto Word = [&](size_t I) {
     return "(uintptr_t)" + castOperandText(exprStr(*Call.Operands[I]));
   };
-  std::string Text = goSupportRoutine(Kind);
+  std::string Text = goSupportRoutine(Kind, Opts.Image);
   switch (Kind) {
   case GoSupportCall::Panic:
     Text += "(" + Pointer(0) + ", " + Pointer(1) + ")";
@@ -613,7 +613,7 @@ void HighCWriter::writeGoSupport(const HighFunc &Func) {
     Routines.insert("neverd_go_set_context");
   if (GoLowered) {
     for (const auto &[Stmt, Call] : GoLowered->Calls)
-      Routines.insert(goSupportRoutine(Call));
+      Routines.insert(goSupportRoutine(Call, Opts.Image));
     if (Func.GoSource->Defers)
       Routines.insert({Func.GoSource->OpenSlotList.empty()
                            ? "neverd_go_enter"

@@ -219,7 +219,11 @@ void neverd_go_deferreturn(neverd_go_frame *frame) {
    PtrBytes, Hash, TFlag, Align_, FieldAlign_, Kind_). */
 static void print_value(neverd_go_iface value) {
   enum { KindOffset = 23, KindMask = 0x1f, KindString = 24 };
-  if (value.type && value.data &&
+  if (!value.type) {
+    fputs("nil", stderr);
+    return;
+  }
+  if (value.data &&
       (((const uint8_t *)value.type)[KindOffset] & KindMask) == KindString) {
     const char *text = *(const char *const *)value.data;
     const uintptr_t length = ((const uintptr_t *)value.data)[1];
@@ -292,6 +296,10 @@ _Noreturn void neverd_go_panic(const void *type, const void *data) {
         "no value here";
     neverd_go_throw(nil_panic, sizeof nil_panic - 1);
   }
+  neverd_go_panic_legacy(type, data);
+}
+
+_Noreturn void neverd_go_panic_legacy(const void *type, const void *data) {
   neverd_go_panic_rec record;
   memset(&record, 0, sizeof record);
   record.value.type = type;

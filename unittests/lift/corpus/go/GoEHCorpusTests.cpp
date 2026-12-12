@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -166,6 +167,10 @@ TEST(GoEHCorpus, LocatesPclnTabWhereTheLinkerLeftIt) {
     const GoModuleInfo &Module = *Info.GoModule;
     EXPECT_EQ(Module.PclnTabMagic, Expectation.PclnTabMagic);
     EXPECT_EQ(Module.PclnTabVersion, Expectation.ExpectedPclnTabVersion);
+    const llvm::StringRef Release = Expectation.GoVersion;
+    EXPECT_EQ(Module.LegacyNilPanic, Release.starts_with("1.18.") ||
+                                         Release.starts_with("1.19.") ||
+                                         Release.starts_with("1.20."));
     EXPECT_EQ(Module.MinLC, Expectation.PclnTabMinLC);
     EXPECT_EQ(Module.PtrSize, Expectation.PclnTabPointerSize);
     EXPECT_EQ(Module.FunctionCount, Expectation.PclnTabFunctionCount);
@@ -204,6 +209,27 @@ TEST(GoEHCorpus, LocatesPclnTabWhereTheLinkerLeftIt) {
 // that reads the function records but not the funcdata behind them recovers
 // every Go function and no deferred call at all, which reads downstream as a
 // program that defers nothing rather than as metadata that went unread.
+TEST(GoEHCorpus, AConflictingBuildVersionDoesNotAdmitLegacyNilPanic) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/go-eh/go1.20.14/linux-amd64/exe/cgo0/stripped/opt/"
+                    "eh_probe-go1.20.14-linux-amd64-exe-cgo0-stripped-opt";
+  auto Image = loadArtifact(Path);
+  ASSERT_TRUE(Image && Image->ExceptionMetadata.GoModule);
+  ASSERT_TRUE(Image->ExceptionMetadata.GoModule->LegacyNilPanic);
+  const Section *Record =
+      Image->getSectionByName(section_names::elf::GoBuildInfo);
+  ASSERT_TRUE(Record);
+  // The inline release string follows the 32-byte header and its length.
+  constexpr llvm::StringLiteral Conflict = "go1.19.14";
+  ASSERT_TRUE(Image->writeVA(Record->VA + 33,
+                             reinterpret_cast<const uint8_t *>(Conflict.data()),
+                             Conflict.size()));
+  Image->ExceptionMetadata = {};
+  go_loader::parseGoExceptions(*Image);
+  ASSERT_TRUE(Image->ExceptionMetadata.GoModule);
+  EXPECT_FALSE(Image->ExceptionMetadata.GoModule->LegacyNilPanic);
+}
+
 TEST(GoEHCorpus, RecoversDeferPanicAndRecoverSites) {
   auto ExpectationsOrErr = loadExpectations();
   ASSERT_TRUE(static_cast<bool>(ExpectationsOrErr))

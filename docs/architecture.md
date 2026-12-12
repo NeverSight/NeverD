@@ -7019,11 +7019,13 @@ none. LLVM C lowers it as it emits the function (`emitSourceGo`,
 `MedLLVMSourceGo.cpp`), HighC from the HighIR function MedToHigh gives it
 (`HighFunc::GoSource`, `HighCGoSupport.cpp`), each checking only what its own
 form can say, with the routines' names both read (`GoSupportRoutines.h`).
-Each call of a runtime entry calls its routine instead: `runtime.gopanic`
-`neverd_go_panic` (whose panic(nil), which Go 1.21 made a
-`*runtime.PanicNilError`, a type the support library cannot name, ends the
-process as a fatal error does instead of recovering a nil value),
-`runtime.deferproc` and `runtime.deferprocStack`
+The loader checks the version in Go's build record against the pclntab
+layout. For Go 1.18 to 1.20, both views lower `runtime.gopanic` to
+`neverd_go_panic_legacy`. A deferred `recover()` stops a nil panic and
+returns a nil interface. For later or unidentified runtimes both views call
+`neverd_go_panic`, which reports a fatal error for nil because the library
+cannot construct Go 1.21's `*runtime.PanicNilError`.
+The views lower `runtime.deferproc` and `runtime.deferprocStack` to
 `neverd_go_deferproc` with the record's function value
 (`GoDeferFunctionOffset`), `runtime.deferreturn` `neverd_go_deferreturn`,
 `runtime.gorecover` `neverd_go_recover`, which returns the value's type word,

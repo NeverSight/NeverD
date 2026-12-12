@@ -15,6 +15,7 @@
 #define NEVERD_BACKEND_GOSUPPORTROUTINES_H
 
 #include "neverd/ir/GoRuntimeEntries.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringRef.h"
 
@@ -29,11 +30,18 @@ namespace neverd {
 inline constexpr llvm::StringLiteral GoSourceRefusalAttribute =
     "neverd.go.source-refusal";
 
-/// The support routine \p Call names.
-inline const char *goSupportRoutine(GoSupportCall Call) {
+/// The panic entry for a Go 1.18 to 1.20 image whose nil panic is recoverable.
+inline constexpr const char *GoLegacyPanicRoutine = "neverd_go_panic_legacy";
+
+/// The support routine \p Call names for the runtime in \p Image.
+inline const char *goSupportRoutine(GoSupportCall Call,
+                                    const BinaryImage *Image = nullptr) {
   switch (Call) {
   case GoSupportCall::Panic:
-    return "neverd_go_panic";
+    return Image && Image->ExceptionMetadata.GoModule &&
+                   Image->ExceptionMetadata.GoModule->LegacyNilPanic
+               ? GoLegacyPanicRoutine
+               : "neverd_go_panic";
   case GoSupportCall::Recover:
     return "neverd_go_recover";
   case GoSupportCall::DeferProc:
@@ -79,6 +87,8 @@ inline const char *goSupportDeclaration(llvm::StringRef Name) {
        "void neverd_go_deferreturn(neverd_go_frame *frame);"},
       {"neverd_go_panic",
        "_Noreturn void neverd_go_panic(const void *type, const void *data);"},
+      {GoLegacyPanicRoutine, "_Noreturn void neverd_go_panic_legacy(const "
+                             "void *type, const void *data);"},
       {"neverd_go_claim", "int neverd_go_claim(const void *self);"},
       {"neverd_go_wrap",
        "void neverd_go_wrap(const void *self, const void *callee);"},
@@ -117,6 +127,7 @@ inline std::vector<llvm::StringRef> goSupportRoutineNames() {
         GoSupportCall::NewObject, GoSupportCall::Malloc,
         GoSupportCall::WriteBarrier})
     Names.push_back(goSupportRoutine(Call));
+  Names.push_back(GoLegacyPanicRoutine);
   return Names;
 }
 
