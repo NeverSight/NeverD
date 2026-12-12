@@ -597,14 +597,16 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
   };
   // A program that crashes ends at once rather than wait in winedbg.
   Steps.Run = [&](const std::string &Image, std::string &Printed) {
-    const int Status = run(Tools->Env,
-                           {"WINEDEBUG=-all", "WINEDLLOVERRIDES=winedbg.exe=d",
-                            Tools->Wine, Image},
-                           Dir, Printed);
+    const int Status =
+        run(Tools->Env,
+            {"WINEDEBUG=-all",
+             "WINEDLLOVERRIDES=winedbg.exe=d;vcruntime140,msvcp140=b",
+             Tools->Wine, Image},
+            Dir, Printed);
     Printed = withoutCarriageReturns(Printed);
     return Status;
   };
-  Steps.COptions = {"-isystem", Include};
+  Steps.COptions = {"-isystem", Include, "-DNEVERD_EH_MSVC_WINE_BUILTIN_CRT"};
   const std::string Shim = Dir.file("shims.obj");
   std::vector<std::string> ShimArgs = Cxx;
   ShimArgs.push_back("-O1");

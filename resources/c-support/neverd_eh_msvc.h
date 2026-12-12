@@ -41,6 +41,8 @@
  * Compile this C and neverd_eh_msvc.c for x64 Windows, assemble
  * neverd_eh_msvc_x86_64.S with clang (clang-cl) or llvm-mc, and link with the
  * Microsoft C++ runtime (vcruntime) that defines __CxxFrameHandler3.
+ * When linking to Wine's built-in vcruntime instead, compile the support C
+ * file with NEVERD_EH_MSVC_WINE_BUILTIN_CRT for its catch-copy count.
  *
  *===----------------------------------------------------------------------===*/
 #ifndef NEVERD_EH_MSVC_H

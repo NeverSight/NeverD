@@ -16,11 +16,9 @@
  * neverd_eh_msvc_catch, runs the translated catch block. Unwinding through
  * the frame runs the function's unwind actions from the frame's state.
  *
- * The catch object is built before the runtime takes the exception for the
- * trampoline's catch, so the exception is counted in flight around it
- * (__processing_throw), as the runtime counts it while it builds a catch
- * object: a copy constructor that asks std::uncaught_exceptions sees what it
- * sees in the original.
+ * Microsoft's x64 runtime reports a matched exception as caught while it
+ * copies the catch parameter. Wine's built-in vcruntime counts the throw
+ * during that copy. Builds linked to the latter select its counting rule.
  *
  *===----------------------------------------------------------------------===*/
 #include "neverd_eh_msvc.h"
@@ -54,7 +52,9 @@ enum { NeverdContinueSearch = 1 };
 
 int __CxxFrameHandler3(neverd_exception_record *, void *, void *,
                        neverd_dispatcher_context *);
+#if defined(NEVERD_EH_MSVC_WINE_BUILTIN_CRT)
 int *__processing_throw(void);
+#endif
 extern const neverd_dword neverd_eh_msvc_funcinfo;
 void neverd_eh_msvc_caught(void);
 
@@ -191,8 +191,10 @@ static void buildCatchObject(neverd_exception_record *Record,
   char *Object = (char *)Record->ExceptionInformation[1];
   char *Base = (char *)Record->ExceptionInformation[3];
   char *Buffer = Frame + Handler->object;
+#if defined(NEVERD_EH_MSVC_WINE_BUILTIN_CRT)
   int *InFlight = __processing_throw();
   ++*InFlight;
+#endif
   if (Handler->adjectives & NEVERD_EH_MSVC_REFERENCE) {
     *(char **)Buffer = adjust(Object, Type->thisDisplacement);
   } else if (Type->properties & CTIsSimpleType) {
@@ -209,7 +211,9 @@ static void buildCatchObject(neverd_exception_record *Record,
     ((void (*)(void *, void *))(Base + Type->copyFunction))(
         Buffer, adjust(Object, Type->thisDisplacement));
   }
+#if defined(NEVERD_EH_MSVC_WINE_BUILTIN_CRT)
   --*InFlight;
+#endif
 }
 
 /* The state the function is in: the call's, or while one of its catch
