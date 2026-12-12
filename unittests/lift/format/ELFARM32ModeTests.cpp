@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../HostCompiler.h"
 #include "CSourceText.h"
 #include "NeverDLiftFixture.h"
 
@@ -1312,6 +1313,156 @@ chain chain_local, __aeabi_ui2d
         EXPECT_NE(Body.find(High, First + High.size()), std::string::npos)
             << Body;
       }
+    }
+  }
+}
+
+// Use both result words, including mantissa bits that an integer conversion
+// would lose. The base PCS passes ldexp's exponent after a pair of words.
+// AAPCS-VFP gives the exponent r0 and takes the double from d0.
+TEST_F(ELFARM32ModeTest, ExternalDoubleWordsFollowTheImagePCS) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  for (bool VFP : {false, true}) {
+    SCOPED_TRACE(VFP ? "VFP" : "base");
+    const std::string Name = VFP ? "vfp_double" : "base_double";
+    const std::string Source = R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3
+.eabi_attribute 28, )" + std::to_string(VFP) +
+                               R"(
+.text
+.thumb
+.macro probe name
+.globl check_\name
+.type check_\name,%function
+.thumb_func
+check_\name:
+  push {r4, lr}
+  bl \name
+)" + (VFP ? "  vmov r0, r1, d0\n" : "") +
+                               R"(
+  eors r0, r1
+  pop {r4, pc}
+.size check_\name, .-check_\name
+.endm
+probe ldexp
+probe copysign
+probe atof
+.globl scale_floor
+.type scale_floor,%function
+.thumb_func
+scale_floor:
+  push {r4, lr}
+  bl floor
+)" + (VFP ? "  movs r0, #3\n" : "  movs r2, #3\n") +
+                               R"(
+  bl ldexp
+)" + (VFP ? "  vmov r0, r1, d0\n" : "") +
+                               R"(
+  eors r0, r1
+  pop {r4, pc}
+.size scale_floor, .-scale_floor
+)";
+    auto Image = loadStrippedSharedAssembly(Name, Source);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+      const auto Output = tmpFile("double-output.c");
+      std::vector<std::string> Args{"decompile", "-o", Output.string(),
+                                    tmpFile(Name + ".so").string()};
+      if (LLVM)
+        Args.push_back("--llvm");
+      const auto C = exec(ndBin(), Args);
+      ASSERT_TRUE(C.ok()) << C.err;
+      std::ifstream Input(Output);
+      const std::string Code(std::istreambuf_iterator<char>(Input), {});
+      ASSERT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
+      const auto Harness = tmpFile("double-words.c");
+      // Avoid passing a host pointer through a 32-bit guest register.
+      std::ofstream(Harness) << R"(
+#define _GNU_SOURCE 1
+#include <stdlib.h>
+#undef atof
+#define atof(s) (0x1.2345681234567p0)
+)" << Code << "\n#define VFP "
+                             << VFP << R"(
+int main(void) {
+#if VFP
+  uint32_t chained = scale_floor(0x1.2345681234567p0);
+  uint32_t scaled = check_ldexp(3, 0x1.2345681234567p0);
+  uint32_t signed_bits = check_copysign(0x1.2345681234567p0, -0.0);
+#else
+  uint32_t chained = scale_floor(0x81234567u, 0x3ff23456u);
+  uint32_t scaled = check_ldexp(0x81234567u, 0x3ff23456u, 3);
+  uint32_t signed_bits = check_copysign(0x81234567u, 0x3ff23456u, 0, 0x80000000u);
+#endif
+  return (uint32_t)check_atof(0) != (0x81234567u ^ 0x3ff23456u) ||
+         chained != 0x40200000u || scaled != (0x81234567u ^ 0x40223456u) ||
+         signed_bits != (0x81234567u ^ 0xbff23456u);
+}
+)";
+      const auto Program = tmpExecutable("double-words");
+      std::vector<std::string> Link{"-std=gnu11", "-O2", Harness.string(), "-o",
+                                    Program.string()};
+      neverd::test::appendHostCLinkFlags(Link, /*LinkMath=*/true);
+      const auto Build = exec(NEVERD_TEST_CLANG, Link);
+      ASSERT_TRUE(Build.ok()) << Build.err << "\n" << Code;
+      const auto Run = exec(Program.string(), {});
+      EXPECT_TRUE(Run.ok()) << Run.err << "\n" << Code;
+    }
+  }
+}
+
+// The third double follows two register pairs. A missing stack word
+// cannot be supplied by the alignment-gap rule for integer calls.
+TEST_F(ELFARM32ModeTest, BasePCSDoubleNeedsBothStackWords) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("stack_double", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.macro probe name, complete
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  sub sp, #8
+  str r2, [sp]
+  .if \complete
+    str r3, [sp, #4]
+  .endif
+  bl fma
+  eors r0, r1
+  add sp, #8
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+probe both_words, 1
+probe low_only, 0
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("stack_double.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (std::string_view Name : {"both_words", "low_only"}) {
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find("fma("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
+                Name == "both_words")
+          << Body;
     }
   }
 }

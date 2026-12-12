@@ -83,6 +83,16 @@ constexpr uint16_t floatReturnBytes(const LibCArity &Arity) {
   return Arity.FpIsFloat ? sizeof(float) : sizeof(double);
 }
 
+/// Core and stack words occupied by the leading floating scalars of a
+/// fixed base AAPCS32 routine. A mixed signature without FP-first order
+/// needs a placement proof for alignment gaps, which arity cannot give.
+constexpr int aapcs32FloatingArgumentWords(const LibCArity &Arity) {
+  if (Arity.FpArgs <= 0 || (Arity.IntArgs != 0 && !Arity.FpFirst))
+    return 0;
+  const int Words = floatReturnBytes(Arity) / sizeof(uint32_t);
+  return Arity.FpArgs * Words;
+}
+
 /// A single (name, arity) row of a per-header arity table (kStdioArity,
 /// kStringArity, ...).  These tables live beside the function-name lists in the
 /// libc_*.h headers; libcArity assembles them into one lookup map.

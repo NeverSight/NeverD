@@ -23,8 +23,10 @@
 #include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -846,20 +848,35 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       if (MF.ReturnType && MF.ReturnType->Kind == NdTypeKind::Int &&
           MF.ReturnType->Size == 2 * TRI.PointerSize)
         I64RetCallees.insert(MF.Entry);
-    // The base PCS result of an imported Arm runtime helper can feed
+    // An imported base PCS double or an Arm runtime helper can feed
     // the next call without an explicit read of either word. Keep local
     // definitions subject to the return proof above, even behind a stub.
     if (Img.Arch == Arch::ARM) {
       const auto &Sources = Result.callArgumentSources();
+      const auto *Convention =
+          callArgumentConvention(Img.Arch, Img.abiFormat());
+      const bool CoreFloats = Convention &&
+                              Convention->ExternalFloatsInCoreRegisters &&
+                              Convention->ExternalFloatsInCoreRegisters(Img);
+      const auto LibC = libc::libcVariantOf(Img);
       for (va_t Target : llvm::make_first_range(Img.ImportStubIndices)) {
         const Import *Stub = Img.findImportStubAt(Target);
         if (!Stub)
           continue;
         const auto Name = cNameOfSymbol(Stub->Name, Img.Format, Img.Arch);
-        if (!Name.starts_with("__aeabi_") ||
-            !libc::returnsDoubleWord(Name, TRI.integerReturnWordBytes()) ||
-            Img.functionHasBytePatch(Target))
+        const bool Helper =
+            Name.starts_with("__aeabi_") &&
+            libc::returnsDoubleWord(Name, TRI.integerReturnWordBytes());
+        if (Img.functionHasBytePatch(Target))
           continue;
+        if (!Helper) {
+          if (!CoreFloats || Result.CallUserPrototypes.count(Target) ||
+              Result.CallUserPrototypes.count(Stub->IATAddr))
+            continue;
+          const auto Arity = libc::libcArity(Name, LibC, TRI.PointerSize);
+          if (!Arity || libc::floatReturnBytes(*Arity) != sizeof(double))
+            continue;
+        }
         const auto Source = Sources.find(Stub->IATAddr);
         if (Source == Sources.end() || Source->second == Stub->IATAddr)
           I64RetCallees.insert(Target);

@@ -721,9 +721,27 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   };
   llvm::DenseMap<const MedOp *, size_t> LoadIndex;
   std::vector<FrameLoad> Loads;
-  for (const MedBlock &Block : Func.Blocks)
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  for (const MedBlock &Block : Func.Blocks) {
+    const MedVar *SP = nullptr;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == TRI.StackPointer)
+        SP = &Op.Output;
+      // A fixed call reads its outgoing stack slots before call recovery
+      // has attached the operands. Storing r2/r3 there can forward both
+      // words to fma, even when the caller never loads the slots itself.
+      if (isCall(Op) && !Op.IntegerCallSignature && !Op.ScalarCallSignature &&
+          Op.CalleeStackArgs > static_cast<int>(Layout.Registers.size())) {
+        const auto Offset = SP ? FrameOffset(*SP) : std::nullopt;
+        if (!Offset || *Offset > 0)
+          return Result;
+        const int64_t Begin = *Offset + Layout.CallStackBase;
+        const int64_t Count =
+            Op.CalleeStackArgs - static_cast<int>(Layout.Registers.size());
+        LoadIndex[&Op] = Loads.size();
+        Loads.push_back({Begin, Begin + Count * Layout.SlotBytes, false});
+      }
       if (Op.Opcode != NdOp::LOAD || Op.NumInputs < 1)
         continue;
       const auto Offset = FrameOffset(Op.Inputs[0]);
@@ -736,6 +754,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       LoadIndex[&Op] = Loads.size();
       Loads.push_back({*Offset, *Offset + Op.Output.Size, Unread});
     }
+  }
 
   // Whether a return may hand back \p Register as the function was entered
   // with it: some way from the entry to a return writes no byte of it, nor
@@ -821,7 +840,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2)
           if (const auto Offset = FrameOffset(Op.Inputs[0]))
             Mask |= BytesOf(*Offset, *Offset + Op.Inputs[1].Size);
-        if (Check && Op.Opcode == NdOp::LOAD)
+        if (Check && (Op.Opcode == NdOp::LOAD || isCall(Op)))
           if (const auto Found = LoadIndex.find(&Op);
               Found != LoadIndex.end()) {
             const FrameLoad &Load = Loads[Found->second];

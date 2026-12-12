@@ -4447,6 +4447,15 @@ ImportPrototypeArguments importPrototypeArguments(
     }
     Arguments Result;
     Result.Integers = Arity->IntArgs;
+    // Publish physical positions before the incoming-register save pass.
+    // A stack word passed to fma may be an untouched incoming register.
+    if (const int Words = libc::aapcs32FloatingArgumentWords(*Arity);
+        Words && Convention && Convention->ExternalFloatsInCoreRegisters &&
+        Convention->ExternalFloatsInCoreRegisters(Img)) {
+      Result.Integers += Words;
+      Result.Order.assign(Result.Integers, 0);
+      return Result;
+    }
     Result.Floats.assign(Arity->FpArgs,
                          Arity->FpIsFloat ? sizeof(float) : sizeof(double));
     // The tables list the integer arguments first unless FpFirst.
