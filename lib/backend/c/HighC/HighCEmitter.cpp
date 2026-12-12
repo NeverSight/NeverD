@@ -2709,6 +2709,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     // An import whose identifier is not its symbol links by the symbol, which
     // a comment spells as its language does.
     std::string LinkLabel, LinkComment;
+    llvm::StringRef VariadicHeaderName;
     const std::string Declared =
         ImportSlot ? "(*" + Identifier + ")" : Identifier;
     if (auto Sources = ExternalCallSources.find(Name);
@@ -2722,6 +2723,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         const llvm::StringRef CName =
             cNameOfSymbol(*Sources->second.begin(), Opts.Format, Opts.TheArch);
         if (linksByLabel(CName, Identifier)) {
+          if (Win64 && includesHeaderOf(CName) &&
+              libc::declaresVariadic(CName, Opts.Format, Opts.libcVariant()))
+            VariadicHeaderName = CName;
           llvm::raw_string_ostream Label(LinkLabel);
           Label << " __asm__(\"";
           Label.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
@@ -2733,6 +2737,17 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         }
       }
     }
+    const auto DeclareWin64Call = [&](llvm::StringRef Result) {
+      // An omitted CRT wrapper can link to an inline definition from a
+      // header in this unit. With an incompatible (...) alias Clang drops
+      // printf's variadic operands when it merges the two declarations.
+      if (!VariadicHeaderName.empty())
+        OS << "extern __typeof__(" << VariadicHeaderName << ") " << Identifier
+           << LinkLabel << ";" << LinkComment << "\n";
+      else
+        OpenCalls.write(OS, Result, Identifier, LinkLabel, NoReturn,
+                        LinkComment);
+    };
     if (const auto Mode = MIPSCallModes.find(Name);
         Mode != MIPSCallModes.end() && !ImportSlot)
       OS << mips::instructionModeCAttribute(Mode->second, /*HasBody=*/false);
@@ -2890,8 +2905,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
           !msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI)) {
         const auto Use = CallUses.find(Name);
         if (Use != CallUses.end() && Use->second.IntegerCallsOnly) {
-          OpenCalls.write(OS, "uint64_t", Identifier, LinkLabel, NoReturn,
-                          LinkComment);
+          DeclareWin64Call("uint64_t");
           continue;
         }
       }
@@ -2976,8 +2990,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             Read->second.IntegerCallsOnly && !DoubleWord &&
             Floating == FloatingResults.end() &&
             Record == RegisterRecordResults.end()) {
-          OpenCalls.write(OS, Return, Identifier, LinkLabel, NoReturn,
-                          LinkComment);
+          DeclareWin64Call(Return);
           continue;
         }
         const std::optional<unsigned> Pops = stdcallPops(Symbol, Name);

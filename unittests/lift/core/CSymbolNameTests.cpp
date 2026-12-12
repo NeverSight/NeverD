@@ -1713,6 +1713,28 @@ TEST(CSymbolNames, CopiesOfHeaderRoutinesStepAsideFromTheirNames) {
   EXPECT_NE(Source.find("    sigaddset_1100("), std::string::npos) << Source;
 }
 
+TEST(CSymbolNames, AnOmittedWin64PrintfSharesTheInlineHeadersPrototype) {
+  // The other call brings the UCRT's inline printf into the same unit.
+  // With an open alias Clang rewrites printf(format, value) to printf(format)
+  // when it materializes that definition, even at -O1.
+  BinaryImage Image = startupImage();
+  Image.Format = BinaryFormat::COFF;
+  Image.Symbols.back().Name = "printf";
+  const HighFunc Caller = function(
+      "report", 0x1000,
+      {callStatement("puts", 0x2000, {HighExpr::makeConst(0, 8)}),
+       callStatement("printf", 0x1180,
+                     {HighExpr::makeConst(0, 8), HighExpr::makeConst(42, 4)})});
+  const std::string Source =
+      emitFor({Caller}, BinaryFormat::COFF, Arch::X64, &Image);
+  EXPECT_NE(Source.find("#include <stdio.h>"), NotFound) << Source;
+  EXPECT_NE(Source.find("extern __typeof__(printf) printf_1180 "
+                        "__asm__(\"printf\");"),
+            NotFound)
+      << Source;
+  EXPECT_NE(Source.find("printf_1180((uint64_t)0, 0x2A)"), NotFound) << Source;
+}
+
 TEST(CSymbolNames, OmittedImageHeaderRoutinesKeepTheirRecoveredDeclarations) {
   // A selected caller still references the image's own routine. Omitting the
   // callee's body must not replace its recovered interface with a host header
