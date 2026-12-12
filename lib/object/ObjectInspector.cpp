@@ -586,9 +586,15 @@ void Report::add(Field Row) {
 
 SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
   const StringRef Search = Request.Search;
+  const bool CountOffPage = !Request.Range && Request.Sort.empty() &&
+                            Request.FieldID.empty() &&
+                            Request.SelectedName.empty();
   if (Search.empty() || IDPrefix.contains_insensitive(Search) ||
       StringRef("0x").contains_insensitive(Search))
-    return {IDPrefix, SymbolSearchMode::All};
+    return {IDPrefix, SymbolSearchMode::All, CountOffPage};
+  // Apply a selective range before testing the remaining text fields.
+  if (Request.Range)
+    return {IDPrefix, SymbolSearchMode::AnyField, false};
 
   // A decimal suffix can match a digit-only query or extend a suffix
   // of the prefix through the last non-digit in the query.
@@ -599,20 +605,18 @@ SymbolSearch Report::symbolSearch(StringRef IDPrefix) const {
   const bool MatchValue =
       Search.size() <= kHexWidth &&
       Search.find_first_not_of("0123456789abcdefABCDEFxX") == StringRef::npos;
-  return {IDPrefix, MatchID || MatchValue ? SymbolSearchMode::AnyField
-                                          : SymbolSearchMode::NameOnly};
+  if (MatchID || MatchValue)
+    return {IDPrefix, SymbolSearchMode::AnyField, false};
+  return {IDPrefix, SymbolSearchMode::NameOnly, CountOffPage};
 }
 
 void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
                        uint64_t Value, function_ref<void(Field &)> Locate,
                        function_ref<std::string()> Describe) {
-  const bool NameOnly =
-      Search.Mode == SymbolSearchMode::NameOnly && !Request.Range;
-  if (NameOnly && !Name.contains_insensitive(Request.Search))
+  if (Search.Mode == SymbolSearchMode::NameOnly &&
+      !Name.contains_insensitive(Request.Search))
     return;
-  const bool SearchMatched = Search.Mode == SymbolSearchMode::All || NameOnly;
-  if (!Request.Range && Request.Sort.empty() && SearchMatched &&
-      Request.FieldID.empty() && Request.SelectedName.empty() &&
+  if (Search.CountOffPage &&
       (Matches < Request.Offset || Rows.size() == Request.Limit)) {
     ++Matches;
     return;
@@ -633,7 +637,7 @@ void Report::addSymbol(SymbolSearch Search, uint64_t Index, StringRef Name,
   ID += StringRef(IndexText, static_cast<size_t>(IndexEnd - IndexText));
   char ValueText[kHexWidth];
   const FieldKey Key{ID, Name, hexText(Value, ValueText), Value};
-  if (!matchesText(Key, SearchMatched))
+  if (!matchesText(Key, Search.Mode != SymbolSearchMode::AnyField))
     return;
   keep(Key, [&] {
     Field Row = Located ? std::move(*Located) : Field{};

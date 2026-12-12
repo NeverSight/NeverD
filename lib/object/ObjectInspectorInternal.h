@@ -71,6 +71,7 @@ enum class SymbolSearchMode { All, NameOnly, AnyField };
 struct SymbolSearch {
   llvm::StringRef IDPrefix;
   SymbolSearchMode Mode;
+  bool CountOffPage;
 };
 
 struct Query {
