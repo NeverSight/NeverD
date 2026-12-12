@@ -1526,6 +1526,12 @@ public:
   /// control-flow destination. Compute this once per function, including
   /// cycles with multiple external entries and unreachable components.
   std::set<const llvm::BasicBlock *> UnconditionalCycleBlocks;
+  /// Named pointer-member views used by this rendering and the subset that
+  /// the unit's final declarations actually define. A retry admits that
+  /// subset alone and uses the LLVM memory operation for other views.
+  mutable std::map<std::string, TypeRef> AccessedRecords;
+  std::set<std::string> DefinedAccessedRecords;
+  const std::set<std::string> *AllowedAccessedRecords = nullptr;
 };
 
 } // namespace neverd

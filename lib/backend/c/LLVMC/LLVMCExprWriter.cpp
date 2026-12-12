@@ -2501,7 +2501,9 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       Out.Type = NdType::makePtr(Member);
       return Out;
     }
-    if (Member->Kind != NdTypeKind::Array &&
+    // The LLVM operation reads or writes an integer. A record of exactly
+    // that width still needs a view of its bytes.
+    if (Member->Kind == NdTypeKind::Int &&
         (AccessSize == 0 || AccessSize == Extent)) {
       Out.Text = OwnerText;
       Out.Type = Member;
@@ -2994,6 +2996,12 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       !Out.Type->displayFieldPathAt(0, AccessSize, /*EnterNestedAtZero=*/true,
                                     /*ArrayElements=*/true, Class))
     return std::nullopt;
+  if (Opts.EmitIncludes && Opts.RecordDefinitions) {
+    if (AllowedAccessedRecords &&
+        !AllowedAccessedRecords->count(Rec->SourceName))
+      return std::nullopt;
+    AccessedRecords.try_emplace(Rec->SourceName, Rec);
+  }
   MemberRecords.insert(Rec->SourceName);
   return Out;
 }

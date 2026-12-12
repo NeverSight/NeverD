@@ -837,6 +837,8 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
           Opts.RecordSourceName ? Opts.RecordSourceName(Word) : "";
       if (Source.empty())
         Source = Word;
+      if (AccessedRecords.count(Source))
+        continue;
       TypeRef Type = NdType::makeNamedRecord(Source, 0);
       if (RecordPointerTags.count(Word) && !MemberRecords.count(Source))
         Type = NdType::makePtr(Type);
@@ -844,8 +846,13 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
     }
   // And the records whose members it reads, which it need not spell.
   for (const std::string &Name : MemberRecords)
-    if (!Words.count(Name) && !HeaderCallRecords.count(Name))
+    if (!Words.count(Name) && !HeaderCallRecords.count(Name) &&
+        !AccessedRecords.count(Name))
       Named.push_back(NdType::makeNamedRecord(Name, 0));
+  // Ask about the debug layout whose members the body selected, including
+  // its size, rather than qualifying those accesses by a tag alone.
+  for (const auto &[Name, Record] : AccessedRecords)
+    Named.push_back(Record);
   Definitions = Opts.RecordDefinitions(Named);
   // The records and enumerations the text spells by their tags' names,
   // which typedefs of those names declare.
@@ -874,6 +881,15 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
       DeclareIncomplete({});
       return;
     }
+  for (const auto &[Name, Record] : AccessedRecords) {
+    const std::string Tag = cNamedTypeSpelling(Name);
+    const std::string Owner =
+        Opts.RecordSourceName ? Opts.RecordSourceName(Tag) : "";
+    if ((Owner.empty() || Owner == Name) &&
+        (Definitions.HeaderRecords.count(Tag) ||
+         (!HeaderCallRecords.count(Tag) && Definitions.Records.count(Tag))))
+      DefinedAccessedRecords.insert(Name);
+  }
   // A header the unit includes names some records by a typedef alone, which
   // the unit spells them by.
   std::set<std::string> Typedefs(Spelled.begin(), Spelled.end());
@@ -4560,22 +4576,42 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       if (!Added && At->second != Observation.Occurrence.Address)
         At->second.reset();
     }
-  if (!Opts.SourceMap) {
+  if (!Opts.SourceMap && (!Opts.EmitIncludes || !Opts.RecordDefinitions)) {
     LLVMCWriter W(Out, EditedOpts, Dbg, Img, true, nullptr, &SourceAddresses);
     W.writeModule(*Projection, ProjectionOnly);
     return true;
   }
   std::string Ordinary, Annotated;
-  llvm::raw_string_ostream OrdinaryOS(Ordinary), AnnotatedOS(Annotated);
-  LLVMCWriter Plain(OrdinaryOS, EditedOpts, Dbg, Img, true, nullptr,
-                    &SourceAddresses);
-  Plain.writeModule(*Projection, ProjectionOnly);
+  std::optional<std::set<std::string>> AllowedRecords;
+  for (;;) {
+    llvm::raw_string_ostream OS(Ordinary);
+    LLVMCWriter Plain(OS, EditedOpts, Dbg, Img, true, nullptr,
+                      &SourceAddresses);
+    Plain.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
+    Plain.writeModule(*Projection, ProjectionOnly);
+    if (Plain.DefinedAccessedRecords.size() == Plain.AccessedRecords.size())
+      break;
+    // Only the completed body reveals which records the unit will define.
+    // Each retry admits a strictly smaller set of named member views.
+    AllowedRecords = std::move(Plain.DefinedAccessedRecords);
+    Ordinary.clear();
+    if (Opts.SourceMap) {
+      Opts.SourceMap->Variables.clear();
+      Opts.SourceMap->LocalTypes.reset();
+    }
+  }
+  if (!Opts.SourceMap) {
+    Out << Ordinary;
+    return true;
+  }
+  llvm::raw_string_ostream AnnotatedOS(Annotated);
   CSourceRecorder Recorder(*Opts.SourceMap, Ordinary);
   try {
     if (Sources)
       Recorder.prepareLLVMSources(*Sources);
     LLVMCWriter Marked(AnnotatedOS, EditedOpts, Dbg, Img, true, &Recorder,
                        &SourceAddresses);
+    Marked.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Marked.writeModule(*Projection, ProjectionOnly);
     Recorder.finish(Annotated, Ordinary);
   } catch (const std::exception &) {
@@ -4591,6 +4627,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     llvm::raw_string_ostream OS(Annotated);
     LLVMCWriter Marked(OS, EditedOpts, Dbg, Img, true, &Instructions,
                        &SourceAddresses);
+    Marked.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Marked.writeModule(*Projection, ProjectionOnly);
     Instructions.finish(Annotated, Ordinary);
   } catch (const std::exception &) {

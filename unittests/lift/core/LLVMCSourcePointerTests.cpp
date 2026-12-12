@@ -13,6 +13,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/loader/BinaryImage.h"
@@ -52,6 +53,83 @@ public:
   }
   bool hasInfo() const override { return true; }
 };
+
+TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @read_word(ptr %base) {
+      %address = getelementptr i8, ptr %base, i64 8
+      %value = load i64, ptr %address
+      ret i64 %value
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Read = Module->getFunction("read_word");
+  rewrite_source::setOriginalVA(*Read, 0x1000);
+  PointerContext Debug;
+  auto Record = NdType::makeNamedRecord("fixture::Box<Payload>", 16);
+  const auto Word = NdType::makeInt(8, false);
+  Record->FieldDisplayNames = {"pointer", "vtable"};
+  Record->FieldDisplayOffsets = {0, 8};
+  Record->FieldDisplayTypes = {Word, Word};
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "read_word";
+  Signature.Params = {{"self", NdType::makePtr(Record)}};
+  Signature.ReturnType = Word;
+  enum Layout { Incomplete, Matching, OtherSpecialization };
+  for (Layout Which : {Incomplete, Matching, OtherSpecialization}) {
+    SCOPED_TRACE(Which);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.RecordSourceName = [&](llvm::StringRef Tag) -> std::string {
+      if (Tag != "Box")
+        return {};
+      return Which == OtherSpecialization ? "fixture::Box<Other>"
+                                          : Record->SourceName;
+    };
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &Records) {
+      CRecordDefinitions Definitions;
+      Definitions.Tags["Box"] = false;
+      if (Which == OtherSpecialization) {
+        Definitions.Records["Box"] = false;
+        Definitions.Text = "struct Box { uint64_t other; };\n";
+      } else if (Which == Matching &&
+                 llvm::any_of(Records, [&](const TypeRef &Type) {
+                   return Type->Kind == NdTypeKind::Struct &&
+                          Type->SourceName == Record->SourceName;
+                 })) {
+        Definitions.Records["Box"] = false;
+        Definitions.Text = "struct Box { uint64_t pointer, vtable; };\n";
+      }
+      return Definitions;
+    };
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Read));
+    EXPECT_EQ(Text.find("self->vtable") != std::string::npos, Which == Matching)
+        << Text;
+    EXPECT_NE(Text.find("Box* self"), std::string::npos) << Text;
+    CSourceMap Map;
+    Options.SourceMap = &Map;
+    std::string Mapped;
+    llvm::raw_string_ostream MappedOS(Mapped);
+    ASSERT_TRUE(
+        LLVMCEmitter().emit(*Module, MappedOS, Options, &Debug, nullptr, Read));
+    EXPECT_EQ(Mapped, Text);
+    source_call_execution_test::compileAndRun(Text + R"(
+      int main(void) {
+        uint64_t words[2] = {73, UINT64_C(0xfedcba9876543210)};
+        return read_word((Box *)words) != words[1];
+      }
+    )",
+                                              {"-O2", "-fno-strict-aliasing"});
+  }
+}
 
 TEST(LLVMCSourcePointers, ComplexResultIdentitySurvivesCallsAndSerialization) {
   for (const Arch Architecture : {Arch::X64, Arch::MIPS32}) {

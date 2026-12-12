@@ -16,9 +16,11 @@
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/debug/DebugContext.h"
 
+#include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <optional>
@@ -48,6 +50,77 @@ public:
   bool hasInfo() const override { return true; }
 };
 } // namespace
+
+TEST(LLVMCFrameAccess, EqualWidthIntegerAccessesPreserveFrameRecordBytes) {
+  constexpr va_t Entry = 0x140001000;
+  class DebugInfo : public NullDebugContext {
+  public:
+    std::optional<VariableSym> resolveVariable(va_t Function,
+                                               int64_t Offset) const override {
+      if (Function != Entry || Offset != -16)
+        return std::nullopt;
+      auto Record = NdType::makeNamedRecord("Noisy", 4);
+      Record->FieldDisplayAlignment = 4;
+      Record->FieldDisplayOffsets = {0};
+      Record->FieldDisplayNames = {"id"};
+      Record->FieldDisplayTypes = {NdType::makeInt(4)};
+      VariableSym Variable;
+      Variable.Name = "object";
+      Variable.Type = Record;
+      Variable.StackOffset = Offset;
+      return Variable;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare void @observe(ptr)
+    define i32 @update(i32 %word) {
+      %frame = alloca [64 x i8], align 16
+      %frame_end = getelementptr i8, ptr %frame, i64 40
+      %rsp_init = ptrtoint ptr %frame_end to i64
+      %before = add i64 %rsp_init, -24
+      %address = inttoptr i64 %before to ptr
+      %at = add i64 %rsp_init, -16
+      %object = inttoptr i64 %at to ptr
+      store i32 %word, ptr %object
+      call void @observe(ptr %address)
+      %value = load i32, ptr %object
+      ret i32 %value
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Function = Module->getFunction("update");
+  rewrite_source::setOriginalVA(*Function, Entry);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Noisy { int32_t id; };\n";
+    Definitions.Records = Definitions.Tags = {{"Noisy", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(
+      LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Function));
+  ASSERT_NE(Source.find("Noisy object;"), std::string::npos) << Source;
+  const std::string Program = Source + R"(
+    void observe(void *address) {
+      uint32_t *word = (uint32_t *)((char *)address + 8);
+      *word ^= 0x81abcdefu;
+    }
+    int main(void) {
+      return update(0xd1234567u) != (0xd1234567u ^ 0x81abcdefu);
+    }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-fno-strict-aliasing"});
+}
 
 TEST(LLVMCFrameAccess, DeclaredMembersKeepLoadCarriersAcrossMutation) {
   // One read must be captured before refill; the later read can be composed
