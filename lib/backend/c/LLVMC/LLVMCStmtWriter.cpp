@@ -6815,18 +6815,26 @@ bool LLVMCWriter::returnsIntegerRegisterPair(const llvm::CallBase &Call) const {
   if (Opts.TheArch != Arch::ARM && Opts.TheArch != Arch::X86 &&
       Opts.TheArch != Arch::MIPS32 && Opts.TheArch != Arch::MIPS32EL)
     return false;
-  // An analyst's signature states the callee's own result type, and so
-  // does the declaration of an import the call prints by name.
-  if (!Call.isIndirectCall() || Call.isInlineAsm() ||
-      Call.getCallingConv() != llvm::CallingConv::C || analystCallHint(Call) ||
-      (!Opts.PreserveLLVMFunctionTypes &&
-       !resolveImportCalleeName(Call.getCalledOperand()).empty()))
+  if (Call.isInlineAsm() || Call.getCallingConv() != llvm::CallingConv::C ||
+      analystCallHint(Call))
     return false;
   const auto *Pair = llvm::dyn_cast<llvm::StructType>(Call.getType());
   if (!Pair || Pair->getNumElements() != 2 ||
       !Pair->getElementType(0)->isIntegerTy(32) ||
       !Pair->getElementType(1)->isIntegerTy(32))
     return false;
+  // An indirect call through our integer cast already has a scalar
+  // result. For a named call the declaration must establish that fact:
+  // a large-file offset is an off64_t even when LLVM split it into words.
+  if (!Call.isIndirectCall() ||
+      (!Opts.PreserveLLVMFunctionTypes &&
+       !resolveImportCalleeName(Call.getCalledOperand()).empty())) {
+    const LibraryCallee Library = libraryCallee(Call);
+    if (!Library || Library.Prototype ||
+        !libc::headersReadWithGnuSource(libcVariant()) ||
+        !libc::returnsLargeFileOffset(Library.Name))
+      return false;
+  }
   // The record the pair prints as has exactly the integer's eight bytes.
   const auto &Layout = Call.getModule()->getDataLayout();
   const auto *Shape =

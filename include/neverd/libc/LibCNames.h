@@ -271,10 +271,12 @@ bool isKnownFunction(std::string_view Name);
 /// 64-bit-offset variant of (`open64` of `open`), which takes and returns
 /// alike (LibCLargeFile.def); empty for any other name.
 std::string_view largeFileRoutine(std::string_view Name);
+/// Whether the large-file routine \p Name returns a scalar off64_t.
+bool returnsLargeFileOffset(std::string_view Name);
 /// The routine whose arguments the large-file routine \p Name passes, one
 /// word for each word the routine's take, on a target whose argument words
 /// are \p WordBytes wide (zero where unknown): a Routine row of
-/// LibCLargeFile.def on any target (fstat64's of fstat), and an Own row where
+/// LibCLargeFile.def on any target (fstat64's of fstat), and other rows where
 /// a word holds an off64_t as it holds an off_t (pread64's of pread on a
 /// 64-bit target, not a 32-bit one's); empty for any other name.
 std::string_view largeFileArgumentsRoutine(std::string_view Name,

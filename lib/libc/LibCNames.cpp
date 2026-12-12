@@ -329,38 +329,43 @@ const PrototypeRegistry &getPrototypeRegistry() {
   return Instance;
 }
 
+enum class LargeFileLayout { Routine, Own, OffsetResult };
+
+struct LargeFileEntry {
+  std::string_view Routine;
+  LargeFileLayout Layout;
+};
+
+const LargeFileEntry *largeFileEntry(std::string_view Name) {
+  static const std::unordered_map<std::string_view, LargeFileEntry> Rows = {
+#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS)                       \
+  {NAME, {ROUTINE, LargeFileLayout::ARGUMENTS}},
+#include "neverd/libc/LibCLargeFile.def"
+  };
+  const auto It = Rows.find(Name);
+  return It == Rows.end() ? nullptr : &It->second;
+}
+
 } // anonymous namespace
 
 std::string_view largeFileRoutine(std::string_view Name) {
-  static const std::unordered_map<std::string_view, std::string_view> Routines =
-      {
-#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS) {NAME, ROUTINE},
-#include "neverd/libc/LibCLargeFile.def"
-      };
-  const auto It = Routines.find(Name);
-  return It == Routines.end() ? std::string_view() : It->second;
+  const auto *Entry = largeFileEntry(Name);
+  return Entry ? Entry->Routine : std::string_view();
+}
+
+bool returnsLargeFileOffset(std::string_view Name) {
+  const auto *Entry = largeFileEntry(Name);
+  return Entry && Entry->Layout == LargeFileLayout::OffsetResult;
 }
 
 std::string_view largeFileArgumentsRoutine(std::string_view Name,
                                            unsigned WordBytes) {
-  struct Row {
-    std::string_view Routine;
-    bool Own;
-  };
-  static const std::unordered_map<std::string_view, Row> Rows = {
-#define NEVERD_LIBC_LARGE_FILE_Routine false
-#define NEVERD_LIBC_LARGE_FILE_Own true
-#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS)                       \
-  {NAME, {ROUTINE, NEVERD_LIBC_LARGE_FILE_##ARGUMENTS}},
-#include "neverd/libc/LibCLargeFile.def"
-#undef NEVERD_LIBC_LARGE_FILE_Own
-#undef NEVERD_LIBC_LARGE_FILE_Routine
-  };
-  const auto It = Rows.find(Name);
+  const auto *Entry = largeFileEntry(Name);
   // An off64_t fills one word where a word holds a 64-bit integer.
-  if (It == Rows.end() || (It->second.Own && WordBytes < sizeof(int64_t)))
+  if (!Entry || (Entry->Layout != LargeFileLayout::Routine &&
+                 WordBytes < sizeof(int64_t)))
     return {};
-  return It->second.Routine;
+  return Entry->Routine;
 }
 
 bool isKnownFunction(std::string_view Name) {

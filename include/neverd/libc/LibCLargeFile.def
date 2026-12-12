@@ -15,7 +15,8 @@
 // result takes two slots where off_t takes one on a 32-bit target, so the
 // arity tables are not read through such a row.  Nor are the function-pointer
 // rows: a function it takes names the large-file records (scandir64's
-// comparison takes struct dirent64), so its rows are its own.
+// comparison takes struct dirent64), so its rows are its own. OffsetResult
+// has the same arity rule as Own and returns a scalar off64_t.
 //
 // NEVERD_LIBC_LARGE_FILE(Name, Routine, Arguments)
 //
@@ -39,7 +40,7 @@ NEVERD_LIBC_LARGE_FILE("fopen64", "fopen", Routine)
 NEVERD_LIBC_LARGE_FILE("freopen64", "freopen", Routine)
 NEVERD_LIBC_LARGE_FILE("fseeko64", "fseeko", Own)
 NEVERD_LIBC_LARGE_FILE("fsetpos64", "fsetpos", Routine)
-NEVERD_LIBC_LARGE_FILE("ftello64", "ftello", Own)
+NEVERD_LIBC_LARGE_FILE("ftello64", "ftello", OffsetResult)
 NEVERD_LIBC_LARGE_FILE("tmpfile64", "tmpfile", Routine)
 // stdlib.h
 NEVERD_LIBC_LARGE_FILE("mkostemp64", "mkostemp", Routine)
@@ -49,7 +50,7 @@ NEVERD_LIBC_LARGE_FILE("mkstemps64", "mkstemps", Routine)
 // unistd.h
 NEVERD_LIBC_LARGE_FILE("ftruncate64", "ftruncate", Own)
 NEVERD_LIBC_LARGE_FILE("lockf64", "lockf", Own)
-NEVERD_LIBC_LARGE_FILE("lseek64", "lseek", Own)
+NEVERD_LIBC_LARGE_FILE("lseek64", "lseek", OffsetResult)
 NEVERD_LIBC_LARGE_FILE("pread64", "pread", Own)
 NEVERD_LIBC_LARGE_FILE("pwrite64", "pwrite", Own)
 NEVERD_LIBC_LARGE_FILE("truncate64", "truncate", Own)

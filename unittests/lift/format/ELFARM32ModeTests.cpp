@@ -1316,6 +1316,70 @@ chain chain_local, __aeabi_ui2d
   }
 }
 
+// The C header returns one signed off64_t. An LLVM caller can use both
+// register words or extract only the low word from the same declaration.
+TEST_F(ELFARM32ModeTest, LargeFileOffsetReachesBothLLVMWords) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("offset_pair", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl file_offset
+.type file_offset,%function
+.thumb_func
+file_offset:
+  push {r4, lr}
+  bl ftello64
+  eors r0, r1
+  pop {r4, pc}
+.size file_offset, .-file_offset
+.globl low_offset
+.type low_offset,%function
+.thumb_func
+low_offset:
+  push {r4, lr}
+  bl ftello64
+  pop {r4, pc}
+.size low_offset, .-low_offset
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Output = tmpFile("offset-output.c");
+  const auto C = exec(ndBin(), {"decompile", "--llvm", "-o", Output.string(),
+                                tmpFile("offset_pair.so").string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(Output);
+  const std::string Source(std::istreambuf_iterator<char>(Input), {});
+  ASSERT_NE(Source.find("ftello64("), std::string::npos) << Source;
+  // Supply a scalar result on hosts whose stdio.h has no GNU large-file API.
+  const auto Harness = tmpFile("offset-pair.c");
+  std::ofstream(Harness) << R"(
+#define _GNU_SOURCE 1
+#include <stdint.h>
+#include <stdio.h>
+static int64_t offset;
+static int64_t read_offset(FILE *stream) { return offset; }
+#undef ftello64
+#define ftello64 read_offset
+)" << Source << R"(
+int main(void) {
+  offset = INT64_C(0x123456789abcdef0);
+  if (file_offset(0) != 0x88888888u || low_offset(0) != 0x9abcdef0u)
+    return 1;
+  offset = -1;
+  return file_offset(0) != 0 || low_offset(0) != UINT32_MAX;
+}
+)";
+  const auto Executable = tmpExecutable("offset-pair");
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG,
+           {"-std=c11", "-O2", Harness.string(), "-o", Executable.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << Source;
+  const auto Ran = exec(Executable.string(), {});
+  EXPECT_TRUE(Ran.ok()) << Ran.err << "\n" << Source;
+}
+
 // An unknown r4 is passed in r0 ahead of two actual arguments. A callee
 // can ignore it only if no byte is observed and its return cannot carry
 // the incoming r0 back to the caller.

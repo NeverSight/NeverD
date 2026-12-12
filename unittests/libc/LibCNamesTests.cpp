@@ -654,6 +654,11 @@ TEST(HeaderFor, LargeFileRoutinesAreTheirRoutines) {
   EXPECT_EQ(largeFileArgumentsRoutine("fstat64"), "fstat");
   EXPECT_EQ(largeFileArgumentsRoutine("pread64"), "");
   EXPECT_EQ(largeFileArgumentsRoutine("ftello64"), "");
+  EXPECT_TRUE(returnsLargeFileOffset("ftello64"));
+  EXPECT_TRUE(returnsLargeFileOffset("lseek64"));
+  EXPECT_FALSE(returnsLargeFileOffset("ftello"));
+  EXPECT_FALSE(returnsLargeFileOffset("fseeko64"));
+  EXPECT_FALSE(returnsLargeFileOffset("ftello64_extra"));
   // Where a word holds a 64-bit integer, an off64_t fills one as an off_t
   // does: mmap64 takes mmap's six arguments on a 64-bit target, not the
   // eight argument registers an AArch64 caller happens to have set. A 32-bit
