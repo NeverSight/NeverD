@@ -2432,12 +2432,12 @@ void recoverCallAbi(
           CalleeArgs > int(IntParamRegs.size());
       const bool Win64Stack = TheArch == Arch::X64 && Fmt == BinaryFormat::COFF;
       const bool RecoverStackJoins =
-          (Win64Stack ||
-           (TheArch == Arch::ARM && NeedsStackBoundary)) && !CI.IsIndirect &&
-          !CI.ArgumentsInCalleeRegisterOrder && !Op.SourceCallHint &&
-          !Op.IsTailCall && !HeaderVariadic && !OpenVariadicArity &&
-          Op.CalleeVectorArgs <= 0 && !Op.CalleeVectorSlots &&
-          CalleeArgs > int(IntParamRegs.size());
+          (Win64Stack || (TheArch == Arch::ARM && NeedsStackBoundary)) &&
+          !CI.IsIndirect && !CI.ArgumentsInCalleeRegisterOrder &&
+          !Op.SourceCallHint &&
+          (!Op.IsTailCall || (TheArch == Arch::ARM && IsTailJump)) &&
+          !HeaderVariadic && !OpenVariadicArity && Op.CalleeVectorArgs <= 0 &&
+          !Op.CalleeVectorSlots && CalleeArgs > int(IntParamRegs.size());
       bool StackSetupIncomplete = false;
       std::map<int64_t, CallSetupStackLane> WideStackSlots;
       std::optional<AbiCallContext> StackContext;
