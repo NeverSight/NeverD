@@ -14955,6 +14955,11 @@ build-release/bin/NeverDLowIRRefinementTests
 
 `FreshChoiceProjection.*` belongs to `NeverDInterpreterSpecializationTests`. Independent symbolic contexts check exact node order against ordinary substitution; byte-input oracles check projected values and retained choices. Regressions cover context and leaf admission, zero and exact capacities, fallback, and total traversal work on shared incremental chains. Timing thresholds are not used.
 
+`LiftStateBase.*` in `NeverDLiftTests` checks extension widths, operand
+capacity and operation sequence numbers. It compares a load and a void
+intrinsic emitted into reused vector storage with fresh operations, including
+unused inputs, address owners, memory attributes and x87 metadata.
+
 `NeverDLiftTemporaryTests` checks complete temporary byte allocation, unchanged
 scalar/placeholder spacing and exhaustion. Strictly decoded x64 multiplication,
 AArch64 high multiplication and ARM vector accumulation run through `SymExec`

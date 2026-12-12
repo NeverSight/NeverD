@@ -97,13 +97,7 @@ struct LiftStateBase {
       ++Seq;
       return;
     }
-    auto &Op = Ops.emplace_back();
-    Op.Opcode = Opc;
-    Op.MemoryOrdering = MemoryOrdering;
-    Op.MemoryAddressSpace = MemoryAddressSpace;
-    Op.Addr = Addr;
-    Op.Seq = Seq++;
-    Op.Output = Out;
+    LowOp &Op = append(Opc, Out, MemoryOrdering, MemoryAddressSpace);
     for (NdVar V : Ins) {
       if (V.isConst() && V.Provenance == ConstantAddressProvenance::Unknown &&
           isNumericConstantOperand(Opc, Op.NumInputs))
@@ -118,13 +112,8 @@ struct LiftStateBase {
       NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default) {
     if (Extra.size() >= kLowOperationInputs)
       throw std::length_error(kLowOperationInputOverflow);
-    auto &Op = Ops.emplace_back();
-    Op.Opcode = NdOp::INTRINSIC;
-    Op.MemoryOrdering = MemoryOrdering;
-    Op.MemoryAddressSpace = MemoryAddressSpace;
-    Op.Addr = Addr;
-    Op.Seq = Seq++;
-    Op.Output = Out;
+    LowOp &Op =
+        append(NdOp::INTRINSIC, Out, MemoryOrdering, MemoryAddressSpace);
     Op.Inputs[Op.NumInputs++] = NdVar::cst(static_cast<uint64_t>(Id), 2);
     for (const auto &V : Extra)
       Op.Inputs[Op.NumInputs++] = V;
@@ -161,6 +150,22 @@ struct LiftStateBase {
     NdVar Out = makeTemp(LaneSz);
     emit(NdOp::SUBBYTES, Out, {Shifted, NdVar::cst(0, 4)});
     return Out;
+  }
+
+private:
+  LowOp &append(NdOp Opcode, const NdVar &Output, NdMemoryOrdering Ordering,
+                NdMemoryAddressSpace AddressSpace) {
+    // Copy a complete default operation in one pass. Even unused inputs
+    // carry nonzero defaults for the operand space and address owner.
+    static constexpr LowOp Empty{};
+    LowOp &Op = Ops.emplace_back(Empty);
+    Op.Opcode = Opcode;
+    Op.MemoryOrdering = Ordering;
+    Op.MemoryAddressSpace = AddressSpace;
+    Op.Addr = Addr;
+    Op.Seq = Seq++;
+    Op.Output = Output;
+    return Op;
   }
 };
 
