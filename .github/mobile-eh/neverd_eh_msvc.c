@@ -5,7 +5,7 @@
  *===----------------------------------------------------------------------===*
  *
  * neverd_eh_msvc_frame_handler is the language handler of
- * neverd_eh_msvc_invoke's frame (neverd_eh_msvc_x86_64.S). In the search it
+ * neverd_eh_msvc_enter's frame on Windows x64 and ARM64. In the search it
  * asks the translated function's try blocks about a C++ exception as
  * __CxxFrameHandler3 asks the original's (TypeMatch), and when a catch takes
  * it, builds the catch object as __BuildCatchObject does, then hands the
@@ -41,6 +41,9 @@ typedef struct {
   uint64_t EstablisherFrame, TargetIp;
   void *ContextRecord, *LanguageHandler, *HandlerData, *HistoryTable;
   neverd_dword ScopeIndex, Fill0;
+#if defined(_M_ARM64) || defined(__aarch64__)
+  void *NonVolatileRegisters;
+#endif
 } neverd_dispatcher_context;
 
 enum {
@@ -286,6 +289,12 @@ int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
 #if defined(_M_X64) || defined(__x86_64__)
   checkGuard(Frame);
 #endif
+  void *NativeFrame = Frame;
+#if defined(_M_ARM64) || defined(__aarch64__)
+  /* The dispatcher supplies the incoming SP. Private slots start at the
+     saved FP of neverd_eh_msvc_enter, one fixed bridge frame below it. */
+  Frame = (char *)Frame - 128;
+#endif
   const neverd_eh_msvc_function *Function = functionOf(Frame);
   if (Record->ExceptionFlags & (NeverdUnwinding | NeverdExitUnwind)) {
     /* A catch of the function leaves its try first; an exception that goes
@@ -318,7 +327,7 @@ int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
       buildCatchObject(Record, &Try->handlers[J], Type, parentOf(Frame));
       neverd_dispatcher_context Generic = *Dispatch;
       Generic.HandlerData = (void *)&neverd_eh_msvc_funcinfo;
-      return __CxxFrameHandler3(Record, Frame, Context, &Generic);
+      return __CxxFrameHandler3(Record, NativeFrame, Context, &Generic);
     }
   }
   return NeverdContinueSearch;

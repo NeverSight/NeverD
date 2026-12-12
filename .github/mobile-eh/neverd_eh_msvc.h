@@ -38,8 +38,8 @@
  * past the caller. A catch block that throws, or rethrows, continues from the
  * catch's state, as the original's funclet does.
  *
- * Compile this C and neverd_eh_msvc.c for x64 Windows, assemble
- * neverd_eh_msvc_x86_64.S with clang (clang-cl) or llvm-mc, and link with the
+ * Compile this C and neverd_eh_msvc.c for Windows. Assemble the matching
+ * neverd_eh_msvc_x86_64.S or neverd_eh_msvc_aarch64.S and link with the
  * Microsoft C++ runtime (vcruntime) that defines __CxxFrameHandler3.
  * When linking to Wine's built-in vcruntime instead, compile the support C
  * file with NEVERD_EH_MSVC_WINE_BUILTIN_CRT for its catch-copy count.
