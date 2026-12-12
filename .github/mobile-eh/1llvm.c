@@ -203,60 +203,61 @@ static const struct neverd_aggregate_a05f74ddb5eca304e2dc435786a04c3c exception_
 
 uint64_t exception_demo(uint32_t arg0) {
     void* v0;
-    uint32_t v1;
-    uint64_t v2;
+    void* v1;
+    uint32_t v2;
     uint64_t v3;
-    uint32_t ld704;
-    uint32_t ld765;
-    uint32_t X0_6_0_in6;
-    uint64_t neverd_eh_continuation7;
-    _Alignas(8) uint8_t neverd_eh_call8[16];
-    _Alignas(8) uint8_t neverd_eh_call889[24];
+    uint64_t v4;
+    uint32_t ld725;
+    uint32_t ld796;
+    uint32_t X0_6_0_in7;
+    uint64_t neverd_eh_continuation8;
+    _Alignas(8) uint8_t neverd_eh_call9[16];
+    _Alignas(8) uint8_t neverd_eh_call9110[24];
     _Alignas(16) struct {
         uint8_t gap0[68];
         uint32_t var_m1C;
         uint32_t var_m18;
         uint32_t var_m14;
         uint8_t gap50[16];
-        uint64_t var_0;
-        uint8_t gap68[72];
     } frame0;
 
+    v0 = __builtin_return_address(0);
+    *(uint64_t *)((char*)&frame0 + 56) = (uint64_t)v0;
     frame0.var_m1C = arg0;
     if (arg0) {
         frame0.var_m18 = 0x2A;
-        v0 = neverd_eh_msvc_throw_info(&neverd_eh_throw_14000E3D0);
-        *(uint64_t *)(uintptr_t)(&neverd_eh_call8) = (uint64_t)(uintptr_t)(&frame0.var_m18);
-        *(uint64_t *)((char*)&neverd_eh_call8 + 8) = (uint64_t)v0;
-        v1 = neverd_eh_msvc_invoke(exception_demo_eh_call_1, &neverd_eh_call8, &exception_demo_eh, 1, -1, &frame0.var_0, &neverd_eh_continuation7);
-        v2 = neverd_eh_continuation7;
-        if ((uint64_t)(v2) == 0x140003DF8) {
+        v1 = neverd_eh_msvc_throw_info(&neverd_eh_throw_14000E3D0);
+        *(uint64_t *)(uintptr_t)(&neverd_eh_call9) = (uint64_t)(uintptr_t)(&frame0.var_m18);
+        *(uint64_t *)((char*)&neverd_eh_call9 + 8) = (uint64_t)v1;
+        v2 = neverd_eh_msvc_invoke(exception_demo_eh_call_1, &neverd_eh_call9, &exception_demo_eh, 1, -1, ((char*)&frame0 + 96), &neverd_eh_continuation8);
+        v3 = neverd_eh_continuation8;
+        if ((uint64_t)(v3) == 0x140003DF8) {
             goto L_bb_5;
         }
         __builtin_trap();
         __builtin_unreachable();
     }
     frame0.var_m14 = 0;
-    *(uint64_t *)(uintptr_t)(&neverd_eh_call889) = (uint64_t)(uintptr_t)(((char*)&frame0 + 64));
-    { void* memory_value10 = Cleanup_dtor;
-        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call889 + 8)), &memory_value10, 8);
+    *(uint64_t *)(uintptr_t)(&neverd_eh_call9110) = (uint64_t)(uintptr_t)(((char*)&frame0 + 64));
+    { void* memory_value11 = Cleanup_dtor;
+        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call9110 + 8)), &memory_value11, 8);
     }
-    if (!(neverd_eh_msvc_invoke(exception_demo_eh_call_2, &neverd_eh_call889, &exception_demo_eh, 0, -1, &frame0.var_0, &neverd_eh_continuation7))) {
-        ld704 = frame0.var_m14;
-        X0_6_0_in6 = ld704;
+    if (!(neverd_eh_msvc_invoke(exception_demo_eh_call_2, &neverd_eh_call9110, &exception_demo_eh, 0, -1, ((char*)&frame0 + 96), &neverd_eh_continuation8))) {
+        ld725 = frame0.var_m14;
+        X0_6_0_in7 = ld725;
         goto L_bb_6;
     }
-    v3 = neverd_eh_continuation7;
-    if ((uint64_t)(v3) == 0x140003DF8) {
+    v4 = neverd_eh_continuation8;
+    if ((uint64_t)(v4) == 0x140003DF8) {
         goto L_bb_5;
     }
     __builtin_trap();
     __builtin_unreachable();
 L_bb_5:
-    ld765 = *(uint32_t *)((char*)&frame0 + 84);
-    X0_6_0_in6 = ld765;
+    ld796 = *(uint32_t *)((char*)&frame0 + 84);
+    X0_6_0_in7 = ld796;
 L_bb_6:
-    return (uint64_t)((uint32_t)(X0_6_0_in6));
+    return (uint64_t)((uint32_t)(X0_6_0_in7));
 }
 
 

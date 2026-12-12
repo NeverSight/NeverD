@@ -246,28 +246,29 @@ static const struct neverd_aggregate_9ce5c54099077a8c747e8f55a3b8c6f3 sub_140001
 static const struct neverd_aggregate_a05f74ddb5eca304e2dc435786a04c3c sub_140001710_eh = (struct neverd_aggregate_a05f74ddb5eca304e2dc435786a04c3c){sub_140001710_eh_unwind, 9, sub_140001710_eh_tries, 3};
 
 uint64_t outer(uint64_t fail) {
-    uint64_t v3;
-    uint32_t W19_1_04;
-    uint64_t v5;
-    uint64_t ld1156;
-    uint64_t ld1207;
-    uint64_t ld1248;
-    uint64_t ld1559;
-    uint64_t ld16010;
-    uint64_t ld17111;
-    uint32_t ld17412;
-    uint64_t ld19713;
-    uint64_t ld20514;
-    uint64_t ld2281;
-    uint64_t ld2410;
-    uint64_t ld2462;
-    uint64_t call25615;
-    uint64_t neverd_eh_continuation16;
-    _Alignas(8) uint8_t neverd_eh_call17[24];
-    _Alignas(8) uint8_t neverd_eh_call27118[16];
-    _Alignas(8) uint8_t neverd_eh_call27519[32];
-    _Alignas(8) uint8_t neverd_eh_call27920[24];
-    _Alignas(8) uint8_t neverd_eh_call28321[24];
+    void* v3;
+    uint64_t v4;
+    uint32_t W19_1_05;
+    uint64_t v6;
+    uint64_t ld1187;
+    uint64_t ld1238;
+    uint64_t ld1279;
+    uint64_t ld15810;
+    uint64_t ld16311;
+    uint64_t ld17412;
+    uint32_t ld17713;
+    uint64_t ld20014;
+    uint64_t ld20815;
+    uint64_t ld2311;
+    uint64_t ld2440;
+    uint64_t ld2492;
+    uint64_t call25916;
+    uint64_t neverd_eh_continuation17;
+    _Alignas(8) uint8_t neverd_eh_call18[24];
+    _Alignas(8) uint8_t neverd_eh_call27419[16];
+    _Alignas(8) uint8_t neverd_eh_call27820[32];
+    _Alignas(8) uint8_t neverd_eh_call28221[24];
+    _Alignas(8) uint8_t neverd_eh_call28622[24];
     _Alignas(16) struct {
         uint8_t gap0[72];
         core__any__TypeId concrete;
@@ -276,108 +277,110 @@ uint64_t outer(uint64_t fail) {
         uint8_t gap68[72];
     } frame0;
 
-    *(uint64_t *)(uintptr_t)(&neverd_eh_call17) = (uint64_t)(void*)fail;
-    { void* memory_value22 = inner;
-        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call17 + 8)), &memory_value22, 8);
+    v3 = __builtin_return_address(0);
+    *(uint64_t *)((char*)&frame0 + 64) = (uint64_t)v3;
+    *(uint64_t *)(uintptr_t)(&neverd_eh_call18) = (uint64_t)(void*)fail;
+    { void* memory_value23 = inner;
+        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call18 + 8)), &memory_value23, 8);
     }
-    if (neverd_eh_msvc_invoke(outer_eh_call_1, &neverd_eh_call17, &outer_eh, 0, -1, &frame0.var_0, &neverd_eh_continuation16)) {
+    if (neverd_eh_msvc_invoke(outer_eh_call_1, &neverd_eh_call18, &outer_eh, 0, -1, &frame0.var_0, &neverd_eh_continuation17)) {
         goto L_neverd_eh_caught;
     } else {
-        W19_1_04 = 7;
+        W19_1_05 = 7;
         goto L_bb_2;
     }
 L_neverd_eh_caught:
-    v3 = neverd_eh_continuation16;
-    if ((uint64_t)(v3) == 0x140001630) {
+    v4 = neverd_eh_continuation17;
+    if ((uint64_t)(v4) == 0x140001630) {
         goto L_bb_3;
     }
     __builtin_trap();
     __builtin_unreachable();
 L_bb_2:
-    { void* memory_value23 = noisy_dropped;
-        __builtin_memcpy((void *)(uintptr_t)(&neverd_eh_call27118), &memory_value23, 8);
+    { void* memory_value24 = noisy_dropped;
+        __builtin_memcpy((void *)(uintptr_t)(&neverd_eh_call27419), &memory_value24, 8);
     }
-    if (neverd_eh_msvc_invoke(outer_eh_call_2, &neverd_eh_call27118, &outer_eh, 0, -1, &frame0.var_0, &neverd_eh_continuation16)) {
-        goto L_neverd_eh_caught273;
+    if (neverd_eh_msvc_invoke(outer_eh_call_2, &neverd_eh_call27419, &outer_eh, 0, -1, &frame0.var_0, &neverd_eh_continuation17)) {
+        goto L_neverd_eh_caught276;
     } else {
-        goto L_neverd_eh_returned272;
+        goto L_neverd_eh_returned275;
     }
-L_neverd_eh_caught273:
-    v5 = neverd_eh_continuation16;
-    if ((uint64_t)(v5) == 0x140001630) {
+L_neverd_eh_caught276:
+    v6 = neverd_eh_continuation17;
+    if ((uint64_t)(v6) == 0x140001630) {
         goto L_bb_3;
     }
     __builtin_trap();
     __builtin_unreachable();
-L_neverd_eh_returned272:
-    return (uint64_t)((uint32_t)(W19_1_04));
+L_neverd_eh_returned275:
+    return (uint64_t)((uint32_t)(W19_1_05));
 L_bb_3:
-    ld1156 = *(uint64_t *)&frame0.concrete;
-    ld1207 = *(uint64_t *)((char*)&frame0 + 8);
-    ld1248 = *(uint64_t *)((void*)(ld1156 + 0x18));
-    *(uint64_t *)((char*)&frame0 + 16) = ld1207;
-    *(uint64_t *)((char*)&frame0 + 24) = ld1156;
-    *(uint64_t *)(uintptr_t)(&neverd_eh_call27519) = (uint64_t)(void*)ld1207;
-    *(uint64_t *)((char*)&neverd_eh_call27519 + 8) = (uint64_t)(uintptr_t)(((char*)&frame0 + 32));
-    { void* memory_value24 = (void*)ld1248;
-        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call27519 + 16)), &memory_value24, 8);
+    ld1187 = *(uint64_t *)&frame0.concrete;
+    ld1238 = *(uint64_t *)((char*)&frame0 + 8);
+    ld1279 = *(uint64_t *)((void*)(ld1187 + 0x18));
+    *(uint64_t *)((char*)&frame0 + 16) = ld1238;
+    *(uint64_t *)((char*)&frame0 + 24) = ld1187;
+    *(uint64_t *)(uintptr_t)(&neverd_eh_call27820) = (uint64_t)(void*)ld1238;
+    *(uint64_t *)((char*)&neverd_eh_call27820 + 8) = (uint64_t)(uintptr_t)(((char*)&frame0 + 32));
+    { void* memory_value25 = (void*)ld1279;
+        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call27820 + 16)), &memory_value25, 8);
     }
-    if (neverd_eh_msvc_invoke(outer_eh_call_3, &neverd_eh_call27519, &outer_eh, 8, -1, &frame0.var_0, &neverd_eh_continuation16)) {
-        goto L_neverd_eh_unknown_continuation278;
+    if (neverd_eh_msvc_invoke(outer_eh_call_3, &neverd_eh_call27820, &outer_eh, 8, -1, &frame0.var_0, &neverd_eh_continuation17)) {
+        goto L_neverd_eh_unknown_continuation281;
     } else {
-        goto L_neverd_eh_returned276;
+        goto L_neverd_eh_returned279;
     }
-L_neverd_eh_unknown_continuation278:
+L_neverd_eh_unknown_continuation281:
     __builtin_trap();
     __builtin_unreachable();
-L_neverd_eh_returned276:
-    ld1559 = *(uint64_t *)((char*)&frame0 + 32);
-    ld16010 = *(uint64_t *)((char*)&frame0 + 40);
-    if ((uint8_t)((((uint8_t)(((uint64_t)(ld16010) == 0x56CED5E4A15BD890)) != (uint8_t)(0)) ? (uint8_t)(((uint8_t)(((uint64_t)(ld1559 - 0x50BB9674FA2DF013) == 0)) & 0x1)) : 0)) == (uint8_t)(0)) {
+L_neverd_eh_returned279:
+    ld15810 = *(uint64_t *)((char*)&frame0 + 32);
+    ld16311 = *(uint64_t *)((char*)&frame0 + 40);
+    if ((uint8_t)((((uint8_t)(((uint64_t)(ld16311) == 0x56CED5E4A15BD890)) != (uint8_t)(0)) ? (uint8_t)(((uint8_t)(((uint64_t)(ld15810 - 0x50BB9674FA2DF013) == 0)) & 0x1)) : 0)) == (uint8_t)(0)) {
         goto L_bb_6;
     }
-    ld17111 = *(uint64_t *)((char*)&frame0 + 8);
-    ld17412 = *(uint32_t *)((void*)ld17111);
-    *(uint64_t *)(uintptr_t)(&neverd_eh_call27920) = (uint64_t)(void*)ld17111;
-    { void* memory_value25 = __rustc___rust_dealloc;
-        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call27920 + 8)), &memory_value25, 8);
+    ld17412 = *(uint64_t *)((char*)&frame0 + 8);
+    ld17713 = *(uint32_t *)((void*)ld17412);
+    *(uint64_t *)(uintptr_t)(&neverd_eh_call28221) = (uint64_t)(void*)ld17412;
+    { void* memory_value26 = __rustc___rust_dealloc;
+        __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call28221 + 8)), &memory_value26, 8);
     }
-    if (neverd_eh_msvc_invoke(outer_eh_call_4, &neverd_eh_call27920, &outer_eh, 8, -1, &frame0.var_0, &neverd_eh_continuation16)) {
-        goto L_neverd_eh_unknown_continuation282;
+    if (neverd_eh_msvc_invoke(outer_eh_call_4, &neverd_eh_call28221, &outer_eh, 8, -1, &frame0.var_0, &neverd_eh_continuation17)) {
+        goto L_neverd_eh_unknown_continuation285;
     } else {
-        W19_1_04 = (0 - ld17412);
+        W19_1_05 = (0 - ld17713);
         goto L_bb_2;
     }
-L_neverd_eh_unknown_continuation282:
+L_neverd_eh_unknown_continuation285:
     __builtin_trap();
     __builtin_unreachable();
 L_bb_6:
-    ld19713 = *(uint64_t *)((void*)(*(uint64_t *)&frame0.concrete));
-    if (ld19713) {
-        ld20514 = *(uint64_t *)((char*)&frame0 + 8);
-        *(uint64_t *)(uintptr_t)(&neverd_eh_call28321) = (uint64_t)(void*)ld20514;
-        { void* memory_value26 = (void*)ld19713;
-            __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call28321 + 8)), &memory_value26, 8);
+    ld20014 = *(uint64_t *)((void*)(*(uint64_t *)&frame0.concrete));
+    if (ld20014) {
+        ld20815 = *(uint64_t *)((char*)&frame0 + 8);
+        *(uint64_t *)(uintptr_t)(&neverd_eh_call28622) = (uint64_t)(void*)ld20815;
+        { void* memory_value27 = (void*)ld20014;
+            __builtin_memcpy((void *)(uintptr_t)(((char*)&neverd_eh_call28622 + 8)), &memory_value27, 8);
         }
-        if (neverd_eh_msvc_invoke(outer_eh_call_5, &neverd_eh_call28321, &outer_eh, 7, -1, &frame0.var_0, &neverd_eh_continuation16)) {
-            goto L_neverd_eh_unknown_continuation286;
+        if (neverd_eh_msvc_invoke(outer_eh_call_5, &neverd_eh_call28622, &outer_eh, 7, -1, &frame0.var_0, &neverd_eh_continuation17)) {
+            goto L_neverd_eh_unknown_continuation289;
         } else {
             goto L_bb_8;
         }
-L_neverd_eh_unknown_continuation286:
+L_neverd_eh_unknown_continuation289:
         __builtin_trap();
         __builtin_unreachable();
     }
 L_bb_8:
-    ld2281 = *(uint64_t *)((void*)(*(uint64_t *)&frame0.concrete + 8));
-    if (!(ld2281)) {
-        W19_1_04 = -1000;
+    ld2311 = *(uint64_t *)((void*)(*(uint64_t *)&frame0.concrete + 8));
+    if (!(ld2311)) {
+        W19_1_05 = -1000;
         goto L_bb_2;
     }
-    ld2410 = *(uint64_t *)((char*)&frame0 + 8);
-    ld2462 = *(uint64_t *)((void*)(*(uint64_t *)&frame0.concrete + 0x10));
-    call25615 = __rustc___rust_dealloc((uint64_t)(void*)ld2410, (uint64_t)(void*)ld2281, (uint64_t)(void*)ld2462);
-    W19_1_04 = -1000;
+    ld2440 = *(uint64_t *)((char*)&frame0 + 8);
+    ld2492 = *(uint64_t *)((void*)(*(uint64_t *)&frame0.concrete + 0x10));
+    call25916 = __rustc___rust_dealloc((uint64_t)(void*)ld2440, (uint64_t)(void*)ld2311, (uint64_t)(void*)ld2492);
+    W19_1_05 = -1000;
     goto L_bb_2;
 }
 

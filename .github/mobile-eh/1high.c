@@ -121,7 +121,6 @@ __attribute__((cdecl)) int32_t exception_demo(int32_t arg0) {
         uint8_t gap50[4];
         uint32_t var_mC;
         uint64_t var_m8;
-        uint8_t gap60[16];
     } stack_storage;
     int64_t v3;
 
