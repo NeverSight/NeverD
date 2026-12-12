@@ -17035,6 +17035,16 @@ frame of the function it starts only, not of another function of the list
 that lies among its code. The second pass reads each function with those facts
 and writes its text.
 
+The FAST walk stores lifted operations in chunks. It starts a new chunk
+only between instructions so the lifter can append all the operations of
+one instruction to a single vector. When a single instruction grows the
+vector past the chunk target, later instructions can use the extra space.
+Earlier chunks stay in place when a large function grows. Each
+instruction records its chunk and range, which still identify its operations
+after the walk sorts the instructions by address. A chunk's base plus the
+local index gives the operation's position in the whole walk. A new walk
+reuses storage starting at the first chunk and counts only its own operations.
+
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all
 register outputs, even dead ones. The block masks used for loops and stack

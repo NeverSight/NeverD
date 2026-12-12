@@ -17,6 +17,10 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/Limits.h"
+
+#include "llvm/ADT/StringRef.h"
+
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -332,6 +336,28 @@ TEST(FastARM, WritesInstructionsUnderOppositeConditionsAsOneTest) {
   EXPECT_LT(End, After) << Function;
   EXPECT_EQ(Function.find("if (", Test + 1), std::string::npos) << Function;
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
+}
+
+// Each store extends the path of the earlier stores under the same
+// condition, even when the walk has started a new chunk since then.
+TEST(FastARM, JoinsConditionalStoresAcrossOperationChunks) {
+  constexpr size_t Pairs = fast::limits::kWalkChunkOperations / 4;
+  std::vector<uint32_t> Words = {0xe3500000}; // cmp r0, #0
+  for (size_t I = 0; I < Pairs; ++I) {
+    Words.push_back(0x15821000); // strne r1, [r2]
+    Words.push_back(0x05831000); // streq r1, [r3]
+  }
+  Words.push_back(0xe12fff1e); // bx lr
+  fast::FastDecompileStats Stats;
+  const auto Text =
+      fasttest::decompile(armWordsImage(Words), {{0x401000, "stores"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  ASSERT_GT(Stats.Operations, fast::limits::kWalkChunkOperations);
+  const llvm::StringRef Body(Text);
+  EXPECT_EQ(Body.count("if ("), 1u);
+  EXPECT_EQ(Body.count("*(uint32_t *)r2 = r1;"), Pairs);
+  EXPECT_EQ(Body.count("*(uint32_t *)r3 = r1;"), Pairs);
+  EXPECT_LT(Body.rfind("*(uint32_t *)r3"), Body.find("*(uint32_t *)r2"));
 }
 
 TEST(FastARM, ReadsAConstantKeptAmongTheCode) {

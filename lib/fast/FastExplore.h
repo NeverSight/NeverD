@@ -63,7 +63,8 @@ struct ExploredInstruction {
   va_t Address = 0;
   /// A direct jump's or call's destination; InvalidVA otherwise.
   va_t Target = InvalidVA;
-  /// Its operations: Count of them from First in ExploredFunction::Ops.
+  /// Its operations occupy one contiguous part of a chunk.
+  uint32_t Chunk = 0;
   uint32_t First = 0;
   uint32_t Count = 0;
   uint16_t Size = 0;
@@ -72,27 +73,27 @@ struct ExploredInstruction {
   uint16_t SlotAt = 0;
   Transfer Leaves = Transfer::None;
   /// Calls a function, directly at Target or through a computed address.
-  bool Calls = false;
+  bool Calls : 1 = false;
   /// The call does not come back: nothing after it belongs to this path.
-  bool CallNeverReturns = false;
+  bool CallNeverReturns : 1 = false;
   /// The jump's Target is another function's entry.
-  bool LeavesFunction = false;
+  bool LeavesFunction : 1 = false;
   /// The next instruction is another function's entry, which this one falls
   /// into.
-  bool FallsIntoEntry = false;
+  bool FallsIntoEntry : 1 = false;
   /// It is the first part of a machine instruction that runs under a
   /// condition: the jump, one byte long, over the rest of the instruction,
   /// which is the entry after it.
-  bool GuardsNext = false;
+  bool GuardsNext : 1 = false;
   /// It is a machine instruction that runs under a condition and has no
   /// test of its own: it comes right after one whose test also decides it,
   /// and that one's parts lead to it or past it.
-  bool Joined = false;
+  bool Joined : 1 = false;
   /// The jump it ends with is the walk's, to where the instructions that
   /// run with it go on: the machine instruction itself runs on.
-  bool Threaded = false;
+  bool Threaded : 1 = false;
   /// What it calls returns with the module register as it found it.
-  bool KeepsModule = false;
+  bool KeepsModule : 1 = false;
   /// Where the lifter's register stack started and ended for it, x87's
   /// TOP, as the instruction's operations now name its registers: the
   /// lifter names one by where it lies from the top, counting the top in
@@ -107,10 +108,49 @@ struct ExploredInstruction {
   /// returns to.
   uint16_t Pops = 0;
 };
-// Every instruction a walk reads is one of these, copied and sorted: the
-// x87 fields above fill what was padding.
+// Every instruction a walk reads is one of these, copied and sorted:
+// the flags above share a byte to make room for the chunk index.
 static_assert(sizeof(ExploredInstruction) <= 40,
               "an explored instruction grew past forty bytes");
+
+/// Keep each instruction's operations together without copying those of
+/// earlier instructions whenever a large walk needs more storage. Only
+/// chunks through Current belong to the walk. The rest are reused on demand.
+class WalkOperations {
+public:
+  /// Where to append one instruction. Its count is set after lifting it.
+  std::vector<LowOp> &start(ExploredInstruction &Insn);
+  llvm::ArrayRef<LowOp> operator[](const ExploredInstruction &Insn) const {
+    return llvm::ArrayRef<LowOp>(Chunks[Insn.Chunk].Ops)
+        .slice(Insn.First, Insn.Count);
+  }
+  llvm::MutableArrayRef<LowOp> operator[](const ExploredInstruction &Insn) {
+    return llvm::MutableArrayRef<LowOp>(Chunks[Insn.Chunk].Ops)
+        .slice(Insn.First, Insn.Count);
+  }
+  /// Position in the walk, for the evaluator's per-operation bits.
+  size_t offset(const ExploredInstruction &Insn) const {
+    return Chunks[Insn.Chunk].Base + Insn.First;
+  }
+  size_t size() const {
+    return Chunks.empty() ? 0
+                          : Chunks[Current].Base + Chunks[Current].Ops.size();
+  }
+  void clear() {
+    Current = 0;
+    if (!Chunks.empty())
+      Chunks.front().Ops.clear();
+  }
+
+private:
+  void nextChunk();
+  struct Chunk {
+    size_t Base = 0;
+    std::vector<LowOp> Ops;
+  };
+  std::vector<Chunk> Chunks;
+  uint32_t Current = 0;
+};
 
 /// What a walk from one entry found.
 struct ExploredFunction {
@@ -118,7 +158,7 @@ struct ExploredFunction {
   /// The instructions, by address.
   std::vector<ExploredInstruction> Instructions;
   /// Their operations, in the order the walk lifted them.
-  std::vector<LowOp> Ops;
+  WalkOperations Ops;
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
   std::vector<va_t> ExceptionEntries;
