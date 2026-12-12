@@ -2735,6 +2735,63 @@ TEST(FastDecompile, ReturnsWhatACallerMayRead) {
   EXPECT_NE(Outer.find("return inner("), std::string::npos) << Outer;
 }
 
+// Giving both exits the same ret instruction cannot give the path that
+// never wrote a result the other path's return register.
+TEST(FastDecompile, SharingAReturnDoesNotInventAnIntegerResult) {
+  // test %edi, %edi; je done; mov $11, %eax; [ret]; done: ret
+  const uint8_t Shared[] = {0x85, 0xff, 0x74, 5, 0xb8, 11, 0, 0, 0, 0xc3};
+  const uint8_t Split[] = {0x85, 0xff, 0x74, 6, 0xb8, 11, 0, 0, 0, 0xc3, 0xc3};
+  const auto Print = [](const BinaryImage &Image) {
+    return functionText(fasttest::decompile(Image, {{0x401000, "f"}}), "f");
+  };
+  const std::string Together = Print(sysvCaller(Shared, "puts"));
+  EXPECT_EQ(Together, Print(sysvCaller(Split, "puts")));
+  EXPECT_NE(Together.find("return;"), std::string::npos) << Together;
+  EXPECT_NE(Together.find("return 0xb;"), std::string::npos) << Together;
+
+  // The caller can pass an argument in the result register under Go's ABI.
+  BinaryImage Go = sysvCaller(Shared, "puts");
+  Go.ExceptionMetadata.GoModule.emplace();
+  EXPECT_NE(Print(Go).find("return rax;"), std::string::npos);
+
+  // A write before the choice reaches both arms. A write in the shared
+  // block itself does too.
+  const uint8_t Before[] = {0xb8, 3,    0,  0, 0, 0x85, 0xff, 0x74,
+                            5,    0xb8, 11, 0, 0, 0,    0xc3};
+  const uint8_t After[] = {0x85, 0xff, 0x74, 2, 0x89, 0x37,
+                           0xb8, 11,   0,    0, 0,    0xc3};
+  for (const auto Code :
+       {llvm::ArrayRef<uint8_t>(Before), llvm::ArrayRef<uint8_t>(After)}) {
+    const std::string Function = Print(sysvCaller(Code, "puts"));
+    EXPECT_EQ(Function.find("return;"), std::string::npos) << Function;
+    EXPECT_NE(Function.find("return 0xb;"), std::string::npos) << Function;
+  }
+}
+
+TEST(FastDecompile, BothCopiesOfASharedReturnKeepItsInstruction) {
+  // test %edi, %edi; je store; mov $11, %eax; jmp done;
+  // store: mov %esi, (%rdi); done: ret
+  const uint8_t Code[] = {0x85, 0xff, 0x74, 7, 0xb8, 11,   0,
+                          0,    0,    0xeb, 2, 0x89, 0x37, 0xc3};
+  fast::FastDecompileOutput Out;
+  auto Error = fast::fastDecompileFunctions(sysvCaller(Code, "puts"),
+                                            {{0x401000, "f"}}, Out);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &F = Out.Functions.front();
+  EXPECT_NE(F.Text.find("*(uint32_t *)rdi = (uint32_t)rsi;"), std::string::npos)
+      << F.Text;
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  llvm::StringRef(F.Text).split(Lines, '\n');
+  std::map<std::string, va_t> Anchor;
+  for (const auto &[Line, Address] : F.Lines) {
+    ASSERT_LT(Line, Lines.size());
+    Anchor[Lines[Line].trim().str()] = Address;
+  }
+  EXPECT_EQ(Anchor["return;"], 0x40100du) << F.Text;
+  EXPECT_EQ(Anchor["return 0xb;"], 0x40100du) << F.Text;
+}
+
 // A register written in part before a call of a function read later, at
 // 0x401000:
 //

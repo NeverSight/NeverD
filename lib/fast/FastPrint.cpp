@@ -2896,7 +2896,7 @@ FunctionPrinter::Arm FunctionPrinter::armOf(uint32_t From, uint32_t To,
   if (To == NoBlock)
     return Arm::Leaves;
   if (To == Next)
-    return Arm::Falls;
+    return unwrittenResult(From, To) ? Arm::Copy : Arm::Falls;
   for (size_t I = Around.size(); I-- > 0;)
     if (Around[I].IsLoop) {
       if (To == Around[I].Head)
@@ -2937,8 +2937,34 @@ bool FunctionPrinter::onlyReturns(uint32_t Id) const {
          Statements.front().Kind == StatementKind::Return;
 }
 
-void FunctionPrinter::copy(uint32_t Id) {
-  Id = returnAt(Id);
+bool FunctionPrinter::unwrittenResult(uint32_t From, uint32_t To) const {
+  const uint32_t Cell = Registers.IntegerResult;
+  if (!Registers.DedicatedIntegerResult || Flow->writtenBefore(From, Cell))
+    return false;
+  const uint32_t Tail = returnAt(To);
+  if (Tail == NoBlock)
+    return false;
+  // The return itself may compute the result. Only a read of the cell
+  // exactly as this edge supplies it can be left out. Unwinding can
+  // supply a value too, even where no instruction wrote one.
+  const Statement &Return = Body->statements(Body->Blocks[Tail]).front();
+  if (!Flow->returnsInteger(Return) ||
+      (Registers.FloatResult != UINT32_MAX &&
+       Flow->writtenBefore(Tail, Registers.FloatResult)) ||
+      (!Function->ExceptionEntries.empty() &&
+       !Graph->dominates(Graph->Entry, From)))
+    return false;
+  const ValueNode &N = Values.node(Body->operands(Return)[0]);
+  return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Tail;
+}
+
+void FunctionPrinter::copy(uint32_t From, uint32_t Id) {
+  if (unwrittenResult(From, Id)) {
+    mark(Body->statements(Body->Blocks[Id]).front().Address);
+    indent();
+    Out->append("return;\n");
+    return;
+  }
   const uint8_t Label = NeedsLabel[Id];
   NeedsLabel[Id] = 0;
   blockBody(Id);
@@ -2983,20 +3009,19 @@ void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
   }
 }
 
-bool FunctionPrinter::arm(Arm Kind, uint32_t To, uint32_t Next,
-                          const Statement *End) {
+bool FunctionPrinter::arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next) {
   if (Kind == Arm::Falls)
     return true;
   if (Kind == Arm::Inline)
     return tree(To, Next);
   if (Kind == Arm::Copy) {
     if (!Dry)
-      copy(To);
+      copy(From, returnAt(To));
     return false;
   }
   if (!Dry)
     indent();
-  jump(Kind, To, End);
+  jump(Kind, To, Kind == Arm::Leaves ? endOf(From) : nullptr);
   if (!Dry)
     Out->push_back('\n');
   return false;
@@ -3015,7 +3040,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     for (uint32_t From = X, Step = 0; Step < limits::kMaxPassedBlocks;
          From = To, To = Forward[To], ++Step) {
       if (To == Next)
-        return true;
+        return !unwrittenResult(From, To);
       if (Forward[To] == NoBlock || Emitted[To] || Structure->Placed[To] ||
           Structure->OnlyFrom[To] != From || Structure->HeadsLoop[To] ||
           !Structure->after(To).empty())
@@ -3081,7 +3106,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       return false;
     }
     Open();
-    const bool Falls = arm(Then, G.Taken, Next, &End);
+    const bool Falls = arm(Then, X, G.Taken, Next);
     Close();
     return Falls;
   }
@@ -3093,10 +3118,10 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       jump(Else, G.Next, &End);
       if (!Dry)
         Out->push_back('\n');
-      return arm(Then, G.Taken, Next, &End);
+      return arm(Then, X, G.Taken, Next);
     }
     Open();
-    arm(Else, G.Next, Next, &End);
+    arm(Else, X, G.Next, Next);
     Close();
     return true;
   }
@@ -3106,21 +3131,21 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     jump(Then, G.Taken, &End);
     if (!Dry)
       Out->push_back('\n');
-    return arm(Else, G.Next, Next, &End);
+    return arm(Else, X, G.Next, Next);
   }
   Open();
-  const bool ThenFalls = arm(Then, G.Taken, Next, &End);
+  const bool ThenFalls = arm(Then, X, G.Taken, Next);
   Close();
   if (Else == Arm::Falls)
     return true;
   if (!ThenFalls)
-    return arm(Else, G.Next, Next, &End);
+    return arm(Else, X, G.Next, Next);
   if (!Dry) {
     indent();
     Out->append("else ");
   }
   Open();
-  arm(Else, G.Next, Next, &End);
+  arm(Else, X, G.Next, Next);
   Close();
   return true;
 }
@@ -3167,7 +3192,7 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
         }
       }
     } else {
-      arm(Kind, To, NoBlock, &End);
+      arm(Kind, X, To, NoBlock);
     }
     --Level;
   }
@@ -3198,7 +3223,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                               ? returnAt(Onward)
                               : NoBlock;
     if (!Dry && !blockBody(X, Tail) && Tail != NoBlock)
-      copy(Tail);
+      copy(X, Tail);
     if (Tail != NoBlock) {
       // The blocks passed on the way that nothing else leads to are
       // written by this.
@@ -3260,7 +3285,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
       continue;
     }
     (void)Statements;
-    return arm(Kind, To, Next, nullptr);
+    return arm(Kind, X, To, Next);
   }
 }
 

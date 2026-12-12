@@ -16300,8 +16300,12 @@ that return their value where a caller reads it in a later block or around a
 loop or hands it back, where a word of data holds their address, a register
 written in part before a call of a function read later that does not make a
 parameter of what that function does not take, or where the image's dynamic
-table names them, that the text is
-the same for any number of workers, and that the texts given apart make the
+table names them. Sharing one return instruction gives the same text as
+separate exits when one path leaves the result register untouched. Both
+lines name the shared instruction. A result written before the branch,
+computed at the join, or passed in an argument register (AArch64 and Go)
+is kept. The tests also check that the text is the same for any number
+of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
 frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
 representation of `neverd_ir_view_json` (`*FastView*`): a statement's line

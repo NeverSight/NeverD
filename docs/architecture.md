@@ -17149,6 +17149,13 @@ read since, and no path left the like in the integer one: a register written
 to be read again, such as one holding the address a number is loaded from,
 was a place to work in.
 
+When the printer copies a shared return onto an incoming edge, it checks
+whether a path to the end of that predecessor wrote the integer result.
+If the return simply reads a dedicated result register that only another
+path wrote, this edge gives back no value. A register that can carry an
+argument, a value supplied by unwinding or a result computed at the exit
+itself still has a source. This decision applies only to the copied exit.
+
 Where registers have four bytes, a function may return a value of 64 bits in
 the integer result register and the second one, as `edx:eax`, `r1:r0`,
 `v1:v0` or `a1:a0`: the first holds the low half on a little-endian machine
