@@ -5941,10 +5941,20 @@ Target %1</source>
         <source>From DWARF</source>
         <translation>来自 DWARF</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>来自 BTF</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
             <numerusform>%n 个来自 DWARF</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>%n 个来自 BTF</numerusform>
         </translation>
     </message>
     <message>

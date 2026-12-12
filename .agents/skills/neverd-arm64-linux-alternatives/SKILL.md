@@ -153,6 +153,26 @@ Check the low W0 value on both routes when the other bytes of X0 are
 unavailable. Trace a void call's clobber through the exit before treating
 it as a result.
 
+## Kernel type evidence
+
+In Local Types, separate the program's own records from system headers.
+Open the Image with the real load options, then issue a paged
+`local_types` request locating a record and a `local_type` request for
+its layout. Check `stats.origins`; a source of `none` does not mean the
+header library is empty. Check the same input with `neverd types --origin=btf`.
+For GKI and ordinary arm64 kernels, validate the Image's BTF and the linked
+vmlinux section independently. Repacking can renumber type IDs, even with
+the same build and the same record layouts. Compare each table by its own
+IDs, then compare sizes, member bit offsets and name collisions across the
+pair. Distinguish unions, typedefs, anonymous fields and bitfields.
+
+For a kernel with no BTF, check the embedded configuration when present and
+verify header-only types such as list_head, not a guessed task_struct. Do
+not select glibc based on an ELF note, or UEFI solely on the PE stub.
+Check x86 boot headers with both word sizes and the opposite-mode negative.
+A compressed boot payload is not directly readable BTF: use the extracted
+ELF. Retain a negative with BTF bytes in unrelated firmware.
+
 ## Paired boot image addresses
 
 When the Segments view shows `seg000`, check the saved `load.json`, not

@@ -7,7 +7,7 @@ set(NEVERD_HEADER_LIBRARIES
   AndroidX64 AndroidX86
   AndroidARM64 AndroidARM MuslX64 MuslX86 MuslARM64 MuslARM MacOSX64
   MacOSARM64 IOSARM64 FreeBSDX64 FreeBSDX86 FreeBSDARM64 FreeBSDARM UefiX64
-  UefiX86 UefiARM64)
+  UefiX86 UefiARM64 LinuxKernel)
 set(NEVERD_HEADER_LIBRARY_SOURCES)
 set(NEVERD_WINDOWS_TYPES_DIRECTORY "" CACHE PATH
     "Local Microsoft SDK/WDK type libraries from generate_microsoft_windows_types.py")
@@ -95,6 +95,7 @@ foreach(NEVERD_HEADER_LIBRARY IN LISTS NEVERD_HEADER_LIBRARIES)
 endforeach()
 
 add_neverd_component_library(NeverDTypes
+  BTFTypeImport.cpp
   CTypeParser.cpp
   CTypeRender.cpp
   DWARFTypeImport.cpp

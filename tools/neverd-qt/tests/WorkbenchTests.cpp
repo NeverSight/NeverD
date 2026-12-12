@@ -14997,6 +14997,7 @@ private slots:
     auto *origin = types->findChild<QComboBox *>("localTypesOrigin");
     auto *summary = types->findChild<QLabel *>("localTypesSummary");
     QVERIFY(origin && !origin->hasFrame());
+    QVERIFY(origin->findData(QStringLiteral("btf")) >= 0);
     QVERIFY(summary && summary->wordWrap() &&
             summary->property("statusLine").toBool());
 

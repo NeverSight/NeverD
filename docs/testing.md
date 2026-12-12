@@ -9324,6 +9324,15 @@ thread count alone does not establish faster loading on every input.
 
 ## Local types
 
+`BTFTypeImport.*` checks type-ID edges, anonymous members, bit offsets,
+wide enumerators, conflicting names and invalid input. Run
+`SessionCAPITest.LinuxKernelLocalTypesFollowTheLoadedImage` to verify the
+paged list and detail API on a bare kernel, a kernel with BTF and unrelated
+firmware in the same session. For real kernels compare the named record
+sizes and direct member bit offsets in Image and vmlinux against the same
+build, with debug sidecars disabled to isolate the BTF route. A fallback
+header declaration is not a recovered build-specific structure.
+
 `NeverDTypesTests` covers the local type library: builtin sizes per data
 model, how anonymous unions and structures are rebuilt from MSVC's flat member
 lists (each nesting must flatten back exactly), the PDB import against

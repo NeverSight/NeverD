@@ -5958,11 +5958,22 @@ Cible %1</translation>
         <source>From DWARF</source>
         <translation>Depuis DWARF</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>Depuis BTF</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
             <numerusform>%n depuis DWARF</numerusform>
             <numerusform>%n depuis DWARF</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>%n depuis BTF</numerusform>
+            <numerusform>%n depuis BTF</numerusform>
         </translation>
     </message>
     <message>

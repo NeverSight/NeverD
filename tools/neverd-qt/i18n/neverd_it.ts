@@ -5958,11 +5958,22 @@ Destinazione %1</translation>
         <source>From DWARF</source>
         <translation>Da DWARF</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>Da BTF</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
             <numerusform>%n da DWARF</numerusform>
             <numerusform>%n da DWARF</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>%n da BTF</numerusform>
+            <numerusform>%n da BTF</numerusform>
         </translation>
     </message>
     <message>

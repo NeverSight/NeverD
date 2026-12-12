@@ -5958,11 +5958,22 @@ Destino %1</translation>
         <source>From DWARF</source>
         <translation>De DWARF</translation>
     </message>
+    <message>
+        <source>From BTF</source>
+        <translation>De BTF</translation>
+    </message>
     <message numerus="yes">
         <source>%n from DWARF</source>
         <translation>
             <numerusform>%n de DWARF</numerusform>
             <numerusform>%n de DWARF</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n from BTF</source>
+        <translation>
+            <numerusform>%n de BTF</numerusform>
+            <numerusform>%n de BTF</numerusform>
         </translation>
     </message>
     <message>

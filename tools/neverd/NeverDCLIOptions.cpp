@@ -1233,12 +1233,12 @@ cl::opt<std::string>
                 cl::desc("List the types whose name contains this, ignoring "
                          "the case of ASCII letters"),
                 cl::init(""), cl::value_desc("text"), cl::sub(TypesCmd));
-cl::opt<std::string>
-    TypesOrigin("origin",
-                cl::desc("List the types of one origin: pdb, dwarf, header "
-                         "(a header library NeverD ships) or user "
-                         "(--declare)"),
-                cl::init(""), cl::value_desc("origin"), cl::sub(TypesCmd));
+cl::opt<std::string> TypesOrigin(
+    "origin",
+    cl::desc("List the types of one origin: pdb, dwarf, btf, header "
+             "(a header library NeverD ships) or user "
+             "(--declare)"),
+    cl::init(""), cl::value_desc("origin"), cl::sub(TypesCmd));
 cl::opt<std::string>
     TypesLanguage("lang",
                   cl::desc("Render as c, cpp, rust, go, python, javascript "
