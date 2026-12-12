@@ -2400,7 +2400,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // resolver leaves without a proved target stays unsafe; a table it proves
   // owns the edges the graph keeps.
   for (const auto &[Addr, Rec] : Insns)
-    if ((Rec.RejectedScalarBranch || Rec.RejectedComputedTargets) &&
+    if ((Rec.RejectedScalarBranch || Rec.RejectedComputedTargets ||
+         Rec.IsTableBranch) &&
         ReachableInsnAddrs.count(Addr) && hasNoProvedTarget(Rec))
       Func.UnsafeIndirectBranchAddresses.insert(Addr);
   if (UnsafeJumpTableBranches)

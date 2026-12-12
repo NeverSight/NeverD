@@ -121,8 +121,10 @@ bool lowFunctionNeverReturns(
   // returns either, but only read a terminator-less walk that way for a
   // complete lift: an unread byte, a path out of the image or a jump table
   // with unproven targets could leave the cycle where the walk cannot see.
-  return SawTerminator || (Func.hasCompleteLiftCoverage() &&
-                           Func.UnsafeIndirectBranchAddresses.empty());
+  return hasNoReturnPathEvidence(
+      TheArch, SawTerminator,
+      Func.hasCompleteLiftCoverage() &&
+          Func.UnsafeIndirectBranchAddresses.empty());
 }
 
 } // namespace neverd

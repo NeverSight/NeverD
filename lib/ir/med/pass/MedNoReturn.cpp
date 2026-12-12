@@ -154,8 +154,9 @@ bool provesNoReturn(const MedFunc &Func, Arch TheArch,
   // A closed cycle with no return is an infinite loop only where the lift left
   // nothing out: an unread byte, a path out of the image or a jump table with
   // unproven targets could leave the cycle where this walk cannot see.
-  return SawProvenTerminator || (Func.CompleteLiftCoverage &&
-                                 Func.UnsafeIndirectBranchAddresses.empty());
+  return hasNoReturnPathEvidence(
+      TheArch, SawProvenTerminator,
+      Func.CompleteLiftCoverage && Func.UnsafeIndirectBranchAddresses.empty());
 }
 
 } // namespace

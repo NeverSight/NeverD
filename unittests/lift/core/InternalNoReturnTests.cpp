@@ -758,6 +758,57 @@ TEST(InternalNoReturn, AThumbCalleesLiteralPoolIsNotCode) {
   EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
 }
 
+TEST(InternalNoReturn, AnUnknownThumbBranchArmCanResumeTheCaller) {
+  constexpr va_t Leaf = Base + 8, Stop = Leaf + 12;
+  for (unsigned DataArm : {0u, 1u, 2u}) {
+    SCOPED_TRACE(DataArm);
+    // Both arms call stop unless their four bytes are a mapped literal pool.
+    // DataArm 0 keeps both calls, 1 hides the taken arm, 2 the fallthrough.
+    auto Image = imageWith({0x00, 0xf0, 0x02, 0xf8,
+                            0x07, 0x20, 0x70, 0x47, // bl leaf; movs; bx lr
+                            0x00, 0x28, 0x01, 0xd0, // cmp; beq leaf+8
+                            0x00, 0xf0, 0x02, 0xf8, // bl stop
+                            0x00, 0xf0, 0x00, 0xf8, // bl stop
+                            0x70, 0x47},            // stop
+                           {{Base, "caller"}, {Leaf, "leaf"}, {Stop, "stop"}});
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Mode = InstructionMode::MixedARMThumb;
+    Image.Symbols[0].Size = Leaf - Base;
+    Image.Symbols[1].Size = Stop - Leaf;
+    Image.Symbols[2].Size = 2;
+    Image.UserNoReturn[Stop] = true;
+    if (DataArm) {
+      const va_t Pool = DataArm == 1 ? Leaf + 8 : Leaf + 4;
+      Image.ARMCodeRegions = {{Base, Pool, ARMCodeRegionKind::Thumb},
+                              {Pool, Pool + 4, ARMCodeRegionKind::Data},
+                              {Pool + 4, Stop + 2, ARMCodeRegionKind::Thumb}};
+    } else {
+      Image.ARMCodeRegions = {{Base, Stop + 2, ARMCodeRegionKind::Thumb}};
+    }
+    EXPECT_EQ(callAtBaseEndsItsBlock(Image), DataArm == 0);
+  }
+}
+
+TEST(InternalNoReturn, APredicatedUnknownThumbTableCanResumeTheCaller) {
+  constexpr va_t Leaf = Base + 8, Stop = Leaf + 12;
+  auto Image = imageWith({0x00, 0xf0, 0x02, 0xf8,
+                          0x07, 0x20, 0x70, 0x47, // bl leaf; movs; bx lr
+                          0x00, 0x28, 0x18, 0xbf, // cmp r0,0; it ne
+                          0xd1, 0xe8, 0x00, 0xf0, // tbbne [r1,r0]
+                          0x00, 0xf0, 0x00, 0xf8, // bl stop
+                          0x70, 0x47},
+                         {{Base, "caller"}, {Leaf, "leaf"}, {Stop, "stop"}});
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Symbols[0].Size = Leaf - Base;
+  Image.Symbols[1].Size = Stop - Leaf;
+  Image.Symbols[2].Size = 2;
+  Image.UserNoReturn[Stop] = true;
+  EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+}
+
 TEST(InternalNoReturn, ZeroPaddingBeforeTheNextFunctionReturnsNothing) {
   // handle: push rbp; mov rbp, rsp; call stop, then zero bytes up to the
   // next function, the last of which begins no instruction that fits, as
