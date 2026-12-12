@@ -23197,7 +23197,16 @@ The linked ELF must establish an exact nVHE entry and an eight-byte
 `__kvm_nvhe_hyp_physvirt_offset` object with no overlapping relocation.
 A flat Image may omit the private symbols. Adjacent linker bounds on
 `.hyp.rodata` then prevent constant folding inside that range without
-assigning any function or pointer type to its contents.
+assigning any function or pointer type to its contents. In that stripped
+layout, an indirect transfer in `.hyp.text` can end immediately before a
+callee already reached by a direct call. A new signed frame outside the
+current owner and block entries bounds the transfer. Both source views keep
+the indirect target and its argument registers.
+
+Boot continuations can form an address with ADRP even when the linker
+reserved the page outside all load segments. An exact validated linker
+address permits replay of that instruction. Literal loads still require
+file-backed bytes.
 
 The embedded table also supplies ordered data bounds and direct-call target
 starts. HighC uses the mapped span up to the next distinct symbol for an
@@ -23242,7 +23251,16 @@ A linked kernel can split a function across a hot entry and a separate
 `.cold` label. A unique named owner, a non-function label with a matching
 unwind range, an entering branch and a jump back into the owner's body
 identify a continuation. A call to the label or a fresh entry marker
-prevents this classification.
+prevents this classification. An Image can instead establish both names
+and bounds from kallsyms. When requested separately, a linear fragment
+with a verified jump back replays its physical registers as naked assembly.
+It has no independent C arguments or return value.
+
+The Linux list slow paths can use Clang's `preserve_most` convention. Their
+names alone cannot distinguish it from an ordinary debug build. The loader
+checks the extra x9 through x15 saves, the matching restores at each return
+and branches that might bypass them. The call summary carries those facts
+into both source views even for a separately selected caller.
 
 The PSCI suspend callback's declaration keeps the first argument at 32 bits
 when a Clang CFI slow path spills and restores that lane. Its type ID and
@@ -23253,9 +23271,13 @@ unique direct predecessor chain. Arm architecture and paravirtualized-time
 services use their documented 32-bit operands. For Linux nVHE private calls,
 the named handler in the image's host-call table determines the input count.
 Linked pointers and AArch64 relative relocations identify the same handlers
-in boot Images. Android common 5.10 uses a version-scoped fallback for Images
-without table symbols. Both C routes pin the proven input prefix and keep the
-first four result registers available.
+in boot Images. An empty first slot can use a verified setup vector.
+Invalid or misaligned targets never enter the handler lookup. Stripped
+Android 12 builds of 5.10 use their release-specific table. The stripped
+Android 13 kernels on 5.10 and 5.15 share the first three setup services.
+Their fallback requires the anonymous nVHE data range and no named table.
+Both C routes pin the proven input prefix and keep the first four result
+registers available.
 
 The idle tick, architecture entry and exit, deferred RCU wakeup, CPU offline
 notification and default idle helpers take no arguments and return void.

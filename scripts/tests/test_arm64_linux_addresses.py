@@ -14,7 +14,7 @@ from test_arm64_linux_alternatives import make_image
 
 def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
            image_size=None, symbol_offset=0, symbol_size=0, target=None, boot_end=None,
-           nvhe=None, word="runtime_offset"):
+           nvhe=None, word="runtime_offset", vectors=None, setup_slot=0):
     """A boot header, an unmapped linker reservation, and a writable word."""
     end = page + 0x2000
     payload = bytearray(0x4000)
@@ -45,6 +45,9 @@ def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
                  0x8B0A012A, 0xD63F0140, 0xA8C17BFD, 0xD65F03C0)
         struct.pack_into("<2I", payload, 0x1200, 0xD503245F, 0xD65F03C0)
     struct.pack_into(f"<{len(words)}I", payload, 0x1100, *words)
+    # The boot stub forms a page address in a gap, then branches through
+    # the physical register. No bytes are read from the reservation.
+    struct.pack_into("<3I", payload, 0x1300, adrp(1, target), 0xAA0003E8, 0xD61F0100)
     struct.pack_into("<Q", payload, 0x2020, 0xBADFEED)
     data = 0x3000 if packed else 0x2000
     struct.pack_into("<Q", payload, data + 32, 0x12345678)
@@ -60,6 +63,7 @@ def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
     entries = [
         ("_text", 0x10, 1, 0, 0), ("probe", 0x12, 1, 0x100, len(words) * 4),
         (symbol, 0x10, 1, target + symbol_offset, symbol_size),
+        ("cpu_resume", 0x12, 1, 0x300, 12),
     ]
     if nvhe is not None:
         entries += [
@@ -69,6 +73,19 @@ def kernel(base, page, *, boot=True, symbol="reserved_pg_dir", packed=False,
         ]
     else:
         entries.append((word, 0x11, 2, page + 0x1020, 8))
+    if vectors is not None:
+        # Slot zero bypasses the table. This exception vector has no STT_FUNC.
+        entries += [("__kvm_nvhe_host_hcall", 0x11, 2, page + 0x1100, 16),
+                    ("__kvm_nvhe_handle___kvm_flush_vm_context", 0x12, 1, 0x380, 4),
+                    ("__kvm_nvhe___kvm_hyp_init", 0x10, 1, 0x800, 0x480),
+                    ("setup", 0x12, 1, 0x340, 16)]
+        struct.pack_into("<4I", payload, 0x1340, 0x52B8C000, 0xD2800541, 0xD4000002, 0xD65F03C0)
+        # Populate the handler index. An empty table can hide an invalid
+        # lookup of a reserved hash key for the setup slot.
+        struct.pack_into("<2Q", payload, data + 0x100, setup_slot, base + 0x380)
+        struct.pack_into("<I", payload, 0x1380, 0xD65F03C0)
+        struct.pack_into("<I", payload, 0x1800, 0x14000002)
+        struct.pack_into("<I", payload, 0x1C00, 0x14000002 if vectors else 0xD503201F)
     if boot_end is not None:
         entries.append(("_end", 0x10, 2, boot_end, 0))
     for label, kind, section, offset, size in entries:
@@ -165,6 +182,20 @@ def check(neverd, folder):
             else:
                 assert symbol in source and "runtime_offset" in source, source
                 assert "0x12345678" in source and "0xBADFEED" not in source, source
+            result = decompile(route, entry=0x300)
+            assert not result.returncode, result.stderr
+            boot = output.read_text()
+            assert "naked" in boot and "__builtin_trap" not in boot, boot
+            assert f"adrp x1, __neverd_aarch64_page_{base + page:x}" in boot, boot
+            assert "br x8" in boot, boot
+        for valid, slot in ((True, 0), (False, 0), (True, 2**64 - 2)):
+            target.write_bytes(kernel(base, page, vectors=valid, setup_slot=slot))
+            for route in routes:
+                result = decompile(route, entry=0x340)
+                assert not result.returncode, result.stderr
+                setup = output.read_text()
+                assert "hvc #0x0" in setup and ' __asm__("x1")' in setup, setup
+                assert (' __asm__("x7")' not in setup) == (valid and not slot), setup
         for options in ({"boot": False}, {"symbol": "unrelated_label"},
                         {"image_size": page}, {"symbol_size": 8}, {"symbol_offset": 1}):
             target.write_bytes(kernel(base, page, **options))

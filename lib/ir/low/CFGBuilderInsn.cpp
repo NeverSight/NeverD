@@ -28,6 +28,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
@@ -373,8 +374,32 @@ bool CFGBuilder::isNoReturnCall(const InsnRecord &Rec) const {
   // A compiler places nothing after a call that cannot return where it is
   // made, such as error(3) with a constant nonzero status: a call that ends
   // its function's own code range does not return, whatever the callee.
-  if (codeRangeEndsAt(Rec.Addr, Rec.Addr + Rec.Size))
+  const va_t Next = Rec.Addr + Rec.Size;
+  if (codeRangeEndsAt(Rec.Addr, Next))
     return true;
+  // Older kernel Images omit the nVHE function symbols. A call into the
+  // identity map may transfer control to a continuation instead of LR.
+  // Do not absorb the following independently called, signed frame as
+  // fallthrough. Keep the indirect call and its actual register arguments.
+  if (Rec.IsIndirect && !Rec.IsCond && CurrentImg->AArch64LinuxKernel &&
+      CallTargets.contains(Next) && !isCurrentOwnedCode(Next) &&
+      !BlockStarts.contains(Next) && !CurrentImg->hasBytePatchIn(Next, 8)) {
+    const auto &Kernel = *CurrentImg->AArch64LinuxKernel;
+    const auto *Code = CurrentImg->readVA(Next, 8);
+    if (Code && Kernel.UnnamedHypROData.second &&
+        readLE<uint32_t>(Code) == 0xd503233f &&
+        isAArch64FramePushWord(readLE<uint32_t>(Code + 4))) {
+      // Other linker symbols (in particular __hyp_stub_vectors) can
+      // lie inside .hyp.text.
+      bool InHypText = false;
+      for (const auto &[Address, Symbol] : Kernel.LinkerAddresses) {
+        if (Symbol.Name == "__hyp_text_start")
+          InHypText = Address <= Rec.Addr;
+        else if (Symbol.Name == "__hyp_text_end" && InHypText && Next < Address)
+          return true;
+      }
+    }
+  }
   va_t Target = InvalidVA;
   for (const auto &Op : Rec.Ops) {
     if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&

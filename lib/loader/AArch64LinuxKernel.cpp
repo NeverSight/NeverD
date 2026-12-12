@@ -189,8 +189,9 @@ bool continuesKernelFrame(const BinaryImage &Image, const Symbol &Hot,
       ((Hot.Addr | Hot.Size | Cold.Addr | Cold.Size) & 3) ||
       Hot.Size > InvalidVA - Hot.Addr || Cold.Size > InvalidVA - Cold.Addr ||
       (Hot.Addr < Cold.Addr + Cold.Size && Cold.Addr < Hot.Addr + Hot.Size) ||
-      !llvm::binary_search(Image.KnownCodeRanges,
-                           std::pair{Cold.Addr, Cold.Addr + Cold.Size}))
+      (Image.Format == BinaryFormat::ELF &&
+       !llvm::binary_search(Image.KnownCodeRanges,
+                            std::pair{Cold.Addr, Cold.Addr + Cold.Size})))
     return false;
   const auto *Code = fileBytes(Image, Hot.Addr, Hot.Size, true);
   const auto *Part = fileBytes(Image, Cold.Addr, Cold.Size, true);
@@ -228,9 +229,76 @@ bool hasControlTransfer(uint32_t Word) {
          (Word & 0xfe000000u) == 0xd6000000u;
 }
 
+// A separately requested cold label has no C call frame. A linear
+// fragment can replay the incoming physical registers and exact jump back.
+std::optional<va_t> linearColdExit(const BinaryImage &Image,
+                                   const Symbol &Cold) {
+  if (!Cold.Size || Cold.Size % 4 || Cold.Size > InvalidVA - Cold.Addr)
+    return std::nullopt;
+  const auto *Code = fileBytes(Image, Cold.Addr, Cold.Size, true);
+  if (!Code)
+    return std::nullopt;
+  const uint64_t Last = Cold.Size - 4;
+  const auto Word = readLE<uint32_t>(Code + Last);
+  if (!branch::A64Branch.matches(Word))
+    return std::nullopt;
+  for (uint64_t I = 0; I < Last; I += 4)
+    if (hasControlTransfer(readLE<uint32_t>(Code + I)))
+      return std::nullopt;
+  return branch::a64BranchTarget(Word, Cold.Addr + Last);
+}
+
+// CONFIG_LIST_HARDENED can give the list validation slow paths Clang's
+// preserve_most ABI. CONFIG_DEBUG_LIST can give the same names the normal
+// ABI. Require the extra x9-x15 frame and its inverse on every return.
+bool hasListPreserveMostFrame(const BinaryImage &Image, va_t Entry,
+                              uint64_t Size) {
+  if (Size % 4 || Size < 11 * 4)
+    return false;
+  const auto *Code = fileBytes(Image, Entry, Size, true);
+  if (!Code)
+    return false;
+  const auto word = [&](uint64_t I) { return readLE<uint32_t>(Code + 4 * I); };
+  // PACIASP; STR x15, [sp, #-frame]!; STP x14,x13 / x12,x11 / x10,x9.
+  if (word(0) != 0xd503233f || (word(1) & 0xffe00fff) != 0xf8000fef ||
+      word(2) != 0xa90137ee || word(3) != 0xa9022fec || word(4) != 0xa90327ea)
+    return false;
+  const unsigned Frame = 512 - ((word(1) >> 12) & 511);
+  if (Frame < 64 || Frame > 240 || Frame % 16)
+    return false;
+  bool Returns = false;
+  for (uint64_t I = 5; I < Size / 4; ++I) {
+    const uint32_t Word = word(I);
+    if (Word == 0xd65f03c0) { // RET after LDPs, LDR x15,[sp],#frame; AUTIASP
+      if (I < 10 || word(I - 5) != 0xa94327ea || word(I - 4) != 0xa9422fec ||
+          word(I - 3) != 0xa94137ee ||
+          word(I - 2) != (0xf84007ef | (Frame << 12)) ||
+          word(I - 1) != 0xd50323bf)
+        return false;
+      Returns = true;
+    } else if (!Word || isAArch64CallWord(Word) ||
+               (Word & 0xffe0001f) == 0xd4200000) {
+      continue; // Padding, a nested call or an error path ending in BRK.
+    } else if (const auto Delta = branchDisplacement(Word)) {
+      const auto Target = relativeAddress(Entry + 4 * I, *Delta);
+      if (!Target || *Target - Entry >= Size || *Target - Entry < 20)
+        return false;
+      // Reject edges skipping any of the restores.
+      const uint64_t J = (*Target - Entry) / 4;
+      for (uint64_t K = J; K < std::min(Size / 4, J + 5); ++K)
+        if (word(K) == 0xd65f03c0)
+          return false;
+    } else if (hasControlTransfer(Word)) {
+      return false;
+    }
+  }
+  return Returns;
+}
+
 struct LinuxRelease {
   bool Linux510 = false;
   bool Android12 = false;
+  bool Android13HostSetup = false;
   bool AndroidCommon = false;
   bool VoidSMPCallQueue = false;
 };
@@ -255,8 +323,9 @@ LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
   const bool Common = Banner.consume_front("-android") &&
                       !Banner.consumeInteger(10, Android) &&
                       Banner.starts_with("-");
-  return {Linux510, Linux510 && Common && Android == 12, Common,
-          Major == 6 && Minor >= 1};
+  return {Linux510, Linux510 && Common && Android == 12,
+          Common && Android == 13 && Major == 5 && (Minor == 10 || Minor == 15),
+          Common, Major == 6 && Minor >= 1};
 }
 
 struct KVMHostService {
@@ -333,6 +402,27 @@ relocatedKVMHostLinkText(const linux_arm64::KernelSymbols &Embedded,
   return LinkText;
 }
 
+// __kvm_hyp_init is an exception vector table, often STT_NOTYPE. Check
+// the current-EL and lower-EL synchronous vector branches before accepting
+// an untyped symbol as the slot-zero setup handler.
+bool isHypInitVector(const BinaryImage &Image, const Symbol &Sym) {
+  if (Sym.IsFunc)
+    return fileBytes(Image, Sym.Addr, 4, true);
+  if ((Sym.Addr & 0x7ff) || Sym.Size < 0x404)
+    return false;
+  const auto *Bytes = fileBytes(Image, Sym.Addr, Sym.Size, true);
+  if (!Bytes)
+    return false;
+  for (unsigned Offset : {0u, 0x400u}) {
+    const auto Word = readLE<uint32_t>(Bytes + Offset);
+    const auto Target = branch::a64BranchTarget(Word, Sym.Addr + Offset);
+    if (!branch::A64Branch.matches(Word) || !Target ||
+        *Target - Sym.Addr >= Sym.Size)
+      return false;
+  }
+  return true;
+}
+
 void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
                       llvm::ArrayRef<Symbol> Symbols,
                       AArch64LinuxKernelMetadata &Metadata,
@@ -346,13 +436,14 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
   llvm::DenseMap<va_t, unsigned> HandlerInputs;
   va_t HypInit = InvalidVA;
   for (const Symbol &Sym : Symbols) {
-    if (Sym.Origin != NameOrigin::Stated || !Sym.IsFunc)
+    if (Sym.Origin != NameOrigin::Stated || Sym.IsSection || Sym.Addr % 4 ||
+        (!Sym.IsFunc && !Sym.Name.ends_with("__kvm_hyp_init")))
       continue;
     llvm::StringRef Name = nvheSymbolName(Sym.Name);
-    if (Name == "__kvm_hyp_init" && fileBytes(Image, Sym.Addr, 4, true))
+    if (Name == "__kvm_hyp_init" && isHypInitVector(Image, Sym))
       HypInit = Sym.Addr;
-    if (!Name.consume_front("handle_") || !Name.starts_with("__") ||
-        !fileBytes(Image, Sym.Addr, 4, true))
+    if (!Sym.IsFunc || !Name.consume_front("handle_") ||
+        !Name.starts_with("__") || !fileBytes(Image, Sym.Addr, 4, true))
       continue;
     for (const llvm::ArrayRef<KVMHostService> Services :
          {llvm::ArrayRef(Android12HostServices),
@@ -388,6 +479,7 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
       return InvalidVA;
     return Image.Base + (Target - *LinkText);
   };
+  bool EmptySetupSlot = readLE<uint64_t>(Bytes) == 0;
   llvm::SmallVector<va_t, 32> Targets(Table.Size / 8);
   for (size_t Slot = 0; Slot < Targets.size(); ++Slot)
     Targets[Slot] = loadedTarget(readLE<uint64_t>(Bytes + Slot * 8));
@@ -397,6 +489,8 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
       if (Field < Table.Addr || Field - Table.Addr >= Table.Size ||
           (Field - Table.Addr) % 8)
         continue;
+      if (Field == Table.Addr)
+        EmptySetupSlot = false;
       Targets[(Field - Table.Addr) / 8] =
           readLE<uint64_t>(&Relas[Offset + 8]) == llvm::ELF::R_AARCH64_RELATIVE
               ? loadedTarget(readLE<uint64_t>(&Relas[Offset + 16]))
@@ -408,16 +502,21 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
   auto &Calls = Metadata.KVMHostCalls;
   Calls.resize(Targets.size());
   // Slot zero is dispatched by the setup vector before the table is in use.
-  if (Targets.front() == InvalidVA && HypInit != InvalidVA)
+  if (EmptySetupSlot && HypInit != InvalidVA)
     Calls.front() = {HypInit, Android12HostServices[0].Inputs};
   for (size_t Slot = 0; Slot < Targets.size(); ++Slot) {
     const va_t Target = Targets[Slot];
+    // A missing target is InvalidVA, also DenseMap's empty key. Only
+    // aligned code addresses can name handlers. In particular a hole must
+    // never overwrite the vector-derived input count for slot zero.
+    if (Target % 4 || !fileBytes(Image, Target, 4, true)) {
+      // Embedded bounds include padding beyond the consecutive handlers.
+      if (Embedded && Slot)
+        break;
+      continue;
+    }
     if (const unsigned Inputs = HandlerInputs.lookup(Target))
       Calls[Slot] = {Target, static_cast<uint8_t>(Inputs)};
-    else if (Embedded && Slot && !fileBytes(Image, Target, 4, true))
-      // Embedded symbols give a bound from the next symbol, including
-      // padding. The host call array has consecutive handlers after slot 0.
-      break;
   }
 }
 
@@ -932,6 +1031,13 @@ AArch64LinuxKernelMetadata::kvmHostCallInputCount(const BinaryImage &Image,
       return 0;
     return Call.Inputs;
   }
+  // android13-5.10 and android13-5.15 omit nVHE names in kallsyms.
+  // The setup prefix in asm/kvm_asm.h is hyp_init, get_mdcr_el2, pkvm_init.
+  // Never apply these positions to a named dispatch table or another release.
+  if (Android13HostSetup) {
+    constexpr uint8_t Inputs[] = {2, 1, 6};
+    return Slot < std::size(Inputs) ? Inputs[Slot] : 0;
+  }
   return Android12 && Slot < std::size(Android12HostServices)
              ? Android12HostServices[Slot].Inputs
              : 0;
@@ -1022,8 +1128,23 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       UserReturn = Symbol{Name.str(), Entry, Size};
     else if (Name == "finish_ret_to_user")
       UserReturnFinish = Symbol{Name.str(), Entry, Size};
+    if ((ABI == AArch64LinuxRoutineABI::ListAddCheck ||
+         ABI == AArch64LinuxRoutineABI::ListDeleteCheck) &&
+        hasListPreserveMostFrame(Image, Entry, Size))
+      Metadata.PreserveMostEntries.push_back(Entry);
     Metadata.RoutineABIs.emplace(Entry, ABI);
     return true;
+  };
+  const auto recordColdPart = [&](const Symbol &Cold, const Symbol &Owner,
+                                  std::optional<va_t> Rejoin) {
+    if (!continuesKernelFrame(Image, Owner, Cold))
+      return;
+    Image.ContinuationCodeStarts.insert(Cold.Addr);
+    if (Rejoin && *Rejoin > Owner.Addr && *Rejoin - Owner.Addr < Owner.Size &&
+        !Metadata.isReplacementStorage(Cold.Addr))
+      Metadata.ColdContinuations.emplace(
+          Cold.Addr, AArch64LinuxKernelMetadata::ColdContinuation{
+                         Cold.Addr + Cold.Size, Owner.Addr, Owner.Size});
   };
   const auto publishUserReturnWork = [&] {
     if (!UserReturn || !UserReturnFinish)
@@ -1135,9 +1256,9 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
             Sym.IsFunc = true;
         }
       for (const auto &[Name, Fragment] : ColdParts)
-        if (Fragment.Part && Fragment.Owner &&
-            continuesKernelFrame(Image, *Fragment.Owner, *Fragment.Part))
-          Image.ContinuationCodeStarts.insert(Fragment.Part->Addr);
+        if (Fragment.Part && Fragment.Owner)
+          recordColdPart(*Fragment.Part, *Fragment.Owner,
+                         linearColdExit(Image, *Fragment.Part));
       publishUserReturnWork();
     }
   } else {
@@ -1161,6 +1282,9 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
       recordAddress(Page, Name, ImageSize);
     if (Symbols->VersionBanner)
       Release = linuxReleaseAt(Image, *Symbols->VersionBanner);
+    Metadata.Android13HostSetup =
+        Release.Android13HostSetup && !Symbols->KVMHostTable &&
+        Symbols->UnnamedHypROData.first < Symbols->UnnamedHypROData.second;
     if (Symbols->KVMHostTable)
       readKVMHostCalls(Image, *Symbols->KVMHostTable, Symbols->KVMHostHandlers,
                        Metadata, &*Symbols);
@@ -1182,6 +1306,11 @@ void readAArch64LinuxKernelMetadata(BinaryImage &Image,
     }
     publishUserReturnWork();
     publishAlternativeEntries(Image, *Symbols, Metadata);
+    for (const auto &Part : Symbols->ColdParts)
+      if (const auto Exit = linearColdExit(Image, Part))
+        if (const auto Owner = Symbols->textSymbolAtOrBefore(*Exit);
+            Owner && Owner->Name == llvm::StringRef(Part.Name).drop_back(5))
+          recordColdPart(Part, *Owner, Exit);
     Symbols->forEachAddress(
         [&](va_t Begin, va_t End, linux_arm64::KernelAddressKind Kind) {
           if (Kind == linux_arm64::KernelAddressKind::Text) {
