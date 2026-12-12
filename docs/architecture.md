@@ -14091,7 +14091,17 @@ virtual function pair backed by class RTTI, or a GOT word passed as
 A second address taken beside an indexed callback needs a matching prologue
 immediately after its decoded return. Function discovery still verifies
 such candidates and literal branch veneers before accepting them as callable.
-Unreached gaps remain unknown even when all reached instructions use one mode.
+After following landing pads, the loader can establish Thumb at an
+unreferenced compact EHABI entry. One straight-line body must match the
+complete unwind recipe, including the saved register list, any r7-based
+stack adjustment and the return. Direct calls must reach previously decoded
+Thumb code. The entry must exclude ARM by alignment or a failed ARM decode
+on the fallthrough path. A trailing alignment NOP stays outside the decoded
+span. Unresolved gaps keep their unknown mode.
+
+When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
+adjustment does not expose the stack address. A byte saved from an incoming
+register still counts as an input if a load reads it or the frame escapes.
 
 ELF section and in-place rewriting
 compile each authenticated source function in its own mode, encode Thumb code
