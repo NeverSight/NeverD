@@ -13,6 +13,7 @@
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFCallXPath.h"
 #include "neverd/sbf/analysis/SBFDataflow.h"
+#include "neverd/sbf/runtime/SBFSyscalls.h"
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -22,6 +23,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::sbf;
@@ -67,6 +69,11 @@ protected:
   }
 
   void capture(llvm::ArrayRef<size_t> PCs, unsigned Reg, uint64_t Address) {
+    capture(PCs, {{Reg, Address}});
+  }
+
+  void capture(llvm::ArrayRef<size_t> PCs,
+               llvm::ArrayRef<std::pair<unsigned, uint64_t>> Values) {
     RegisterBytes.assign(PCs.size() * kVMRegisterCount * sizeof(uint64_t), 0);
     Instructions.clear();
     for (size_t I = 0; I < PCs.size(); ++I) {
@@ -74,7 +81,8 @@ protected:
           RegisterBytes.data() + I * kVMRegisterCount * sizeof(uint64_t);
       llvm::support::endian::write64le(
           Row + kProgramCounterRegister * sizeof(uint64_t), PCs[I]);
-      llvm::support::endian::write64le(Row + Reg * sizeof(uint64_t), Address);
+      for (auto [Reg, Value] : Values)
+        llvm::support::endian::write64le(Row + Reg * sizeof(uint64_t), Value);
       auto Encoding = Program.Low.Instructions[PCs[I]].Encoding;
       Instructions.insert(Instructions.end(), Encoding.begin(), Encoding.end());
     }
@@ -207,6 +215,62 @@ TEST_F(SBFRegisterTraceTest, RouteChecksGuestEntryAndNormalReturn) {
   llvm::consumeError(Invalid.takeError());
 }
 
+TEST_F(SBFRegisterTraceTest, CallbackPremiseCarriesOnlyExistingObjectFacts) {
+  std::vector<uint8_t> Code{
+      0x18, 0x01, 0,    0,    0, 0, 0, 0, // 0: lddw r1, target
+      0,    0,    0,    0,    0, 0, 0, 0,
+      0x7b, 0x1a, 0xf8, 0xff, 0, 0, 0, 0, // 2: [r10-8] = r1
+      0xbf, 0xa2, 0,    0,    0, 0, 0, 0, // 3: r2 = r10
+      0x8d, 0,    0,    0,    3, 0, 0, 0, // 4: callx r3
+      0x95, 0,    0,    0,    0, 0, 0, 0,
+      0x79, 0x24, 0xf8, 0xff, 0, 0, 0, 0, // 6: r4 = [r2-8]
+      0x8d, 0,    0,    0,    4, 0, 0, 0, // 7: callx r4
+      0x95, 0,    0,    0,    0, 0, 0, 0,
+      0x8d, 0,    0,    0,    3, 0, 0, 0}; // 9: callx r3
+  load(Version::V0, Code);
+  uint64_t Address = Program.Low.TextAddress + 8 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 4,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V0, Code);
+  const unsigned Path[] = {0, 2, 3, 4, 6, 7};
+  auto Strict = proveCallXRoute(Program, Path);
+  ASSERT_FALSE(Strict);
+  llvm::consumeError(Strict.takeError());
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, Path, nullptr, 3)), 8U);
+  EXPECT_FALSE(
+      llvm::cantFail(proveCallXRoute(Program, {3, 4, 6, 7}, nullptr, 1)));
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {4, 9}, nullptr, 0)));
+  MachineState Known;
+  Known.Registers[3] = {RegisterValue::Kind::Constant, Address, 0};
+  auto Conflict = proveCallXRoute(Program, Path, &Known, 3);
+  ASSERT_FALSE(Conflict);
+  llvm::consumeError(Conflict.takeError());
+}
+
+TEST_F(SBFRegisterTraceTest, CallbackPremiseRequiresAnEarlierGuestDescent) {
+  load(Version::V0,
+       {0x8d, 0, 0, 0, 3, 0, 0, 0,                            // 0: callx r3
+        0x8d, 0, 0, 0, 4, 0, 0, 0,                            // 1: callx r4
+        0x18, 1, 0, 0, 1, 0, 0, 0,                            // 2: lddw r1, 1
+        0,    0, 0, 0, 0, 0, 0, 0, 0x8d, 0, 0, 0, 5, 0, 0, 0, // 4: callx r5
+        0x95, 0, 0, 0, 0, 0, 0, 0});
+  auto Reject = [&](llvm::ArrayRef<unsigned> Path, size_t Step) {
+    auto Result = proveCallXRoute(Program, Path, nullptr, Step);
+    ASSERT_FALSE(Result);
+    llvm::consumeError(Result.takeError());
+  };
+  Reject({}, 0);
+  Reject({0, 4}, 2);
+  Reject({0}, 0);
+  Reject({0, 0}, 0);
+  Reject({2, 4}, 0);
+  Reject({0, 1}, 0);
+  Reject({0, 3, 4}, 0);
+  Reject({0, 5, 4}, 0);
+}
+
 TEST_F(SBFRegisterTraceTest, RouteReadsOnlySurvivingInitializedWords) {
   std::vector<uint8_t> Code{
       0x18, 0x02, 0,    0,    0, 0, 0, 0, // 0: lddw r2, target
@@ -327,6 +391,40 @@ TEST_F(SBFRegisterTraceTest, OverlappingSnapshotWordsCoexist) {
   };
   EXPECT_EQ(Word(kHeapStart).Value, 0x04030201U);
   EXPECT_EQ(Word(kHeapStart + 1).Value, 0x0900000000040302ULL);
+}
+
+TEST_F(SBFRegisterTraceTest, ProjectsWordsOutsideSyscallWrites) {
+  constexpr uint64_t Word = kHeapStart + 16;
+  constexpr uint64_t Value = kHeapStart + 64;
+  const uint64_t Words[] = {Word};
+  const unsigned Selected[] = {5};
+  auto Read = [&](Syscall ID, uint64_t Destination, uint64_t Size) {
+    std::vector<uint8_t> Text = {0x7b, 0x25, 0, 0, 0, 0, 0, 0, // [r5] = r2
+                                 0x85, 0,    0, 0, 0, 0, 0, 0, // host call
+                                 0x95, 0,    0, 0, 0, 0, 0, 0};
+    llvm::support::endian::write32le(Text.data() + 12,
+                                     getSyscallInfo(ID)->Hash);
+    load(Version::V3, std::move(Text));
+    capture({0, 1, 2},
+            {{1, Destination}, {2, Value}, {3, Size}, {4, Word}, {5, Word}});
+    RegisterTraceOrigin Origin{2, 2, Selected, Words};
+    (void)llvm::cantFail(
+        checkRegisterTrace(Program, ELF, Regs, ProgramID, 4096, &Origin));
+    return Origin.Facts.Scratch.Values
+        .loadValues({RegisterValue::Kind::Constant, Word, 0}, 8)
+        .singleton();
+  };
+  using Kind = RegisterValue::Kind;
+  EXPECT_EQ(Read(Syscall::Memcpy, Word - 4, 4).Value, Value);
+  EXPECT_EQ(Read(Syscall::Memcpy, Word + 8, 4).Value, Value);
+  EXPECT_EQ(Read(Syscall::Memmove, Word + 1, 0).Value, Value);
+  EXPECT_EQ(Read(Syscall::Memcpy, Word - 4, 5).ValueKind, Kind::Unknown);
+  EXPECT_EQ(Read(Syscall::Memset, Word + 7, 1).ValueKind, Kind::Unknown);
+  EXPECT_EQ(Read(Syscall::Memcpy, UINT64_MAX, 2).ValueKind, Kind::Unknown);
+  // memcmp writes its fixed-size result through r4, not its first argument.
+  EXPECT_EQ(Read(Syscall::Memcmp, Word + 8, 0).ValueKind, Kind::Unknown);
+  EXPECT_EQ(Read(Syscall::GetClockSysvar, Word, 0).ValueKind, Kind::Unknown);
+  EXPECT_EQ(Read(Syscall::LogComputeUnits, Word, 0).Value, Value);
 }
 
 TEST_F(SBFRegisterTraceTest, DiscardsObservedBytesFromReturnedFrame) {

@@ -3566,6 +3566,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   };
   auto ReadCursorStorage = [&](const HighFunc &Func) {
     llvm::SmallVector<CursorStorageRoot, 4> Roots;
+    if (Func.AArch64SVEContextRestore)
+      return Roots;
     struct Use {
       const HighExpr *Expr;
       bool Moved = false;
@@ -3854,6 +3856,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // sum folded into a later original memory operation's base operand.
   std::set<std::pair<va_t, uint16_t>> AddedBackTables;
   for (const HighFunc &Func : Funcs) {
+    // Physical bodies name their addresses with assembler references.
+    // The discarded C expressions do not own any image objects.
+    if (Func.AArch64SVEContextRestore)
+      continue;
     const VarKeyMap<va_t> Bases = ConstAddressVars(Func);
     Reading = &Func;
     ReadDefinitions();
@@ -4426,12 +4432,25 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       return;
     if (NoteWhole(Addr, nullptr, false))
       return;
+    const auto *Kernel = Opts.Image->AArch64LinuxKernel.get();
     const auto KernelSpan =
-        Opts.Image->AArch64LinuxKernel
-            ? Opts.Image->AArch64LinuxKernel->embeddedDataAt(Addr)
-            : std::nullopt;
+        Kernel ? Kernel->embeddedDataAt(Addr) : std::nullopt;
+    // A text-only kernel table omits the writable objects of the EFI
+    // stub. Keep the mapped address rather than invent a short object
+    // at the first observed access inside a large data section.
+    // Early EFI stubs have a single RWX section. Restrict the fallback
+    // there to the suffix beyond the embedded text entries.
+    const auto *Mapped =
+        Kernel && !KernelSpan && Opts.Image->Format == BinaryFormat::COFF
+            ? Opts.Image->getSegmentFor(Addr)
+            : nullptr;
     const bool LargeKernelSpan =
-        KernelSpan && KernelSpan->second > limits::kMaxSingleGlobalEmbedLen;
+        KernelSpan ? KernelSpan->second > limits::kMaxSingleGlobalEmbedLen
+                   : Mapped && Mapped->isWritable() &&
+                         Mapped->Size > limits::kMaxSingleGlobalEmbedLen &&
+                         (!Mapped->isExecutable() ||
+                          (!Kernel->EmbeddedTextStarts.empty() &&
+                           Addr > Kernel->EmbeddedTextStarts.back()));
     if ((Opts.AllowMappedImageReferences || LargeKernelSpan) &&
         !Opts.Image->IsRelocatable && isImageDataAddress(Addr)) {
       noteImageAddress(Addr);
@@ -4494,6 +4513,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         }
       };
   for (const HighFunc &Func : Funcs) {
+    if (Func.AArch64SVEContextRestore)
+      continue;
     ValueFunction = &Func;
     SeenAddresses.clear();
     SeenValues.clear();

@@ -12,9 +12,9 @@
 #include "LowToMedCallReturnDetail.h"
 
 #include "neverd/ir/TargetRegInfo.h"
-#include "neverd/ir/low/LowInstructionOperations.h"
+#include "neverd/ir/low/ARMCallRegisters.h"
+#include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
-#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -23,6 +23,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -110,68 +111,23 @@ void LowToMedConverter::modelKnownWideCallReturns(MedFunc &Func) {
 }
 
 std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func) {
-  std::set<va_t> Unread;
-  const auto WordSize = getTargetRegInfo(Arch::ARM).integerReturnWordBytes();
-  const uint64_t Reg = armreg::R1;
-  // Look through the rest of the call block and its immediate successors.
-  // Beyond those blocks a word may still be observed. A subsequent call
-  // may read it as an implicit argument and a return may forward it.
-  auto liveOnEntry = [&](const LowBlock &Block, bool Live, bool Record) {
-    if (!Block.ExceptionalSuccs.empty() || !Block.hasInstructionBoundaries())
-      return true;
-    for (const auto &Insn : llvm::reverse(Block.InstructionBoundaries)) {
-      const bool Guarded = hasLowInstructionControlFlag(
-          Insn.ControlFlags, LowInstructionControlFlag::Conditional);
-      const auto Ops = checkedInstructionOperations(Block, Insn);
-      if (!Ops || Insn.Control == LowInstructionControl::Terminator) {
-        Live = true;
-        continue;
-      }
-      for (const auto &Op : llvm::reverse(*Ops)) {
-        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
-          if (Record && !Live && Op.Opcode == NdOp::CALL && Op.NumInputs &&
-              Op.Inputs[0].isConst())
-            Unread.insert(Op.Addr);
-          Live = true;
-          continue;
-        }
-        if (Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
-            Op.Opcode == NdOp::INTRINSIC) {
-          Live = true;
-          continue;
-        }
-        if (!Guarded && Op.Output.isReg() && Op.Output.Offset == Reg &&
-            Op.Output.Size >= WordSize)
-          Live = false;
-        for (unsigned I = 0; I < Op.NumInputs; ++I) {
-          const NdVar &V = Op.Inputs[I];
-          if (V.isReg() && V.Size && V.Offset < Reg + WordSize &&
-              (V.Offset >= Reg || Reg - V.Offset < V.Size))
-            Live = true;
-        }
-      }
-    }
-    return Live;
-  };
-  std::map<int, bool> EnterLive;
-  for (const LowBlock &Block : Func.Blocks)
-    EnterLive.emplace(Block.Id, liveOnEntry(Block, true, false));
-  for (const LowBlock &Block : Func.Blocks) {
-    // A conditional transfer with a missing edge may leave the lifted
-    // graph with the word still live.
-    const bool MissingEdge =
-        Block.Succs.size() == 1 && Block.hasInstructionBoundaries() &&
-        hasLowInstructionControlFlag(
-            Block.InstructionBoundaries.back().ControlFlags,
-            LowInstructionControlFlag::Conditional);
-    const bool ExitLive = MissingEdge || Block.Succs.empty() ||
-                          llvm::any_of(Block.Succs, [&](int Id) {
-                            const auto It = EnterLive.find(Id);
-                            return It == EnterLive.end() || It->second;
-                          });
-    liveOnEntry(Block, ExitLive, true);
-  }
-  return Unread;
+  return armUnreadHighResultSites(Func, [](const LowOp &) { return false; });
+}
+
+std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func,
+                                            const MedFunc &Med) {
+  if (Med.CallUnreadRegisters.empty() || Med.Entry != Func.Entry)
+    return armCallsWithUnreadHighResult(Func);
+  // Rewrites can remove or retarget a call. Only bind the observation to
+  // the same operation in both representations.
+  std::set<std::tuple<va_t, int, va_t>> Overwrites;
+  for (const auto &Block : Med.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (armUnreadArgumentWords(Med, Op) & kARMHighWordArgument)
+        Overwrites.emplace(Op.Addr, Op.OriginSeq, Op.Inputs[0].ConstVal);
+  return armUnreadHighResultSites(Func, [&](const LowOp &Op) {
+    return Overwrites.count({Op.Addr, Op.Seq, Op.Inputs[0].Offset}) != 0;
+  });
 }
 
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
@@ -398,7 +354,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                          succHasRegPhi(ExitId, HiReg);
       if (LoopCarried && TheArch == Arch::ARM && SourceLow) {
         if (!UnreadHighResults)
-          UnreadHighResults = armCallsWithUnreadHighResult(*SourceLow);
+          UnreadHighResults = armCallsWithUnreadHighResult(*SourceLow, Func);
         LoopCarried = !UnreadHighResults->count(Op.Addr);
       }
       bool ForcedI64 = callForced(Op);

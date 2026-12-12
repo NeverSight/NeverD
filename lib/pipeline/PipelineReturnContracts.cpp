@@ -135,6 +135,9 @@ enum class ReturnedValue : uint8_t {
   Nothing,
   /// The parameter in a return register the function never writes.
   Incoming,
+  /// An ARM stack check can leave its operands in r0 alongside a result
+  /// in another register. Retain any result a caller observes.
+  ARMGuard,
   /// A system call's result, which the call writes to the return register
   /// whatever the function means: a value where a caller reads it.
   SystemCallResult,
@@ -446,7 +449,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   FunctionFacts Facts;
   Facts.Format = Img.Format;
   Facts.Func = &Func;
-  Facts.StackGuard = MedStackGuard(Func, Target);
+  Facts.StackGuard = MedStackGuard(Func, Img);
   llvm::SmallDenseSet<uint32_t, 4> VoidSites;
   std::vector<const MedOp *> Calls;
   MedByteDemand CallerDemand(TRI, !OmittedBodyDemand &&
@@ -2040,9 +2043,9 @@ private:
     // What a stack protector check leaves in the register shows the
     // function means no value: a compiler makes the check there only where
     // the register holds no result.
-    if (F.StackGuard.holds(Value)) {
-      return Record(ReturnedValue::Unwritten);
-    }
+    if (F.StackGuard.holds(Value))
+      return Record(Img.Arch == Arch::ARM ? ReturnedValue::ARMGuard
+                                          : ReturnedValue::Unwritten);
     // The GOT address computed from the PC is nothing the function means.
     switch (i386GOTAddress(F, Value)) {
     case GOTAddressKind::Computed:
@@ -2350,6 +2353,7 @@ private:
         ++Undefined;
         break;
       case ReturnedValue::Incoming:
+      case ReturnedValue::ARMGuard:
       case ReturnedValue::SystemCallResult:
       case ReturnedValue::ReloadedGOTAddress:
         ++UnlessRead;

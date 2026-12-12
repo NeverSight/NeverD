@@ -840,6 +840,10 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
               Words.insert(Token.Text.str());
           }))
     throw std::runtime_error(llvm::toString(std::move(Error)));
+  // Whole-parameter typedefs can survive even when no library call
+  // remains to request their header. Reuse the identifier inventory.
+  if (Words.count("size_t") || Words.count("ptrdiff_t"))
+    OS << "#include <stddef.h>\n";
   std::vector<TypeRef> Named;
   Named.reserve(Words.size());
   for (const std::string &Word : Words)

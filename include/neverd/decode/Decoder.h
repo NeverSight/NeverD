@@ -20,11 +20,10 @@
 #include "neverd/ir/low/LowPreservedState.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/support/ARM/ThumbITState.h"
 
 #include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/DenseMap.h"
 
-#include <array>
 #include <capstone/capstone.h>
 #include <cstdint>
 #include <memory>
@@ -392,12 +391,6 @@ private:
   int decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                        DecodedInsn &Out);
   bool decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr);
-  /// Decode one Thumb instruction with the IT state its address has, which
-  /// the handle holds only while decodes run straight through an IT block.
-  bool decodeThumbPhysical(const uint8_t *Bytes, size_t Len, va_t Addr);
-  /// Decode \p Encoded, a Thumb instruction decoded only for the IT state
-  /// it leaves in the handle.
-  void stepThumbHandle(const std::array<uint8_t, 2> &Encoded);
   bool decodeMIPSProfile(const uint8_t *Bytes, size_t Len, va_t Addr);
   int decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                     DecodedInsn &Out);
@@ -484,31 +477,7 @@ private:
   bool MIPSFPXXAsFR1 = false;
   bool Text = true;
 
-  /// A Thumb instruction an IT instruction governs, as a decode of that IT
-  /// recorded it.
-  struct ThumbITPlace {
-    /// The IT instruction's address, and the instruction as encoded.
-    va_t ITAddr = 0;
-    std::array<uint8_t, 2> IT{};
-    /// How many instructions the IT governs ahead of this one.
-    uint8_t Before = 0;
-    /// A decode showed that no IT governs the address, or two claim it.
-    bool Refuted = false;
-  };
-  /// Record that the IT \p Place names governs the instruction at \p At.
-  void noteThumbITPlace(va_t At, const ThumbITPlace &Place);
-  /// The governed instructions this decoder has seen, by address, so that a
-  /// decode that reaches one other than straight from the instruction before
-  /// it can give it its condition.  Kept for the image the decoder serves.
-  llvm::DenseMap<va_t, ThumbITPlace> ThumbITPlaces;
-  /// The place a decode at ThumbITNext continues, while the handle holds
-  /// ThumbITPending more places of an IT block.
-  ThumbITPlace ThumbITNextPlace;
-  va_t ThumbITNext = 0;
-  /// The address after the instruction the handle decoded last, if the last
-  /// decode succeeded.
-  std::optional<va_t> ThumbLastEnd;
-  uint8_t ThumbITPending = 0;
+  ThumbITState ThumbState;
   /// The handle decodes Thumb.
   bool ThumbIT = false;
 

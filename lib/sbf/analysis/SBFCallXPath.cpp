@@ -18,10 +18,14 @@
 namespace neverd::sbf {
 namespace {
 
-llvm::Expected<std::optional<size_t>> replayPath(const SBFProgram &Program,
-                                                 llvm::ArrayRef<unsigned> Slots,
-                                                 MachineState &State,
-                                                 bool AcrossCalls) {
+llvm::Expected<std::optional<size_t>>
+replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
+           MachineState &State, bool AcrossCalls,
+           std::optional<size_t> AssumedCallbackStep) {
+  if (AssumedCallbackStep &&
+      (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
+    return llvm::createStringError(
+        "callback step must precede the final CALLX");
   struct Caller {
     size_t ReturnSlot;
     std::array<RegisterValue, kCalleeSavedRegisterCount + 1> Saved;
@@ -50,6 +54,15 @@ llvm::Expected<std::optional<size_t>> replayPath(const SBFProgram &Program,
         Program.Low.Instructions[Slot].isInvalid())
       return llvm::createStringError(
           "invalid instruction in CALLX path at step %zu", Step);
+    const bool AssumeEntry = AssumedCallbackStep == Step;
+    if (AssumeEntry &&
+        (Slot == Slots.back() || It->Op != Operation::CallX ||
+         It->Call != CallKind::Indirect ||
+         State[It->CallRegister].ValueKind != RegisterValue::Kind::Unknown ||
+         Slots[Step + 1] == Slot + It->SlotWidth))
+      return llvm::createStringError(
+          "expected a distinct unresolved guest CALLX at callback step %zu",
+          Step);
     if (Step + 1 == Slots.size()) {
       if (It->Op != Operation::CallX)
         return llvm::createStringError(
@@ -78,7 +91,11 @@ llvm::Expected<std::optional<size_t>> replayPath(const SBFProgram &Program,
     }
     if (It->Call != CallKind::None) {
       std::optional<size_t> Target = It->CallTarget;
-      if (It->Op == Operation::CallX) {
+      if (AssumeEntry) {
+        // The next iteration validates the instruction boundary. Even on
+        // this edge the callee register need not be an exact entry address.
+        Target = Next;
+      } else if (It->Op == Operation::CallX) {
         const auto &Callee = State[It->CallRegister];
         Target = Callee.ValueKind == RegisterValue::Kind::Constant
                      ? rawCallXTargetSlot(Callee.Value, Program.Low.TextAddress,
@@ -156,12 +173,13 @@ llvm::Expected<std::optional<size_t>> replayPath(const SBFProgram &Program,
 llvm::Expected<std::optional<size_t>>
 proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
   MachineState State;
-  return replayPath(Program, Slots, State, false);
+  return replayPath(Program, Slots, State, false, std::nullopt);
 }
 
 llvm::Expected<std::optional<size_t>>
 proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
-                const MachineState *Initial) {
+                const MachineState *Initial,
+                std::optional<size_t> AssumedCallbackStep) {
   MachineState State;
   if (Initial)
     State = *Initial;
@@ -172,6 +190,6 @@ proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       State[kFramePointerRegister].ValueKind == RegisterValue::Kind::Unknown)
     State.Registers[kFramePointerRegister] =
         programEntryRegisterFacts(Program)[kFramePointerRegister];
-  return replayPath(Program, Slots, State, true);
+  return replayPath(Program, Slots, State, true, AssumedCallbackStep);
 }
 } // namespace neverd::sbf

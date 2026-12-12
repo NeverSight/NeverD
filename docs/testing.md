@@ -1408,6 +1408,21 @@ return, a vector register, an intrinsic, other memory or a va_list pointer
 other than the one va_start stores there, a load's frame address has no fixed
 offset or an edge is exceptional, and where Apple's arm64 recognizer, which
 reads no save area, applies.
+`ARM32PredicatedStack.AnITBlockSkippedWayTakesNoArgument` checks both a group
+of Thumb functions and a single caller. A tail target that overwrites R3 on
+every path to its first read drops the extra caller parameter. A conditional
+overwrite or an unknown target retains it. `NeverDCallRegisterUnreadTests`
+also covers partial writes and incomplete bodies. `NeverDMedPhiRecompositionTests`
+rejects stale call-site evidence after a transfer changes.
+
+`ELFARM32ModeTest.SameThumbPredicateGuardsTheMoveAndComparison` checks
+both C routes on an IT move and compare after a call. An unknown R1 on
+the skipped path must never enter the comparison. The matching
+`MedDominatedSelects.ARMConditionalComparisonNeedsEveryUseGuarded` test
+covers both arms, an independent register reader, conflicting and
+unconditional uses, a PHI, a different comparison, a different version,
+a narrow view and a memory read.
+
 `ARM32_SavedRegisters.AnAlignmentPushOfR3TakesNoArgument` takes no parameter
 for `push {r3, lr}` ... `pop {r3, pc}` around a call, for /Od homes of r0
 and r1 a function writes r0 after, or for words `push {r2, r3, r4, lr}`
@@ -7291,6 +7306,12 @@ close an active job. SDK and real-worker comparison checks retain the discovery
 stop phase and incomplete coverage; stopped snapshots never authorize scalar
 validation. Run the image-boundary, session-discovery and comparison suites when
 changing these shared cancellation boundaries. No input instructions execute.
+`FuncDetectorCoverage.RepairsCrossingInstructionsBeforeNestedRanges` checks
+an unaligned x86 and x86-64 mapping whose second piece starts inside a
+displacement. Only the real call survives the join. Separate nested ranges
+expose a call starting inside that displacement and another visible only
+with a shorter decode bound. `SweepsInPiecesExactlyAsInOnePiece` compares
+the resulting inventory across worker counts on overlapping ranges.
 `FunctionDiscoveryAlignment.RestoredUnwindAdaptersDiscoverLeafTailEntries`
 checks x64 PE leaf tail entry discovery from complete restored-frame adapters,
 including forward/backward targets, small/large frames, v1/v2 unwind records,
@@ -13034,6 +13055,29 @@ ARM32, Thumb-1/2 and AArch64. Both C routes must remove the MBA, recompile at
 `-O0` and `-O2`, and match unsigned arithmetic on byte pairs, edge values and
 random words. A pipeline guard checks that exact synthetic-frame accesses can
 be promoted while a dynamic store that may alias the frame remains observable.
+
+`RegisterPairCall.ARMLoopMergeOfAnUnreadHighWordDoesNotProveAPair`
+checks both C routes on two Thumb loops whose next iteration reaches a
+helper before writing R1. Only the helper that reads R1 before its write
+justifies a wide result for the step. The matching
+`CallRegisterUnread.ARMHighWordMustDieOnEveryContinuation` cases cover
+an intervening branch, a missing edge, guarded and partial writes, an
+unknown target, a recursive dependency, a forwarded result and an
+exceptional path, including restricted runs. The stripped ARM ELF pair
+in `ELFARM32ModeTest.OwnPLTBindingProvesOnlyUnreadArgumentGaps` has
+one definition that overwrites R1 and another that reads it. Both C
+routes must retain the unknown value diagnostic for the reader only.
+`ELFARM32ModeTest.OwnPLTPairNeedsAReaderAndAProvider` checks a full
+pair read and a high-word test before a branch. It also checks that a
+definition leaving R1 untouched and one whose loop caller discards R1
+both retain single-word returns.
+
+`ELFARM32ModeTest.OnlyAFrameGuardComparisonLeavesNoIntegerResult`
+checks the Thumb return contract on a stripped shared image. Both writers
+must keep the failure call and distinguish a guard from a result set after
+the comparison, a different global, exit or frame word, an observed result
+and a possible floating-point return.
+
 The 32-bit register-pair fixture separately checks that both C routes preserve
 an observed 64-bit return through a call on i386 (including PIC call/pop),
 ARM32, Thumb-1, and Thumb-2. Its edge and random-word oracles check the complete
@@ -13144,6 +13188,12 @@ definition-identity fields, definition order, repeated and differently sized
 definitions, preceding versus conditional/later aliases, missing definitions
 and cyclic references. Address keys and private-frame eligibility must retain
 their existing behavior.
+`FunctionDiscoveryThumb.*IT*` in `NeverDLiftTests` checks both a real
+conditional return within an IT block and an unconditional return at a
+separate entry following a truncated block. `ARM32PredicatedStack.*ThumbIT*`
+covers out-of-order decoding, overlapping instructions and data, conflicting
+conditions, and rejection of a nested IT without affecting the next entry.
+
 `ELFARM32ModeTest.*` checks authenticated ARM/Thumb selection, normalized
 function addresses, mapping-only objects, mixed-image decoding, cross-mode
 calls with modular MBA arithmetic, wide Thumb branches, HighC/LLVMC
@@ -16319,7 +16369,10 @@ must still form two arms of one test when the walk crosses a chunk boundary.
 The tests also check that the text is the same for any number
 of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
-frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
+frame-slot declarations. Navigation checks cover a shared return printed
+twice, a store whose position in the text differs from its address order,
+a jump past the last statement address and a caller printed again after
+argument refinement. `NeverDSessionCAPITests` pages the `fast`
 representation of `neverd_ir_view_json` (`*FastView*`): a statement's line
 anchored to its instruction, a function left out paged as its note with the
 reason, the text kept through the default pipeline's analysis and selection
@@ -16678,6 +16731,13 @@ text, but the jump does not list it.
 ## Test layout
 
 The [Object Inspector suite](object-inspector.md#qualification) covers stored coordinates, plan export, and parity among the CLI, C API, worker, and Qt.
+
+Use `ctest --test-dir build-release -L '^NeverDArm64LinuxAlternatives$' --output-on-failure`
+for all three arm64 Linux groups. The tests are `NeverDArm64LinuxAlternatives`
+(patches and context), `NeverDArm64LinuxCalls` (register state and call
+signatures) and `NeverDArm64LinuxKallsyms` (table layouts, address origins
+and MOPS). Running `scripts/tests/test_arm64_linux_alternatives.py` with only
+`--neverd` still runs every group. The fixtures need no external kernel.
 
 The Objective-C and Swift source-call fixtures compile once and register in
 both `NeverDObjCSourceCallTests` and `NeverDLiftTests`. Either CTest label

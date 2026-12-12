@@ -106,6 +106,18 @@ scratch memory when every byte needed by the load survives. A result has scope
 `conditional_on_call_route`. Unknown guards remain conditions of the result.
 A measured target still requires a register trace.
 
+When a caller builds an object before an unresolved callback, use
+`--assume-callback-step=N` to ask what a later CALLX would do if that callback
+entered the next listed slot. Count instructions from zero in `--path-slots`.
+The premise must identify an earlier CALLX with an unknown operand, distinct
+from the query site. It cannot select a summarized return, override a known
+value, or be combined with a trace origin. The report records the step and
+both slots under `assumed_callback` and uses scope
+`conditional_on_assumed_callback_and_call_route`. The guest receives the
+existing argument and memory facts. The premise supplies no value for the
+callback register. The selected edge and reachability remain unproven.
+Keep these results separate from entry bounds and trace observations.
+
 For an origin taken from a verified LiteSVM invocation, supply
 `--trace-registers`, `--trace-program-id`, `--origin-step` and
 `--origin-register` with the route. For example, `--origin-register=2,6` takes
@@ -114,7 +126,11 @@ The report gives the trace digest and row, plus `register` for one register
 or `registers` for several. The optional comma-separated `--origin-words`
 selects scratch addresses. Each reported word requires eight observed bytes.
 Completed loads and stores can contribute different bytes, with newer
-observations replacing the bytes they cover. Host calls clear scratch facts.
+observations replacing the bytes they cover. For a resolved host call, the
+runtime syscall table and the recorded arguments identify its write ranges.
+Overlapping words are discarded, even for a one-byte overlap. A zero-length
+write discards nothing. Unresolved host effects, unbounded writes and wrapping
+ranges clear all scratch facts. A host copy does not certify its destination.
 Guest frame transitions invalidate the affected frame, or all scratch facts
 when the frame bounds are unknown. Only the selected registers and surviving
 complete words carry into the route. Its subsequent conditions can differ

@@ -19,7 +19,9 @@
 #include "neverd/Common.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
+#include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
@@ -143,6 +145,107 @@ void collectStoredPairResults(const LowFunc &Func, const TargetRegInfo &TRI,
   }
 }
 
+struct ARMStubObservations {
+  std::set<va_t> Pairs;
+  // A high word can be tested before either arm reads the low word.
+  std::map<va_t, std::set<std::tuple<va_t, int, va_t>>> HighReads;
+  std::map<va_t, va_t> Definitions;
+
+  // A high-word test can precede a branch whose successors read both
+  // halves. Only re-convert a still-narrow call at the observed operation
+  // when the definition has independently passed the exit proof.
+  std::set<va_t> narrowCalls(const MedFunc &Caller,
+                             const std::set<va_t> &Proven) const {
+    std::set<va_t> Targets;
+    const auto Reads = HighReads.find(Caller.Entry);
+    if (Reads == HighReads.end())
+      return Targets;
+    const auto &TRI = getTargetRegInfo(Arch::ARM);
+    for (const auto &Block : Caller.Blocks)
+      for (const auto &Call : Block.Ops) {
+        if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
+            !Call.Inputs[0].isConst() || Call.SourceCallHint ||
+            Call.Output.Kind != MedVar::Reg ||
+            Call.Output.RegOff != TRI.IntReturnReg)
+          continue;
+        const va_t Target = Call.Inputs[0].ConstVal;
+        if (!Reads->second.count({Call.Addr, Call.OriginSeq, Target}))
+          continue;
+        const auto Own = Definitions.find(Target);
+        if (Own != Definitions.end() && Proven.count(Own->second))
+          Targets.insert(Target);
+      }
+    return Targets;
+  }
+};
+
+// Read both original return registers in the straight-line continuation
+// before either unobserved word is replaced. Do not follow a guarded
+// instruction, an intervening transfer or a broken instruction range.
+void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
+                             const std::set<va_t> &Candidates,
+                             ARMStubObservations &Observed) {
+  const auto Word = TRI.integerReturnWordBytes();
+  for (const auto &Block : F.Blocks) {
+    const LowOp *Site = nullptr;
+    va_t Next = 0;
+    bool Low = false, High = false;
+    for (const auto &Insn : Block.InstructionBoundaries) {
+      if (Insn.Control == LowInstructionControl::Call) {
+        Site = nullptr;
+        const auto Ops = checkedInstructionOperations(Block, Insn);
+        if (!Ops || Ops->empty() ||
+            hasLowInstructionControlFlag(
+                Insn.ControlFlags, LowInstructionControlFlag::Conditional))
+          continue;
+        const LowOp &Call = Ops->back();
+        if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
+            !Call.Inputs[0].isConst() ||
+            !Candidates.count(Call.Inputs[0].Offset))
+          continue;
+        Site = &Call;
+        Low = High = false;
+        Next = Insn.Address + Insn.Size;
+        continue;
+      }
+      if (!Site)
+        continue;
+      const auto Ops = checkedInstructionOperations(Block, Insn);
+      if (!Ops || Insn.Address != Next ||
+          Insn.Control != LowInstructionControl::None ||
+          Insn.ControlFlags != LowInstructionControlFlag::None) {
+        Site = nullptr;
+        continue;
+      }
+      Next = Insn.Address + Insn.Size;
+      for (const auto &Op : *Ops) {
+        for (unsigned I = 0; I < Op.NumInputs; ++I) {
+          const auto &In = Op.Inputs[I];
+          if (In.isReg() && In.Size == Word) {
+            Low |= In.Offset == TRI.IntReturnReg;
+            if (!High && In.Offset == TRI.IntReturnReg2) {
+              High = true;
+              Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
+                                                  Site->Inputs[0].Offset);
+            }
+          }
+        }
+        if (Low && High) {
+          Observed.Pairs.insert(Site->Inputs[0].Offset);
+          Site = nullptr;
+          break;
+        }
+        if (Op.Output.isReg() &&
+            ((!Low && Op.Output.Offset == TRI.IntReturnReg) ||
+             (!High && Op.Output.Offset == TRI.IntReturnReg2))) {
+          Site = nullptr;
+          break;
+        }
+      }
+    }
+  }
+}
+
 bool isDoubleWordShift(llvm::StringRef Name) {
   return llvm::StringSwitch<bool>(Name)
 #define NEVERD_DOUBLE_WORD_RESULT(Name, WordBytes)
@@ -236,6 +339,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                          MedStackProjection StackProjection) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   if (TRI.integerReturnWordBytes() == 4 && TRI.IntReturnReg2 != 0) {
+    ARMStubObservations Stubs;
     std::set<va_t> WideRetCallees;
     bool HasIndirectWideRet = false;
     for (const auto &MF : Result.MedFuncs)
@@ -456,8 +560,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         if (Img.Arch == Arch::ARM && FunctionIndex < Result.LowFuncs.size() &&
             Result.LowFuncs[FunctionIndex].Entry == MF.Entry) {
           if (!Index.UnreadHighResults)
-            Index.UnreadHighResults =
-                armCallsWithUnreadHighResult(Result.LowFuncs[FunctionIndex]);
+            Index.UnreadHighResults = armCallsWithUnreadHighResult(
+                Result.LowFuncs[FunctionIndex], MF);
           if (Index.UnreadHighResults->count(Call.Addr))
             return false;
         }
@@ -600,18 +704,45 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
             Proven.insert(MF.Entry);
         }
       }
-      for (va_t Entry : WideRetCallees)
-        if (!ByEntry.count(Entry))
-          Proven.insert(Entry);
-      std::set<va_t> StoredPairTargets;
-      if (Img.Arch == Arch::ARM)
-        for (const LowFunc &LF : Result.LowFuncs)
-          collectStoredPairResults(LF, TRI, StoredPairTargets);
-      auto canInferPair = [](const MedFunc &F) {
+      const auto canInferPair = [](const MedFunc &F) {
         return !F.SourceTypeHint && !F.SourceParametersBound &&
                F.MultiReturn.empty() && !F.SkippedSSA &&
                (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
       };
+      std::set<va_t> StoredPairTargets;
+      if (Img.Arch == Arch::ARM)
+        for (const LowFunc &LF : Result.LowFuncs)
+          collectStoredPairResults(LF, TRI, StoredPairTargets);
+      // Only a physical read of both words can transfer demand through a
+      // local PLT binding. A loop merge or a following call's implicit
+      // arguments alone are ambiguous at a stub. Keep the actual targets
+      // and the caller's existing split results intact.
+      if (Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable &&
+          !Result.callArgumentSources().empty() && !WideRetCallees.empty()) {
+        std::set<va_t> Candidates;
+        for (va_t Target : WideRetCallees)
+          if (!ByEntry.count(Target) && Img.findImportStubAt(Target))
+            Candidates.insert(Target);
+        if (!Candidates.empty())
+          for (const auto &F : Result.LowFuncs)
+            collectObservedARMPairs(F, TRI, Candidates, Stubs);
+        for (va_t Target : Stubs.Pairs) {
+          const auto Own =
+              importOwnRoutine(Img, &Result.callArgumentSources(), Target);
+          if (!Own || Img.functionHasBytePatch(Target))
+            continue;
+          const auto It = ByEntry.find(*Own);
+          if (It == ByEntry.end() || !canInferPair(*It->second))
+            continue;
+          Stubs.Definitions.emplace(Target, *Own);
+          WideRetCallees.insert(*Own);
+          if (StoredPairTargets.count(Target))
+            StoredPairTargets.insert(*Own);
+        }
+      }
+      for (va_t Entry : WideRetCallees)
+        if (!ByEntry.count(Entry))
+          Proven.insert(Entry);
       std::map<va_t, bool> IndependentPairEvidence;
       bool Changed;
       do {
@@ -743,6 +874,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                                    ? sourceCallReturnRanges(Img, Result)
                                    : MedCallReturnRanges{};
       for (size_t I = 0; I < Result.MedFuncs.size(); ++I) {
+        const auto Extra =
+            Stubs.narrowCalls(Result.MedFuncs[I], WideRetCallees);
         bool CallsI64 = false;
         for (const auto &Blk : Result.MedFuncs[I].Blocks) {
           for (const auto &Op : Blk.Ops)
@@ -759,7 +892,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         // needs re-lifting so the flagged INDIR_CALL sites are modeled pre-SSA.
         auto IndIt = IndirectI64SitesByFunc.find(Result.MedFuncs[I].Entry);
         bool HasIndI64 = IndIt != IndirectI64SitesByFunc.end();
-        if (!CallsI64 && !HasIndI64)
+        if (!CallsI64 && !HasIndI64 && Extra.empty())
           continue;
         // Re-conversion re-infers this function's own return type from
         // scratch, so a function that is ITSELF an i64 callee must have its
@@ -796,8 +929,13 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
              Result.MedFuncs[I].RegistrationCallerCleanupABIComplete,
              Result.MedFuncs[I].RegistrationCxxEntryPopBytes,
              Result.MedFuncs[I].RegistrationSEHEntryPopBytes});
+        // The extra bindings are specific to this caller. A stub is not
+        // a definition and must never become a candidate in its own right.
+        I64RetCallees.insert(Extra.begin(), Extra.end());
         MedFunc NewMF =
             Reconv.convert(Result.LowFuncs[I], Img.Arch, Img.abiFormat());
+        for (va_t Target : Extra)
+          I64RetCallees.erase(Target);
         NewMF.OriginalSize = Result.LowFuncs[I].OriginalSize;
         NewMF.DebugName = Result.LowFuncs[I].DebugName;
         NewMF.SourceFile = Result.LowFuncs[I].SourceFile;

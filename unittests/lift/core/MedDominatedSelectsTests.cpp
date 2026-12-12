@@ -141,6 +141,69 @@ TEST(MedDominatedSelects, AnotherComparisonDecidesNothing) {
   EXPECT_EQ(F.selection().Opcode, NdOp::SELECT);
 }
 
+TEST(MedDominatedSelects, ARMConditionalComparisonNeedsEveryUseGuarded) {
+  enum Variant {
+    EqualGuards,
+    OtherArm,
+    OppositeUsers,
+    Unguarded,
+    Join,
+    OtherTest,
+    NarrowView,
+    MemoryRead,
+    DifferentVersion
+  };
+  for (auto Variant : {EqualGuards, OtherArm, OppositeUsers, Unguarded, Join,
+                       OtherTest, NarrowView, MemoryRead, DifferentVersion}) {
+    SCOPED_TRACE(Variant);
+    MedFunc Func;
+    MedBlock &Block = Func.Blocks.emplace_back();
+    const auto Cond = value(1, 1);
+    MedVar Selected = value(2, 4);
+    Selected.Kind = MedVar::Reg;
+    Selected.TheArch = Arch::ARM;
+    Selected.RegOff = armreg::R1;
+    auto Read = Selected;
+    if (Variant == NarrowView)
+      Read.Size = 2;
+    if (Variant == DifferentVersion)
+      ++Read.SSAVer;
+    const auto Yes = MedVar::makeConst(267, 4), No = MedVar::makeConst(33, 4);
+    const auto Diff = value(3, 4), Zero = value(4, 1);
+    const auto Other = MedVar::makeConst(0, 1);
+    auto &Ops = Block.Ops;
+    Ops.push_back(operation(NdOp::SELECT, Selected, {Cond, Yes, No}));
+    Ops.push_back(Variant == MemoryRead
+                      ? operation(NdOp::LOAD, Diff, {Read})
+                      : operation(NdOp::INT_SUB, Diff,
+                                  {Read, MedVar::makeConst(7, Read.Size)}));
+    Ops.push_back(
+        operation(NdOp::INT_EQUAL, Zero, {Diff, MedVar::makeConst(0, 4)}));
+    const auto Guard = Variant == OtherTest ? value(5, 1) : Cond;
+    const bool FalseArm = Variant == OtherArm;
+    Ops.push_back(
+        operation(NdOp::SELECT, value(6, 1),
+                  {Guard, FalseArm ? Other : Zero, FalseArm ? Zero : Other}));
+    if (Variant == OppositeUsers)
+      Ops.push_back(operation(NdOp::SELECT, value(7, 1), {Cond, Other, Zero}));
+    if (Variant == Unguarded)
+      Ops.push_back(ret(Diff));
+    if (Variant == Join) {
+      auto &Phi = Block.Phis.emplace_back();
+      Phi.Output = value(8, 4);
+      Phi.Args.emplace_back(0, Diff);
+    }
+    // The architectural register has an independent, unconditional user.
+    // Only the input of the predicated computation may be simplified.
+    Ops.push_back(operation(NdOp::COPY, value(9, 4), {Selected}));
+    const bool Decided = Variant == EqualGuards || Variant == OtherArm;
+    EXPECT_EQ(foldDominatedSelects(Func), Decided);
+    EXPECT_EQ(Ops[1].Inputs[0], Decided ? (FalseArm ? No : Yes) : Read);
+    EXPECT_EQ(Ops[0].Opcode, NdOp::SELECT);
+    EXPECT_EQ(Ops.back().Inputs[0], Selected);
+  }
+}
+
 TEST(MedDominatedSelects, AnOrWithAConstantDecidesAZeroTest) {
   // `or rax, 1; bsr r8, rax`: t = x | 1 is never zero, so the selection of
   // R8's old value where it is takes the other arm, with no branch above.
@@ -778,6 +841,57 @@ TEST(MedDominatedSelects, AnEntryFlagCopyCanPrecedeAnARMArgumentCopy) {
     EXPECT_EQ(Entry.Ops.front().Output, Flag);
     EXPECT_EQ(Entry.Ops[1].Output == F.Incoming, ReadsArgument);
     EXPECT_TRUE(Merge.Phis.front().Args.front().second.isConst());
+  }
+}
+
+TEST(MedDominatedSelects, OnlyTheOriginalTailCanUseAnUnreadArgumentProof) {
+  enum class Variant {
+    Original,
+    DifferentSite,
+    DifferentTarget,
+    DifferentSequence,
+    DifferentAddress,
+    OtherRegister,
+    ExplicitRead,
+    Indirect,
+    Ordinary
+  };
+  for (const auto V :
+       {Variant::Original, Variant::DifferentSite, Variant::DifferentTarget,
+        Variant::DifferentSequence, Variant::DifferentAddress,
+        Variant::OtherRegister, Variant::ExplicitRead, Variant::Indirect,
+        Variant::Ordinary}) {
+    SCOPED_TRACE(static_cast<int>(V));
+    ThumbArgumentMerge F(4, /*Backedge=*/false);
+    MedBlock &Merge = F.Func.Blocks[1];
+    const MedVar Zero = MedVar::makeConst(0, 4);
+    Merge.Ops.push_back(
+        operation(NdOp::SELECT, value(11, 4), {F.Repeat, Zero, F.Merged}));
+    MedOp Call = operation(NdOp::CALL, {}, {MedVar::makeConst(0x3000, 4)});
+    Call.IsTailCall = V != Variant::Ordinary;
+    Call.Addr = 0x1014;
+    Call.OriginSeq = 2;
+    Call.CallSiteId = 1;
+    F.Func.CallUnreadRegisters[Call.CallSiteId] = {
+        0x3000, Call.Addr, Call.OriginSeq,
+        uint32_t{1} << (V == Variant::OtherRegister ? 2 : 3)};
+    if (V == Variant::DifferentSite)
+      ++Call.CallSiteId;
+    if (V == Variant::DifferentTarget)
+      Call.Inputs[0].ConstVal += 4;
+    if (V == Variant::DifferentSequence)
+      ++Call.OriginSeq;
+    if (V == Variant::DifferentAddress)
+      Call.Addr += 2;
+    if (V == Variant::ExplicitRead)
+      Call.addInput(F.Merged);
+    if (V == Variant::Indirect)
+      Call.Opcode = NdOp::INDIR_CALL;
+    Merge.Ops.push_back(Call);
+    Merge.Ops.push_back(ret(Zero));
+    EXPECT_EQ(foldUnobservedPhiArms(F.Func), V == Variant::Original);
+    EXPECT_EQ(Merge.Phis.front().Args.front().second.isConst(),
+              V == Variant::Original);
   }
 }
 

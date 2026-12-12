@@ -32,6 +32,7 @@
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -305,6 +306,11 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.Parameters = {{"dest", NdType::makePtr()},
                        {"src", NdType::makePtr()},
                        {"count", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::MemorySet) {
+    Hint.ReturnType = NdType::makePtr();
+    Hint.Parameters = {{"dest", NdType::makePtr()},
+                       {"value", NdType::makeInt(4, true)},
+                       {"count", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::ClearPage) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"to", NdType::makePtr()}};
@@ -321,10 +327,13 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
       Hint.Parameters.push_back(
           {"vma", NdType::makePtr(NdType::makeNamedRecord("vm_area_struct"))});
     }
-  } else if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext) {
+  } else if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext ||
+             ABI == AArch64LinuxRoutineABI::SwitchMemoryContextCPU) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
         {"mm", NdType::makePtr(NdType::makeNamedRecord("mm_struct"))}};
+    if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContextCPU)
+      Hint.Parameters.push_back({"cpu", U32});
   } else if (ABI == AArch64LinuxRoutineABI::ApplyAlternatives) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"region", NdType::makePtr()},
@@ -344,13 +353,16 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makePtr(NdType::makeNamedRecord("rq"));
     Hint.Parameters = {
         {"prev", NdType::makePtr(NdType::makeNamedRecord("task_struct"))}};
-  } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect) {
-    // The governor can update the caller's stop_tick byte through x2.
+  } else if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect ||
+             ABI == AArch64LinuxRoutineABI::CPUIdleSelectLegacy) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
         {"drv", NdType::makePtr(NdType::makeNamedRecord("cpuidle_driver"))},
-        {"dev", NdType::makePtr(NdType::makeNamedRecord("cpuidle_device"))},
-        {"stop_tick", NdType::makePtr(NdType::makeInt(1, false))}};
+        {"dev", NdType::makePtr(NdType::makeNamedRecord("cpuidle_device"))}};
+    // From 4.17 the governor can update the caller's stop_tick byte via x2.
+    if (ABI == AArch64LinuxRoutineABI::CPUIdleSelect)
+      Hint.Parameters.push_back(
+          {"stop_tick", NdType::makePtr(NdType::makeInt(1, false))});
   } else if (ABI == AArch64LinuxRoutineABI::HRTimerCancel) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
@@ -969,7 +981,8 @@ private:
 /// callee keeps its parameters.
 void collectUnobservedArguments(
     MedFunc &Func, const std::map<va_t, const MedFunc *> &Callees,
-    const BinaryImage &Image, std::map<va_t, std::set<unsigned>> &Unread,
+    const BinaryImage &Image, const std::map<va_t, va_t> &ArgumentSources,
+    std::map<va_t, std::set<unsigned>> &Unread,
     std::vector<std::pair<MedCallInfo *, size_t>> &Unobserved) {
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const size_t Registers =
@@ -982,7 +995,15 @@ void collectUnobservedArguments(
         Call.ArgumentsInCalleeRegisterOrder || Call.ArgumentsFromPrototype ||
         Call.FloatingRegisterArgCount > 0 || Call.BlockId < 0 || Call.OpIdx < 0)
       continue;
-    const auto Callee = Callees.find(Call.TargetAddr);
+    // A linked ARM call can name a PLT stub for the image's own routine.
+    // Use the same binding as argument recovery, but still check the call
+    // instruction against the actual target below.
+    const va_t Entry =
+        Image.Arch == Arch::ARM && Image.isELF()
+            ? importOwnRoutine(Image, &ArgumentSources, Call.TargetAddr)
+                  .value_or(Call.TargetAddr)
+            : Call.TargetAddr;
+    const auto Callee = Callees.find(Entry);
     if (Callee == Callees.end() ||
         Callee->second->Params.size() != Call.Args.size() ||
         Call.IntegerRegisterArgCount !=
@@ -1039,7 +1060,7 @@ void collectUnobservedArguments(
         Bound = bound();
       if (!*Bound)
         break;
-      auto [Proof, Missing] = Unread.try_emplace(Call.TargetAddr);
+      auto [Proof, Missing] = Unread.try_emplace(Entry);
       if (Missing) {
         size_t ProofWork = limits::ir::kSourceEntrySpillWork;
         Proof->second = unreadArgumentPositions(Body, Image, ProofWork);
@@ -1115,7 +1136,9 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     std::map<va_t, std::set<unsigned>> Unread;
     std::vector<std::pair<MedCallInfo *, size_t>> Unobserved;
     for (MedFunc &Func : Result.MedFuncs)
-      collectUnobservedArguments(Func, Callees, Image, Unread, Unobserved);
+      collectUnobservedArguments(Func, Callees, Image,
+                                 Result.callArgumentSources(), Unread,
+                                 Unobserved);
     for (const auto &[Call, Position] : Unobserved)
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);

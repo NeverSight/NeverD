@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "CSourceText.h"
 #include "NeverDLiftFixture.h"
 
 #include "neverd/backend/codegen/BinaryRewriter.h"
@@ -661,7 +662,8 @@ arm_leaf:
              << llvm::utohexstr((*Wrapper)->Addr)
              << "(0xffffffffu, 2) == 1 ? 0 : 1; }\n";
     }
-    const auto Executable = tmpExecutable(LLVM ? "stripped-llvm" : "stripped-high");
+    const auto Executable =
+        tmpExecutable(LLVM ? "stripped-llvm" : "stripped-high");
     const auto Compiled = exec(
         NEVERD_TEST_CLANG, {"-std=c11", "-Werror=implicit-function-declaration",
                             "-O0", CFile.string(), "-o", Executable.string()});
@@ -1180,6 +1182,326 @@ callee:
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->Mode, InstructionMode::MixedARMThumb);
+}
+
+TEST_F(ELFARM32ModeTest, OwnPLTBindingProvesOnlyUnreadArgumentGaps) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("pair_gap", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl word_sink
+.type word_sink,%function
+.thumb_func
+word_sink:
+  ldr r1, [r0]
+  strd r2, r3, [r1]
+  bx lr
+.size word_sink, .-word_sink
+
+.globl word_reader
+.type word_reader,%function
+.thumb_func
+word_reader:
+  str r1, [r0, #4]
+  ldr r1, [r0]
+  strd r2, r3, [r1]
+  bx lr
+.size word_reader, .-word_reader
+
+.macro caller name, target
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,lr}
+  mov r4, r0
+  bl external_step
+  mov r0, r4
+  movs r2, #23
+  movs r3, #7
+  bl \target
+  movs r0, #1
+  pop {r4,pc}
+.size \name, .-\name
+.endm
+caller pass_pair, word_sink
+caller pass_words, word_reader
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile", tmpFile("pair_gap.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    for (bool Read : {false, true}) {
+      const auto Start =
+          neverd::test::cDefinitionAt(C.out, Read ? "pass_words" : "pass_pair");
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find(Read ? "word_reader(" : "word_sink("),
+                std::string::npos)
+          << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") != std::string::npos, Read) << Body;
+      if (!Read)
+        EXPECT_NE(Body.find(", 0, 0x17, 7)"), std::string::npos) << Body;
+    }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, OwnPLTPairNeedsAReaderAndAProvider) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("observed_pair", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl pair_value
+.type pair_value,%function
+.thumb_func
+pair_value:
+  adds r0, #1
+  lsrs r1, r0, #28
+  bx lr
+.size pair_value, .-pair_value
+.globl scalar_result
+.type scalar_result,%function
+.thumb_func
+scalar_result:
+  adds r0, #2
+  bx lr
+.size scalar_result, .-scalar_result
+.macro read name, target
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,lr}
+  bl \target
+  eors r0, r1
+  pop {r4,pc}
+.size \name, .-\name
+.endm
+read use_pair, pair_value
+read use_scalar, scalar_result
+.globl use_branch
+.type use_branch,%function
+.thumb_func
+use_branch:
+  push {r4,lr}
+  bl pair_value
+  cmp r1, #6
+  bls .Lminus
+  adds r0, r1
+  pop {r4,pc}
+.Lminus:
+  subs r0, r1
+  pop {r4,pc}
+.size use_branch, .-use_branch
+
+.globl unused_word
+.type unused_word,%function
+.thumb_func
+unused_word:
+  adds r0, #3
+  movs r1, #5
+  bx lr
+.size unused_word, .-unused_word
+
+.globl discard_loop
+.type discard_loop,%function
+.thumb_func
+discard_loop:
+  push {r4, lr}
+  mov r4, r0
+  movs r1, #1
+  b .Lcheck
+.Lcall:
+  mov r0, r4
+  bl unused_word
+.Lcheck:
+  subs r4, #1
+  bhi .Lcall
+  movs r1, #0
+  pop {r4, pc}
+.size discard_loop, .-discard_loop
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("observed_pair.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    const std::string Prefix = LLVM ? "uint" : "int";
+    EXPECT_NE(C.out.find(Prefix + "64_t pair_value("), std::string::npos)
+        << C.out;
+    // An explicit reader of an unwritten R1 and a loop that discards a
+    // defined R1 both fail to justify a pair.
+    EXPECT_NE(C.out.find(Prefix + "32_t scalar_result("), std::string::npos)
+        << C.out;
+    EXPECT_NE(C.out.find(Prefix + "32_t unused_word("), std::string::npos)
+        << C.out;
+    for (const auto *Name : {"use_pair", "use_branch"}) {
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      EXPECT_NE(Body.find("= pair_value("), std::string::npos) << Body;
+      EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+    }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, SameThumbPredicateGuardsTheMoveAndComparison) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("guarded_compare", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl gated_cmp
+.type gated_cmp,%function
+.thumb_func
+gated_cmp:
+  push {r4, lr}
+  mov r4, r0
+  bl get_token
+  ldr r0, [r4]
+  cmp r0, #44
+  itt ne
+  movwne r1, #267
+  cmpne r0, r1
+  bne .Lno
+  movs r0, #1
+  pop {r4,pc}
+.Lno:
+  movs r0, #0
+  pop {r4,pc}
+.size gated_cmp, .-gated_cmp
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("guarded_compare.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    EXPECT_NE(neverd::test::cDefinitionAt(C.out, "gated_cmp"),
+              std::string::npos);
+    EXPECT_NE(C.out.find("0x2C"), std::string::npos) << C.out;
+    EXPECT_NE(C.out.find("0x10B"), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+  }
+}
+
+TEST_F(ELFARM32ModeTest, OnlyAFrameGuardComparisonLeavesNoIntegerResult) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross-assembler and ELF linker required";
+  auto Image = loadStrippedSharedAssembly("guarded", R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3
+.text
+.thumb
+.macro guarded name, symbol, failure, result, offset
+.p2align 2
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r7, lr}
+  sub sp, #8
+  ldr r1, .Lsave_offset\@
+.Lsave_pc\@:
+  add r1, pc
+  ldr r1, [r1]
+  ldr r1, [r1]
+  str r1, [sp, #4]
+  ldr r1, [r0]
+  adds r1, #1
+  str r1, [r0]
+  str r1, [sp]
+  ldr r0, [sp, #\offset]
+  ldr r1, .Lcheck_offset\@
+.Lcheck_pc\@:
+  add r1, pc
+  ldr r1, [r1]
+  ldr r1, [r1]
+.if \result == 2
+  vmov.f64 d0, #1.0
+.endif
+  cmp r1, r0
+.if \result == 1
+  bne .Lfailed\@
+  movs r0, #17
+  add sp, #8
+  pop {r7, pc}
+.else
+  itt eq
+  addeq sp, #8
+  popeq {r7, pc}
+.endif
+.Lfailed\@:
+  bl \failure
+.p2align 2
+.Lsave_offset\@:
+  .long \symbol(GOT_PREL)-(.Lsave_pc\@+4-.)
+.Lcheck_offset\@:
+  .long \symbol(GOT_PREL)-(.Lcheck_pc\@+4-.)
+.size \name, .-\name
+.endm
+
+guarded bump_count, __stack_chk_guard, __stack_chk_fail, 0, 4
+guarded bump_value, __stack_chk_guard, __stack_chk_fail, 1, 4
+guarded other_global, other_guard, __stack_chk_fail, 0, 4
+guarded other_exit, __stack_chk_guard, abort, 0, 4
+guarded other_slot, __stack_chk_guard, __stack_chk_fail, 0, 0
+guarded fp_result, __stack_chk_guard, __stack_chk_fail, 2, 4
+guarded observed_guard, __stack_chk_guard, __stack_chk_fail, 0, 4
+
+.globl read_guard
+.type read_guard,%function
+.thumb_func
+read_guard:
+  push {r7, lr}
+  bl observed_guard
+  adds r0, #1
+  pop {r7, pc}
+.size read_guard, .-read_guard
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile", tmpFile("guarded.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    EXPECT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("void fp_result("), std::string::npos) << C.out;
+    EXPECT_NE(C.out.find("void bump_count("), std::string::npos) << C.out;
+    EXPECT_NE(C.out.find("__stack_chk_fail()"), std::string::npos) << C.out;
+    for (const char *Name : {"bump_value", "other_global", "other_exit",
+                             "other_slot", "observed_guard"}) {
+      const std::string Type = LLVM ? "uint32_t " : "int32_t ";
+      EXPECT_NE(C.out.find(Type + Name + "("), std::string::npos)
+          << Name << C.out;
+    }
+  }
 }
 
 // A mixed ARM/Thumb image pairs its ARM PLT with the imports as a

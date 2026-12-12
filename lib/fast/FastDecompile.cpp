@@ -311,11 +311,9 @@ public:
   /// floating argument cell. \p Named is then how many leading integer
   /// argument cells it takes by name.
   bool savesArguments(unsigned &Named) const;
-  /// Writes the function's text to \p Text, and where \p Marks is given
-  /// the byte each statement's line starts at in it with the statement's
-  /// instruction (FunctionPrinter::setLineMarks).
+  /// Writes the text and, for a viewer, maps it to the current walk.
   void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text,
-             std::vector<std::pair<size_t, va_t>> *Marks = nullptr);
+             FastFunctionText *Page);
   /// Analyze the final argument reads with the proposed return convention.
   void analyzeReturns(const CallFacts &Facts, bool Nothing) {
     Flow.setReturnsNothing(Nothing);
@@ -390,6 +388,9 @@ private:
   /// next.
   mutable std::vector<uint32_t> PairSeen;
   FunctionPrinter Printer;
+  /// Scratch for the current page, reused by the next function.
+  std::vector<std::pair<size_t, va_t>> Marks;
+  std::vector<std::pair<va_t, uint32_t>> ByAddress;
   FunctionStructure Structure;
   std::vector<ResolvedJump> Jumps;
   std::vector<std::pair<va_t, std::vector<va_t>>> CaseTargets, NewCases;
@@ -1799,15 +1800,47 @@ void Worker::walkedCallees(Summary &Out) const {
 }
 
 void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
-                   std::string &Text,
-                   std::vector<std::pair<size_t, va_t>> *Marks) {
+                   std::string &Text, FastFunctionText *Page) {
   analyzeReturns(Facts, Facts.VoidResults.count(Function.Entry) != 0);
   Structure.build(Graph);
-  if (Marks)
-    Marks->clear();
-  Printer.setLineMarks(Marks);
+  if (Page)
+    Marks.clear();
+  Printer.setLineMarks(Page ? &Marks : nullptr);
   Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
   Printer.setLineMarks(nullptr);
+  if (!Page || Marks.empty())
+    return;
+
+  // The printer marks statement starts in text order, in bytes.
+  Page->Lines.reserve(Marks.size());
+  ByAddress.clear();
+  ByAddress.reserve(Marks.size());
+  uint32_t Line = 0;
+  size_t Scanned = 0;
+  for (const auto &[Byte, Address] : Marks) {
+    const size_t Until = std::min(Byte, Text.size());
+    if (Scanned < Until) {
+      Line += static_cast<uint32_t>(
+          std::count(Text.begin() + Scanned, Text.begin() + Until, '\n'));
+      Scanned = Until;
+    }
+    if (Page->Lines.empty() || Page->Lines.back().first != Line) {
+      Page->Lines.emplace_back(Line, Address);
+      ByAddress.emplace_back(Address, Line);
+    }
+  }
+
+  // The walk is already in address order. Advance to the first statement
+  // at or after each instruction, keeping the last if none follows. Ties
+  // go to the earliest line at that address.
+  llvm::sort(ByAddress);
+  Page->Instructions.reserve(Function.Instructions.size());
+  auto Into = ByAddress.begin();
+  for (const ExploredInstruction &Insn : Function.Instructions) {
+    while (Into + 1 != ByAddress.end() && Into->first < Insn.Address)
+      ++Into;
+    Page->Instructions.emplace_back(Insn.Address, Into->second);
+  }
 }
 
 void Worker::walk(std::string &Text) const {
@@ -3645,14 +3678,8 @@ llvm::Error run(const BinaryImage &Image,
 
   // The second pass: the text.
   Facts.Later = nullptr;
-  std::vector<std::string> Text(Count);
-  // Where the texts are given apart: by function, the byte each statement's
-  // line starts at in its text and the instruction it was made from, and
-  // why a function is left out.
-  std::vector<std::vector<std::pair<size_t, va_t>>> Marks(Apart ? Count : 0);
-  std::vector<std::string> LeftOutWhy(Apart ? Count : 0);
-  // And the addresses of the instructions each text was written from.
-  std::vector<std::vector<va_t>> Read(Apart ? Count : 0);
+  std::vector<std::string> Text(Apart ? 0 : Count);
+  std::vector<FastFunctionText> Pages(Apart ? Count : 0);
   std::atomic<size_t> LeftOut{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0}, Evaluated{0};
   std::atomic<bool> Signing{false}, Checks{false};
@@ -3681,20 +3708,27 @@ llvm::Error run(const BinaryImage &Image,
           uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
+            FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
+            if (Page) {
+              // A caller may be printed again after its callee takes more
+              // arguments. Replace its previous lines and instruction map.
+              Page->Entry = Entries[I];
+              Page->Lines.clear();
+              Page->Instructions.clear();
+              Page->LeftOut.clear();
+            }
+            std::string &Output = Page ? Page->Text : Text[I];
             // As every mention of the function spells it.
             const std::string &Name = Names.Functions.find(Entries[I])->second;
             if (!W.read(Entries[I], Facts, &NotHeld[I])) {
               ++Left;
-              if (Apart) {
-                Marks[I].clear();
-                Read[I].clear();
-                LeftOutWhy[I] = W.refusal();
-              }
-              Text[I] = Walk ? "X " + llvm::utohexstr(Entries[I]) + " " +
-                                   W.refusal() + "\n"
-                             : "// " + Name + " at 0x" +
-                                   llvm::utohexstr(Entries[I]) +
-                                   " is left out: " + W.refusal() + "\n\n";
+              if (Page)
+                Page->LeftOut = W.refusal();
+              Output = Walk ? "X " + llvm::utohexstr(Entries[I]) + " " +
+                                  W.refusal() + "\n"
+                            : "// " + Name + " at 0x" +
+                                  llvm::utohexstr(Entries[I]) +
+                                  " is left out: " + W.refusal() + "\n\n";
               continue;
             }
             Insns += W.function().Instructions.size();
@@ -3705,23 +3739,15 @@ llvm::Error run(const BinaryImage &Image,
             if (W.leavesOutChecks())
               Checks.store(true, std::memory_order_relaxed);
             if (Walk) {
-              W.walk(Text[I]);
+              W.walk(Output);
             } else {
               const bool Emit = !CalledFunctions || Entries[I] == *Only;
               if (Emit) {
                 Rendered.clear();
-                W.print(Facts, Name, Rendered, Apart ? &Marks[I] : nullptr);
-                Text[I] = Rendered;
+                W.print(Facts, Name, Rendered, Page);
+                Output = Rendered;
               } else {
-                Text[I].clear();
                 W.analyzeReturns(Facts, false);
-              }
-              if (Apart && Emit) {
-                LeftOutWhy[I].clear();
-                Read[I].clear();
-                for (const ExploredInstruction &Insn :
-                     W.function().Instructions)
-                  Read[I].push_back(Insn.Address);
               }
               Taken[I] = W.takes();
               if (CalledFunctions && !Emit && !SavesAll[I] && !Declared[I] &&
@@ -3825,61 +3851,12 @@ llvm::Error run(const BinaryImage &Image,
   }
   if (Apart) {
     Apart->Heading = std::move(Heading);
-    // A function's lines and instruction places come from its own text,
-    // marks and reads alone, so the functions are described in parallel.
-    const auto Describe = [&](size_t I, FastFunctionText &Out) {
-      Out.Entry = Entries[I];
-      Out.LeftOut = std::move(LeftOutWhy[I]);
-      // Bytes to lines, the marks being in the order of the text.
-      uint32_t Line = 0;
-      size_t Scanned = 0;
-      for (const auto &[Byte, Address] : Marks[I]) {
-        const size_t Until = std::min(Byte, Text[I].size());
-        if (Scanned < Until) {
-          Line += static_cast<uint32_t>(std::count(
-              Text[I].begin() + Scanned, Text[I].begin() + Until, '\n'));
-          Scanned = Until;
-        }
-        if (Out.Lines.empty() || Out.Lines.back().first != Line)
-          Out.Lines.emplace_back(Line, Address);
-      }
-      // Each instruction is placed, for navigation, on the line of the first
-      // statement made from an instruction at or after it.
-      if (!Out.Lines.empty()) {
-        std::vector<std::pair<va_t, uint32_t>> ByAddress;
-        ByAddress.reserve(Out.Lines.size());
-        for (const auto &[At, Address] : Out.Lines)
-          ByAddress.emplace_back(Address, At);
-        llvm::sort(ByAddress);
-        llvm::sort(Read[I]);
-        Read[I].erase(std::unique(Read[I].begin(), Read[I].end()),
-                      Read[I].end());
-        Out.Instructions.reserve(Read[I].size());
-        for (va_t Address : Read[I]) {
-          auto Into =
-              std::lower_bound(ByAddress.begin(), ByAddress.end(), Address,
-                               [](const std::pair<va_t, uint32_t> &Statement,
-                                  va_t At) { return Statement.first < At; });
-          if (Into == ByAddress.end())
-            --Into;
-          Out.Instructions.emplace_back(Address, Into->second);
-        }
-      }
-      Out.Text = std::move(Text[I]);
-    };
     if (CalledFunctions) {
-      for (size_t I = 0; I < Count; ++I)
-        if (Entries[I] == *Only)
-          Describe(I, Apart->Functions.emplace_back());
+      for (FastFunctionText &Page : Pages)
+        if (Page.Entry == *Only)
+          Apart->Functions.push_back(std::move(Page));
     } else {
-      Apart->Functions.resize(Count);
-      parallelForEachWeighted(
-          Weight,
-          [&](auto Claim, size_t Total) {
-            for (size_t I = Claim(); I < Total; I = Claim())
-              Describe(I, Apart->Functions[I]);
-          },
-          fast::limits::kMinParallelFunctions, Threads);
+      Apart->Functions = std::move(Pages);
     }
   } else {
     size_t Bytes = Heading.size();

@@ -332,12 +332,14 @@ if(TARGET neverd AND Python3_EXECUTABLE)
       --neverd $<TARGET_FILE:neverd>)
   set_tests_properties(NeverDArm64LinuxAddresses PROPERTIES
     LABELS "NeverDArm64LinuxAddresses")
-  add_test(NAME NeverDArm64LinuxAlternatives
-    COMMAND "${Python3_EXECUTABLE}"
-      "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_alternatives.py"
-      --neverd $<TARGET_FILE:neverd>)
-  set_tests_properties(NeverDArm64LinuxAlternatives PROPERTIES
-    TIMEOUT 120 LABELS "NeverDArm64LinuxAlternatives")
+  foreach(group IN ITEMS Alternatives Calls Kallsyms)
+    add_test(NAME NeverDArm64Linux${group}
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_alternatives.py"
+        --neverd $<TARGET_FILE:neverd> --group ${group})
+    set_tests_properties(NeverDArm64Linux${group} PROPERTIES
+      TIMEOUT 120 LABELS "NeverDArm64LinuxAlternatives")
+  endforeach()
   add_test(NAME NeverDAArch64ShadowCallStack
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_shadow_call_stack.py"

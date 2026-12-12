@@ -2206,11 +2206,13 @@ MedFunc LowToMedConverter::convertFunction(
             MOp.Output.Size = 0;
           }
         }
-      if (CallUnreadGPRs && TheArch == Arch::X64 && LOp.Opcode == NdOp::CALL &&
-          MOp.Opcode == NdOp::CALL && LOp.NumInputs &&
-          LOp.Inputs[0].isConst() && MOp.NumInputs && MOp.Inputs[0].isConst() &&
+      if (CallUnreadGPRs &&
+          ((TheArch == Arch::X64 && !TailCall) || TheArch == Arch::ARM) &&
+          LOp.Opcode == NdOp::CALL && MOp.Opcode == NdOp::CALL &&
+          LOp.NumInputs && LOp.Inputs[0].isConst() && MOp.NumInputs &&
+          MOp.Inputs[0].isConst() &&
           MOp.Inputs[0].ConstVal == LOp.Inputs[0].Offset &&
-          !CallArgumentsFrom && !TailCall) {
+          !CallArgumentsFrom) {
         const va_t Target = LOp.Inputs[0].Offset;
         if (CallSummaryKeysRead)
           CallSummaryKeysRead->insert(Target);
@@ -2520,7 +2522,8 @@ MedFunc LowToMedConverter::convertFunction(
       if (const auto *Kernel = Image->AArch64LinuxKernel.get()) {
         const auto ABI = Kernel->RoutineABIs.find(Low.Entry);
         if (ABI != Kernel->RoutineABIs.end() &&
-            aarch64LinuxHasPhysicalEntry(ABI->second))
+            (aarch64LinuxHasPhysicalEntry(ABI->second) ||
+             aarch64LinuxMemoryRoutine(ABI->second)))
           PhysicalEntryABI = ABI->second;
         else if (ABI == Kernel->RoutineABIs.end() &&
                  Kernel->ColdContinuations.contains(Low.Entry))

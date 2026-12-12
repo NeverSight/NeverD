@@ -201,6 +201,35 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   PendingX87Status = nullptr;
   PendingX87StatusBlock = nullptr;
 
+  const auto Declare = [&] {
+    auto *LLVMFunc = declareFunc(Func);
+    if (Func.AnalysisOnly)
+      LLVMFunc->addFnAttr(llvm_analysis_dispatch::FunctionAttribute);
+    if (ReturnProtection)
+      setLLVMAArch64ReturnProtection(*LLVMFunc, ReturnProtection->Protection);
+    if (Func.HasUnresolvedSEHFrame)
+      LLVMFunc->addFnAttr(windows_eh_md::UnresolvedSourceFrame);
+    return LLVMFunc;
+  };
+  // A proved physical body emits one basic asm statement. Its ADRP labels
+  // carry the relocations. There are no scalar call arguments or stores
+  // from the discarded MedIR expressions to audit.
+  if (Func.AArch64SVEContextRestore) {
+    auto *LLVMFunc = Declare();
+    if (Func.ReturnsNoValue)
+      llvm_value_provenance::markReturnsNoValue(*LLVMFunc);
+    LLVMFunc->addFnAttr(llvm::Attribute::Naked);
+    LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
+    LLVMFunc->addFnAttr(AArch64SVEContextRestoreAttribute);
+    llvm::IRBuilder<> Builder(&LLVMFunc->getEntryBlock());
+    auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), false);
+    Builder.CreateCall(llvm::InlineAsm::get(
+        Type, *Func.AArch64SVEContextRestore, "~{memory}", true));
+    Builder.CreateUnreachable();
+    if (SourceMap)
+      SourceMap->Functions[Func.Entry] = LLVMFunc;
+    return LLVMFunc;
+  }
   // A page fragment or truncated exact address is an incomplete relocation
   // relation, not a runtime value.
   // Build one function-wide taint closure, then audit every observable sink
@@ -385,13 +414,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   if (FatalCodePointerResolution || FatalDataPointerResolution)
     return nullptr;
 
-  auto *LLVMFunc = declareFunc(Func);
-  if (Func.AnalysisOnly)
-    LLVMFunc->addFnAttr(llvm_analysis_dispatch::FunctionAttribute);
-  if (ReturnProtection)
-    setLLVMAArch64ReturnProtection(*LLVMFunc, ReturnProtection->Protection);
-  if (Func.HasUnresolvedSEHFrame)
-    LLVMFunc->addFnAttr(windows_eh_md::UnresolvedSourceFrame);
+  auto *LLVMFunc = Declare();
   if (Img && PreserveUnknownSourceValues && !Func.SourceTypeHint &&
       !Func.AnalystStackFrame)
     if (const auto Frame = x64DispatchFrame(*Img, Func.Entry)) {
@@ -440,19 +463,6 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
   if (Func.ReturnsNoValue)
     llvm_value_provenance::markReturnsNoValue(*LLVMFunc);
-  if (Func.AArch64SVEContextRestore) {
-    LLVMFunc->addFnAttr(llvm::Attribute::Naked);
-    LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
-    LLVMFunc->addFnAttr(AArch64SVEContextRestoreAttribute);
-    llvm::IRBuilder<> Builder(&LLVMFunc->getEntryBlock());
-    auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), false);
-    Builder.CreateCall(llvm::InlineAsm::get(
-        Type, *Func.AArch64SVEContextRestore, "~{memory}", true));
-    Builder.CreateUnreachable();
-    if (SourceMap)
-      SourceMap->Functions[Func.Entry] = LLVMFunc;
-    return LLVMFunc;
-  }
   // PUSHF/POPF assembly writes below the compiler's stack pointer. A memory
   // clobber does not reserve that footprint: SysV spills must use a real frame.
   if (TargetArch == Arch::X86 || TargetArch == Arch::X64)

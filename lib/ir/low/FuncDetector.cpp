@@ -42,6 +42,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/MachO.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -1674,22 +1675,41 @@ void FuncDetector::scanCallTargets(
   // An x86 sweep cannot start just anywhere: from the middle of an
   // instruction it decodes other instructions.  So each piece of a long range
   // is swept on its own, from its nominal start and with the range's end as
-  // the decode bound, and its steps are kept.  Joining the pieces in order,
-  // the sweep of each continues from where the previous one left off, and
-  // one piece's steps are taken as soon as that sweep reaches an address the
-  // piece also reached: from there on, the two are the same sweep.
+  // the decode bound, marking the start of each step. Joining the pieces in
+  // order, the sweep of each continues from where the previous one left off,
+  // and one piece's steps are taken as soon as that sweep reaches an address
+  // the piece also reached: from there on, the two are the same sweep.
   struct PieceJob {
-    const Segment *Seg;
+    size_t Range;
     va_t Start;
     va_t End;
-    va_t RangeEnd;
   };
+  constexpr size_t WordBits = std::numeric_limits<uint64_t>::digits;
+  static_assert(limits::kMinFuncScanPiece >= WordBits);
   struct SplitRange {
     const Segment *Seg;
     va_t Start;
     va_t End;
     size_t FirstPiece;
     size_t Pieces;
+    // One bit per byte, relative to this range. A byte that fails to
+    // decode also starts a step. The end of the range is implicit.
+    std::vector<uint64_t> Starts;
+
+    bool startsAt(va_t Address) const {
+      const size_t Offset = Address - Start;
+      return (Starts[Offset / WordBits] >> (Offset % WordBits)) & 1;
+    }
+
+    void mark(va_t Address) {
+      const size_t Offset = Address - Start;
+      Starts[Offset / WordBits] |= uint64_t{1} << (Offset % WordBits);
+    }
+
+    void clearStarts(va_t From, va_t To) {
+      for (size_t I = From - Start; I < To - Start; ++I)
+        Starts[I / WordBits] &= ~(uint64_t{1} << (I % WordBits));
+    }
   };
   std::vector<PieceJob> PieceJobs;
   std::vector<SplitRange> SplitRanges;
@@ -1720,12 +1740,21 @@ void FuncDetector::scanCallTargets(
         Chunks.push_back({Seg, Start, Start + ScanLen});
         return;
       }
-      SplitRange Range{Seg, Start, Start + ScanLen, PieceJobs.size(), Pieces};
-      for (size_t Piece = 0; Piece < Pieces; ++Piece)
-        PieceJobs.push_back({Seg, Start + ScanLen * Piece / Pieces,
-                             Start + ScanLen * (Piece + 1) / Pieces,
-                             Start + ScanLen});
-      SplitRanges.push_back(Range);
+      const size_t Index = SplitRanges.size();
+      SplitRanges.push_back(
+          {Seg, Start, Start + ScanLen, PieceJobs.size(), Pieces,
+           std::vector<uint64_t>(llvm::divideCeil(ScanLen, WordBits))});
+      // Assign whole bitmap words to each worker. The last piece also
+      // owns the partial word, even for an unaligned range start.
+      const size_t Words = ScanLen / WordBits;
+      va_t At = Start;
+      for (size_t Piece = 0; Piece + 1 < Pieces; ++Piece) {
+        const size_t Count = Words / Pieces + (Piece < Words % Pieces);
+        const va_t Next = At + Count * WordBits;
+        PieceJobs.push_back({Index, At, Next});
+        At = Next;
+      }
+      PieceJobs.push_back({Index, At, Start + ScanLen});
       return;
     }
     if (Img.Arch != Arch::AArch64) {
@@ -1856,11 +1885,9 @@ void FuncDetector::scanCallTargets(
 
   std::mutex Mtx;
   std::atomic<size_t> NextJob{0};
-  // A step's start is the preceding step's end (or the piece start). Keep
-  // only those ends and the sparse calls, rather than three VAs per decoded
-  // instruction. Deferred subranges need boundaries, not a second call log.
   struct PieceScan {
-    std::vector<va_t> Ends;
+    // The last instruction can extend beyond the nominal piece end.
+    va_t Next = 0;
     std::vector<std::pair<va_t, va_t>> Calls;
     std::vector<std::pair<va_t, va_t>> CodeAddresses;
   };
@@ -1883,21 +1910,24 @@ void FuncDetector::scanCallTargets(
       const size_t Job = NextJob.fetch_add(1, std::memory_order_relaxed);
       if (Job < PieceJobs.size()) {
         const PieceJob &Piece = PieceJobs[Job];
-        func_detect_detail::X86CallScan Scan(Img, LocalDec, *Piece.Seg,
-                                             Piece.Start, Piece.RangeEnd);
-        for (va_t Cur = Piece.Start; Cur < Piece.End;) {
+        SplitRange &Range = SplitRanges[Piece.Range];
+        func_detect_detail::X86CallScan Scan(Img, LocalDec, *Range.Seg,
+                                             Piece.Start, Range.End);
+        PieceScan &Result = PieceSteps[Job];
+        va_t Cur = Piece.Start;
+        while (Cur < Piece.End) {
           func_detect_detail::checkCancellation(Cancellation);
           const auto Step = Scan.step(Cur);
           if (!Step)
             break;
-          PieceSteps[Job].Ends.push_back(Step->Next);
+          Range.mark(Cur);
           if (Step->Target != InvalidVA)
-            PieceSteps[Job].Calls.emplace_back(Step->Addr, Step->Target);
+            Result.Calls.emplace_back(Step->Addr, Step->Target);
           if (Step->CodeTarget != InvalidVA)
-            PieceSteps[Job].CodeAddresses.emplace_back(Step->Addr,
-                                                       Step->CodeTarget);
+            Result.CodeAddresses.emplace_back(Step->Addr, Step->CodeTarget);
           Cur = Step->Next;
         }
+        Result.Next = Cur;
         continue;
       }
       if (Job >= PieceJobs.size() + Chunks.size())
@@ -1945,16 +1975,8 @@ void FuncDetector::scanCallTargets(
 
   // The targets the joined sweeps find, added to \p Out in order at the end.
   std::vector<va_t> Found;
-  std::vector<std::vector<va_t>> RangeSteps(SplitRanges.size());
-  for (size_t RangeIndex = 0; RangeIndex < SplitRanges.size(); ++RangeIndex) {
+  for (SplitRange &Range : SplitRanges) {
     func_detect_detail::checkCancellation(Cancellation);
-    const SplitRange &Range = SplitRanges[RangeIndex];
-    auto &Taken = RangeSteps[RangeIndex];
-    size_t PieceStepCount = 0;
-    for (size_t Piece = Range.FirstPiece;
-         Piece < Range.FirstPiece + Range.Pieces; ++Piece)
-      PieceStepCount += PieceSteps[Piece].Ends.size();
-    Taken.reserve(PieceStepCount);
     va_t Pos = Range.Start;
     func_detect_detail::X86CallScan Repair(Img, Dec, *Range.Seg, Pos,
                                            Range.End);
@@ -1962,19 +1984,11 @@ void FuncDetector::scanCallTargets(
          Piece < Range.FirstPiece + Range.Pieces; ++Piece) {
       func_detect_detail::checkCancellation(Cancellation);
       auto &Scan = PieceSteps[Piece];
-      const auto &Steps = Scan.Ends;
-      auto It = Steps.begin();
-      if (Pos > PieceJobs[Piece].Start) {
-        It = std::lower_bound(Steps.begin(), Steps.end(), Pos);
-        if (It != Steps.end())
-          ++It;
-      }
-      const auto AddressOf = [&] {
-        return It == Steps.begin() ? PieceJobs[Piece].Start : *std::prev(It);
-      };
-      // Sweep on until this piece's sweep is reached.
-      while (Pos < PieceJobs[Piece].End &&
-             (It == Steps.end() || AddressOf() != Pos)) {
+      const PieceJob &Job = PieceJobs[Piece];
+      // Discard starts inside the preceding instruction. Correct this
+      // piece in place up to the first start the two sweeps share.
+      Range.clearStarts(Job.Start, std::min(Pos, Job.End));
+      while (Pos < Job.End && !Range.startsAt(Pos)) {
         func_detect_detail::checkCancellation(Cancellation);
         const auto Step = Repair.step(Pos);
         if (!Step) {
@@ -1985,12 +1999,11 @@ void FuncDetector::scanCallTargets(
           Found.push_back(Step->Target);
         if (Step->CodeTarget != InvalidVA)
           CodeAddresses.emplace_back(Step->Addr, Step->CodeTarget);
-        Taken.push_back(Step->Next);
+        Range.mark(Pos);
+        Range.clearStarts(Pos + 1, std::min(Step->Next, Job.End));
         Pos = Step->Next;
-        while (It != Steps.end() && AddressOf() < Pos)
-          ++It;
       }
-      if (It != Steps.end() && AddressOf() == Pos) {
+      if (Pos < Job.End) {
         func_detect_detail::checkCancellation(Cancellation);
         const auto Call = std::lower_bound(
             Scan.Calls.begin(), Scan.Calls.end(), Pos,
@@ -2004,11 +2017,8 @@ void FuncDetector::scanCallTargets(
             [](const auto &C, va_t Address) { return C.first < Address; });
         CodeAddresses.insert(CodeAddresses.end(), Address,
                              Scan.CodeAddresses.end());
-        Taken.insert(Taken.end(), It, Steps.end());
-        Pos = Steps.back();
+        Pos = Scan.Next;
       }
-      // The canonical boundaries are now owned by Taken. Release each piece
-      // before joining the next range rather than retaining both full logs.
       Scan = {};
     }
   }
@@ -2020,32 +2030,20 @@ void FuncDetector::scanCallTargets(
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));
 
-  // The chunks mostly come in address order, so each search in a range's
-  // steps goes on from where the one for the chunk before it ended.
-  std::vector<std::pair<va_t, size_t>> PreviousSearch(SplitRanges.size(),
-                                                      {0, 0});
   for (const Deferred &Item : DeferredChunks) {
     func_detect_detail::checkCancellation(Cancellation);
-    const auto &Taken = RangeSteps[Item.Range];
+    const SplitRange &Range = SplitRanges[Item.Range];
     const ScanChunk &Chunk = Item.Chunk;
     va_t From = Chunk.Start;
-    auto &[PreviousStart, PreviousIndex] = PreviousSearch[Item.Range];
-    const size_t StartIndex = sorted::lowerBound64From(
-        Taken.data(), Taken.size(),
-        Chunk.Start >= PreviousStart ? PreviousIndex : 0, Chunk.Start);
-    PreviousStart = Chunk.Start;
-    PreviousIndex = StartIndex;
-    const auto Start = Taken.begin() + StartIndex;
-    if (Chunk.Start == SplitRanges[Item.Range].Start ||
-        (Start != Taken.end() && *Start == Chunk.Start)) {
-      // The last step the long sweep takes before the chunk's end.
-      const auto Last =
-          Taken.begin() + sorted::lowerBound64From(Taken.data(), Taken.size(),
-                                                   StartIndex, Chunk.End);
-      if (Last == Taken.end() || *Last <= Chunk.End)
+    if (Range.startsAt(From)) {
+      if (Chunk.End == Range.End || Range.startsAt(Chunk.End))
         continue;
-      From = Last == Taken.begin() ? SplitRanges[Item.Range].Start
-                                   : *std::prev(Last);
+      // Only the step crossing this end has a shorter decode bound.
+      // The known start of the chunk bounds the backward search.
+      From = Chunk.End;
+      do {
+        --From;
+      } while (!Range.startsAt(From));
     }
     func_detect_detail::scanSegmentCalls(Img, Dec, Chunk.Seg, From, Chunk.End,
                                          Out, CodeAddresses, Cancellation,

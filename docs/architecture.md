@@ -1878,12 +1878,14 @@ evidence; overlapping paths, data and section boundaries invalidate it.
 Independent symbols, exports, direct calls and relocated pointers retain their
 separate authority.
 
-Parallel x86 call sweeps retain contiguous instruction ends and sparse direct
-call targets. A piece's start is implicit in its first boundary, and later
-starts are the preceding ends. Joining still redecodes a misaligned prefix
-until it reaches the canonical sweep; nested ranges retain their independent
-end-boundary checks. Joined pieces release their storage immediately instead
-of retaining two complete instruction logs through discovery.
+Parallel x86 call sweeps mark the start of each decode step in a bitmap
+relative to the scanned range. Each piece owns whole words of that bitmap
+and records its final position, calls and code references. Joining continues
+from the preceding piece's actual end. It removes starts inside instructions
+and decodes again until both sweeps share a boundary. Only the matching
+suffix contributes the piece's recorded targets. A nested range starting
+inside a step gets its own sweep. If only its end cuts through a step, the
+detector repeats that step with the shorter decode bound.
 
 The COFF CFG reader also requires unique, complete file-backed storage for the
 target's minimum instruction unit. The table must be immutable, while target
@@ -4486,6 +4488,15 @@ a bit of decides its selection with no branch: Rust's stable sort computes a
 logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
 `bsr` keeps where its source is zero was an unknown value in every Rust
 image's sort.
+
+An ARM predicated move followed by a comparison under the same predicate
+can leave a selection inside the computation of each flag. The SSA pass
+counts every use of each temporary. It propagates a condition back through
+pure operations only if all uses require the same arm. A PHI, a memory
+access, an unconditional use or a conflicting condition stops the proof.
+Only the guarded computation reads the selected word directly. The original
+register definition remains available to independent consumers.
+
 Once the parameters are known, a PHI arm that brings what an earlier call
 left in a register, or what a register no parameter arrives in held on
 entry, takes zero where another PHI of the same block brings a constant C on
@@ -6414,6 +6425,15 @@ by the double it left in XMM0, and the return contracts read such a return
 as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
+
+On linked ARM32 ELF, a guard in R0 is only evidence for an unused
+integer result. The return analysis checks the imported guard, its
+entry-frame save, the reload at the same offset and an inequality edge
+to a terminal `__stack_chk_fail`. A caller that observes the result,
+a write to D0 or an existing register-pair result prevents this
+classification from making the function void. The check, memory
+operations and failure call remain in the generated program.
+
 A call remodeled to return a record in registers (`modelCallStructReturn`)
 hands each field to the reads after it until the next call that returns in or
 clobbers the field's register (`callClobbersRegister`), in the call's block
@@ -14251,6 +14271,15 @@ control-flow edges through the shared reachable-mode analysis. A cross-state
 `BLX` can establish an ARM target without treating an unflagged symbol as ARM
 proof. Decoding is limited to reached instruction spans; an unproved gap in a
 mixed image retains unknown mode.
+
+Reachable-mode discovery and instruction lifting use the same
+`ThumbITState` for each Thumb disassembler. Capstone carries IT conditions
+across calls even when discovery jumps to an unrelated entry. The state
+tracks governed addresses, drains unused conditions on a discontinuity and
+replays them when decoding resumes within a known block. Synthetic steps
+only advance the handle. A nested IT fails decoding and publishes no
+instruction.
+
 The ELF loader pairs each ARM PLT entry with its import by decoding the GOT
 cell the entry's instructions compute (`findARMPLTVeneers`), in mixed ARM/Thumb
 images as in single-mode ones: the PLT is ARM code either way, and a Thumb
@@ -15638,6 +15667,34 @@ A caller proposes a pair in three ways:
   before anything redefines it (`(uint32_t)(f() >> 32)`);
 - it passes the high register unchanged to the next call, whose callee takes
   it as a parameter (ARM's `add64(add64(a, b), c)`).
+
+An ARM32 loop can merge R0 and R1 and discard R1 on every path. To
+recognize this case, `ARMHighWordFlow` starts from complete, unconditional
+writes of R1. A branch requires a proof on every successor. A direct call
+can supply one through its callee's entry, even across another call. A
+read, a return that might forward R1, an opaque transfer or an unresolved
+cycle leaves the word live. The two stages that propose loop-carried pairs
+use the same physical continuation and check the instruction, operation,
+call site and target before accepting callee evidence. This only removes a
+loop merge as evidence. An explicit high-word use still counts. Restricted
+runs can inspect each omitted direct target once for this proof without
+following a new chain of callees or emitting the extra bodies.
+
+For pair-aligned arguments on ARM ELF, a call to a PLT stub may leave
+R1 unspecified before R2 and R3. The same import binding used by argument
+recovery can identify the local definition that proves this gap unread.
+The call still has to match the original transfer and a determined later
+argument must follow. A missing body or an actual R1 reader cannot supply
+the proof.
+
+A linked ARM32 PLT entry can also identify the local definition whose
+integer result an instruction reads. Demand crosses this binding only
+when the straight-line continuation reads both original register words.
+A loop merge or arguments implicit at a later call cannot establish it.
+Every return of the definition still has to satisfy the pair proof. At
+another call to the same stub the high word may be tested before a branch
+whose successors read the halves. A matching physical read lets that
+caller model the pair before SSA. Other callers keep their own evidence.
 
 The high register is caller-saved, so nothing else of the caller's can be
 there, and the callee's body must still confirm the pair: a callee that
@@ -17098,6 +17155,13 @@ to leave such a slot alone, as with a saved register. A registration is the
 frame of the function it starts only, not of another function of the list
 that lies among its code. The second pass reads each function with those facts
 and writes its text.
+
+For a viewer, the worker builds the navigation map while it still has the
+function's instructions in address order. It keeps the statement lines in
+text order and sorts a temporary list of their addresses and line numbers.
+One forward scan places each instruction on the first matching or later
+statement, or on the last statement if none follows. Printing a caller
+again replaces its map. Plain text exports omit this work.
 
 The FAST walk stores lifted operations in chunks. It starts a new chunk
 only between instructions so the lifter can append all the operations of
@@ -23253,9 +23317,14 @@ equal-width records and reserves their replacement storage. Sequences with a
 control transfer also enter the CFG index, which rejects overlapping owners and
 resolves replacement branches and ADRP at their runtime addresses. Internal
 branches keep their offsets within the replacement, including a branch to its
-end. The raw and EFI Image loaders use base-relative kallsyms to recover
-linker bounds and text entries. They read both address-table orders and
-one- and two-byte compressed name lengths. When a name index separates
+end. The raw and EFI Image loaders recover linker bounds and text entries
+from kallsyms. They recognize absolute 64-bit addresses, base-relative
+offsets in either table order and signed offsets relative to each word.
+The last layout has a trailing three-byte name index and no relative-base
+pointer. The reader checks that index as a permutation. Older arm64
+assemblers align the tables to 256 bytes and store 64-bit markers. Later
+tables use eight- or four-byte alignment and 32-bit markers. The reader
+accepts one- and two-byte compressed name lengths. When a name index separates
 the markers and tokens, its three-byte indices must form a permutation
 of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
@@ -23263,11 +23332,29 @@ aliases in the padding before the names. For a raw file, the checked Image
 header and kallsyms together identify the Linux platform during automatic
 detection. An explicit platform choice still applies.
 
+Some builds omit `_text` from kallsyms. In that case the boot branch to
+`primary_entry` or `stext` fixes the file offset of `_stext`. Check alignment
+and the entire text span through `_etext`. A legacy absolute table without
+that entry needs a unique aligned origin from the named `linux_banner`.
+An early boot continuation can address a page outside the file via ADRP.
+An assembler reference to that page does not establish readable storage.
+When the BUG table is absent, a direct call to a known non-returning
+boot routine followed by its BRK backstop bounds the continuation.
+The BRK immediate by itself is insufficient: WARN can resume.
+
 On a repacked arm64 boot ELF, allocated sections can have different file
 offsets from the load headers. The loader checks the entry header and the
 ordered section extents against the boot allocation before switching to
 the section bytes. A complete raw Image ending at `_edata` maps the
 linker-bounded BSS as zero-filled writable storage inside that allocation.
+An EFI certificate directory can account for a file-only suffix at
+`_edata`. The raw loader never replaces file bytes with zeros. Without
+BSS symbols the last writable EFI section must agree with the flat file
+offset, payload end and boot allocation size before it can supply a tail.
+For large writable EFI data sections without object boundaries, HighC
+retains the original mapped address instead of guessing the object size.
+In an early single-section RWX stub this fallback applies only beyond the
+last embedded text entry.
 Data in `__ro_after_init` can change during boot even in an EFI read-only
 mapping. Both C views keep the run-time load in expressions such as
 `(uintptr_t)reserved_pg_dir - kimage_voffset`. Exact linker boundaries and
@@ -23276,7 +23363,7 @@ The base `_text` can be zero in the input. Addition of a scalar zero
 preserves the address operand in either order. A completed address such
 as `_einittext` can be unaligned at the end of a region. A vector table's
 one-past value requires the symbol's recorded size.
-The kernel relocates `kallsyms_relative_base` at boot. HighC declares
+Where present, the kernel relocates `kallsyms_relative_base` at boot. HighC declares
 its storage externally and both views preserve the load.
 
 For an nVHE `__hyp_pa(fn)` call, the original-image LLVM source view
@@ -23370,13 +23457,22 @@ registers available.
 The idle tick, architecture entry and exit, deferred RCU wakeup, CPU offline
 notification and default idle helpers take no arguments and return void.
 This prevents a later helper from consuming stale x0 after an idle call.
-Linux 6.x releases starting with 6.1 expose a zero-argument function named
+Linux releases starting with 5.19 expose a zero-argument function named
 `flush_smp_call_function_queue`. Its private 5.10 and 5.15 namesake takes
 a boolean, so the loader checks the release before assigning the public
-signature. The `cpuidle_select` wrapper forwards its driver, device and
-writable `stop_tick` byte pointer to an indirect governor callback. Keeping
-the third argument exposes the local store and reload across this call to
+signature. The `cpuidle_select` wrapper forwards its driver and device to
+an indirect governor callback. From 4.17 it also forwards a writable
+`stop_tick` byte pointer. Keeping the third argument exposes the local
+store and reload across this call to
 both C projections, preserving the decision to stop or retain the tick.
+
+GCC can save a callee-preserved register both before an optional block and
+inside a loop. A direct save of the entry value and a loop save of the
+same value through a PHI may share a private slot. Each restore must be
+dominated by a matching save and have no observable use beyond preserving
+the register. Forward the entry value, not the loop PHI, into the other
+path. A proved resave on a terminal failure edge with no later read cannot
+supply a loop restore.
 
 The zero-argument contract for `cpu_idle_poll` leaves result recovery to
 the body. A caller-only selection uses the bounded call-signature reader
@@ -23427,11 +23523,20 @@ and the signed 64-bit user-range status have distinct declarations. The page
 clear and copy routines have void results as well. The loader reads the named
 `linux_banner` before applying the Linux 5.10 declaration for
 `__apply_alternatives`. The one-argument `check_and_switch_context`
-declaration applies to Linux 5.10 and Android common kernels. CRC
+declaration applies from Linux 5.9. Releases 4.4 through 5.8 also pass
+an unsigned CPU number in w1. CRC
 dispatchers and software fallbacks take a 32-bit checksum, a byte pointer and
 a full-width length, and return a 32-bit checksum. Both C routes use those
 declarations at entries and calls. See the
 [Linux alternatives skill](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md).
+
+For a named page clear, page copy, memory set or memory copy routine with
+a complete MOPS sequence, both C routes keep the bounded instruction body
+and its alternatives together. The prologue, main and epilogue instructions
+share physical register updates and flags. Materializing temporaries between
+them changes that protocol. A routine without a matching triplet still uses
+ordinary C recovery. Physical bodies use the assembler's address references;
+neither source backend needs to materialize the discarded scalar operations.
 
 ## macOS HVF backend
 
@@ -26873,6 +26978,13 @@ those families on the continuation. The interprocedural solver propagates
 new read bits through the recorded call sites until recursive components
 converge. This reuses each CFG's local observations across callee updates
 within `kCallRegisterUnreadWork`.
+
+For ARM32 the same solver follows the incoming core argument words of direct
+tail targets. Conditional and partial writes leave the old word live. A
+restricted run may read an omitted target for this proof without emitting it.
+The Thumb IT fold checks the original call site, instruction, operation and
+target before ignoring an implicit argument read. Explicit operands remain
+reads. This proof supplies neither a parameter count nor a clobber mask.
 
 The LLVM emitter resolves an isolated code address by checking which function
 symbols start or end at that address. Repeated requests for that address

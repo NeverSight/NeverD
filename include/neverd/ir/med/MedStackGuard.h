@@ -25,15 +25,19 @@
 
 namespace neverd {
 
+struct BinaryImage;
+
 /// The values of one function that its stack protector check makes.
 class MedStackGuard {
 public:
   MedStackGuard() = default;
   /// Finds the loads of the thread's guard in \p Func and what follows from
   /// them.  The C libraries of x86 Linux and Android keep the guard in the
-  /// thread control block, at %fs:0x28 (x86-64) and %gs:0x14 (i386); no
-  /// value is found for another target.
+  /// thread control block, at %fs:0x28 (x86-64) and %gs:0x14 (i386).
   MedStackGuard(const MedFunc &Func, Arch Target);
+  /// Also recognize a linked ARM32 ELF guard by its import binding, the
+  /// saved frame word, the comparison and the terminal failure call.
+  MedStackGuard(const MedFunc &Func, const BinaryImage &Image);
 
   /// Whether the function reads the guard at all.
   bool empty() const { return Values.empty(); }

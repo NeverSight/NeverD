@@ -3711,7 +3711,15 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
     if (!DebugIndex)
       continue;
     const auto &Type = Signature->Params[*DebugIndex].second;
-    if (NarrowArguments && Type && canNarrowIntegerParameter(Arg, *Type))
+    // A physical AArch64 body consumes the argument register inside basic
+    // asm. No LLVM truncation remains to establish the declared w-register
+    // width. Keep that whole source parameter on both declaration paths.
+    const bool PhysicalWord =
+        Type && Type->Kind == NdTypeKind::Int && Type->Size == 4 &&
+        Arg.getType()->isIntegerTy(64) && Arg.use_empty() &&
+        Fn.hasFnAttribute(AArch64SVEContextRestoreAttribute);
+    if (PhysicalWord ||
+        (NarrowArguments && Type && canNarrowIntegerParameter(Arg, *Type)))
       Types.NarrowIntegers.emplace(Arg.getArgNo(),
                                    NdType::makeInt(Type->Size, Type->IsSigned));
     if (!Selected || !Type || Type->Kind != NdTypeKind::Ptr || !Type->Pointee)

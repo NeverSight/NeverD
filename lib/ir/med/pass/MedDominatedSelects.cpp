@@ -15,6 +15,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/support/GraphCycles.h"
@@ -481,6 +482,21 @@ public:
     return std::nullopt;
   }
 
+  /// Evidence is tied to the original direct transfer. A changed target,
+  /// a prototype or an omitted callee cannot prove the argument unused.
+  bool tailIgnores(const MedOp &Op, uint64_t Register, uint16_t Bytes) const {
+    if (!Op.IsTailCall)
+      return false;
+    const uint32_t Unread = armUnreadArgumentWords(Func, Op);
+    if (!Unread)
+      return false;
+    const auto &TRI = getTargetRegInfo(Arch::ARM);
+    for (const auto &[K, Reg] : llvm::enumerate(TRI.IntParamRegs))
+      if (Reg == Register && Bytes <= TRI.PointerSize)
+        return (Unread & (uint32_t{1} << K)) != 0;
+    return false;
+  }
+
   /// Whether nothing observes \p Value, from operation \p FirstOp of the
   /// block at \p At on, on any way that starts where \p Edge holds.  What
   /// is computed from it only by operations that compute (onlyComputes)
@@ -631,7 +647,12 @@ public:
         }
         case NdOp::CALL:
         case NdOp::INDIR_CALL:
-          if (In || (Op.CalleeRegisterArgs < 0 && !W.Registers.empty()))
+          if (In || (Op.CalleeRegisterArgs < 0 &&
+                     llvm::any_of(
+                         W.Registers,
+                         [&](const auto &R) {
+                           return !tailIgnores(Op, R.first, R.second);
+                         })))
             return false;
           break;
         case NdOp::INTRINSIC:
@@ -897,6 +918,88 @@ public:
     return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
            Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INTRINSIC ||
            Op.Opcode == NdOp::INDIR_BR;
+  }
+
+  /// A Thumb IT instruction can select a register and then compare it
+  /// under the same predicate. A comparison temporary used only by that
+  /// predicate's selected flags sees just the selected register word.
+  /// Keep the register definition itself intact for all other readers.
+  bool foldPredicatedInputs() {
+    struct Demand {
+      size_t Remaining = 0;
+      std::optional<Fact> Guard;
+    };
+    llvm::DenseMap<ValueKey, Demand> Uses;
+    const auto Count = [&](const MedVar &V) {
+      if (V.Kind == MedVar::Temp)
+        ++Uses[{V.Id, V.SSAVer}].Remaining;
+    };
+    for (const auto &Block : Func.Blocks) {
+      for (const auto &Phi : Block.Phis) {
+        for (const auto &[Pred, V] : Phi.Args)
+          Count(V);
+        if (Phi.ExceptionalEntry)
+          Count(*Phi.ExceptionalEntry);
+      }
+      for (const auto &Op : Block.Ops)
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          Count(Op.Inputs[I]);
+    }
+
+    // A PHI, an unguarded use or a different predicate leaves a count
+    // outstanding. No traversal order can turn a missing proof into a fact.
+    const auto Require = [&](const MedVar &V, const Fact &Under) {
+      if (V.Kind != MedVar::Temp)
+        return;
+      auto &Use = Uses.find({V.Id, V.SSAVer})->second;
+      if (!Use.Guard)
+        Use.Guard = Under;
+      if (Use.Guard->Value == Under.Value &&
+          Use.Guard->Cond.sameTest(Under.Cond))
+        --Use.Remaining;
+    };
+    bool Changed = false;
+    for (auto &Block : Func.Blocks)
+      for (auto &Op : llvm::reverse(Block.Ops)) {
+        if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 &&
+            !Op.Inputs[0].isConst()) {
+          Condition Test = canonical(Op.Inputs[0]);
+          const bool Positive = !Test.Negated;
+          Test.Negated = false;
+          Require(Op.Inputs[1], {Test, Positive});
+          Require(Op.Inputs[2], {Test, !Positive});
+          continue;
+        }
+        if (Op.Output.Kind != MedVar::Temp || !onlyComputes(Op.Opcode))
+          continue;
+        const auto Found = Uses.find({Op.Output.Id, Op.Output.SSAVer});
+        if (Found == Uses.end() || Found->second.Remaining ||
+            !Found->second.Guard || definition(Op.Output) != &Op)
+          continue;
+        const Fact &Under = *Found->second.Guard;
+        for (unsigned I = 0; I < Op.NumInputs; ++I) {
+          auto &In = Op.Inputs[I];
+          Require(In, Under);
+          if (In.Kind != MedVar::Reg || In.TheArch != Arch::ARM)
+            continue;
+          const auto *Select = definition(In);
+          if (!Select || Select->Opcode != NdOp::SELECT ||
+              Select->NumInputs != 3 || Select->Output != In ||
+              Select->Output.Size != In.Size ||
+              Select->Output.RegOff != In.RegOff)
+            continue;
+          const auto Test = canonical(Select->Inputs[0]);
+          if (!Test.sameTest(Under.Cond))
+            continue;
+          const auto &Taken =
+              Select->Inputs[Under.Value != Test.Negated ? 1 : 2];
+          if (Taken.Size == In.Size && Taken != In) {
+            In = Taken;
+            Changed = true;
+          }
+        }
+      }
+    return Changed;
   }
 
   bool run() {
@@ -1306,10 +1409,14 @@ bool foldGuardedUndefinedArms(MedFunc &Func, Arch Architecture) {
 bool foldDominatedSelects(MedFunc &Func) {
   if (Func.SkippedSSA)
     return false;
-  bool HasSelect = false, HasBranch = false;
+  bool HasSelect = false, HasBranch = false, HasARMRegisterSelect = false;
   for (const MedBlock &Block : Func.Blocks) {
-    for (const MedOp &Op : Block.Ops)
+    for (const MedOp &Op : Block.Ops) {
       HasSelect |= Op.Opcode == NdOp::SELECT;
+      HasARMRegisterSelect |= Op.Opcode == NdOp::SELECT &&
+                              Op.Output.Kind == MedVar::Reg &&
+                              Op.Output.TheArch == Arch::ARM;
+    }
     HasBranch |= !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::COND_BR;
   }
   if (!HasSelect)
@@ -1318,6 +1425,8 @@ bool foldDominatedSelects(MedFunc &Func) {
   bool Changed = Fold.foldDecided();
   if (HasBranch)
     Changed |= Fold.run();
+  if (HasARMRegisterSelect)
+    Changed |= Fold.foldPredicatedInputs();
   return Changed;
 }
 

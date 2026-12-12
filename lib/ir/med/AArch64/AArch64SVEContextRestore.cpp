@@ -194,6 +194,25 @@ struct GeneralRegisterContext {
   }
 };
 
+// SET and CPY pass partially completed operations in the registers and
+// flags between three consecutive instructions. Even an NZCV read inserted
+// after the prologue would separate the stages. Verify the register fields
+// and options by requiring only the stage bits to change.
+bool hasMOPSSequence(llvm::ArrayRef<uint8_t> Body) {
+  for (size_t I = 0; I + 3 * Width <= Body.size(); I += Width) {
+    const uint32_t Word = readLE<uint32_t>(&Body[I]);
+    const bool Set = (Word & 0xfbe0cc00) == 0x19c00400;
+    const bool Copy = (Word & 0xfbe00c00) == 0x19000400;
+    if (!Set && !Copy)
+      continue;
+    const uint32_t Stage = Set ? 1u << 14 : 1u << 22;
+    if (readLE<uint32_t>(&Body[I + Width]) == (Word | Stage) &&
+        readLE<uint32_t>(&Body[I + 2 * Width]) == (Word | (Stage << 1)))
+      return true;
+  }
+  return false;
+}
+
 std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
                                            AArch64LinuxRoutineABI ABI) {
   if (const auto *Kernel = Image.AArch64LinuxKernel.get())
@@ -212,6 +231,13 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
   const auto *Bytes = Image.readVA(Entry, Symbol->Size);
   if (!Bytes)
     return std::nullopt;
+  if (aarch64LinuxMemoryRoutine(ABI)) {
+    if (!hasMOPSSequence({Bytes, Symbol->Size}))
+      return std::nullopt;
+    // The first branch may be patched to fall through into the MOPS path.
+    // Keep both arms and the original alternatives record in one asm block.
+    return Entry + Symbol->Size;
+  }
   // Some vector stubs only branch out or park here. In a flat image the
   // next symbol can be beyond instruction padding or another code region.
   const uint32_t First = readLE<uint32_t>(Bytes);
@@ -239,6 +265,22 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
   // kallsyms entry, with alternative storage or unlisted code in the gap.
   for (size_t I = 0; I != Symbol->Size; I += Width) {
     const uint32_t Word = readLE<uint32_t>(Bytes + I);
+    // With text-only kallsyms neither the BUG table nor the start of
+    // alternative storage is named. A direct call to a proved no-return
+    // entry still bounds this continuation. Retain its BRK backstop.
+    if (branch::A64BranchLink.matches(Word) && I + 2 * Width <= Symbol->Size &&
+        readLE<uint32_t>(Bytes + I + Width) ==
+            (0xd4200000u | (uint32_t(kAArch64LinuxBugBreakCode) << 5))) {
+      const auto Target = branch::a64BranchTarget(Word, Entry + I);
+      if (Target && Image.AArch64LinuxKernel &&
+          !Image.functionHasBytePatch(*Target)) {
+        const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
+        if (const auto It = ABIs.find(*Target);
+            It != ABIs.end() &&
+            It->second == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+          return Entry + I + 2 * Width;
+      }
+    }
     if (branch::A64BranchRegister.matches(Word))
       return Entry + I + Width;
     if (!branch::A64Branch.matches(Word))
@@ -247,6 +289,12 @@ std::optional<va_t> kernelPhysicalEntryEnd(const BinaryImage &Image, va_t Entry,
     if (Target && *Target - Entry >= Symbol->Size)
       return Entry + I + Width;
   }
+  // A call into a non-returning boot routine can be followed by BUG().
+  // The immediate alone cannot distinguish a resumable WARN() site.
+  const va_t End = Entry + Symbol->Size;
+  if (Image.AArch64LinuxKernel &&
+      Image.AArch64LinuxKernel->isFatalBugAt(End - Width, Image))
+    return End;
   return std::nullopt;
 }
 
@@ -302,12 +350,15 @@ bool isContextDirectBranch(unsigned Id) {
 bool writeContextAddress(llvm::raw_ostream &OS, const DecodedInsn &I,
                          uint32_t Word, va_t At, const BinaryImage &Image,
                          va_t Entry = 0, va_t End = 0,
-                         llvm::ArrayRef<va_t> Locations = {}) {
+                         llvm::ArrayRef<va_t> Locations = {},
+                         bool BootContinuation = false) {
   const auto Target = aarch64::decodePCRelativeAddress(Word, At);
-  // The boot linker can reserve page directories outside PT_LOAD. Only
-  // the exact linker address is established there, never readable bytes.
+  // Early boot Images lack a BSS extent. An ADRP in a proved continuation
+  // still names an exact page. Preserve it as an external assembler label
+  // without making any bytes available for literal loads or folding.
   if (!Target ||
       (!Image.getSegmentFor(*Target) &&
+       !(BootContinuation && I.Id == AARCH64_INS_ADRP) &&
        (!Image.AArch64LinuxKernel ||
         !Image.AArch64LinuxKernel->LinkerAddresses.contains(*Target))))
     return false;
@@ -670,8 +721,9 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     } else if (I.Id == AARCH64_INS_ADRP ||
                (PhysicalABI && I.Id == AARCH64_INS_ADR)) {
       OS << I.Raw->mnemonic;
-      if (!writeContextAddress(OS, I, Word, A, Image, Low.Entry, End,
-                               Locations))
+      if (!writeContextAddress(
+              OS, I, Word, A, Image, Low.Entry, End, Locations,
+              EntryABI == AArch64LinuxRoutineABI::TailBranchContinuation))
         return {};
     } else if (Literal) {
       if (!Image.readVA(Literal->Address, Literal->Width) ||
@@ -706,10 +758,14 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     }
     if (!PhysicalABI)
       Context.observe(I, Word);
-    FallsThrough = !branch::A64Branch.matches(Word) && I.Id != AARCH64_INS_BR &&
-                   I.Id != AARCH64_INS_RET && I.Id != AARCH64_INS_ERET &&
-                   I.Id != AARCH64_INS_ERETAA && I.Id != AARCH64_INS_ERETAB &&
-                   I.Id != AARCH64_INS_RETAA && I.Id != AARCH64_INS_RETAB;
+    FallsThrough =
+        !branch::A64Branch.matches(Word) && I.Id != AARCH64_INS_BR &&
+        I.Id != AARCH64_INS_RET && I.Id != AARCH64_INS_ERET &&
+        I.Id != AARCH64_INS_ERETAA && I.Id != AARCH64_INS_ERETAB &&
+        I.Id != AARCH64_INS_RETAA && I.Id != AARCH64_INS_RETAB &&
+        !(I.Id == AARCH64_INS_BRK &&
+          EntryABI == AArch64LinuxRoutineABI::TailBranchContinuation &&
+          A + Width == End);
     if (A + Width != End)
       OS << '\n';
   }

@@ -354,6 +354,57 @@ TEST(FunctionDiscoveryThumb, UndefinedAliasesStopReachableModeDiscovery) {
   }
 }
 
+TEST(FunctionDiscoveryThumb, ATruncatedITDoesNotPredicateAnotherEntry) {
+  BinaryImage Img = makeThumbImage();
+  Img.Mode = InstructionMode::Default;
+  Img.Format = BinaryFormat::ELF;
+  const std::array<uint8_t, 4> First = {
+      0x1c,
+      0xbf, // itt ne
+      0x01,
+      0x20, // movne r0, #1, no second instruction in the segment
+  };
+  const std::array<uint8_t, 4> Second = {
+      0x70,
+      0x47, // bx lr
+      0x00,
+      0xde, // udf #0, unreachable
+  };
+  Img.Segments.push_back(makeExecutableSegment(0x1000, First));
+  Img.Segments.push_back(makeExecutableSegment(0x2000, Second));
+  Img.ARMCodeModeEntries.emplace(0x1000, InstructionMode::Thumb);
+  Img.ARMCodeModeEntries.emplace(0x2000, InstructionMode::Thumb);
+
+  ARMModeDiscovery Discovery(Img);
+  if (llvm::Error Err = Discovery.discover())
+    FAIL() << llvm::toString(std::move(Err));
+  EXPECT_EQ(Discovery.disassembledInstructions(), 3u);
+  EXPECT_EQ(Img.instructionModeAt(0x2000), InstructionMode::Thumb);
+  EXPECT_EQ(Img.instructionModeAt(0x2002), std::nullopt);
+}
+
+TEST(FunctionDiscoveryThumb, AnITReturnStillHasAFallthrough) {
+  BinaryImage Img = makeThumbImage();
+  Img.Mode = InstructionMode::Default;
+  Img.Format = BinaryFormat::ELF;
+  const std::array<uint8_t, 10> Code = {
+      0x1c, 0xbf, // itt ne
+      0x01, 0x20, // movne r0, #1
+      0x70, 0x47, // bxne lr
+      0x70, 0x47, // bx lr
+      0x00, 0xde, // udf #0, unreachable
+  };
+  Img.Segments.push_back(makeExecutableSegment(0x1000, Code));
+  Img.ARMCodeModeEntries.emplace(0x1000, InstructionMode::Thumb);
+
+  ARMModeDiscovery Discovery(Img);
+  if (llvm::Error Err = Discovery.discover())
+    FAIL() << llvm::toString(std::move(Err));
+  EXPECT_EQ(Discovery.disassembledInstructions(), 4u);
+  EXPECT_EQ(Img.instructionModeAt(0x1006), InstructionMode::Thumb);
+  EXPECT_EQ(Img.instructionModeAt(0x1008), std::nullopt);
+}
+
 // The passes that decode an image's reachable code repeat when they learn a
 // literal or a routine that never returns, and the landing pads of the
 // exception tables extend what they decoded.  Neither decodes an instruction

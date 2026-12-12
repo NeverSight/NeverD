@@ -823,26 +823,20 @@ typed call argument printed.
 
 ## 6. Open after the 2026-12-06 EH and jump-table fixes
 
-- **Thumb: an outgoing tail call keeps an extra incoming register.** In
-  clang's optimized Thumb Lua, `lua_setlocal` takes three parameters after
-  the IT-block fold. `lua_getlocal` still takes four. Its NULL-debug-record
-  path tail-calls the three-parameter `luaF_getlocalname`. Check which
-  outgoing registers the tail-call summary observes on that path.
-- **ARM: a call through the PLT to the image's own routine is opaque.**
-  A clang Thumb Lua calls its own exported `luaL_optinteger` and
-  `lua_pushinteger` through their PLT entries, which get no summary:
-  `byteoffset` reads the high half of `luaL_optinteger`'s 64-bit result
-  and `setallfields` passes `lua_pushinteger` the padding register R1 as
-  an argument, both as traps. Resolving such a stub to the routine it
-  starts would give these calls the routine's own summary and result.
+- **ARM32 remaining return in Lua's `byteoffset`.** The local PLT
+  binding now gives `luaL_optinteger` a 64-bit result and proves that
+  `lua_pushinteger` ignores R1 in `setallfields`. The optimized Thumb
+  HighC output still has a guarded return in `byteoffset`. Check the
+  reaching definitions on the error paths before changing that guard.
 - **ARM32 pointer return types in the Lua table lookup routines.** In
   the optimized Thumb image, `luaH_get` and `luaH_getstr` each return
   one word. Their declarations still use `int32_t` for the returned
   pointer.
-- **ARM32 return width for the Lua parser's `statement`.** The source
-  routine returns `void`. On some paths its callers reach another call
-  before an explicit overwrite of R1. The current proof retains a
-  64-bit return. Check whether those callees actually consume R1.
+- **ARM32 return types outside optimized Thumb.** The optimized Thumb
+  parser's `statement` now returns `void` in both full-image and selected
+  HighC runs. The ARM-state and unoptimized variants still infer a single
+  word. A hard-float guard comparison can also coexist with a D0 result,
+  as in `luaL_optnumber`. Prove the floating-point result separately.
 - **Thumb table branches with an unproved selector range.** In optimized
   Lua, `propagatemark` and `str_pack` each have a TBH whose selector
   still lacks a proved domain. The C emitter stops at the indirect branch.
@@ -852,11 +846,6 @@ typed call argument printed.
   on the stack. Depending on the format, that slot holds a floating-point
   value or a wide integer. Recovering the portable C call requires the
   argument type and format to agree on each incoming path.
-- **Thumb function discovery decodes IT blocks with its own handles.**
-  `FunctionDiscoveryARM` opens its own Capstone handles and does not use
-  `Decoder::decodeThumbPhysical`, which spends and replays IT state by
-  address; a scan that leaves an IT block midway can give the next
-  instructions it classifies a stale condition.
 - **LLVM route: Rust x86_64-apple-darwin functions left after in-code
   switch tables.** Since 092fb45c2b the probes keep four refusals each
   (eight images). `OnceCell::try_init` still
