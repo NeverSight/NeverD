@@ -14610,6 +14610,56 @@ TEST(MachOLLVMDataPointerBoundary,
 }
 
 TEST(MachOLLVMDataPointerBoundary,
+     RecurrenceStopsAtAnUnavoidableOverDepthPhiChain) {
+  constexpr int Depth = ::neverd::limits::backend::
+      kMedLLVMAddrResolveMedLLVMEmitterPhiIncomingIsRecurrentImplProveRecurrenceDepthLimit;
+  BinaryImage Image = makeSpilledConstTableImage(Arch::AArch64);
+  MedFunc Func = makeRecurrentConstTableLookup(Arch::AArch64);
+  // Two backedges cross-link a chain of loop-carried values. The first
+  // latch alone requires descending past the existing proof depth.
+  Func.Blocks[2].Succs.push_back(3);
+  MedBlock Latch;
+  Latch.Id = 3;
+  Latch.StartAddr = Func.Blocks[2].EndAddr;
+  Latch.EndAddr = Latch.StartAddr + 4;
+  Latch.Preds = {2};
+  Latch.Succs = {1};
+  auto &Back = Func.Blocks[2].Ops.back();
+  Latch.Ops.push_back(Back);
+  Back.Opcode = NdOp::COND_BR;
+  Back.Addr = Latch.StartAddr - 4;
+  Back.addInput(Func.Params.front());
+  Func.Blocks.push_back(std::move(Latch));
+  auto &Header = Func.Blocks[1];
+  Header.Preds.push_back(3);
+  auto Value = [&](int I) {
+    MedVar V = Header.Phis.front().Output;
+    if (I > 0 && I <= Depth + 2)
+      V.Id = 1000 + I;
+    return V;
+  };
+  Header.Phis.front().Args[1].second = Value(1);
+  Header.Phis.front().Args.emplace_back(3, Value(0));
+  for (int I = 1; I <= Depth + 2; ++I) {
+    PhiNode Nested;
+    Nested.Output = Value(I);
+    Nested.Args = {Header.Phis.front().Args.front(),
+                   {2, Value(I + 1)},
+                   {3, Value(I % 3 ? I + 2 : I - 2)}};
+    Header.Phis.push_back(std::move(Nested));
+  }
+  MedLLVMEmitter Emitter;
+  MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+      Emitter, Func, Image, Arch::AArch64, BinaryFormat::MachO);
+  const auto &Root = Header.Phis.front();
+  ASSERT_TRUE(MedLLVMProvenanceTestPeer::edgeIsProven(Emitter, Root, 2));
+  EXPECT_FALSE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(
+      Emitter, Root, 2, Root.Args[1].second));
+  EXPECT_LE(MedLLVMProvenanceTestPeer::recurrenceNodeWork(Emitter).first,
+            ::neverd::limits::backend::kPointerRecurrenceReachCheckWork);
+}
+
+TEST(MachOLLVMDataPointerBoundary,
      RecurrenceProofOutlivesItsReachCheckThroughAMaskedSelection) {
   constexpr unsigned Depth = 12;
   for (Arch Target : {Arch::X64, Arch::AArch64}) {
