@@ -147,6 +147,16 @@ Menus taller than the screen's available area stay in a single column on all
 desktop platforms. Use the arrows at the top and bottom or the mouse wheel to
 scroll; keyboard navigation also brings offscreen commands into view.
 
+In Pseudocode and the other code windows, the first level of the context
+menu keeps jumps, rename, type, comment, bookmark and clipboard commands
+within one click. **Cross references** groups the three reference commands
+(`X`, `Ctrl+X`, `Ctrl+J`). **Functions** holds the current function's
+properties, stack variables and deletion, separate from everyday edits.
+**Variables and calls** and **Optimization** appear only where applicable.
+**View** holds synchronization, folding, view changes and the font.
+**Copy address** uses the `0x` icon to distinguish it from **Copy**.
+The shortcuts and the disassembly's menu order are unchanged.
+
 Double-clicking a function name in a code view follows it in that same window,
 keeping its C or LLVM C representation even when the window is locked. Back and
 forward navigation also stays in the active code window and returns it to where
@@ -445,8 +455,8 @@ code and adding no jump to the history, and a move in the disassembly takes a
 code window showing the same function to the instruction's rows and marks
 them. A code window showing another function stays on it rather than
 decompiling on every step; F5 opens another window and Tab reuses one. The code window's
-context menu turns **Synchronize with disassembly** off to browse apart, and
-the choice is kept; beside it, **Jump to disassembly** shows Tab's key, as
+context menu lets you turn **View → Synchronize with disassembly** off to
+browse apart. The choice is kept. **Jump to disassembly** shows Tab's key, as
 **Jump to pseudocode** does in the disassembly's menu. Following a cursor costs
 well under a millisecond in a 50,000-line function: neither direction
 decompiles, and the source side only searches the rows it shows. **Tab** from a code window selects its mapped instruction
@@ -489,8 +499,8 @@ decimal, and a C literal keeps the type the decompiler gave it. The CLI's C
 output follows the same rule; C through LLVM also keeps decimal where a
 hexadecimal literal would need a suffix to keep its type.
 
-Right-click a number in pseudocode for its bases, each showing what the number
-would read in it: the decompiler's own choice (**Number**, `#`),
+Right-click a number in pseudocode and open **Number format** to preview
+each base: the decompiler's own choice (**Number**, `#`),
 **Hexadecimal** (`Q`), **Decimal**, **Octal**, **Binary** (`B`) and
 **Character** (`R`). **H** toggles between hexadecimal and decimal, as in
 Hex-Rays. A C literal keeps its type in every base, taking the suffix that
@@ -501,9 +511,9 @@ is a step of the history, and is kept with the project like a source comment;
 a line the decompiler writes differently afterwards drops it.
 
 Native HighC keeps ordinary cleanup but skips optional symbolic expression
-simplification by default. Use the source window's **Optimization** menu or
-right-click **Symbolic simplification** to enable it. This includes bounded
-semantic synthesis and modular affine fitting, with full-width equivalence
+simplification by default. Choose **Optimization → Symbolic simplification**
+on the source toolbar or in the context menu. This includes bounded semantic
+synthesis and modular affine fitting, with full-width equivalence
 proofs, in both HighC and C through LLVM; no separate synthesis switch is
 needed for these source views. C through LLVM
 defaults to control-flow recovery and O2, with basic scalar cleanup, O0, O1, O3,
@@ -581,8 +591,8 @@ declarations before its definition fold into one line. Recognized library
 operations in C can fold into one-line summaries too. A folded summary has a
 fainter tint than the highlight linking rows to an instruction. Click a
 summary or press Keypad + on it to expand it; Keypad - folds the declarations
-again, and the context menu expands or collapses either kind. The declarations
-and an LLVM view's attributes and metadata also carry the gutter's fold
+again. **View** in the context menu expands or collapses either kind.
+The declarations and an LLVM view's attributes and metadata also carry the gutter's fold
 triangle on their first line, as a brace block does: a click there opens
 them or folds them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
@@ -1833,9 +1843,10 @@ line does the same (`neverd function-edits <input> --declaration <entry>`,
 `--edit <entry> --set 'type=<declaration>'`, `neverd types <input> --fit
 --func <function> --param 0`).
 
-The Pseudocode and LLVM C context menus offer **Split variable**, **Map to
-variable…**, **Unmap variable**, **Unsplit variable**, and **Reset variable
-associations**. Splitting separates independent used reaching-definition
+In the Pseudocode and LLVM C context menus, **Variables and calls** offers
+**Split variable**, **Map to variable…**, **Unmap variable**, **Unsplit
+variable**, and **Reset variable associations**. Splitting separates
+independent used reaching-definition
 lifetimes; definitions that meet at one use remain together. Mapping needs a
 whole-value copy relationship, compatible scalar widths and noninterfering live
 ranges. An entry parameter can be the mapping destination, never the source.
@@ -1985,8 +1996,8 @@ Source workers publish accepted evidence to the project owner before the page
 is displayed, so xrefs also include calls rendered in another analysis worker.
 
 In either **Pseudocode** or **LLVM C**, put the cursor on a call row and choose
-**Set call type…** from its context menu. Enter a complete C declaration, for
-example `int log(const char *format, ...);`, and list the actual trailing types,
+**Variables and calls → Set call type…** from its context menu. Enter a
+complete C declaration, for example `int log(const char *format, ...);`, and list the actual trailing types,
 one per line, such as `unsigned int` and `const char *`. Use the promoted types
 passed by C varargs (`int`/`unsigned int` and `double`, not `char` or `float`).
 If a source row contains multiple mapped calls, select the original instruction
@@ -1994,7 +2005,7 @@ in the picker. The declaration's name is a placeholder; the original direct or
 indirect target stays in use. The selected call gets this prototype in both C
 views. Other calls and the target's global declaration keep their own analysis.
 The dialog's **Reset** restores this occurrence; **Reset call-site declarations**
-in the context menu resets every call policy of this function. Undo/redo,
+under **Variables and calls** resets every call policy of this function. Undo/redo,
 database reopen and read-only replicas use the usual project history.
 
 This feature currently accepts scalar and pointer C ABIs on x64 PE/ELF/Mach-O

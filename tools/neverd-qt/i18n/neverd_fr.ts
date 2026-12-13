@@ -3268,6 +3268,14 @@ Utiliser ce PDB pour l&apos;analyse ? Ses symboles, types, signatures de fonctio
         <translation>&amp;Tout sélectionner</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>Variables et appels</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>Format des nombres</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>Aller au désassemblage</translation>
     </message>

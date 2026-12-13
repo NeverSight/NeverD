@@ -4004,6 +4004,14 @@ CodeView::CodeView(Session &session, const QString &representation,
   updateStatus();
 }
 
+void CodeView::addOptimizationMenu(QMenu &parent) {
+  if (optimize_->isHidden() || !optimize_->isEnabled())
+    return;
+  auto *menu = parent.addMenu(optimize_->icon(), optimize_->text());
+  menu->setObjectName(QStringLiteral("codeOptimization"));
+  addSourceActions(*menu);
+}
+
 void CodeView::addSourceActions(QMenu &menu) {
   if (!isSource(representation()) || !text_->function())
     return;

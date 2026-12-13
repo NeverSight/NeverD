@@ -3268,6 +3268,14 @@ Diese PDB zur Analyse verwenden? Ihre Symbole, Typen, Funktionssignaturen und Ad
         <translation>&amp;Alles auswählen</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>Variablen und Aufrufe</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>Zahlenformat</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>Zur Disassemblierung springen</translation>
     </message>

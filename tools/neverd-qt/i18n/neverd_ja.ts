@@ -3262,6 +3262,14 @@ Use this PDB for analysis? Its symbols, types, function signatures and address r
         <translation>すべて選択(&amp;A)</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>変数と呼び出し</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>数値の書式</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>逆アセンブルへジャンプ</translation>
     </message>

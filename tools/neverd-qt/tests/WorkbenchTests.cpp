@@ -2490,8 +2490,13 @@ private slots:
     shown = false;
     withCodeMenu(code, [&](QMenu *menu) {
       shown = true;
-      QVERIFY(offers(menu, ActionId::EditStackFrame));
-      QVERIFY(offers(menu, ActionId::EditDeleteFunction));
+      auto *functions = menu->findChild<QMenu *>("codeFunctions");
+      QVERIFY(functions && menu->actions().contains(functions->menuAction()));
+      QVERIFY(offers(functions, ActionId::EditStackFrame));
+      QVERIFY(offers(functions, ActionId::EditDeleteFunction));
+      QVERIFY(!offers(menu, ActionId::EditDeleteFunction));
+      QCOMPARE(functions->actions().last(),
+               bench.action(ActionId::EditDeleteFunction));
       for (const auto id :
            {ActionId::EditStackPointer, ActionId::EditMakeArray,
             ActionId::EditMakeAlignment, ActionId::EditCreateFunction,
@@ -2532,9 +2537,14 @@ private slots:
     shown = false;
     withCodeMenu(code, [&](QMenu *menu) {
       shown = true;
-      QVERIFY(offers(menu, ActionId::EditStackFrame));
-      QVERIFY(offers(menu, ActionId::EditFunction));
-      bench.action(ActionId::EditFunction)->trigger();
+      auto *functions = menu->findChild<QMenu *>("codeFunctions");
+      QVERIFY(functions && offers(functions, ActionId::EditStackFrame));
+      QVERIFY(offers(functions, ActionId::EditFunction));
+      menu->setActiveAction(functions->menuAction());
+      QTest::keyClick(menu, Qt::Key_Right);
+      QTRY_VERIFY(functions->isVisible());
+      functions->setActiveAction(bench.action(ActionId::EditFunction));
+      QTest::keyClick(functions, Qt::Key_Return);
     });
     QVERIFY(shown);
     QTRY_VERIFY_WITH_TIMEOUT(edited, OpenTimeoutMs);
@@ -5715,6 +5725,10 @@ private slots:
         QStringLiteral("Fast pseudocode, for reading")));
     QVERIFY(fast->isChecked());
     QTRY_VERIFY(!optimization->isVisible());
+    withCodeMenu(view->text(), [](QMenu *menu) {
+      QVERIFY(!menu->findChild<QMenu *>("codeOptimization"));
+      QVERIFY(!menu->findChild<QMenu *>("codeVariables"));
+    });
     // The line of a statement leads to its instruction.
     view->text()->setCursorLine(3);
     QCOMPARE(view->text()->currentAddress(), std::optional<Address>(Base + 3));
@@ -7027,10 +7041,89 @@ private slots:
     QTRY_COMPARE(assembly->currentAddress(), std::optional<Address>(function));
   }
 
+  void codeMenusKeepFrequentActionsOneClickAway() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "code-menu.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    const Address function = Base + 0x140;
+    bench.window->disassembly()->navigate(function);
+    QTRY_COMPARE(bench.window->disassembly()->currentFunction(),
+                 std::optional<Address>(function));
+    bench.window->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(bench.window.get()));
+    for (const auto id : {ActionId::ViewPseudocode, ActionId::ViewLowIR}) {
+      const bool source = id == ActionId::ViewPseudocode;
+      bench.window->disassembly()->focusContent();
+      bench.action(id)->trigger();
+      auto *view = bench.codeView(source ? QStringLiteral("source")
+                                         : QStringLiteral("low"));
+      QVERIFY(view);
+      auto *code = view->text();
+      QTRY_VERIFY(settled(code) && code->lineCount());
+      code->setFocus();
+      QTRY_VERIFY(code->hasFocus());
+      bool seen = false;
+      withCodeMenu(code, [&](QMenu *menu) {
+        seen = true;
+        const auto root = menu->actions();
+        for (const auto command :
+             {ActionId::JumpOperand, ActionId::EditRename,
+              ActionId::EditSetType, ActionId::EditRepeatableComment,
+              ActionId::EditBookmark, ActionId::EditCopy,
+              ActionId::EditCopyAddress, ActionId::EditCopyLink})
+          QVERIFY(root.contains(bench.action(command)));
+        QVERIFY(
+            root.contains(menu->findChild<QAction *>("codeJumpDisassembly")));
+        QVERIFY(root.contains(menu->findChild<QAction *>("codeSelectAll")));
+        QVERIFY(!root.contains(bench.action(ActionId::EditExportData)));
+        QVERIFY(bench.action(ActionId::EditCopy)->icon().cacheKey() !=
+                bench.action(ActionId::EditCopyAddress)->icon().cacheKey());
+        auto *refs = menu->findChild<QMenu *>("codeReferences");
+        QVERIFY(refs && root.contains(refs->menuAction()));
+        for (const auto command :
+             {ActionId::JumpXrefOperand, ActionId::JumpXrefsTo,
+              ActionId::JumpXrefsFrom}) {
+          QVERIFY(!root.contains(bench.action(command)));
+          QVERIFY(refs->actions().contains(bench.action(command)));
+        }
+        auto *display = menu->findChild<QMenu *>("codeViewMenu");
+        QVERIFY(display && root.contains(display->menuAction()));
+        QVERIFY(
+            display->actions().contains(bench.action(ActionId::OptionsFont)));
+        QVERIFY(display->actions().contains(
+            menu->findChild<QAction *>("codeSynchronize")));
+        auto *variables = menu->findChild<QMenu *>("codeVariables");
+        auto *optimization = menu->findChild<QMenu *>("codeOptimization");
+        QCOMPARE(variables != nullptr, source);
+        QCOMPARE(optimization != nullptr, source);
+        if (source) {
+          QVERIFY(root.contains(variables->menuAction()));
+          QVERIFY(root.contains(optimization->menuAction()));
+          const auto items = variables->actions();
+          const auto call = items.indexOf(bench.action(ActionId::EditCallType));
+          const auto reset =
+              items.indexOf(bench.action(ActionId::EditResetVariables));
+          QVERIFY(call >= 0 && reset > call &&
+                  items.at(reset - 1)->isSeparator());
+          auto *symbolic = optimization->findChild<QAction *>("sourceSymbolic");
+          QVERIFY(symbolic && symbolic->isCheckable());
+          QVERIFY(!root.contains(symbolic));
+        }
+        for (auto *action : root)
+          if (auto *group = action->menu()) {
+            QVERIFY(!group->isEmpty());
+            QVERIFY(!action->icon().isNull());
+          }
+      });
+      QVERIFY(seen);
+    }
+  }
+
   void contextMenusOfferTabWithItsKey() {
     // Tab's switch to the other pane is in both context menus with its key:
-    // a code window's as Jump to disassembly beside the synchronization
-    // switch, the disassembly's as Jump to pseudocode.
+    // a code window's as Jump to disassembly, the disassembly's as Jump
+    // to pseudocode.
     QTemporaryDir directory;
     Workbench bench;
     bench.window->openFile(
@@ -7395,7 +7488,9 @@ private slots:
         OpenTimeoutMs);
     QStringList offered;
     withCodeMenu(code, [&](QMenu *menu) {
-      for (const QAction *action : menu->actions())
+      auto *formats = menu->findChild<QMenu *>("codeNumberFormat");
+      QVERIFY(formats && menu->actions().contains(formats->menuAction()));
+      for (const QAction *action : formats->actions())
         if (action->objectName().startsWith(QStringLiteral("codeNumber_")))
           offered << action->text();
       auto *hex = menu->findChild<QAction *>(QStringLiteral("codeNumber_hex"));

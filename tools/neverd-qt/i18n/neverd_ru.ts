@@ -3274,6 +3274,14 @@ Use this PDB for analysis? Its symbols, types, function signatures and address r
         <translation>Выделить &amp;всё</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>Переменные и вызовы</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>Формат числа</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>Перейти к дизассемблированному коду</translation>
     </message>

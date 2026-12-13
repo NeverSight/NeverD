@@ -3292,6 +3292,14 @@ Use this PDB for analysis? Its symbols, types, function signatures and address r
         <translation>تحديد الكل(&amp;A)</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>المتغيرات والاستدعاءات</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>تنسيق الأرقام</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>الانتقال إلى التفكيك</translation>
     </message>

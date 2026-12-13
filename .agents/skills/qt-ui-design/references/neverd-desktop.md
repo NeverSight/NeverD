@@ -323,6 +323,17 @@ judge each change in the real window.
   [Fluent's proximity and spacing guidance](https://fluent2.microsoft.design/layout)
   and [VS Code's aligned menu columns](https://github.com/microsoft/vscode/blob/main/src/vs/base/browser/ui/menu/menu.ts),
   while retaining NeverD's desktop density and colored icons.
+- A code window's context menu keeps the two jumps, rename, set type,
+  comment, bookmark, copy and selection commands directly available. Group
+  references, function tools, variables and calls, optimization and display
+  by object, not under “More”. Separate Delete function and resets from the
+  edits above them. Keep Copy (pages), Copy address (0x) and Copy link
+  (chain) distinct. Show number previews together under Number format only on
+  a number. Leave out empty groups and commands that belong exclusively to
+  disassembly. Reuse the original actions, shortcut labels and toolbar
+  icons. A submenu must still act on the pane that opened the popup.
+  Check the full menu height on a 720-logical-pixel display, plus keyboard
+  entry, Escape and a detached pane. Keep row height and type size intact.
 - Keep menus taller than the available screen in one scrolling column.
   `WorkbenchStyle::SH_Menu_Scrollable` enables Qt's top/bottom scrollers,
   wheel input and keyboard navigation on every desktop. Fusion's default
@@ -1017,8 +1028,6 @@ strings in eleven languages:
 - x87 support's rows are 30 pixels high and the tree lists' 22.
 - Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
   last column ends at the last heading.
-- The pseudocode view's context menu has 39 entries and is taller than a
-  1080-pixel screen, where it scrolls.
 
 The Windows menu now follows creation order. Check the Alt+digit targets
 when comparing layouts; disk space and recent-file times can legitimately

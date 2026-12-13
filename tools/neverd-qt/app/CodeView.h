@@ -716,6 +716,8 @@ public:
   void showFunction(Address function, bool refresh = false);
   void setRepresentation(const QString &representation);
   void addSourceActions(QMenu &menu);
+  /// Offer the toolbar's Optimization commands in a fresh context submenu.
+  void addOptimizationMenu(QMenu &parent);
   /// The representation the selector shows, loaded or still to load.
   QString representation() const;
   /// The view stays on its function instead of following the disassembly.
