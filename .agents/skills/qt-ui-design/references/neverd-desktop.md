@@ -1136,6 +1136,25 @@ replacement and deletion with Cancel as the default.
   change to a taller language: the frame must fit the wrapped credits,
   repository link and default OK without truncation.
 
+### Rename and comment editors
+
+- Put the editing target beside the field label and keep it visible as the
+  draft changes. Use the name tag for Rename and the discussion glyph for
+  Edit comment. Show the address actually being edited, not the cursor of
+  another pane. A local variable needs no invented address. A source-only
+  comment uses the same one-based line number as the source gutter.
+- Keep the original name as plain text beside a restore arrow. Elide the
+  middle, expose the full name, and reserve the same space in both states.
+  Restore changes the field, not the document or its undo history; return
+  focus and select the restored name. Test with the keyboard and with a
+  floating owner. No name means no restore control.
+- Put logical line count and confirmation on opposite ends of the same
+  row. Compare a long single line at two widths, a multiline note and an
+  empty draft. Return inserts a newline; advertise the platform's modified
+  Return only when it accepts the comment. Keep the binding in the editor.
+  Check minimum widths with long translations and RTL, including the
+  entire shortcut displayed on the button.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should

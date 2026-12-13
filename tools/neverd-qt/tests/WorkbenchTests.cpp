@@ -8344,6 +8344,79 @@ private slots:
     QTRY_COMPARE(assembly->currentAddress(), std::optional<Address>(other + 9));
   }
 
+  void annotationEditorsKeepTheTargetWhileTyping() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("code-edits.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *view = bench.window->disassembly();
+    const auto address = Base + 0x140;
+    view->navigate(address);
+    QTRY_COMPARE(view->currentAddress(), std::optional<Address>(address));
+
+    for (const auto action :
+         {ActionId::EditRename, ActionId::EditRepeatableComment}) {
+      QVERIFY(activateTestWindow(bench.window.get()));
+      view->focusContent();
+      QTRY_VERIFY(view->listing()->hasFocus());
+      bool seen = false;
+      QTimer inspect;
+      connect(&inspect, &QTimer::timeout, this, [&] {
+        auto *dialog =
+            qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+          return;
+        inspect.stop();
+        const auto cancel = qScopeGuard([&] { dialog->reject(); });
+        seen = true;
+        QVERIFY(activateTestWindow(dialog));
+        auto *target =
+            dialog->findChild<QLabel *>(QStringLiteral("annotationTarget"));
+        QVERIFY(target);
+        QCOMPARE(target->text(), displayAddress(address));
+        if (action == ActionId::EditRename) {
+          auto *original =
+              dialog->findChild<QLabel *>(QStringLiteral("renameOriginal"));
+          auto *restore =
+              dialog->findChild<QToolButton *>(QStringLiteral("renameRestore"));
+          auto *field = dialog->findChild<QLineEdit *>();
+          QVERIFY(original && restore && field);
+          const QString name = field->text();
+          QVERIFY(!name.isEmpty());
+          QCOMPARE(field->selectedText(), name);
+          QVERIFY(!restore->isEnabled());
+          field->setText(QStringLiteral("different_name"));
+          QCOMPARE(original->accessibleName(), name);
+          QVERIFY(restore->isEnabled());
+          restore->setFocus();
+          QTest::keyClick(restore, Qt::Key_Space);
+          QCOMPARE(field->selectedText(), name);
+          QVERIFY(!restore->isEnabled());
+          QVERIFY(dialog->isVisible());
+        } else {
+          auto *field = dialog->findChild<QPlainTextEdit *>();
+          auto *lines =
+              dialog->findChild<QLabel *>(QStringLiteral("commentLines"));
+          QVERIFY(field && lines);
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 0"));
+          field->setPlainText(QString(350, QLatin1Char('x')));
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 1"));
+          QTest::keyClick(field, Qt::Key_Return);
+          QVERIFY(dialog->isVisible());
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 2"));
+          field->clear();
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 0"));
+        }
+        QCOMPARE(target->text(), displayAddress(address));
+      });
+      inspect.start(20);
+      bench.action(action)->trigger();
+      QTRY_VERIFY_WITH_TIMEOUT(seen, OpenTimeoutMs);
+      QVERIFY(!bench.session.dirty());
+    }
+  }
+
   void pseudocodeNamesAndCommentsEditTheirSource_data() {
     QTest::addColumn<QString>("representation");
     QTest::addColumn<bool>("native");
@@ -8494,9 +8567,31 @@ private slots:
       connect(&filler, &QTimer::timeout, &filler, [&] {
         if (auto *dialog = qobject_cast<QInputDialog *>(
                 QApplication::activeModalWidget())) {
+          filler.stop();
+          const auto close = qScopeGuard([&] {
+            if (dialog->isVisible())
+              dialog->reject();
+          });
           dialog->setTextValue(value);
-          accepted = true;
-          dialog->accept();
+          if (comment && !native) {
+            // An asynchronous address lookup can finish after the timer is
+            // due but before the dialog receives keyboard focus.
+            QVERIFY(activateTestWindow(dialog));
+            auto *target =
+                dialog->findChild<QLabel *>(QStringLiteral("annotationTarget"));
+            auto *field = dialog->findChild<QPlainTextEdit *>();
+            QVERIFY(target && field);
+            QCOMPARE(
+                target->text(),
+                mapped ? displayAddress(function + 2)
+                       : QStringLiteral("Source line %1").arg(commentLine + 1));
+            field->setFocus();
+            QVERIFY(field->hasFocus());
+            QTest::keyClick(field, Qt::Key_Return, Qt::ControlModifier);
+          } else {
+            dialog->accept();
+          }
+          accepted = dialog->result() == QDialog::Accepted;
         }
       });
       filler.start(10);

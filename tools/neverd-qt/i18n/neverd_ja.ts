@@ -3000,16 +3000,28 @@ Double-click to go to the declaration.</source>
         <translation>アドレスの名前を変更</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>%1 の名前：</translation>
+        <source>Edit comment</source>
+        <translation>コメントの編集</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>テキストを入力してください</translation>
+        <source>Comment:</source>
+        <translation>コメント:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>%1 のコメント：</translation>
+        <source>Lines: %1</source>
+        <translation>行数: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>ソースの %1 行目</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>ローカル変数</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>元の名前に戻す</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3312,10 +3324,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>%1 の読み込み方法を判別できません：%2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>このソース行へのコメント：</translation>
     </message>
     <message>
         <source>New name:</source>

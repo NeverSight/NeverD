@@ -3000,16 +3000,28 @@ Double-click to go to the declaration.</source>
         <translation>重命名地址</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>%1 的名称：</translation>
+        <source>Edit comment</source>
+        <translation>编辑注释</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>请输入文本</translation>
+        <source>Comment:</source>
+        <translation>注释：</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>%1 处的注释：</translation>
+        <source>Lines: %1</source>
+        <translation>行数：%1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>源码第 %1 行</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>局部变量</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>恢复原名称</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3312,10 +3324,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>无法确定 %1 的加载方式：%2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>此源代码行的注释：</translation>
     </message>
     <message>
         <source>New name:</source>
