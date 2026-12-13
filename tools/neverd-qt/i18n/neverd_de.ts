@@ -2824,6 +2824,22 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>Springen</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>Noch keine Sprungziele</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>↓ für die Vorschau eines früheren Sprungziels</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>Kein Sprungziel gefunden</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>Zu beliebiger Stelle springen</translation>
     </message>
@@ -3174,6 +3190,18 @@ Mit Vorzeichen: %4</translation>
     <message>
         <source>Appearance preview</source>
         <translation>Darstellungsvorschau</translation>
+    </message>
+    <message>
+        <source>Appearance</source>
+        <translation>Darstellung</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>Pseudocode</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>Öffnen von Dateien</translation>
     </message>
     <message>
         <source>General options</source>

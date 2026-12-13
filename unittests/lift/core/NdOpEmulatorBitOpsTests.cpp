@@ -38,6 +38,80 @@ std::vector<uint8_t> shiftedBytes(llvm::ArrayRef<uint8_t> Input, uint64_t Count,
   return Result;
 }
 
+TEST_F(NdOpEmulatorTest, SaturatingLanesClampBeforeNarrowing) {
+  NdOpEmulator E(Img);
+  E.setStrictMode(true);
+  for (uint16_t Width : {uint16_t(1), uint16_t(2)}) {
+    const uint64_t Max = Width == 1 ? UINT8_MAX : UINT16_MAX;
+    const uint64_t Sign = (Max + 1) / 2;
+    LowOp Op;
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output = NdVar::tmp(TmpBase, Width);
+    Op.addInput(NdVar::cst(0, 2));
+    Op.addInput(NdVar::reg(0x100, Width));
+    Op.addInput(NdVar::cst(1, Width));
+    auto Check = [&](Intrinsic Id, uint64_t Left, uint64_t Expected) {
+      E.setRegister(0x100, Left);
+      Op.Inputs[0].Offset = static_cast<uint64_t>(Id);
+      ASSERT_TRUE(E.step(Op));
+      EXPECT_EQ(E.getRegister(Op.Output.Offset), Expected);
+    };
+    Check(Intrinsic::X86_SaddSat, Sign - 1, Sign - 1);
+    Check(Intrinsic::X86_SsubSat, Sign, Sign);
+    Check(Intrinsic::X86_UaddSat, Max, Max);
+    Check(Intrinsic::X86_UsubSat, 0, 0);
+    Check(Intrinsic::X86_SaddSat, Max, 0);
+    Check(Intrinsic::X86_UsubSat, Max, Max - 1);
+    Op.Inputs[1] = NdVar::reg(0x200, Width);
+    EXPECT_FALSE(E.step(Op));
+    Op.Inputs[1] = NdVar::reg(0x100, 4);
+    EXPECT_FALSE(E.step(Op));
+    EXPECT_EQ(E.getRegister(Op.Output.Offset), Max - 1);
+  }
+}
+
+TEST_F(NdOpEmulatorTest, OrderedComparisonsAndNaNsPreserveIEEEBits) {
+  NdOpEmulator E(Img);
+  E.setStrictMode(true);
+  for (uint16_t Width : {uint16_t(4), uint16_t(8)}) {
+    const uint64_t Sign = uint64_t(1) << (Width * 8 - 1);
+    const uint64_t Inf =
+        Width == 4 ? UINT64_C(0x7f800000) : UINT64_C(0x7ff0000000000000);
+    const uint64_t Quiet =
+        Width == 4 ? UINT64_C(0x7fc00000) : UINT64_C(0x7ff8000000000000);
+    LowOp Op;
+    Op.Output = NdVar::tmp(0x10000, 1);
+    Op.addInput(NdVar::reg(0x100, Width));
+    auto Check = [&](NdOp Code, uint64_t Left, uint64_t Right, bool Expected) {
+      E.setRegister(0x100, Left);
+      Op.Opcode = Code;
+      Op.NumInputs = 1;
+      if (Code != NdOp::FLOAT_ISNAN)
+        Op.addInput(NdVar::cst(Right, Width));
+      ASSERT_TRUE(E.step(Op));
+      EXPECT_EQ(E.getRegister(Op.Output.Offset), uint64_t(Expected));
+    };
+    Check(NdOp::FLOAT_LESS, Sign, 0, false);
+    Check(NdOp::FLOAT_LESSEQUAL, 0, Sign, true);
+    Check(NdOp::FLOAT_LESSEQUAL, Sign | Inf, Inf, true);
+    Check(NdOp::FLOAT_LESSEQUAL, 1, 0, false);
+    Check(NdOp::FLOAT_LESSEQUAL, Inf, Inf, true);
+    Check(NdOp::FLOAT_LESSEQUAL, Inf | 1, 0, false);
+    Check(NdOp::FLOAT_LESSEQUAL, 0, Quiet, false);
+    Check(NdOp::FLOAT_ISNAN, Sign | Quiet, 0, true);
+    Check(NdOp::FLOAT_ISNAN, Inf | 1, 0, true);
+    Check(NdOp::FLOAT_ISNAN, Inf, 0, false);
+    Op.addInput(NdVar::cst(1, Width));
+    EXPECT_FALSE(E.step(Op));
+    Op.Opcode = NdOp::FLOAT_LESSEQUAL;
+    Op.Inputs[1].Size = 2;
+    EXPECT_FALSE(E.step(Op));
+    Op.Inputs[1] = NdVar::reg(0x200, Width);
+    EXPECT_FALSE(E.step(Op));
+    EXPECT_EQ(E.getRegister(Op.Output.Offset), 0u);
+  }
+}
+
 TEST_F(NdOpEmulatorTest, IntegerShiftsUseOperandWidthWithoutMaskingTheCount) {
   for (uint16_t Bytes : {uint16_t(1), uint16_t(2), uint16_t(4), uint16_t(8)}) {
     const uint64_t Bits = uint64_t(Bytes) * 8;
@@ -107,11 +181,34 @@ TEST_F(NdOpEmulatorTest,
           EXPECT_EQ(
               *Emu.getRegisterBytes(0x300),
               shiftedBytes(Input, HighCountBit ? Bits : Count, Opcode, Bytes));
+          if (!HighCountBit && Count <= std::numeric_limits<uint8_t>::max()) {
+            Shift.Inputs[1] = NdVar::cst(Count, 1);
+            ASSERT_TRUE(Emu.step(Shift));
+            ASSERT_TRUE(Emu.getRegisterBytes(0x300).has_value());
+            EXPECT_EQ(*Emu.getRegisterBytes(0x300),
+                      shiftedBytes(Input, Count, Opcode, Bytes));
+          }
           EXPECT_FALSE(Emu.skips().any());
         }
       }
     }
   }
+}
+
+TEST_F(NdOpEmulatorTest, WideArithmeticRejectsInvalidCountOrDivisorWidth) {
+  NdOpEmulator Emu(Img);
+  Emu.setStrictMode(true);
+  LowOp Op;
+  Op.Opcode = NdOp::INT_LEFT;
+  Op.Output = NdVar::reg(0x300, 16);
+  Op.addInput(NdVar::cst(1, 16));
+  Op.addInput(NdVar::cst(1, 32));
+  EXPECT_FALSE(Emu.step(Op));
+  Op.Inputs[1] = NdVar::cst(1, 0);
+  EXPECT_FALSE(Emu.step(Op));
+  Op.Opcode = NdOp::INT_DIV;
+  Op.Inputs[1] = NdVar::cst(1, 1);
+  EXPECT_FALSE(Emu.step(Op));
 }
 
 TEST_F(NdOpEmulatorTest, PieceOp) {

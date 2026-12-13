@@ -78,6 +78,11 @@ struct Graph {
   /// Unresolved edges, unmodelled entry roles or unsupported structural flow
   /// invalidate the graph. Adapters validate these at construction time.
   bool Complete = true;
+
+  /// Both operands read the incoming state. Only the chosen arm writes
+  /// its payload and flag. Return the join after the two alternatives.
+  NodeIndex appendSelect(NodeIndex From, Predicate Test, Assignment IfTrue,
+                         Assignment IfFalse);
 };
 
 struct Point {
@@ -95,7 +100,8 @@ struct Point {
 /// Structural distances prioritize complete paths to unknown roots; they
 /// never discard an obligation or decide availability themselves.
 /// No guessed value is produced.
-bool availableBefore(const Graph &Flow, Point At, Value Payload);
+bool availableBefore(const Graph &Flow, Point At, Value Payload,
+                     std::optional<Predicate> Arm = std::nullopt);
 
 } // namespace neverd::c_availability
 

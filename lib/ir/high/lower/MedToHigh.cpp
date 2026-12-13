@@ -2226,10 +2226,10 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // Snapshot at entry, before instrumentation or calls can change the
   // physical register. A guest exchange is not a C prototype.
   auto CaptureGuestInputs = [&] {
-    if (TheArch != Arch::X64 || !Image ||
+    if ((TheArch != Arch::X64 && TheArch != Arch::X86) || !Image ||
         Image->abiFormat() != BinaryFormat::ELF)
       return;
-    for (const MedVar &V : x64GuestEntryRegisters(*Image, Med)) {
+    for (const MedVar &V : x86LinuxEntryRegisters(*Image, Med)) {
       HighStmt Capture;
       Capture.Kind = StmtKind::Assign;
       Capture.Addr = Med.Entry;

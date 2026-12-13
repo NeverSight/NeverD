@@ -132,6 +132,13 @@ if(TARGET capstone_x86_printer_access)
     endif()
 endif()
 
+# The object target used by the dependency's standalone tool omits the
+# split x86 readers in the mixed Linux build. Pull missing definitions from
+# the same static library as the other decoder clients.
+if(TARGET fuzz_disasm AND TARGET capstone_x86_iter32)
+    target_link_libraries(fuzz_disasm PRIVATE capstone_static)
+endif()
+
 # Capstone's decode DFA is the single hottest dependency in the front end, so
 # keep it explicitly optimized in non-Debug configurations.  This preserves
 # representative decode throughput in Release and RelWithDebInfo builds while

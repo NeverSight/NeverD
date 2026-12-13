@@ -6,6 +6,7 @@
 
 #include "neverd/loader/COFF/COFFException.h"
 
+#include "../../RoutineSymbolScope.h"
 #include "COFFExceptionDetail.h"
 
 #include "neverd/loader/COFF/COFFDelphiEH.h"
@@ -199,16 +200,25 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
         return !F.LanguageTablesResolved && F.PersonalityVA != 0 &&
                functionOverlapsWanted(F, Wanted);
       });
+  // A full decode has already materialized all function symbols. A
+  // focused decode may still add symbols when it finds extra bodies.
+  std::optional<RoutineSymbolScope> Names;
+  if (Wanted.empty())
+    Names.emplace(Img);
   const std::set<va_t> UnnamedMinGW =
       HasPendingHandler ? findUnnamedMinGWPersonalities(Img, PersonalityCache)
                         : std::set<va_t>();
-  const bool DecodeAll = Wanted.empty();
-  detail::CxxFuncInfoGroups CxxGroups;
-  const detail::CxxFuncInfoGroups *CxxGroupPtr = nullptr;
-  if (DecodeAll && HasPendingHandler) {
-    CxxGroups = detail::buildCxxFuncInfoGroups(Img);
-    CxxGroupPtr = &CxxGroups;
-  }
+  // Refreshing names can select most of the image. Build the same groups
+  // as a full load on the first FH3 query. A single selected frame can
+  // scan directly without retaining an image-wide index.
+  std::optional<detail::CxxFuncInfoGroups> CxxGroups;
+  auto Groups = [&]() -> const detail::CxxFuncInfoGroups * {
+    if (Wanted.size() == 1)
+      return nullptr;
+    if (!CxxGroups)
+      CxxGroups = detail::buildCxxFuncInfoGroups(Img);
+    return &*CxxGroups;
+  };
   const detail::PrimaryFunctionByBegin PrimaryByBegin =
       HasPendingHandler ? detail::indexPrimaryFunctionsByBegin(Img)
                         : detail::PrimaryFunctionByBegin();
@@ -309,7 +319,7 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
         detail::parseSEH(F, Img);
         break;
       case ExceptionPersonality::CxxFrameHandler3:
-        detail::parseFH3(F, Img, CxxGroupPtr);
+        detail::parseFH3(F, Img, Groups());
         break;
       case ExceptionPersonality::CxxFrameHandler4:
         detail::parseFH4(F, Img);
@@ -327,7 +337,7 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
         break;
       }
       case ExceptionPersonality::GSHandlerCheckEH:
-        if (detail::parseFH3(F, Img, CxxGroupPtr)) {
+        if (detail::parseFH3(F, Img, Groups())) {
           if (F.HandlerDataVA > InvalidVA - sizeof(uint32_t))
             detail::diagnose(F, ExceptionParseStatus::Malformed,
                              "GS FH3 payload address overflows");
@@ -395,8 +405,11 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
       for (va_t Body : ExtraBodies) {
         if (!Wanted.insert(Body).second)
           continue;
-        if (ensureX64RuntimeFunction(Img, Body))
+        if (ensureX64RuntimeFunction(Img, Body)) {
+          // A newly materialized primary can belong to an existing group.
+          CxxGroups.reset();
           Progress = true;
+        }
       }
     }
   }

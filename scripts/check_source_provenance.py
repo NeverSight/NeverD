@@ -427,12 +427,15 @@ HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
     HistoryAllowance(
         path="tools/neverd-qt/tests/WorkbenchUnitTests.cpp",
         rule="private-path",
-        commits=frozenset({"414d874a0e2a7434bb58908079aaa99c4b2e1f60"}),
+        commits=frozenset({
+            "414d874a0e2a7434bb58908079aaa99c4b2e1f60",
+            "df10caecf82edf2a11466af2e1a5db5b177508b5",
+        }),
         line="",
         reason=(
-            "Reviewed deletion of a synthetic home directory prefix followed "
-            "by 160 repeated characters in the load-dialog test. Only this "
-            "deleted line in the cleanup commit is covered."
+            "Reviewed cleanup of one synthetic long-path fixture. Only the "
+            "exact deleted fixture line in these two commits is covered; "
+            "live paths and later commits remain subject to the rule."
         ),
         line_sha256=frozenset({
             "3ec8b6fc89e1d821f05a0e496239d035f1214b77b64b935d559dfbd319d0f00e",

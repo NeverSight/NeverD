@@ -46,6 +46,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
@@ -1967,6 +1968,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     OwnRuntimeRoutines = runtimeRoutineCallsOf(Img, Img.Arch);
   }
 
+  const auto LinuxCalls = x86LinuxCalls(Img);
   ELFIndexedData IndexedData(Img);
   // The immutable table evaluator asks about individual words. Visiting
   // all vmlinux fixups for each such read dominates conversion. Share one
@@ -1975,6 +1977,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   const ReadOnlyBytesIndex Fixups(Img);
   auto Configure = [&](LowToMedConverter &Local) {
     Local.setBinaryImage(&Img, &IndexedData);
+    Local.setX86LinuxCalls(LinuxCalls);
     Local.setRuntimeRoutineCalls(RuntimeRoutines);
     if (!Opts.StaticAllocatorSlots.empty())
       Local.setStaticAllocationBindings(Opts.StaticAllocatorSlots,

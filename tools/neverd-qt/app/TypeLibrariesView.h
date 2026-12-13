@@ -41,6 +41,7 @@ public:
 
 private:
   void reload();
+  void showStatus(const QString &text);
   void listed(const QJsonObject &payload);
   void failed(const QString &message);
   /// Sets the whole choice: the libraries joined beyond the image's own and
@@ -50,7 +51,7 @@ private:
 
   Session &session_;
   QTreeWidget *table_;
-  QLabel *status_;
+  QLabel *empty_, *status_;
   QToolButton *add_, *remove_;
   /// Every library type_libraries lists, and the choice it holds.
   QJsonArray libraries_;

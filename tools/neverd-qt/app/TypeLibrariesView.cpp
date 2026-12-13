@@ -6,12 +6,14 @@
 
 #include "TypeLibrariesView.h"
 
+#include "EmptyState.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
 #include "ModelessDialog.h"
 #include "Session.h"
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
+#include "Theme.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -22,9 +24,11 @@
 #include <QPushButton>
 #include <QShortcut>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace neverd::gui {
 namespace {
@@ -44,6 +48,39 @@ enum Column {
 /// edge.
 constexpr Column CountColumns[] = {TypesColumn, PrototypesColumn,
                                    ConflictsColumn};
+
+/// Keep the name at least as wide as its contents when the dock narrows.
+/// A Stretch section alone would shrink it to a sliver before scrolling.
+class LibraryTable final : public QTreeWidget {
+public:
+  using QTreeWidget::QTreeWidget;
+
+protected:
+  int sizeHintForColumn(int column) const override {
+    const int content = QTreeWidget::sizeHintForColumn(column);
+    if (column != LibraryColumn)
+      return content;
+    int room = viewport()->width();
+    for (int i = 1; i < columnCount(); ++i)
+      room -= columnWidth(i);
+    return std::max(content, room);
+  }
+};
+
+/// In both lists the description follows the name, before any counts.
+class LibraryDelegate final : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+  void initStyleOption(QStyleOptionViewItem *option,
+                       const QModelIndex &index) const override {
+    QStyledItemDelegate::initStyleOption(option, index);
+    if (index.column() > LibraryColumn && index.column() < TypesColumn)
+      option->palette.setColor(QPalette::Text,
+                               Theme::instance().chrome("SecondaryText"));
+  }
+};
 
 } // namespace
 
@@ -71,7 +108,8 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   makeRowShrinkable(*commands);
   layout->addWidget(commands);
 
-  table_ = new QTreeWidget(this);
+  table_ = new LibraryTable(this);
+  table_->setItemDelegate(new LibraryDelegate(table_));
   table_->setObjectName(QStringLiteral("typeLibrariesList"));
   table_->setColumnCount(Columns);
   for (const Column column : CountColumns)
@@ -85,6 +123,7 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   table_->header()->setSectionResizeMode(LibraryColumn,
                                          QHeaderView::ResizeToContents);
   layout->addWidget(table_, 1);
+  empty_ = emptyStateLabel(*table_, {});
   status_ = new QLabel(this);
   status_->setObjectName(QStringLiteral("typeLibrariesStatus"));
   status_->setProperty("statusLine", true);
@@ -146,20 +185,27 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   });
 }
 
+void TypeLibrariesView::showStatus(const QString &text) {
+  const bool empty = !table_->topLevelItemCount();
+  empty_->setVisible(empty);
+  status_->setVisible(!empty);
+  (empty ? empty_ : status_)->setText(text);
+}
+
 void TypeLibrariesView::reload() {
   if (!session_.loaded()) {
     libraries_ = {};
     added_.clear();
     removed_.clear();
     table_->clear();
-    status_->setText(tr("Open a program to see the type libraries its types "
-                        "join."));
+    showStatus(tr("Open a program to see the type libraries its types "
+                  "join."));
     updateButtons();
     return;
   }
   if (!session_.choosesTypeLibraries()) {
     table_->clear();
-    status_->setText(tr("This engine joins no type libraries."));
+    showStatus(tr("This engine joins no type libraries."));
     updateButtons();
     return;
   }
@@ -182,6 +228,7 @@ void TypeLibrariesView::listed(const QJsonObject &payload) {
   const QString current = table_->currentItem()
                               ? table_->currentItem()->text(LibraryColumn)
                               : QString();
+  const bool firstList = !table_->topLevelItemCount();
   table_->clear();
   int joined = 0;
   QStringList problems;
@@ -235,6 +282,11 @@ void TypeLibrariesView::listed(const QJsonObject &payload) {
         table_->setCurrentItem(item);
       ++joined;
     }
+  // Start with the widths of the translated headings and values, then
+  // respect the user's adjustments across catalogue updates.
+  if (firstList && joined)
+    for (int i = 1; i < Columns; ++i)
+      table_->resizeColumnToContents(i);
   if (!table_->currentItem() && table_->topLevelItemCount())
     table_->setCurrentItem(table_->topLevelItem(0));
   QString text = joined == 1 ? tr("1 type library joins the program's types.")
@@ -246,13 +298,12 @@ void TypeLibrariesView::listed(const QJsonObject &payload) {
             tr("Left out: %1.").arg(removed_.join(QStringLiteral(", ")));
   if (!problems.isEmpty())
     text += QLatin1Char(' ') + problems.join(QStringLiteral(" "));
-  status_->setText(text);
+  showStatus(text);
   updateButtons();
 }
 
 void TypeLibrariesView::failed(const QString &message) {
-  status_->setText(
-      tr("The type libraries could not be listed: %1").arg(message));
+  showStatus(tr("The type libraries could not be listed: %1").arg(message));
   updateButtons();
 }
 
@@ -280,9 +331,15 @@ void TypeLibrariesView::addLibrary() {
   dialog->setObjectName(QStringLiteral("addTypeLibraryDialog"));
   dialog->setWindowTitle(tr("Add a Type Library"));
   auto *layout = new QVBoxLayout(dialog);
-  layout->addWidget(new QLabel(
-      tr("Libraries whose records lay out as the program's:"), dialog));
+  auto *description = new QLabel(
+      tr("Libraries whose records lay out as the program's:"), dialog);
+  description->setProperty("statusLine", true);
+  description->setWordWrap(true);
+  layout->addWidget(description);
   auto *choices = new QTreeWidget(dialog);
+  choices->setItemDelegate(new LibraryDelegate(choices));
+  choices->setSizeAdjustPolicy(
+      QAbstractScrollArea::AdjustToContentsOnFirstShow);
   choices->setObjectName(QStringLiteral("typeLibraryChoices"));
   choices->setColumnCount(3);
   choices->setHeaderLabels({tr("Library"), tr("Data model"), tr("Record ABI")});
@@ -301,13 +358,8 @@ void TypeLibrariesView::addLibrary() {
   }
   if (choices->topLevelItemCount())
     choices->setCurrentItem(choices->topLevelItem(0));
-  // As wide as its three columns, measured with the style sheet's padding:
-  // at the tree's own width hint the last heading was cut short and a scroll
-  // bar crossed the list.  The last column still takes the room that is
-  // left, so a selected row reaches the list's edge; it is sized to its
-  // contents before it stretches again, because a stretching column shrinks
-  // no further than the size it had when it began to, which is Qt's default
-  // of 100 pixels for one that always stretched.
+  // Measure all three columns with the style's padding before giving any
+  // spare width to the name. The model and ABI stay next to each other.
   choices->ensurePolished();
   choices->header()->ensurePolished();
   choices->header()->setStretchLastSection(false);
@@ -316,7 +368,7 @@ void TypeLibrariesView::addLibrary() {
                            2 * choices->frameWidth() +
                            choices->style()->pixelMetric(
                                QStyle::PM_ScrollBarExtent, nullptr, choices));
-  choices->header()->setStretchLastSection(true);
+  choices->header()->setSectionResizeMode(LibraryColumn, QHeaderView::Stretch);
   layout->addWidget(choices, 1);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
@@ -353,13 +405,13 @@ void TypeLibrariesView::removeLibrary() {
 
 void TypeLibrariesView::choose(const QStringList &added,
                                const QStringList &removed) {
-  status_->setText(tr("Reading the program's types again..."));
+  showStatus(tr("Reading the program's types again..."));
   add_->setEnabled(false);
   remove_->setEnabled(false);
   session_.setTypeLibraries(
       added, removed, [this](const QJsonObject &payload) { listed(payload); },
       [this](const QString &, const QString &message) {
-        status_->setText(
+        showStatus(
             tr("The type libraries could not be changed: %1").arg(message));
         updateButtons();
       });

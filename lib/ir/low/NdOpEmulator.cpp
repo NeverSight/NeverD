@@ -39,6 +39,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/MathExtras.h"
@@ -521,8 +522,7 @@ bool NdOpEmulator::storeMemoryBytes(uint64_t Addr,
   const uint16_t Size = static_cast<uint16_t>(Value.size());
   if (!canWriteMemoryBytes(Addr, Size, Wrap32))
     return false;
-  if (!MemStore.contains(Addr) &&
-      static_cast<int>(MemStore.size()) >= limits::kMaxEmulatorStoreEntries) {
+  if (!MemStore.contains(Addr) && MemStore.size() >= StoreLimit) {
     // A dropped store leaves whatever was underneath it visible to the next
     // load of the same address, so it is not a missing write but a wrong read
     // waiting to happen.  The bound stays; what changes is that a caller can
@@ -656,6 +656,61 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
 
+// Take both inputs before writing the result, including a self shuffle.
+// PERMD and PERM2F128 can read across 128-bit lane boundaries.
+static std::vector<uint8_t> shuffleX86Lanes(Intrinsic Id,
+                                            llvm::ArrayRef<uint8_t> Left,
+                                            llvm::ArrayRef<uint8_t> Right,
+                                            unsigned Immediate) {
+  std::vector<uint8_t> Result(Left.size());
+  if (Id == Intrinsic::Permd) {
+    // LowIR carries the index vector first. Each little-endian dword
+    // selects a source word by its low bits.
+    const unsigned Mask = Left.size() / 4 - 1;
+    for (unsigned I = 0; I < Result.size(); I += 4)
+      std::copy_n(Right.begin() + 4 * (Left[I] & Mask), 4, Result.begin() + I);
+    return Result;
+  }
+  if (Id == Intrinsic::Perm2f128) {
+    for (unsigned Half = 0; Half < 2; ++Half) {
+      const unsigned Field = Immediate >> (4 * Half);
+      if (!(Field & 8)) {
+        const auto Source = Field & 2 ? Right : Left;
+        std::copy_n(Source.begin() + 16 * (Field & 1), 16,
+                    Result.begin() + 16 * Half);
+      }
+    }
+    return Result;
+  }
+  for (unsigned Lane = 0; Lane < Result.size(); Lane += 16) {
+    const auto A = Left.slice(Lane, 16);
+    const auto B = Right.slice(Lane, 16);
+    for (unsigned I = 0; I < 16; ++I) {
+      if (Id == Intrinsic::Pshufb) {
+        Result[Lane + I] = B[I] & 0x80 ? 0 : A[B[I] & 15];
+      } else if (Id == Intrinsic::Palignr) {
+        const unsigned Source = Immediate + I;
+        Result[Lane + I] = Source < 16   ? B[Source]
+                           : Source < 32 ? A[Source - 16]
+                                         : 0;
+      } else if (Id == Intrinsic::Shufps) {
+        const unsigned Word = (Immediate >> ((I / 4) * 2)) & 3;
+        Result[Lane + I] = (I < 8 ? A : B)[Word * 4 + I % 4];
+      } else {
+        const bool High =
+            Id == Intrinsic::Unpckhps || Id == Intrinsic::Unpckhpd;
+        const unsigned Width =
+            Id == Intrinsic::Unpckhpd || Id == Intrinsic::Unpcklpd ? 8 : 4;
+        const unsigned Element = I / Width;
+        const unsigned Source =
+            (High ? 8 : 0) + (Element / 2) * Width + I % Width;
+        Result[Lane + I] = (Element & 1 ? B : A)[Source];
+      }
+    }
+  }
+  return Result;
+}
+
 // Keep the target-specific intrinsic tables out of the ordinary scalar path.
 LLVM_ATTRIBUTE_NOINLINE bool
 NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
@@ -665,6 +720,70 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
     switch (Id) {
+    case Intrinsic::X86_SaddSat:
+    case Intrinsic::X86_UaddSat:
+    case Intrinsic::X86_SsubSat:
+    case Intrinsic::X86_UsubSat: {
+      // The lifter emits one operation per byte or word lane.
+      const unsigned Width = Op.Output.Size;
+      if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+          (Width != 1 && Width != 2) || Op.NumInputs != 3 ||
+          Op.Inputs[0].Size != 2 ||
+          Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
+          Op.Inputs[1].Size != Width || Op.Inputs[2].Size != Width ||
+          !knownOperandBytes(Op.Inputs[1], 0, Width) ||
+          !knownOperandBytes(Op.Inputs[2], 0, Width))
+        return false;
+      const llvm::APInt A(Width * 8, readOperand(Op.Inputs[1]));
+      const llvm::APInt B(Width * 8, readOperand(Op.Inputs[2]));
+      const bool Signed =
+          Id == Intrinsic::X86_SaddSat || Id == Intrinsic::X86_SsubSat;
+      const bool Add =
+          Id == Intrinsic::X86_SaddSat || Id == Intrinsic::X86_UaddSat;
+      const auto Result = Add ? (Signed ? A.sadd_sat(B) : A.uadd_sat(B))
+                              : (Signed ? A.ssub_sat(B) : A.usub_sat(B));
+      writeOutput(Op.Output, Result.getZExtValue());
+      return true;
+    }
+    case Intrinsic::Unpcklps:
+    case Intrinsic::Unpckhps:
+    case Intrinsic::Unpcklpd:
+    case Intrinsic::Unpckhpd:
+    case Intrinsic::Pshufb:
+    case Intrinsic::Palignr:
+    case Intrinsic::Permd:
+    case Intrinsic::Perm2f128:
+    case Intrinsic::Shufps: {
+      const bool HasImmediate = Id == Intrinsic::Palignr ||
+                                Id == Intrinsic::Shufps ||
+                                Id == Intrinsic::Perm2f128;
+      const unsigned Width = Op.Output.Size;
+      if ((Id == Intrinsic::Permd && Width == 16) ||
+          (Id == Intrinsic::Perm2f128 && Width != 32))
+        return false;
+      if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+          (Width != 16 && Width != 32 && Width != 64) ||
+          Op.NumInputs != (HasImmediate ? 4 : 3) || Op.Inputs[0].Size != 2 ||
+          Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
+          (HasImmediate && (!Op.Inputs[3].isConst() || Op.Inputs[3].Size != 1 ||
+                            Op.Inputs[3].Offset > UINT8_MAX)))
+        return false;
+      for (const auto &V : {Op.Inputs[1], Op.Inputs[2]})
+        if (V.Size != Width || (!V.isReg() && !V.isTemp()) ||
+            !knownOperandBytes(V, 0, Width))
+          return false;
+      writeOutputBytes(Op.Output,
+                       shuffleX86Lanes(Id, readOperandBytes(Op.Inputs[1]),
+                                       readOperandBytes(Op.Inputs[2]),
+                                       HasImmediate ? Op.Inputs[3].Offset : 0));
+      return true;
+    }
     case Intrinsic::RISCVHPMRead:
       return executeRISCVHPMCounter(Op);
 #define NEVERD_RISCV_COUNTER(Name, ...)                                        \
@@ -1038,6 +1157,7 @@ bool NdOpEmulator::stepWithState(
       case X86SystemStateKind::ShadowTokenCarry:
       case X86SystemStateKind::ShadowSave:
         return executeIntrinsic(Op);
+      case X86SystemStateKind::LockedLogic:
       case X86SystemStateKind::Enqueue:
       case X86SystemStateKind::DirectStore:
       case X86SystemStateKind::DirectStore64B:
@@ -1297,6 +1417,8 @@ bool NdOpEmulator::stepWithState(
   case NdOp::FLOAT_ABS:
   case NdOp::FLOAT_SQRT:
   case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
     return executeFloatArith(Op);
 
   case NdOp::FLOAT_INT2FLOAT:

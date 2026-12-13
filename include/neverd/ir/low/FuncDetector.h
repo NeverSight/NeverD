@@ -36,13 +36,19 @@ class NoReturnTargetIndex;
 namespace func_detect_detail {
 struct Cancellation;
 struct AArch64EntryProofs;
-}
+} // namespace func_detect_detail
 
 class FuncDetector {
 public:
   /// Detect function entry points from the binary image.
   std::vector<std::pair<va_t, std::string>> detect(const BinaryImage &Img,
                                                    Decoder &Dec);
+
+  /// Add address-only leaf callbacks of the selected Windows ARM64
+  /// functions for source analysis. Does not register native entries.
+  static void addWindowsArm64Callbacks(
+      const BinaryImage &Img, Decoder &Dec,
+      std::vector<std::pair<va_t, std::string>> &Functions);
 
   /// The same discovery with cooperative cancellation. The probe may run on
   /// scan workers: it must be thread-safe, nonblocking and nonthrowing. A

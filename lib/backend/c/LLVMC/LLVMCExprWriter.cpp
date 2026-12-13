@@ -4137,13 +4137,19 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
           VectorGatherConsumer ? VectorGatherConsumer : EmittingInstruction);
       return renderInline(*Insert);
     }
-    if (!VectorGatherConsumer)
+    // A shared producer can be emitted on several arms. Render it in
+    // its own context so that caching remains independent of the caller
+    // and repeated diamonds still share their expansion.
+    llvm::SaveAndRestore<const llvm::SelectInst *> Scope(EmittingSelect);
+    if (EmittingSelect && !V->hasOneUse())
+      EmittingSelect = nullptr;
+    if (!VectorGatherConsumer && !EmittingSelect)
       if (auto It = InlineCache.find(V); It != InlineCache.end())
         return It->second;
     auto *Inst = llvm::dyn_cast<llvm::Instruction>(V);
     if (Inst) {
       auto Expr = renderInline(*Inst);
-      if (!VectorGatherConsumer)
+      if (!VectorGatherConsumer && !EmittingSelect)
         InlineCache[V] = Expr;
       return Expr;
     }
@@ -4977,16 +4983,19 @@ std::string LLVMCWriter::selectExpr(const llvm::SelectInst &Select) {
   // Assigned, inlined and constant-condition selects have the same LLVM
   // result type. A frame address's pointer spelling cannot change that type
   // or make C choose pointer arithmetic for an integer arm.
-  auto Arm = [&](const llvm::Value *Value) {
+  auto Arm = [&](bool Taken) {
+    const auto *Value = Taken ? Select.getTrueValue() : Select.getFalseValue();
+    llvm::SaveAndRestore<const llvm::SelectInst *> Scope(
+        EmittingSelect, DeferredUnknownFlags.empty() ? nullptr : &Select);
+    llvm::SaveAndRestore<bool> Which(EmittingTrueArm, Taken);
     return Select.getType()->isIntegerTy() ? integerPointerOperandStr(Value)
                                            : valueStr(Value);
   };
   if (auto Condition = foldImmediate(Select.getCondition());
       Condition && (*Condition == "0" || *Condition == "1"))
-    return Arm(*Condition == "1" ? Select.getTrueValue()
-                                 : Select.getFalseValue());
-  return valueStr(Select.getCondition()) + " ? " + Arm(Select.getTrueValue()) +
-         " : " + Arm(Select.getFalseValue());
+    return Arm(*Condition == "1");
+  return valueStr(Select.getCondition()) + " ? " + Arm(true) + " : " +
+         Arm(false);
 }
 
 std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {

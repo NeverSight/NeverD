@@ -29,14 +29,25 @@ inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;
 
-/// One table of short x64 integer lifts per reading. A second slot keeps
+/// Chunks kept for the next function on each worker. The active walk
+/// can still grow to the full instruction limit.
+inline constexpr size_t kRetainedWalkChunks = 4;
+
+/// One table of short integer lifts per reading. The 32-bit decoder uses
+/// a smaller table for exact encodings only. A second slot keeps
 /// a hash collision from excluding a common encoding for the entire read.
+inline constexpr unsigned kX86TemplateIndexBits = 10;
 inline constexpr unsigned kX64TemplateIndexBits = 14;
 inline constexpr size_t kX64TemplateWays = 2;
 
 /// Bound each copy by the size of a scalar operation and its flag writes.
 /// Longer sequences still lift normally without occupying a slot.
 inline constexpr size_t kMaxX64TemplateOps = 20;
+
+/// Liveness of a shared scalar lift, indexed locally on each worker.
+/// Recomputing one or two operations costs less than recording their use.
+inline constexpr size_t kScalarLivenessSlots = 1024;
+inline constexpr size_t kMinScalarLivenessOps = 3;
 
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
@@ -62,6 +73,10 @@ inline constexpr size_t kMaxIndependentViewFunctions = 16;
 /// Slots the index of a function's values starts with; a power of two. The
 /// index doubles as a function needs more.
 inline constexpr size_t kInitialValueIndexSlots = 1024;
+
+/// Keep a worker's usual value storage across functions. A small walk
+/// following a large one can give back both the nodes and their index.
+inline constexpr size_t kRetainedValueNodes = 4096;
 
 /// Bytes of a register file found by table: the cell of each byte below
 /// this is looked up directly, and a byte above it among the cells' ranges.
@@ -134,6 +149,9 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80;
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
+/// Bound the number of call and equation pairs visited across rounds
+/// when the linear stack cleanup rules leave coupled amounts.
+inline constexpr size_t kMaxStackConstraintVisits = size_t{1} << 20;
 /// Blocks followed past a call to find whether what comes after it reads a
 /// floating value the call left on x87's register stack. A compiler uses
 /// the value within a few blocks of the call; a path still unread past
@@ -143,6 +161,10 @@ inline constexpr unsigned kMaxStackResultBlocks = 64;
 /// a call carries. A compiler passes such a result on as it is, or a few
 /// operations from it; an argument made of more says nothing of one.
 inline constexpr unsigned kMaxPassedResultNodes = 64;
+
+/// Visits shared by both operands while simplifying one byte slice.
+/// Beyond this bound a SUBBYTES node keeps the exact operation.
+inline constexpr unsigned kMaxByteSliceNodes = 128;
 
 /// Operations looked through in each choice by a condition for choices by
 /// the same condition, which it makes as the condition holds there. A run

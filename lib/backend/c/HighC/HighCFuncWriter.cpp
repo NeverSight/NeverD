@@ -6497,6 +6497,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   AvailabilityFlow.reset();
   AvailabilityPoints.clear();
   AvailabilityValues.clear();
+  SelectTests.clear();
   AssignedNames.clear();
   CtorSourceNames.clear();
   CxxThrowPrints.clear();

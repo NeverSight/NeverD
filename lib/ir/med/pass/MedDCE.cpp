@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../X86/I386RegisterSetup.h"
 #include "../abi/MedABIPassDetail.h"
 
 #include "neverd/Limits.h"
@@ -308,11 +309,18 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     Covered.clear();
     for (int J = Before; J >= 0; --J) {
       uint8_t &Facts = OpFacts[opIndex(Block, J)];
-      if ((Facts & Walked) ||
-          (endsSetup(Block, J) &&
-           !(DirectCall && TargetArch == Arch::X86 &&
-             x86LockedMemoryPreservesRegisters(Block.Ops[J], TargetArch))))
+      if (Facts & Walked)
         break;
+      if (endsSetup(Block, J)) {
+        if (!DirectCall || TargetArch != Arch::X86)
+          break;
+        const auto Effect = i386SetupEffect(Block.Ops[J]);
+        if (Effect == I386Setup::Barrier ||
+            (!LinuxCalls && Effect == I386Setup::String))
+          break;
+        if (Effect == I386Setup::String)
+          Covered[x86reg::RCX] = 4;
+      }
       Facts |= ParamWritesWalked | (DirectCall ? DirectParamWritesWalked : 0);
       const MedOp &Prev = Block.Ops[static_cast<size_t>(J)];
       if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0 &&

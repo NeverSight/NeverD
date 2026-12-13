@@ -92,7 +92,7 @@ In logical pixels, which Qt scales for the screen.
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
 | Corners | 3 for fields, push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
-| Push button | Padding 4 by 14, or 4 by 9 on flat commands; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
+| Push button | Padding 4 by 14, 4 by 9 on flat commands, 4 by 4 in the inspector and comparison pair strips; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
@@ -566,10 +566,19 @@ rules below do, not from taste.
 
 - Let only the main action carry a solid fill at rest. In Plugin manager,
   keep **Import plugin…** in the accent. Pair the other commands with themed
-  icons and keep their translated verbs. Set those push buttons flat before
-  layout; let the row wrap. Do not turn off keyboard focus or make them
-  tool buttons. A separate **Browse…** or **Close** keeps `ButtonBorder` on
-  the window surface, even when it has an icon.
+  icons and keep their translated verbs. Use `styleCommandButton` from
+  `WorkbenchStyle.h` for a flat push button with a themed icon. Keep the
+  button's role, focus policy and menu. In a button box, style individual
+  actions such as **Next page**, not the whole footer: **Close** keeps
+  `ButtonBorder`, as does a standalone **Browse…**.
+- Check the commands that appear only after a comparison completes, in the
+  version graph's inner tabs and on a second Object Inspector page. Let the
+  icon use horizontal padding in dense rows, not the height of the target.
+  Keep the comparison groups together, the page count readable and the
+  release grid's full-width hit areas. Mirror Previous and Next in RTL.
+  At small fonts an icon can set the height of the whole row. Give paired
+  actions the same icon metrics, as in the region inspector, and verify
+  the gutter to the next pane without changing its spacing.
 - `pushButtonFace` in `WorkbenchStyle.cpp` paints the feedback. Keep a flat
   command transparent at rest and when disabled. High contrast retains the
   target outline and uses `ButtonHoverBorder` under the pointer. Use
@@ -942,16 +951,16 @@ Commands and forms:
   last column takes what room is left. Cross references gave the type of a
   reference, one letter, the 24 digits of `Text`, and the address after it
   ended in an ellipsis; the type takes `Letter`, 3 digits.
-- A `QTreeWidget` in a dialog hints 256 pixels whatever its columns. Add a
-  Type Library opened narrower than its three headings, with a scroll bar
-  across the list; it sets the tree's minimum width from the header's
-  length. A last section that stretches never shrinks below the size it had
-  when it began to stretch, which is Qt's default of 100 pixels for a tree's
-  header, so the list turns the stretch off, sizes every column to its
-  contents, takes its minimum width, and turns the stretch on again. Leaving
-  the stretch off instead ends the last column, and a selected row's
-  highlight, a scroll bar's width before the list's edge: check that the
-  header's length equals the viewport's width, not that it is at most that.
+- In **Type libraries**, let the name use the spare width but never less
+  than its contents. Keep the supporting fields in `SecondaryText` and the
+  counts aligned with their headings. At narrow dock widths allow horizontal
+  scrolling, not a collapsed name. Test wide → narrow → wide and a refresh.
+- **Add a Type Library** must fit all three columns on first show. Polish
+  the tree and header, disable last-section stretch and measure the content
+  before setting the minimum width including the frame and scrollbar.
+  Stretch the name, not the ABI. With and without a resize, compare the
+  header's length to the viewport's width for equality. A shorter header
+  cuts off the highlight even when every heading fits.
 - A report of JSON reads in the code font (`Theme::codeFont`), as evidence
   panes do; Validate scalar returns printed it in the interface font.
 
@@ -1052,8 +1061,7 @@ strings in eleven languages:
   windows do not.
 - "1 bytes" in the structure offset picker.
 - x87 support's rows are 30 pixels high and the tree lists' 22.
-- Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
-  last column ends at the last heading.
+- Region hypotheses' two tables start 6 pixels apart.
 
 The Windows menu follows creation order. Check the Alt+digit targets when
 comparing layouts; disk space and recent-file times can legitimately change
@@ -1093,6 +1101,14 @@ replacement and deletion with Cancel as the default.
 
 ### Previewing appearance and reading type counts
 
+- In General, keep Appearance, Pseudocode and Opening files distinct with
+  small themed icons and headings, not three boxes. Leave one dialog margin
+  between groups and the usual spacing within each. Keep the byte count at
+  its natural width beside the prefix option, with the number label still
+  attached to the spin box. Use the layout's minimum, not just the title
+  bar's. Check the longest translations in both directions and shrink both
+  dimensions at once: a fully visible label can still sit beside a field
+  compressed to half its height.
 - Use the same short listing in Colors, General and Code font. Take the
   candidate colors from the workbench's role table, including selection
   text and current-line outlines in high contrast. Resolve System against
@@ -1101,9 +1117,15 @@ replacement and deletion with Cancel as the default.
   Never change the application theme, the open file or saved settings to draw
   a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
   preserve the address suffix when the full prefix would crowd out the text.
-- Preserve the Qt font picker's writing-system sample and buttons. Keep the
-  listing left to right in mirrored dialogs. At large sizes, keep the actual
-  font size and show fewer complete rows rather than resizing the dialog.
+- Caption the listing in Colors and Code font with its accessible name.
+  Preserve the Qt font picker's separate writing-system sample and buttons.
+  Leave a gap between the font fields and lists. Measure the change in the
+  grid's size hint when adding the preview and gaps; add that height to the
+  opening size so the lists keep their rows. Check the narrowest size too:
+  the style and the end of each address should still be legible.
+  Keep the listing left to right in mirrored dialogs. At large sizes, keep
+  the actual font size and show fewer complete rows rather than resizing
+  the dialog.
 - In Local Types, keep the filtered count, range and skipped imports visible.
   Program-wide sources and the data model belong behind an accessible info
   button. Test it with Space, a page change, a single result, an empty
@@ -1183,11 +1205,28 @@ replacement and deletion with Cancel as the default.
 
 ### Filtered lists and previews
 
+- Use `makeFilterEdit` for a dedicated list filter. It shares the command
+  center's 12 px lens and 6 px gap. The lens is painted, not a leading
+  action: no click interception, tab stop or new shortcut. Mirror the text
+  margin on direction changes, keep Qt's clear button at the trailing end
+  and use `PlaceholderText` in every theme. Check an empty query, mixed
+  scripts and a long query in a narrow pane. A path or expression editor
+  is not a list filter, even if it has a clear button.
 - Put noninteractive feedback on the viewport with `emptyStateLabel`, not
   in a selectable result. Do not cover a header, move keyboard focus or
   manufacture a default action. Give search fields a clear button, including
   comparison, version history and model search. Do not apply it to every
   form field. Clearing the model search must not start a scan.
+- **Structure offset** and **Convert to struct `*`** share `TypePickerDialog`.
+  Invalidate an old result as soon as the filter changes, before the
+  debounce. Guard the default button, Return in the filter and activation
+  in the list. With no matches, replace both result panes with one hint
+  without taking focus from the filter or resetting the splitter. Clear
+  the query and check that the last type is selected by name, its preview
+  is back and Apply is usable again. In Arabic, check a partially matched
+  identifier such as `_LIST_ENTRY`: paint its runs in one left-to-right
+  direction, and keep the signs of offsets and pointer stars on the
+  correct side in the evidence table.
 - In Plugin manager, the selected item must be visible. With zero results
   forget the current item and hide its details, but remember the stable ID
   for restoration. Disable item actions, not Import. Test filtering to zero,
@@ -1195,7 +1234,10 @@ replacement and deletion with Cancel as the default.
   installation from a search that found nothing. Give spare column width
   to the plugin name. In the details, keep saved intent and the current
   activation side by side, then any diagnostic, before a long path or
-  registration counts. Keep paths selectable as plain text.
+  registration counts. Keep paths selectable as plain text. Use
+  `SecondaryText` for the version, ID and runtime counts, not for the
+  activation or diagnostic. Refresh the extra selections, not the
+  transcript, when the theme changes.
 - Check **Analysis queries** at the height of a bottom dock, not just as a
   full window. Give each query one row. Keep its name ahead of the group
   and kind, with both available on hover and to assistive technology. Drop
@@ -1210,10 +1252,23 @@ replacement and deletion with Cancel as the default.
   responses before the typing delay, including on clear. Check ↓ then ↑,
   both arrival orders of name and preview replies, and a saved jump.
   A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
+  With no history or name matches, hide the unused list and give the
+  preview its width. Distinguish an empty history, a miss, and a resolved
+  expression without suggestions. Keep the user's divider position when
+  the list returns. Keep the input an expression editor, not a list filter.
+- The five Jump dialogs share a destination in the button row. Use the
+  command glyph and a selectable address in the code font, left to right
+  even in Arabic. Leave it out until an address is known. In the function,
+  name, entry and segment pickers, the address and **Jump** must follow
+  the same row. Editing a filter invalidates both before the next results
+  arrive. Try Return on the old row during the delay, a miss, clearing the
+  filter and navigating by keyboard. Do not give segments a filter.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
-  switching. Let the action name take the extra width, not the scope.
+  switching. Lead with the filter, put the list-priority note in the
+  wrapping footer beside the count and keep scope in secondary ink. Let
+  the action name take the extra width, not the scope.
   Paint a quiet dash for a missing key but keep the localized word
   **Unassigned** in the model, filter and tooltip. Check a narrow window,
   RTL and zero results.

@@ -6,6 +6,9 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -592,6 +595,55 @@ BinaryImage thumbThunkImage(std::vector<uint8_t> Code, const char *Imported,
   scanImportThunks(Img);
   EXPECT_EQ(Img.ImportStubIndices.count(Text), 1u);
   return Img;
+}
+
+TEST(ARM32WindowsTermination, OnlyTheWindowsThumbFastFailEndsItsCaller) {
+  constexpr va_t Entry = 0x401010;
+  struct Example {
+    std::vector<uint8_t> Trap;
+    BinaryFormat Format;
+    bool Stops;
+    bool Relocatable = false;
+  };
+  for (const Example &E :
+       {Example{{0xfb, 0xde}, BinaryFormat::COFF, true},
+        Example{{0xfb, 0xde}, BinaryFormat::COFF, false, true},
+        Example{{0xfe, 0xde}, BinaryFormat::COFF, false},
+        Example{{0xfa, 0xde}, BinaryFormat::COFF, false},
+        Example{{0xf0, 0xf7, 0xfb, 0xa0}, BinaryFormat::COFF, false},
+        Example{{0xfb, 0xde}, BinaryFormat::ELF, false},
+        Example{{0x08, 0xbf, 0xfb, 0xde}, BinaryFormat::COFF, false}}) {
+    SCOPED_TRACE(testing::PrintToString(E.Trap));
+    std::vector<uint8_t> Code(16);
+    Code.insert(Code.end(), E.Trap.begin(), E.Trap.end());
+    Code.insert(Code.end(), {0x70, 0x47}); // bx lr
+    auto Img = thumbThunkImage(Code, "__acrt_iob_func", Entry, "check");
+    Img.Format = E.Format;
+    Img.IsRelocatable = E.Relocatable;
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    CFGBuilder Builder;
+    const auto Low = Builder.build(Img, Dec, Entry);
+    ASSERT_FALSE(Low.Blocks.empty());
+    EXPECT_EQ(lowFunctionNeverReturns(Low, Arch::ARM), E.Stops);
+    InternalNoReturnIndex Index(Img, nullptr, nullptr, nullptr, nullptr);
+    EXPECT_EQ(Index.neverReturns(Entry, 0), E.Stops);
+    if (!E.Stops)
+      continue;
+    EXPECT_TRUE(
+        llvm::toString(validateLowInstructionBoundaries(
+                           Low, LowInstructionBoundaryRequirement::Required))
+            .empty());
+    auto Changed = Low.Blocks.front();
+    ASSERT_EQ(Changed.Ops.size(), 2u);
+    Changed.Ops.front().Inputs[0] = NdVar::address(Entry, 4);
+    EXPECT_FALSE(
+        llvm::toString(validateLowInstructionBoundaries(Changed)).empty());
+    Changed = Low.Blocks.front();
+    Changed.Ops.back().Inputs[1] = NdVar::cst(0xfe, 2);
+    EXPECT_FALSE(
+        llvm::toString(validateLowInstructionBoundaries(Changed)).empty());
+  }
 }
 
 /// The UCRT's header declaration of `__stdio_common_vfprintf`, which a

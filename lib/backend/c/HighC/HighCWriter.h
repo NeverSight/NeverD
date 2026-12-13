@@ -2144,6 +2144,8 @@ public:
   std::optional<c_availability::Graph> AvailabilityFlow;
   llvm::DenseMap<const HighStmt *, c_availability::Point> AvailabilityPoints;
   llvm::StringMap<c_availability::Value> AvailabilityValues;
+  llvm::DenseMap<const HighExpr *, c_availability::Predicate> SelectTests;
+  std::optional<c_availability::Predicate> SelectedArm;
   /// Names that appear as assign destinations in this function.
   std::set<std::string> AssignedNames;
   /// Temps assigned a pointer/string/frame address (copy/string ctor src).

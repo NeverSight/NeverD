@@ -2,7 +2,22 @@
 
 #include <QProxyStyle>
 
+class QLineEdit;
+class QPushButton;
+
 namespace neverd::gui {
+
+/// The same magnifier leads the command center and list filters.
+void paintSearchLens(QPainter &painter, qreal left, qreal middle,
+                     const QColor &ink);
+
+/// A list filter, with a passive leading magnifier and Qt's trailing clear
+/// button. Ordinary form fields, even clearable ones, stay plain.
+QLineEdit *makeFilterEdit(QWidget *parent);
+
+/// An icon and a verb identify a secondary command in a strip. Keep the
+/// existing button, including its text, menu, shortcuts and Return behavior.
+void styleCommandButton(QPushButton &button, const QString &iconName);
 
 /// The workbench's widget style: Fusion, which renders the palette faithfully
 /// on every platform, with keyboard cues as on Windows and GNOME.  Menus,

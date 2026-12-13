@@ -90,6 +90,13 @@ bool MedLLVMEmitter::emitARMException(const MedOp &Op, Intrinsic IC,
       auto *AsmFnTy = llvm::FunctionType::get(VoidTy, {}, false);
       auto *IA = llvm::InlineAsm::get(AsmFnTy, AsmStr, "~{memory}", true);
       auto *Instruction = Builder.CreateCall(IA, {});
+      // A terminal UDF already ends this path. Prevent the missing-successor
+      // fallback from adding a second trap in an otherwise returning function.
+      if (IC == I::ArmUdf && Op.DoesNotReturn) {
+        Instruction->setDoesNotReturn();
+        Builder.CreateUnreachable();
+        return true;
+      }
       // UDF raises a hardware fault. The SEH range markers protect it in
       // printed C. The inline assembly cannot unwind as a function call,
       // and it can resume if the handler advances the saved PC.

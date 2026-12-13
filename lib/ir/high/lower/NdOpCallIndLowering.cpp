@@ -323,7 +323,8 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
   if (high_detail::appendAnalysisX87Call(Func, CurOp, [&](const MedVar &Value) {
         return medvarToExpr(Value);
       })) {
-    CallOutputs.insert({CurOp.Output.Id, CurOp.Output.SSAVer});
+    if (CurOp.Output.Id >= 0 && CurOp.Output.Size)
+      CallOutputs.insert(varKey(CurOp.Output));
     return;
   }
   HighStmt S;
@@ -459,8 +460,10 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
       S.Val = HighExpr::makeBitCast(S.Val,
                                     NdType::makeInt(CurOp.Output.Size, false));
     }
+    // A void call has the same sentinel id as literals. Registering it
+    // would turn every subsequent stored constant into a phantom SSA name.
+    CallOutputs.insert(varKey(CurOp.Output));
   }
-  CallOutputs.insert({CurOp.Output.Id, CurOp.Output.SSAVer});
   if (S.Kind == StmtKind::Call)
     S.CallExpr = Call;
   Func.Body.push_back(std::move(S));

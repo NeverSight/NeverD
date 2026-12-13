@@ -72,18 +72,72 @@ def fixtures(root: Path, arch: str):
                     yield name, files
 
 
-def observe(root: Path, arch: str, results: list) -> None:
+def stage(root: Path, arch: str, name: str, files: list[Path], directory: Path,
+          *, verify: bool = False, runtime_root: Path | None = None) -> dict:
+    record = {"arch": arch, "image": files[0].relative_to(root).as_posix(), "sha256": {}}
+    # xframe loads its unsuffixed DLL from the executable's directory.
+    inputs = [(p, name + ".exe" if p == files[0] else "xframe_eh_dll.dll") for p in files]
+    if runtime_root is not None:
+        # Both machines import the same filename. A shared PATH can resolve
+        # the other architecture's runtime before the right one.
+        runtime = runtime_root / arch / "vcruntime140.dll"
+        inputs.append((runtime, runtime.name))
+    for path, filename in inputs:
+        if machine(path) != MACHINES[arch]:
+            raise ValueError(f"wrong machine for {path}")
+        target = directory / filename
+        if not verify:
+            shutil.copyfile(path, target)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        if digest != hashlib.sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f"fixture mismatch for {path}")
+        record["sha256"][target.name] = digest
+    return record
+
+
+def export_arm32(root: Path, directory: Path) -> None:
+    """Prepare a fresh capture kit for a machine without Python."""
+    directory.mkdir(parents=True)
+    commands = ["@echo off", "setlocal EnableExtensions DisableDelayedExpansion",
+                'cd /d "%~dp0" || exit /b 1', "mkdir results || exit /b 1",
+                "ver >results\\host.txt", "set PROCESSOR_ARCHITECTURE >>results\\host.txt"]
+    for index, (name, files) in enumerate(fixtures(root, "arm")):
+        folder = directory / str(index)
+        folder.mkdir()
+        stage(root, "arm", name, files, folder)
+        # Names come from the fixed fixture matrix. Never interpolate a user path.
+        commands.extend([f"echo Running {index} {name}",
+                         f"cd {index} || exit /b 1",
+                         f".\\{name}.exe >..\\results\\{index}.out 2>..\\results\\{index}.err",
+                         f">..\\results\\{index}.rc echo %errorlevel%",
+                         "cd .. || exit /b 1"])
+    commands.append("echo Capture complete. Verify the directory on the build host.")
+    (directory / "run.cmd").write_bytes(("\r\n".join(commands) + "\r\n").encode("ascii"))
+
+
+def collect_arm32(root: Path, directory: Path) -> dict:
+    """Validate the bytes and transcripts, without attesting the execution host."""
+    observations = []
+    results = directory / "results"
+    for index, (name, files) in enumerate(fixtures(root, "arm")):
+        record = stage(root, "arm", name, files, directory / str(index), verify=True)
+        result = {"exit_code": int((results / f"{index}.rc").read_text(encoding="ascii")),
+                  "stdout": (results / f"{index}.out").read_text(encoding="ascii"),
+                  "stderr": (results / f"{index}.err").read_text(encoding="ascii")}
+        try:
+            record["cases"] = check_result(name, result)
+        except ValueError as error:
+            raise ValueError(f"{record['image']}: {error}") from error
+        record["result"] = result
+        observations.append(record)
+    return {"evidence": "offline transcripts", "observations": observations}
+
+
+def observe(root: Path, arch: str, results: list, runtime_root: Path | None = None) -> None:
     for name, files in fixtures(root, arch):
-        record = {"arch": arch, "image": files[0].relative_to(root).as_posix(), "sha256": {}}
-        results.append(record)
-        # LoadLibraryExW in xframe requests the unsuffixed DLL from the EXE directory.
         with tempfile.TemporaryDirectory() as directory:
-            for path in files:
-                if machine(path) != MACHINES[arch]:
-                    raise ValueError(f"wrong machine for {path}")
-                target = Path(directory) / (name + ".exe" if path == files[0] else "xframe_eh_dll.dll")
-                shutil.copyfile(path, target)
-                record["sha256"][target.name] = hashlib.sha256(target.read_bytes()).hexdigest()
+            record = stage(root, arch, name, files, Path(directory), runtime_root=runtime_root)
+            results.append(record)
             result = run_image(Path(directory) / f"{name}.exe", [], os.environ.copy(), 30)
             record["result"] = result
             try:
@@ -96,9 +150,31 @@ def observe(root: Path, arch: str, results: list) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="pinned corpus/windows-eh/msvc directory")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, help="JSON report (required except for export)")
+    offline = parser.add_mutually_exclusive_group()
+    offline.add_argument("--export-arm32", type=Path, metavar="NEW_DIR",
+                         help="stage the pinned programs and run.cmd for a Windows ARM32 target")
+    offline.add_argument("--collect-arm32", type=Path, metavar="DIR",
+                         help="verify a returned kit and transcripts without claiming a native run")
     parser.add_argument("--require-arm32", action="store_true")
+    parser.add_argument("--runtime-root", type=Path,
+                        help="stage <root>/<arm or aarch64>/vcruntime140.dll beside each native test")
     args = parser.parse_args()
+    if args.runtime_root and (args.export_arm32 or args.collect_arm32):
+        parser.error("--runtime-root requires direct execution on Windows")
+    if args.require_arm32 and (args.export_arm32 or args.collect_arm32):
+        parser.error("--require-arm32 requires direct execution on Windows")
+    if args.export_arm32:
+        if args.output:
+            parser.error("--output is only for verification")
+        export_arm32(args.root, args.export_arm32)
+        return 0
+    if not args.output:
+        parser.error("--output is required for verification")
+    if args.collect_arm32:
+        report = collect_arm32(args.root, args.collect_arm32)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        return 0
     host = native_machine()
     arches = profiles(host, host == MACHINES["aarch64"] and supports_arm32())
     print(f"Windows {platform.version()}, native {host:#x}, executable profiles {arches}")
@@ -107,7 +183,7 @@ def main() -> int:
               "arm32_supported": "arm" in arches, "observations": results}
     try:
         for arch in arches:
-            observe(args.root, arch, results)
+            observe(args.root, arch, results, args.runtime_root)
         if "arm" not in arches:
             print("ARM32 execution unavailable on this host")
             if args.require_arm32:

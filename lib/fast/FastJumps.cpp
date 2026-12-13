@@ -1395,6 +1395,12 @@ bool Resolver::codeOffsets(Value Destination, ResolvedJump &Jump) {
 void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   const Statement &S = Body.Statements[Index];
   Jump.Statement = Index;
+  // A direct transfer with symbolic cleanup is already classified. It
+  // has no computed operand to resolve and no proven call contract.
+  if (S.Jump == JumpKind::Runtime) {
+    Jump.Kind = JumpKind::Runtime;
+    return;
+  }
   Jump.Kind = JumpKind::Unresolved;
   CalleeSteps = 0;
   FromCallClobber = false;

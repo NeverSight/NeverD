@@ -1,0 +1,161 @@
+"""Exercise neverd-fast-check against small generated x64 ELF images."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+
+def executable(code: bytes, writable: bool = False, base: int = 0x400000) -> bytes:
+    """An executable entry with a separate optional zero-filled data page."""
+    header = struct.pack(
+        "<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 62, 1, base + 0x1000,
+        64, 0, 0, 64, 56, 1 + writable, 0, 0, 0,
+    )
+    size = 0x1000 + len(code)
+    text = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, size, size, 0x1000)
+    data = b""
+    if writable:
+        data = struct.pack(
+            "<IIQQQQQQ", 1, 6, 0x2000, base + 0x2000, base + 0x2000,
+            0x1000, 0x1000, 0x1000,
+        )
+    image = (header + text + data).ljust(0x1000, b"\0") + code
+    return image.ljust(0x3000, b"\0") if writable else image
+
+
+CHECKER = os.environ.get("NEVERD_FAST_CHECK") or shutil.which("neverd-fast-check")
+
+
+@unittest.skipUnless(CHECKER, "set NEVERD_FAST_CHECK to the built checker")
+class FastCheckTests(unittest.TestCase):
+    def run_blocks(self, source, *options, writable=False, base=0x400000):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "block-fixture.elf"
+            image.write_bytes(executable(bytes.fromhex(source) + b"\xc3", writable, base))
+            result = subprocess.run(
+                [CHECKER, "--only", f"{base + 0x1000:x}", "--trials", "2", *options, image],
+                check=True, text=True, stdout=subprocess.PIPE,
+            ).stdout
+        self.assertIn("mismatching blocks 0", result)
+        return result
+
+    def check(self, source, *options, writable=False):
+        result = self.run_blocks(source, *options, writable=writable)
+        self.assertIn("functions evaluated 1, refused 0; blocks 1,", result)
+        return result
+
+    def test_edges_are_separate_from_data(self):
+        jump = self.run_blocks("eb00")
+        self.assertIn("verified direct jumps without data 1", jump)
+        self.assertIn("values compared 2;", jump)  # Only the two return trials.
+        branch = self.run_blocks("74019090")
+        self.assertIn("verified nop fallthroughs without data 1", branch)
+        self.assertIn("blocks 3, checked 3, skipped 0", branch)
+
+    def test_incomplete_walk(self):
+        # A far transfer depends on a runtime selector. Check the other arm.
+        result = self.run_blocks("7403 ff6808 b801000000")
+        self.assertIn("partial walks with isolated gaps 1", result)
+        self.assertIn("blocks 3, checked 2, skipped 1", result)
+        self.assertIn("an unlifted terminal instruction", result)
+        # A gap on its own has no independently checkable block.
+        self.assertIn("functions evaluated 0, refused 1", self.run_blocks("ff6808"))
+
+    def test_values(self):
+        # Every fixture ends in a return appended by check().
+        for code in [
+            "0f1007 0f1106 488b4608",  # Store a vector and read its high half.
+            "0f1007 0f14c0 0f1106",  # Interleave the low lanes in place.
+            "88cc 0fb6c4",  # Overwrite and read AH.
+            "488b07 488b00",  # Read through a pointer.
+            "65488b0425 30000000",  # Thread-local load.
+            "f0480fc107 488b07",  # Atomic add, then reload.
+            "f048830f01 488b07",  # Atomic OR, then reload.
+            "f048832700 0f94c0 488b07",  # Atomic AND, then use ZF and reload.
+            "f0480fb10f 488b07",  # Compare-exchange, then reload.
+            "488b07 f0480fb10f 488b07",  # Successful compare-exchange.
+            "f30f1007 f30f584704 f30f1106",  # Scalar float add and store.
+            "f30f5ac0 0f5bc0",  # Widen one lane before a packed conversion.
+            "f20f5ac0 0f5bc0",  # Narrow one lane before a packed conversion.
+            "0f2ec1 0f92c0 0fb6c0",  # Compare, then read carry.
+            "0f2ec1 0f9ac0 0fb6c0",  # Compare, then read unordered parity.
+            "0f2807 0f2906",  # Aligned vector load and store.
+            "c5f976c0 c4e2f98e0f 488b4708",  # Both masked qwords are stored.
+            "488907 c5f9efc0 c4e2798e0f 488b07",  # No active lanes, read the prior word.
+            "31 FF c5f9efc0 c4e2798e0f",  # No active lane touches the null address.
+            "31d2 89c8 bb07000000 f7f3",  # Unsigned division by seven.
+            "660fdcc1 0f1107",  # Saturating addition of unsigned byte lanes.
+        ]:
+            with self.subTest(code=code):
+                result = self.check(code)
+                self.assertRegex(result, r"checked 1, skipped 0; values compared [1-9]")
+
+    def test_ordered_string_transfers(self):
+        for code in [
+            "b904000000 f348a5 488b47f8",  # Four words, then read back.
+            "b904000000 f3aa",  # Fill with the low byte.
+            "b900000000 bf00000000 be00000000 f3a4",  # No access for zero count.
+            "488d7e01 b904000000 f3a4 488b06",  # Overlapping ranges.
+            "0fae1f 0fae17 8b07",  # Store, reload and read MXCSR.
+        ]:
+            with self.subTest(code=code):
+                self.assertRegex(self.check(code), r"checked 1, skipped 0; values compared [1-9]")
+        # An invalid destination and an unbounded count fail explicitly.
+        for code in ["bf00000000 b901000000 f3aa", "b9ffffffff f3a4"]:
+            self.assertIn("checked 0, skipped 1", self.check(code))
+
+    def test_long_supplemental_path(self):
+        # More distinct writes than the ordinary image-only path can hold.
+        stores = "".join(
+            "488987" + struct.pack("<I", offset).hex() for offset in range(0, 640, 8)
+        )
+        image = self.check(stores, "--image-only", writable=True)
+        self.assertIn("checked 0, skipped 1", image)
+        result = self.check(stores + "488b07", writable=True)
+        self.assertIn("checked with supplemental memory 1", result)
+        self.assertRegex(result, r"values compared [1-9]")
+
+    def test_supplemental_memory_is_separate(self):
+        chain = "488b05 f90f0000 488b00"  # Follow a zero word in writable data.
+        self.assertIn("checked 0, skipped 1", self.check(chain, "--image-only", writable=True))
+        result = self.check(chain, writable=True)
+        self.assertIn("checked with supplemental memory 1", result)
+        self.assertIn("of which tested with mutable globals 1", result)
+        # Reading a byte first fixes its value for the rest of the trial.
+        partial = "8a0d fa0f0000 488b05 f30f0000 488b00"
+        self.assertIn("checked 0, skipped 1", self.check(partial, writable=True))
+
+    def test_adjacent_compact_pointers(self):
+        # Follow both halves of a single word as separate pointers.
+        code = "8b07 8b4f04 8b00 8b09"
+        high = 0x100400000
+        self.assertIn("checked 0, skipped 1", self.run_blocks(code, "--image-only", base=high))
+        result = self.run_blocks(code, base=high)
+        self.assertIn("checked with supplemental memory 1", result)
+        self.assertRegex(result, r"values compared [1-9]")
+        # A low image precludes adding the overlapping compact mapping.
+        self.assertIn("checked 0, skipped 1", self.check(code))
+
+    def test_unmodeled_effects_are_visible(self):
+        for code in [
+            "488b0425 00000000",  # Null read.
+            "31 FF c5f976c0 c4e2f98e0f",  # Active masked stores to null.
+            "31d231c9f7f1",  # Zero divisor.
+            "cc",  # Debug trap.
+            "0f31",  # Timestamp.
+            "488907 0f31",  # An earlier store does not hide a later skip.
+        ]:
+            with self.subTest(code=code):
+                result = self.check(code)
+                self.assertIn("checked 0, skipped 1", result)
+                self.assertIn("skipped 1: ", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

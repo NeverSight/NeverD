@@ -2819,6 +2819,22 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>ジャンプ</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>ジャンプ履歴はありません</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>↓ で最近のジャンプ先をプレビュー</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>ジャンプ先が見つかりません</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>任意の場所へジャンプ</translation>
     </message>
@@ -3168,6 +3184,18 @@ Signed: %4</source>
     <message>
         <source>Appearance preview</source>
         <translation>外観のプレビュー</translation>
+    </message>
+    <message>
+        <source>Appearance</source>
+        <translation>外観</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>疑似コード</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>ファイルを開くとき</translation>
     </message>
     <message>
         <source>General options</source>

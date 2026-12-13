@@ -792,9 +792,10 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
   // Use the exact SSA identity, not the parameter fallback by register
   // number: a later clobber must never see this entry value.
-  if (PreserveUnknownSourceValues && TargetArch == Arch::X64 && Img &&
+  if (PreserveUnknownSourceValues && Img &&
+      (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
       TargetFormat == BinaryFormat::ELF) {
-    for (const MedVar &V : x64GuestEntryRegisters(*Img, Func)) {
+    for (const MedVar &V : x86LinuxEntryRegisters(*Img, Func)) {
       auto &Entry = CurFunc->getEntryBlock();
       llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
       auto *Word = B.getIntNTy(V.Size * 8);

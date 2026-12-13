@@ -69,6 +69,7 @@
 #include "UnwindInfoDialog.h"
 #include "WindowActivation.h"
 #include "WindowFrame.h"
+#include "WorkbenchStyle.h"
 #include "X87CapabilitiesDialog.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -577,7 +578,7 @@ private:
 
 /// Keep "Unassigned" in the model for search and accessibility, without
 /// repeating the same word down the shortcut column.
-class UnassignedKeyDelegate final : public QStyledItemDelegate {
+class ShortcutDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
   using QStyledItemDelegate::QStyledItemDelegate;
@@ -586,7 +587,10 @@ protected:
   void initStyleOption(QStyleOptionViewItem *option,
                        const QModelIndex &index) const override {
     QStyledItemDelegate::initStyleOption(option, index);
-    if (index.data(UnassignedRole).toBool()) {
+    if (index.column() == 2) {
+      option->palette.setColor(QPalette::Text,
+                               Theme::instance().chrome("SecondaryText"));
+    } else if (index.data(UnassignedRole).toBool()) {
       option->text = QStringLiteral("—");
       option->palette.setColor(
           QPalette::Text, option->palette.color(QPalette::PlaceholderText));
@@ -5220,26 +5224,43 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   view->setObjectName(QStringLiteral("locationChooserView"));
   view->table()->setSelectionMode(QAbstractItemView::SingleSelection);
   layout->addWidget(view);
+  auto *footer = new QHBoxLayout;
+  auto *target = new JumpTarget(actions_.action(command)->icon(),
+                                session_.bitness(), dialog);
+  footer->addWidget(target);
+  footer->addStretch();
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   auto *ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setText(JumpDialog::tr("Jump"));
   ok->setEnabled(false);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, [view, dialog] {
-    if (view->currentAddress())
-      dialog->accept();
-  });
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+  // The old row is still painted during the filter delay. Retire its
+  // destination immediately, including for a double-click or Return.
+  const auto updateTarget = [view, target, ok] {
+    const auto address =
+        view->filterEditor()->text().trimmed() == view->model().filter()
+            ? view->currentAddress()
+            : std::nullopt;
+    target->setAddress(address);
+    ok->setEnabled(address.has_value());
+  };
+  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(view, &ChooserView::activated, dialog, &QDialog::accept);
+  connect(view, &ChooserView::activated, ok, &QPushButton::click);
+  connect(view->filterEditor(), &QLineEdit::textChanged, dialog, updateTarget);
   connect(view->table()->selectionModel(), &QItemSelectionModel::currentChanged,
-          dialog,
-          [view, ok] { ok->setEnabled(view->currentAddress().has_value()); });
+          dialog, updateTarget);
   connect(&view->model(), &ChooserModel::totalChanged, dialog,
-          [view, ok](int total) {
+          [view, updateTarget](int total) {
             if (total && !view->table()->currentIndex().isValid())
               view->table()->setCurrentIndex(view->model().index(0, 0));
-            ok->setEnabled(view->currentAddress().has_value());
+            updateTarget();
           });
+  // The selected row may have been a placeholder when it gained focus.
+  connect(&view->model(), &QAbstractItemModel::dataChanged, dialog,
+          updateTarget);
   view->model().reload();
   view->table()->setFocus();
   // Include all eight sections and the frame that polish adds. Leave the
@@ -5285,16 +5306,10 @@ void MainWindow::showShortcuts() {
   dialog->resize(::neverd::limits::gui_config::kShortcutsDialogSize);
   dialog->setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(dialog);
-  auto *note = new QLabel(
-      tr("List commands take priority while their list has focus."), dialog);
-  note->setWordWrap(true);
-  note->setProperty("statusLine", true);
-  layout->addWidget(note);
-  auto *filter = new QLineEdit(dialog);
+  auto *filter = makeFilterEdit(dialog);
   filter->setObjectName(QStringLiteral("shortcutsFilter"));
   filter->setPlaceholderText(tr("Filter by action, shortcut or scope"));
   filter->setAccessibleName(filter->placeholderText());
-  filter->setClearButtonEnabled(true);
   auto *assigned = new QCheckBox(tr("Assigned only"), dialog);
   assigned->setObjectName(QStringLiteral("shortcutsAssignedOnly"));
   auto *filters = new QHBoxLayout;
@@ -5306,7 +5321,7 @@ void MainWindow::showShortcuts() {
   tree->setHeaderLabels({tr("Action"), tr("Shortcut"), tr("Scope")});
   tree->setRootIsDecorated(false);
   tree->setUniformRowHeights(true);
-  tree->setItemDelegateForColumn(1, new UnassignedKeyDelegate(tree));
+  tree->setItemDelegate(new ShortcutDelegate(tree));
   // An entry without an icon keeps the icon's room, so every name lines up.
   const int iconSize =
       tree->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, tree);
@@ -5323,7 +5338,7 @@ void MainWindow::showShortcuts() {
     item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
     if (hint.isEmpty()) {
       item->setToolTip(1, item->text(1));
-      item->setData(1, UnassignedKeyDelegate::UnassignedRole, true);
+      item->setData(1, ShortcutDelegate::UnassignedRole, true);
     }
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
@@ -5370,8 +5385,13 @@ void MainWindow::showShortcuts() {
   count->setProperty("statusLine", true);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  auto *note = new QLabel(
+      tr("List commands take priority while their list has focus."), dialog);
+  note->setWordWrap(true);
+  note->setProperty("statusLine", true);
   auto *footer = new QHBoxLayout;
-  footer->addWidget(count, 1);
+  footer->addWidget(note, 1);
+  footer->addWidget(count);
   footer->addWidget(buttons);
   layout->addLayout(footer);
 
@@ -5384,7 +5404,7 @@ void MainWindow::showShortcuts() {
       auto *item = tree->topLevelItem(row);
       const bool matches =
           (!assigned->isChecked() ||
-           !item->data(1, UnassignedKeyDelegate::UnassignedRole).toBool()) &&
+           !item->data(1, ShortcutDelegate::UnassignedRole).toBool()) &&
           matchesCommand(words, item->data(1, Qt::UserRole).toString());
       item->setHidden(!matches);
       visible += matches;
@@ -5419,10 +5439,9 @@ void MainWindow::showCommandPalette() {
                         : size.width(),
                  size.height());
   auto *layout = new QVBoxLayout(dialog);
-  auto *filter = new QLineEdit(dialog);
+  auto *filter = makeFilterEdit(dialog);
   filter->setPlaceholderText(tr("Type a command"));
   filter->setAccessibleName(dialog->windowTitle());
-  filter->setClearButtonEnabled(true);
   filter->installEventFilter(dialog);
   auto *list = dialog->commands;
   activateOnReturn(*list);

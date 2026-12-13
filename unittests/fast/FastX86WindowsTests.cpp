@@ -20,6 +20,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/FastWalk.h"
 #include "../../lib/fast/X86/FastWin64Arguments.h"
 #include "../../lib/fast/X86/FastX86ImportPops.h"
 #include "FastTestImage.h"
@@ -31,10 +32,12 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace neverd;
 using fasttest::functionText;
@@ -334,7 +337,9 @@ TEST(FastX86Windows, ReadsTheCatalogWhereNoHeadersDescribeTheImage) {
   EXPECT_NE(functionText(Text, "frame_sleep").find("v1 = Sleep(0x64);"),
             std::string::npos)
       << Text;
-  EXPECT_TRUE(leftOut(Text, "frame_declared")) << Text;
+  EXPECT_NE(functionText(Text, "frame_declared").find("stack cleanup unknown"),
+            std::string::npos)
+      << Text;
 }
 
 // The name an import library gives an import's slot spells the bytes its
@@ -361,14 +366,10 @@ TEST(FastX86Windows, ReadsAnImportWhoseSlotNameSpellsNoBytesAsLeavingThem) {
 // the caller's return finds what it took.
 TEST(FastX86Windows, TrustsASlotNameWithoutBytesOnlyWhereNothingContradicts) {
   const std::string Text = decompile();
-  EXPECT_NE(Text.find("// frame_bare at 0x4011E0 is left out: what the call "
-                      "at 0x4011E5 takes off the stack is not known"),
-            std::string::npos)
-      << Text;
-  EXPECT_NE(Text.find("// frame_close at 0x4011F0 is left out: what the "
-                      "call at 0x4011F5 takes off the stack is not known"),
-            std::string::npos)
-      << Text;
+  for (const char *Name : {"frame_bare", "frame_close"})
+    EXPECT_NE(functionText(Text, Name).find("stack cleanup unknown"),
+              std::string::npos)
+        << Text;
   EXPECT_NE(functionText(Text, "calls_close").find("v1 = CloseHandle(4);"),
             std::string::npos)
       << Text;
@@ -377,6 +378,8 @@ TEST(FastX86Windows, TrustsASlotNameWithoutBytesOnlyWhereNothingContradicts) {
 // The Windows headers declare GetProcAddress stdcall, with two words.
 TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromTheWindowsHeaders) {
   const std::string Text = decompile();
+  EXPECT_EQ(functionText(Text, "frame_declared").find("stack cleanup unknown"),
+            std::string::npos);
   for (const char *Name : {"calls_declared", "frame_declared"})
     EXPECT_NE(functionText(Text, Name).find("v1 = GetProcAddress(1, 2);"),
               std::string::npos)
@@ -429,15 +432,15 @@ TEST(FastX86Windows, FindsWhatAnUnknownCallTookOffFromItsLoop) {
       << Function;
 }
 
-// A function whose frame register restores its stack pointer says nothing
-// of a call nothing is known of, and one that takes more off the stack
-// than it put there contradicts any amount: both are left out.
-TEST(FastX86Windows, LeavesOutWhatNoPlaceOfTheStackPointerSettles) {
+// Restoring ESP from EBP discards the unknown amount. Keep the call
+// and its arguments. A contradictory amount at a return still fails.
+TEST(FastX86Windows, DistinguishesUnusedCleanupFromContradictoryCleanup) {
   const std::string Text = decompile();
-  EXPECT_NE(Text.find("// mystery_in_frame at 0x401040 is left out: what "
-                      "the call at 0x401045 takes off the stack is not known"),
+  const std::string Frame = functionText(Text, "mystery_in_frame");
+  EXPECT_NE(Frame.find("nd_mystery(1); // stack cleanup unknown"),
             std::string::npos)
-      << Text;
+      << Frame;
+  EXPECT_NE(Frame.find("return "), std::string::npos) << Frame;
   EXPECT_NE(Text.find("// mystery_too_much at 0x401070 is left out: what "
                       "the calls at 0x401072 take off the stack does not "
                       "bring the stack pointer to one place where its paths "
@@ -445,6 +448,168 @@ TEST(FastX86Windows, LeavesOutWhatNoPlaceOfTheStackPointerSettles) {
             std::string::npos)
       << Text;
   EXPECT_FALSE(leftOut(Text, "frame_loop")) << Text;
+}
+
+BinaryImage stackFixture(const std::vector<uint8_t> &Bytes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  return Image;
+}
+
+TEST(FastX86Windows, RequiresAFullStackResetOnEveryContinuation) {
+  // Each call goes through EAX. The first two functions restore ESP
+  // before reading it on either path. The others read a stack word, use
+  // the low half, write only that half, or pass the stack to another call.
+  const auto Read = [](std::initializer_list<uint8_t> Tail) {
+    std::vector<uint8_t> Bytes{0x55, 0x89, 0xe5, 0x6a, 7, 0xff, 0xd0};
+    Bytes.insert(Bytes.end(), Tail.begin(), Tail.end());
+    return fasttest::decompile(stackFixture(Bytes), {{Text, "nd_fixture_07"}});
+  };
+  const auto Check = [&](const std::string &Output) {
+    const auto Body = functionText(Output, "nd_fixture_07");
+    EXPECT_NE(Body.find("replaced before use"), std::string::npos) << Output;
+    EXPECT_EQ(Output.find("Partial listings"), std::string::npos) << Output;
+    EXPECT_NE(Body.find("return "), std::string::npos) << Output;
+  };
+  // TEST EAX,EAX / JZ / MOV ESP,EBP / POP EBP / RET / LEAVE / RET.
+  Check(Read({0x85, 0xc0, 0x74, 4, 0x89, 0xec, 0x5d, 0xc3, 0xc9, 0xc3}));
+  // LEA ESP,[EBP-4] / ADD ESP,4 / POP EBP / RET.
+  Check(Read({0x8d, 0x65, 0xfc, 0x83, 0xc4, 4, 0x5d, 0xc3}));
+  for (const auto &Output :
+       {Read({0x85, 0xc0, 0x74, 3, 0x8b, 4, 0x24, 0xc9, 0xc3}),
+        Read({0x66, 0x89, 0xe0, 0xc9, 0xc3}),
+        Read({0x66, 0x89, 0xec, 0xc9, 0xc3}), Read({0xff, 0xd0, 0xc9, 0xc3})}) {
+    EXPECT_NE(Output.find("Partial listings: 1"), std::string::npos) << Output;
+    EXPECT_NE(Output.find("stack pointer kept symbolic"), std::string::npos)
+        << Output;
+  }
+}
+
+TEST(FastX86Windows, KeepsDistinctPostCallAddressesOutOfFrameSlots) {
+  // Two calls followed by stores at different offsets, then LEAVE.
+  const auto Image = stackFixture({0x55, 0x89, 0xe5, 0xff, 0xd0, 0xc7, 0x44,
+                                   0x24, 4,    7,    0,    0,    0,    0xff,
+                                   0xd1, 0x89, 0x44, 0x24, 0xfc, 0xc9, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_08"}};
+  const auto Output = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Output.find("Partial listings: 1"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("__stack_after_call(0x401003) + 4"), std::string::npos)
+      << Output;
+  EXPECT_NE(Output.find("__stack_after_call(0x40100d) - 4"), std::string::npos)
+      << Output;
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("takes off the stack is not known"), std::string::npos)
+      << Walk;
+}
+
+TEST(FastX86Windows, NeverBalancesAReturnAgainstAnAlignedStackOrigin) {
+  // Establish a frame, align ESP, call through EAX and read a stack word.
+  std::vector<uint8_t> Bytes{0x55, 0x89, 0xe5, 0x83, 0xe4, 0xf0,
+                             0xff, 0xd0, 0x8b, 4,    0x24, 0xc3};
+  const auto Read = [&] {
+    return fasttest::decompile(stackFixture(Bytes), {{Text, "nd_fixture_10"}});
+  };
+  const auto Open = Read();
+  EXPECT_TRUE(leftOut(Open, "nd_fixture_10")) << Open;
+  Bytes.insert(Bytes.end() - 1, 0xc9); // LEAVE restores the frame before RET.
+  const auto Restored = Read();
+  EXPECT_NE(Restored.find("__stack_after_call(0x401006)"), std::string::npos)
+      << Restored;
+  EXPECT_NE(Restored.find("Partial listings: 1"), std::string::npos)
+      << Restored;
+}
+
+TEST(FastX86Windows, KeepsTheRuntimeTargetWhenCleanupIsUnknown) {
+  // The call can consume the pushed argument. A jump through its result
+  // gives no proof that the stack has been restored.
+  const auto Image = stackFixture({0x6a, 7, 0xff, 0xd0, 0xff, 0xe0});
+  const auto Output = fasttest::decompile(Image, {{Text, "nd_fixture_11"}});
+  EXPECT_NE(Output.find("stack pointer kept symbolic"), std::string::npos)
+      << Output;
+  EXPECT_NE(Output.find("goto *"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("runtime target"), std::string::npos) << Output;
+}
+
+TEST(FastX86Windows, CouplesReturnConstraintsWithoutSplittingAnUnknownSum) {
+  // SUB ESP,amount / CALL EAX / MOV ESI,ESP / CALL EDX / MOV EAX,ESI / RET.
+  const auto Read = [](uint32_t Amount) {
+    const auto Image = stackFixture(
+        {0x81, 0xec, static_cast<uint8_t>(Amount),
+         static_cast<uint8_t>(Amount >> 8), static_cast<uint8_t>(Amount >> 16),
+         static_cast<uint8_t>(Amount >> 24), 0xff, 0xd0, 0x89, 0xe6, 0xff, 0xd2,
+         0x89, 0xf0, 0xc3});
+    return fasttest::decompile(Image, {{Text, "nd_fixture_09"}});
+  };
+  // A callee can remove at most the largest whole-word RET immediate.
+  constexpr uint32_t Both = 2 * 65532;
+  const auto Fixed = Read(Both);
+  EXPECT_FALSE(leftOut(Fixed, "nd_fixture_09")) << Fixed;
+  EXPECT_EQ(Fixed.find("stack cleanup unknown"), std::string::npos) << Fixed;
+  const auto Open = Read(8);
+  EXPECT_NE(Open.find("__stack_after_call(0x401006)"), std::string::npos)
+      << Open;
+  EXPECT_NE(Open.find("Partial listings: 1"), std::string::npos) << Open;
+  for (const auto &Output : {Read(Both + 4), Read(6)}) {
+    EXPECT_TRUE(leftOut(Output, "nd_fixture_09")) << Output;
+    EXPECT_NE(Output.find("take off the stack does not"), std::string::npos)
+        << Output;
+  }
+}
+
+TEST(FastX86Windows, ChecksLongChainsWithoutChoosingAnArbitraryCleanup) {
+  // SUB ESP,amount / 40 indirect calls / RET. The total is known.
+  const auto Read = [](uint32_t Amount) {
+    std::vector<uint8_t> Bytes{0x81,
+                               0xec,
+                               static_cast<uint8_t>(Amount),
+                               static_cast<uint8_t>(Amount >> 8),
+                               static_cast<uint8_t>(Amount >> 16),
+                               static_cast<uint8_t>(Amount >> 24)};
+    for (unsigned I = 0; I < 40; ++I)
+      Bytes.insert(Bytes.end(), {0xff, 0xd0});
+    Bytes.push_back(0xc3);
+    return fasttest::decompile(stackFixture(Bytes), {{Text, "nd_fixture_16"}});
+  };
+  const auto Open = Read(4);
+  EXPECT_NE(Open.find("Partial listings: 1"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("stack pointer kept symbolic"), std::string::npos)
+      << Open;
+  constexpr uint32_t All = 40 * 65532;
+  const auto Fixed = Read(All);
+  EXPECT_FALSE(leftOut(Fixed, "nd_fixture_16")) << Fixed;
+  EXPECT_EQ(Fixed.find("stack cleanup unknown"), std::string::npos) << Fixed;
+  const auto Excess = Read(All + 4);
+  EXPECT_TRUE(leftOut(Excess, "nd_fixture_16")) << Excess;
+  EXPECT_NE(Excess.find("take off the stack does not"), std::string::npos)
+      << Excess;
+}
+
+TEST(FastX86Windows, SeparatesTheTwoExitsAfterAnUnplacedCall) {
+  // PUSH 7 / CALL EAX / TEST EAX,EAX / JZ to the second entry.
+  const auto Image =
+      stackFixture({0x6a, 7, 0xff, 0xd0, 0x85, 0xc0, 0x74, 1, 0xc3, 0xc3});
+  const auto Output = fasttest::decompile(Image, {{Text, "nd_fixture_17"},
+                                                  {Text + 8, "nd_fixture_18"},
+                                                  {Text + 9, "nd_fixture_19"}});
+  const auto F = functionText(Output, "nd_fixture_17");
+  const auto Test = F.find("if (");
+  const auto Fall = F.find("goto nd_fixture_18;");
+  const auto Taken = F.find("goto nd_fixture_19;");
+  EXPECT_LT(Test, Fall) << Output;
+  EXPECT_LT(Fall, Taken) << Output;
+  EXPECT_NE(Taken, std::string::npos) << Output;
+  EXPECT_NE(F.find("stack pointer kept symbolic"), std::string::npos) << Output;
+  EXPECT_EQ(F.find("return "), std::string::npos) << Output;
 }
 
 // A routine that returns with the stack pointer moved, as one that makes
@@ -465,20 +630,70 @@ TEST(FastX86Windows, LeavesOutACallOfARoutineThatMovesTheStackPointer) {
       << Text;
 }
 
+TEST(FastX86Windows, DistinguishesAnUnplacedReturnFromAKnownDisplacement) {
+  // The first callee aligns ESP, losing its entry-relative position.
+  // The second returns one word below its entry. Both callers use LEAVE.
+  const auto Image =
+      stackFixture({0x83, 0xe4, 0xf0, 0xc3, 0x55, 0x89, 0xe5, 0xe8, 0xf4,
+                    0xff, 0xff, 0xff, 0xc9, 0xc3, 0x50, 0xc3, 0x55, 0x89,
+                    0xe5, 0xe8, 0xf6, 0xff, 0xff, 0xff, 0xc9, 0xc3});
+  const auto Output =
+      fasttest::decompile(Image, {{Text, "nd_fixture_12"},
+                                  {Text + 4, "nd_fixture_13"},
+                                  {Text + 14, "nd_fixture_14"},
+                                  {Text + 16, "nd_fixture_15"}});
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_12")) << Output;
+  EXPECT_NE(
+      functionText(Output, "nd_fixture_13").find("stack pointer kept symbolic"),
+      std::string::npos)
+      << Output;
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_14")) << Output;
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_15")) << Output;
+}
+
+TEST(FastX86Windows, FailedRecursiveRetryKeepsTheMovingReturnUnknown) {
+  // A recursive call followed by ADD ESP,4 cannot reach RET 8 with the
+  // original stack pointer. With an unknown cleanup the equation fails
+  // before the evaluator reaches the same return check. Neither reading
+  // proves that callers can use the immediate on RET.
+  constexpr uint8_t Bytes[] = {0xe8, 0xfb, 0xff, 0xff, 0xff, 0x83, 0xc4,
+                               4,    0xc2, 8,    0,    0x55, 0x89, 0xe5,
+                               0xe8, 0xed, 0xff, 0xff, 0xff, 0xc9, 0xc3,
+                               0xb8, 42,   0,    0,    0,    0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Output =
+      fasttest::decompile(Image, {{Text, "nd_fixture_01"},
+                                  {Text + 11, "nd_fixture_02"},
+                                  {Text + 21, "nd_fixture_03"}});
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_01")) << Output;
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_02")) << Output;
+  EXPECT_NE(Output.find("takes off the stack is not known"), std::string::npos)
+      << Output;
+  EXPECT_FALSE(functionText(Output, "nd_fixture_03").empty()) << Output;
+}
+
 // A jump to another function's entry gives the frame back only where the
 // entry starts a function: one within a function, as a walk may take its
 // epilogue for, is jumped or run into with the frame in place. Neither
 // says where the stack pointer is.
 TEST(FastX86Windows, TakesNoPlaceOfTheStackPointerFromLeavingForAnEntry) {
   const std::string Text = decompile();
-  EXPECT_NE(Text.find("// mystery_then_jump at 0x4010A0 is left out: what the "
-                      "call at 0x4010A2 takes off the stack is not known"),
-            std::string::npos)
-      << Text;
-  EXPECT_NE(Text.find("// runs_into at 0x401210 is left out: what the call "
-                      "at 0x401215 takes off the stack is not known"),
-            std::string::npos)
-      << Text;
+  for (const char *Name : {"mystery_then_jump", "runs_into"}) {
+    const auto Body = functionText(Text, Name);
+    EXPECT_NE(Body.find("stack pointer kept symbolic"), std::string::npos)
+        << Text;
+    EXPECT_NE(Body.find("goto "), std::string::npos) << Body;
+    EXPECT_NE(Body.find("transfer not followed"), std::string::npos) << Body;
+    EXPECT_EQ(Body.find("return "), std::string::npos) << Body;
+  }
 }
 
 // A function that leaves by a jump through an import's slot takes off

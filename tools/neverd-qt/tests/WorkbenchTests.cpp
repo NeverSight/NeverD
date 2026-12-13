@@ -36,6 +36,7 @@
 #include "LocalTypesView.h"
 #include "MainWindow.h"
 #include "MapPromptDialog.h"
+#include "ModelScanDialog.h"
 #include "NativeWindowStates.h"
 #include "NavigationBand.h"
 #include "ObjectInspectorView.h"
@@ -143,6 +144,7 @@
 #include <QUrl>
 #include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <kddockwidgets/LayoutSaver.h>
@@ -3037,6 +3039,42 @@ private slots:
     dialog->reject();
   }
 
+  void jumpChooserWaitsForTheVisibleFilter() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    bench.action(ActionId::JumpFunction)->trigger();
+    QTRY_VERIFY(visibleDialog("locationChooser"));
+    QPointer<QDialog> dialog = visibleDialog("locationChooser");
+    auto *view = dialog->findChild<ChooserView *>("locationChooserView");
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(view && box);
+    auto *jump = box->button(QDialogButtonBox::Ok);
+    QTRY_VERIFY(jump && jump->isEnabled() && view->currentAddress());
+    // The table still holds the previous results during the debounce.
+    view->setFilterText("function_18");
+    QVERIFY(!jump->isEnabled());
+    QTest::keyClick(view->table(), Qt::Key_Return);
+    QVERIFY(dialog && dialog->isVisible());
+    auto *target = dialog->findChild<QLabel *>("jumpTarget");
+    QVERIFY(target);
+    QTRY_VERIFY(jump->isEnabled() && target->isVisible());
+    QCOMPARE(target->text(), displayAddress(Base + 0x120, 16));
+    view->setFilterText("no_such_function_9817");
+    QVERIFY(!target->isVisible() && target->text().isEmpty());
+    QTRY_COMPARE(view->model().filter(),
+                 QStringLiteral("no_such_function_9817"));
+    QTRY_VERIFY(!view->model().loading());
+    QVERIFY(!jump->isEnabled() && !target->isVisible());
+    view->setFilterText({});
+    QTRY_VERIFY(jump->isEnabled() && target->isVisible());
+    QCOMPARE(target->text(), displayAddress(Base, 16));
+    dialog->reject();
+  }
+
   void commandPaletteReturnsToItsSource_data() {
     jumpBrowserKeepsItsOpeningAddress_data();
   }
@@ -3933,6 +3971,29 @@ private slots:
     view.show();
     QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
     QVERIFY(!previous->isVisible() && !next->isVisible());
+    for (const auto *button : {previous, next}) {
+      QVERIFY(button->isFlat());
+      QVERIFY(!button->icon().isNull());
+    }
+  }
+
+  void modelScanSeparatesPageActionsFromClose() {
+    ModelScanDialog dialog(QString::fromLocal8Bit(TEST_WORKER), nullptr);
+    auto *footer = dialog.findChild<QDialogButtonBox *>();
+    auto *scan = dialog.findChild<QPushButton *>("runModelScan");
+    QVERIFY(footer && scan && scan->isDefault());
+    auto *close = footer->button(QDialogButtonBox::Close);
+    QVERIFY(close && !close->isFlat());
+    int actions = 0;
+    for (auto *button : footer->buttons()) {
+      if (footer->buttonRole(button) != QDialogButtonBox::ActionRole)
+        continue;
+      auto *command = qobject_cast<QPushButton *>(button);
+      QVERIFY(command && command->isFlat());
+      QVERIFY(!command->icon().isNull() && !command->text().isEmpty());
+      ++actions;
+    }
+    QCOMPARE(actions, 3);
   }
 
   void commandButtonsExposeTheirKeys_data() {
@@ -15713,6 +15774,14 @@ private slots:
         auto *sample = dialog->findChild<QWidget *>("appearancePreview");
         QVERIFY(sample && sample->isVisible());
         QVERIFY(!sample->accessibleName().isEmpty());
+        if (!general) {
+          const auto labels = dialog->findChildren<QLabel *>();
+          QVERIFY(std::any_of(
+              labels.cbegin(), labels.cend(), [sample](const QLabel *label) {
+                return label->isVisible() &&
+                       label->text() == sample->accessibleName();
+              }));
+        }
         const auto first = sample->grab().toImage();
         if (fonts) {
           auto *picker = qobject_cast<QFontDialog *>(dialog);
@@ -15727,10 +15796,21 @@ private slots:
         }
         const auto second = sample->grab().toImage();
         QVERIFY(first != second);
+        if (fonts) {
+          dialog->resize(dialog->minimumSizeHint());
+          QVERIFY(sample->width() >= sample->sizeHint().width());
+        }
         if (general) {
           auto *prefix = dialog->findChild<QCheckBox *>("optionsShowPrefixes");
           auto *bytes = dialog->findChild<QSpinBox *>();
           QVERIFY(prefix && !prefix->isChecked() && bytes);
+          // The two column settings share a row without squeezing the label.
+          const QRect number = bytes->geometry();
+          const QRect toggle = prefix->geometry();
+          QVERIFY(number.top() <= toggle.center().y() &&
+                  number.bottom() >= toggle.center().y());
+          QVERIFY(!number.intersects(toggle));
+          QVERIFY(prefix->width() >= prefix->minimumSizeHint().width());
           prefix->click();
           const auto addressed = sample->grab().toImage();
           QVERIFY(addressed != second);
@@ -16113,6 +16193,45 @@ private slots:
     QTest::mouseClick(layout->viewport(), Qt::LeftButton, Qt::ControlModifier,
                       row.center());
     QTRY_COMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
+  }
+
+  void typePickerWaitsForTheCurrentSearchAndRestoresThePreview() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("local-types.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    TypePickerDialog picker(
+        bench.session,
+        {{"function", hexAddress(Base + 0x70)}, {"parameter", 0}}, "arg0");
+    picker.show();
+    auto *filter = picker.findChild<QLineEdit *>("typePickerSearch");
+    auto *list = picker.findChild<QListWidget *>("typePickerList");
+    auto *preview = picker.findChild<QLabel *>("typePickerMember");
+    auto *evidence = picker.findChild<QTreeWidget *>("typePickerEvidence");
+    auto *apply = picker.findChild<QPushButton *>("typePickerApply");
+    QVERIFY(filter && list && preview && evidence && apply);
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 2, OpenTimeoutMs);
+    list->setCurrentRow(1);
+    const auto selected = preview->text();
+    QVERIFY(selected.contains("_LIST_ENTRY"));
+    filter->setText("no-such-type");
+    QVERIFY(!apply->isEnabled());
+    // First Return submits the pending search. A second one cannot apply
+    // the old row before the worker answers.
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTest::keyClick(filter, Qt::Key_Return);
+    QVERIFY(picker.isVisible());
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 0, OpenTimeoutMs);
+    auto *empty = picker.findChild<QLabel *>("typePickerEmpty");
+    QVERIFY(empty && empty->isVisible() && !empty->text().isEmpty());
+    QVERIFY(!evidence->isVisible() && !preview->isVisible());
+    QVERIFY(!apply->isEnabled());
+    filter->clear();
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 2, OpenTimeoutMs);
+    QVERIFY(!empty->isVisible() && evidence->isVisible() && apply->isEnabled());
+    QCOMPARE(preview->text(), selected);
   }
 
   void structureOffsetsRankTypesByTheCodesAccesses() {
@@ -16665,6 +16784,46 @@ private slots:
                              OpenTimeoutMs);
     bench.action(ActionId::EditUndo)->trigger();
     QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 3, OpenTimeoutMs);
+  }
+
+  void typeLibraryRowsFillTheViewWithoutLosingNames() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("local-types.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    TypeLibrariesView view(bench.session);
+    view.resize(1160, 320);
+    view.show();
+    auto *table = view.table();
+    auto *header = table->header();
+    QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 2, OpenTimeoutMs);
+    QTRY_COMPARE(header->length(), table->viewport()->width());
+    const int wide = table->columnWidth(0);
+    view.resize(380, 290);
+    QTRY_VERIFY(table->columnWidth(0) < wide);
+    // Preserve the full name and let the counts scroll in a narrow dock.
+    const auto *row = table->topLevelItem(1);
+    QVERIFY(table->columnWidth(0) >=
+            table->fontMetrics().horizontalAdvance(row->text(0)));
+    for (int i = 0; i < header->count(); ++i)
+      QVERIFY(header->sectionSize(i) >= header->sectionSizeHint(i));
+    view.resize(1160, 320);
+    QTRY_COMPARE(header->length(), table->viewport()->width());
+    QCOMPARE(table->columnWidth(0), wide);
+
+    view.addLibrary();
+    auto *dialog = view.findChild<QDialog *>("addTypeLibraryDialog");
+    QVERIFY(dialog);
+    auto *choices = dialog->findChild<QTreeWidget *>("typeLibraryChoices");
+    QVERIFY(choices);
+    QTRY_COMPARE(choices->header()->length(), choices->viewport()->width());
+    const auto nameWidth = choices->columnWidth(0);
+    dialog->resize(dialog->width() + 200, dialog->height());
+    QTRY_VERIFY(choices->columnWidth(0) > nameWidth);
+    QCOMPARE(choices->header()->length(), choices->viewport()->width());
+    dialog->reject();
   }
 
   void typeLibrariesWaitForTheirCatalogueBeforeOfferingChoices() {
@@ -20625,6 +20784,13 @@ private slots:
     QVERIFY(input && matches);
     QCOMPARE(matches->count(), 1);
     QCOMPARE(matches->item(0)->text(), recent);
+    dialog.show();
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    auto *target = dialog.findChild<QLabel *>("jumpTarget");
+    QVERIFY(hint && target && hint->isVisible() && matches->isVisible());
+    QTest::keyClick(input, Qt::Key_Down);
+    QTRY_COMPARE(target->text(), displayAddress(Base + 0x40, 16));
+    QVERIFY(!hint->isVisible());
     input->setText(QStringLiteral("function_1"));
     QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 1, OpenTimeoutMs);
     QVERIFY(matches->item(0)->text().startsWith(QStringLiteral("function_1")));
@@ -20632,6 +20798,7 @@ private slots:
     input->clear();
     QTRY_COMPARE_WITH_TIMEOUT(matches->count(), 1, OpenTimeoutMs);
     QCOMPARE(matches->item(0)->text(), recent);
+    QVERIFY(hint->isVisible() && !target->isVisible());
     input->setText(QStringLiteral("function_2"));
     QVERIFY2(!matches->currentItem(),
              "The previous expression kept its jump target.");
@@ -20646,6 +20813,12 @@ private slots:
         writeFixture(directory, QStringLiteral("fixture.bin")));
     QTRY_VERIFY_WITH_TIMEOUT(
         bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    const auto history = QSettings().value("jump/history");
+    const auto restore = qScopeGuard([&] {
+      if (history.isValid())
+        QSettings().setValue("jump/history", history);
+    });
+    QSettings().remove("jump/history");
     JumpDialog dialog(bench.session, bench.window->addressSpace(), Base,
                       bench.window.get());
     auto *input = dialog.findChild<QLineEdit *>();
@@ -20654,12 +20827,23 @@ private slots:
         dialog.findChild<ListingView *>(QStringLiteral("jumpPreview"));
     QVERIFY(input && matches && preview);
     QCOMPARE(preview->focusPolicy(), Qt::NoFocus);
+    dialog.show();
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    auto *target = dialog.findChild<QLabel *>("jumpTarget");
+    QVERIFY(hint && target);
+    QVERIFY(!matches->isVisible() && hint->isVisible());
+    QVERIFY(!target->isVisible());
     input->setText(displayAddress(Base + 0x140, 16));
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
                               std::optional<Address>(Base + 0x140),
                               OpenTimeoutMs);
+    QTRY_VERIFY(target->isVisible());
+    QCOMPARE(target->text(), displayAddress(Base + 0x140, 16));
+    QVERIFY(!hint->isVisible() && !matches->isVisible());
     input->setText(QStringLiteral("function_5"));
+    QVERIFY(!target->isVisible() && target->text().isEmpty());
     QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 0, OpenTimeoutMs);
+    QVERIFY(matches->isVisible());
     matches->setCurrentRow(0);
     QCOMPARE(matches->item(0)->text(), QStringLiteral("function_5"));
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
@@ -20679,6 +20863,9 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
     input->setText(QStringLiteral("no_such_name_anywhere"));
     QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible() && !matches->isVisible(),
+                             OpenTimeoutMs);
+    QVERIFY(!target->isVisible());
     // A valid address needs no matching name.
     input->setText(displayAddress(Base + 0x140, 16));
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),

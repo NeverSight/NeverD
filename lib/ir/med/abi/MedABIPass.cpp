@@ -12,6 +12,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../X86/I386RegisterSetup.h"
 #include "MedABIPassDetail.h"
 #include "MedStackDeltaCache.h"
 
@@ -344,6 +345,37 @@ std::map<va_t, unsigned> armOptionalPrintWords(llvm::ArrayRef<MedFunc> Funcs,
   return Result;
 }
 
+void bindForwardedPrintWords(std::vector<MedFunc> &Funcs,
+                             const BinaryImage &Image,
+                             const std::map<va_t, unsigned> &Optional) {
+  if (Optional.empty())
+    return;
+  const auto Regs =
+      getTargetRegInfo(Arch::ARM).integerParamRegs(Image.abiFormat());
+  for (auto &F : Funcs) {
+    if (F.CallInfos.empty())
+      continue;
+    std::optional<ValuesLeftByCalls> Left;
+    for (auto &Call : F.CallInfos) {
+      if (Call.SourceCallHint || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.IsIndirect || Call.FloatingRegisterArgCount > 0 ||
+          Call.Args.empty() || Call.ArgumentsFromPrototype)
+        continue;
+      if (const auto It = Optional.find(Call.TargetAddr);
+          It != Optional.end()) {
+        if (!Left)
+          Left.emplace(F);
+        for (size_t I = 1; I < Call.Args.size() && I < Regs.size(); ++I)
+          if ((It->second & (1u << I)) && Call.Args[I].Kind == MedVar::Reg &&
+              Call.Args[I].Size == sizeof(uint32_t) &&
+              Left->containsForRegister(Call.Args[I], Regs[I]))
+            Call.Args[I] = MedVar::makeConst(0, sizeof(uint32_t),
+                                             ConstantAddressProvenance::Scalar);
+      }
+    }
+  }
+}
+
 /// MSVC's local wrapper still has a fixed register save area in C. Its
 /// unused suffix is ABI padding, just like the overflow slots filled by
 /// finalizeVariadicCallees. A declared variadic import has no such slots.
@@ -353,31 +385,19 @@ void boundARMPrintCalls(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
                             : std::set<va_t>{};
   if (Wrappers.empty() && !Image.isELF())
     return;
-  const auto Optional = armOptionalPrintWords(Funcs, Image, Wrappers);
+  bindForwardedPrintWords(Funcs, Image,
+                          armOptionalPrintWords(Funcs, Image, Wrappers));
   const auto Regs =
       getTargetRegInfo(Arch::ARM).integerParamRegs(Image.abiFormat());
   for (auto &F : Funcs) {
     if (F.CallInfos.empty())
       continue;
     MedDefSiteIndex Defs(F);
-    std::optional<ValuesLeftByCalls> Left;
     for (auto &Call : F.CallInfos) {
       if (Call.SourceCallHint || Call.ArgumentsInCalleeRegisterOrder ||
           Call.IsIndirect || Call.FloatingRegisterArgCount > 0 ||
           Call.Args.empty())
         continue;
-      if (!Optional.empty() && !Call.ArgumentsFromPrototype)
-        if (const auto It = Optional.find(Call.TargetAddr);
-            It != Optional.end()) {
-          if (!Left)
-            Left.emplace(F);
-          for (size_t I = 1; I < Call.Args.size() && I < Regs.size(); ++I)
-            if ((It->second & (1u << I)) && Call.Args[I].Kind == MedVar::Reg &&
-                Call.Args[I].Size == sizeof(uint32_t) &&
-                Left->containsForRegister(Call.Args[I], Regs[I]))
-              Call.Args[I] = MedVar::makeConst(
-                  0, sizeof(uint32_t), ConstantAddressProvenance::Scalar);
-        }
       const bool Local = Wrappers.contains(Call.TargetAddr);
       size_t Named = 1;
       if (!Local) {
@@ -2434,33 +2454,29 @@ void recoverCallAbi(
       if (LocalRegparm && CalleeRegArgs < 0 &&
           IntParamRegs == Convention->AlternateRegisterOrder)
         RegparmSetup.assign(IntParamRegs.size(), -1);
-      bool OnlyDataSetup = false;
+      bool BeforeString = false;
       if (IntRegArgsApply)
         for (int J = static_cast<int>(OI) - 1; J >= 0; --J) {
           auto &Prev = Blk.Ops[J];
           bool IsCall = endsCallArgumentSetup(Prev, /*RegistersOnly=*/true);
           if (IsCall && LocalRegparm && Prev.Opcode == NdOp::INTRINSIC) {
-            if (x86LockedMemoryPreservesRegisters(Prev, TheArch))
+            const auto Effect = i386SetupEffect(Prev);
+            if (Effect == I386Setup::Preserved)
               IsCall = false;
-            // Across REP MOVS/STOS only seek EDX. Never reuse an old
-            // count or a fill value as a new argument.
-            else if (IntParamRegs == Convention->AlternateRegisterOrder &&
-                     i386RepPreservesDataRegister(Prev)) {
+            else if (Effect == I386Setup::String &&
+                     IntParamRegs == Convention->AlternateRegisterOrder) {
+              // MOVS/STOS keep EAX and EDX. ECX is an output, not its
+              // old count. Only an independently established argument slot
+              // can consume that output.
               const int Count = regToIntArgIdx(x86reg::RCX);
-              // A lifted REP writes ECX through its auxiliary result.
-              // This is not a third argument assignment and cannot
-              // by itself prove a missing second argument.
               if (!RegparmSetup.empty() && FoundMask[Count] &&
                   llvm::is_contained(Prev.IntrinsicOutputs, Found[Count])) {
                 FoundMask[Count] = false;
                 Found[Count] = MedVar();
                 RegparmSetup[Count] = -1;
               }
-              if (FoundMask[regToIntArgIdx(x86reg::RAX)] &&
-                  !FoundMask[regToIntArgIdx(x86reg::RDX)]) {
-                OnlyDataSetup = true;
-                IsCall = false;
-              }
+              BeforeString = true;
+              IsCall = false;
             }
           }
           // A preceding call's return value lands in the result register, which
@@ -2468,10 +2484,11 @@ void recoverCallAbi(
           // definition for a following call's argument when nothing overwrites
           // it in between — the accumulator chain `acc = f(acc, i)`.  Record it
           // (only if the slot is still open) before stopping the backward scan.
-          if (OnlyDataSetup && IsCall)
-            break;
           if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0 &&
-              (!OnlyDataSetup || Prev.Output.RegOff == x86reg::RDX)) {
+              (!BeforeString || Prev.Output.RegOff == x86reg::RDX ||
+               (Prev.Output.RegOff == x86reg::RAX &&
+                (CalleeRegArgs > 0 || FoundMask[regToIntArgIdx(x86reg::RDX)] ||
+                 FoundMask[regToIntArgIdx(x86reg::RCX)])))) {
             int ArgIdx = regToIntArgIdx(Prev.Output.RegOff);
             if (ArgIdx >= 0 && ArgIdx < MaxArgs && !FoundMask[ArgIdx]) {
               const MedVar Source =
@@ -2486,12 +2503,10 @@ void recoverCallAbi(
                     Prev.Output != Source)))
                 RegparmSetup[ArgIdx] = J;
               if (!(GoAssemblyFuncValueCall && KeepsEntryValue) &&
-                  !(OnlyDataSetup && KeepsEntryValue &&
+                  !(BeforeString && KeepsEntryValue && CalleeRegArgs < 0 &&
                     Prev.Output == Source)) {
                 Found[ArgIdx] = Source;
                 FoundMask[ArgIdx] = true;
-                if (OnlyDataSetup)
-                  break;
               }
             }
           }
@@ -2744,7 +2759,14 @@ void recoverCallAbi(
       const bool Win64Stack = TheArch == Arch::X64 && Fmt == BinaryFormat::COFF;
       // The register prefix of an i386 regparm call can end before ECX:
       // a wide argument which no longer fits starts on the stack.
-      const bool RegparmStack = LocalRegparm && CalleeRegArgs >= 0 &&
+      // A cdecl variadic call can merge distinct format pointers. Only
+      // materialize complete, proven carrier words for its fixed prefix.
+      const bool KernelStackPrefix = KernelRegparm && !CI.IsIndirect &&
+                                     !IsRelocExtern && !IsDirectImport &&
+                                     CalleeRegArgs == 0 && CalleeArgs > 0 &&
+                                     Img->isCodeAddress(CI.TargetAddr);
+      const bool RegparmStack = (LocalRegparm || KernelStackPrefix) &&
+                                CalleeRegArgs >= 0 &&
                                 CalleeRegArgs <= int(IntParamRegs.size()) &&
                                 CalleeArgs > CalleeRegArgs;
       const int StackPrefix =
@@ -2755,8 +2777,9 @@ void recoverCallAbi(
             !CI.ArgumentsInCalleeRegisterOrder)) &&
           !CI.IsIndirect && !Op.SourceCallHint &&
           (!Op.IsTailCall || (TheArch == Arch::ARM && IsTailJump)) &&
-          !HeaderVariadic && !OpenVariadicArity && Op.CalleeVectorArgs <= 0 &&
-          !Op.CalleeVectorSlots && CalleeArgs > StackPrefix;
+          (KernelStackPrefix || (!HeaderVariadic && !OpenVariadicArity)) &&
+          Op.CalleeVectorArgs <= 0 && !Op.CalleeVectorSlots &&
+          CalleeArgs > StackPrefix;
       bool StackSetupIncomplete = false;
       std::map<int64_t, CallSetupStackLane> WideStackSlots;
       std::optional<AbiCallContext> StackContext;
@@ -3039,7 +3062,12 @@ void recoverCallAbi(
           const bool AllowLiveIn =
               !GoAssemblyFuncValueCall &&
               ((CalleeRegArgs >= 0 && K < CalleeRegArgs) ||
-               ((UnboundIndirect ? IndirectPrefix : MaxRegArg) >= K &&
+               // An untyped i386 kernel call can be variadic (stack only)
+               // or use ECX as scratch. A hole before such a write does not
+               // by itself establish an incoming parameter of this caller.
+               // Existing parameters and explicit writes are still searched.
+               (!LocalRegparm &&
+                (UnboundIndirect ? IndirectPrefix : MaxRegArg) >= K &&
                 !PastArity)) &&
               takesIncomingRegister(IntParamRegs[K]);
           bool FromLiveIn = false;
@@ -4670,6 +4698,14 @@ void recoverCallAbi(
       // Each stack argument's offset from the first stack argument: the
       // slot the stack scan found it in.
       std::vector<int64_t> StackPartOffsets;
+      const MedVar *CopiedStack = nullptr;
+      bool Reloaded = false;
+      if (RegparmStack && !HeaderVariadic && !OpenVariadicArity &&
+          StackArgBase == CalleeRegArgs && !Op.IsTailCall &&
+          CalleeArgs <= MaxArgs && CallLayout.CallStackBase == 0 &&
+          CallLayout.SlotBytes == 4)
+        CopiedStack =
+            i386CopiedStack(Blk, OI, CalleeArgs - StackArgBase, Reloaded);
       for (int K = 0; K < AssembleEnd; ++K) {
         const bool SummarizedPadding = SummarizedRegisterPadding &&
                                        K >= Op.CalleeRegisterArgs &&
@@ -4732,6 +4768,31 @@ void recoverCallAbi(
             : RequiredStackPosition && (!FillGaps || StackSetupIncomplete)
                 ? MedVar::makeUnspecified(CallLayout.SlotBytes, TheArch)
                 : MedVar::makeConst(0, CallLayout.SlotBytes);
+        if (CopiedStack && Reloaded && RequiredStackPosition) {
+          A = Blk.Ops[OI - 2 * (CalleeArgs - K) + 1].Output;
+        } else if (CopiedStack && RequiredStackPosition) {
+          // Read the actual outgoing word after REP, not the source before
+          // it. Inserting the load here preserves overlap and fault order.
+          MedOp Address;
+          Address.Opcode = NdOp::INT_ADD;
+          Address.Addr = Op.Addr;
+          Address.Output.Kind = MedVar::Temp;
+          Address.Output.Id = FreshId++;
+          Address.Output.TheArch = TheArch;
+          Address.Output.Size = 4;
+          Address.addInput(*CopiedStack);
+          Address.addInput(MedVar::makeConst(
+              4 * (K - StackArgBase), 4, ConstantAddressProvenance::Scalar));
+          MedOp Load;
+          Load.Opcode = NdOp::LOAD;
+          Load.Addr = Op.Addr;
+          Load.Output = Address.Output;
+          Load.Output.Id = FreshId++;
+          Load.addInput(Address.Output);
+          A = Load.Output;
+          CallLaneOps.push_back(std::move(Address));
+          CallLaneOps.push_back(std::move(Load));
+        }
         if (A.Kind == MedVar::Unspecified && RequiredStackPosition &&
             RecoverStackJoins && Win64Stack && !CheckedStackCall &&
             !RegistrationObjectCall)
@@ -5756,6 +5817,17 @@ void recoverCallAbi(
   if (!Func.SourceParametersBound &&
       (BoundFPResult || !PromoteFPParams.empty() || WidenedIntegerParameter))
     inferMedTypes(Func, TheArch, CalleeFPReturnSize);
+}
+
+void med_calling_conv_detail::bindARMOmittedPrintWords(
+    const BinaryImage &Image, std::vector<MedFunc> &Funcs,
+    llvm::ArrayRef<MedFunc> Omitted) {
+  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF ||
+      Omitted.empty())
+    return;
+  const auto Wrappers = armPrintfForwarders(Omitted, Image);
+  bindForwardedPrintWords(Funcs, Image,
+                          armOptionalPrintWords(Omitted, Image, Wrappers));
 }
 
 void med_calling_conv_detail::boundARMSourcePrintCalls(

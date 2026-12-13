@@ -2840,10 +2840,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (CName && (isUnconditionalTrapIntrinsic(E.IntrinsicId, Code) ||
                     llvm::StringRef(CName) == "__builtin_debugtrap"))
         return std::string(CName) + "()";
-      if (!CName)
-        return Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64
-                   ? "__asm { " + Instruction + " }"
-                   : "__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")";
+      if (!CName) {
+        if (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64)
+          return "__asm { " + Instruction + " }";
+        std::string Asm =
+            "__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")";
+        // The C compiler cannot infer the terminal edge from inline asm.
+        if (E.IntrinsicId == Intrinsic::ArmUdf && E.DoesNotReturn)
+          return "({ " + Asm + "; __builtin_unreachable(); })";
+        return Asm;
+      }
     }
 
     if (isAArch64AddressMemoryIntrinsic(E.IntrinsicId) &&
@@ -9055,12 +9061,12 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
                          c_stack::kNativeEntrySPName)
         .str();
   case ExprKind::EntryRegister:
-    if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF &&
-        CurrentFunc && E.EntryVA == CurrentFunc->Entry &&
-        E.EntryFunctionVA == E.EntryVA && E.Var.Kind == MedVar::Reg &&
-        E.Var.SSAVer == 0 && E.Operands.empty() && E.Type &&
-        E.Type->Size == E.Var.Size)
-      return renderX64GuestEntry(E.Var.RegOff, E.Var.Size);
+    if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
+        Opts.Format == BinaryFormat::ELF && CurrentFunc &&
+        E.EntryVA == CurrentFunc->Entry && E.EntryFunctionVA == E.EntryVA &&
+        E.Var.Kind == MedVar::Reg && E.Var.SSAVer == 0 && E.Operands.empty() &&
+        E.Type && E.Type->Size == E.Var.Size)
+      return renderX86LinuxEntry(Opts.TheArch, E.Var.RegOff, E.Var.Size);
     return registrationEntryExpression(E);
   case ExprKind::Var:
   case ExprKind::Phi: {

@@ -3247,7 +3247,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // resuming there must not manufacture a tail call to the next function.
       if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
-        Rec.IsResumableTerminator = Dec.isResumableTrap(DI);
+        Rec.IsResumableTerminator =
+            Dec.isResumableTrap(DI) && !Dec.isWindowsARMFastFail(Img, DI);
         if (Rec.IsResumableTerminator && !Replacement &&
             Img.AArch64LinuxKernel && Rec.Ops.size() == 1) {
           const LowOp &Trap = Rec.Ops.front();

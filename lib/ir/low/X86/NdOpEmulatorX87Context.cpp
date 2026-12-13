@@ -9,7 +9,6 @@
 
 #include "X87ContextState.h"
 
-#include "neverd/Limits.h"
 #include "neverd/ir/X86/X87Capabilities.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/X86/X87Control.h"
@@ -209,7 +208,7 @@ bool NdOpEmulator::executeX87Context(const LowOp &Op) {
       return false;
     Memory = *Loaded;
     if (Spec->WritesMemory && !MemStore.contains(*Address) &&
-        MemStore.size() >= limits::kMaxEmulatorStoreEntries)
+        MemStore.size() >= StoreLimit)
       return false;
     // Environment loads can establish tags, but never manufacture evidence
     // for unknown retained register payloads.

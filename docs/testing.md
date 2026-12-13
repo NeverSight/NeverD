@@ -16378,6 +16378,10 @@ destroys the original explorer and compares every lift against an uncached
 read, including a third immediate with the same key. A budgeted read leaves
 the table unallocated. `WritesTheSameTextForAnyNumberOfWorkers` also visits
 colliding encodings with one, three and eight workers.
+`SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness` destroys the
+reader and its table handle before replaying the walk. Repeated scalar
+instructions share storage, have separate evaluation bits and match the
+uncached operations at their own addresses.
 `PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
 selects only the indicated bytes in a table of indices, even when the
 targets are in reverse order. A path around the guard keeps a runtime
@@ -16595,17 +16599,26 @@ describes the image, and a slot name without bytes trusted only from a
 library whose names spell them and where the headers do not contradict it;
 what a call nothing says that of took off, found from a return, from paths
 that meet and from a loop, through an import's slot, a stub and a pointer;
-and the functions left out where nothing places the stack pointer after
-such a call, as a jump or a run into another function's entry does not,
-where the calls would have to take off less than nothing, and where a call
-reaches a routine that returns with the stack pointer moved; and a function
-of 32-bit structured exception handling whose `__finally` body, which it
-calls itself, and a filter lie among its code, read without walking either
-as a path of its own; one whose `__except` body puts back the stack pointer
-the function saved and calls a routine nothing is known of, read with the
-frame the runtime enters it with, and its filter read as a function of its
-own; and a call whose caller releases the word it pushed for it right
-after, read as leaving its arguments.
+and a frame restore on every continuation, including a split where one
+path reads the stack first. Tests separate full resets from partial
+register writes, checks of a combined return amount from guesses about
+individual calls, and call-relative addresses from fixed frame slots.
+A dynamically aligned stack needs an independent restore before return.
+The listing retains uncertain accesses with a note and the strict walk
+rejects them. A transfer to another entry preserves the target without
+inferring a call contract. A conditional fallthrough to an entry keeps
+both destinations. A chain of forty calls covers feasible, uniquely
+determined and excessive cleanup totals. Tests also cover unknown runtime
+targets, contradictory cleanup and recursive callees. Two identical callers
+check the difference between an unplaced return and a known displacement.
+
+The 32-bit structured exception handling cases cover a function with
+its own `__finally` handler and a filter in the same code range. Neither
+is walked as an ordinary path of that function. An `__except` handler
+starts with the runtime frame and restores the saved stack pointer.
+Its filter is read separately. Another test covers a caller that releases
+one word immediately after the call.
+
 The Win64 cases in `FastX86WindowsTests.cpp` compare every configured
 kernel and user declaration against direct header lookup. They cover
 conflicting native service signatures, missing types and indirect results.
@@ -16669,21 +16682,57 @@ Change these tests with `lib/fast`. A change to a shared lifter, to
 route; run the suite for those too.
 
 `neverd-fast-check` checks the values the route derives on a whole image. For
-each block it runs the block's lifted operations through `NdOpEmulator` from
-pseudo-random registers and memory, and compares every store, branch
-condition, call argument register and register the block leaves written with
-what the route computed for it. A block with an operation the emulator does
-not carry out exactly is counted and skipped; the summary reports blocks
-checked, blocks skipped by reason, values compared and mismatching blocks,
-which must be zero. Half the trials draw their register values from the
-image's largest writable range, so that the reads and writes through them are
-ones the emulator carries out; an image whose writable ranges are all under a
-kilobyte gets none of those, and nearly every block of it that touches memory
-is skipped. Read the share of blocks checked before trusting a zero.
+each block it runs the lifted operations through strict `NdOpEmulator` from
+pseudo-random registers and memory. It compares available store values and
+addresses, branch conditions, call argument registers and written registers
+with the value graph. On x64 the check gathers vector inputs from adjacent
+cells, splits writes back into cells and checks complete vector stores. It
+also checks the inputs, old word and memory result of scalar atomic operations.
+Opaque intrinsic results come from the emulator after matching the effect
+and its inputs. For 64-bit repeated moves and fills the checker uses the
+bounded scalar expansion from `StringTransfer`. It checks stores in element
+order and tracks all pointer and count results. For masked stores it
+compares each active element after the write and keeps earlier writes to
+inactive elements visible. A mismatch fails the check even when a later
+operation would have skipped that trial.
+
+Half the ordinary trials draw registers from the image's largest readable
+and writable range if it spans at least a kilobyte. If none completes,
+x64 can retry in a separate image with sparse writable ranges disjoint from
+the input. These trials provide aligned pointers, small indices, stack
+alignment on either side of a call and distinct FS and GS bases. If the
+low range is free, the checker also tries adjacent 32-bit pointers and
+repeated bytes for unaligned reads. The last states can initialize an
+untouched, aligned zero word in writable data as a process might. They
+preserve all original trials, read-only bytes and prior accesses.
+The extra trials use a larger bounded write store because
+initializing the sparse regions also uses stores. Use `--image-only` to
+disable supplemental trials and keep the default emulator budget.
+
+After a failed x64 walk the checker can retry with the listing rules.
+It reports complete recoveries and partial walks separately. Each gap
+becomes a separate skipped block. A function with no complete block
+remains refused. Use `--only` with `--ops` to see the original refusal.
+
+On x64, a block consisting only of NOPs or a direct jump can have no
+data result. The checker verifies the fallthrough or jump destination
+against the graph once. These blocks count as checked and appear in
+separate totals. They contribute zero value comparisons. Other checked
+blocks have at least one completed trial. The summary distinguishes
+ordinary trials without a comparison, supplemental completions (which
+require a comparison), and the subset using initialized globals.
+The value count excludes all skipped trials. Read these counts alongside
+the skip reasons and require zero mismatching blocks.
+A skipped check says nothing by itself about whether the SDK emitted code
+for that block. A trap, a timestamp and other unmodeled effects remain
+explicit skips.
 
 ```sh
 cmake --build build-release --target neverd-fast-check
 build-release/bin/neverd-fast-check --trials 8 image
+build-release/bin/neverd-fast-check --trials 8 --image-only image
+NEVERD_FAST_CHECK=build-release/bin/neverd-fast-check \
+  python3 tools/neverd-bench/tests/test_fast_check.py
 build-release/bin/neverd-fast-check --only 401000 --max-reports 4 image
 build-release/bin/neverd-fast-check --only 401000 --ops image
 ```

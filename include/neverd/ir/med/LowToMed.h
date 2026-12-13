@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -42,6 +43,7 @@ class LowSEHRuntimeMemory;
 class ELFIndexedData;
 
 struct BinaryImage;
+struct X86LinuxCalls;
 
 class LowToMedConverter {
 public:
@@ -63,10 +65,15 @@ public:
     if (I != Image) {
       RuntimeRoutineCalls.reset();
       ArmDivModCalls.reset();
+      LinuxCalls.reset();
       CodePointerTargets.reset();
     }
     Image = I;
     SharedELFIndexedData = IndexedData;
+  }
+
+  void setX86LinuxCalls(std::shared_ptr<const X86LinuxCalls> Calls) {
+    LinuxCalls = std::move(Calls);
   }
 
   /// Register DCE with an explicit architecture. Used by tests that build
@@ -416,7 +423,8 @@ private:
   /// I64Callees) as producing the EDX:EAX / R1:R0 pair, BEFORE buildSsa, so SSA
   /// construction creates the loop-carried high-half PHI for a threaded i64
   /// accumulator.  No-op unless setI64Callees provided a non-empty set.
-  void modelKnownWideCallReturns(MedFunc &Func);
+  void modelKnownWideCallReturns(MedFunc &Func,
+                                 llvm::ArrayRef<va_t> LinuxWideSites);
   /// x86-64 / AArch64: a direct call returns a small struct by value across
   /// multiple registers (SysV eightbytes RAX/RDX/XMM0/XMM1, or AArch64 X0/X1 /
   /// HFA V0..V3) — the lifter modeled the call as defining only the integer
@@ -530,6 +538,7 @@ private:
   std::optional<FixedIntegerCallArguments> GoFixedArguments;
 
   const BinaryImage *Image = nullptr;
+  std::shared_ptr<const X86LinuxCalls> LinuxCalls;
   const ELFIndexedData *SharedELFIndexedData = nullptr;
   bool SourceCallHintsEnabled = false;
   bool SourceCallRuntimeHintsEnabled = true;

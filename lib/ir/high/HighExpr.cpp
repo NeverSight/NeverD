@@ -303,7 +303,8 @@ bool isTerminatingHighCall(const ExprPtr &Expression) {
   if (Expression->Operands.size() != 1 || !Code ||
       Code->Kind != ExprKind::Const)
     return false;
-  return (Id == Intrinsic::Brk && Expression->DoesNotReturn) ||
+  return (Expression->DoesNotReturn &&
+          canMarkTerminalTrap(Id, Code->ConstVal)) ||
          intrinsicNeverReturns(Id, Code->ConstVal);
 }
 

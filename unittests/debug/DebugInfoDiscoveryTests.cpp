@@ -18,6 +18,7 @@
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugInfoDiscovery.h"
+#include "neverd/debug/MapDebugContextBase.h"
 #include "neverd/debug/MapFile.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceABI.h"
@@ -1974,6 +1975,36 @@ TEST(LoadDebugInfoTest, FindsMapBesideTheBinary) {
   EXPECT_EQ(Funcs[0].Addr, Img.Base + 0x1000);
   EXPECT_EQ(Funcs[1].Name, "emit_record");
   EXPECT_EQ(Funcs[1].Addr, Img.Base + 0x1040);
+}
+
+TEST(LoadDebugInfoTest, MapPointLookupsDoNotCopyThePublics) {
+  struct TestMap final : MapDebugContextBase {
+    void add(va_t At, const char *Name) {
+      auto &Object = DataObjects[At];
+      Object.Addr = At;
+      Object.Name = Name;
+    }
+    void finish() { Loaded = true; }
+    std::vector<DataObjectSym> allDataObjects() const override {
+      ADD_FAILURE() << "A point lookup enumerated all data symbols";
+      return {};
+    }
+  } Map;
+  Map.add(16, "nd_fixture_01");
+  Map.add(32, "");
+  EXPECT_FALSE(Map.resolveDataObject(16));
+  EXPECT_FALSE(Map.dataSymbolsAround(0).second);
+  Map.finish();
+  ASSERT_TRUE(Map.resolveDataObject(16));
+  EXPECT_EQ(Map.resolveDataObject(16)->Name, "nd_fixture_01");
+  EXPECT_FALSE(Map.resolveDataObject(17));
+  EXPECT_FALSE(Map.resolveDataObject(32));
+  EXPECT_FALSE(Map.dataSymbolsAround(0).first);
+  EXPECT_EQ(Map.dataSymbolsAround(0).second, 16u);
+  EXPECT_EQ(Map.dataSymbolsAround(16).first, 16u);
+  EXPECT_EQ(Map.dataSymbolsAround(17).second, 32u);
+  EXPECT_EQ(Map.dataSymbolsAround(32).first, 32u);
+  EXPECT_FALSE(Map.dataSymbolsAround(UINT64_MAX).second);
 }
 
 TEST(LoadDebugInfoTest, MSVCMapPublishesDataPublicsWithoutExtents) {

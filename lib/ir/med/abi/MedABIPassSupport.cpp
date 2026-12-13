@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../X86/I386RegisterSetup.h"
 #include "../pass/MedEntryStackOffsets.h"
 #include "MedABIPassDetail.h"
 
@@ -148,16 +149,6 @@ bool forwardsThroughArgument(const MedFunc &Func,
 }
 } // namespace
 
-bool i386RepPreservesDataRegister(const MedOp &Op) {
-  if (Op.Opcode != NdOp::INTRINSIC || Op.Output.Kind != MedVar::Temp ||
-      !hasValidMedIntrinsicId(Op) || Op.Inputs[0].ConstVal > UINT16_MAX)
-    return false;
-  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
-  return (Id == Intrinsic::X86RepMovsState ||
-          Id == Intrinsic::X86RepStosState) &&
-         x86RepShapeIsValid(Id, x86RepMedShape(Op, Arch::X86));
-}
-
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
@@ -192,9 +183,8 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
       if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
           !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
           !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
-            (x86LockedMemoryPreservesRegisters(Op, C.TheArch) ||
-             (ArgIndex == C.Layout.registerIndex(x86reg::RDX) &&
-              i386RepPreservesDataRegister(Op)))))
+            static_cast<unsigned>(ArgIndex) < C.Layout.Registers.size() &&
+            i386KeepsSetup(Op, C.Layout.Registers[ArgIndex])))
         return false;
       if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
           C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
@@ -552,6 +542,16 @@ reduceAddr(const MedBlock &Blk, const MedVar &V, size_t *Remaining = nullptr,
     case NdOp::COPY:
       if (Def->NumInputs == 1 && Def->Inputs[0].Size == Cur.Size)
         Next = &Def->Inputs[0];
+      break;
+    case NdOp::INT_ZEXT:
+      // i386 lifts [ebp + displacement] as a 32-bit sum followed by
+      // address widening. Compare such spills in the original domain,
+      // never commute an outer addition across the extension.
+      if (Cur.TheArch == Arch::X86 && Cur.Size == 8 && Def->NumInputs == 1 &&
+          Def->Inputs[0].Size == 4 && Result.Offset.isZero()) {
+        Result.Offset = llvm::APInt(32, 0);
+        Next = &Def->Inputs[0];
+      }
       break;
     case NdOp::INT_SEXT:
       // n32 propagates a high ELF32 slot as a complete four-byte address.
@@ -1703,43 +1703,74 @@ static SpOffsetKey spOffsetKey(const MedVar &V) {
 }
 
 // A common suffix of pushes can follow a split argument setup. The absolute
-// ESP before the split may itself be loop-carried. Walk both arms in lockstep
+// ESP before the split may itself be loop-carried. Walk all arms in lockstep
 // and publish only their shared SSA base, never a path-specific SP. The
 // ordinary address walk can then position stores on either arm from that base.
 static void mapEqualPushBases(const MedFunc &Func, const MedDefSite &Join,
                               const TargetRegInfo &TRI, int64_t Off,
                               std::map<SpOffsetKey, int64_t> &Map, int Depth,
                               MedDefSiteIndex *Defs) {
-  const auto &Phi = *Join.Phi;
-  if (Phi.Args.size() != 2 || Phi.ExceptionalEntry || !Join.Block ||
-      !Join.Block->ExceptionalPreds.empty() || Join.Block->Preds.size() != 2 ||
-      Phi.Args[0].first == Phi.Args[1].first ||
-      !llvm::is_contained(Join.Block->Preds, Phi.Args[0].first) ||
-      !llvm::is_contained(Join.Block->Preds, Phi.Args[1].first))
+  size_t Work = limits::kMaxCallSetupStackProofWork;
+  llvm::SmallVector<const MedVar *, 4> Arms;
+  auto Expand = [&](const MedDefSite &Site) {
+    const auto &Phi = *Site.Phi;
+    if (Phi.Args.size() < 2 || Phi.Args.size() > Work || Phi.ExceptionalEntry ||
+        !Site.Block || !Site.Block->ExceptionalPreds.empty() ||
+        Site.Block->Preds.size() != Phi.Args.size())
+      return false;
+    Work -= Phi.Args.size();
+    llvm::SmallDenseSet<int, 4> Preds;
+    for (int Id : Site.Block->Preds)
+      if (Id < 0 || !Preds.insert(Id).second)
+        return false;
+    for (const auto &[Id, Value] : Phi.Args) {
+      if (Id < 0 || !Preds.erase(Id))
+        return false;
+      Arms.push_back(&Value);
+    }
+    return true;
+  };
+  if (!Expand(Join))
     return;
   auto IsSP = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer &&
            V.Size == TRI.PointerSize;
   };
-  const MedVar *Left = &Phi.Args[0].second, *Right = &Phi.Args[1].second;
-  auto BeforePush = [&](const MedVar &SP) -> const MedVar * {
-    const auto Site = Defs ? Defs->find(SP) : findFuncDef(Func, SP);
-    const MedOp *Op = Site.Op;
-    if (Site.Ambiguous || !Op || Op->Dead || Op->Opcode != NdOp::INT_SUB ||
-        Op->NumInputs != 2 || !IsSP(Op->Output) || !Op->Inputs[1].isConst() ||
-        Op->Inputs[1].ConstVal != TRI.PointerSize)
-      return nullptr;
-    return &Op->Inputs[0];
-  };
+  llvm::SmallVector<const MedVar *, 4> Earlier;
   while (++Depth <=
-             limits::ir::kMedABIPassSupportBuildCallSpOffsetsDepthLimit &&
-         Left && Right && IsSP(*Left) && IsSP(*Right)) {
-    if (*Left == *Right) {
-      Map.emplace(spOffsetKey(*Left), Off);
+         limits::ir::kMedABIPassSupportBuildCallSpOffsetsDepthLimit) {
+    if (Arms.empty() || Arms.size() > Work ||
+        llvm::any_of(Arms, [&](const MedVar *V) { return !IsSP(*V); }))
+      return;
+    if (llvm::all_of(Arms,
+                     [&](const MedVar *V) { return *V == *Arms.front(); })) {
+      Map.emplace(spOffsetKey(*Arms.front()), Off);
       return;
     }
-    Left = BeforePush(*Left);
-    Right = BeforePush(*Right);
+    // Several cases can share one push after a nested join. Expand that
+    // join at the same depth; advance only when all paths have a word push.
+    Earlier.clear();
+    for (size_t I = 0; I < Arms.size(); ++I) {
+      if (!Work || !IsSP(*Arms[I]))
+        return;
+      --Work;
+      const auto Site =
+          Defs ? Defs->find(*Arms[I]) : findFuncDef(Func, *Arms[I]);
+      if (Site.Ambiguous)
+        return;
+      if (Site.Phi) {
+        if (!Expand(Site))
+          return;
+        continue;
+      }
+      const MedOp *Op = Site.Op;
+      if (!Op || Op->Dead || Op->Opcode != NdOp::INT_SUB ||
+          Op->NumInputs != 2 || !IsSP(Op->Output) || !Op->Inputs[1].isConst() ||
+          Op->Inputs[1].ConstVal != TRI.PointerSize)
+        return;
+      Earlier.push_back(&Op->Inputs[0]);
+    }
+    Arms.swap(Earlier);
     auto Next = safety::detail::checkedStackOffset(Off, TRI.PointerSize, false);
     if (!Next)
       return;
@@ -2353,7 +2384,9 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
           return Value;
         }
       if (CallBlock && Op.Opcode == NdOp::INTRINSIC &&
-          endsCallArgumentSetup(Op, /*RegistersOnly=*/true))
+          endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
+          !(TheArch == Arch::X86 && Format == BinaryFormat::ELF &&
+            i386KeepsSetup(Op, ArgReg)))
         return std::nullopt;
     }
     return std::nullopt;

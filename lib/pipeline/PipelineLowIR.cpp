@@ -39,6 +39,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/libc/LibCFixedIntegerArguments.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -5002,7 +5003,7 @@ static LocalRegisterEffect summarizeRecoveredCallRegisters(
     const libc::NoReturnTargetIndex &NoReturnTargets,
     const std::map<va_t, GPRReadWidths> &FixedCallReads,
     const std::map<va_t, va_t> &ArgumentSources,
-    const libc::StackProbeIndex &StackProbes) {
+    const libc::StackProbeIndex &StackProbes, const X86LinuxCalls *LinuxCalls) {
   // Late MedIR target recovery cannot repair a summary that already treated
   // this call as opaque. Demand analysis and cache warmup use the same proof.
   // Only this private summary view changes; lifting retains the original
@@ -5018,7 +5019,19 @@ static LocalRegisterEffect summarizeRecoveredCallRegisters(
   for (size_t B = 0; B < Body.Blocks.size(); ++B) {
     auto Targets =
         resolveLowBlockCallTargets(Body.Blocks[B], Img.Arch, &Work, &Img);
-    for (size_t I = 0; !Img.IsRelocatable && I < Body.Blocks[B].Ops.size(); ++I)
+    for (size_t I = 0; !Img.IsRelocatable && I < Body.Blocks[B].Ops.size();
+         ++I) {
+      // Only the register summary may traverse the linked native IRQ
+      // implementation. The mutable paravirt slot stays indirect in the
+      // public body. An unverified site still has unknown effects.
+      const auto &Op = Body.Blocks[B].Ops[I];
+      if (LinuxCalls && Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
+          Op.Inputs[0].isConst()) {
+        if (auto It = LinuxCalls->IRQSites.find(Op.Addr);
+            It != LinuxCalls->IRQSites.end() &&
+            It->second.Slot == Op.Inputs[0].Offset)
+          Targets.insert_or_assign(I, MedCallTarget{It->second.Native, false});
+      }
       if (const auto &Call = Body.Blocks[B].Ops[I];
           !Targets.count(I) && Call.Opcode == NdOp::INDIR_CALL &&
           Call.NumInputs == 1 && !Call.Inputs[0].isConst()) {
@@ -5031,6 +5044,7 @@ static LocalRegisterEffect summarizeRecoveredCallRegisters(
             Found != ScalarTargets->end())
           Targets.try_emplace(I, MedCallTarget{Found->second, false});
       }
+    }
     for (const auto &[Index, Target] : Targets) {
       if (Img.IsRelocatable &&
           (Target.ThroughSlot || !Target.addressesImage(true)))
@@ -5288,6 +5302,7 @@ bool computeCallRegisterEffects(
   // A call a constant format describes reads exactly what it names; the
   // functions MedIR converts also pass those arguments (FormattedCall).
   std::map<va_t, GPRReadWidths> FixedCallReads;
+  const auto LinuxCalls = Img.Arch == Arch::X64 ? x86LinuxCalls(Img) : nullptr;
   auto CollectFormattedCalls = [&](const CallRegisterBodyView &Body,
                                    bool Converted) {
     auto Reads = pipeline_detail::formattedCallReads(
@@ -5298,7 +5313,7 @@ bool computeCallRegisterEffects(
   auto Summarize = [&](const CallRegisterBodyView &Body) {
     return summarizeRecoveredCallRegisters(
         Img, Body, NoReturnTargets, FixedCallReads,
-        Result.callArgumentSources(), StackProbes);
+        Result.callArgumentSources(), StackProbes, LinuxCalls.get());
   };
   // Every function's own summary.  Each reads, at its calls, the fixed reads
   // the functions before it and itself leave: FixedCallReads joins them in
@@ -5379,7 +5394,7 @@ bool computeCallRegisterEffects(
           summarizeRecoveredCallRegisters(
               Img, CallRegisterBodyView(LF), NoReturnTargets,
               AsThen ? *AsThen : FixedCallReads, Result.CallArgumentSources,
-              StackProbes));
+              StackProbes, LinuxCalls.get()));
       OwnForwards[I] = forwardsToGuardDispatch(Img, LF.Blocks);
     }
   });
@@ -6279,6 +6294,7 @@ void warmCalleeFacts(
   for (const std::exception_ptr &Failure : Failures)
     if (Failure)
       std::rethrow_exception(Failure);
+  const auto LinuxCalls = Img.Arch == Arch::X64 ? x86LinuxCalls(Img) : nullptr;
   // computeCallRegisterEffects reads calls through pointer variables so.
   std::map<va_t, va_t> ArgumentSources;
   for (const auto &[Slot, Callee] : PointerCallees)
@@ -6297,7 +6313,8 @@ void warmCalleeFacts(
     pipeline_detail::mergeFixedCallReads(FixedCallReads,
                                          Callee->FormattedReads);
     Callee->Effect = summarizeRecoveredCallRegisters(
-        Img, Body, Targets, FixedCallReads, ArgumentSources, StackProbes);
+        Img, Body, Targets, FixedCallReads, ArgumentSources, StackProbes,
+        LinuxCalls.get());
     Callee->Consulted =
         pipeline_detail::consultedCallReads(Body.Blocks, FixedCallReads);
     Callee->ForwardsToGuardDispatch = forwardsToGuardDispatch(Img, Body.Blocks);

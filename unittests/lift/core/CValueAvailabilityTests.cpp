@@ -63,6 +63,30 @@ bool available(const Graph &G, Point P = {6, 0}, Value V = Payload) {
 }
 } // namespace
 
+TEST(CValueAvailability, ChosenFlagDoesNotSurviveAnUnrelatedTest) {
+  Graph G;
+  G.Nodes.resize(1);
+  G.Nodes[0].Entry = true;
+  const Predicate Test{A, B, 32, Less};
+  const auto Join =
+      G.appendSelect(0, Test, {Payload, std::nullopt, 0, FlagWrite::Known},
+                     {Payload, std::nullopt, 0, FlagWrite::Unknown});
+  EXPECT_TRUE(availableBefore(G, {Join, 0}, Payload, Test));
+  EXPECT_FALSE(availableBefore(G, {Join, 0}, Payload));
+  EXPECT_FALSE(
+      availableBefore(G, {Join, 0}, Payload, Predicate{A, B, 8, Less}));
+  EXPECT_FALSE(
+      availableBefore(G, {Join, 0}, Payload, Predicate{A, B, 32, Less, true}));
+  G.Nodes[Join].Assignments.push_back({A, std::nullopt, 0, FlagWrite::None});
+  EXPECT_FALSE(availableBefore(G, {Join, 1}, Payload, Test));
+  G.Nodes[Join].Assignments[0] = {Other, A, 32, FlagWrite::None};
+  EXPECT_TRUE(
+      availableBefore(G, {Join, 1}, Payload, Predicate{Other, B, 32, Less}));
+  G.Nodes[Join].Assignments[0].CopyBits = 0;
+  EXPECT_FALSE(
+      availableBefore(G, {Join, 1}, Payload, Predicate{Other, B, 32, Less}));
+}
+
 TEST(CValueAvailability, EveryReachingContextMustPublishAKnownPayload) {
   for (unsigned Bits : {8, 16, 32, 64}) {
     SCOPED_TRACE(Bits);

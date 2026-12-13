@@ -141,14 +141,21 @@ x86SystemStateAsm(Intrinsic Id, Arch TargetArch, uint16_t Width,
     P.OutputConstraints = {"={ax}", "={bx}", "={cx}",
                            "={dx}", "={si}", "={di}"};
     P.OutputBytes.assign(6, Long ? 8 : 4);
-    P.InputConstraints = {"0", "1", "2", "3", "4", "5"};
+    P.InputConstraints.clear();
+    for (unsigned I = 0; I < 6; ++I)
+      if (!Selector || (*Selector & (1u << I)))
+        P.InputConstraints.push_back(std::to_string(I));
+    if (Selector)
+      P.InputBytes.pop_back(); // the binding is not a machine operand
     if (Long) {
       // Split the transport pair into independently tied machine operands.
       P.OutputConstraints.insert(P.OutputConstraints.end(),
                                  {"={r8}", "={r10}"});
       P.OutputBytes.insert(P.OutputBytes.end(), {8, 8});
-      P.InputConstraints.insert(P.InputConstraints.end(), {"6", "7"});
-      P.InputBytes.assign(8, 8);
+      if (!Selector) {
+        P.InputConstraints.insert(P.InputConstraints.end(), {"6", "7"});
+        P.InputBytes.assign(8, 8);
+      }
     } else if (Far) {
       P.OutputConstraints.push_back("={@ccc}");
       P.OutputBytes.push_back(1);

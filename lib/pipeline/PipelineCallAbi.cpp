@@ -31,15 +31,18 @@
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/HostMemory.h"
@@ -683,6 +686,71 @@ std::vector<va_t> directCallTargets(const MedFunc &F) {
   return Targets;
 }
 
+/// A selected caller can reach a local printf through another function.
+/// Keep only the forwarding chain already admitted by the callee reader.
+/// This selects candidates. The ARM ABI pass checks the actual transfers,
+/// import, format and every other use before accepting any optional word.
+std::set<size_t>
+omittedARMPrintSupport(const BinaryImage &Image, const PipelineResult &Result,
+                       llvm::ArrayRef<std::shared_ptr<const MedFunc>> Bodies) {
+  std::set<size_t> Support;
+  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF ||
+      Bodies.empty() || !llvm::any_of(Image.Imports, [](const Import &I) {
+        return I.Name == "__stdio_common_vfprintf";
+      }))
+    return Support;
+
+  std::map<va_t, size_t> ByEntry;
+  for (const auto &[I, Body] : llvm::enumerate(Bodies))
+    if (Body->CompleteLiftCoverage && !Body->AnalysisOnly &&
+        !Body->SkippedSSA && !Body->Blocks.empty() &&
+        Body->UnsafeIndirectBranchAddresses.empty() &&
+        !Result.CallPrototypeArguments.count(Body->Entry) &&
+        !Result.CallUserPrototypes.count(Body->Entry) &&
+        !Image.functionHasBytePatch(Body->Entry))
+      ByEntry.emplace(Body->Entry, I);
+
+  std::set<size_t> Called;
+  for (const auto &F : Result.MedFuncs)
+    if (!F.CallClobbers.empty())
+      for (const auto &Call : F.CallInfos)
+        if (!Call.IsIndirect && !Call.SourceCallHint && Call.Args.size() > 1)
+          if (const auto It = ByEntry.find(Call.TargetAddr);
+              It != ByEntry.end())
+            Called.insert(It->second);
+
+  for (size_t I : Called) {
+    const auto &Ops = Bodies[I]->Blocks.front().Ops;
+    const auto First = llvm::find_if(Ops, [](const MedOp &Op) {
+      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+    });
+    if (First == Ops.end() || First->Opcode != NdOp::CALL ||
+        !First->NumInputs || !First->Inputs[0].isConst())
+      continue;
+    const auto Wrapper = ByEntry.find(First->Inputs[0].ConstVal);
+    if (Wrapper == ByEntry.end())
+      continue;
+    const auto &W = *Bodies[Wrapper->second];
+    if (W.Blocks.size() != 1 || !W.IsVariadic)
+      continue;
+    const auto Targets = directCallTargets(W);
+    if (Targets.empty())
+      continue;
+    const auto Helper = ByEntry.find(Targets.back());
+    if (Helper == ByEntry.end() || Bodies[Helper->second]->Blocks.size() != 1)
+      continue;
+    Support.insert(I);
+    Support.insert(Wrapper->second);
+    // The helper can obtain the CRT option word from a local leaf. Its
+    // signature bounds that call before the register transfer is checked.
+    if (Support.insert(Helper->second).second)
+      for (va_t Target : directCallTargets(*Bodies[Helper->second]))
+        if (const auto It = ByEntry.find(Target); It != ByEntry.end())
+          Support.insert(It->second);
+  }
+  return Support;
+}
+
 /// Releases the spare capacity of \p Med's containers, which grew by
 /// doubling while it was built.  Its contents do not change.
 void shrinkToFit(MedFunc &Med) {
@@ -870,6 +938,7 @@ public:
     lendIndexes();
     (void)runtimeRoutineCalls();
     (void)codePointerTargets();
+    (void)linuxCalls();
     Computed.resize(Next.size());
     parallelForEachWeighted(
         Weight,
@@ -980,6 +1049,7 @@ private:
     try {
       LowToMedConverter Converter;
       Converter.setBinaryImage(&Img);
+      Converter.setX86LinuxCalls(linuxCalls());
       Converter.setSourceCallHintsEnabled(false);
       Converter.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());
       Converter.setCallExitConstants(&Result.CallExitConstants.get());
@@ -1121,6 +1191,13 @@ private:
       OwnCodePointerTargets = codePointerTargetsOf(Img);
     return *OwnCodePointerTargets;
   }
+  const std::shared_ptr<const X86LinuxCalls> &linuxCalls() {
+    // A null result is final too. No read-ahead worker may build or
+    // replace the shared index, even on a non-kernel image.
+    if (!LinuxCalls)
+      LinuxCalls.emplace(x86LinuxCalls(Img));
+    return *LinuxCalls;
+  }
 
   const BinaryImage &Img;
   const PipelineResult &Result;
@@ -1143,6 +1220,7 @@ private:
   std::optional<libc::NoReturnTargetIndex> OwnNoReturnTargets;
   std::optional<InternalNoReturnIndex> OwnNoReturnCallees;
   bool OwnersLent = false;
+  std::optional<std::shared_ptr<const X86LinuxCalls>> LinuxCalls;
   std::optional<std::map<va_t, Intrinsic>> OwnRuntimeRoutineCalls;
   std::optional<std::vector<va_t>> OwnCodePointerTargets;
   std::shared_ptr<X87CallGraphCache> X87Graphs;
@@ -3183,6 +3261,30 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // Leaving selected calls open until an emitter runs makes local frame
   // spills look like observing operands to source preparation.
   matchCallsToCalleeSignatures(Img, Result);
+
+  if (!SourceParameterReads)
+    return;
+  if (Img.Arch == Arch::X86 && isLinuxKernelTypeImage(Img))
+    for (auto &F : Result.MedFuncs)
+      foldI386UnreadMerges(F);
+
+  const auto Support = omittedARMPrintSupport(Img, Result, OmittedCallees);
+  if (Support.empty())
+    return;
+  // An arity-only memo cannot establish where a register went. Reuse the
+  // recovered bodies when present and rebuild only the missing transfers.
+  PipelineResult Proof;
+  copyCallSignatureFacts(Result, Proof);
+  Proof.MedFuncs.reserve(Support.size());
+  for (size_t I : Support) {
+    if (I < Recovered && Omitted[I].Body)
+      Proof.MedFuncs.push_back(std::move(*Omitted[I].Body));
+    else
+      recover(Proof.MedFuncs.emplace_back(*OmittedCallees[I]));
+  }
+  matchCallsToCalleeSignatures(Img, Proof);
+  med_calling_conv_detail::bindARMOmittedPrintWords(Img, Result.MedFuncs,
+                                                    Proof.MedFuncs);
 }
 
 void matchCallsToCalleeSignatures(const BinaryImage &Img,

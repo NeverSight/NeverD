@@ -753,6 +753,143 @@ TEST(WindowsEHModesCorpus, LocalUnwindReturnRunsTheFinallyOnceInTheClause) {
   EXPECT_EQ(occurrencesIn(Normal, " + 1;"), 1u) << Eret;
 }
 
+// The CRT passes a leaf callback which has no .pdata entry. The address
+// passed to the consumer must identify that function in both selections.
+TEST(WindowsEHModesCorpus, Arm64CallbackArgumentNamesItsLeaf) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact = selectUnique(
+      *Expectations, {"seh_probe", "msvc", "aarch64", "native", true, "o0"});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  for (bool Alone : {false, true}) {
+    SmallVector<StringRef> Options;
+    if (Alone)
+      Options.push_back("--func=0x140003A48");
+    auto Source = decompileToSource(Input, 120, Options, true);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    EXPECT_FALSE(Text.contains("neverd.not-decompiled"));
+    EXPECT_TRUE(Text.contains("sub_140003A48("));
+    const size_t Call = Text.rfind("__setusermatherr(");
+    ASSERT_NE(Call, StringRef::npos);
+    const StringRef Argument = Text.substr(Call).split(';').first;
+    // A single-function view uses the original image's absolute VA.
+    EXPECT_TRUE(Argument.contains(Alone ? "0x1400045B0" : "sub_1400045B0"))
+        << Argument.str();
+  }
+}
+
+TEST(WindowsEHModesCorpus, Arm64CallbackAndIndirectTailHaveSeparateEntries) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact =
+      selectUnique(*Expectations, {"xframe_eh_exe", "clang-cl", "aarch64",
+                                   "native", true, "o2"});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  auto Source = decompileToSource(Input, 120, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  const StringRef Text(*Source);
+  EXPECT_FALSE(Text.contains("neverd.not-decompiled"));
+  EXPECT_TRUE(Text.contains("sub_14000118C() {"));
+  EXPECT_TRUE(Text.contains("sub_140001304() {"));
+  const size_t At = Text.find("sub_140001310() {");
+  ASSERT_NE(At, StringRef::npos);
+  const StringRef Body = Text.substr(At).split("\n}").first;
+  EXPECT_TRUE(Body.contains("sub_14000118C"));
+  EXPECT_TRUE(Body.contains("sub_140001304"));
+}
+
+TEST(WindowsEHModesCorpus, Arm64StandaloneUnwindRetainsItsFrameInput) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact = selectUnique(
+      *Expectations, {"xcpt4", "msvc", "aarch64", "native", true, "o2"});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  for (bool LLVMC : {false, true}) {
+    auto Source = decompileToSource(Input, 120, {"--func=0x140005A38"}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    EXPECT_FALSE(Text.contains("neverd.not-decompiled"));
+    EXPECT_FALSE(Text.contains("__builtin_trap"));
+    EXPECT_TRUE(Text.contains("0x1400028B4"));
+    EXPECT_TRUE(Text.contains("_local_unwind("));
+    if (LLVMC)
+      EXPECT_TRUE(Text.contains("uint64_t parent_X27"));
+  }
+}
+
+// These two outlined bodies are outside the parent's active scope rows.
+// Their local unwind arguments still name different blocks of that parent.
+TEST(WindowsEHModesCorpus, Arm64OutlinedUnwindsKeepTheirParentTargets) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact = selectUnique(
+      *Expectations, {"xcpt4", "msvc", "aarch64", "native", false, "o2"});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  for (bool Raw : {false, true}) {
+    SmallVector<StringRef> Options;
+    if (Raw)
+      Options.push_back("--no-opt");
+    auto Source = decompileToSource(Input, 240, Options, true);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    EXPECT_FALSE(StringRef(*Source).contains("neverd.not-decompiled"));
+    for (StringRef Name : {"sub_1400058B0", "sub_1400058E4"}) {
+      const size_t At = Source->rfind(Name.str() + "(");
+      ASSERT_NE(At, std::string::npos);
+      StringRef Body = StringRef(*Source).substr(At).split("\n}").first;
+      const size_t Call = Body.find("_local_unwind(");
+      ASSERT_NE(Call, StringRef::npos);
+      StringRef Argument = Body.substr(Call).split(';').first;
+      EXPECT_TRUE(Argument.contains(Name == "sub_1400058B0"
+                                        ? "(sub_140001560) + 0x1284ULL"
+                                        : "(sub_140001560) + 0x12D4ULL"))
+          << Argument.str();
+    }
+  }
+}
+
+// Two xcpt4 routines forward R1 and R2 only as unnamed register slots
+// in a local printf. Neither word is supplied here. The selected view
+// still needs the complete forwarding proof from the omitted routines.
+TEST(WindowsEHModesCorpus, ARMSelectedCallerKeepsProvenPrintPadding) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact = selectUnique(*Expectations,
+                               {"xcpt4", "msvc", "arm", "native", true, "o0"});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  const std::array<StringRef, 1> Alone{"--func=0x401434"};
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    auto Source = decompileToSource(Input, 120, Alone, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    const size_t Begin = Text.find("sub_401434(");
+    ASSERT_NE(Begin, StringRef::npos);
+    for (StringRef Target : {"sub_40353C(", "sub_403CE8("}) {
+      const size_t At = Text.find(Target, Begin);
+      ASSERT_NE(At, StringRef::npos) << Target.str();
+      const StringRef Call = Text.substr(At).split('\n').first;
+      EXPECT_TRUE(Call.ends_with(", 0, 0);")) << Call.str();
+      EXPECT_FALSE(Call.contains("__builtin_trap")) << Call.str();
+    }
+  }
+}
+
 // A single-function view gathers the handlers the protocol reads, so the
 // exit reads the same there as in the whole unit.
 TEST(WindowsEHModesCorpus, LocalUnwindExitAgreesAloneAndInTheWholeUnit) {

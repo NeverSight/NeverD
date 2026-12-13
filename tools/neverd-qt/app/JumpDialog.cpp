@@ -14,6 +14,7 @@
 
 #include <QDialogButtonBox>
 #include <QFontInfo>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
@@ -24,6 +25,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStyle>
 #include <QVBoxLayout>
 
 namespace neverd::gui {
@@ -31,6 +33,30 @@ namespace {
 constexpr char HistoryKey[] = "jump/history";
 constexpr int AddressRole = Qt::UserRole;
 } // namespace
+
+JumpTarget::JumpTarget(const QIcon &icon, int bitness, QWidget *parent)
+    : QWidget(parent), label_(new QLabel(this)),
+      digits_(bitness == 64 ? 16 : 8) {
+  auto *layout = new QHBoxLayout(this);
+  layout->setContentsMargins(0, 0, 0, 0);
+  auto *symbol = new QLabel(this);
+  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+  symbol->setPixmap(icon.pixmap(side, side));
+  label_->setObjectName(QStringLiteral("jumpTarget"));
+  label_->setProperty("statusLine", true);
+  label_->setTextFormat(Qt::PlainText);
+  label_->setLayoutDirection(Qt::LeftToRight);
+  label_->setFont(Theme::defaultCodeFont());
+  label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  layout->addWidget(symbol);
+  layout->addWidget(label_);
+  hide();
+}
+
+void JumpTarget::setAddress(std::optional<Address> address) {
+  label_->setText(address ? displayAddress(*address, digits_) : QString());
+  setVisible(address.has_value());
+}
 
 void JumpDialog::remember(const QString &text) {
   if (text.trimmed().isEmpty())
@@ -66,11 +92,13 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   // Names read in the list's font; their addresses line up at the right.
   QFont addresses = Theme::instance().codeFont();
   addresses.setPointSizeF(QFontInfo(matches_->font()).pointSizeF());
-  matches_->setItemDelegate(new SecondaryTextDelegate(addresses, matches_));
+  matches_->setItemDelegate(new SecondaryTextDelegate(
+      addresses, matches_, SecondaryTextDelegate::SelectedHint::FullContrast));
   // The preview shows where Enter goes while the typing stays in the field.
   preview_->setObjectName(QStringLiteral("jumpPreview"));
   preview_->setFocusPolicy(Qt::NoFocus);
-  previewHint_ = emptyStateLabel(*preview_, tr("Press ↓ to preview a match"));
+  previewHint_ = emptyStateLabel(*preview_, {});
+  previewHint_->setObjectName(QStringLiteral("jumpPreviewHint"));
   auto *split = new QSplitter(Qt::Horizontal, this);
   split->addWidget(matches_);
   split->addWidget(preview_);
@@ -79,16 +107,22 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                    ::neverd::limits::gui_config::kJumpDialogWidth -
                        ::neverd::limits::gui_config::kJumpDialogListWidth});
   layout->addWidget(split, 1);
+  auto *footer = new QHBoxLayout;
+  target_ = new JumpTarget(windowIcon(), session_.bitness(), this);
+  footer->addWidget(target_);
   hint_->setProperty("statusLine", true);
+  hint_->setTextFormat(Qt::PlainText);
   hint_->setWordWrap(true);
-  layout->addWidget(hint_);
+  footer->addWidget(hint_, 1);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-  layout->addWidget(buttons);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
   connect(buttons, &QDialogButtonBox::accepted, this, &JumpDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(matches_, &QListWidget::itemActivated, this, [this] { accept(); });
   auto *ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setText(tr("Jump"));
   ok->setEnabled(false);
   connect(matches_, &QListWidget::itemSelectionChanged, this, [this, ok] {
     ok->setEnabled(!destination().isEmpty());
@@ -106,7 +140,9 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
     const QSignalBlocker blocker(matches_);
     matches_->clear();
     preview_->clear();
+    target_->setAddress(std::nullopt);
     unresolved_ = false;
+    namesPending_ = false;
     previewHint_->hide();
     hint_->clear();
     const bool empty = input_->text().trimmed().isEmpty();
@@ -122,18 +158,20 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
 void JumpDialog::showRecent() {
   // Recent jumps while nothing is typed.
   for (const auto &text : QSettings().value(HistoryKey).toStringList()) {
-    auto *item =
-        new QListWidgetItem(rowIcon(QStringLiteral("back")), text, matches_);
+    auto *item = new QListWidgetItem(rowIcon(QStringLiteral("palette_repeat")),
+                                     text, matches_);
     item->setData(AddressRole, text);
   }
   hint_->setText(tr("Enter jumps to the expression; arrows choose a match."));
+  updatePanes();
 }
 
 void JumpDialog::search() {
   const QString text = input_->text().trimmed();
   const quint64 serial = ++serial_;
+  namesPending_ = !text.isEmpty() && session_.loaded();
   updatePreview();
-  if (text.isEmpty() || !session_.loaded())
+  if (!namesPending_)
     return;
   session_.read(
       QStringLiteral("names"),
@@ -162,14 +200,18 @@ void JumpDialog::search() {
                         displayAddress(*address, digits));
           item->setData(AddressRole, hexAddress(*address));
         }
-        hint_->setText(
-            tr("%n matches", "", int(payload.value("total").toInt())));
-        // Name matches and expression resolution can arrive in either order.
-        previewHint_->setVisible(unresolved_ && matches_->count() > 0);
+        namesPending_ = false;
+        if (matches_->count())
+          hint_->setText(
+              tr("%n matches", "", int(payload.value("total").toInt())));
+        updatePanes();
       },
       [this, serial](const QString &, const QString &message) {
-        if (serial == serial_)
-          hint_->setText(message);
+        if (serial != serial_)
+          return;
+        namesPending_ = false;
+        hint_->setText(message);
+        updatePanes();
       });
 }
 
@@ -179,13 +221,34 @@ QString JumpDialog::destination() const {
                             : selected.first()->data(AddressRole).toString();
 }
 
+void JumpDialog::updatePanes() {
+  // A valid expression need not match a name. Wait for both answers
+  // before reporting a miss, and give a lone preview the whole splitter.
+  if (namesPending_)
+    return;
+  const bool rows = matches_->count() > 0;
+  matches_->setVisible(rows);
+  QString message;
+  if (destination().isEmpty())
+    message =
+        rows ? tr("Press ↓ to preview a recent jump") : tr("No recent jumps");
+  else if (unresolved_)
+    message = rows && matches_->selectedItems().isEmpty()
+                  ? tr("Press ↓ to preview a match")
+                  : tr("No destination found");
+  previewHint_->setText(message);
+  previewHint_->setVisible(!message.isEmpty());
+}
+
 void JumpDialog::updatePreview() {
   const quint64 serial = ++previewSerial_;
   const QString text = destination();
   unresolved_ = false;
   previewHint_->hide();
+  target_->setAddress(std::nullopt);
   if (text.isEmpty() || !session_.loaded()) {
     preview_->clear();
+    updatePanes();
     return;
   }
   // The expression resolves as Enter resolves it; text that names nothing
@@ -195,13 +258,13 @@ void JumpDialog::updatePreview() {
       [this, serial](std::optional<Address> value, const QString &) {
         if (serial != previewSerial_)
           return;
-        if (value) {
+        target_->setAddress(value);
+        unresolved_ = !value;
+        if (value)
           preview_->jumpTo(*value);
-        } else {
+        else
           preview_->clear();
-          unresolved_ = matches_->selectedItems().isEmpty();
-          previewHint_->setVisible(unresolved_ && matches_->count() > 0);
-        }
+        updatePanes();
       });
 }
 

@@ -937,9 +937,11 @@ keys makes Copy take bytes again.
 **Imports**, **Exports**, **Names**, **Strings**, **Segments** and
 **Bookmarks** are lists with sortable columns. In lists that support quick
 filtering, click the funnel at the end of the status line, press Ctrl+F or
-start typing. Click the funnel again or press Escape in the field to clear
-the filter and return to the list. The same control appears in the function,
-name and entry-point jump dialogs. **Jump
+start typing. The magnifier marks the filter field. Its clear button
+removes the query without closing the field. Click the funnel again or
+press Escape in the field to clear the filter and return to the list.
+The same control appears in the function, name and entry-point jump dialogs.
+**Jump
 anywhere** (G) takes an address, a name or an expression such as `main+0x10`
 and suggests names as you type. Beside the suggestions a disassembly preview
 shows where Enter goes, the chosen suggestion or else the typed expression, as
@@ -987,7 +989,9 @@ program's: the image's own first, in the order they join, then those the
 user added, each with its data model, the record ABI its records are laid
 out by, the types and prototypes it joined, and the records it left out
 because the program sizes a type they hold otherwise (their names in the
-tooltip). Ins offers the libraries whose records lay out as the program's
+tooltip). The library name takes the spare width in both the list and the
+Add dialog. In a narrow pane, scroll horizontally to see the counts.
+Ins offers the libraries whose records lay out as the program's
 and adds the one chosen; Del leaves the selected library out, or takes back
 one the user added. The program's types are read again, and the project
 keeps the choice in `libraries.json`, outside undo history. `neverd types
@@ -1184,7 +1188,9 @@ Return; **Reset** always takes a click.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
-focus frame. Standalone buttons such as **Browse…** keep a thin outline.
+focus frame. In Binary comparison the commands for a function pair appear
+once a comparison is available and wrap in groups as the pane narrows.
+Standalone buttons such as **Browse…** and **Close** keep a thin outline.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
@@ -1241,20 +1247,24 @@ type. These list commands take priority over the workbench's Ctrl+E.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter. The
-footer shows how many entries match out of the total.
+footer shows how many entries match out of the total and reminds you
+when list commands take priority.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
-to return to the typed expression. Clearing the field removes the previous
-preview and restores the recent list. Select a recent item to enable **OK**
-when the field is empty.
+to return to the typed expression. If an address or expression resolves
+without matching a name, the preview uses the full width. Clearing the field
+removes the previous preview and restores recent jumps. Select a recent
+item to enable **Jump** when the field is empty.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
-dock. Enter or OK jumps to the selected entry; Escape or Cancel leaves the
-current position unchanged. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a function,
-name or segment in a separate dialog. Typing filters a filterable list, and
-accepted jumps participate in the usual Escape / Ctrl+Enter navigation history.
+dock. Enter or **Jump** goes to the selected entry; Escape or Cancel leaves
+the current position unchanged. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a
+function, name or segment in a separate dialog. The footer shows the target
+address even when the address column is out of view. In lists that support
+filtering, **Jump** waits for the current filter to take effect. Accepted
+jumps participate in the usual Escape / Ctrl+Enter navigation history.
 
 **Edit → Export data** (Shift+E) exports the selected items in the text listing
 or selected Hex View bytes; without a selection it uses the current item.
@@ -1917,6 +1927,9 @@ search matches type names and their typedefs as an editor's quick open does
 (`kthr`, `PKAPC`), member paths after a dot (`irp.curstack`) and `.member` in
 every type. The preview shows what the operand becomes and where each access
 lands, marked when it lands inside a member, on padding or outside the type.
+Here and in **Convert to struct `*`**, Apply waits for the current search.
+If nothing matches, clear the filter to return to the previous type and its
+preview.
 A pointer into a record, as a list entry's is, gets the member it points at
 and its delta (`[rcx+(_KAPC.Type-10h)]`). Apply shows the operand as a member
 and, unless unchecked, every other instruction that goes through the same
@@ -2135,7 +2148,10 @@ The UI starts in English and bundles all 11 project languages; **Options →
 Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
 
-**Options → General → Theme** chooses Visual Studio Code's Dark+, Light+, Dark
+**Options → General** groups the theme and listing columns under **Appearance**.
+**Pseudocode** and **Opening files** group the defaults for those tasks.
+
+**Theme** chooses Visual Studio Code's Dark+, Light+, Dark
 High Contrast or Light High Contrast colors, or **System**, which follows the
 desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
@@ -2146,8 +2162,9 @@ selected or hovered item where the others fill it.
 **Options → Colors** and **Options → General** preview the chosen palette
 on a short example listing, even with no file open. General also previews
 the address prefixes and up to the three bytes in the longest example
-instruction. **Options → Font** shows the same example at the selected
-typeface and size. Only **OK** applies the changes to the workbench;
+instruction. In **Options → Font**, **Appearance preview** shows the same
+listing at the selected typeface and size below the writing-system sample.
+Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,

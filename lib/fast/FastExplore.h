@@ -30,6 +30,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Allocator.h"
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -67,7 +68,8 @@ struct ExploredInstruction {
   va_t Address = 0;
   /// A direct jump's or call's destination; InvalidVA otherwise.
   va_t Target = InvalidVA;
-  /// Its operations occupy one contiguous part of a chunk.
+  /// Its operations occupy one contiguous part of a chunk. For an
+  /// immutable template First indexes the separate evaluation bits.
   uint32_t Chunk = 0;
   uint32_t First = 0;
   uint32_t Count = 0;
@@ -114,6 +116,9 @@ struct ExploredInstruction {
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
+  /// One-based scalar template index. These read-only operations have no
+  /// occurrence-specific operands. Their PC comes from Address above.
+  uint16_t Template = 0;
 };
 // Every instruction a walk reads is one of these, copied and sorted:
 // the flags above share a byte to make room for the chunk index.
@@ -130,27 +135,69 @@ public:
   void append(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted);
   /// Copy an address-independent sequence with its new instruction address.
   void appendTemplate(ExploredInstruction &Insn, llvm::ArrayRef<WalkOp> Ops);
+  /// Bind once per walk. An extension must keep all prior references valid.
+  bool bind(const X64Templates::Table &Table) {
+    if (Templates != Table) {
+      if (SharedSize)
+        return false;
+      Templates = Table;
+    }
+    return Templates != nullptr;
+  }
+  /// Retain an exact scalar lift. Rebinding a PC or displacement always
+  /// requires a private copy. The table outlives any worker that reads it.
+  bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
+           int64_t Delta) {
+    static_assert(X64Templates::Slots <= UINT16_MAX);
+    if (SharedSize > UINT32_MAX ||
+        (Slot.Field.Bytes &&
+         (Slot.Field.Relative || Slot.Ops[Slot.Field.Add].Inputs[1].Offset !=
+                                     static_cast<uint64_t>(Delta))))
+      return false;
+    Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
+    Insn.First = static_cast<uint32_t>(SharedSize);
+    Insn.Count = static_cast<uint32_t>(Slot.Ops.size());
+    SharedSize += Insn.Count;
+    return true;
+  }
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
+    if (Insn.Template)
+      return Templates->Entries[Insn.Template - 1].Ops;
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
-  llvm::MutableArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) {
+  /// Restore the occurrence PC when replaying shared operations as LowIR.
+  LowOp expand(const ExploredInstruction &Insn, const WalkOp &Op) const {
+    LowOp Copy = Op.expand();
+    if (Insn.Template)
+      Copy.Addr = Insn.Address;
+    return Copy;
+  }
+  llvm::MutableArrayRef<WalkOp> edit(const ExploredInstruction &Insn) {
+    assert(!Insn.Template);
     return llvm::MutableArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
   /// A later instruction can change where a guarded part leads.
   void replaceLast(const ExploredInstruction &Insn, const LowOp &Op) {
-    (*this)[Insn].back() = WalkOp(Op, extraInputs(Op));
+    edit(Insn).back() = WalkOp(Op, extraInputs(Op));
   }
-  /// Position in the walk, for the evaluator's per-operation bits.
+  /// Give every occurrence its own evaluation bits, even where two
+  /// instructions refer to the same lift. The evaluator assigns these
+  /// positions after each extension, with shared lifts after stored ones.
   size_t offset(const ExploredInstruction &Insn) const {
-    return Chunks[Insn.Chunk].Base + Insn.First;
+    return (Insn.Template ? storedSize() : Chunks[Insn.Chunk].Base) +
+           Insn.First;
   }
-  size_t size() const {
-    return Chunks.empty() ? 0
-                          : Chunks[Current].Base + Chunks[Current].Ops.size();
-  }
+  /// Template numbers are local to this reading.
+  const X64Templates::Table &templates() const { return Templates; }
+  size_t size() const { return SharedSize + storedSize(); }
   void clear() {
+    // Release surplus chunks between functions. Reuse a small prefix
+    // across the common short walks on each worker.
+    if (Chunks.size() > limits::kRetainedWalkChunks)
+      Chunks.resize(limits::kRetainedWalkChunks);
+    SharedSize = 0;
     Extra.Reset();
     Current = 0;
     if (!Chunks.empty())
@@ -158,6 +205,10 @@ public:
   }
 
 private:
+  size_t storedSize() const {
+    return Chunks.empty() ? 0
+                          : Chunks[Current].Base + Chunks[Current].Ops.size();
+  }
   std::vector<WalkOp> &start(ExploredInstruction &Insn, size_t Count);
   NdVar *extraInputs(const LowOp &Op);
   llvm::BumpPtrAllocator Extra;
@@ -165,6 +216,8 @@ private:
     size_t Base = 0;
     std::vector<WalkOp> Ops;
   };
+  X64Templates::Table Templates;
+  size_t SharedSize = 0;
   std::vector<Chunk> Chunks;
   uint32_t Current = 0;
 };
@@ -389,6 +442,19 @@ public:
     Templates.enable(Image, InstructionBudget, &Table);
   }
 
+  /// One reading's immutable image and stub bindings. Each listed entry
+  /// has a dense index and a single answer shared across workers and passes.
+  /// Whether a pass has proved more functions never return is separate.
+  struct ReturnCache {
+    enum Answer : uint8_t { Unknown, Unproved, Never };
+    const llvm::DenseMap<va_t, size_t> &Index;
+    std::vector<std::atomic<Answer>> Answers;
+
+    explicit ReturnCache(const llvm::DenseMap<va_t, size_t> &Index)
+        : Index(Index), Answers(Index.size()) {}
+  };
+  void shareReturns(ReturnCache &Cache) { SharedReturns = &Cache; }
+
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled) { Listing = Enabled; }
@@ -531,6 +597,7 @@ private:
   /// Answers of the no-return index, which serves some under a lock.
   size_t *InstructionBudget = nullptr;
   llvm::DenseSet<va_t> *NoReturnReads = nullptr;
+  ReturnCache *SharedReturns = nullptr;
   llvm::DenseMap<va_t, bool> NoReturnTargets;
   llvm::DenseMap<va_t, bool> NoReturnSlots;
 };

@@ -258,6 +258,13 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
                             << " functions\n");
   }
 
+  // Single-function views keep address arguments in the original image.
+  // Do not expand their work set or promote these leaves to native entries.
+  if (Opts.allowsAnalysisRecovery() && Opts.OnlyFunctionEntries.empty() &&
+      !Opts.MaxFunctions && Img.Arch == Arch::AArch64 &&
+      Img.Format == BinaryFormat::COFF)
+    FuncDetector::addWindowsArm64Callbacks(Img, Dec, FuncEntries);
+
   // Registration callbacks are not ordinary ABI entries. Analysis may show
   // their checked code independently without proving a replacement frame.
   const auto AnalysisCallbacks =

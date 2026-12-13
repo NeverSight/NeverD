@@ -21,6 +21,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
+#include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -139,8 +140,9 @@ Value BlockEvaluator::heldFact(uint32_t Cell) {
              Values.node(S.V).Size == Registers.cellBytes(Cell)) {
     V = S.V;
   }
-  return V != NoValue && (Values.isConstant(V) || Values.isStack(V)) ? V
-                                                                     : NoValue;
+  return V != NoValue && (Values.isConstant(V) || Values.isStackRelative(V))
+             ? V
+             : NoValue;
 }
 
 bool BlockEvaluator::coveredByLandingPad(va_t At) const {
@@ -170,7 +172,7 @@ void BlockEvaluator::keepAtThrowingCall(va_t At) {
       // It enters the pad where the call returns to, with the arguments
       // pushed for the call taken off as the frame's description says.
       const std::optional<uint64_t> Pushed = pushedArgumentBytes(At);
-      V = !Pushed || !Values.isStack(V)
+      V = !Pushed || !Values.isStackRelative(V)
               ? NoValue
               : Values.stack(Values.stackOffset(V) +
                                  static_cast<int64_t>(*Pushed),
@@ -550,6 +552,63 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
   return false;
 }
 
+bool BlockEvaluator::replacesStackBeforeUse() {
+  const uint64_t SP = Registers.cellOffset(Registers.StackPointer);
+  const unsigned Width = Registers.AddressBytes;
+  const auto Touches = [&](const NdVar &V) {
+    return V.isReg() && V.Size && V.Offset < SP + Width &&
+           V.Offset + V.Size > SP;
+  };
+  const auto Scan = [&](const Block &B, uint32_t Start) -> std::optional<bool> {
+    for (uint32_t I = Start; I < B.First + B.Count; ++I) {
+      const ExploredInstruction &Insn = Function->Instructions[I];
+      // Calls use the incoming stack even without an explicit operand.
+      if (Insn.Gap || Insn.Calls || Insn.Intrinsic)
+        return false;
+      for (const WalkOp &Op : Function->Ops[Insn]) {
+        for (unsigned K = 0; K < Op.NumInputs; ++K)
+          if (Touches(Op.Inputs[K]))
+            return false;
+        if (Touches(Op.Output))
+          return Op.Output.Offset == SP && Op.Output.Size == Width &&
+                 (isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD);
+      }
+    }
+    return std::nullopt;
+  };
+  const Block &Here = Graph->Blocks[Current];
+  if (auto Local = Scan(Here, Instruction))
+    return *Local;
+  const auto Beyond = [&](const Block &B) {
+    const auto Reset = [&](uint32_t To) {
+      return To != NoBlock && ResetsStack[To];
+    };
+    const auto &Last = Function->Instructions[B.First + B.Count - 1];
+    if (Last.LeavesFunction || Last.FallsIntoEntry)
+      return false;
+    switch (Last.Leaves) {
+    case Transfer::None:
+      return Reset(B.Next);
+    case Transfer::Jump:
+      return Reset(B.Taken);
+    case Transfer::ConditionalJump:
+      return Reset(B.Next) && Reset(B.Taken);
+    default:
+      return false;
+    }
+  };
+  if (ResetsStack.empty()) {
+    // A back edge whose destination has not been visited proves nothing.
+    ResetsStack.assign(Graph->Blocks.size(), 0);
+    for (uint32_t Id : llvm::reverse(Graph->Order)) {
+      const Block &B = Graph->Blocks[Id];
+      const auto Local = Scan(B, B.First);
+      ResetsStack[Id] = Local ? *Local : Beyond(B);
+    }
+  }
+  return Beyond(Here);
+}
+
 void BlockEvaluator::enterFrame() {
   // An __except body of 32-bit SEH: the runtime enters it with the frame
   // pointer at the registration record the function's first block put in
@@ -568,7 +627,7 @@ void BlockEvaluator::enterFrame() {
     if (S.Kind == StatementKind::Store &&
         S.Space == static_cast<uint8_t>(NdMemoryAddressSpace::X86FS) &&
         Values.asConstant(S.A) == std::optional<uint64_t>(0) &&
-        S.Size == Registers.AddressBytes && Values.isStack(S.B) &&
+        S.Size == Registers.AddressBytes && Values.isStackRelative(S.B) &&
         !Values.stackAfter(S.B)) {
       Record = S.B;
       break;
@@ -587,7 +646,7 @@ void BlockEvaluator::enterFrame() {
         continue;
       for (const Statement &S : Body->statements(Other))
         if (S.Kind == StatementKind::Store && S.Space == 0 &&
-            Values.isStack(S.A)) {
+            Values.isStackRelative(S.A)) {
           const int64_t At = Values.stackOffset(S.A);
           Count += At < End && Offset < At + S.Size;
         }
@@ -596,7 +655,7 @@ void BlockEvaluator::enterFrame() {
   };
   for (const Statement &S : Prologue) {
     if (S.Kind != StatementKind::Store || S.Space != 0 ||
-        !Values.isStack(S.A) || Values.stackAfter(S.A))
+        !Values.isStackRelative(S.A) || Values.stackAfter(S.A))
       continue;
     const int64_t Offset = Values.stackOffset(S.A);
     if (Stores(Offset, Offset + S.Size) == 1)
@@ -879,17 +938,17 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
   // The slot the convention keeps the module register in, where what it
   // holds is known: no callee writes it.
   if (Registers.ModuleSave != UINT32_MAX && Space == 0 &&
-      Values.isStack(Address) &&
+      Values.isStackRelative(Address) &&
       Size == Registers.cellBytes(Registers.ModuleSave))
     if (const Value Top = cell(Registers.StackPointer);
-        Values.isStack(Top) &&
+        Values.isStackRelative(Top) &&
         Values.stackAfter(Address) == Values.stackAfter(Top) &&
         Values.stackOffset(Address) ==
             Values.stackOffset(Top) + Registers.ModuleSaveOffset)
       if (const Value Kept = cell(Registers.ModuleSave);
           Values.isConstant(Kept))
         return Kept;
-  if (Space == 0 && Values.isStack(Address)) {
+  if (Space == 0 && Values.isStackRelative(Address)) {
     const int64_t Offset = Values.stackOffset(Address);
     const uint32_t After = Values.stackAfter(Address);
     if (const Value V = storedInFrame(Offset, After);
@@ -946,7 +1005,7 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
   S.Size = Values.node(V).Size;
   S.Space = Space;
   S.ChangesMemory = true;
-  const bool InFrame = Space == 0 && Values.isStack(Address);
+  const bool InFrame = Space == 0 && Values.isStackRelative(Address);
   if (InFrame) {
     const int64_t Offset = Values.stackOffset(Address);
     const uint32_t After = Values.stackAfter(Address);
@@ -957,7 +1016,7 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
     // this; a store that only overlaps it leaves it unknown.
     if (Registers.ModuleSave != UINT32_MAX)
       if (const Value Top = cell(Registers.StackPointer);
-          Values.isStack(Top) && Values.stackAfter(Top) == After) {
+          Values.isStackRelative(Top) && Values.stackAfter(Top) == After) {
         const unsigned Width = Registers.cellBytes(Registers.ModuleSave);
         const int64_t Slot =
             Values.stackOffset(Top) + Registers.ModuleSaveOffset;
@@ -1032,7 +1091,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   const bool Pushed = Registers.ArgumentsOnStack;
   Value Top = Pushed ? First() : NoValue;
   unsigned Shown = 0;
-  if (Pushed && !Leaves && Values.isStack(Top))
+  if (Pushed && !Leaves && Values.isStackRelative(Top))
     for (int64_t At = Values.stackOffset(Top);
          Shown < fast::limits::kMaxStackArguments;) {
       const Value Stored = storedInFrame(At, Values.stackAfter(Top));
@@ -1107,7 +1166,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
     // A word the block stored as wide as the callee reads it or wider, as
     // a push stores a whole word for a narrower argument, is passed as it
     // was stored: what the callee reads of it is that value's.
-    if (Bytes < Word && Values.isStack(Address))
+    if (Bytes < Word && Values.isStackRelative(Address))
       if (const Value V = storedInFrame(Values.stackOffset(Address),
                                         Values.stackAfter(Address));
           V != NoValue) {
@@ -1145,6 +1204,12 @@ void BlockEvaluator::snapshotResults(Statement &S) {
 void BlockEvaluator::markAllUnseen() {
   const FunctionGraph &G = *Graph;
   Unseen.assign(Function->Ops.size(), 0);
+  if (Marked != Function->Ops.templates()) {
+    Marked = Function->Ops.templates();
+    Marks.clear();
+    if (Marked)
+      Marks.resize(limits::kScalarLivenessSlots);
+  }
   // Until the reverse walk reaches a successor, it may read every flag.
   FlagsIn.assign(G.Blocks.size(), ~uint64_t(0));
   BlockWrites.assign(G.Blocks.size(), 0);
@@ -1231,6 +1296,25 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
     LiveTemps.clear();
     const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
     const size_t First = Function->Ops.offset(Insn);
+    // Only the shared immutable lift has the same register and temporary
+    // operands on every visit. Its live flags on exit must match as well.
+    // A module save could also change Extra, which the memo does not store.
+    Mark *Cached = nullptr;
+    if (Insn.Template && Ops.size() >= limits::kMinScalarLivenessOps &&
+        Registers.ModuleSave >= 64) {
+      Cached = &Marks[Insn.Template % limits::kScalarLivenessSlots];
+      if (Cached->Template == Insn.Template && Cached->Out == LiveFlags) {
+        std::memcpy(Unseen.data() + First, Cached->Dead, Ops.size());
+        SeenOperations += Cached->Seen;
+        LiveFlags = Cached->In;
+        Own |= Cached->Own;
+        continue;
+      }
+      Cached->Template = Insn.Template;
+      Cached->Out = LiveFlags;
+    }
+    uint64_t LocalWrites = 0;
+    const uint64_t Prior = SeenOperations;
     for (size_t K = Ops.size(); K-- > 0;) {
       const WalkOp &Op = Ops[K];
       const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
@@ -1248,7 +1332,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       } else if (Op.Output.isReg() && Op.Output.Size) {
         uint32_t Cell = UINT32_MAX;
         const uint64_t Writes = outputCells(Registers, Op.Output, Cell);
-        Own |= Writes;
+        LocalWrites |= Writes;
         // A new stack pointer names a different module save slot.
         if (Registers.ModuleSave < 64 && Cell == Registers.StackPointer)
           Extra |= uint64_t(1) << Registers.ModuleSave;
@@ -1288,6 +1372,13 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
                 LiveFlags |= uint64_t(1) << Cell;
         }
       }
+    }
+    Own |= LocalWrites;
+    if (Cached) {
+      Cached->In = LiveFlags;
+      Cached->Own = LocalWrites;
+      Cached->Seen = static_cast<uint8_t>(SeenOperations - Prior);
+      std::memcpy(Cached->Dead, Unseen.data() + First, Ops.size());
     }
   }
   RegisterWrites |= Own;
@@ -1487,7 +1578,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           // One of a frame address after a check that passed of another:
           // the difference of the two says whether it passes too. Where it
           // does not, it fails for certain, and stays.
-          if (Values.isStack(Read[0]) && Values.stackAfter(Read[0]) == 0) {
+          if (Values.isStackRelative(Read[0]) &&
+              Values.stackAfter(Read[0]) == 0) {
             const uint64_t Offset =
                 static_cast<uint64_t>(Values.stackOffset(Read[0]));
             const uint64_t Mask = *Alignment - 1;
@@ -1762,8 +1854,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         // joins and loops showed of the call. Nothing else is known of a
         // callee; whether that means it took nothing off is the platform's
         // to say.
-        if (Registers.ArgumentsOnStack) {
-          const Statement &Made = Body->Statements[Id];
+        if (Registers.ArgumentsOnStack && !Body->Statements[Id].NeverReturns) {
+          Statement &Made = Body->Statements[Id];
           int Takes =
               Registers.CalleesMayTakeArguments ? CallFacts::UnknownPops : 0;
           if (Made.A == NoValue && !Made.ThroughSlot) {
@@ -1790,20 +1882,35 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                                      Registers.AddressBytes))
             Takes = 0;
           const Value Top = cell(Registers.StackPointer);
-          if (Takes == CallFacts::UnknownPops) {
-            // A stack pointer that is no known stack address cannot be
-            // marked: what the code reads through it would move unseen.
-            if (!Registers.CalleesMayTakeArguments || !Values.isStack(Top))
+          // An indirect call can leave any stack position. When every
+          // path overwrites it first, keep the call without inferring a
+          // convention. A direct callee with conflicting returns still
+          // needs the ordinary proof.
+          if (Takes == CallFacts::UnknownPops &&
+              Registers.CalleesMayTakeArguments &&
+              (Made.A != NoValue || Made.ThroughSlot) &&
+              Index + 1 == Ops.size() && replacesStackBeforeUse()) {
+            Made.PrintedCleanup = Statement::Cleanup::Unused;
+            setCell(Registers.StackPointer,
+                    Values.clobbered(Id, Registers.StackPointer,
+                                     Registers.AddressBytes),
+                    0);
+          } else if (Takes == CallFacts::UnknownPops) {
+            // A dynamically aligned pointer can still name addresses
+            // relative to the call. Its zero is local to that call and
+            // can never prove a return to the entry stack.
+            const bool Relative = Values.isStackRelative(Top);
+            if (!Registers.CalleesMayTakeArguments ||
+                (!Relative && !AllowSymbolicStack))
               return fail("the call at " + hex(Insn.Address) +
                           ": what the function called takes off the stack "
                           "is not known");
-            // The stack pointer is from here on where it would be had the
-            // call taken nothing off, marked as lying further up by what
-            // it did take.
-            Body->Unknowns.push_back({Insn.Address, Values.stackAfter(Top)});
+            const uint32_t Before = Relative ? Values.stackAfter(Top) : 0;
+            const int64_t Offset = Relative ? Values.stackOffset(Top) : 0;
+            Body->Unknowns.push_back(
+                {Insn.Address, Before, Id, Offset, basedStack(Top)});
             setCell(Registers.StackPointer,
-                    Values.stack(Values.stackOffset(Top),
-                                 Registers.AddressBytes,
+                    Values.stack(Offset, Registers.AddressBytes,
                                  static_cast<uint32_t>(Body->Unknowns.size())),
                     0);
           } else if (Takes != 0) {
@@ -1825,10 +1932,11 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         const Value Top = cell(Registers.StackPointer);
         // After a call of unknown effect the return says what the calls
         // on the way to it took off.
-        if (Values.isStack(Top) && Values.stackAfter(Top)) {
+        if (basedStack(Top) && Values.stackAfter(Top)) {
           equate(Top, Values.stack(0, Registers.AddressBytes));
         } else if (!Values.isStack(Top) || Values.stackOffset(Top) != 0) {
-          MovedStackPointer = true;
+          FailedReturn = Values.isStack(Top) ? ReturnStackFailure::Displaced
+                                             : ReturnStackFailure::Unplaced;
           return fail("the stack pointer at the return at " +
                       hex(Insn.Address) + " is not where the function started");
         }
@@ -1979,7 +2087,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
           Why = AssumedBy::Exception;
         } else if (AssumeItsModule) {
           Why = AssumedBy::Module;
-        } else if (Assume && Values.isStack(Fact.V)) {
+        } else if (Assume && Values.isStackRelative(Fact.V)) {
           Why = Fact.Cell == Registers.StackPointer ? AssumedBy::StackPointer
                                                     : AssumedBy::FramePointer;
         } else if (AssumeGivenCell) {
@@ -2120,7 +2228,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       // with, which any block may name, as a pad keeps one in a register a
       // call leaves alone across the destructors it runs.
       if (Registers.cellBytes(Cell) == Registers.AddressBytes &&
-          (Values.isStack(V) || Values.isConstant(V) || padValue(V)))
+          (Values.isStackRelative(V) || Values.isConstant(V) || padValue(V)))
         Body->Facts.push_back({Cell, V});
     }
   }
@@ -2219,7 +2327,7 @@ bool BlockEvaluator::evaluateOnce() {
   B.clear();
   B.Blocks.resize(G.Blocks.size());
   WrittenUpTo = 0;
-  Values.clear(Function->Ops.size());
+  Values.clear(SeenOperations);
   NextOrder = 0;
   AssumedWhy.clear();
   GivenConstants.clear();
@@ -2328,7 +2436,7 @@ bool BlockEvaluator::evaluateOnce() {
 
 bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
                               const CallFacts *Known, FunctionBody &B,
-                              std::string &Why) {
+                              std::string &Why, bool Listing) {
   Function = &F;
   Graph = &G;
   Facts = Known;
@@ -2339,7 +2447,8 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   GivenCells = Given ? Given->Cells : 0;
   DroppedCells = 0;
   NothingLeft = false;
-  MovedStackPointer = false;
+  FailedReturn = ReturnStackFailure::None;
+  AllowSymbolicStack = Listing;
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
@@ -2364,14 +2473,14 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   // Changing an assumption never changes the operations or graph.
   InLoop.clear();
   LoopStamp = 0;
+  ResetsStack.clear();
   markAllUnseen();
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was
   // before the jump asked, so it is not. What calls of unknown effect on
-  // the stack pointer took off, once found, is evaluated again with; no
-  // text is made of a function with such a call still unknown, since the
-  // places of its frame after the call are not known.
+  // the stack pointer took off, once found, is evaluated again with.
+  // Only a listing can retain symbolic addresses after unresolved calls.
   unsigned Restarts = 0;
   for (unsigned Rounds = 0;;) {
     if (!evaluateOnce()) {
@@ -2394,6 +2503,14 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
       Why = Refusal;
       return false;
     }
+    if (!Found) {
+      if (!B.Equations.empty() && !solveCoupledEffects(Found)) {
+        Why = Refusal;
+        return false;
+      }
+      if (!Found && Listing && listUnknownEffects())
+        return true;
+    }
     if (!Found || Rounds++ == fast::limits::kMaxStackEffectRounds) {
       const auto Open = llvm::find_if(B.Unknowns, [&](const auto &Call) {
         return !TookOff.count(Call.At);
@@ -2411,25 +2528,29 @@ void BlockEvaluator::equate(Value A, Value B) {
   // it was made after took off: those of A's, less those of B's, make up
   // B's offset less A's.
   StackEquation E;
+  E.Left = Values.stackAfter(A);
+  E.Right = Values.stackAfter(B);
   E.Sum = Values.stackOffset(B) - Values.stackOffset(A);
-  const auto Count = [&](uint32_t After, int32_t Way) {
-    for (; After != 0; After = Body->Unknowns[After - 1].Before) {
-      const auto Term = llvm::find_if(
-          E.Terms, [&](const auto &Known) { return Known.first == After; });
-      if (Term == E.Terms.end())
-        E.Terms.push_back({After, Way});
-      else
-        Term->second += Way;
-    }
-  };
-  Count(Values.stackAfter(A), 1);
-  Count(Values.stackAfter(B), -1);
-  llvm::erase_if(E.Terms, [](const auto &Term) { return Term.second == 0; });
+  // Each call refers to an earlier prefix. Peel off the newer end
+  // until the chains meet. Their common prefix cancels in full.
+  uint32_t Left = E.Left, Right = E.Right;
+  while (Left != Right) {
+    uint32_t &Later = Left > Right ? Left : Right;
+    E.Terms.emplace_back(Later, Left > Right ? 1 : -1);
+    Later = Body->Unknowns[Later - 1].Before;
+  }
   Body->Equations.push_back(std::move(E));
 }
 
+bool BlockEvaluator::basedStack(Value V) const {
+  if (!Values.isStackRelative(V))
+    return false;
+  const uint32_t After = Values.stackAfter(V);
+  return !After || Body->Unknowns[After - 1].Based;
+}
+
 bool BlockEvaluator::sameButForUnknowns(Value A, Value B) {
-  if (!Values.isStack(A) || !Values.isStack(B) ||
+  if (!basedStack(A) || !basedStack(B) ||
       Values.stackAfter(A) == Values.stackAfter(B) ||
       Values.node(A).Size != Values.node(B).Size)
     return false;
@@ -2511,6 +2632,114 @@ bool BlockEvaluator::solveStackEffects(bool &Found) {
                          static_cast<int32_t>(Took[Number]))
             .second)
       Found = true;
+  return true;
+}
+
+bool BlockEvaluator::listUnknownEffects() {
+  // A jump with an unplaced argument area still has a known destination.
+  // Retain its live machine state as for any open transfer. Do not issue
+  // a call with assumed parameters. A fallthrough after a conditional
+  // branch is a separate statement and keeps the original predicate.
+  for (Statement &S : Body->Statements) {
+    if (S.Kind != StatementKind::TailCall && S.Kind != StatementKind::RunsInto)
+      continue;
+    const auto Args = Body->operands(S);
+    if (Args.size() <= S.StackArguments)
+      return false;
+    if (Values.isStack(Args[Args.size() - S.StackArguments - 1]))
+      continue;
+    S.Kind = StatementKind::ComputedJump;
+    S.Jump = JumpKind::Runtime;
+    S.PrintedCleanup = Statement::Cleanup::Symbolic;
+    S.StackArguments = S.StackArgumentsTaken = 0;
+    S.OperandCount = 0;
+  }
+  for (const auto &Call : Body->Unknowns) {
+    Statement &S = Body->Statements[Call.Statement];
+    if (S.A == NoValue && !S.ThroughSlot && Facts &&
+        Facts->UnbalancedStack.contains(S.Target))
+      return false;
+    S.PrintedCleanup = Statement::Cleanup::Symbolic;
+  }
+  return true;
+}
+
+bool BlockEvaluator::solveCoupledEffects(bool &Found) {
+  // P[i] is the cumulative cleanup in words along the chain ending at
+  // call i. A join fixes P[left] - P[right]. Each call adds between zero
+  // and the largest whole-word return immediate to its predecessor.
+  const auto &Calls = Body->Unknowns;
+  const unsigned Word = Registers.AddressBytes;
+  const int64_t Max = std::numeric_limits<uint16_t>::max() / Word;
+  const size_t N = Calls.size() + 1;
+  const int64_t Limit = Max * static_cast<int64_t>(Calls.size());
+  const auto Conflict = [&] {
+    return fail("what the calls including the one at " + hex(Calls.front().At) +
+                " take off the stack does not bring the stack pointer to "
+                "one place where its paths meet or it returns");
+  };
+  for (const StackEquation &E : Body->Equations)
+    if (E.Sum % Word || E.Sum / Word < -Limit || E.Sum / Word > Limit)
+      return Conflict();
+
+  // Find one feasible assignment by relaxing lower bounds. Calls are
+  // numbered after their predecessors, so two linear walks propagate
+  // both bounds across an entire chain. A change on pass N proves a
+  // positive cycle. Charge actual visits even for a very sparse graph.
+  llvm::SmallVector<int64_t, 16> P(N, 0);
+  const size_t Cost = Calls.size() + Body->Equations.size();
+  size_t Budget = limits::kMaxStackConstraintVisits;
+  for (size_t Pass = 1;; ++Pass) {
+    if (Cost > Budget)
+      return fail("the stack cleanup constraints exceed the work limit");
+    Budget -= Cost;
+    bool Changed = false;
+    const auto Raise = [&](size_t I, int64_t Lower) {
+      if (P[I] < Lower) {
+        P[I] = Lower;
+        Changed = true;
+      }
+    };
+    for (const StackEquation &E : Body->Equations) {
+      const int64_t Words = E.Sum / Word;
+      Raise(E.Left, P[E.Right] + Words);
+      Raise(E.Right, P[E.Left] - Words);
+    }
+    for (size_t I = 1; I < N; ++I)
+      Raise(I, P[Calls[I - 1].Before]);
+    for (size_t I = Calls.size(); I; --I)
+      Raise(Calls[I - 1].Before, P[I] - Max);
+    if (!Changed)
+      break;
+    if (Pass == N || P[0] != 0)
+      return Conflict();
+  }
+
+  // Only tight bounds can force a difference. A path of tight bounds
+  // gives one inequality on that difference, a path back the other.
+  // Publish exactly the pairs connected in both directions. The actual
+  // assignment above is never used to guess an ambiguous amount.
+  std::vector<std::vector<size_t>> Tight(N);
+  for (const StackEquation &E : Body->Equations) {
+    Tight[E.Left].push_back(E.Right);
+    Tight[E.Right].push_back(E.Left);
+  }
+  for (size_t I = 1; I < N; ++I) {
+    const size_t Before = Calls[I - 1].Before;
+    if (P[I] == P[Before])
+      Tight[Before].push_back(I);
+    if (P[I] == P[Before] + Max)
+      Tight[I].push_back(Before);
+  }
+  const auto Component = stronglyConnectedComponents(Tight);
+  for (size_t I = 1; I < N; ++I) {
+    const auto &Call = Calls[I - 1];
+    if (Component[I] == Component[Call.Before]) {
+      const int64_t Words = P[I] - P[Call.Before];
+      Found |=
+          TookOff.try_emplace(Call.At, static_cast<int>(Words * Word)).second;
+    }
+  }
   return true;
 }
 

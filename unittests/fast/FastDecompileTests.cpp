@@ -29,6 +29,7 @@
 #include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -247,6 +248,31 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, SharedReturnAnswersKeepInferencesLocalToThePass) {
+  constexpr va_t Entry = 0x401000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.UserNoReturn[Entry + 1] = true;
+  const va_t Entries[] = {Entry, Entry + 1};
+  const llvm::DenseMap<va_t, size_t> Index = {{Entry, 0}, {Entry + 1, 1}};
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::FunctionExplorer::ReturnCache Cache(Index);
+  const llvm::DenseSet<va_t> Inferred = {Entry, Entry + 2};
+  for (bool UseInference : {false, true, false}) {
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareReturns(Cache);
+    llvm::DenseSet<va_t> Reads;
+    Reader.setReadBudget(nullptr, &Reads);
+    if (UseInference)
+      Reader.setAlsoNeverReturn(&Inferred);
+    EXPECT_EQ(Reader.neverReturnsFrom(Entry), UseInference);
+    EXPECT_TRUE(Reader.neverReturnsFrom(Entry + 1));
+    EXPECT_EQ(Reader.neverReturnsFrom(Entry + 2), UseInference);
+    EXPECT_EQ(Reads.size(), 3u);
+  }
+}
+
 TEST(FastDecompile, DenseWalkKeepsInstructionPositionsAcrossExtensions) {
   fast::ExploredFunction F;
   F.Entry = 0x401000;
@@ -383,11 +409,66 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
     ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
     ASSERT_EQ(A.Instructions.size(), 2u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    const auto Actual = A.Ops[A.Instructions.front()];
+    const auto &Insn = A.Instructions.front();
+    if (K == 3)
+      EXPECT_NE(Insn.Template, 0u);
+    if (K == 2)
+      EXPECT_EQ(Insn.Template, 0u);
+    const auto Actual = A.Ops[Insn];
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I)
-      EXPECT_EQ(Actual[I].expand(), Expected[I].expand());
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[I]), Expected[I].expand());
+  }
+}
+
+TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
+  // INC and DEC are standalone instructions here. Only the second load
+  // repeats the first displacement without an outstanding relocation.
+  constexpr uint8_t Code[] = {0x40, 0x8b, 0x45, 4,    0x48, 0xc3, 0x40, 0x8b,
+                              0x45, 4,    0x48, 0xc3, 0x40, 0x8b, 0x45, 8,
+                              0x48, 0xc3, 0x40, 0x8b, 0x45, 4,    0x48, 0xc3};
+  constexpr va_t Entries[] = {0x401000, 0x401006, 0x40100c, 0x401012};
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Entry = Entries[0];
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Image.UnappliedCodeRelocations.emplace(Entries[3] + 3, 1);
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::X64Templates::Table Table;
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = std::size(Code);
+  Plain.setReadBudget(&Budget, nullptr);
+  for (size_t K = 0; K < std::size(Entries); ++K) {
+    SCOPED_TRACE(K);
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareTemplates(Table);
+    fast::ExploredFunction A, B;
+    Reader.explore(Entries[K], A);
+    Plain.explore(Entries[K], B);
+    ASSERT_EQ(A.Refusal, B.Refusal);
+    if (K == 3) {
+      EXPECT_FALSE(A.Refusal.empty());
+      continue;
+    }
+    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+    ASSERT_EQ(A.Instructions.size(), 4u);
+    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+    EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K == 1);
+    for (size_t I = 0; I < A.Instructions.size(); ++I) {
+      const auto &Insn = A.Instructions[I];
+      const auto Actual = A.Ops[Insn];
+      const auto Expected = B.Ops[B.Instructions[I]];
+      ASSERT_EQ(Actual.size(), Expected.size());
+      for (size_t J = 0; J < Actual.size(); ++J)
+        EXPECT_EQ(A.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+    }
   }
 }
 
@@ -769,6 +850,8 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
   const libc::NoReturnTargetIndex NoReturn(Image);
   fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
   fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  fast::X64Templates::Table Table;
+  Cached.shareTemplates(Table);
   size_t Budget = Code.size() * 2;
   Plain.setReadBudget(&Budget, nullptr);
   for (bool Reverse : {false, true}) {
@@ -790,7 +873,8 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
         const auto Expected = B.Ops[B.Instructions[J]];
         ASSERT_EQ(Actual.size(), Expected.size());
         for (size_t K = 0; K < Actual.size(); ++K)
-          EXPECT_EQ(Actual[K].expand(), Expected[K].expand());
+          EXPECT_EQ(A.Ops.expand(A.Instructions[J], Actual[K]),
+                    Expected[K].expand());
       }
     }
   }
@@ -2783,6 +2867,26 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
 }
 
+TEST(FastDecompile, DeepByteSlicesKeepTheUnexaminedOperand) {
+  fast::ValueGraph Values;
+  const auto Byte = Values.entry(1, 0, 1);
+  const auto Word = Values.entry(2, 0, 4);
+  const auto Prefix = Values.piece(Word, Byte, 1);
+  auto V = Prefix;
+  // Alternating writes leave byte zero unchanged and cannot replace
+  // each other. Looking through the whole chain would exhaust the stack
+  // on large straight-line functions.
+  for (unsigned I = 0; I < fast::limits::kMaxByteSliceNodes; ++I)
+    V = Values.piece(V, Byte, I % 2 ? 1 : 2);
+  const auto Slice = Values.bytes(V, 0, 1);
+  ASSERT_TRUE(Values.isOperation(Slice, NdOp::SUBBYTES));
+  EXPECT_EQ(Values.node(Slice).A, Prefix);
+  EXPECT_EQ(Values.constantBits(Values.node(Slice).B), 0u);
+  EXPECT_EQ(Values.node(Slice).Size, 1u);
+  EXPECT_EQ(Values.bytes(Prefix, 1, 1), Byte);
+  EXPECT_EQ(Values.bytes(Slice, 0, 1), Slice);
+}
+
 TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
   fast::ValueGraph Values;
   constexpr uint64_t Base = 0x18000000;
@@ -2997,7 +3101,7 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops[First][0].expand(), Wide);
   EXPECT_EQ(Ops[First][1].expand(), Atomic);
   // A register stack adjustment affects only the selected operation.
-  Ops[Middle].back().Inputs[2] = NdVar::reg(40, 8);
+  Ops.edit(Middle).back().Inputs[2] = NdVar::reg(40, 8);
   const LowOp Renamed = Ops[Middle].back().expand();
   EXPECT_EQ(Renamed.Inputs[2], NdVar::reg(40, 8));
   EXPECT_EQ(Ops[Middle].front().expand(), Wide);
@@ -3005,6 +3109,24 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops[Last].front().expand(), Atomic);
   Ops.replaceLast(First, LowOp());
   EXPECT_EQ(Ops[First].back().expand(), LowOp());
+
+  // Grow beyond the reuse limit twice. No live chunk may be recycled
+  // during a walk, including an extension after reusing the first chunks.
+  Lifted.assign(fast::limits::kWalkChunkOperations, Atomic);
+  for (unsigned Pass = 0; Pass != 2; ++Pass) {
+    Ops.clear();
+    fast::ExploredInstruction Head;
+    Head.Count = 1;
+    Ops.append(Head, llvm::ArrayRef(Wide));
+    for (size_t I = 0; I != fast::limits::kRetainedWalkChunks; ++I) {
+      fast::ExploredInstruction Part;
+      Part.Count = static_cast<uint32_t>(Lifted.size());
+      Ops.append(Part, Lifted);
+      EXPECT_EQ(Ops.offset(Part), 1 + I * Lifted.size());
+      EXPECT_EQ(Ops[Part].back().expand(), Atomic);
+    }
+    EXPECT_EQ(Ops[Head].front().expand(), Wide);
+  }
 
   Ops.clear();
   fast::ExploredInstruction Reused;
@@ -4750,6 +4872,72 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
   EXPECT_NE(Text.find("rcx + 8"), std::string::npos) << Text;
   EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
+  // The last comparison feeds setb. The two previous shared lifts
+  // overwrite each other's flags, so the second backward visit can reuse
+  // the first dead result. Check both against an unshared walk.
+  constexpr uint8_t Code[] = {0x83, 0xf9, 7,    0x83, 0xf9, 7,    0x83,
+                              0xf9, 7,    0x83, 0xf9, 7,    0x0f, 0x92,
+                              0xc0, 0x0f, 0xb6, 0xc0, 0xc3};
+  const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Image.Entry};
+  fast::ExploredFunction A, B;
+  {
+    fast::X64Templates::Table Table;
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareTemplates(Table);
+    Reader.explore(Image.Entry, A);
+  }
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = std::size(Code);
+  Plain.setReadBudget(&Budget, nullptr);
+  Plain.explore(Image.Entry, B);
+  ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+  ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+  ASSERT_EQ(A.Instructions.size(), 7u);
+  ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+  EXPECT_EQ(A.Ops.size(), B.Ops.size());
+  const auto &First = A.Instructions[1], &Last = A.Instructions[3];
+  ASSERT_NE(First.Template, 0u);
+  EXPECT_EQ(Last.Template, First.Template);
+  ASSERT_EQ(A.Instructions[2].Template, First.Template);
+  ASSERT_GE(First.Count, fast::limits::kMinScalarLivenessOps);
+  const auto Registers = fast::registerModel(Image);
+  fast::FunctionGraph Graph;
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  fast::BlockEvaluator Evaluator(Registers, Values);
+  std::string Why;
+  Graph.build(B, {});
+  ASSERT_TRUE(Evaluator.evaluate(B, Graph, nullptr, Body, Why)) << Why;
+  const uint64_t ExpectedSeen = Evaluator.seenOperations();
+  const uint64_t ExpectedWrites = Evaluator.ownWrites();
+  Graph.build(A, {});
+  for (unsigned Round = 0; Round < 2; ++Round) {
+    ASSERT_TRUE(Evaluator.evaluate(A, Graph, nullptr, Body, Why)) << Why;
+    EXPECT_EQ(Evaluator.seenOperations(), ExpectedSeen);
+    EXPECT_EQ(Evaluator.ownWrites(), ExpectedWrites);
+  }
+  EXPECT_EQ(A.Ops[First].data(), A.Ops[Last].data());
+  EXPECT_NE(A.Ops.offset(First), A.Ops.offset(Last));
+  std::vector<bool> Seen(A.Ops.size());
+  for (size_t I = 0; I < A.Instructions.size(); ++I) {
+    const auto &Insn = A.Instructions[I];
+    const auto Actual = A.Ops[Insn];
+    const auto Expected = B.Ops[B.Instructions[I]];
+    ASSERT_EQ(Actual.size(), Expected.size());
+    for (size_t K = 0; K < Actual.size(); ++K) {
+      const size_t At = A.Ops.offset(Insn) + K;
+      ASSERT_LT(At, Seen.size());
+      EXPECT_FALSE(Seen[At]);
+      Seen[At] = true;
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[K]), Expected[K].expand());
+    }
+  }
 }
 
 TEST(FastDecompile, PE64KeepsAFarJumpInAssemblyAtItsInstruction) {

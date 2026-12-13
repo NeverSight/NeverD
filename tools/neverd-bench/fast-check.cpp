@@ -24,12 +24,16 @@
 #include "FastRegisters.h"
 #include "FastValue.h"
 #include "FastWalk.h"
+#include "ResourceLimits.h"
+#include "StringTransfer.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -39,9 +43,11 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <bit>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -50,15 +56,19 @@
 
 using namespace neverd;
 using namespace neverd::fast;
+using namespace neverd::bench;
 
 namespace {
 
 llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("<input image>"));
-llvm::cl::opt<unsigned> Trials("trials", llvm::cl::init(2),
+llvm::cl::opt<bool>
+    ImageOnly("image-only", llvm::cl::init(false),
+              llvm::cl::desc("Disable supplemental x64 memory trials"));
+llvm::cl::opt<unsigned> Trials("trials", llvm::cl::init(kCheckTrials),
                                llvm::cl::desc("Random states for each block"));
 llvm::cl::opt<unsigned>
-    MaxReports("max-reports", llvm::cl::init(20),
+    MaxReports("max-reports", llvm::cl::init(kCheckMaxReports),
                llvm::cl::desc("Mismatches printed in full"));
 llvm::cl::opt<std::string>
     Only("only", llvm::cl::init(""),
@@ -86,16 +96,80 @@ uint64_t maskOf(unsigned Size) {
   return Size >= 8 ? ~uint64_t{0} : (uint64_t{1} << (Size * 8)) - 1;
 }
 
-/// The smallest writable range of an image that register values are drawn
-/// from: a block reads and writes a little way off the addresses it is
-/// given, and a range any smaller leaves too few of those inside it. The
-/// data of a small 32-bit image is under a page.
-constexpr uint64_t MinPointerSpan = 0x400;
+// Supplemental x64 trials use a disjoint, sparse RW mapping. No bytes are
+// allocated until a trial reads them. Keep scaled indices and stack offsets
+// inside the mapping, with distinct bases for thread-local address spaces.
+constexpr uint64_t FSBase = kCheckArenaBase + kCheckArenaSize / 2;
+constexpr uint64_t GSBase = FSBase + kCheckPointerSpan;
+
+bool addTrialMemory(const BinaryImage &Image, BinaryImage &Memory) {
+  if (Image.Arch != Arch::X64)
+    return false;
+  Segment Arena;
+  Arena.VA = kCheckArenaBase;
+  Arena.Size = kCheckArenaSize;
+  Arena.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  for (const Segment &S : Image.Segments)
+    if (Arena.contains(S.VA) || S.contains(Arena.VA))
+      return false;
+  Memory.Arch = Image.Arch;
+  Memory.Bits = Image.Bits;
+  Memory.Format = Image.Format;
+  Memory.Segments = Image.Segments;
+  Memory.Segments.push_back(std::move(Arena));
+  Segment Low;
+  Low.VA = kCheckCompactBase;
+  Low.Size = kCheckCompactEnd - kCheckCompactBase;
+  Low.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  if (llvm::none_of(Image.Segments, [&](const Segment &S) {
+        return Low.contains(S.VA) || S.contains(Low.VA);
+      }))
+    Memory.Segments.push_back(std::move(Low));
+  return true;
+}
 
 struct Counts {
+  uint64_t Supplemental = 0, Initialized = 0, Unobserved = 0;
+  uint64_t Direct = 0, Fallthrough = 0, Partial = 0, Recovered = 0;
   uint64_t Blocks = 0, Checked = 0, Skipped = 0, Values = 0, Mismatches = 0;
   std::map<std::string, uint64_t> SkipReasons;
 };
+
+// A plain jump or a run of NOPs has no register result to sample. Check
+// its graph edge against the lifted destination or the fallthrough PC.
+enum class EdgeCheck { Other, Direct, Fallthrough, Mismatch };
+
+EdgeCheck checkEdge(const ExploredFunction &Function,
+                    const FunctionGraph &Graph, const fast::Block &G) {
+  va_t Next = Function.Instructions[G.First].Address;
+  bool Jump = false;
+  for (uint32_t I = G.First; I < G.First + G.Count; ++I) {
+    const auto &Insn = Function.Instructions[I];
+    const auto Ops = Function.Ops[Insn];
+    if (Insn.Gap || !Insn.Size || Ops.size() != 1 || Insn.GuardsNext ||
+        Insn.Joined || Insn.Threaded || Insn.LeavesFunction ||
+        Insn.FallsIntoEntry || Insn.Address != Next ||
+        Insn.Size > UINT64_MAX - Next)
+      return EdgeCheck::Other;
+    const auto &Op = Ops.front();
+    if (Op.Opcode == NdOp::NOP && !Op.NumInputs && !Op.Output.Size) {
+      Next += Insn.Size;
+      continue;
+    }
+    if (Op.Opcode != NdOp::BRANCH || Op.NumInputs != 1 ||
+        !Op.Inputs[0].isConst() || I + 1 != G.First + G.Count)
+      return EdgeCheck::Other;
+    Jump = true;
+    Next = Op.Inputs[0].Offset;
+  }
+  const uint32_t To = Jump ? G.Taken : G.Next;
+  if (!Jump && To == NoBlock && G.Taken == NoBlock)
+    return EdgeCheck::Other;
+  if (To >= Graph.Blocks.size() || (Jump ? G.Next : G.Taken) != NoBlock ||
+      Function.Instructions[Graph.Blocks[To].First].Address != Next)
+    return EdgeCheck::Mismatch;
+  return Jump ? EdgeCheck::Direct : EdgeCheck::Fallthrough;
+}
 
 /// One block under one random state.
 class BlockCheck {
@@ -103,10 +177,17 @@ public:
   BlockCheck(const BinaryImage &Image, const RegisterModel &Registers,
              const ValueGraph &Values, const ExploredFunction &Function,
              const FunctionGraph &Graph, const FunctionBody &Body,
-             const FunctionFlow &Flow)
+             const FunctionFlow &Flow, const BinaryImage *Original = nullptr)
       : Image(Image), Registers(Registers), Values(Values), Function(Function),
         Graph(Graph), Body(Body), Flow(Flow), Emulator(Image),
-        Calculator(Image) {
+        Calculator(Image), Original(Original), Synthetic(Original != nullptr) {
+    if (Synthetic) {
+      Emulator.setStoreLimit(kCheckStoreEntries);
+      Emulator.setMemoryAddressSpaceBase(NdMemoryAddressSpace::X86FS, FSBase);
+      Emulator.setMemoryAddressSpaceBase(NdMemoryAddressSpace::X86GS, GSBase);
+    }
+    if (Image.Arch == Arch::X64)
+      Emulator.setX86LinearAddressBits(kCheckLinearAddressBits);
     Emulator.setStrictMode(true);
     Calculator.setStrictMode(true);
     for (const Segment &Seg : Image.Segments)
@@ -117,9 +198,27 @@ public:
     findFlagsLiveOut();
   }
 
-  /// Empty when every checked value agreed; otherwise why the block was
+  enum class State {
+    Original,
+    Aligned,
+    Compact,
+    Initialized,
+    Mixed,
+    Indexed,
+    ZeroIndex,
+    Nearby,
+    Wide,
+    PackedPointers,
+    SparseIndex,
+    ByteIndex,
+    RepeatedByte,
+    WideIndex
+  };
+  /// Empty when every checked value agreed, otherwise why the block was
   /// skipped (Skip set) or what differed.
-  std::string run(uint32_t Id, uint64_t Seed, bool &Skip, uint64_t &Compared);
+  std::string run(uint32_t Id, uint64_t Seed, bool &Skip, uint64_t &Compared,
+                  State Kind, bool StackSlot);
+  bool initializedGlobal() const { return UsedGlobal; }
 
 private:
   /// FlagsLiveOut of the function's machine code.
@@ -128,25 +227,104 @@ private:
     const uint64_t Bits = mix(Seed ^ (uint64_t(Cell) << 20) ^ 0x1234);
     if (Registers.cellBytes(Cell) == 1)
       return Bits & 1;
+    if (Synthetic && Cell == Registers.StackPointer)
+      return StackBase;
     return Pointers ? pointer(Bits) : Bits;
   }
-  /// \p Bits as an address in the middle of the image's writable memory,
-  /// where the emulator lets a block read and write.
+  /// Ordinary trials use the middle of the image's writable memory.
+  /// Supplemental trials use deterministic pointers to sparse memory.
   uint64_t pointer(uint64_t Bits) const {
+    // Some registers are indices. Vary both the index and the alignment
+    // of the remaining pointers without changing the original trials.
+    if (Layout == State::Indexed || Layout == State::ZeroIndex) {
+      if (Bits & 1)
+        return Layout == State::ZeroIndex ? 0 : (Bits >> 16) & kCheckIndexMask;
+    }
+    // Try cache-line aligned bases with fewer index registers, byte
+    // offsets and full-width pointers. Only use the low range when it
+    // is disjoint from every input segment.
+    if (Layout == State::WideIndex || Layout == State::SparseIndex ||
+        Layout == State::ByteIndex || Layout == State::PackedPointers) {
+      if (Layout == State::SparseIndex && !(Bits & kCheckSparseMask))
+        return (Bits >> 4) & kCheckSparseMask;
+      if (Layout == State::ByteIndex && (Bits & 1))
+        return (Bits >> 4) & kCheckByteIndexMask;
+      if (Layout == State::WideIndex && (Bits & 1))
+        return (Bits >> 8) & kCheckIndexMask;
+      const uint64_t Base =
+          Compact
+              ? kCheckCompactSpan + Bits % kCheckCompactSpan
+              : kCheckArenaBase + kCheckPointerSpan + Bits % kCheckPointerSpan;
+      return Base & ~(kCheckPointerAlignment - 1);
+    }
+    if (Compact && Layout == State::RepeatedByte)
+      return UINT64_C(0x01010101) * (1 + Seed % kCheckFillMax);
+    if (Compact && Layout == State::Nearby)
+      return (4 * kCheckCompactSpan + Bits % kCheckNearbySpan) & ~uint64_t(63);
+    if (Layout == State::Mixed && !(Bits & 3))
+      return (Bits >> 8) & 0xff;
+    if (Compact && Layout == State::Mixed)
+      return ((kCheckCompactSpan + Bits % kCheckCompactSpan) & ~uint64_t(15)) +
+             8;
+    if (Compact)
+      return (kCheckCompactSpan + Bits % kCheckCompactSpan) & ~uint64_t(31);
+    if (Synthetic)
+      return (kCheckArenaBase + kCheckPointerSpan + Bits % kCheckPointerSpan) &
+             ~uint64_t(31);
     // Aligned, as a machine that traps on other addresses needs them.
     return (WritableBase + WritableSpan / 4 + Bits % (WritableSpan / 2)) &
            ~uint64_t(7);
   }
   uint8_t initialByte(uint64_t Address) const {
+    if (Synthetic) {
+      // Exercise unaligned loads and arrays of 32-bit pointers as well
+      // as the naturally aligned 64-bit words used in ordinary trials.
+      if (Compact && Layout == State::RepeatedByte)
+        return static_cast<uint8_t>(pointer(0));
+      const uint64_t Mask = Layout == State::PackedPointers ? 3 : 7;
+      const uint64_t Word = pointer(mix(Seed ^ (Address & ~Mask)));
+      return static_cast<uint8_t>(Word >> ((Address & Mask) * 8));
+    }
     return static_cast<uint8_t>(mix(Seed ^ Address ^ 0xABCDEF) >> 17);
   }
   /// The byte at \p Address as a read under memory order \p Order sees it.
   std::optional<uint8_t> memoryByte(uint64_t Address, uint32_t Order);
   std::optional<uint64_t> memoryRead(uint64_t Address, unsigned Size,
                                      uint32_t Order);
+  using Bytes = std::vector<uint8_t>;
   std::optional<uint64_t> eval(Value V);
+  std::optional<Bytes> wide(Value V);
+  bool calculate(const ValueNode &N);
+  bool syncView(const NdVar &Var, bool After);
   std::optional<uint64_t> operand(const NdVar &Var);
+  std::optional<uint64_t> linear(uint64_t Offset,
+                                 NdMemoryAddressSpace Space) const {
+    if (Space == NdMemoryAddressSpace::Default)
+      return Offset;
+    if (Synthetic && Space == NdMemoryAddressSpace::X86FS)
+      return FSBase + Offset;
+    if (Synthetic && Space == NdMemoryAddressSpace::X86GS)
+      return GSBase + Offset;
+    return std::nullopt;
+  }
   bool prepareLoad(const LowOp &Op);
+  bool prepareBytes(const NdVar &Pointer, NdMemoryAddressSpace Space,
+                    unsigned Size);
+  bool compareOperands(const LowOp &Op, const Statement &S, unsigned First,
+                       uint64_t &Compared);
+  std::string checkIntrinsic(const LowOp &Op, const ExploredInstruction &Insn,
+                             const BlockBody &B, size_t &Next,
+                             uint64_t &Compared);
+  bool checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
+                     const Statement &S, uint32_t Index, uint64_t &Compared);
+  bool checkMaskedStore(const LowOp &Op, const Statement &S, unsigned Width,
+                        uint64_t &Compared);
+  void recordWrite(uint64_t Address, unsigned Width, uint64_t Bits,
+                   uint32_t Order);
+  bool checkWriteBack(uint64_t Address, uint16_t Width, uint64_t Updated,
+                      uint64_t &Compared);
+  bool checkAtomic(const LowOp &Op, const Statement &S, uint32_t Index,
+                   uint64_t &Compared);
   uint64_t havoc(uint32_t Statement, uint32_t Cell) const {
     const uint64_t Bits =
         mix(Seed ^ (uint64_t(Statement) << 32) ^ (uint64_t(Cell) << 8) ^ 0x77);
@@ -173,6 +351,12 @@ private:
   std::vector<uint64_t> FlagsLiveOut;
   NdOpEmulator Emulator;
   NdOpEmulator Calculator;
+  const BinaryImage *Original;
+  bool Synthetic;
+  bool Initialize = false;
+  bool UsedGlobal = false;
+  bool Compact = false;
+  State Layout = State::Original;
   uint64_t Seed = 0;
   uint32_t Block = 0;
   uint64_t StackBase = 0;
@@ -182,6 +366,8 @@ private:
   uint64_t WritableSpan = 0;
   bool Pointers = false;
   llvm::DenseMap<Value, uint64_t> Memo;
+  std::map<Value, Bytes> WideMemo;
+  std::map<std::pair<uint32_t, uint32_t>, Bytes> Results;
   llvm::DenseMap<uint32_t, uint64_t> Known;
   /// Bytes written, by address: the order of the store that wrote each and
   /// its value, oldest first.
@@ -270,14 +456,152 @@ std::optional<uint64_t> BlockCheck::memoryRead(uint64_t Address, unsigned Size,
 }
 
 std::optional<uint64_t> BlockCheck::operand(const NdVar &Var) {
-  if (Var.isConst())
-    return Var.Offset & maskOf(Var.Size);
   if (Var.Size > 8)
     return std::nullopt;
+  if (Var.isConst())
+    return Var.Offset & maskOf(Var.Size);
   const std::optional<uint64_t> Bits = Emulator.getRegister(Var.Offset);
   if (!Bits)
     return std::nullopt;
   return *Bits & maskOf(Var.Size);
+}
+
+// The concrete emulator addresses a register by its starting offset. Keep
+// full scalar cells authoritative between operations, materializing the
+// x64 subregister or vector view at each read and splitting every write.
+bool BlockCheck::syncView(const NdVar &Var, bool After) {
+  if (!Var.isReg())
+    return true;
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  if (!Registers.locate(Var.Offset, Cell, Within))
+    return false;
+  if (Within) {
+    const auto Base = Registers.cellOffset(Cell);
+    auto Full = Emulator.getRegister(Base);
+    if (!Full)
+      return false;
+    const unsigned Shift = Within * 8;
+    const auto Mask = maskOf(Var.Size);
+    if (After) {
+      const auto Part = operand(Var);
+      if (!Part)
+        return false;
+      Emulator.setRegister(Base, (*Full & ~(Mask << Shift)) | (*Part << Shift));
+    } else
+      Emulator.setRegister(Var.Offset, (*Full >> Shift) & Mask);
+  } else if (Var.Size > 8) {
+    if (After) {
+      auto Result = Emulator.getRegisterBytes(Var.Offset);
+      if (!Result || Result->size() < Var.Size)
+        return false;
+      for (unsigned I = 0; I < Var.Size; I += 8)
+        Emulator.setRegister(Var.Offset + I, llvm::support::endian::read64le(
+                                                 Result->data() + I));
+    } else {
+      Bytes Data(Var.Size);
+      for (unsigned I = 0; I < Var.Size; I += 8) {
+        auto Part = Emulator.getRegister(Var.Offset + I);
+        if (!Part)
+          return false;
+        llvm::support::endian::write64le(Data.data() + I, *Part);
+      }
+      Emulator.setRegisterBytes(Var.Offset, Data);
+    }
+  }
+  return true;
+}
+
+// Recursive evaluation uses one calculator. Evaluate every child before
+// loading any of the parent's temporaries.
+constexpr uint64_t CalculationResult = TmpBase;
+bool BlockCheck::calculate(const ValueNode &N) {
+  LowOp Op;
+  Op.Opcode = N.Opcode;
+  Op.Output = NdVar::tmp(CalculationResult, N.Size);
+  Bytes Inputs[3];
+  for (Value Child : {N.A, N.B, N.C}) {
+    if (Child == NoValue)
+      continue;
+    const auto Width = Values.node(Child).Size;
+    if (Width <= 8) {
+      const auto In = eval(Child);
+      if (!In)
+        return false;
+      Op.addInput(NdVar::cst(*In, Width));
+    } else {
+      auto In = wide(Child);
+      if (!In)
+        return false;
+      Inputs[Op.NumInputs] = std::move(*In);
+      Op.addInput(NdVar::tmp(CalculationResult + 1 + Op.NumInputs, Width));
+    }
+  }
+  Calculator.reset();
+  Calculator.clearSkips();
+  // An x64 scalar conversion can feed a later packed instruction through
+  // a pure FAST value. Evaluate one active lane with the same conversion
+  // used by the scalar state operation, leaving the live MXCSR untouched.
+  if (Image.Arch == Arch::X64 && N.Opcode == NdOp::FLOAT_FLOAT2FLOAT &&
+      Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+      ((Op.Inputs[0].Size == 4 && N.Size == 8) ||
+       (Op.Inputs[0].Size == 8 && N.Size == 4))) {
+    const uint16_t Control = makeX86FPConvertControl(
+        X86FPConvertKind::FloatToFloat, Op.Inputs[0].Size == 8, N.Size == 8,
+        false, false, X86FPRounding::MXCSR, 1);
+    LowOp Lane;
+    Lane.Opcode = NdOp::INTRINSIC;
+    Lane.Output = NdVar::tmp(CalculationResult, 16);
+    Lane.addInput(NdVar::cst(unsigned(Intrinsic::X86FPConvert), 2));
+    Lane.addInput(NdVar::cst(Control, 2));
+    Lane.addInput(NdVar::cst(Op.Inputs[0].Offset, 16));
+    Lane.addInput(NdVar::cst(1, 1));
+    return Calculator.step(Lane) && !Calculator.skips().any();
+  }
+  for (unsigned I = 0; I < Op.NumInputs; ++I)
+    if (!Inputs[I].empty())
+      Calculator.setRegisterBytes(Op.Inputs[I].Offset, Inputs[I]);
+  return Calculator.step(Op) && !Calculator.skips().any();
+}
+
+std::optional<BlockCheck::Bytes> BlockCheck::wide(Value V) {
+  if (const auto Done = WideMemo.find(V); Done != WideMemo.end())
+    return Done->second;
+  const ValueNode N = Values.node(V);
+  if (N.Size <= 8 || Image.Arch != Arch::X64)
+    return std::nullopt;
+  Bytes Result(N.Size);
+  if (N.Kind == ValueKind::Result && N.B == 0) {
+    auto It = Results.find({N.A, N.B});
+    if (It == Results.end() || It->second.size() != N.Size)
+      return std::nullopt;
+    return It->second;
+  }
+  if (N.Kind == ValueKind::Constant) {
+    llvm::support::endian::write64le(Result.data(), Values.constantBits(V));
+  } else if (N.Kind == ValueKind::Load) {
+    const auto Offset = eval(N.A);
+    if (!Offset)
+      return std::nullopt;
+    const auto Address =
+        linear(*Offset, static_cast<NdMemoryAddressSpace>(N.Aux));
+    if (!Address || uint64_t(N.Size - 1) > UINT64_MAX - *Address)
+      return std::nullopt;
+    for (unsigned I = 0; I < N.Size; ++I) {
+      const auto Byte = memoryByte(*Address + I, N.B);
+      if (!Byte)
+        return std::nullopt;
+      Result[I] = *Byte;
+    }
+  } else if (N.Kind == ValueKind::Operation && calculate(N)) {
+    auto Data = Calculator.getRegisterBytes(CalculationResult);
+    if (!Data || Data->size() != N.Size)
+      return std::nullopt;
+    Result = std::move(*Data);
+  } else
+    return std::nullopt;
+  WideMemo.emplace(V, Result);
+  return Result;
 }
 
 std::optional<uint64_t> BlockCheck::eval(Value V) {
@@ -302,16 +626,27 @@ std::optional<uint64_t> BlockCheck::eval(Value V) {
     Bits = initial(N.A);
     break;
   case ValueKind::Load: {
-    const std::optional<uint64_t> Address = eval(N.A);
-    if (!Address || N.Aux != 0)
+    const auto Offset = eval(N.A);
+    if (!Offset)
+      return std::nullopt;
+    const auto Address =
+        linear(*Offset, static_cast<NdMemoryAddressSpace>(N.Aux));
+    if (!Address)
       return std::nullopt;
     Bits = memoryRead(*Address, N.Size, N.B);
     break;
   }
   case ValueKind::Result: {
     const Statement &S = Body.Statements[N.A];
-    if (S.Kind != StatementKind::Call)
-      return std::nullopt;
+    if (S.Kind != StatementKind::Call) {
+      const auto It = Results.find({N.A, N.B});
+      if (It == Results.end() || It->second.size() < N.Size)
+        return std::nullopt;
+      Bits = 0;
+      for (unsigned I = 0; I < N.Size; ++I)
+        *Bits |= uint64_t(It->second[I]) << (I * 8);
+      break;
+    }
     const uint32_t Cells[3] = {Registers.IntegerResult,
                                Registers.IntegerResultHigh,
                                Registers.FloatResult};
@@ -325,29 +660,16 @@ std::optional<uint64_t> BlockCheck::eval(Value V) {
     break;
   case ValueKind::Piece: {
     const std::optional<uint64_t> Old = eval(N.A), New = eval(N.B);
-    if (!Old || !New)
+    if (!Old || !New || N.C >= 8)
       return std::nullopt;
     const uint64_t Mask = maskOf(Values.node(N.B).Size) << (N.C * 8);
     Bits = (*Old & ~Mask) | ((*New << (N.C * 8)) & Mask);
     break;
   }
   case ValueKind::Operation: {
-    // The emulator computes the operation from constant inputs.
-    LowOp Op;
-    Op.Opcode = N.Opcode;
-    Op.Output = NdVar::tmp(0x20000, N.Size);
-    for (Value Operand : {N.A, N.B, N.C}) {
-      if (Operand == NoValue)
-        continue;
-      const std::optional<uint64_t> In = eval(Operand);
-      if (!In)
-        return std::nullopt;
-      Op.addInput(NdVar::cst(*In, Values.node(Operand).Size));
-    }
-    Calculator.reset();
-    if (!Calculator.step(Op))
+    if (!calculate(N))
       return std::nullopt;
-    Bits = Calculator.getRegister(0x20000);
+    Bits = Calculator.getRegister(CalculationResult);
     break;
   }
   }
@@ -359,36 +681,461 @@ std::optional<uint64_t> BlockCheck::eval(Value V) {
 }
 
 bool BlockCheck::prepareLoad(const LowOp &Op) {
+  const auto Memory = lowMemoryOperands(Op);
+  return Memory.Complete && prepareBytes(*Memory.Address, Op.MemoryAddressSpace,
+                                         Memory.AccessSize);
+}
+
+bool BlockCheck::prepareBytes(const NdVar &Pointer, NdMemoryAddressSpace Space,
+                              unsigned Size) {
   // Give the emulator the initial bytes of what it is about to read, where
   // the image holds none and nothing wrote them.
-  const std::optional<uint64_t> Address = operand(Op.Inputs[0]);
-  if (!Address)
+  const auto Offset = operand(Pointer);
+  if (!Offset)
     return false;
-  for (unsigned I = 0; I < Op.Output.Size; ++I) {
-    const uint64_t At = *Address + I;
+  const auto Address = linear(*Offset, Space);
+  if (!Address || !Size || Size - 1 > UINT64_MAX - *Address)
+    return false;
+  // Only the final supplemental states model a process that has already
+  // initialized some zero-filled writable globals. Never replace an image
+  // constant, a byte seen earlier in this block, or an unaligned slice.
+  const auto ZeroWord = [&] {
+    if (!Initialize || Size != 8 || (*Address & 7))
+      return false;
+    const auto *Seg = Original->getSegmentFor(*Address);
+    if (!Seg || !Seg->isWritable() || !Seg->isReadable() ||
+        Seg->isExecutable() || !Seg->contains(*Address + 7) ||
+        Original->readOnlyAfterRelocations(*Address, 8))
+      return false;
+    const uint64_t ByteOffset = *Address - Seg->VA;
+    if (ByteOffset >= Seg->Data.size() || Seg->Data.size() - ByteOffset < 8 ||
+        llvm::support::endian::read64le(Seg->Data.data() + ByteOffset) != 0)
+      return false;
+    for (unsigned I = 0; I < 8; ++I)
+      if (Written.count(*Address + I) || Seeded.count(*Address + I))
+        return false;
+    return true;
+  }();
+  UsedGlobal |= ZeroWord;
+  const auto Missing = [&](uint64_t At) {
     if (Written.count(At) || Seeded.count(At))
+      return false;
+    const Segment *Seg = Image.getSegmentFor(At);
+    return ZeroWord || !Seg || At - Seg->VA >= Seg->Data.size();
+  };
+  for (unsigned I = 0; I < Size;) {
+    const uint64_t At = *Address + I;
+    if (!Missing(At)) {
+      // A later aligned read must see this byte even if its first use
+      // covered only part of an initially zero word.
+      if (Initialize && !Written.count(At) && !Seeded.count(At)) {
+        const auto *Seg = Image.getSegmentFor(At);
+        Seeded[At] = Seg->Data[At - Seg->VA];
+      }
+      ++I;
       continue;
-    if (const Segment *Seg = Image.getSegmentFor(At);
-        Seg && At - Seg->VA < Seg->Data.size())
-      continue;
-    const uint8_t Byte = initialByte(At);
+    }
+    // Seed a contiguous run in one store. A byte at a time exhausts the
+    // strict emulator's store limit on a handful of vector loads.
+    unsigned Span = 1;
+    while (Span < 8 && Span < Size - I && Missing(At + Span))
+      ++Span;
+    const unsigned Width = std::bit_floor(Span);
+    uint64_t Bits = 0;
+    for (unsigned K = 0; K < Width; ++K) {
+      const uint8_t Byte = initialByte(At + K);
+      Seeded[At + K] = Byte;
+      Bits |= uint64_t(Byte)
+              << (8 * (archLittleEndian(Image.Arch) ? K : Width - 1 - K));
+    }
     LowOp Seed;
     Seed.Opcode = NdOp::STORE;
     Seed.addInput(NdVar::cst(At, 8));
-    Seed.addInput(NdVar::cst(Byte, 1));
+    Seed.addInput(NdVar::cst(Bits, Width));
     if (!Emulator.step(Seed))
       return false;
-    Seeded[At] = Byte;
+    I += Width;
   }
   return true;
 }
 
+bool BlockCheck::compareOperands(const LowOp &Op, const Statement &S,
+                                 unsigned First, uint64_t &Compared) {
+  const auto Args = Body.operands(S);
+  if (Args.size() + First != Op.NumInputs) {
+    Trouble = "the number of effect operands differs";
+    return false;
+  }
+  for (unsigned I = 0; I < Args.size(); ++I) {
+    const auto &Var = Op.Inputs[First + I];
+    if (Values.node(Args[I]).Size != Var.Size) {
+      Trouble = "the width of an effect operand differs";
+      return false;
+    }
+    if (Var.Size <= 8) {
+      const auto Derived = eval(Args[I]), Held = operand(Var);
+      if (!Derived || !Held)
+        return false;
+      if (*Derived != *Held)
+        Trouble = "a different scalar operand for an effect";
+    } else {
+      const auto Derived = wide(Args[I]);
+      std::optional<Bytes> Held;
+      if (Var.isConst()) {
+        // LowIR constants carry one word with zeros in the high bytes.
+        Held.emplace(Var.Size);
+        llvm::support::endian::write64le(Held->data(), Var.Offset);
+      } else
+        Held = Emulator.getRegisterBytes(Var.Offset);
+      if (!Derived || !Held || Held->size() < Var.Size)
+        return false;
+      if (llvm::ArrayRef<uint8_t>(*Held).take_front(Var.Size) !=
+          llvm::ArrayRef<uint8_t>(*Derived))
+        Trouble = "a different vector operand for an effect";
+    }
+    ++Compared;
+    if (!Trouble.empty())
+      return false;
+  }
+  return true;
+}
+
+// Reuse the bounded scalar lowering for exact 64-bit MOVS and STOS.
+// Check each element in execution order, including overlapping transfers,
+// and bind all completion words in the same order as the value graph.
+bool BlockCheck::checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
+                               const Statement &S, uint32_t Index,
+                               uint64_t &Compared) {
+  const auto Shape = analysis::detail::stringTransferShape(Op);
+  if (!Shape || !Shape->CompleteState || !S.ChangesMemory)
+    return false;
+  const auto Count = operand(Op.Inputs[Shape->CountInput]);
+  const auto Status = operand(Op.Inputs[4]);
+  if (!Count || !Status)
+    return false;
+  const bool Backward = (*Status >> X86RepDirectionShift) & 1;
+  std::vector<LowOp> Code;
+  size_t Position = 0;
+  for (const WalkOp &Part : Function.Ops[Insn]) {
+    if (Part.Seq == Op.Seq && Part.Output == Op.Output)
+      Position = Code.size();
+    Code.push_back(Function.Ops.expand(Insn, Part));
+  }
+  auto Steps = analysis::detail::lowerStringTransfer(
+      Op, *Count, Backward, Code, UINT64_MAX, kCheckTransferOperations);
+  if (!Steps) {
+    llvm::consumeError(Steps.takeError());
+    return false;
+  }
+
+  const auto Source = operand(Op.Inputs[1]);
+  const auto Destination = operand(Op.Inputs[Shape->Fill ? 1 : 2]);
+  const auto Fill = operand(Op.Inputs[3]);
+  if (!Source || !Destination || !Fill)
+    return false;
+  const unsigned Width = Shape->ElementBytes;
+  uint64_t Delta = 0;
+  for (const auto &Step : *Steps) {
+    if (Step.Opcode == NdOp::LOAD && !prepareLoad(Step))
+      return false;
+    if (!Emulator.step(Step) || Emulator.skips().any())
+      return false;
+    if (Step.Opcode != NdOp::STORE)
+      continue;
+    const auto Memory = lowMemoryOperands(Step);
+    if (!Memory.Complete || Memory.AccessSize != Width)
+      return false;
+    const uint64_t Address = *Destination + Delta;
+    // Earlier elements of this same statement are visible to this read.
+    const auto Expected = Shape->Fill
+                              ? std::optional<uint64_t>(*Fill & maskOf(Width))
+                              : memoryRead(*Source + Delta, Width, S.Order + 1);
+    if (!Expected)
+      return false;
+    if (operand(*Memory.Address) != Address ||
+        operand(*Memory.StoredValue) != Expected) {
+      Trouble = "a repeated transfer element differs";
+      return false;
+    }
+    Compared += 2;
+    recordWrite(Address, Width, *Expected, S.Order);
+    Delta = Backward ? Delta - Width : Delta + Width;
+  }
+
+  const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  const auto Outputs = collectLowIntrinsicOutputBindings(
+      Op, llvm::ArrayRef(Code).drop_front(Position + 1),
+      intrinsicOutputCount(Which));
+  if (Outputs.size() != intrinsicOutputCount(Which))
+    return false;
+  for (uint32_t I = 0; I < Outputs.size(); ++I) {
+    auto Result = Emulator.getRegisterBytes(Outputs[I].Offset);
+    if (!Result || Result->size() < Outputs[I].Size)
+      return false;
+    Result->resize(Outputs[I].Size);
+    Results[{Index, I}] = std::move(*Result);
+  }
+  return true;
+}
+
+void BlockCheck::recordWrite(uint64_t Address, unsigned Width, uint64_t Bits,
+                             uint32_t Order) {
+  for (unsigned I = 0; I < Width; ++I)
+    Written[Address + I].emplace_back(
+        Order,
+        static_cast<uint8_t>(
+            Bits >> (8 * (archLittleEndian(Image.Arch) ? I : Width - 1 - I))));
+}
+
+// The strict emulator validated the shape and completed the entire store.
+// Derive the active lanes from FAST's operands. Inactive lanes need no
+// backing memory and must not shadow a previous write in a later load.
+bool BlockCheck::checkMaskedStore(const LowOp &Op, const Statement &S,
+                                  unsigned Width, uint64_t &Compared) {
+  const auto Args = Body.operands(S);
+  if (Args.size() != 3)
+    return false;
+  const auto Offset = eval(Args[0]);
+  const auto Base =
+      Offset ? linear(*Offset, Op.MemoryAddressSpace) : std::nullopt;
+  const auto Vector = [&](Value V) -> std::optional<Bytes> {
+    if (Values.node(V).Size != 8)
+      return wide(V);
+    const auto Bits = eval(V);
+    if (!Bits)
+      return std::nullopt;
+    Bytes Data(8);
+    llvm::support::endian::write64le(Data.data(), *Bits);
+    return Data;
+  };
+  const auto Mask = Vector(Args[1]), Data = Vector(Args[2]);
+  if (!Base || !Mask || !Data || Mask->size() != Data->size() ||
+      Data->size() % Width)
+    return false;
+  for (size_t I = 0; I < Data->size(); I += Width) {
+    if (!((*Mask)[I + Width - 1] & 0x80))
+      continue;
+    if (I + Width - 1 > UINT64_MAX - *Base)
+      return false;
+    uint64_t Bits = 0;
+    for (unsigned K = 0; K < Width; ++K)
+      Bits |= uint64_t((*Data)[I + K]) << (K * 8);
+    if (!checkWriteBack(*Base + I, Width, Bits, Compared))
+      return false;
+    recordWrite(*Base + I, Width, Bits, S.Order);
+  }
+  return true;
+}
+
+std::string BlockCheck::checkIntrinsic(const LowOp &Op,
+                                       const ExploredInstruction &Insn,
+                                       const BlockBody &B, size_t &Next,
+                                       uint64_t &Compared) {
+  if (!Op.NumInputs || !Op.Inputs[0].isConst() || Image.Arch != Arch::X64)
+    return "an unsupported intrinsic";
+  const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  const bool FP = isX86FPStateIntrinsic(Which);
+  const bool Hint =
+      Which == Intrinsic::Prefetch || Which == Intrinsic::PrefetchT0 ||
+      Which == Intrinsic::PrefetchT1 || Which == Intrinsic::PrefetchT2 ||
+      Which == Intrinsic::PrefetchNta || Which == Intrinsic::PrefetchW ||
+      Which == Intrinsic::PrefetchWT1;
+  const bool Pure = Op.Output.Size && !isSideeffectIntrinsic(Which) &&
+                    intrinsicOutputCount(Which) <= 1;
+  const bool Division = Which == Intrinsic::X86RequireDivPrecondition;
+  const bool Transfer = Which == Intrinsic::X86RepMovsState ||
+                        Which == Intrinsic::X86RepStosState;
+  const bool Control =
+      Which == Intrinsic::Ldmxcsr || Which == Intrinsic::Stmxcsr;
+  const bool Locked = Which == Intrinsic::X86LockedAnd ||
+                      Which == Intrinsic::X86LockedOr ||
+                      Which == Intrinsic::X86LockedXor;
+  const unsigned StoreWidth = Which == Intrinsic::MaskedStoreB   ? 1
+                              : Which == Intrinsic::MaskedStoreW ? 2
+                              : Which == Intrinsic::MaskedStoreD ? 4
+                              : Which == Intrinsic::MaskedStoreQ ? 8
+                                                                 : 0;
+  if (!FP && !Hint && !Pure && !Division && !Transfer && !Control && !Locked &&
+      !StoreWidth && Which != Intrinsic::RequireAligned)
+    return std::string("unsupported intrinsic ") + intrinsicName(Which);
+  if (isX86FPStateMemoryIntrinsic(Which)) {
+    const auto Shape = x86FPStateLowShape(Op, Image.Arch);
+    if (!x86FPStateShapeIsValid(Which, Shape) ||
+        !prepareBytes(
+            Op.Inputs[1], Op.MemoryAddressSpace,
+            x86FPStateMemoryBytes(Which, Op.Output.Size, Shape.Control)))
+      return "an unavailable floating-point memory operand";
+  }
+  // Initialize backing bytes for a masked load. Only the strict emulator
+  // selects which elements are read, including masks with no active lane.
+  if (Synthetic &&
+      (Which == Intrinsic::MaskedLoadB || Which == Intrinsic::MaskedLoadW ||
+       Which == Intrinsic::MaskedLoadD || Which == Intrinsic::MaskedLoadQ) &&
+      Op.NumInputs == 3 &&
+      !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, Op.Output.Size))
+    return "unavailable backing for a masked load";
+
+  // FAST may express FP state and proven alignment as plain operations.
+  // An explicit effect must match at the same instruction, including its
+  // operands. Its result supplies the graph's opaque result node.
+  const auto Statements = Body.statements(B);
+  const bool Explicit = Next < Statements.size() &&
+                        Statements[Next].Kind == StatementKind::Intrinsic &&
+                        Statements[Next].Address == Insn.Address &&
+                        Statements[Next].Target == Op.Inputs[0].Offset;
+  if (!Explicit && !FP && Which != Intrinsic::RequireAligned)
+    return "an intrinsic without a matching statement";
+  if (Explicit && !compareOperands(Op, Statements[Next], 1, Compared))
+    return "an unavailable intrinsic argument";
+  if (Transfer) {
+    if (!checkTransfer(Op, Insn, Statements[Next],
+                       B.FirstStatement + static_cast<uint32_t>(Next),
+                       Compared))
+      return "an unavailable repeated transfer";
+    ++Next;
+    return {};
+  }
+  std::optional<uint64_t> LockedAddress;
+  uint64_t Updated = 0;
+  if (Locked) {
+    if (!x86SystemStateShapeIsValid(Which,
+                                    x86SystemStateLowShape(Op, Image.Arch)) ||
+        !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, Op.Inputs[2].Size))
+      return "an unavailable atomic memory operand";
+    const auto Offset = operand(Op.Inputs[1]);
+    const auto Data = operand(Op.Inputs[2]);
+    if (Offset)
+      LockedAddress = linear(*Offset, Op.MemoryAddressSpace);
+    if (!LockedAddress || !Data)
+      return "an unavailable atomic input";
+    const auto Before =
+        memoryRead(*LockedAddress, Op.Inputs[2].Size, Statements[Next].Order);
+    if (!Before)
+      return "an unknown word before an atomic operation";
+    Updated = Which == Intrinsic::X86LockedAnd  ? *Before & *Data
+              : Which == Intrinsic::X86LockedOr ? *Before | *Data
+                                                : *Before ^ *Data;
+  }
+  if (Control && (Op.NumInputs != 2 ||
+                  (Which == Intrinsic::Ldmxcsr &&
+                   !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, 4))))
+    return "an unavailable floating-point control word";
+  if (!Emulator.step(Op) || Emulator.skips().any())
+    return Division
+               ? "an unproved division precondition"
+               : std::string("the emulator rejects ") + intrinsicName(Which);
+  if (StoreWidth &&
+      !checkMaskedStore(Op, Statements[Next], StoreWidth, Compared))
+    return "an unavailable masked store";
+  if (LockedAddress) {
+    if (!checkWriteBack(*LockedAddress, Op.Inputs[2].Size, Updated, Compared))
+      return "an unavailable atomic write";
+    recordWrite(*LockedAddress, Op.Inputs[2].Size, Updated,
+                Statements[Next].Order);
+  }
+  if (Which == Intrinsic::Stmxcsr) {
+    const auto Offset = operand(Op.Inputs[1]);
+    const auto Address =
+        Offset ? linear(*Offset, Op.MemoryAddressSpace) : std::nullopt;
+    if (!Address)
+      return "an unknown floating-point control address";
+    recordWrite(*Address, 4, Emulator.getMXCSR(), Statements[Next].Order);
+  }
+  if (Explicit) {
+    if (Op.Output.Size) {
+      auto Result = Emulator.getRegisterBytes(Op.Output.Offset);
+      if (!Result || Result->size() < Op.Output.Size)
+        return "an unknown intrinsic result";
+      Result->resize(Op.Output.Size);
+      Results[{B.FirstStatement + Next, 0}] = std::move(*Result);
+    }
+    ++Next;
+  }
+  return {};
+}
+
+// Check both halves of the read-modify-write. The graph's result is the
+// old word, and a later load must see the new one, in memory order.
+bool BlockCheck::checkAtomic(const LowOp &Op, const Statement &S,
+                             uint32_t Index, uint64_t &Compared) {
+  const auto Memory = lowMemoryOperands(Op);
+  const auto Width = Memory.AccessSize;
+  if (!Memory.Complete || Width > 8 || Image.Arch != Arch::X64 ||
+      !compareOperands(Op, S, 0, Compared) || !prepareLoad(Op))
+    return false;
+  const auto Offset = operand(*Memory.Address);
+  const auto Data = operand(*Memory.StoredValue);
+  if (!Offset || !Data)
+    return false;
+  const auto Address = linear(*Offset, Op.MemoryAddressSpace);
+  if (!Address)
+    return false;
+  const auto Old = memoryRead(*Address, Width, S.Order);
+  if (!Old)
+    return false;
+  uint64_t Updated = *Data;
+  bool Store = true;
+  if (Op.Opcode == NdOp::ATOMIC_ADD)
+    Updated = (*Old + Updated) & maskOf(Width);
+  if (Memory.ExpectedValue) {
+    const auto Expected = operand(*Memory.ExpectedValue);
+    if (!Expected)
+      return false;
+    Store = *Old == *Expected;
+    if (!Store)
+      Updated = *Old;
+  }
+  if (!Emulator.step(Op) || Emulator.skips().any())
+    return false;
+  if (operand(Op.Output) != Old) {
+    Trouble = "the old word of an atomic operation differs";
+    return false;
+  }
+  ++Compared;
+  if (!checkWriteBack(*Address, Width, Updated, Compared))
+    return false;
+  auto &DataOut = Results[{Index, 0}];
+  for (unsigned I = 0; I < Width; ++I)
+    DataOut.push_back(static_cast<uint8_t>(*Old >> (I * 8)));
+  if (Store)
+    recordWrite(*Address, Width, Updated, S.Order);
+  return true;
+}
+
+bool BlockCheck::checkWriteBack(uint64_t Address, uint16_t Width,
+                                uint64_t Updated, uint64_t &Compared) {
+  LowOp Read;
+  Read.Opcode = NdOp::LOAD;
+  // The lifter allocates temporaries at multiples of TmpStride.
+  static_assert(TmpStride > 1);
+  Read.Output = NdVar::tmp(TmpBase + 1, Width);
+  Read.addInput(NdVar::cst(Address, 8));
+  if (!Emulator.step(Read) || Emulator.skips().any())
+    return false;
+  if (operand(Read.Output) != Updated) {
+    Trouble = "the stored word differs after write-back";
+    return false;
+  }
+  ++Compared;
+  return true;
+}
+
 std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
-                            uint64_t &Compared) {
+                            uint64_t &Compared, State Kind, bool StackSlot) {
   Skip = false;
+  UsedGlobal = false;
+  Layout = Kind;
+  Initialize = Kind != State::Original && Kind != State::Aligned &&
+               Kind != State::Compact;
+  Compact = (Kind == State::Compact ||
+             (Initialize && Kind != State::Wide && Kind != State::WideIndex)) &&
+            Image.Segments.back().VA == kCheckCompactBase;
+  Trouble.clear();
   Seed = TheSeed;
   Block = Id;
   Memo.clear();
+  WideMemo.clear();
+  Results.clear();
   Known.clear();
   Written.clear();
   Seeded.clear();
@@ -396,11 +1143,19 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   Emulator.clearSkips();
   // Even seeds draw register values from writable memory, so that reads
   // and writes through them are ones the emulator carries out.
-  Pointers = WritableSpan >= MinPointerSpan && (Seed & 1) == 0;
+  Pointers = WritableSpan >= kCheckMinWritableSpan && (Seed & 1) == 0;
   StackBase = Pointers ? (WritableBase + WritableSpan / 2) & ~uint64_t(15)
                        : (mix(Seed ^ 0x5555) & 0x00007FFFFFFFF000ULL) |
                              0x100000000000ULL;
+  if (Synthetic) {
+    StackBase =
+        Compact ? kCheckCompactEnd / 2 : kCheckArenaBase + kCheckArenaSize / 4;
+    if (StackSlot)
+      StackBase += 8;
+  }
   const auto SkipFor = [&](std::string Why) {
+    if (!Trouble.empty())
+      return Trouble;
     Skip = true;
     return Why;
   };
@@ -419,6 +1174,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
     return initial(Cell);
   };
 
+  bool Views = false;
   // Every register the block's operations name starts with a value.
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
@@ -428,9 +1184,27 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
           return true;
         uint32_t Cell = 0;
         unsigned Within = 0;
-        if (!Registers.locate(Var.Offset, Cell, Within) || Within != 0 ||
-            Var.Size > Registers.cellBytes(Cell))
+        if (!Registers.locate(Var.Offset, Cell, Within))
           return false;
+        if (Within || Var.Size > 8 || Var.Size > Registers.cellBytes(Cell)) {
+          if (Image.Arch != Arch::X64 || Registers.cellBytes(Cell) != 8)
+            return false;
+          if (Within) {
+            if (Within + Var.Size > 8)
+              return false;
+          } else {
+            if (Var.Size % 8)
+              return false;
+            for (unsigned K = 1; K < Var.Size / 8; ++K) {
+              if (Registers.cellBytes(Cell + K) != 8 ||
+                  Registers.cellOffset(Cell + K) != Var.Offset + K * 8)
+                return false;
+              Emulator.setRegister(Registers.cellOffset(Cell + K),
+                                   Start(Cell + K));
+            }
+          }
+          Views = true;
+        }
         Emulator.setRegister(Registers.cellOffset(Cell), Start(Cell));
         return true;
       };
@@ -490,12 +1264,15 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
                   Registers.cellOffset(Registers.IntegerArguments[K])),
               "an argument register", At);
   };
-  Trouble.clear();
 
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
     for (const WalkOp &Walked : Function.Ops[Insn]) {
-      const LowOp Op = Walked.expand();
+      const LowOp Op = Function.Ops.expand(Insn, Walked);
+      if (Views)
+        for (unsigned K = 0; K < Op.NumInputs; ++K)
+          if (!syncView(Op.Inputs[K], false))
+            return SkipFor("an incomplete register input");
       switch (Op.Opcode) {
       case NdOp::INTRINSIC:
         // A check the route leaves out for this machine: the emulator
@@ -507,38 +1284,79 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
             return SkipFor("a check the text leaves out fails");
           break;
         }
-        [[fallthrough]];
+        if (std::string Reason = checkIntrinsic(Op, Insn, B, Next, Compared);
+            !Reason.empty())
+          return SkipFor(std::move(Reason));
+        break;
       case NdOp::ATOMIC_XCHG:
       case NdOp::ATOMIC_ADD:
-      case NdOp::ATOMIC_CMPXCHG:
-        return SkipFor("an intrinsic or atomic operation");
+      case NdOp::ATOMIC_CMPXCHG: {
+        if (Next >= Statements.size() ||
+            Statements[Next].Kind != StatementKind::Atomic ||
+            Statements[Next].Address != Insn.Address ||
+            Statements[Next].Opcode != Op.Opcode ||
+            Statements[Next].Size != Op.Output.Size ||
+            Statements[Next].Space !=
+                static_cast<uint8_t>(Op.MemoryAddressSpace))
+          return "a different atomic operation at 0x" +
+                 llvm::utohexstr(Insn.Address);
+        if (!checkAtomic(Op, Statements[Next], B.FirstStatement + Next,
+                         Compared))
+          return SkipFor("an unavailable atomic operation");
+        ++Next;
+        break;
+      }
       case NdOp::LOAD:
-        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        if (!Synthetic &&
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           return SkipFor("a segment-relative read");
         if (!prepareLoad(Op) || !Emulator.step(Op))
           return SkipFor("a read the emulator does not carry out");
         break;
       case NdOp::STORE: {
-        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        if (!Synthetic &&
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           return SkipFor("a segment-relative write");
         if (Next >= Statements.size() ||
             Statements[Next].Kind != StatementKind::Store)
           return "the route has no store for the one at 0x" +
                  llvm::utohexstr(Insn.Address);
         const Statement &S = Statements[Next++];
-        const std::optional<uint64_t> Address = operand(Op.Inputs[0]);
-        const std::optional<uint64_t> Stored = operand(Op.Inputs[1]);
-        Compare(S.A, Address, "a store's address", Insn.Address);
+        const auto Memory = lowMemoryOperands(Op);
+        if (!Memory.Complete)
+          return SkipFor("an incomplete store");
+        const NdVar &DataVar = *Memory.StoredValue;
+        const auto Offset = operand(*Memory.Address);
+        if (!Offset)
+          return SkipFor("an unknown store address");
+        if (S.Space != static_cast<uint8_t>(Op.MemoryAddressSpace))
+          return "a different address space for a store";
+        const auto Address = linear(*Offset, Op.MemoryAddressSpace);
+        const auto Stored = operand(DataVar);
+        Compare(S.A, Offset, "a store's address", Insn.Address);
         Compare(S.B, Stored, "a stored value", Insn.Address);
-        if (!Address || !Stored)
+        if (!Address || uint64_t(DataVar.Size - 1) > UINT64_MAX - *Address)
+          return SkipFor("a store outside the address space");
+        if (DataVar.Size > 8 && Image.Arch == Arch::X64) {
+          auto Data = Emulator.getRegisterBytes(DataVar.Offset);
+          const auto Derived = wide(S.B);
+          if (!Data || Data->size() < DataVar.Size || !Derived ||
+              DataVar.isConst())
+            return SkipFor("an incomplete vector store");
+          Data->resize(DataVar.Size);
+          ++Compared;
+          if (*Data != *Derived)
+            return "a different vector stored at 0x" +
+                   llvm::utohexstr(Insn.Address);
+          if (!Emulator.step(Op))
+            return SkipFor("a vector write outside writable memory");
+          for (unsigned I = 0; I < Data->size(); ++I)
+            Written[*Address + I].emplace_back(S.Order, (*Data)[I]);
+          break;
+        }
+        if (!Stored)
           return SkipFor("a store of something the emulator cannot show");
-        for (unsigned Byte = 0; Byte < Op.Inputs[1].Size; ++Byte)
-          Written[*Address + Byte].emplace_back(
-              S.Order,
-              static_cast<uint8_t>(*Stored >>
-                                   (8 * (archLittleEndian(Image.Arch)
-                                             ? Byte
-                                             : Op.Inputs[1].Size - 1 - Byte))));
+        recordWrite(*Address, DataVar.Size, *Stored, S.Order);
         if (!Emulator.step(Op))
           return SkipFor("a write the emulator does not carry out");
         break;
@@ -606,13 +1424,15 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
       case NdOp::NOP:
         break;
       default:
-        if (Op.Output.Size > 8)
+        if (Op.Output.Size > 8 && Image.Arch != Arch::X64)
           return SkipFor("a value wider than eight bytes");
         if (!Emulator.step(Op))
           return SkipFor(std::string("the emulator does not carry out ") +
                          ndOpName(Op.Opcode));
         break;
       }
+      if (Views && !syncView(Op.Output, true))
+        return SkipFor("an incomplete register result");
       if (Emulator.skips().any())
         return SkipFor("an operation the emulator approximates");
     }
@@ -639,7 +1459,12 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
                 End);
       continue;
     }
-    if (Registers.cellBytes(Out.Cell) > 8 || !Flow.liveOut(Id, Out.Cell))
+    // x64 retains written integer and vector cells even if no successor
+    // reads them. Only flag writes may have been elided by markUnseen.
+    const bool Retained =
+        Image.Arch == Arch::X64 && !Registers.TruthValued[Out.Cell];
+    if (Registers.cellBytes(Out.Cell) > 8 ||
+        (!Retained && !Flow.liveOut(Id, Out.Cell)))
       continue;
     if (Out.Cell < 64 && Registers.TruthValued[Out.Cell] &&
         !((FlagsLiveOut[Id] >> Out.Cell) & 1))
@@ -650,6 +1475,23 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
     Compare(Out.V, Emulator.getRegister(Registers.cellOffset(Out.Cell)),
             What.c_str(), End);
   }
+  // A retained flag can be dead at the next block. Compare it when it
+  // has a single definition here. With multiple writes the last one may
+  // have been elided and the retained value need not be the final flag.
+  if (!Compared && !B.StatementCount && Image.Arch == Arch::X64)
+    for (const auto &Out : Body.outs(B)) {
+      if (!Registers.TruthValued[Out.Cell] ||
+          Registers.cellBytes(Out.Cell) != 1)
+        continue;
+      const auto Offset = Registers.cellOffset(Out.Cell);
+      unsigned Writes = 0;
+      for (uint32_t I = G.First; I < G.First + G.Count; ++I)
+        for (const auto &Op : Function.Ops[Function.Instructions[I]])
+          if (Op.Output.isReg() && Offset - Op.Output.Offset < Op.Output.Size)
+            ++Writes;
+      if (Writes == 1)
+        Compare(Out.V, Emulator.getRegister(Offset), "a retained flag", End);
+    }
   return Trouble;
 }
 
@@ -721,6 +1563,8 @@ int run() {
                                          ? Registers.SharedModuleAddress(Image)
                                          : std::nullopt);
   FunctionBody Body;
+  BinaryImage Memory;
+  const bool HasArena = !ImageOnly && Trials && addTrialMemory(Image, Memory);
   Counts Total;
   uint64_t Evaluated = 0, Refused = 0;
   unsigned Reported = 0;
@@ -728,6 +1572,17 @@ int run() {
     if (!Only.empty() && Entry != Wanted)
       continue;
     Explorer.explore(Entry, Function);
+    // Always try the strict walk first. On a failed x64 walk the listing
+    // can identify a proven overlap or isolate a diagnostic at the exact
+    // instruction boundary. A gap itself can never pass a trial.
+    const bool Retry = !Function.Refusal.empty() && Image.Arch == Arch::X64;
+    if (Retry) {
+      if (ShowOps && !Only.empty())
+        llvm::outs() << "strict walk refused: " << Function.Refusal << '\n';
+      Explorer.setListing(true);
+      Explorer.explore(Entry, Function);
+      Explorer.setListing(false);
+    }
     std::string Why = Function.Refusal;
     // What a call comes back to could not be read: the route reads on
     // only where the function's values show the call to stay away, which
@@ -755,35 +1610,86 @@ int run() {
         llvm::outs() << "refused: " << Why << '\n';
     }
     if (Why.empty()) {
-      Graph.build(Function, {});
-      Evaluator.evaluate(Function, Graph, nullptr, Body, Why);
+      Graph.build(Function, {}, /*SplitGaps=*/Retry);
+      if (Retry && llvm::none_of(Graph.Order, [&](uint32_t Id) {
+            return !Function.Instructions[Graph.Blocks[Id].First].Gap;
+          }))
+        Why = "no complete block after the failed walk";
+      else
+        Evaluator.evaluate(Function, Graph, nullptr, Body, Why);
     }
     if (!Why.empty()) {
       ++Refused;
       continue;
     }
     ++Evaluated;
+    if (Retry) {
+      if (Function.Gaps.empty() && !Function.AssemblyExit)
+        ++Total.Recovered;
+      else
+        ++Total.Partial;
+    }
     FunctionFlow Flow(Registers, Values);
     Flow.analyze(Graph, Body, nullptr);
     BlockCheck Check(Image, Registers, Values, Function, Graph, Body, Flow);
+    std::optional<BlockCheck> Extra;
     for (uint32_t Id : Graph.Order) {
       ++Total.Blocks;
-      bool AnyChecked = false;
-      for (unsigned Trial = 0; Trial < Trials; ++Trial) {
-        bool Skip = false;
-        uint64_t Compared = 0;
-        const std::string Result = Check.run(
-            Id,
-            (mix(Entry ^ (uint64_t(Id) << 24) ^ Trial) & ~uint64_t(1)) |
-                (Trial & 1),
-            Skip, Compared);
-        Total.Values += Compared;
-        if (Skip) {
-          if (Trial + 1 == Trials && !AnyChecked)
-            ++Total.SkipReasons[Result];
+      const auto &G = Graph.Blocks[Id];
+      const auto &First = Function.Instructions[G.First];
+      if (First.Gap) {
+        const char *Reason = !First.Size
+                                 ? "a path without a complete instruction"
+                             : First.Leaves == Transfer::Stop
+                                 ? "an unlifted terminal instruction"
+                                 : "an unlifted instruction";
+        ++Total.SkipReasons[Reason];
+        ++Total.Skipped;
+        continue;
+      }
+      const auto &B = Body.Blocks[Id];
+      if (Trials && Image.Arch == Arch::X64 && !B.StatementCount &&
+          !B.OutCount) {
+        const auto Edge = checkEdge(Function, Graph, G);
+        if (Edge != EdgeCheck::Other) {
+          ++Total.Checked;
+          if (Edge == EdgeCheck::Mismatch) {
+            ++Total.Mismatches;
+            if (Reported++ < MaxReports)
+              llvm::outs() << "MISMATCH function 0x" << llvm::utohexstr(Entry)
+                           << " block 0x" << llvm::utohexstr(First.Address)
+                           << ": an inconsistent successor\n";
+          } else if (Edge == EdgeCheck::Direct)
+            ++Total.Direct;
+          else
+            ++Total.Fallthrough;
           continue;
         }
+      }
+      bool AnyChecked = false, Observed = false;
+      std::string Reason;
+      using State = BlockCheck::State;
+      const auto Attempt = [&](BlockCheck &Runner, uint64_t Seed, State Kind,
+                               bool StackSlot = false) {
+        bool Skip = false;
+        uint64_t Compared = 0;
+        const std::string Result =
+            Runner.run(Id, Seed, Skip, Compared, Kind, StackSlot);
+        if (Skip) {
+          // A later state can fault before reaching an unsupported effect
+          // seen earlier. Keep the specific reason for the block.
+          if (!llvm::StringRef(Reason).starts_with("unsupported intrinsic") &&
+              Reason != "no observable values in the supplemental state")
+            Reason = Result;
+          return true;
+        }
+        if (Kind != State::Original && !Compared && Result.empty()) {
+          Reason = "no observable values in the supplemental state";
+          return true;
+        }
+        Total.Values += Compared;
         AnyChecked = true;
+        Observed |= Compared != 0;
         if (!Result.empty()) {
           ++Total.Mismatches;
           if (Reported++ < MaxReports)
@@ -793,13 +1699,62 @@ int run() {
                 << llvm::utohexstr(
                        Function.Instructions[Graph.Blocks[Id].First].Address)
                 << ": " << Result << '\n';
+          return false;
+        }
+        return true;
+      };
+      const uint64_t Key = Entry ^ (uint64_t(Id) << 24);
+      for (unsigned Trial = 0; Trial < Trials; ++Trial)
+        if (!Attempt(Check, (mix(Key ^ Trial) & ~uint64_t(1)) | (Trial & 1),
+                     State::Original))
           break;
+      if (!AnyChecked && HasArena) {
+        if (!Extra)
+          Extra.emplace(Memory, Registers, Values, Function, Graph, Body, Flow,
+                        &Image);
+        // Try both residues modulo 16 encountered at an x64 call boundary.
+        uint64_t Trial = Trials;
+        for (State Kind :
+             {State::Aligned, State::Compact, State::Initialized, State::Mixed,
+              State::Indexed, State::ZeroIndex, State::Nearby, State::Wide,
+              State::PackedPointers, State::SparseIndex, State::ByteIndex,
+              State::RepeatedByte, State::WideIndex}) {
+          // A scaled index need not be another pointer. Vary its position
+          // while keeping both sides of the comparison in the same state.
+          if ((Kind == State::PackedPointers || Kind == State::RepeatedByte) &&
+              Memory.Segments.back().VA != kCheckCompactBase)
+            continue;
+          unsigned Attempts = kCheckStackResidues;
+          if (Kind == State::Indexed || Kind == State::ZeroIndex)
+            Attempts = kCheckIndexTrials;
+          if (Kind == State::SparseIndex || Kind == State::ByteIndex ||
+              Kind == State::WideIndex)
+            Attempts = kCheckSparseTrials;
+          for (unsigned I = 0; I < Attempts; ++I) {
+            Attempt(*Extra, mix(Key ^ ++Trial) & ~uint64_t(1), Kind, I & 1);
+            if (AnyChecked)
+              break;
+          }
+          if (Kind == State::Mixed &&
+              llvm::StringRef(Reason).starts_with("unsupported intrinsic") &&
+              !AnyChecked)
+            break;
+          if (AnyChecked) {
+            ++Total.Supplemental;
+            if (Extra->initializedGlobal())
+              ++Total.Initialized;
+            break;
+          }
         }
       }
-      if (AnyChecked)
+      if (AnyChecked) {
         ++Total.Checked;
-      else
+        if (!Observed)
+          ++Total.Unobserved;
+      } else {
+        ++Total.SkipReasons[Reason];
         ++Total.Skipped;
+      }
     }
   }
   llvm::outs() << "functions evaluated " << Evaluated << ", refused " << Refused
@@ -807,6 +1762,26 @@ int run() {
                << ", skipped " << Total.Skipped << "; values compared "
                << Total.Values << "; mismatching blocks " << Total.Mismatches
                << '\n';
+  if (Total.Recovered)
+    llvm::outs() << "  recovered complete walks " << Total.Recovered << '\n';
+  if (Total.Partial)
+    llvm::outs() << "  partial walks with isolated gaps " << Total.Partial
+                 << '\n';
+  if (Total.Direct)
+    llvm::outs() << "  verified direct jumps without data " << Total.Direct
+                 << '\n';
+  if (Total.Fallthrough)
+    llvm::outs() << "  verified nop fallthroughs without data "
+                 << Total.Fallthrough << '\n';
+  if (Total.Unobserved)
+    llvm::outs() << "  completed original trials without a comparison "
+                 << Total.Unobserved << '\n';
+  if (Total.Supplemental)
+    llvm::outs() << "  checked with supplemental memory " << Total.Supplemental
+                 << '\n';
+  if (Total.Initialized)
+    llvm::outs() << "  of which tested with mutable globals "
+                 << Total.Initialized << '\n';
   for (const auto &[Why, Count] : Total.SkipReasons)
     llvm::outs() << "  skipped " << Count << ": " << Why << '\n';
   return Total.Mismatches ? 2 : 0;

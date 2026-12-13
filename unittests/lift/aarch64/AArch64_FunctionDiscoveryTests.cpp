@@ -42,6 +42,113 @@ Section makeMachOSection(std::string Name, va_t VA, uint64_t Size,
   return Sec;
 }
 
+TEST(AArch64FunctionDiscovery,
+     SourceCallbackNeedsTheArgumentAndAnIsolatedExit) {
+  constexpr va_t Entry = 0x1000;
+  constexpr va_t Target = Entry + 0x20;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.VA = Entry;
+  Text.Size = 0x30;
+  Text.Data.assign(Text.Size, 0);
+  Img.Segments.push_back(std::move(Text));
+  auto Put = [&](size_t Offset, uint32_t Word) {
+    writeLE<uint32_t>(Img.Segments[0].Data.data() + Offset, Word);
+  };
+  Put(0, 0x90000008);  // adrp x8, 0x1000
+  Put(4, 0x91008100);  // add x0, x8, #0x20
+  Put(8, 0x94000002);  // bl 0x1010
+  Put(12, 0xD65F03C0); // ret
+  Put(16, 0xD65F03C0);
+  Put(28, 0xD65F03C0);
+  Put(32, 0x52800000); // mov w0, #0
+  Put(36, 0xD65F03C0);
+  ExceptionFunction F;
+  F.CodeRange = {Entry, Entry + 16};
+  F.ParseStatus = ExceptionParseStatus::Complete;
+  F.Kind = RuntimeFunctionKind::Primary;
+  Img.ExceptionMetadata.Functions.push_back(F);
+  Img.ExceptionMetadata.rebuildIndex();
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  auto Found = [&]() {
+    std::vector<std::pair<va_t, std::string>> Functions{{Entry, "caller"}};
+    FuncDetector::addWindowsArm64Callbacks(Img, Dec, Functions);
+    FuncDetector::addWindowsArm64Callbacks(Img, Dec, Functions);
+    return Functions.size() == 2 && Functions.back().first == Target;
+  };
+  EXPECT_TRUE(Found());
+  Img.IsRelocatable = true;
+  EXPECT_FALSE(Found());
+  Img.IsRelocatable = false;
+  Img.DataInCode.insert(Target);
+  EXPECT_FALSE(Found());
+  Img.DataInCode.clear();
+  Img.DataInCode.insert(Entry + 4);
+  EXPECT_FALSE(Found());
+  Img.DataInCode.clear();
+  Put(4, 0x11008100); // add w0, w8, #0x20
+  EXPECT_FALSE(Found());
+  Put(4, 0x91008120); // another page register
+  EXPECT_FALSE(Found());
+  Put(4, 0x91008100);
+  Put(8, 0xF9400260);  // ldr x0, [x19] overwrites the argument
+  Put(12, 0xD63F0100); // blr x8
+  EXPECT_FALSE(Found());
+  Put(8, 0xF9400268); // ldr x8, [x19]
+  EXPECT_TRUE(Found());
+  Put(12, 0xD63F0120); // blr x9 does not call the loaded pointer
+  EXPECT_FALSE(Found());
+  Put(12, 0xD63F0100);
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 12;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 16;
+  Img.ExceptionMetadata.rebuildIndex();
+  Put(28, 0x14000001); // b to an internal label
+  EXPECT_FALSE(Found());
+  Put(28, 0xD503201F); // fallthrough
+  EXPECT_FALSE(Found());
+  Put(28, 0xD65F03C0);
+  Put(36, 0xD4200000); // trap, no callable exit
+  EXPECT_FALSE(Found());
+  // A tail call may use separate registers for the page and pointer.
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Size = 8;
+  Data.Data.assign(8, 0);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Section Slot;
+  Slot.VA = Data.VA;
+  Slot.Size = Data.Size;
+  Slot.Flags = Data.Flags;
+  Img.Segments.push_back(std::move(Data));
+  Img.Sections.push_back(std::move(Slot));
+  Put(32, 0xB0000008); // adrp x8, 0x2000
+  Put(36, 0xF9400100); // ldr x0, [x8]
+  Put(40, 0xD61F0000); // br x0
+  EXPECT_TRUE(Found());
+  Put(40, 0xD61F0100); // br x8
+  EXPECT_FALSE(Found());
+  Put(40, 0xD61F0000);
+  Img.Sections.back().Size = 4;
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Size = 8;
+  Img.Sections.back().Flags = SegmentFlags::Readable;
+  EXPECT_FALSE(Found());
+  Put(32, 0x52800000);
+  Put(36, 0xD65F03C0);
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Target + 8;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
+}
+
 TEST(AArch64FunctionDiscovery, StrictPrologueAcceptsPairPushesBelowSp) {
   // A push stores below sp, so the pre-indexed offset is negative:
   // stp x29, x30, [sp, #-16]! and stp x19, x20, [sp, #-32]!.

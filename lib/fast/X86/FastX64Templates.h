@@ -1,11 +1,11 @@
-//===- FastX64Templates.h - Short x64 instruction reuse ---------*- C++ -*-===//
+//===- FastX64Templates.h - Short x86 instruction reuse ---------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Shared x64 scalar lifts and worker-local direct transfers.
+/// Shared x86 scalar lifts and worker-local x64 direct transfers.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -33,7 +33,7 @@ namespace neverd::fast {
 /// Its workers share scalar lifts. Control transfers stay with the worker.
 /// Only successful integer fallthroughs enter the scalar table. A plain
 /// entry matches all bytes and excludes instruction-pointer operands.
-/// A single memory access can instead match through the ModRM and SIB and
+/// On x64 a single memory access can match through the ModRM and SIB and
 /// rebind its displacement and next PC. Neither form uses the x87 stack.
 class X64Templates {
 public:
@@ -74,22 +74,44 @@ public:
     }
   };
 
-  using Bucket = std::array<Entry, limits::kX64TemplateWays>;
-  using Table = std::unique_ptr<Bucket[]>;
+  static constexpr size_t Slots =
+      (size_t{1} << limits::kX64TemplateIndexBits) * limits::kX64TemplateWays;
+  static_assert(limits::kX86TemplateIndexBits <= limits::kX64TemplateIndexBits);
+  struct Storage {
+    explicit Storage(bool Wide)
+        : IndexBits(Wide ? limits::kX64TemplateIndexBits
+                         : limits::kX86TemplateIndexBits),
+          Entries(std::make_unique<Entry[]>((size_t{1} << IndexBits) *
+                                            limits::kX64TemplateWays)),
+          Wide(Wide) {}
+
+    const unsigned IndexBits;
+    std::unique_ptr<Entry[]> Entries;
+    const bool Wide;
+  };
+  using Table = std::shared_ptr<Storage>;
 
   // The owner initializes shared storage under the walk storage lock.
   // A standalone explorer allocates its own table on its first walk.
   void enable(const BinaryImage &Image, const size_t *Budget,
               Table *Shared = nullptr) {
-    if (Image.Arch != Arch::X64 || Budget || Image.IsRelocatable)
+    if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) || Budget ||
+        Image.IsRelocatable)
       return;
-    Table &Storage = Shared ? *Shared : Local;
-    if (!Storage)
-      Storage = std::make_unique<Bucket[]>(size_t{1}
-                                           << limits::kX64TemplateIndexBits);
-    Entries = Storage.get();
+    const bool Wide = Image.Arch == Arch::X64;
+    Table &Owner = Shared ? *Shared : Local;
+    if (!Owner)
+      Owner = std::make_shared<Storage>(Wide);
+    if (Owner->Wide != Wide)
+      return;
+    Cache = Owner.get();
+    if (Shared)
+      Published = Owner;
   }
-  bool enabled() const { return Entries != nullptr; }
+  /// Only workers of the same reading can retain operations by reference.
+  const Table &published() const { return Published; }
+  bool enabled() const { return Cache != nullptr; }
+  bool controlsEnabled() const { return Cache && Cache->Wide; }
 
   /// Each plain transfer opcode has one lift. Its only variable operand
   /// is the destination of the final operation. Keep all control decisions
@@ -162,12 +184,12 @@ public:
                       int64_t &Delta, Entry *&Vacant) const {
     // Distinguish immediates, but keep rebindable displacements out of
     // the key. Avoid hashing the instruction after a push or pop.
-    const bool Rex = (Word & 0xf0) == 0x40;
+    const bool Rex = Cache->Wide && (Word & 0xf0) == 0x40;
     const uint32_t Body = static_cast<uint32_t>(Word >> (Rex ? 8 : 0));
     const uint8_t Opcode = Body;
     const uint8_t ModRM = Body >> 8;
     unsigned Bytes = 2;
-    if ((Opcode & 0xf0) == 0x50)
+    if ((Opcode & 0xf0) == 0x50 || (!Cache->Wide && (Opcode & 0xf0) == 0x40))
       Bytes = 1;
     else if ((Opcode & 0xf8) == 0xb8 || Opcode == 0x81 || Opcode == 0xc7 ||
              Opcode == 0x68 || Opcode == 0xa9 ||
@@ -183,7 +205,10 @@ public:
     const uint64_t Key = Word & (UINT64_MAX >> (64 - 8 * (Bytes + Rex)));
     const uint32_t Mixed = static_cast<uint32_t>(Key) * 0x9e3779b9u ^
                            static_cast<uint32_t>(Key >> 32) * 0x85ebca77u;
-    Bucket &Choices = Entries[Mixed >> (32 - limits::kX64TemplateIndexBits)];
+    const size_t Start =
+        (Mixed >> (32 - Cache->IndexBits)) * limits::kX64TemplateWays;
+    llvm::MutableArrayRef<Entry> Choices(Cache->Entries.get() + Start,
+                                         limits::kX64TemplateWays);
     Vacant = nullptr;
     for (Entry &Slot : Choices) {
       // No reader waits for a lift. Only a published entry can be
@@ -213,8 +238,8 @@ public:
            Overlaps(Image.DataAddressRelocOperands);
   }
 
-  static void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
-                       llvm::ArrayRef<WalkOp> Ops) {
+  void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
+                llvm::ArrayRef<WalkOp> Ops) const {
     if (DI.Size > sizeof(Word) || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps)
       return;
@@ -247,7 +272,8 @@ public:
     default:
       return;
     }
-    const Displacement Field = displacement(Word, DI, Ops);
+    const Displacement Field =
+        Cache->Wide ? displacement(Word, DI, Ops) : Displacement{};
     const unsigned Matched = DI.Size - Field.Bytes;
     // Starting at six bytes, the same encoding can use a different PC.
     // Only the verified memory form knows how to move such an operand.
@@ -327,8 +353,8 @@ private:
     return Field;
   }
 
-  Table Local;
-  Bucket *Entries = nullptr;
+  Table Local, Published;
+  Storage *Cache = nullptr;
   std::vector<WalkOp> Return, Call, Jump8, Jump32;
   std::array<std::vector<WalkOp>, 16> Conditional8, Conditional32;
 };

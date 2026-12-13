@@ -2824,6 +2824,22 @@ Haga doble clic para ir a la declaración.</translation>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>Ir</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>No hay saltos recientes</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>Pulsa ↓ para previsualizar un salto reciente</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>No se encontró el destino</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>Saltar a cualquier lugar</translation>
     </message>
@@ -3174,6 +3190,18 @@ Con signo: %4</translation>
     <message>
         <source>Appearance preview</source>
         <translation>Vista previa de la apariencia</translation>
+    </message>
+    <message>
+        <source>Appearance</source>
+        <translation>Apariencia</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>Pseudocódigo</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>Apertura de archivos</translation>
     </message>
     <message>
         <source>General options</source>

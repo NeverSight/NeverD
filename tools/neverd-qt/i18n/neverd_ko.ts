@@ -2819,6 +2819,22 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>이동</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>최근 이동 기록 없음</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>↓ 키를 눌러 최근 이동 위치 미리 보기</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>이동할 위치를 찾을 수 없음</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>원하는 위치로 이동</translation>
     </message>
@@ -3168,6 +3184,18 @@ Signed: %4</source>
     <message>
         <source>Appearance preview</source>
         <translation>모양 미리 보기</translation>
+    </message>
+    <message>
+        <source>Appearance</source>
+        <translation>모양</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>의사 코드</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>파일 열기</translation>
     </message>
     <message>
         <source>General options</source>

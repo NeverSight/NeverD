@@ -30,7 +30,8 @@ bool fallsThrough(const ExploredInstruction &I) {
 } // namespace
 
 void FunctionGraph::build(const ExploredFunction &Function,
-                          llvm::ArrayRef<JumpCases> CaseTargets) {
+                          llvm::ArrayRef<JumpCases> CaseTargets,
+                          bool SplitGaps) {
   const std::vector<ExploredInstruction> &Instructions = Function.Instructions;
   const uint32_t N = static_cast<uint32_t>(Instructions.size());
   Blocks.clear();
@@ -50,6 +51,13 @@ void FunctionGraph::build(const ExploredFunction &Function,
     return I;
   };
   Leader[0] = 1;
+  if (SplitGaps)
+    for (uint32_t I = 0; I < N; ++I)
+      if (Instructions[I].Gap) {
+        Leader[I] = 1;
+        if (I + 1 < N)
+          Leader[I + 1] = 1;
+      }
   const uint32_t EntryInstruction = Mark(Function.Entry);
   for (va_t Address : Function.ExceptionEntries)
     Mark(Address);

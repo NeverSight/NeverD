@@ -457,8 +457,8 @@ llvm::Error validateControl(const LowBlock &Block,
     if (IsBranch || IsConditional || IsCall || IsReturn || IsIndirect ||
         !IsTerminator || (IsNoReturn && IsResumable))
       return invalid("opaque terminator has inconsistent control flags");
-    if (IsNoReturn && !isNoReturnBreakpoint(Ops))
-      return invalid("no-return terminator requires an AArch64 BRK");
+    if (IsNoReturn && !isNoReturnBreakpoint(Ops, Boundary.Mode, Boundary.Size))
+      return invalid("invalid no-return trap shape");
     break;
   default:
     return invalid("instruction boundary has an unknown control class");
