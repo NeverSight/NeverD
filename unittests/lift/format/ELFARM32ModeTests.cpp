@@ -1510,16 +1510,19 @@ low_offset:
 #include <stdint.h>
 #include <stdio.h>
 static int64_t offset;
-static int64_t read_offset(FILE *stream) { return offset; }
+static unsigned reads;
+static int64_t read_offset(FILE *stream) { ++reads; return offset; }
 #undef ftello64
 #define ftello64 read_offset
 )" << Source << R"(
 int main(void) {
   offset = INT64_C(0x123456789abcdef0);
-  if (file_offset(0) != 0x88888888u || low_offset(0) != 0x9abcdef0u)
+  if (file_offset(0) != 0x88888888u || reads != 1 ||
+      low_offset(0) != 0x9abcdef0u || reads != 2)
     return 1;
   offset = -1;
-  return file_offset(0) != 0 || low_offset(0) != UINT32_MAX;
+  return file_offset(0) != 0 || reads != 3 ||
+         low_offset(0) != UINT32_MAX || reads != 4;
 }
 )";
   const auto Executable = tmpExecutable("offset-pair");

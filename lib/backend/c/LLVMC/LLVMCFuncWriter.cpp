@@ -860,6 +860,12 @@ void LLVMCWriter::markSinglePrintedUseCalls(llvm::Function &Fn) {
     return;
   auto CanSinkCall = [&](const llvm::CallInst &Call,
                          const llvm::Instruction &Sink) {
+    // Clang 18 and Apple Clang cannot select a field directly from the
+    // aggregate bit-cast of a scalar call result. Keep the pair in its
+    // original local even when the caller reads only one register.
+    if (llvm::isa<llvm::ExtractValueInst>(Sink) &&
+        returnsIntegerRegisterPair(Call))
+      return false;
     // C does not sequence sibling operands. Moving a call to its printed use
     // must neither cross an observable operation nor change its executions.
     llvm::SmallPtrSet<const llvm::BasicBlock *, 16> Blocks;
