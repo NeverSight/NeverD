@@ -4860,8 +4860,30 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
   // inputs are one edge list, which only the rare component check below
   // turns into adjacency.
   using RecurrenceKey = std::tuple<AddressProvenanceVarKey, int, bool>;
-  llvm::DenseMap<RecurrenceKey, RecurrencePathProof,
-                 NegativeSlotKeyInfo<RecurrenceKey, 1>>
+  // A loop can visit the same value at many depths. Mix pairs of 32-bit
+  // fields together instead of serially hashing the nested tuple. Compare
+  // the depth first, keeping every provenance field in the equality check.
+  struct RecurrenceKeyInfo : NegativeSlotKeyInfo<RecurrenceKey, 1> {
+    static unsigned getHashValue(const RecurrenceKey &K) {
+      const auto &[Value, Depth, Direct] = K;
+      const auto &[Kind, Arch, Tag, Id, Version, Size, Payload, Role, Owner] =
+          Value;
+      auto Pair = [](uint32_t A, uint32_t B) {
+        return (uint64_t{A} << 32) | B;
+      };
+      const auto SSA = ProofKeyHash::mix(Pair(Id, Version), Pair(Tag, Depth));
+      const auto Type = ProofKeyHash::mix(Pair(Kind, Arch), Pair(Role, Size));
+      const auto Address = ProofKeyHash::mix(Payload, Owner);
+      return static_cast<unsigned>(ProofKeyHash::finish(
+          ProofKeyHash::mix(SSA, Type) ^ Address ^ Direct));
+    }
+    static bool isEqual(const RecurrenceKey &A, const RecurrenceKey &B) {
+      return std::get<1>(A) == std::get<1>(B) &&
+             std::get<2>(A) == std::get<2>(B) &&
+             std::get<0>(A) == std::get<0>(B);
+    }
+  };
+  llvm::DenseMap<RecurrenceKey, RecurrencePathProof, RecurrenceKeyInfo>
       RecurrenceMemo;
   using PointerNode = std::pair<AddressProvenanceVarKey, bool>;
   auto pointerNode = [](const MedVar &V, bool Direct) {
