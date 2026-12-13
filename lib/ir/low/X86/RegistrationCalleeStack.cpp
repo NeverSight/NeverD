@@ -187,7 +187,7 @@ bool endsInReturn(const LowBlock &Block) {
 /// The caller has checked this block's instruction boundaries and bytes.
 bool isReturningCPUQuery(const BinaryImage &Image, const LowBlock &Block,
                          const LowOp &Op, const FrameValue &SP, size_t &Work) {
-  if (Op.NumInputs < 2 || Op.Output != NdVar::reg(x86reg::RAX, 8))
+  if (Op.NumInputs < 2 || Op.Output != NdVar::reg(x86reg::RAX, 4))
     return false;
   const bool Cpuid = Op.Inputs[0] == NdVar::cst(uint64_t(Intrinsic::Cpuid), 2);
   if (Cpuid) {
