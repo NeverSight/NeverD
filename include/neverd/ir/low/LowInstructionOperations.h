@@ -11,7 +11,9 @@
 #ifndef NEVERD_IR_LOW_LOWINSTRUCTIONOPERATIONS_H
 #define NEVERD_IR_LOW_LOWINSTRUCTIONOPERATIONS_H
 
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 
 #include "llvm/ADT/ArrayRef.h"
 
@@ -54,20 +56,30 @@ checkedInstructionOperations(const LowBlock &Block,
   return Ops;
 }
 
-/// Whether \p Ops, the operations of one instruction, are an AArch64 BRK
-/// alone. Such an opaque terminator that no handler resumes after ends its
-/// path: the CFG builder flags its boundary NoReturn, the boundary validator
-/// admits that flag on nothing else, and a replay of the decoder derives it
-/// the same way.
-inline bool isNoReturnBreakpoint(llvm::ArrayRef<LowOp> Ops) {
-  if (Ops.size() != 1)
+/// Check the shape of an already non-resumable instruction. The image and
+/// its ABI decide whether the builder may set that flag in the first place.
+inline bool
+isNoReturnBreakpoint(llvm::ArrayRef<LowOp> Ops,
+                     InstructionMode Mode = InstructionMode::Default,
+                     unsigned Size = 0) {
+  if (Ops.empty() || Ops.size() > 2)
     return false;
-  const LowOp &Op = Ops.front();
-  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
-         Op.Inputs[0].isConst() &&
-         Op.Inputs[0].Offset == unsigned(Intrinsic::Brk) &&
-         Op.Inputs[1].isConst() && Op.Inputs[1].Offset <= UINT16_MAX &&
-         Op.Output.Size == 0;
+  const LowOp &Op = Ops.back();
+  if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 2 ||
+      !Op.Inputs[0].isConst() || !Op.Inputs[1].isConst() || Op.Output.Size)
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  if (Op.Inputs[0].Offset != unsigned(Id) ||
+      !canMarkTerminalTrap(Id, Op.Inputs[1].Offset))
+    return false;
+  if (Id == Intrinsic::Brk)
+    return Ops.size() == 1;
+  // Each Thumb instruction first materializes its architectural PC.
+  const auto &PC = Ops.front();
+  return Mode == InstructionMode::Thumb && Size == sizeof(uint16_t) &&
+         Ops.size() == 2 && PC.Addr == Op.Addr && PC.Opcode == NdOp::COPY &&
+         PC.Output == NdVar::reg(armreg::PC, 4) && PC.NumInputs == 1 &&
+         PC.Inputs[0] == NdVar::address(armreg::pcReadValue(Op.Addr, Mode), 4);
 }
 
 /// A tail-call stub at another function's entry owns no original bytes.

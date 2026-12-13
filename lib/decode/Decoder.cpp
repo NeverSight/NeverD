@@ -16,6 +16,7 @@
 #include "X86ScanAdapter.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
@@ -25,6 +26,7 @@
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/RISCV/RISCVLifter.h"
 #include "neverd/lift/X86/X86Lifter.h"
+#include "neverd/support/ARM/ARMTrap.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -786,6 +788,19 @@ bool Decoder::isResumableTrap(const DecodedInsn &Insn) const {
   if (AArch64)
     return AArch64Lifter::isResumableTrap(Insn.Raw);
   return ARM && ARMLifter::isResumableTrap(Insn.Raw);
+}
+
+bool Decoder::isWindowsARMFastFail(const BinaryImage &Img,
+                                   const DecodedInsn &Insn) const {
+  // Capstone can report an unconditional sentinel for UDF even within IT.
+  // Preserve the resumable edge unless both the encoding and execution
+  // condition are known. Wide UDF and ordinary faults keep their SEH edges.
+  return ThumbIT && Img.Arch == Arch::ARM && Img.isCOFF() &&
+         !Img.IsRelocatable && Insn.Size == sizeof(uint16_t) && Insn.Raw &&
+         Insn.Raw->detail && isARMUndefinedInstruction(Insn.Id) &&
+         Insn.Raw->bytes[0] == kWindowsARMFastFailCode &&
+         Insn.Raw->bytes[1] == 0xDE && !ThumbState.mayBePredicated(Insn.Addr) &&
+         isFunctionTerminator(Insn);
 }
 
 va_t Decoder::directCallTarget(const DecodedInsn &Insn) const {

@@ -26,6 +26,16 @@ inline bool isAArch64ResumableBreakCode(std::optional<uint64_t> Code) {
   return Code == 0x800 || isAArch64DebugBreakCode(Code);
 }
 
+/// Windows ARM uses the narrow Thumb UDF encoding 0xDEFB for __fastfail.
+/// The ABI and instruction width must be checked before marking the
+/// boundary. An unmarked UDF with this immediate can still resume.
+inline constexpr uint16_t kWindowsARMFastFailCode = 0xFB;
+
+inline bool canMarkTerminalTrap(Intrinsic Id, uint64_t Code) {
+  return (Id == Intrinsic::Brk && Code <= UINT16_MAX) ||
+         (Id == Intrinsic::ArmUdf && Code == kWindowsARMFastFailCode);
+}
+
 /// Architectural termination, shared by LowIR and MedIR. This grants no
 /// source ABI or memory contract to an intrinsic.
 inline bool intrinsicNeverReturns(Intrinsic Id,

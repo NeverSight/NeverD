@@ -25,6 +25,10 @@ class ThumbITState {
 public:
   /// Forget the governed addresses when changing images.
   void clearImage() { Places.clear(); }
+  /// A possible IT predicate precludes proving unconditional execution,
+  /// even for opcodes whose decoder detail omits the condition.
+  bool mayBePredicated(va_t Addr) const { return Places.count(Addr); }
+
   /// A fresh handle carries no conditions. Retain the addresses across
   /// ARM/Thumb mode changes within the same image.
   void resetHandle() {

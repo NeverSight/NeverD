@@ -263,7 +263,8 @@ CFGBuilder::makeInstructionBoundary(const InsnRecord &Rec,
     Boundary.Control = LowInstructionControl::Terminator;
     Boundary.ControlFlags = LowInstructionControlFlag::Terminator;
     AddFlag(Rec.IsResumableTerminator, LowInstructionControlFlag::Resumable);
-    AddFlag(!Rec.IsResumableTerminator && isNoReturnBreakpoint(Rec.Ops),
+    AddFlag(!Rec.IsResumableTerminator &&
+                isNoReturnBreakpoint(Rec.Ops, Rec.Mode, Rec.Size),
             LowInstructionControlFlag::NoReturn);
     return Boundary;
   }
