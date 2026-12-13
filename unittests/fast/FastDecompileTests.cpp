@@ -4318,7 +4318,7 @@ TEST(FastDecompile, PE64RuntimeExitsStillTrackRefinedCallArguments) {
 TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
   // The first switch sends 0 and 2 on to a second table indexed by the
   // same register. 1 returns early and its second entry is not code.
-  constexpr uint8_t Code[] = {
+  static constexpr uint8_t Code[] = {
       0x83, 0xe1, 3,    0x48, 0x8d, 0x15, 0xf6, 0xef, 0xff, 0xff, 0x8b, 0x84,
       0x8a, 0,    0x20, 0,    0,    0x48, 1,    0xd0, 0xff, 0xe0, 0x83, 0xf9,
       2,    0x77, 0x1b, 0x48, 0x63, 0xc1, 0x8b, 0x84, 0x82, 0x10, 0x20, 0,
