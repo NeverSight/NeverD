@@ -697,7 +697,8 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
       Which == Intrinsic::PrefetchWT1;
   const bool Pure = Op.Output.Size && !isSideeffectIntrinsic(Which) &&
                     intrinsicOutputCount(Which) <= 1;
-  if (!FP && !Hint && !Pure && Which != Intrinsic::RequireAligned)
+  const bool Division = Which == Intrinsic::X86RequireDivPrecondition;
+  if (!FP && !Hint && !Pure && !Division && Which != Intrinsic::RequireAligned)
     return std::string("unsupported intrinsic ") + intrinsicName(Which);
   if (isX86FPStateMemoryIntrinsic(Which)) {
     const auto Shape = x86FPStateLowShape(Op, Image.Arch);
@@ -729,7 +730,9 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
   if (Explicit && !compareOperands(Op, Statements[Next], 1, Compared))
     return "an unavailable intrinsic argument";
   if (!Emulator.step(Op) || Emulator.skips().any())
-    return std::string("the emulator rejects ") + intrinsicName(Which);
+    return Division
+               ? "an unproved division precondition"
+               : std::string("the emulator rejects ") + intrinsicName(Which);
   if (Explicit) {
     if (Op.Output.Size) {
       auto Result = Emulator.getRegisterBytes(Op.Output.Offset);

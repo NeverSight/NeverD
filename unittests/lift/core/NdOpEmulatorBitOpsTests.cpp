@@ -38,6 +38,38 @@ std::vector<uint8_t> shiftedBytes(llvm::ArrayRef<uint8_t> Input, uint64_t Count,
   return Result;
 }
 
+TEST_F(NdOpEmulatorTest, SaturatingLanesClampBeforeNarrowing) {
+  NdOpEmulator E(Img);
+  E.setStrictMode(true);
+  for (uint16_t Width : {uint16_t(1), uint16_t(2)}) {
+    const uint64_t Max = Width == 1 ? UINT8_MAX : UINT16_MAX;
+    const uint64_t Sign = (Max + 1) / 2;
+    LowOp Op;
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output = NdVar::tmp(TmpBase, Width);
+    Op.addInput(NdVar::cst(0, 2));
+    Op.addInput(NdVar::reg(0x100, Width));
+    Op.addInput(NdVar::cst(1, Width));
+    auto Check = [&](Intrinsic Id, uint64_t Left, uint64_t Expected) {
+      E.setRegister(0x100, Left);
+      Op.Inputs[0].Offset = static_cast<uint64_t>(Id);
+      ASSERT_TRUE(E.step(Op));
+      EXPECT_EQ(E.getRegister(Op.Output.Offset), Expected);
+    };
+    Check(Intrinsic::X86_SaddSat, Sign - 1, Sign - 1);
+    Check(Intrinsic::X86_SsubSat, Sign, Sign);
+    Check(Intrinsic::X86_UaddSat, Max, Max);
+    Check(Intrinsic::X86_UsubSat, 0, 0);
+    Check(Intrinsic::X86_SaddSat, Max, 0);
+    Check(Intrinsic::X86_UsubSat, Max, Max - 1);
+    Op.Inputs[1] = NdVar::reg(0x200, Width);
+    EXPECT_FALSE(E.step(Op));
+    Op.Inputs[1] = NdVar::reg(0x100, 4);
+    EXPECT_FALSE(E.step(Op));
+    EXPECT_EQ(E.getRegister(Op.Output.Offset), Max - 1);
+  }
+}
+
 TEST_F(NdOpEmulatorTest, OrderedComparisonsAndNaNsPreserveIEEEBits) {
   NdOpEmulator E(Img);
   E.setStrictMode(true);

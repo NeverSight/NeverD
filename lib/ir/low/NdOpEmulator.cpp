@@ -39,6 +39,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/MathExtras.h"
@@ -701,6 +702,34 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
     switch (Id) {
+    case Intrinsic::X86_SaddSat:
+    case Intrinsic::X86_UaddSat:
+    case Intrinsic::X86_SsubSat:
+    case Intrinsic::X86_UsubSat: {
+      // The lifter emits one operation per byte or word lane.
+      const unsigned Width = Op.Output.Size;
+      if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+          (Width != 1 && Width != 2) || Op.NumInputs != 3 ||
+          Op.Inputs[0].Size != 2 ||
+          Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
+          Op.Inputs[1].Size != Width || Op.Inputs[2].Size != Width ||
+          !knownOperandBytes(Op.Inputs[1], 0, Width) ||
+          !knownOperandBytes(Op.Inputs[2], 0, Width))
+        return false;
+      const llvm::APInt A(Width * 8, readOperand(Op.Inputs[1]));
+      const llvm::APInt B(Width * 8, readOperand(Op.Inputs[2]));
+      const bool Signed =
+          Id == Intrinsic::X86_SaddSat || Id == Intrinsic::X86_SsubSat;
+      const bool Add =
+          Id == Intrinsic::X86_SaddSat || Id == Intrinsic::X86_UaddSat;
+      const auto Result = Add ? (Signed ? A.sadd_sat(B) : A.uadd_sat(B))
+                              : (Signed ? A.ssub_sat(B) : A.usub_sat(B));
+      writeOutput(Op.Output, Result.getZExtValue());
+      return true;
+    }
     case Intrinsic::Unpcklps:
     case Intrinsic::Unpckhps:
     case Intrinsic::Unpcklpd:

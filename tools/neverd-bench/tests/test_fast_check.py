@@ -62,6 +62,8 @@ class FastCheckTests(unittest.TestCase):
             "0f2ec1 0f92c0 0fb6c0",  # Compare, then read carry.
             "0f2ec1 0f9ac0 0fb6c0",  # Compare, then read unordered parity.
             "0f2807 0f2906",  # Aligned vector load and store.
+            "31d2 89c8 bb07000000 f7f3",  # Unsigned division by seven.
+            "660fdcc1 0f1107",  # Saturating addition of unsigned byte lanes.
         ]:
             with self.subTest(code=code):
                 result = self.check(code)
@@ -80,6 +82,7 @@ class FastCheckTests(unittest.TestCase):
     def test_unmodeled_effects_are_visible(self):
         for code in [
             "488b0425 00000000",  # Null read.
+            "31d231c9f7f1",  # Zero divisor.
             "cc",  # Debug trap.
             "0f31",  # Timestamp.
             "488907 0f31",  # An earlier store does not hide a later skip.
