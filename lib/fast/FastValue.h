@@ -177,7 +177,8 @@ public:
 private:
   /// Sets \p Exposed when the slice selects a value already present inside
   /// the operand. A scalar bitwise operation can then use that value directly.
-  Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed);
+  Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
+              unsigned &Budget);
   Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
              uint32_t A, uint32_t B, uint32_t C);

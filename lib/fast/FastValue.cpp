@@ -251,12 +251,13 @@ bool ValueGraph::asDifference(Value V, Value &Left, Value &Right) {
 }
 
 Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
+  unsigned Budget = limits::kMaxByteSliceNodes;
   bool Exposed = false;
-  return bytes(V, Offset, Size, Exposed);
+  return bytes(V, Offset, Size, Exposed, Budget);
 }
 
-Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
-                        bool &Exposed) {
+Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
+                        unsigned &Budget) {
   const ValueNode N = Nodes[V];
   assert(Offset + Size <= N.Size && "bytes beyond the value");
   if (Offset == 0 && Size == N.Size) {
@@ -268,12 +269,18 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
     const uint64_t Bits = constantBits(V);
     return constant(Offset >= 8 ? 0 : Bits >> (Offset * 8), Size);
   }
+  // Distributing across a shared graph can revisit the same operand on
+  // both sides at every level. Retain the slice once its work is spent.
+  if (!Budget)
+    return make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V,
+                constant(Offset, 4), 0);
+  --Budget;
   if (N.Kind == ValueKind::Operation) {
     const unsigned Inner = Nodes[N.A].Size;
     switch (N.Opcode) {
     case NdOp::INT_ZEXT:
       if (Offset + Size <= Inner)
-        return bytes(N.A, Offset, Size, Exposed);
+        return bytes(N.A, Offset, Size, Exposed, Budget);
       if (Offset >= Inner)
         return constant(0, Size);
       if (Offset == 0)
@@ -281,19 +288,19 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
       break;
     case NdOp::INT_SEXT:
       if (Offset + Size <= Inner)
-        return bytes(N.A, Offset, Size, Exposed);
+        return bytes(N.A, Offset, Size, Exposed, Budget);
       if (Offset == 0)
         return operation(NdOp::INT_SEXT, Size, N.A);
       break;
     case NdOp::SUBBYTES:
       return bytes(N.A, static_cast<unsigned>(constantBits(N.B)) + Offset, Size,
-                   Exposed);
+                   Exposed, Budget);
     case NdOp::CONCAT: {
       const unsigned Low = Nodes[N.B].Size;
       if (Offset + Size <= Low)
-        return bytes(N.B, Offset, Size, Exposed);
+        return bytes(N.B, Offset, Size, Exposed, Budget);
       if (Offset >= Low && Offset - Low + Size <= Nodes[N.A].Size)
-        return bytes(N.A, Offset - Low, Size, Exposed);
+        return bytes(N.A, Offset - Low, Size, Exposed, Budget);
       break;
     }
     // Bitwise operations act independently on each byte. For scalar operands,
@@ -303,9 +310,12 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
     case NdOp::INT_XOR:
       if (N.B != NoValue && Inner == N.Size && Nodes[N.B].Size == N.Size &&
           Size <= 8) {
-        if (N.Size > 8)
-          return operation(N.Opcode, Size, bytes(N.A, Offset, Size),
-                           bytes(N.B, Offset, Size));
+        if (N.Size > 8) {
+          bool Ignored = false;
+          const Value Left = bytes(N.A, Offset, Size, Ignored, Budget);
+          const Value Right = bytes(N.B, Offset, Size, Ignored, Budget);
+          return operation(N.Opcode, Size, Left, Right);
+        }
         const auto MaySimplify = [&](Value X) {
           const ValueNode &M = Nodes[X];
           if (M.Kind == ValueKind::Constant || M.Kind == ValueKind::Piece)
@@ -329,8 +339,8 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
         };
         if (MaySimplify(N.A) || MaySimplify(N.B)) {
           bool OperandExposed = false;
-          const Value Right = bytes(N.B, Offset, Size, OperandExposed);
-          const Value Left = bytes(N.A, Offset, Size, OperandExposed);
+          const Value Right = bytes(N.B, Offset, Size, OperandExposed, Budget);
+          const Value Left = bytes(N.A, Offset, Size, OperandExposed, Budget);
           if (OperandExposed || isConstant(Left) || isConstant(Right)) {
             Exposed |= OperandExposed;
             return operation(N.Opcode, Size, Left, Right);
@@ -345,9 +355,9 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size,
   if (N.Kind == ValueKind::Piece) {
     const unsigned Begin = N.C, End = N.C + Nodes[N.B].Size;
     if (Offset >= Begin && Offset + Size <= End)
-      return bytes(N.B, Offset - Begin, Size, Exposed);
+      return bytes(N.B, Offset - Begin, Size, Exposed, Budget);
     if (Offset + Size <= Begin || Offset >= End)
-      return bytes(N.A, Offset, Size, Exposed);
+      return bytes(N.A, Offset, Size, Exposed, Budget);
   }
   return make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V,
               constant(Offset, 4), 0);

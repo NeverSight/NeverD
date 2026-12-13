@@ -422,6 +422,56 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   }
 }
 
+TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
+  // INC and DEC are standalone instructions here. Only the second load
+  // repeats the first displacement without an outstanding relocation.
+  constexpr uint8_t Code[] = {0x40, 0x8b, 0x45, 4,    0x48, 0xc3, 0x40, 0x8b,
+                              0x45, 4,    0x48, 0xc3, 0x40, 0x8b, 0x45, 8,
+                              0x48, 0xc3, 0x40, 0x8b, 0x45, 4,    0x48, 0xc3};
+  constexpr va_t Entries[] = {0x401000, 0x401006, 0x40100c, 0x401012};
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Entry = Entries[0];
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Image.UnappliedCodeRelocations.emplace(Entries[3] + 3, 1);
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::X64Templates::Table Table;
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = std::size(Code);
+  Plain.setReadBudget(&Budget, nullptr);
+  for (size_t K = 0; K < std::size(Entries); ++K) {
+    SCOPED_TRACE(K);
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareTemplates(Table);
+    fast::ExploredFunction A, B;
+    Reader.explore(Entries[K], A);
+    Plain.explore(Entries[K], B);
+    ASSERT_EQ(A.Refusal, B.Refusal);
+    if (K == 3) {
+      EXPECT_FALSE(A.Refusal.empty());
+      continue;
+    }
+    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+    ASSERT_EQ(A.Instructions.size(), 4u);
+    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+    EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K == 1);
+    for (size_t I = 0; I < A.Instructions.size(); ++I) {
+      const auto &Insn = A.Instructions[I];
+      const auto Actual = A.Ops[Insn];
+      const auto Expected = B.Ops[B.Instructions[I]];
+      ASSERT_EQ(Actual.size(), Expected.size());
+      for (size_t J = 0; J < Actual.size(); ++J)
+        EXPECT_EQ(A.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+    }
+  }
+}
+
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
   constexpr va_t Entry = 0x401000;
   constexpr va_t Far = Entry + fast::limits::kWalkBitmapBytes;
@@ -2815,6 +2865,26 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
   EXPECT_NE(functionText(Text, "nine").find("return 9;"), std::string::npos)
       << Text;
+}
+
+TEST(FastDecompile, DeepByteSlicesKeepTheUnexaminedOperand) {
+  fast::ValueGraph Values;
+  const auto Byte = Values.entry(1, 0, 1);
+  const auto Word = Values.entry(2, 0, 4);
+  const auto Prefix = Values.piece(Word, Byte, 1);
+  auto V = Prefix;
+  // Alternating writes leave byte zero unchanged and cannot replace
+  // each other. Looking through the whole chain would exhaust the stack
+  // on large straight-line functions.
+  for (unsigned I = 0; I < fast::limits::kMaxByteSliceNodes; ++I)
+    V = Values.piece(V, Byte, I % 2 ? 1 : 2);
+  const auto Slice = Values.bytes(V, 0, 1);
+  ASSERT_TRUE(Values.isOperation(Slice, NdOp::SUBBYTES));
+  EXPECT_EQ(Values.node(Slice).A, Prefix);
+  EXPECT_EQ(Values.constantBits(Values.node(Slice).B), 0u);
+  EXPECT_EQ(Values.node(Slice).Size, 1u);
+  EXPECT_EQ(Values.bytes(Prefix, 1, 1), Byte);
+  EXPECT_EQ(Values.bytes(Slice, 0, 1), Slice);
 }
 
 TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {

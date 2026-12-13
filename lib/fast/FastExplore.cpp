@@ -748,7 +748,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
       X64Templates::Control Control;
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
-      if (Templates.enabled()) {
+      if (Templates.controlsEnabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
         if (Control.Ops && !Control.Ops->empty() &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
@@ -1513,7 +1513,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Vacant && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty())
-        X64Templates::remember(*Vacant, Word, DI, Function.Ops[Insn]);
+        Templates.remember(*Vacant, Word, DI, Function.Ops[Insn]);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

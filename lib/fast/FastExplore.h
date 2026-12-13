@@ -154,7 +154,7 @@ public:
          (Slot.Field.Relative || Slot.Ops[Slot.Field.Add].Inputs[1].Offset !=
                                      static_cast<uint64_t>(Delta))))
       return false;
-    Insn.Template = static_cast<uint16_t>(&Slot - Templates.get() + 1);
+    Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
     Insn.First = static_cast<uint32_t>(SharedSize);
     Insn.Count = static_cast<uint32_t>(Slot.Ops.size());
     SharedSize += Insn.Count;
@@ -162,7 +162,7 @@ public:
   }
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
     if (Insn.Template)
-      return Templates[Insn.Template - 1].Ops;
+      return Templates->Entries[Insn.Template - 1].Ops;
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }

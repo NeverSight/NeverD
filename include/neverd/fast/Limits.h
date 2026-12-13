@@ -33,8 +33,10 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 /// can still grow to the full instruction limit.
 inline constexpr size_t kRetainedWalkChunks = 4;
 
-/// One table of short x64 integer lifts per reading. A second slot keeps
+/// One table of short integer lifts per reading. The 32-bit decoder uses
+/// a smaller table for exact encodings only. A second slot keeps
 /// a hash collision from excluding a common encoding for the entire read.
+inline constexpr unsigned kX86TemplateIndexBits = 10;
 inline constexpr unsigned kX64TemplateIndexBits = 14;
 inline constexpr size_t kX64TemplateWays = 2;
 
@@ -147,6 +149,10 @@ inline constexpr unsigned kMaxStackResultBlocks = 64;
 /// a call carries. A compiler passes such a result on as it is, or a few
 /// operations from it; an argument made of more says nothing of one.
 inline constexpr unsigned kMaxPassedResultNodes = 64;
+
+/// Visits shared by both operands while simplifying one byte slice.
+/// Beyond this bound a SUBBYTES node keeps the exact operation.
+inline constexpr unsigned kMaxByteSliceNodes = 128;
 
 /// Operations looked through in each choice by a condition for choices by
 /// the same condition, which it makes as the condition holds there. A run
