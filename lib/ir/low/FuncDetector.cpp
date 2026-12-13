@@ -756,6 +756,20 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       Entries.insert(CodePointerTargets.begin(), CodePointerTargets.end());
     }
     if (Img.Arch == Arch::ARM) {
+      // One .ARM.exidx CANTUNWIND entry can cover several stripped
+      // routines. A direct call to the start of a separately reached
+      // instruction stream can name one of them. Still require a callable
+      // exit below and respect the extent of any sized function symbol.
+      if (Img.isELF() && !Img.IsRelocatable && Img.ARMReachabilityConstrained)
+        for (const auto &Region : Img.ARMReachableCodeRegions) {
+          if (!DirectCallTargets.contains(Region.Start))
+            continue;
+          const auto *EH = Img.ExceptionMetadata.findFunction(Region.Start);
+          if (EH && EH->Encoding == ExceptionEncoding::ARMEHABICantUnwind &&
+              EH->ParseStatus == ExceptionParseStatus::Complete &&
+              EH->CodeRange.Begin != Region.Start)
+            ARMUnwindCandidates.insert(Region.Start);
+        }
       Entries.insert(Img.ARMVeneerTargets.begin(), Img.ARMVeneerTargets.end());
       for (va_t Start : Img.ARMVeneerTargets) {
         if (Img.isELF() && Img.ExceptionMetadata.findFunction(Start))

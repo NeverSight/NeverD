@@ -22,6 +22,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedReturnArguments.h"
@@ -2320,6 +2321,128 @@ TEST(ReturnContracts, ACallToARoutineDeclaredVoidHandsBackNoValue) {
       CallerEntry, {block({callTo(CalleeEntry, 1), returning(rax(1))})});
   EXPECT_EQ(settle({std::move(Routine), Thunk}, BinaryFormat::COFF),
             (std::vector<bool>{true, true}));
+}
+
+TEST(ReturnContracts, ARMBareReturnKeepsTheCallersWord) {
+  enum class Shape {
+    Bare,
+    FrameHelper,
+    Writes,
+    PartialWrite,
+    Calls,
+    Truncated,
+    DifferentTarget,
+    Indirect,
+    OtherLink
+  };
+  for (Shape S : {Shape::Bare, Shape::FrameHelper, Shape::Writes,
+                  Shape::PartialWrite, Shape::Calls, Shape::Truncated,
+                  Shape::DifferentTarget, Shape::Indirect, Shape::OtherLink}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    const auto &TRI = getTargetRegInfo(Image.Arch);
+    MedVar Before = inRegister(TRI.IntReturnReg, 4, 1, 1);
+    Before.TheArch = Arch::ARM;
+    MedVar After = Before;
+    ++After.SSAVer;
+    const auto Target =
+        S == Shape::DifferentTarget ? CalleeEntry + 4 : CalleeEntry;
+    const NdOp Kind = S == Shape::Indirect ? NdOp::INDIR_CALL : NdOp::CALL;
+    PipelineResult Result;
+    auto &Body = Result.LowFuncs.emplace_back();
+    Body.Entry = CalleeEntry;
+    auto &Block = Body.Blocks.emplace_back();
+    Block.StartAddr = Body.Entry;
+    LowOp Set;
+    Set.Opcode = NdOp::COPY;
+    Set.Addr = Body.Entry;
+    Set.Output = NdVar::reg(
+        S == Shape::Writes ? TRI.IntReturnReg : TRI.ProgramCounter, 4);
+    Set.addInput(NdVar::cst(Body.Entry + 4, 4));
+    Block.Ops.push_back(Set);
+    if (S == Shape::FrameHelper || S == Shape::PartialWrite ||
+        S == Shape::Calls || S == Shape::Truncated) {
+      LowOp Adjust;
+      Adjust.Addr = Body.Entry;
+      Adjust.Opcode = NdOp::INT_SUB;
+      Adjust.Output = NdVar::reg(TRI.StackPointer, 4);
+      Adjust.addInput(Adjust.Output);
+      Adjust.addInput(NdVar::cst(4, 4));
+      Block.Ops.push_back(Adjust);
+      LowOp Store;
+      Store.Addr = Body.Entry + 2;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(Adjust.Output);
+      Store.addInput(NdVar::reg(TRI.LinkRegister, 4));
+      Block.Ops.push_back(Store);
+      if (S == Shape::PartialWrite) {
+        Set.Output = NdVar::reg(TRI.IntReturnReg + 1, 1);
+        Set.Inputs[0] = NdVar::cst(0, 1);
+        Block.Ops.push_back(Set);
+      }
+      if (S == Shape::Calls) {
+        LowOp Call;
+        Call.Opcode = NdOp::CALL;
+        Call.addInput(NdVar::cst(CallerEntry, 4));
+        Block.Ops.push_back(Call);
+      }
+      if (S == Shape::Truncated)
+        Body.TruncatedPathAddresses.push_back(Body.Entry + 2);
+    }
+    LowOp Ret;
+    Ret.Opcode = NdOp::RETURN;
+    Ret.Addr = Block.Ops.size() == 1 ? Body.Entry : Body.Entry + 4;
+    Ret.addInput(NdVar::reg(
+        S == Shape::OtherLink ? TRI.IntReturnReg : TRI.LinkRegister, 4));
+    Block.Ops.push_back(Ret);
+    Result.MedFuncs.push_back(function(
+        CallerEntry,
+        {block({operation(NdOp::COPY, Before, {MedVar::makeConst(7, 4)}),
+                operation(Kind, After, {MedVar::makeConst(Target, 4)}),
+                operation(NdOp::STORE, {}, {temporary(7), After})})}));
+    keepCallersValueInReturnRegister(Image, Result);
+    const auto &Ops = Result.MedFuncs[0].Blocks[0].Ops;
+    ASSERT_EQ(Ops.size(), 3u);
+    EXPECT_EQ(Ops[1].Opcode, Kind);
+    const bool Kept = S == Shape::Bare || S == Shape::FrameHelper;
+    EXPECT_EQ(Ops[1].Output.Size, Kept ? 0 : 4);
+    EXPECT_EQ(Ops[2].Inputs[1], Kept ? Before : After);
+  }
+}
+
+TEST(ReturnContracts, ARMPLTStubUsesItsRegisteredImportReturnContract) {
+  // The final load through ip in an ARM PLT stub need not be a constant
+  // slot in SSA. The loader has already matched the executable entry.
+  for (bool Returns : {false, true}) {
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits32;
+    Image.Mode = InstructionMode::ARM;
+    Segment Code;
+    Code.VA = CallerEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data.resize(12);
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Segments.push_back(std::move(Code));
+    Import Guard;
+    Guard.Name = Returns ? "__cxa_guard_acquire" : "__cxa_guard_release";
+    Guard.IATAddr = 0x4018;
+    Image.Imports.push_back(Guard);
+    Image.ImportStubIndices.emplace(CallerEntry, 0);
+    ASSERT_NE(Image.findImportStubAt(CallerEntry), nullptr);
+    MedVar R0 = inRegister(getTargetRegInfo(Arch::ARM).IntReturnReg, 4, 0, 1);
+    R0.TheArch = Arch::ARM;
+    PipelineResult Result;
+    Result.MedFuncs = {function(
+        CallerEntry, {block({operation(NdOp::INDIR_CALL, R0, {temporary(4)}),
+                             returning(R0)})})};
+    settleReturnContracts(Image, Result);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !Returns);
+  }
 }
 
 TEST(ReturnContracts, AStubOfAVoidImportReturnsNoValue) {

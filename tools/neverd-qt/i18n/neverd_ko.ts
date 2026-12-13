@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>읽기</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>함수 목록 옆에 디스어셈블리 표시</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>타입 편집</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>로컬 타입과 타입 라이브러리를 한 탭 그룹에 표시</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>나란히 비교</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>디스어셈블리를 마지막 코드 보기 또는 16진수 보기와 나란히 비교</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>이전 레이아웃</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>이전 창 배치로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>다른 이름으로 레이아웃 저장…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>현재 창 배치에 이름을 지정하여 저장</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>명령어 살펴보기…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>작업 영역 레이아웃</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>레이아웃 이름 바꾸기</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>레이아웃 삭제</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>파일(&amp;F)</translation>
     </message>
@@ -2783,6 +2835,38 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>레이아웃 저장</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>레이아웃 이름:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>“%1” 레이아웃을 바꾸시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>“%1” 레이아웃을 삭제하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>같은 이름의 레이아웃이 이미 있습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>저장된 레이아웃을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>레이아웃을 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>레이아웃을 복원하지 못했습니다.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>집중 모드 이전의 레이아웃을 복원할 수 없습니다.</translation>
@@ -4248,8 +4332,12 @@ Target %1</source>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>명령줄 언어: NeverD 식 및 명령. 목록을 보려면 help를 입력하세요.</translation>
+        <source>Show command help</source>
+        <translation>명령 도움말 표시</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>출력 지우기</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

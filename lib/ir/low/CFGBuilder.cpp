@@ -17,6 +17,7 @@
 
 #include "neverd/ir/low/CFGBuilder.h"
 
+#include "AArch64/UnsignedGuard.h"
 #include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
 #include "X86/FrameEffects.h"
@@ -32,6 +33,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/ImportedMemoryCopy.h"
+#include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -53,6 +55,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -1282,6 +1285,26 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
   // unfolded callee would read a register its callers never pass.
   for (;;) {
     LowFunc Func = buildOnce(Img, Dec, EntryAddr, FuncName);
+    // Standalone builders have no pipeline callee index. A kernel call
+    // followed by the word before another text start can lead into a type
+    // hash, even one that decodes as a branch. The boundary only requests
+    // the normal body proof; it never makes a returning callee terminate.
+    if (Img.AArch64LinuxKernel && !NoReturnCallees &&
+        !Func.hasCompleteLiftCoverage() &&
+        llvm::any_of(Insns, [&](const auto &Entry) {
+          const auto &Rec = Entry.second;
+          return Rec.IsCall && !Rec.IsNoReturnCall && !Rec.IsIndirect &&
+                 !Rec.IsCond &&
+                 Img.AArch64LinuxKernel->hasEmbeddedTextStart(Rec.Addr +
+                                                              Rec.Size + 4);
+        })) {
+      InternalNoReturnIndex Proof(Img, KnownFuncEntries, NoReturnTargets,
+                                  AbsoluteRelocationRoots,
+                                  ExecutableCodeOwners);
+      llvm::SaveAndRestore<const NoReturnCalleeProver *> Scope(NoReturnCallees,
+                                                               &Proof);
+      Func = buildOnce(Img, Dec, EntryAddr, FuncName);
+    }
     if (OwnInteriorCallSites.empty()) {
       foldGuardedZeroSelects(Func);
       return Func;
@@ -1775,6 +1798,45 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   dispatchUnprovedBranchesByValue(Img, Func);
   closeRegistrationCxxContinuations(Img, Dec, Func);
   closeAnalysisCxxContinuations(Img, Dec, Func);
+
+  // A table guard may point past the last case into a type word. Only
+  // discard a proved impossible edge after the final incoming edges and
+  // independent block starts are known. Keep the comparison and the
+  // proven successor.
+  if (Img.Arch == Arch::AArch64 && (!DecodeFailureAddresses.empty() ||
+                                    !UnsupportedInstructionAddresses.empty())) {
+    bool Changed = false;
+    const auto IsRoot = [&](va_t PC) {
+      return PC == CurrentFuncEntry || PersistentCFGRoots.count(PC) ||
+             DiscoveredCodeRefs.count(PC) || isKnownFunctionEntry(PC);
+    };
+    for (const LowBlock &Block : Func.Blocks) {
+      if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::COND_BR)
+        continue;
+      const auto Successor =
+          aarch64::provenGuardSuccessor(Func, Block, IsRoot, ScalarBranchWork);
+      if (!Successor)
+        continue;
+      auto It = Insns.find(Block.Ops.back().Addr);
+      if (It == Insns.end())
+        continue;
+      auto &Rec = It->second;
+      if (!Rec.IsBranch || !Rec.IsCond || Rec.IsCall || Rec.IsIndirect ||
+          Rec.IsRet || Rec.IsInstructionGuard || Rec.Ops.empty() ||
+          Rec.Ops.back().Opcode != NdOp::COND_BR)
+        continue;
+      Rec.IsCond = false;
+      Rec.Immediate = Rec.BranchTarget = *Successor;
+      auto &Edge = Rec.Ops.back();
+      Edge.Opcode = NdOp::BRANCH;
+      Edge.NumInputs = 1;
+      Edge.Inputs[0] = NdVar::cst(Rec.BranchTarget, 8);
+      Edge.Inputs[1] = {};
+      Changed = true;
+    }
+    if (Changed)
+      rebuildBlocks(Func);
+  }
 
   std::set<va_t> ReachableInsnAddrs;
   for (const LowBlock &Block : Func.Blocks)

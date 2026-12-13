@@ -373,6 +373,7 @@ bool MedLLVMEmitter::emitNativeSEH(
     ExceptionAddressRange SemanticRange;
     llvm::BasicBlock *Handler = nullptr;
     llvm::Function *Callback = nullptr;
+    std::optional<int64_t> InheritedFrameOffset;
     llvm::BasicBlock *UnwindDest = nullptr;
     int Parent = -1;
     std::set<llvm::BasicBlock *> Blocks;
@@ -434,6 +435,33 @@ bool MedLLVMEmitter::emitNativeSEH(
           (SourceView && RestoresRegisters &&
            !sehCallbackReadsOnlyArguments(Scope.FilterOrFinallyVA)))
         return false;
+      if (SourceView && TargetArch == Arch::ARM &&
+          R.Callback->arg_size() == 2) {
+        const auto Body = SEHCallbackBodies.find(Scope.FilterOrFinallyVA);
+        const auto &TRI = getTargetRegInfo(TargetArch);
+        if (Body != SEHCallbackBodies.end() &&
+            Body->second->Params.size() == 2 &&
+            TRI.isCalleeSaveReg(Body->second->Params[1].RegOff)) {
+          // A nested handler's explicit parent register is derived from
+          // this funclet's incoming frame, not this funclet's own stack.
+          const auto Inputs =
+              Func.SEHFuncletRegisters.find(Scope.FilterOrFinallyVA);
+          if (Inputs == Func.SEHFuncletRegisters.end())
+            return false;
+          const auto Held = Inputs->second.find(Body->second->Params[1].RegOff);
+          if (Held == Inputs->second.end() ||
+              Held->second.ValueKind !=
+                  SEHFuncletRegisterValue::Kind::EntryArgument ||
+              Func.Params.size() != 2 || LLVMFunc.arg_size() != 2 ||
+              Func.Params[1].RegOff != Held->second.RegOff ||
+              Held->second.RegOff != TRI.integerParamRegs(TargetFormat)[1] ||
+              (!LLVMFunc.getArg(1)->getType()->isPointerTy() &&
+               !LLVMFunc.getArg(1)->getType()->isIntegerTy(TRI.PointerSize *
+                                                           8)))
+            return false;
+          R.InheritedFrameOffset = Held->second.Offset;
+        }
+      }
     } else {
       R.Handler = BlockAt(Scope.HandlerVA);
       if (!R.Handler || R.SemanticRange.contains(Scope.HandlerVA))
@@ -737,9 +765,16 @@ bool MedLLVMEmitter::emitNativeSEH(
           ? getTargetRegInfo(TargetArch).integerParamRegs(TargetFormat)[1]
           : 0;
   auto EmulatedFrameOffset = [&](va_t Entry) -> std::optional<uint64_t> {
-    if (TargetArch != Arch::X64 || !FrameAlloca ||
-        FrameAlloca->getParent() != &LLVMFunc.getEntryBlock() ||
+    if (!FrameAlloca || FrameAlloca->getParent() != &LLVMFunc.getEntryBlock() ||
         !FrameAlloca->isStaticAlloca())
+      return std::nullopt;
+    // The ARM source callback addresses the parent's saved registers
+    // relative to its entry SP. llvm.localaddress() would instead point
+    // at the frame the host compiler assigned the lifted function.
+    if (SourceView && TargetArch == Arch::ARM &&
+        Func.SEHFuncletRegisters.contains(Entry))
+      return FrameEntrySPOffset;
+    if (TargetArch != Arch::X64)
       return std::nullopt;
     const auto Bytes = Func.SEHTerminationFrameBytes.find(Entry);
     if (Bytes == Func.SEHTerminationFrameBytes.end() ||
@@ -825,8 +860,14 @@ bool MedLLVMEmitter::emitNativeSEH(
         Args.push_back(llvm::ConstantInt::get(CallbackTy->getParamType(0), 1));
       if (CallbackTy->getNumParams() > 1) {
         llvm::Value *Frame = nullptr;
-        if (const auto Offset =
-                EmulatedFrameOffset(R.Scope->FilterOrFinallyVA)) {
+        if (R.InheritedFrameOffset) {
+          Frame = LLVMFunc.getArg(1);
+          if (Frame->getType()->isIntegerTy())
+            Frame = B.CreateIntToPtr(Frame, PtrTy);
+          Frame = B.CreateGEP(llvm::Type::getInt8Ty(*Ctx), Frame,
+                              B.getInt64(*R.InheritedFrameOffset));
+        } else if (const auto Offset =
+                       EmulatedFrameOffset(R.Scope->FilterOrFinallyVA)) {
           Frame =
               B.CreateInBoundsGEP(llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
                                   B.getInt64(*Offset), "seh.establisher.frame");

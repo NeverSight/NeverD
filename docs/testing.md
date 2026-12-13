@@ -16806,6 +16806,15 @@ table. The Calls group varies the width read back from a parameter spill,
 sanitizer callbacks, lockdep arguments and the LL/SC scratch restore.
 The LLVMC PHI suite pairs a return-only register cycle with a cycle observed
 through a forwarded frame read.
+`AArch64GuardCoverage.*` in `NeverDAArch64DecodeValidityTests` checks both
+sides of the lift boundary. A masked or bounded switch index can exclude a
+default edge into non-code, but a bypassing predecessor, wider register read,
+different loop exit or unbounded input must retain the failure. Likewise a
+nearby text start may prompt a callee proof, not substitute for it. Run the
+jump-table, libc and no-return tests alongside these cases. See the
+[arm64 Linux checklist](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md#check-a-failed-lift-against-the-owning-entry)
+for paired Image/ELF and three-backend checks.
+
 Running `scripts/tests/test_arm64_linux_alternatives.py` with only
 `--neverd` still runs every group. The fixtures need no external kernel.
 
@@ -25473,6 +25482,10 @@ index after a declared failure, rejected admission, another connection, FD reuse
 and `dup3` replacement, including unchanged cursors after mismatches. Android's
 `MismatchKeepsConnectionIdentityAcrossFDReuse` exercises the same owner through
 named sends and variadic raw writes at O0/O2 with all relocation variants.
+`ConnectRetryOnlyReplacesErrnoOnFailure` checks Bionic's thread-local errno
+when a new socket reuses a refused socket's descriptor. A missing or mismatched
+peer leaves the call pending and preserves errno, a timeout replaces it, and
+a successful retry preserves it through the next pending connect.
 `ExhaustedSendKeepsNamedAndRawResultsPending` checks both wrappers when a
 short write consumes the last supplied bytes. Linux tests also check a request
 with one byte remaining, retrying that byte and reporting the bound connection

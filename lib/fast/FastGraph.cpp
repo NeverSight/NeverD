@@ -40,14 +40,14 @@ bool fallsThrough(const ExploredInstruction &I) {
 
 } // namespace
 
-void FunctionGraph::build(
-    const ExploredFunction &Function,
-    llvm::ArrayRef<std::pair<va_t, std::vector<va_t>>> CaseTargets) {
+void FunctionGraph::build(const ExploredFunction &Function,
+                          llvm::ArrayRef<JumpCases> CaseTargets) {
   const std::vector<ExploredInstruction> &Instructions = Function.Instructions;
   const uint32_t N = static_cast<uint32_t>(Instructions.size());
   Blocks.clear();
   Preds.clear();
   Cases.clear();
+  CaseIndices.clear();
   Order.clear();
   Entry = NoBlock;
   if (N == 0)
@@ -65,8 +65,8 @@ void FunctionGraph::build(
   for (va_t Address : Function.ExceptionEntries)
     Mark(Address);
   for (const auto &[Jump, Targets] : CaseTargets)
-    for (va_t Target : Targets)
-      Mark(Target);
+    for (const JumpCase &C : Targets)
+      Mark(C.Target);
   // Until the blocks are numbered, keep the destination index of each
   // direct jump in the slot that will hold the jump's own block number.
   BlockOf.resize(N);
@@ -77,10 +77,17 @@ void FunctionGraph::build(
     BlockOf[I] = Jumps && !Insn.LeavesFunction ? Mark(Insn.Target) : UINT32_MAX;
     // Whatever follows an instruction that can send control elsewhere, or
     // does not adjoin the next one, starts a block.
-    if (I + 1 < N && (Insn.Leaves != Transfer::None || Insn.CallNeverReturns ||
-                      Insn.FallsIntoEntry ||
-                      Insn.Address + Insn.Size != Instructions[I + 1].Address))
+    if (I + 1 == N)
+      continue;
+    const va_t End = Insn.Address + Insn.Size;
+    const va_t Next = Instructions[I + 1].Address;
+    if (Insn.Leaves != Transfer::None || Insn.CallNeverReturns ||
+        Insn.FallsIntoEntry || End != Next)
       Leader[I + 1] = 1;
+    // The walk admitted two differently prefixed instructions with
+    // one common end. Their shared successor starts its own block.
+    if (End > Next && I + 2 < N)
+      Leader[I + 2] = 1;
   }
 
   for (uint32_t I = 0; I < N;) {
@@ -115,16 +122,22 @@ void FunctionGraph::build(
     const ExploredInstruction &Last = Instructions[LastIndex];
     if (B.Taken != NoBlock)
       B.Taken = BlockOf[B.Taken];
-    if (fallsThrough(Last) && LastIndex + 1 < N &&
-        Last.Address + Last.Size == Instructions[LastIndex + 1].Address)
-      B.Next = BlockOf[LastIndex + 1];
+    if (fallsThrough(Last) && LastIndex + 1 < N) {
+      const va_t End = Last.Address + Last.Size;
+      const uint32_t Next =
+          LastIndex + 1 + (End > Instructions[LastIndex + 1].Address);
+      if (Next < N && End == Instructions[Next].Address)
+        B.Next = BlockOf[Next];
+    }
     if (Last.Leaves == Transfer::IndirectJump)
       for (const auto &[Jump, Targets] : CaseTargets)
         if (Jump == Last.Address) {
           B.FirstCase = static_cast<uint32_t>(Cases.size());
-          for (va_t Target : Targets)
-            if (const uint32_t Case = BlockAt(Target); Case != NoBlock)
+          for (const JumpCase &C : Targets)
+            if (const uint32_t Case = BlockAt(C.Target); Case != NoBlock) {
               Cases.push_back(Case);
+              CaseIndices.push_back(C.Index);
+            }
           B.CaseCount = static_cast<uint32_t>(Cases.size()) - B.FirstCase;
           break;
         }

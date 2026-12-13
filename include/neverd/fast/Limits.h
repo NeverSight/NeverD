@@ -85,9 +85,15 @@ inline constexpr unsigned kMaxGuardChain = 8;
 /// search follows each way into a block several lead to.
 inline constexpr unsigned kMaxGuardSteps = 64;
 
+/// Edges visited while proving a common source or excluding cases that
+/// earlier switches and branches have already dispatched.
+inline constexpr unsigned kMaxCaseProofSteps = 2048;
+
 /// Blocks searched backwards through every way into them for where a
 /// computed jump's destination was loaded, to find it is another function.
 inline constexpr unsigned kMaxCalleePointerChain = 8;
+/// Total predecessor visits for one callee pointer, including joins.
+inline constexpr unsigned kMaxCalleePointerSteps = 256;
 
 /// Operations nested in a jump's destination or index that the search for
 /// a guard looks through.

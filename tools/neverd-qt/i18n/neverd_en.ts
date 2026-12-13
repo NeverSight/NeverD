@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>Reading</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>Read the listing beside the function list</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>Type editing</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>Bring Local Types and Type Libraries together</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>Side by side</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>Compare the listing with the last code view or Hex View</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>Previous layout</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>Switch back to the previous arrangement of panes</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>Save layout as…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>Save the current arrangement under a name</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>Inspect instruction…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>Workspace layouts</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>Rename layout</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>Delete layout</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>&amp;File</translation>
     </message>
@@ -2789,6 +2841,38 @@ Double-click to go to the declaration.</translation>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>Save layout</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>Layout name:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>Replace layout “%1”?</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>Delete layout “%1”?</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>A layout with this name already exists.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>Cannot read saved layouts.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>Could not save layouts.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>Could not restore the layout.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>Could not restore the layout before focus mode.</translation>
@@ -4254,8 +4338,12 @@ Target %1</translation>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>Command line language: NeverD expressions and commands. Type help for a list.</translation>
+        <source>Show command help</source>
+        <translation>Show command help</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>Clear output</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

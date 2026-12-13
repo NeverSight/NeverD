@@ -36,6 +36,8 @@
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
+#include "neverd/loader/ExceptionEncoding.h"
+#include "neverd/loader/ExceptionPersonality.h"
 #include "neverd/loader/ExceptionWindowsEH.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -45,9 +47,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -724,10 +728,33 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   const auto Layout = TRI.integerArgumentLayout(Format);
   for (const MedBlock &Block : Func.Blocks) {
     const MedVar *SP = nullptr;
+    const MedOp *Address = nullptr;
+    std::optional<int64_t> Outgoing;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == TRI.StackPointer)
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer) {
         SP = &Op.Output;
+        Outgoing.reset();
+        Address = nullptr;
+      }
+      // A caller can forward an incoming argument to [sp] after branching
+      // away from the prologue. The lift snapshots sp for that store. When
+      // the call has no stack summary yet, its first stack word may still
+      // read the store, even if this block never wrote sp.
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0].Kind == MedVar::Reg &&
+          TRI.isStackPointer(Op.Inputs[0].RegOff))
+        Address = &Op;
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && Address &&
+          Address->Addr == Op.Addr && Address->Output == Op.Inputs[0])
+        Outgoing = FrameOffset(Op.Inputs[0]);
+      if (isCall(Op) && Outgoing && Op.CalleeStackArgs < 0 &&
+          !Op.IntegerCallSignature && !Op.ScalarCallSignature &&
+          !RunsOwnHandler(Op)) {
+        LoadIndex[&Op] = Loads.size();
+        Loads.push_back({*Outgoing, *Outgoing + Layout.SlotBytes, false});
+      }
       // A fixed call reads its outgoing stack slots before call recovery
       // has attached the operands. Storing r2/r3 there can forward both
       // words to fma, even when the caller never loads the slots itself.
@@ -949,6 +976,87 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   }
   return Result;
 }
+
+/// MSVC can repeat the protected range of a nested finally in the parent,
+/// immediately before the row that calls its owner. Only the child runs
+/// that range. Keep the original binary table intact and project the copy
+/// in source MedIR only when that child has the identical row itself.
+void projectNestedARMFinallyScopes(
+    const BinaryImage &Image, MedFunc &Parent,
+    const std::map<va_t, const ExceptionFunction *> &Bodies,
+    const std::map<va_t, va_t> &Owners) {
+  if (!Parent.ExceptionMetadata || !Parent.ExceptionMetadata->SEH)
+    return;
+  auto &EH = *Parent.ExceptionMetadata;
+  auto &Rows = EH.SEH->Scopes;
+  if (EH.Encoding != ExceptionEncoding::ARM32Unpacked ||
+      EH.ParseStatus != ExceptionParseStatus::Complete ||
+      EH.CodeRange.Begin != Parent.Entry || !EH.FragmentRanges.empty() ||
+      Rows.size() < 2 || Rows.size() > std::numeric_limits<uint32_t>::max() ||
+      llvm::all_of(Rows,
+                   [&](const SEHScopeRecord &R) {
+                     return EH.CodeRange.contains(R.GuardedRange);
+                   }) ||
+      Image.functionHasBytePatch(Parent.Entry))
+    return;
+
+  const auto IsFinally = [](const SEHScopeRecord &R) {
+    return R.Kind == SEHScopeKind::Finally &&
+           R.ParseStatus == ExceptionParseStatus::Complete &&
+           R.FilterOrFinallyVA && R.HandlerVA == R.FilterOrFinallyVA &&
+           !R.ContinuationVA && !R.NormalizedFilterVA;
+  };
+  constexpr uint32_t Foreign = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> Index(Rows.size(), Foreign);
+  uint32_t Next = 0;
+  for (size_t I = 0; I < Rows.size(); ++I) {
+    const auto &Row = Rows[I];
+    if (EH.CodeRange.contains(Row.GuardedRange)) {
+      Index[I] = Next++;
+      continue;
+    }
+    if (I + 1 == Rows.size() || !IsFinally(Row))
+      return;
+    const auto &Outer = Rows[I + 1];
+    if (!IsFinally(Outer) || !EH.CodeRange.contains(Outer.GuardedRange))
+      return;
+    const auto Owner = Owners.find(Outer.HandlerVA);
+    const auto Body = Bodies.find(Outer.HandlerVA);
+    if (Owner == Owners.end() || Owner->second != Parent.Entry ||
+        Body == Bodies.end() || !Body->second ||
+        Image.functionHasBytePatch(Outer.HandlerVA))
+      return;
+    const auto &Child = *Body->second;
+    if (Child.Encoding != ExceptionEncoding::ARM32Unpacked ||
+        Child.ParseStatus != ExceptionParseStatus::Complete ||
+        Child.CodeRange.Begin != Outer.HandlerVA ||
+        EH.CodeRange.overlaps(Child.CodeRange) ||
+        !Child.CodeRange.contains(Row.GuardedRange) ||
+        Child.ownsCode(Row.HandlerVA) || EH.ownsCode(Row.HandlerVA) ||
+        !Child.SEH || Child.SEH->Scopes.size() != 1)
+      return;
+    const auto &Owned = Child.SEH->Scopes.front();
+    if (!IsFinally(Owned) || Owned.HandlerVA != Row.HandlerVA ||
+        Owned.GuardedRange.Begin != Row.GuardedRange.Begin ||
+        Owned.GuardedRange.End != Row.GuardedRange.End)
+      return;
+  }
+
+  // The local unwind protocol names rows by index. Validate every use
+  // before changing either the table or the exits.
+  for (const auto &Exit : Parent.SEHLocalUnwindExits)
+    for (const auto &Handler : Exit.Handlers)
+      if (Handler.ScopeIndex >= Rows.size() ||
+          Index[Handler.ScopeIndex] == Foreign ||
+          Rows[Handler.ScopeIndex].HandlerVA != Handler.Entry)
+        return;
+  for (auto &Exit : Parent.SEHLocalUnwindExits)
+    for (auto &Handler : Exit.Handlers)
+      Handler.ScopeIndex = Index[Handler.ScopeIndex];
+  std::erase_if(Rows, [&](const SEHScopeRecord &Row) {
+    return !EH.CodeRange.contains(Row.GuardedRange);
+  });
+}
 } // namespace
 
 std::set<uint64_t> dropOnlySavedArgumentRegisters(
@@ -966,6 +1074,260 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     llvm::erase_if(Block.Ops,
                    [&](const MedOp &Op) { return Dropped.contains(&Op); });
   return Registers;
+}
+
+void bindARMSourceHandlerFrames(const BinaryImage &Image,
+                                std::vector<MedFunc> &Funcs) {
+  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
+    return;
+
+  // The runtime passes the parent's entry SP as the second parameter.
+  // Only use a register the parent has proved to hold one frame offset
+  // throughout every protected range. Another parent, even one missing
+  // from a selected decompilation, can give the same handler another frame.
+  std::map<va_t, va_t> Owners;
+  for (const ExceptionFunction &EH : Image.ExceptionMetadata.Functions) {
+    if (!EH.SEH)
+      continue;
+    for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
+      const va_t Target = Scope.FilterOrFinallyVA;
+      if (!Target || (Scope.Kind != SEHScopeKind::Filter &&
+                      Scope.Kind != SEHScopeKind::Finally))
+        continue;
+      auto [It, New] = Owners.emplace(Target, EH.CodeRange.Begin);
+      if ((!New && It->second != EH.CodeRange.Begin) ||
+          EH.ParseStatus != ExceptionParseStatus::Complete ||
+          Scope.ParseStatus != ExceptionParseStatus::Complete ||
+          EH.ownsCode(Target))
+        It->second = InvalidVA;
+    }
+  }
+  if (Owners.empty())
+    return;
+  using Bindings = std::map<uint64_t, SEHFuncletRegisterValue>;
+  std::map<va_t, const Bindings *> Frames;
+  std::map<va_t, const ExceptionFunction *> Bodies;
+  for (const MedFunc &Parent : Funcs) {
+    if (Parent.ExceptionMetadata && Parent.ExceptionMetadata->SEH &&
+        !Bodies.emplace(Parent.Entry, &*Parent.ExceptionMetadata).second)
+      Bodies[Parent.Entry] = nullptr;
+    for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
+      auto It = Owners.find(Entry);
+      if (It != Owners.end() && It->second == Parent.Entry)
+        if (!Frames.emplace(Entry, &Values).second)
+          Frames[Entry] = nullptr;
+    }
+  }
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Registers = TRI.integerParamRegs(BinaryFormat::COFF);
+  constexpr size_t FrameIndex = 1;
+  const uint16_t Word = TRI.PointerSize;
+  for (MedFunc &Callback : Funcs) {
+    projectNestedARMFinallyScopes(Image, Callback, Bodies, Owners);
+    const auto It = Frames.find(Callback.Entry);
+    if (It == Frames.end() || !It->second || Callback.Blocks.empty() ||
+        Image.functionHasBytePatch(Callback.Entry) || Callback.SourceTypeHint ||
+        Callback.SourceParametersBound || Callback.IsVariadic ||
+        Callback.Params.size() > FrameIndex + 1 ||
+        Callback.TypedParams.size() != Callback.Params.size() ||
+        !llvm::all_of(llvm::enumerate(Callback.Params), [&](const auto &Item) {
+          return Item.value().RegOff == Registers[Item.index()] &&
+                 Item.value().Size == Word;
+        }))
+      continue;
+
+    auto &Ops = Callback.Blocks.front().Ops;
+    size_t Seeds = 0;
+    while (Seeds < Ops.size() &&
+           isEntryLiveInCopy(Ops[Seeds], Ops[Seeds].Output.RegOff))
+      ++Seeds;
+    // Leave the remaining live-in copies as a prefix and all instruction
+    // and call indices unchanged. A renamed seed can have consumers of
+    // both versions; replacing only the output would miss the other one.
+    for (size_t I = Seeds; I-- > 0;) {
+      const auto &V = Ops[I].Output;
+      if (V.Size != Word || V.SSAVer != 0 || !TRI.isCalleeSaveReg(V.RegOff) ||
+          V.RegOff < armreg::R4 || V.RegOff > armreg::R11)
+        continue;
+      const auto Value = It->second->find(V.RegOff);
+      if (Value == It->second->end() ||
+          Value->second.ValueKind !=
+              SEHFuncletRegisterValue::Kind::EntryStackOffset ||
+          Value->second.Offset < std::numeric_limits<int32_t>::min() ||
+          Value->second.Offset > std::numeric_limits<int32_t>::max())
+        continue;
+      while (Callback.Params.size() <= FrameIndex) {
+        size_t Index = Callback.Params.size();
+        MedVar Parameter;
+        Parameter.Kind = MedVar::Param;
+        Parameter.TheArch = Image.Arch;
+        Parameter.Size = Word;
+        // The new input replaces the incoming value of this SSA seed.
+        // A leading ABI placeholder has no defining register in the body.
+        Parameter.Id = Index == FrameIndex ? V.Id : -1;
+        Parameter.RegOff = Registers[Index];
+        Callback.Params.push_back(Parameter);
+        Callback.TypedParams.push_back(
+            {"arg" + std::to_string(Index), NdType::makeInt(Word, false)});
+      }
+      // The child may execute while this very callback is unwinding.
+      // Its inherited value is relative to our frame argument, never to
+      // the stack on which the dispatcher chose to run this callback.
+      for (auto &[Child, Inherited] : Callback.SEHFuncletRegisters)
+        for (auto &[Reg, Input] : Inherited)
+          if (Input.ValueKind == SEHFuncletRegisterValue::Kind::EntryRegister &&
+              Input.RegOff == V.RegOff) {
+            Input.ValueKind = SEHFuncletRegisterValue::Kind::EntryArgument;
+            Input.RegOff = Registers[FrameIndex];
+            Input.Offset = Value->second.Offset;
+          }
+      --Seeds;
+      if (I != Seeds)
+        std::swap(Ops[I], Ops[Seeds]);
+      MedOp &Seed = Ops[Seeds];
+      const auto Offset = Value->second.Offset;
+      const uint32_t Bits = static_cast<uint32_t>(Offset);
+      Seed.Opcode = Offset < 0 ? NdOp::INT_SUB : NdOp::INT_ADD;
+      Seed.Inputs[0] = Callback.Params[FrameIndex];
+      Seed.addInput(MedVar::makeConst(Offset < 0 ? 0u - Bits : Bits, Word,
+                                      ConstantAddressProvenance::Scalar));
+    }
+  }
+}
+
+void exposeARMHandlerInputs(const BinaryImage &Image,
+                            std::vector<MedFunc> &Funcs) {
+  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
+    return;
+  std::set<va_t> Standalone;
+  std::map<va_t, va_t> FinallyOwners;
+  for (const ExceptionFunction &EH : Image.ExceptionMetadata.Functions) {
+    // A shared scope table can list the same nested range both on the
+    // original function and on the funclet that actually covers it.
+    if (EH.SEH)
+      for (const auto &Scope : EH.SEH->Scopes) {
+        if (!Scope.FilterOrFinallyVA || !EH.ownsCode(Scope.GuardedRange))
+          continue;
+        auto [It, New] =
+            FinallyOwners.emplace(Scope.FilterOrFinallyVA, EH.CodeRange.Begin);
+        if (Scope.Kind != SEHScopeKind::Finally ||
+            EH.ParseStatus != ExceptionParseStatus::Complete ||
+            Scope.ParseStatus != ExceptionParseStatus::Complete ||
+            (!New && It->second != EH.CodeRange.Begin))
+          It->second = InvalidVA;
+      }
+    if (EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
+        isCxxPersonality(EH.Personality)) {
+      for (const auto &Try : EH.Cxx->TryBlocks)
+        for (const auto &Handler : Try.Handlers)
+          if (Handler.HandlerVA)
+            Standalone.insert(Handler.HandlerVA);
+      for (const auto &Action : EH.Cxx->UnwindMap)
+        if (Action.Kind == CxxUnwindAction::ActionKind::Direct &&
+            Action.ActionVA)
+          Standalone.insert(Action.ActionVA);
+    }
+  }
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Args = TRI.integerParamRegs(BinaryFormat::COFF);
+  using Kind = SEHFuncletRegisterValue::Kind;
+  std::map<va_t, uint64_t> Nested;
+  for (const MedFunc &Parent : Funcs) {
+    // The linker may leave a termination handler whose protected range
+    // is empty. Such a range proves no frame offset. If the remaining
+    // standalone leaf passes its inherited state to a runtime local
+    // unwind, expose what it reads without assigning it a parent frame.
+    if (Parent.ExceptionMetadata && Parent.Params.empty() &&
+        Parent.ExceptionMetadata->Encoding == ExceptionEncoding::ARM32Packed &&
+        Parent.ExceptionMetadata->ParseStatus ==
+            ExceptionParseStatus::Complete &&
+        Parent.Blocks.size() == 1 && Parent.CallInfos.size() == 1 &&
+        !Parent.CallInfos.front().IsIndirect &&
+        !FinallyOwners.contains(Parent.Entry) &&
+        !Image.functionHasBytePatch(Parent.CallInfos.front().TargetAddr) &&
+        isLocalUnwind(Image, Parent.CallInfos.front().TargetAddr))
+      Standalone.insert(Parent.Entry);
+    if (Parent.Params.size() != 2 || Parent.Params[1].RegOff != Args[1])
+      continue;
+    for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
+      const auto It = FinallyOwners.find(Entry);
+      if (It == FinallyOwners.end() || It->second != Parent.Entry)
+        continue;
+      for (const auto &[Reg, Value] : Values)
+        if (Value.ValueKind == Kind::EntryArgument && Value.RegOff == Args[1] &&
+            TRI.isCalleeSaveReg(Reg) && !Nested.emplace(Entry, Reg).second)
+          Nested[Entry] = kNoParamReg;
+    }
+  }
+  if (Standalone.empty() && Nested.empty())
+    return;
+  // A catch or cleanup called by ordinary code must keep that call's
+  // signature. Only a standalone runtime entry can take explicit inputs.
+  for (const auto &Func : Funcs)
+    for (const auto &Block : Func.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()) {
+          Standalone.erase(Op.Inputs[0].ConstVal);
+          Nested.erase(Op.Inputs[0].ConstVal);
+        }
+  const uint16_t Word = TRI.PointerSize;
+  for (auto &Callback : Funcs) {
+    const auto Child = Nested.find(Callback.Entry);
+    if (Child != Nested.end()) {
+      if (Callback.Params.size() > 1 ||
+          (!Callback.Params.empty() &&
+           Callback.Params.front().RegOff != Args[0]))
+        continue;
+    } else if (!Standalone.contains(Callback.Entry)) {
+      continue;
+    }
+    if (Callback.Blocks.empty() || Image.functionHasBytePatch(Callback.Entry) ||
+        Callback.SourceTypeHint || Callback.SourceParametersBound ||
+        Callback.IsVariadic ||
+        Callback.TypedParams.size() != Callback.Params.size())
+      continue;
+    for (const MedOp &Seed : Callback.Blocks.front().Ops) {
+      const MedVar &V = Seed.Output;
+      if (!isEntryLiveInCopy(Seed, V.RegOff))
+        break;
+      if ((Child != Nested.end() && V.RegOff != Child->second) ||
+          V.Size != Word || V.SSAVer || !TRI.isCalleeSaveReg(V.RegOff) ||
+          V.RegOff < armreg::R4 || V.RegOff > armreg::R11 ||
+          llvm::any_of(Callback.Params,
+                       [&](const MedVar &P) { return P.RegOff == V.RegOff; }))
+        continue;
+      // A push of the register as data, by itself, only preserves it.
+      const auto Reads = [&](const MedBlock &Block) {
+        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+          if (Op.Dead || isEntryLiveInCopy(Op, V.RegOff) || Op.PrologueSave)
+            return false;
+          for (unsigned J = 0; J < Op.NumInputs; ++J)
+            if (Op.Inputs[J] == V && (Op.Opcode != NdOp::STORE || !J))
+              return true;
+          return false;
+        });
+      };
+      if (!llvm::any_of(Callback.Blocks, Reads))
+        continue;
+      if (Child != Nested.end() && Callback.Params.empty()) {
+        // The first slot still carries the runtime's abnormal-exit flag.
+        MedVar Flag;
+        Flag.Kind = MedVar::Param;
+        Flag.TheArch = Image.Arch;
+        Flag.Id = -1;
+        Flag.RegOff = Args[0];
+        Flag.Size = Word;
+        Callback.Params.push_back(Flag);
+        Callback.TypedParams.push_back({"arg0", NdType::makeInt(Word, false)});
+      }
+      MedVar Param = V;
+      Param.Kind = MedVar::Param;
+      Callback.Params.push_back(Param);
+      Callback.TypedParams.push_back(
+          {std::string("parent_") + getARMRegName(V.RegOff, Word),
+           NdType::makeInt(Word, false)});
+    }
+  }
 }
 
 } // namespace neverd::med_calling_conv_detail

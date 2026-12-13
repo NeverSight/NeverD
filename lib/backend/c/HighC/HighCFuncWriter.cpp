@@ -6776,6 +6776,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     const bool Saved = InEHClauseBody;
     InEHClauseBody = InHandler;
     for (const HighStmt &Stmt : Stmts) {
+      if (!NeedsFrameStorage &&
+          llvm::any_of(Stmt.EHClauses, [&](const auto &Clause) {
+            return sehFilterTakesEntrySP(Clause);
+          }))
+        NeedsFrameStorage = true;
       ConsiderFrameUse(Stmt);
       WalkFrameUses(Stmt.Body, InHandler);
       WalkFrameUses(Stmt.ElseBody, InHandler);

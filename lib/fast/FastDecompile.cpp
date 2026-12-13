@@ -291,12 +291,19 @@ public:
     uint64_t Cells = 0;
     llvm::SmallVector<int64_t, 4> Slots;
   };
+  enum class Purpose { Summary, Listing, Walk };
   /// Reads the function at \p Entry: its instructions, its computed jumps
   /// and the code they name, its values, with what \p Facts says of its
   /// callees. False with refusal() set when the route does not take it.
   /// \p Known, when given, is what an earlier reading of the function
   /// found not to hold, which this one does not assume again.
-  bool read(va_t Entry, const CallFacts &Facts, const Refused *Known = nullptr);
+  bool read(va_t Entry, const CallFacts &Facts, Purpose Use,
+            const Refused *Known = nullptr);
+  bool hasRuntimeJump() const {
+    return llvm::any_of(Jumps, [](const ResolvedJump &J) {
+      return J.Kind == JumpKind::Runtime;
+    });
+  }
   /// What the last reading assumed and found not to hold.
   const Refused &refused() const { return NotHeld; }
   const std::string &refusal() const { return Function.Refusal; }
@@ -333,6 +340,10 @@ public:
   /// Fills what \p Out says of whether the function returns anything, for
   /// a function summarize() read.
   void resultEvidence(Summary &Out) const;
+  /// The first pass treated calls as clobbering the result register. Check
+  /// for newly live results once the actual write sets are available.
+  void usedResults(const CallFacts &Facts,
+                   llvm::SmallVectorImpl<va_t> &Needed) const;
   /// Fills what \p Out says of what the function returns in its integer
   /// result cell, for a function summarize() read.
   void resultSources(Summary &Out);
@@ -340,6 +351,8 @@ public:
   /// jump to, as Summary keeps them: what is known of a function that is
   /// left out for what it does.
   void walkedCallees(Summary &Out) const;
+  /// Dependencies for reprinting a body that only the listing can read.
+  void listedCallees(std::vector<va_t> &Direct, std::vector<va_t> &Slots) const;
   /// The words above the address its caller's call returns to that the
   /// function reads or writes, or, where they lie in room the caller keeps
   /// for them, those it reads before it stores to them (incomingWordsRead);
@@ -394,7 +407,7 @@ private:
   std::vector<std::pair<va_t, uint32_t>> ByAddress;
   FunctionStructure Structure;
   std::vector<ResolvedJump> Jumps;
-  std::vector<std::pair<va_t, std::vector<va_t>>> CaseTargets, NewCases;
+  std::vector<JumpCases> CaseTargets, NewCases;
   std::vector<va_t> NewTargets;
   /// The calls through a register of the function being read that the walk
   /// ends a path at, by the address of their instruction.
@@ -425,7 +438,8 @@ private:
   llvm::SmallVector<uint32_t, 32> Pending;
 };
 
-bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
+bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
+                  const Refused *Known) {
   MovedStack = false;
   ReturnsOnStack = false;
   // Code that only gives its caller the address it was called from, in a
@@ -525,14 +539,17 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
       CaseTargets.clear();
       continue;
     }
-    resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Entry,
+    resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Function,
                          Jumps, &Facts);
     NewCases.clear();
     NewTargets.clear();
     bool Again = false;
-    for (const ResolvedJump &Jump : Jumps) {
+    for (ResolvedJump &Jump : Jumps) {
       const Statement &S = Body.Statements[Jump.Statement];
-      if (Jump.Kind == JumpKind::Unresolved) {
+      // The reader can show a runtime transfer. It supplies no summary
+      // to callers and no closed list of successors to the walk checker.
+      if (Jump.Kind == JumpKind::Unresolved ||
+          (Jump.Kind == JumpKind::Runtime && Use != Purpose::Listing)) {
         // A destination of no form a jump table has may be computed from
         // a register whose constant was not followed around a loop, or
         // from a slot of the frame the constant was kept in: the function
@@ -550,10 +567,18 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
                            llvm::utohexstr(S.Address) + ": " + Jump.Why;
         break;
       }
-      if (Jump.Kind == JumpKind::Table) {
-        NewCases.emplace_back(S.Address, Jump.Targets);
-        NewTargets.insert(NewTargets.end(), Jump.Targets.begin(),
-                          Jump.Targets.end());
+      if (!Jump.Targets.empty()) {
+        // A transfer into another routine's interior can be followed in
+        // the listing, but its live registers do not prove arguments of
+        // this entry. Keep that evidence out of callers' summaries.
+        if (Use == Purpose::Summary && Jump.Index == NoValue &&
+            !Explorer.inEntryRange(Jump.Targets.front().Target)) {
+          Function.Refusal = "it continues in a shared instruction sequence";
+          break;
+        }
+        for (const JumpCase &C : Jump.Targets)
+          NewTargets.push_back(C.Target);
+        NewCases.emplace_back(S.Address, std::move(Jump.Targets));
       }
     }
     if (!Function.Refusal.empty())
@@ -591,7 +616,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
       for (const ResolvedJump &Jump : Jumps) {
         Statement &S = Body.Statements[Jump.Statement];
         S.Jump = Jump.Kind;
-        if (Jump.Kind == JumpKind::Table)
+        if (Jump.Kind == JumpKind::Table || Jump.Kind == JumpKind::Runtime)
           S.B = Jump.Index;
       }
       return true;
@@ -611,7 +636,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
 }
 
 bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out) {
-  if (read(Entry, Facts)) {
+  if (read(Entry, Facts, Purpose::Summary)) {
     summarize(Facts, Out);
     stackEffect(Out, true);
     pairEvidence(Out);
@@ -1466,6 +1491,39 @@ void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
   }
 }
 
+void Worker::usedResults(const CallFacts &Facts,
+                         llvm::SmallVectorImpl<va_t> &Needed) const {
+  const uint32_t Cell = Registers.IntegerResult;
+  if (Cell == UINT32_MAX)
+    return;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    const auto Statements = Body.statements(B);
+    for (const Statement &S : Statements) {
+      if (S.Kind == StatementKind::Call) {
+        // A value can be read by an instruction here, carried to a later
+        // block, or returned directly without a further instruction read.
+        if (!S.ResultRead) {
+          const auto Index = static_cast<uint32_t>(&S - Body.Statements.data());
+          if (B.ResultOf[0] != Index)
+            continue;
+          const Statement &Last = Statements.back();
+          if (!Flow.liveOut(Id, Cell) && !(Last.Kind == StatementKind::Return &&
+                                           Flow.returnsInteger(Last)))
+            continue;
+        }
+      } else if ((S.Kind != StatementKind::TailCall &&
+                  S.Kind != StatementKind::RunsInto) ||
+                 Flow.returnsNothing()) {
+        continue;
+      }
+      if (!S.ThroughSlot && S.A == NoValue &&
+          Facts.VoidResults.contains(S.Target))
+        Needed.push_back(S.Target);
+    }
+  }
+}
+
 void Worker::resultEvidence(Summary &Out) const {
   Out.ResultReads.clear();
   Out.SlotResultReads.clear();
@@ -1800,6 +1858,38 @@ void Worker::walkedCallees(Summary &Out) const {
                     Out.Callees.end());
 }
 
+void Worker::listedCallees(std::vector<va_t> &Direct,
+                           std::vector<va_t> &Slots) const {
+  Direct.clear();
+  Slots.clear();
+  for (const Statement &S : Body.Statements)
+    if (S.A == NoValue &&
+        (S.Kind == StatementKind::Call || S.Kind == StatementKind::TailCall ||
+         S.Kind == StatementKind::RunsInto ||
+         (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail)))
+      (S.ThroughSlot ? Slots : Direct).push_back(S.Target);
+}
+
+/// A display-only leaf, with no LowIR, inferred arguments or return
+/// contract. Give each instruction its own line for viewer navigation.
+void printAssemblyLeaf(const ExploredFunction &Function,
+                       const std::string &Name, std::string &Text,
+                       FastFunctionText *Page) {
+  const auto &Leaf = *Function.Assembly;
+  Text = "// 0x" + llvm::utohexstr(Function.Entry, /*LowerCase=*/true) +
+         "\n// Assembly only, hypervisor ABI unspecified.\n"
+         "__attribute__((naked))\n" +
+         Name + "()\n{\n    __asm__(\n";
+  if (Page) {
+    const uint32_t Line = llvm::count(Text, '\n');
+    Page->Lines = {{Line, Function.Entry}, {Line + 1, Leaf.Return}};
+    Page->Instructions = {{Function.Entry, Line}, {Leaf.Return, Line + 1}};
+  }
+  Text += "        \"";
+  Text += Leaf.Mnemonic;
+  Text += "\\n\"\n        \"ret\");\n}\n\n";
+}
+
 void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
                    std::string &Text, FastFunctionText *Page) {
   analyzeReturns(Facts, Facts.VoidResults.count(Function.Entry) != 0);
@@ -1860,7 +1950,7 @@ void Worker::walk(std::string &Text) const {
                   Constants.end());
   for (uint64_t Constant : Constants)
     Text += "A " + llvm::utohexstr(Constant) + "\n";
-  const auto Cases = [&](va_t Jump) -> const std::vector<va_t> * {
+  const auto Cases = [&](va_t Jump) -> const std::vector<JumpCase> * {
     for (const auto &[At, Targets] : CaseTargets)
       if (At == Jump)
         return &Targets;
@@ -1886,12 +1976,12 @@ void Worker::walk(std::string &Text) const {
                                const ExploredInstruction &Part) {
     const std::string Next = llvm::utohexstr(Part.Address + Part.Size);
     std::string Rest;
-    const std::vector<va_t> *Table =
+    const std::vector<JumpCase> *Table =
         Part.Leaves == Transfer::IndirectJump ? Cases(Part.Address) : nullptr;
     if (Table) {
       Rest = "X - " + Next + " - table";
-      for (va_t Target : *Table)
-        Rest += " " + llvm::utohexstr(Target);
+      for (const JumpCase &C : *Table)
+        Rest += " " + llvm::utohexstr(C.Target);
       Rest += " " + Next;
     } else if ((Part.Leaves == Transfer::Jump ||
                 Part.Leaves == Transfer::ConditionalJump) &&
@@ -1931,10 +2021,10 @@ void Worker::walk(std::string &Text) const {
     if (Rest.size() == Marks)
       Rest += '-';
     if (Insn.Leaves == Transfer::IndirectJump) {
-      if (const std::vector<va_t> *Table = Cases(Insn.Address)) {
+      if (const std::vector<JumpCase> *Table = Cases(Insn.Address)) {
         Rest += " table";
-        for (va_t Target : *Table)
-          Rest += " " + llvm::utohexstr(Target);
+        for (const JumpCase &C : *Table)
+          Rest += " " + llvm::utohexstr(C.Target);
       } else {
         Rest += " tail";
       }
@@ -3317,8 +3407,9 @@ llvm::Error run(const BinaryImage &Image,
   // Drop the propagation edges before adding to the maps they refer to.
   std::vector<ResolvedForward>().swap(Forwards);
   std::vector<ResolvedLater>().swap(Laters);
-  // What a function writes includes what its callees write; a callee that
-  // was not read, or is not known, may write anything.
+  // A callee that never returns cannot change the registers the caller
+  // sees on return. Keep the edge for argument and reachability analysis
+  // but exclude it from the transitive write set.
   std::vector<uint64_t> Writes(Count);
   for (size_t I = 0; I < Count; ++I)
     Writes[I] = Summaries[I].Read && !Summaries[I].CallsUnknown &&
@@ -3330,6 +3421,8 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
   for (size_t I = 0; I < Count; ++I) {
     for (va_t Callee : Summaries[I].Callees) {
+      if (NeverReturns.contains(Callee))
+        continue;
       const auto Index = IndexOf.find(Callee);
       if (Index == IndexOf.end())
         Writes[I] = ~uint64_t(0);
@@ -3708,6 +3801,8 @@ llvm::Error run(const BinaryImage &Image,
     bool Read;
     bool CanRefine;
     bool CheckVoid;
+    bool CheckResults;
+    bool Listed = false;
   };
   std::vector<PrintCalls> Calls;
   Calls.reserve(Count);
@@ -3717,8 +3812,13 @@ llvm::Error run(const BinaryImage &Image,
         S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
     const bool CheckVoid =
         CalledFunctions && CanRefine && !CannotInferVoid(Entries[I], S);
+    const bool CheckResults =
+        !Facts.VoidResults.empty() &&
+        (!S.Read || llvm::any_of(S.Callees, [&](va_t Target) {
+          return Facts.VoidResults.contains(Target);
+        }));
     Calls.push_back({std::move(S.Callees), std::move(S.SlotCallees),
-                     S.ThunkSlot, S.Read, CanRefine, CheckVoid});
+                     S.ThunkSlot, S.Read, CanRefine, CheckVoid, CheckResults});
   }
   std::vector<Summary>().swap(Summaries);
 
@@ -3727,6 +3827,8 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<std::string> Text(Apart ? 0 : Count);
   std::vector<FastFunctionText> Pages(Apart ? Count : 0);
   std::atomic<size_t> LeftOut{0};
+  std::atomic<size_t> RuntimeJumps{0};
+  std::atomic<size_t> AssemblyLeaves{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0}, Evaluated{0};
   std::atomic<bool> Signing{false}, Checks{false};
   // What each function's own text reads as passed. The first pass counted
@@ -3742,6 +3844,8 @@ llvm::Error run(const BinaryImage &Image,
     Todo[I] = I;
   TodoWeight = Weight;
   for (bool First = true; !Todo.empty(); First = false) {
+    llvm::DenseSet<va_t> Needed;
+    std::mutex NeededLock;
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
@@ -3750,6 +3854,7 @@ llvm::Error run(const BinaryImage &Image,
           // Grow one buffer per worker. Each finished text keeps just its
           // contents while the next function uses the same spare room.
           std::string Rendered;
+          llvm::SmallVector<va_t, 8> Used;
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -3766,7 +3871,16 @@ llvm::Error run(const BinaryImage &Image,
             std::string &Output = Page ? Page->Text : Text[I];
             // As every mention of the function spells it.
             const std::string &Name = Names.Functions.find(Entries[I])->second;
-            if (!W.read(Entries[I], Facts, &NotHeld[I])) {
+            if (!W.read(Entries[I], Facts,
+                        Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
+                        &NotHeld[I])) {
+              if (!Walk && W.function().Assembly) {
+                printAssemblyLeaf(W.function(), Name, Output, Page);
+                if (First)
+                  AssemblyLeaves.fetch_add(1, std::memory_order_relaxed);
+                Insns += 2;
+                continue;
+              }
               ++Left;
               if (Page)
                 Page->LeftOut = W.refusal();
@@ -3777,6 +3891,8 @@ llvm::Error run(const BinaryImage &Image,
                                   " is left out: " + W.refusal() + "\n\n";
               continue;
             }
+            if (First && W.hasRuntimeJump())
+              RuntimeJumps.fetch_add(1, std::memory_order_relaxed);
             Insns += W.function().Instructions.size();
             Ops += W.function().Ops.size();
             Seen += W.seenOperations();
@@ -3787,6 +3903,13 @@ llvm::Error run(const BinaryImage &Image,
             if (Walk) {
               W.walk(Output);
             } else {
+              // A listing can reach calls beyond a transfer at which
+              // the summary stopped. Follow their argument refinements
+              // without making this body a source of callee facts.
+              if (!Calls[I].Read) {
+                W.listedCallees(Calls[I].Callees, Calls[I].SlotCallees);
+                Calls[I].Listed = true;
+              }
               const bool Emit = !CalledFunctions || Entries[I] == *Only;
               if (Emit) {
                 Rendered.clear();
@@ -3796,6 +3919,8 @@ llvm::Error run(const BinaryImage &Image,
                 W.analyzeReturns(Facts, false);
               }
               Taken[I] = W.takes();
+              if (Calls[I].CheckResults)
+                W.usedResults(Facts, Used);
               if (!Emit && Calls[I].CheckVoid) {
                 // Outside callers may decide whether this body returns void.
                 // Its callers only observe the argument refinement. Prove
@@ -3813,6 +3938,10 @@ llvm::Error run(const BinaryImage &Image,
                 W.analyzeReturns(Facts, false);
               }
             }
+          }
+          if (!Used.empty()) {
+            std::lock_guard Guard(NeededLock);
+            Needed.insert(Used.begin(), Used.end());
           }
           if (First) {
             LeftOut += Left;
@@ -3858,13 +3987,28 @@ llvm::Error run(const BinaryImage &Image,
     }
     Todo.clear();
     TodoWeight.clear();
-    if (Grown.empty())
+    if (Grown.empty() && Needed.empty())
       break;
+    // A result can only become live. Revisit its producer, whose own
+    // return may in turn expose an earlier call's result.
+    for (va_t Entry : Needed)
+      Facts.VoidResults.erase(Entry);
+    if (Grown.empty()) {
+      // A chain of forwarded results need not rescan the whole image
+      // at every step. These entries came from VoidResults itself.
+      for (va_t Entry : Needed)
+        Todo.push_back(IndexOf.find(Entry)->second);
+      llvm::sort(Todo);
+      for (size_t I : Todo)
+        TodoWeight.push_back(Weight[I]);
+      continue;
+    }
     llvm::sort(Grown);
     llvm::sort(GrownSlots);
     for (size_t I = 0; I < Count; ++I)
-      if (Calls[I].Read &&
-          (llvm::any_of(Calls[I].Callees,
+      if ((Calls[I].Read || Calls[I].Listed) &&
+          (Needed.contains(Entries[I]) ||
+           llvm::any_of(Calls[I].Callees,
                         [&](va_t Callee) {
                           return std::binary_search(Grown.begin(), Grown.end(),
                                                     Callee);
@@ -3883,8 +4027,15 @@ llvm::Error run(const BinaryImage &Image,
     llvm::raw_string_ostream Head(Heading);
     Head << "// NeverD fast decompile: " << Count << " functions, "
          << LeftOut.load() << " left out; " << Instructions.load()
-         << " instructions. For reading only: not recompilable.\n"
-         << (Signing.load() ? "// Pointer signing is left out: a pointer that "
+         << " instructions. For reading only: not recompilable.\n";
+    if (RuntimeJumps.load())
+      Head << "// " << RuntimeJumps.load()
+           << " functions have runtime jumps. Targets beyond the shown cases "
+              "are not followed.\n";
+    if (AssemblyLeaves.load())
+      Head << "// Assembly-only functions without lifted semantics: "
+           << AssemblyLeaves.load() << ".\n";
+    Head << (Signing.load() ? "// Pointer signing is left out: a pointer that "
                               "is signed, authenticated or stripped\n// is "
                               "written as the pointer.\n"
                             : "")

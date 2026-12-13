@@ -833,7 +833,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     // stack parameters, which MedToHigh seeds where its va_arg walk reads
     // them, as lift mode does for the LLVM emitter.
     finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
-                            Img.Exports);
+                            Img.Exports, &Img, &Result.callArgumentSources());
   } else {
     // A System V variadic callee's overflow remains the stack its calls
     // store, including when indirect-call recovery ran above.

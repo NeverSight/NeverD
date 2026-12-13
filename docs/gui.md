@@ -288,10 +288,17 @@ The workbench opens with the default desktop:
 - **Output** across the bottom, with a command line for expressions and
   workbench commands. A fresh layout gives it about 16% of the window
   height, within its size limits. Saved layouts keep their pane sizes;
-- the status bar with the analysis indicator (`AU: idle`, or a slim bar beside
-  the current step and its progress), the search direction and free disk
-  space. It shares the windows' surface below a hairline, as in Visual Studio
-  Code's Modern themes.
+- the status bar with the analysis indicator (a dot beside `AU: idle`, a slim
+  progress bar while busy), the search direction and free disk space. The
+  file summary at the other end stays visible during temporary messages.
+  If the middle of a long summary is shortened, hover for the full text.
+
+In **Output**, click **NeverD** beside the command line to show command
+help. **Clear output** at the other end clears the log. Both leave anything
+you are typing and the Up/Down history alone. Echoed commands start with
+`>`. A warning has an amber triangle and an error a red cross. These marks
+stay beside the first line when scrolling horizontally and are not copied
+with the text.
 
 Opening a file never blocks the workbench with a wait box. While a file opens
 into the empty workbench, a card over **NeverD View-A** names the file, the
@@ -334,10 +341,33 @@ already open pane keeps its current placement.
 Docked windows are one hairline apart; drag the line to resize its neighbors, or double-click
 it to share their space evenly. A window narrows to about the width of its tab:
 a status line or a row of buttons that no longer fits is cut at the window's
-edge. **Windows → Save desktop** remembers an
-arrangement and **Reset desktop** returns to the default. **Graph overview**
-appears under the function list in graph view, and the pseudocode and IR windows
-open beside the disassembly.
+edge. **Graph overview** appears under the function list in graph view, and the
+pseudocode and IR windows open beside the disassembly.
+
+### Workspace layouts
+
+Use **Windows → Workspace layouts** to change the panes without moving or
+resizing the main window:
+
+- **Reading** puts Functions beside the listing and hides Output.
+- **Type editing** groups Local Types, Type Libraries and the listing as tabs,
+  with focus in the type filter.
+- **Side by side** pairs the listing with the last code view that has a
+  document, or with Hex View if there is none. It does not generate code.
+- **Previous layout** swaps the current and previous arrangements. Opening
+  another file, loading a desktop or resetting it clears this history.
+
+Use **Save layout as…** to keep a named arrangement across launches. Select
+its name to apply it. The check marks the last choice or save; dragging a pane
+does not update that saved copy. Save under the same name to replace it after
+confirmation. Renaming keeps the saved arrangement; deleting it leaves the
+visible panes alone. Layouts do not store a file, cursor or generated text.
+In focus mode, saving captures the panes from before focus mode. Switching
+layouts leaves focus mode.
+
+**Windows → Save desktop** and **Load desktop** still use the single desktop
+that is saved on exit. **Reset desktop** restores the default panes. None of
+these commands replaces your named layouts.
 
 ## Views
 

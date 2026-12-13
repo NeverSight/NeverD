@@ -371,7 +371,11 @@ DeviceBox fieldFace(const QWidget &field) {
     return face;
   }
   face.fill = chrome("Input");
-  if (editor && !field.hasFocus())
+  // The Output command line already sits between two surfaces. Give it a
+  // quiet fill at rest; keep the full field outline for focus and contrast.
+  const bool command = field.objectName() == QLatin1String("outputCommand") &&
+                       !Theme::instance().highContrast();
+  if ((editor || command) && !field.hasFocus())
     face.borderWidth = 0;
   else
     face.border = chrome(field.hasFocus() ? "FieldFocus" : "InputBorder");

@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>Lettura</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>Leggi il listato accanto all’elenco delle funzioni</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>Modifica dei tipi</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>Raggruppa i tipi locali e le librerie dei tipi</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>Affiancato</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>Confronta il listato con l’ultima vista del codice o con la vista esadecimale</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>Layout precedente</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>Torna alla disposizione precedente dei pannelli</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>Salva layout con nome…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>Assegna un nome alla disposizione attuale dei pannelli e salvala</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>Ispeziona istruzione…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>Layout dell’area di lavoro</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>Rinomina layout</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>Elimina layout</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>&amp;File</translation>
     </message>
@@ -2789,6 +2841,38 @@ Fai doppio clic per andare alla dichiarazione.</translation>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>Salva layout</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>Nome del layout:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>Sostituire il layout «%1»?</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>Eliminare il layout «%1»?</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>Esiste già un layout con questo nome.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>Impossibile leggere i layout salvati.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>Impossibile salvare i layout.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>Impossibile ripristinare il layout.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>Impossibile ripristinare la disposizione precedente alla modalità focus.</translation>
@@ -4254,8 +4338,12 @@ Destinazione %1</translation>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>Linguaggio della riga di comando: espressioni e comandi di NeverD. Digita help per un elenco.</translation>
+        <source>Show command help</source>
+        <translation>Mostra la guida ai comandi</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>Cancella l’output</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

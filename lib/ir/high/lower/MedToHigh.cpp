@@ -2298,7 +2298,10 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       HP.Name = "arg" + std::to_string(PI);
       HP.RegOff = MP.RegOff;
       HP.MedIndex = MP.Id;
-      if (Med.SourceTypeHint && PI < Med.TypedParams.size()) {
+      if (PI < Med.TypedParams.size() &&
+          (Med.SourceTypeHint || (TheArch == Arch::ARM && Image &&
+                                  Image->abiFormat() == BinaryFormat::COFF &&
+                                  TRI.isCalleeSaveReg(MP.RegOff)))) {
         HP.Name = Med.TypedParams[PI].Name;
         HP.Type = Med.TypedParams[PI].Type;
       } else if (PI < Med.TypedParams.size() && Med.TypedParams[PI].Type &&

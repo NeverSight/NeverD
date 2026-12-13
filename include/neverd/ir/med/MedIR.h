@@ -624,7 +624,9 @@ struct SEHFuncletRegisterValue {
     Constant
   };
   Kind ValueKind = Kind::Constant;
-  /// EntryStackOffset: bytes from the entry stack pointer.
+  /// EntryStackOffset: bytes from the entry stack pointer. EntryArgument:
+  /// byte displacement from that input (a nested ARM source handler may
+  /// inherit a register the outer callback computes from its frame input).
   int64_t Offset = 0;
   /// EntryArgument, EntryRegister: the register's offset.
   uint64_t RegOff = 0;

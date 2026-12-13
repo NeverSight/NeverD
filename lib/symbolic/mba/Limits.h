@@ -248,6 +248,8 @@ inline constexpr int kMaxMaskedSumViewDepth = 64;
 inline constexpr std::size_t kMaskCountBlockLimbs = 4;
 // Read contiguous limbs of each coefficient row together during synthesis.
 inline constexpr std::size_t kSynthesisMaskBlockLimbs = 8;
+// Amortize each row descriptor over a KiB on sufficiently wide fields.
+inline constexpr std::size_t kWideMaskBlockLimbs = 128;
 // Small coefficient tables are cheaper to scan than to partition.
 inline constexpr size_t kDenseMaskCoefficientBytes = 16 * 1024;
 

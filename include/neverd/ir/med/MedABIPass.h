@@ -271,9 +271,12 @@ DarwinVariadicStackValue darwinVariadicStackDefinition(const MedOp &Op,
 // argument (sized from its widest call site), every call to it is padded to
 // that arity, and MedFunc::VariadicOverflowCount drives the emitter to spill
 // those parameters into the frame headroom where the unchanged walk reads them.
-void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
-                             BinaryFormat Fmt,
-                             llvm::ArrayRef<Export> Exports = {});
+// When image and argument-source facts are available, direct calls through
+// an import stub contribute to the local definition supplying its arguments.
+void finalizeVariadicCallees(
+    std::vector<MedFunc> &Funcs, Arch TheArch, BinaryFormat Fmt,
+    llvm::ArrayRef<Export> Exports = {}, const BinaryImage *Img = nullptr,
+    const std::map<va_t, va_t> *ArgumentSources = nullptr);
 
 } // namespace neverd
 

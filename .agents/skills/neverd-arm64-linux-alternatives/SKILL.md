@@ -153,6 +153,39 @@ Check the low W0 value on both routes when the other bytes of X0 are
 unavailable. Trace a void call's clobber through the exit before treating
 it as a result.
 
+## Check a failed lift against the owning entry
+
+Keep three separate counts: independently bounded ELF functions, text-symbol
+candidates, and proven inline data. Record every original interval, including
+data entries that happen to decode as instructions. Match the input hashes,
+the link base and the mapping symbols from the paired vmlinux before comparing
+a raw Image. A name alone does not distinguish a literal from an entry. Check
+data references, type markers, pointer targets or table layout as appropriate.
+
+For an out-of-body failure, inspect the *incoming edge*. A word before the
+next text start can be a KCFI type ID. It may even decode as a branch. This
+is a cue to check the callee, **not** proof of no return. Compare a standalone
+strict CFG with the pipeline's body proof; preserve overrides, returning
+wrappers and the ordinary continuation of delay calls. For a local, weak or
+mangled definition verify the exact path and the kernel contract. Do not
+match a panic suffix or give every Rust radix wrapper a diverging type.
+
+A switch can have an impossible unsigned default, including an inverted
+branch whose fallthrough reaches data. Prove the mask, register view and
+NZCV producer on the final graph. A predecessor that skips the mask, a
+partial write, a call or an independent entry can invalidate that proof.
+For a loop, require a bounded count, zero initialization, unit increment,
+equality exit and invariance through **every** path back to the test.
+A table size is not a bound on an arbitrary incoming register. Keep
+unproved edges visible. Do not delete failure rows, clip a walk to a symbol
+size, or turn the following word into a NOP or an invented trap.
+
+Run `AArch64GuardCoverage.*` in `NeverDAArch64DecodeValidityTests`,
+`NeverDNoReturnTests`, `NeverDLibCTests` and `NeverDJumpTableTests`. Recheck
+the same entries in HighC, LLVMC and LLVMC-O0. Keep lift coverage, C output
+availability, resolution of indirect control flow and source equivalence
+as separate results.
+
 ## Kernel type evidence
 
 In Local Types, separate the program's own records from system headers.
@@ -172,6 +205,13 @@ not select glibc based on an ELF note, or UEFI solely on the PE stub.
 Check x86 boot headers with both word sizes and the opposite-mode negative.
 A compressed boot payload is not directly readable BTF: use the extracted
 ELF. Retain a negative with BTF bytes in unrelated firmware.
+
+For changes to common kernel types or linked signatures, update the
+`signatures/linux-kernel` submodule first. Run its ABI and collision tests,
+including a held-out build, and keep the source-archive header in sync.
+Check the real `SignatureDB::loadForImage` selection and candidate addresses
+against symbol truth, keeping strict names separate. Never search a
+compressed x86 boot payload for linked functions.
 
 ## Paired boot image addresses
 

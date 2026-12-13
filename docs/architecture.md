@@ -4688,6 +4688,12 @@ stream's member list, or whose members cannot sit where they say
 (`layoutProblem`).
 
 Local Types uses the kernel's own metadata before any header library.
+The common arm64, x86-64 and i386 declarations come from
+`signatures/linux-kernel/LinuxKernel.h` when the signatures tree is present;
+source archives carry the same fallback. Use the same image classification
+for the separate `linux-kernel/<arch>/<bits>` signature tree. A matching
+byte pattern supplies a candidate only. Do not search a compressed x86
+boot payload for linked code or mix these patterns into user-space ELF/PE.
 For a recognized arm64 Linux Image, including GKI, search the loaded bytes
 once on demand for a unique bounded BTF stream. For linked arm64, x86-64
 and i386 kernels read the allocated .BTF section. A version string or an
@@ -17326,13 +17332,44 @@ arguments also account for calls and the module save slot. These sets depend
 on the operations and edges, so a retry with different value assumptions
 reuses them. A new graph gets a fresh pass.
 
-The route refuses instead of guessing. A function with an instruction that
-does not decode or lift, with x87 code whose register stack does not agree,
-or with a computed jump it cannot resolve is named in the output with the
-reason and left out; the other
-functions are still written. A jump table is read only as far as the guards on
-every way into its block bound its index, to the largest bound any way lets
-through, and only from memory that is read-only after relocation. The search
+The route reports malformed instructions, inconsistent x87 stacks and
+unsupported transfers by function and leaves the affected bodies out.
+For an immutable x64 leaf consisting of a canonical VMCALL or VMMCALL and
+an immediate near return, the reader can show the two instructions in a
+`__attribute__((naked))` assembly body. Each instruction has its own line
+and address. The heading counts these bodies separately. The lifter and
+the walk checker still report an unbound hypercall, and callers receive
+no argument, preservation or result facts from the listing.
+
+A fixed image address that points inside code continues the walk with the
+current registers and frame. Two x64 entries immediately before and after
+a REX prefix can share the same successor when both decode and lift as
+straight-line instructions ending there. Other overlapping instructions
+still fail. For a masked displacement into code the reader evaluates the
+offset arithmetic at its original widths and labels each case by its
+byte displacement.
+
+The reader lists a runtime transfer explicitly as `goto *` when the target
+depends on a replacement context, a runtime dispatcher, a volatile register
+after a call or a store to the destination. On Win64 a scaled displacement
+can also select code between the jump and a known forward join, and some
+incoming paths can bound a table index while others leave it open. In both
+cases the switch keeps the original transfer in its default arm. The
+reader keeps register writes live at such exits. An untouched register
+does not establish an argument just because the destination might use it.
+The heading counts functions with runtime transfers separately. The
+summary pass and the walk checker require closed successors. Without a
+summary or declaration, the listing marks the prototype as unknown and
+shows incoming registers directly. Its outgoing calls still follow any
+later refinement of the target's arguments.
+
+For a closed jump table the guards on every way into its block must bound
+the index. Entries are read only from memory that is read-only after
+relocation. A comparison of an unsigned difference can bound an interval
+starting above zero. A non-code entry can be excluded only when every
+incoming path rules it out, including through an earlier switch on the
+same index. Case labels keep their original values across such holes.
+The search
 goes back along each way, through blocks several ways lead to, for at most
 `kMaxGuardChain` blocks along one way and `kMaxGuardSteps` steps in all; a way
 that reaches the function's entry or a limit unbounded leaves the table
@@ -17497,6 +17534,13 @@ is known to have no callers beyond those; a caller left out of the text may
 read the result of anything it calls. Each return of a function that returns
 nothing is written `return;`, and a jump from it to another function is
 written as a call of that function followed by `return;`.
+
+A call that cannot return contributes no registers to its caller's
+transitive write set. This matters for a check that preserves a result
+on success and calls a failure routine on the other path. Once the write
+sets are known, the second pass checks for call results that survived an
+intervening call. A newly observed use causes the producer to be read
+again with its result live. This can expose an earlier producer in turn.
 
 x86's `setcc` writes a register's low byte and keeps the others, which the
 lifter gives as the whole register read, masked and merged
@@ -22070,19 +22114,25 @@ consecutive limbs together and combines pairs of masks into parity and carry
 rows. Only the nonempty signed powers of two appear in the result. At a tight
 work limit, a single surviving AND can spend the remaining search on its
 carrier and retain a fully derived improvement under the same mask.
-Different scalar weights on one carrier can reduce to a common magnitude
-with a separate sign at each bit. The magnitude can be the greatest common
-divisor even when it appears in no input coefficient. Each binary digit of a
-weight enters its own count plane. A coefficient close to a power of two can
-use that power minus its missing units when this visits fewer rows. Parity
-determines membership in the result mask. The second plane distinguishes a
-positive unit from a negative one, and every remaining observable plane must
-agree at that position. An even multiplier can make the highest bits of a
-count unobservable. When both signs occur, the simplifier flips the negative
-bits of the carrier, keeps the selected positions and subtracts the negative
-mask before scaling.
-A bounded search can then simplify the carrier itself and reapply the same
-field to a derived result. Literal masks over a constant left shift can share
+When the input weights differ, their common divisor gives a counting unit.
+The surviving weights can be different multiples of that unit. Each binary
+digit of a weight enters its own count plane. A weight close to a power of two
+can use that power minus its missing units when this visits fewer rows.
+Complementing negative rows introduces a known offset. Counts use at most
+the live width, so a wrapped narrow literal keeps its residue. On wider
+words a full native counter must reject a wrapped sum or difference before
+matching a sign. On each block, the simplifier reads a still-unassigned
+count to infer a magnitude, then checks
+the counts for both signs at every position in parallel. A partial count at
+the high end can extend a sign already present when all its observable bits
+agree. Positions with no observable contribution need no field.
+
+Each magnitude gives one masked term. When both signs occur, flipping the
+negative bits and subtracting the corresponding constant accounts for their
+sign. Two disjoint fields covering every live bit can expose one weight on
+the whole word and apply only the difference to the other field. A bounded
+search simplifies the shared word once, then reapplies the fields only to a
+derived result. Literal masks over a constant left shift can share
 the unshifted carrier. Their constant contribution retains any forced low
 bits. The variable masks move right by the shift amount and their coefficients
 gain the matching power of two. The independent checker tracks the source-bit
@@ -22092,10 +22142,12 @@ equality over every bit of the carrier, including masks applied after a
 constant left shift. For equal magnitudes and for mixed weights with a
 bounded unsigned count, it independently adds the mask memberships on each
 side and compares every observable count bit. Complete limbs can share a
-carry bound derived from the weights already admitted on that side. The high
-limbs retain their position-specific precision, and a tight storage allowance
-can use the single-limb check throughout. If this proof exhausts its
-allowance, the requested verification assignments still run.
+carry bound derived from the weights already admitted on that side. The
+checker orders mixed rows by starting plane and budgets the carry planes
+each can actually reach. The high limbs retain their position-specific
+precision, and a tight storage allowance can use the single-limb check
+throughout. If this proof exhausts its allowance, the requested verification
+assignments still run.
 Wide verification assignments reuse a bounded prefix of the seeded random
 stream. The first request for a longer prefix fills the additional words.
 Concurrent readers keep a stable view of the published words. Requests beyond

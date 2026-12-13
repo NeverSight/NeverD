@@ -2584,8 +2584,8 @@ private:
                         bool AllowUnmappedCOFFImageBase = false,
                         ResolverQueryScope *ReadOnlyScope = nullptr) const;
   bool tryARMTableBranch(const BinaryImage &Img, const InsnRecord &Rec,
-                         JumpTableInfo &Info,
-                         size_t *CandidateEvidenceBudget) const;
+                         JumpTableInfo &Info, size_t *CandidateEvidenceBudget,
+                         bool InlinePCOnly = false) const;
   bool tryDualPathRecovery(const InsnRecord &Rec, JumpTableInfo &Info);
   bool inferBoundsFromUnrolledGuard(const InsnRecord &Rec, JumpTableInfo &Info);
   /// Recover the entry count by propagating a range guard's implied value
@@ -3459,13 +3459,14 @@ private:
   /// guest dispatch as a function-pointer tail call would change semantics.
   std::set<va_t> LostValidatedJumpTableBranches;
   /// The table each jump recoverOwnLabelTableBranches dispatched by value
-  /// reads: its address, whose 32-bit slots hold each label as its offset
-  /// from that address, and the read of the slot the dispatch compares.  The
+  /// reads: its address, the read of the slot the dispatch compares, and
+  /// how many bytes each unit of displacement represents. The
   /// table's address is no address of the lifted program, so neither is the
   /// jump's value; the slot is the same number in both.
   struct OwnLabelTableRead {
     va_t Base = 0;
     JumpTableSelectorUseRef Slot;
+    uint32_t Scale = 1;
   };
   std::map<va_t, OwnLabelTableRead> OwnLabelTableReads;
   /// Code references codeRefOnlyBasesOwnTables proved to be tables of this

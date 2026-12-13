@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>Lecture</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>Lire le désassemblage à côté de la liste des fonctions</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>Édition des types</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>Regrouper les types locaux et les bibliothèques de types</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>Côte à côte</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>Comparer le désassemblage à la dernière vue du code ou à la vue hexadécimale</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>Disposition précédente</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>Revenir à la disposition précédente des volets</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>Enregistrer la disposition sous…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>Nommer et enregistrer la disposition actuelle des volets</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>Inspecter l’instruction…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>Dispositions de l’espace de travail</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>Renommer une disposition</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>Supprimer une disposition</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>&amp;Fichier</translation>
     </message>
@@ -2789,6 +2841,38 @@ Double-cliquez pour aller à la déclaration.</translation>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>Enregistrer la disposition</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>Nom de la disposition :</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>Remplacer la disposition « %1 » ?</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>Supprimer la disposition « %1 » ?</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>Une disposition de ce nom existe déjà.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>Impossible de lire les dispositions enregistrées.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>Impossible d’enregistrer les dispositions.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>Impossible de restaurer la disposition.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>Impossible de restaurer la disposition précédant le mode focus.</translation>
@@ -4254,8 +4338,12 @@ Cible %1</translation>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>Langage de la ligne de commande : expressions et commandes NeverD. Tapez help pour en afficher la liste.</translation>
+        <source>Show command help</source>
+        <translation>Afficher l’aide des commandes</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>Effacer la sortie</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>
