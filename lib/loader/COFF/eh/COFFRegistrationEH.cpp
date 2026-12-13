@@ -6,6 +6,7 @@
 
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 
+#include "../../RoutineSymbolScope.h"
 #include "COFFRegistrationEHDetail.h"
 
 #include "neverd/Limits.h"
@@ -13,11 +14,13 @@
 #include "neverd/loader/COFF/COFFStackProbe.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -423,6 +426,10 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
     Img.ExceptionMetadata.Diagnostics.push_back("malformed x86 SafeSEH table");
     return;
   }
+  // Probe all sites against one unchanged image. Release the relocation
+  // index before publishing the recovered functions into that image.
+  std::optional<ReadOnlyBytesScope> Reads(std::in_place, Img);
+  std::optional<RoutineSymbolScope> Names(std::in_place, Img);
   std::vector<InstallSite> Sites = findInstallSites(Img, Functions, SafeSEH);
   expandPrologueHelpers(Img, Functions, Sites);
   std::set<va_t> InitialPhysicalEntries;
@@ -566,6 +573,8 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
     Recovered.push_back(std::move(F));
   }
 
+  Names.reset();
+  Reads.reset();
   for (ExceptionFunction &F : Recovered) {
     // An untyped PE export alone is not a callable entry. The exact decoded
     // direct registration prologue supplies that missing instruction evidence.

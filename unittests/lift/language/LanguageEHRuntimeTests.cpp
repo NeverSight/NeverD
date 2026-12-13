@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/loader/RoutineSymbolScope.h"
 #include "LanguageEHTestsDetail.h"
 #include "gtest/gtest.h"
 
@@ -429,6 +430,34 @@ BinaryImage makeStrippedPersonalityImage(const std::vector<uint8_t> &Bytes) {
   return Img;
 }
 
+TEST(LanguageRuntimeNames, ScopedLookupsKeepProviderOrderAndImageIdentity) {
+  constexpr va_t Address = 0x1000, Slot = 0x2000;
+  BinaryImage First, Second;
+  addSymbol(First, Address, "$x");
+  addSymbol(First, Address, "nd_fixture_01");
+  addSymbol(First, Address, "nd_fixture_02");
+  addSymbol(First, Slot, "nd_fixture_03");
+  First.ImportPtrSlots[Slot] = "nd_fixture_04";
+  addSymbol(Second, Address, "nd_fixture_05");
+
+  {
+    RoutineSymbolScope Outer(First);
+    EXPECT_EQ(resolveRoutineName(First, Address), "nd_fixture_01");
+    EXPECT_EQ(resolveRoutineName(First, Address, Slot), "nd_fixture_04");
+    EXPECT_EQ(resolveRoutineName(First, Slot), "nd_fixture_03");
+    EXPECT_TRUE(resolveRoutineName(First, Slot + 1).empty());
+    {
+      RoutineSymbolScope Inner(Second);
+      EXPECT_EQ(resolveRoutineName(Second, Address), "nd_fixture_05");
+      EXPECT_EQ(resolveRoutineName(First, Address), "nd_fixture_01");
+    }
+    EXPECT_EQ(resolveRoutineName(First, Address), "nd_fixture_01");
+  }
+  addSymbol(First, Slot + 1, "nd_fixture_06");
+  RoutineSymbolScope Reload(First);
+  EXPECT_EQ(resolveRoutineName(First, Slot + 1), "nd_fixture_06");
+}
+
 TEST(UnnamedPersonalityRoutines, OffersOnlyTheAddressesTheImageCannotName) {
   BinaryImage Img = makeImage();
 
@@ -451,6 +480,18 @@ TEST(UnnamedPersonalityRoutines, OffersOnlyTheAddressesTheImageCannotName) {
 
   EXPECT_EQ(collectUnnamedPersonalityRoutines(Img),
             std::vector<va_t>{kPersonalityVA});
+}
+
+TEST(UnnamedPersonalityRoutines, PreservesFirstUnresolvedUseOrder) {
+  BinaryImage Img = makeImage();
+  addFrame(Img, kTextVA + 0x900, kPersonalityVA,
+           ExceptionPersonality::GxxPersonalityV0);
+  addFrame(Img, kTextVA + 0x920, kSecondPersonalityVA);
+  addFrame(Img, kTextVA + 0x940, kPersonalityVA);
+  addFrame(Img, kTextVA + 0x960, kSecondPersonalityVA);
+
+  EXPECT_EQ(collectUnnamedPersonalityRoutines(Img),
+            (std::vector<va_t>{kSecondPersonalityVA, kPersonalityVA}));
 }
 
 TEST(UnnamedPersonalityRoutines, RefusesANameThePersonalityTableDoesNotKnow) {

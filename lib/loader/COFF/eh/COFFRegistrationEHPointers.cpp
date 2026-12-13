@@ -7,10 +7,12 @@
 /// Separate table-owned pointers from independent ordinary code references.
 //===----------------------------------------------------------------------===//
 
+#include "../../RoutineSymbolScope.h"
 #include "COFFRegistrationEHDetail.h"
 
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 
 namespace neverd::coff_loader {
 
@@ -59,6 +61,11 @@ getCheckedX86RegistrationPointerRoles(const BinaryImage &Img) {
   size_t Work = Img.ExceptionMetadata.Functions.size();
   if (Work > limits::kMaxRegistrationEHStateWork)
     return std::nullopt;
+  // Both loading and discovery validate every registration in this image.
+  // One immutable index covers the whole pass, including large inventories.
+  const RoutineSymbolScope Names(Img);
+  const ReadOnlyBytesIndex Fixups(Img);
+  const ReadOnlyBytesScope Reads(Fixups);
   X86RegistrationPointerRoles Roles;
   auto Charge = [&](size_t Amount) {
     if (Amount > limits::kMaxRegistrationEHStateWork - Work)

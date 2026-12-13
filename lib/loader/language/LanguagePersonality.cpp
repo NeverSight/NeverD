@@ -17,13 +17,14 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../RoutineSymbolScope.h"
 #include "LanguageRuntimeDetail.h"
 
 #include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/SymbolSpelling.h"
 
-#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <optional>
@@ -271,6 +272,33 @@ bool namesARoutine(llvm::StringRef Name) {
          !isArmMappingSymbol(Name);
 }
 
+static thread_local RoutineSymbolScope *ActiveSymbols = nullptr;
+
+RoutineSymbolScope::RoutineSymbolScope(const BinaryImage &Image)
+    : Image(Image), Previous(ActiveSymbols) {
+  if (!Previous || &Previous->Image != &Image)
+    ActiveSymbols = this;
+}
+
+RoutineSymbolScope::~RoutineSymbolScope() { ActiveSymbols = Previous; }
+
+const Symbol *RoutineSymbolScope::find(const BinaryImage &Img, va_t Address) {
+  if (ActiveSymbols && &ActiveSymbols->Image == &Img) {
+    auto &Index = ActiveSymbols->Symbols;
+    if (!Index) {
+      Index.emplace();
+      for (const Symbol &Sym : Img.Symbols)
+        if (namesARoutine(Sym.Name))
+          Index->try_emplace(Sym.Addr, &Sym);
+    }
+    return Index->lookup(Address);
+  }
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.Addr == Address && namesARoutine(Sym.Name))
+      return &Sym;
+  return nullptr;
+}
+
 namespace {
 
 struct RoutineSlotBinding {
@@ -314,9 +342,8 @@ RoutineSlotBinding routineSlotBinding(const BinaryImage &Img, va_t SlotVA) {
       continue;
     const va_t Target = static_cast<va_t>(Rel.Addend);
     for (va_t Candidate : {Target, Img.Base + Target})
-      for (const Symbol &Sym : Img.Symbols)
-        if (Sym.Addr == Candidate && namesARoutine(Sym.Name))
-          return {Sym.Name, true};
+      if (const Symbol *Sym = RoutineSymbolScope::find(Img, Candidate))
+        return {Sym->Name, true};
   }
   return {std::nullopt, HasRelocation};
 }
@@ -343,9 +370,8 @@ std::string resolveRoutineName(const BinaryImage &Img, va_t Address,
   if (Address == 0)
     return {};
 
-  for (const Symbol &Sym : Img.Symbols)
-    if (Sym.Addr == Address && namesARoutine(Sym.Name))
-      return Sym.Name;
+  if (const Symbol *Sym = RoutineSymbolScope::find(Img, Address))
+    return Sym->Name;
   for (const Import &Imp : Img.Imports)
     if (Imp.IATAddr == Address && !Imp.Name.empty())
       return Imp.Name;
@@ -369,9 +395,8 @@ std::string resolveRoutineName(const BinaryImage &Img, va_t Address,
   // The static symbol table can, because the compiler names the slot after
   // what it holds: `DW.ref.<routine>`, which `symbolNameCandidates` unwraps.
   if (SlotVA != 0)
-    for (const Symbol &Sym : Img.Symbols)
-      if (Sym.Addr == SlotVA && namesARoutine(Sym.Name))
-        return Sym.Name;
+    if (const Symbol *Sym = RoutineSymbolScope::find(Img, SlotVA))
+      return Sym->Name;
   return {};
 }
 
@@ -386,16 +411,20 @@ static bool personalityIsUnresolved(ExceptionPersonality P) {
 
 std::vector<va_t> collectUnnamedPersonalityRoutines(const BinaryImage &Img) {
   std::vector<va_t> Candidates;
+  llvm::SmallSet<va_t, 8> Seen;
   for (const ExceptionFunction &F : Img.ExceptionMetadata.Functions) {
     if (F.PersonalityVA == 0 || !personalityIsUnresolved(F.Personality))
+      continue;
+    // A personality can serve thousands of frames. Check the symbol tables
+    // once per address, including names we will discard.
+    if (!Seen.insert(F.PersonalityVA).second)
       continue;
     // A name the image spells but the table does not know is still the
     // image's answer, and it is a better one than a guess: it says the
     // routine is something other than the personalities NeverD models.
     if (!resolveRoutineName(Img, F.PersonalityVA).empty())
       continue;
-    if (!llvm::is_contained(Candidates, F.PersonalityVA))
-      Candidates.push_back(F.PersonalityVA);
+    Candidates.push_back(F.PersonalityVA);
   }
   return Candidates;
 }
