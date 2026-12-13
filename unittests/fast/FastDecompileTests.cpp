@@ -1890,8 +1890,8 @@ TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
 // This small implementation uses no arguments. The kernel declaration
 // still defines what a caller passes, including an unused byte on the stack.
 TEST(FastDecompile, KernelHeadingsUseDeclaredArgumentPositions) {
-  constexpr uint8_t Code[] = {0x31, 0xc0, 0xc3}; // xor eax, eax; ret
-  const auto Heading = [&](const char *Name, uint16_t Subsystem = 1) {
+  static constexpr uint8_t Code[] = {0x31, 0xc0, 0xc3}; // xor eax, eax; ret
+  const auto Heading = [](const char *Name, uint16_t Subsystem = 1) {
     const auto Image = win64Caller(Code, Subsystem, "unused.dll", "unused");
     return fasttest::decompile(Image, {{0x401000, Name}});
   };
@@ -1936,13 +1936,13 @@ TEST(FastDecompile, KernelCallsPassOnlyTheDeclaredStackPrefix) {
 }
 
 TEST(FastDecompile, KernelCallsReadOnlyTheDeclaredPartOfARegister) {
-  constexpr uint8_t Code[] = {
+  static constexpr uint8_t Code[] = {
       0x41, 0xb0, 1,                // mov r8b, 1
       0xba, 1,    0,    0,    0,    // mov edx, 1
       0xff, 0x15, 0xf2, 0x1f, 0, 0, // call [0x403000]
       0xc3,                         // ret
   };
-  const auto Call = [&](const char *Name) {
+  const auto Call = [](const char *Name) {
     const auto Image = win64Caller(Code, /*Native=*/1, "ntoskrnl.exe", Name);
     return fasttest::decompile(Image, {{0x401000, "caller"}});
   };
