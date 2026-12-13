@@ -3693,6 +3693,25 @@ TEST(X86LinuxKernelSource, InheritedFrameKeepsForwardedAndStoredRegisters) {
   });
 }
 
+TEST(X86LinuxKernelSource, InheritedFrameKeepsPushedLoadAddresses) {
+  // push [ebx+4]; push [edi]; push 1; call log_words; add esp,12
+  // mov eax,[ebp-20]; ret. EBX and EDI are addresses, not saved inputs.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0xff, 0x73, 4,    0xff, 0x37, 0x6a, 1,    0xe8, 7,    0,
+                  0,    0,    0x83, 0xc4, 12,   0x8b, 0x45, 0xec, 0xc3, 0xc3});
+  I.Symbols.front().Size = 19;
+  I.Symbols.push_back(Symbol::makeFunc(Entry + 19, 1));
+  I.Symbols.back().Name = "log_words";
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+    ASSERT_EQ(F.Params.size(), 3u);
+    EXPECT_EQ(F.Params[0].RegOff, x86reg::RBX);
+    EXPECT_EQ(F.Params[1].RegOff, x86reg::RDI);
+    EXPECT_EQ(F.Params[2].RegOff, x86reg::RBP);
+    EXPECT_TRUE(Text.contains("log_words("));
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, RegparmStackTailJoinsBeforeSharedPush) {
   // EDX:EAX, then three stack words. The middle word depends on the
   // predecessor and the last one agrees. Both paths have the same depth.

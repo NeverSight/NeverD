@@ -1495,9 +1495,12 @@ std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,
           return isEntryLiveInCopy(Op, Register);
         }))
       continue;
-    if (InheritedFrame ? liveInReachesLiveUse(Func, Register)
-                       : liveInReachesUse(Func, Register, true, true) &&
-                             !liveInOnlyFeedsScratchImpl(Func, Register, true))
+    // An inherited frame adds live forwarded and stored inputs. It does
+    // not replace ordinary uses: a push of [reg] reads the address even
+    // before call recovery has bound the pushed value to an argument.
+    if ((liveInReachesUse(Func, Register, true, true) &&
+         !liveInOnlyFeedsScratchImpl(Func, Register, true)) ||
+        (InheritedFrame && liveInReachesLiveUse(Func, Register)))
       Registers.push_back(Register);
   }
   return Registers;

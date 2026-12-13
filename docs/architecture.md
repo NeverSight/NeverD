@@ -17887,7 +17887,9 @@ evidence of an argument. A recovered call operand that is an entry
 self-copy still names its original parameter, even when EDX:EAX has
 moved to ECX:EDX, a low lane was extended or the operand was pushed.
 For an inherited frame this includes saved registers forwarded to calls
-or stored into objects. Stack argument joins start at the proven register
+or stored into objects. These uses supplement the usual address reads: a
+push of a loaded word consumes its address even if the call has not yet
+claimed that stack slot. Stack argument joins start at the proven register
 prefix, even if a wide argument leaves ECX unused. After a loop, equal
 pushes on two arms can establish their shared ESP base relative to the
 call, never an absolute frame offset. A PUSHF joining computed and
