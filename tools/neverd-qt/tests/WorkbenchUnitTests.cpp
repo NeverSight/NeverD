@@ -31,6 +31,7 @@
 #include "ItemViewActivation.h"
 #include "LinkDispatch.h"
 #include "LoadFileDialog.h"
+#include "MapPromptDialog.h"
 #include "ModelessDialog.h"
 #include "NativeWindowStates.h"
 #include "PaintCheck.h"
@@ -2458,6 +2459,59 @@ private slots:
     QCOMPARE(contents(plain), plainBytes);
   }
 
+  void loadDialogKeepsTheFileVisibleAndShowsOnlyRelevantFields() {
+    const QString name = QStringLiteral("Gallery & Notes.exe");
+    const QString path =
+        QStringLiteral("/home/") + QString(160, 'a') + u'/' + name;
+    const QJsonArray rows{QJsonObject{{"loader", "pe"},
+                                      {"processor", "x86_64"},
+                                      {"text", "PE"},
+                                      {"loadable", true}},
+                          QJsonObject{{"loader", "binary"},
+                                      {"text", "Binary file"},
+                                      {"loadable", true}},
+                          QJsonObject{{"loader", "macho"},
+                                      {"processor", "arm"},
+                                      {"text", "Mach-O"},
+                                      {"loadable", true}}};
+    LoadFileDialog dialog(path, rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    auto *tree = dialog.findChild<QTreeWidget *>("processors");
+    auto *base = dialog.findChild<QLineEdit *>("base");
+    auto *platform = dialog.findChild<QComboBox *>("platform");
+    auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+    auto *file = dialog.findChild<QLabel *>("loadFileName");
+    auto *summary = dialog.findChild<QLabel *>("loadProcessor");
+    QVERIFY(list && tree && base && platform && modes);
+    QVERIFY(!tree->isVisible() && !base->isVisible() && !platform->isVisible());
+    QVERIFY(file && summary && summary->isVisible());
+    QCOMPARE(file->textFormat(), Qt::PlainText);
+    QCOMPARE(file->text(), name);
+    QCOMPARE(file->toolTip(), path);
+    QVERIFY(summary->text().contains("x86_64"));
+    QVERIFY(!modes->isVisible());
+    const int compact = dialog.height();
+    list->setFocus();
+    QTest::keyClick(list, Qt::Key_Down);
+    QTRY_VERIFY(tree->isVisible() && base->isVisible() &&
+                platform->isVisible());
+    QVERIFY(!summary->isVisible());
+    QVERIFY(dialog.height() > compact);
+    base->setText("0x120");
+    QTest::keyClick(list, Qt::Key_Up);
+    QTRY_COMPARE(dialog.height(), compact);
+    QVERIFY(!tree->isVisible() && summary->isVisible());
+    QCOMPARE(dialog.row(), 0);
+    list->setCurrentRow(2);
+    QVERIFY(modes->isVisible() && !base->isVisible());
+    QVERIFY(!summary->text().contains("x86_64"));
+    list->setCurrentRow(1);
+    QCOMPARE(base->text(), QStringLiteral("0x120"));
+    QVERIFY(!modes->isVisible());
+  }
+
   void loadDialogOffersWhatTheEngineLoads() {
     // An ELF file NeverD loads, and the binary file it cannot load yet.
     const QJsonArray rows{
@@ -3099,6 +3153,27 @@ private slots:
     QCoreApplication::sendEvent(close, &leave);
     QVERIFY(!close->underMouse());
     QTRY_VERIFY(counter.paints > 0);
+  }
+
+  void loadQuestionKeepsTheFullDetailAndCautiousDefault() {
+    const auto path = QStringLiteral("/tmp/") + QString(160, 'x') +
+                      QStringLiteral("/Gallery & Notes.map");
+    MapPromptDialog dialog(QJsonObject{{"path", path},
+                                       {"match", "mismatch"},
+                                       {"dialect", "MSVC"},
+                                       {"functions", 12}});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *line = dialog.findChild<QLabel *>("path");
+    auto *no = dialog.findChild<QPushButton *>("no");
+    QVERIFY(line && no && no->isDefault());
+    QCOMPARE(line->accessibleName(), QDir::toNativeSeparators(path));
+    QCOMPARE(line->toolTip(), line->accessibleName());
+    QVERIFY(line->text().contains("Gallery & Notes.map"));
+    QVERIFY(line->text().size() < path.size());
+    QTest::keyClick(&dialog, Qt::Key_Return);
+    QTRY_VERIFY(!dialog.isVisible());
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
   }
 
   void loadQuestionFitsTheFontsItShowsWith() {

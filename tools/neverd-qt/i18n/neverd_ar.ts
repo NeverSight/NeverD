@@ -4870,8 +4870,8 @@ Target %1</source>
         <translation>تحميل ملف جديد</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>تحميل الملف %1 بتنسيق(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>تنسيق التحميل(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

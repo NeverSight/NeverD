@@ -2,12 +2,17 @@
 
 #include "../Config.h"
 #include "Address.h"
+#include "ElidedLabel.h"
+#include "Icons.h"
+#include "LoadHeading.h"
+#include "ScreenRoom.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
-#include <QFontMetrics>
+#include <QDir>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -16,7 +21,10 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
+#include <QSize>
+#include <QStyle>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -70,19 +78,34 @@ std::optional<QJsonObject> parseArmModes(const QString &text) {
 
 LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
                                QWidget *parent)
-    : QDialog(parent), path_(path), rows_(rows) {
+    : QDialog(parent), rows_(rows) {
   setWindowTitle(tr("Load a new file"));
   setMinimumWidth(::neverd::limits::gui_config::kLoadFileDialogDialogWidth);
   auto *layout = new QVBoxLayout(this);
 
+  // A long folder must not displace the file name. Keep the name out of
+  // the label with the access key: ampersands in a file are literal.
+  const QFileInfo file(path);
+  auto *name = new ElidedLabel(this);
+  name->setObjectName(QStringLiteral("loadFileName"));
+  name->setFullText(file.fileName());
+  name->setToolTip(path);
+  auto *identity = addLoadHeading(*layout, *name, QStringLiteral("file_load"));
+  if (file.fileName() != path) {
+    auto *folder = new ElidedLabel(this);
+    folder->setObjectName(QStringLiteral("loadFileFolder"));
+    folder->setProperty("statusLine", true);
+    folder->setAlignment(name->alignment());
+    folder->setFullText(QDir::toNativeSeparators(file.path()));
+    identity->addWidget(folder);
+  }
+
   // The loaders that read the file, as the engine lists them.
-  auto *heading = heading_ = new QLabel(this);
-  heading->setTextFormat(Qt::PlainText);
-  heading->setToolTip(path);
-  // The heading takes the dialog's width rather than setting it.
-  heading->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  auto *heading = new QLabel(tr("Load &as"), this);
   loaders_ = new QListWidget(this);
   loaders_->setObjectName(QStringLiteral("loaders"));
+  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+  loaders_->setIconSize(QSize(side, side));
   loaders_->setToolTip(tr("The input file possibly has the listed formats"));
   heading->setBuddy(loaders_);
   for (const auto &value : rows_) {
@@ -92,7 +115,10 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
         row.value("format_display").toString(row.value("text").toString());
     if (loader != QLatin1String("binary"))
       text += QStringLiteral(" [%1]").arg(loader);
-    auto *item = new QListWidgetItem(text, loaders_);
+    const auto glyph = loader == QLatin1String("binary")
+                           ? QStringLiteral("operand_binary")
+                           : QStringLiteral("symbol_file");
+    auto *item = new QListWidgetItem(rowIcon(glyph), text, loaders_);
     if (!row.value("loadable").toBool()) {
       item->setFlags(item->flags() &
                      ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
@@ -131,12 +157,21 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   }
   processors_->expandAll();
   processors_->resizeColumnToContents(0);
-  layout->addWidget(processorHeading_);
-  layout->addWidget(processors_);
+  auto *processorRow = new QHBoxLayout;
+  processorRow->addWidget(processorHeading_);
+  processorSummary_ = new QLabel(this);
+  processorSummary_->setObjectName(QStringLiteral("loadProcessor"));
+  processorSummary_->setTextFormat(Qt::PlainText);
+  processorSummary_->setWordWrap(true);
+  processorSummary_->setAlignment(QStyle::visualAlignment(
+      layoutDirection(), Qt::AlignTrailing | Qt::AlignVCenter));
+  processorRow->addWidget(processorSummary_, 1);
+  layout->addLayout(processorRow);
+  layout->addWidget(processors_, 1);
 
   // Where a binary file's bytes map, as IDA's image base and memory
   // organization ask.
-  auto *placement = new QFormLayout;
+  placement_ = new QFormLayout;
   const auto field = [this](const char *name, const QString &text,
                             const QString &placeholder) {
     auto *edit = new QLineEdit(text, this);
@@ -153,10 +188,10 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   offset_->setToolTip(tr("Where in the file the loaded bytes start"));
   size_->setToolTip(tr("How many bytes to load"));
   entry_->setToolTip(tr("Where execution starts"));
-  placement->addRow(tr("Image &base"), base_);
-  placement->addRow(tr("File &offset"), offset_);
-  placement->addRow(tr("Loading si&ze"), size_);
-  placement->addRow(tr("E&ntry point"), entry_);
+  placement_->addRow(tr("Image &base"), base_);
+  placement_->addRow(tr("File &offset"), offset_);
+  placement_->addRow(tr("Loading si&ze"), size_);
+  placement_->addRow(tr("E&ntry point"), entry_);
   // The conventions the code follows, read from the code unless chosen.
   platform_ = new QComboBox(this);
   platform_->setObjectName(QStringLiteral("platform"));
@@ -168,14 +203,12 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   platform_->addItem(QCoreApplication::translate("Platforms", Name),           \
                      QStringLiteral(ShortName));
 #include "Processors.def"
-  placement->addRow(tr("&Platform"), platform_);
+  placement_->addRow(tr("&Platform"), platform_);
   armModes_ = field("armFunctionModes", {}, tr("0x1000:arm, 0x1010:thumb"));
   armModes_->setToolTip(tr("Optional instruction states for function entries "
                            "whose ARM or Thumb mode is missing."));
-  armModesLabel_ = new QLabel(tr("ARM/Thumb function modes"), this);
-  armModesLabel_->setBuddy(armModes_);
-  placement->addRow(armModesLabel_, armModes_);
-  layout->addLayout(placement);
+  placement_->addRow(tr("ARM/Thumb function modes"), armModes_);
+  layout->addLayout(placement_);
 
   // What loading does besides reading the image.
   auto *groups = new QHBoxLayout;
@@ -193,6 +226,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       tr("Display the analysis progress in the status line"));
   analysisLayout->addWidget(analysis_);
   analysisLayout->addWidget(indicator_);
+  analysisLayout->addStretch();
   auto *optionsGroup = new QGroupBox(tr("Options"), this);
   auto *optionsLayout = new QVBoxLayout(optionsGroup);
   debugInfo_ = new QCheckBox(tr("Load debu&g information"), optionsGroup);
@@ -373,13 +407,17 @@ void LoadFileDialog::select(int row) {
   // A header names the processor; a binary file's is the user's to pick.
   processorHeading_->setText(raw ? tr("Processor t&ype (double-click to set)")
                                  : tr("Processor t&ype"));
+  const bool changingMode = processors_->isVisible() != raw;
   processors_->setEnabled(raw);
   processors_->setToolTip(raw ? tr("Choose the processor the file's code "
                                    "runs on")
                               : tr("The file's header states the processor"));
-  for (auto *field : {base_, offset_, size_, entry_})
+  for (auto *field : {base_, offset_, size_, entry_}) {
     field->setEnabled(raw);
+    placement_->setRowVisible(field, raw);
+  }
   platform_->setEnabled(raw);
+  placement_->setRowVisible(platform_, raw);
   // What the bytes name beats what the user picked for another file.
   const QString wanted =
       raw ? (detectedProcessor_.isEmpty() ? binaryProcessor_
@@ -388,8 +426,7 @@ void LoadFileDialog::select(int row) {
                  ? rows_[row].toObject().value("processor").toString()
                  : QString());
   const bool armImage = !raw && wanted == QLatin1String("arm");
-  armModesLabel_->setVisible(armImage);
-  armModes_->setVisible(armImage);
+  placement_->setRowVisible(armModes_, armImage);
   // Rewriting the tree moves its current item; the OK state follows once,
   // from the finished tree.
   const QSignalBlocker quiet(processors_);
@@ -409,25 +446,34 @@ void LoadFileDialog::select(int row) {
       }
     }
   }
+  // Reuse the same translated description and short name as the tree.
+  // Unlisted processors are already explained by the note below.
+  const auto *current = processors_->currentItem();
+  processors_->setVisible(raw);
+  if (raw && !current)
+    processors_->scrollToTop();
+  processorHeading_->setVisible(raw || current);
+  processorSummary_->setVisible(!raw && current);
+  if (!raw && current) {
+    processorSummary_->setText(current->text(0) + QStringLiteral(" · ") +
+                               current->text(1));
+    processorSummary_->setToolTip(processors_->toolTip());
+  }
   update();
-}
 
-void LoadFileDialog::resizeEvent(QResizeEvent *event) {
-  QDialog::resizeEvent(event);
-  elidePath();
-}
-
-void LoadFileDialog::elidePath() {
-  const QString heading = tr("Load file %1 &as");
-  QString plain = heading;
-  plain.remove(QLatin1Char('&'));
-  const QFontMetrics metrics(heading_->font());
-  const int room = heading_->contentsRect().width() -
-                   metrics.horizontalAdvance(plain.arg(QString()));
-  QString shown = metrics.elidedText(path_, Qt::ElideMiddle, std::max(0, room));
-  // An ampersand in the path is text, not the heading's shortcut.
-  shown.replace(QLatin1Char('&'), QStringLiteral("&&"));
-  heading_->setText(heading.arg(shown));
+  // Keep the user's width and the format list in place when possible. On a
+  // small display the expanded dialog may need to move up to keep OK in reach.
+  if (isVisible() && changingMode && !isMaximized()) {
+    // Dropping the placement form and its note lowers the minimum height.
+    // Recompute it before resize() clamps the new size to the previous one.
+    layout()->activate();
+    const auto room = screen()->availableGeometry();
+    const auto wanted = fitToScreen(sizeHint(), room.size());
+    resize(width(), wanted.height());
+    if (frameGeometry().bottom() > room.bottom())
+      move(x(),
+           std::max(room.top(), room.bottom() - frameGeometry().height() + 1));
+  }
 }
 
 QString LoadFileDialog::identification() const {

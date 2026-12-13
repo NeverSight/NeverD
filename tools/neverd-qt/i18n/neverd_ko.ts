@@ -4835,8 +4835,8 @@ Target %1</source>
         <translation>새 파일 불러오기</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>%1 파일을 다음 형식으로 불러오기(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>불러올 형식(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

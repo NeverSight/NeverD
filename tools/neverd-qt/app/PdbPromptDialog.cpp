@@ -11,6 +11,8 @@
 #include "PdbPromptDialog.h"
 
 #include "../Config.h"
+#include "ElidedLabel.h"
+#include "LoadHeading.h"
 #include "Session.h"
 #include "SymbolDownload.h"
 #include "Theme.h"
@@ -21,7 +23,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontMetrics>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
@@ -38,25 +39,6 @@ namespace {
 /// The host of Microsoft's public symbol server, which the question names
 /// as IDA does.
 constexpr char MicrosoftServerHost[] = "msdl.microsoft.com";
-
-/// The whole of a line that is elided to fit.
-constexpr char WholeText[] = "wholeText";
-
-/// Elide the middle of \p label's whole text to the room it has.
-void elideToFit(QLabel *label) {
-  const QFontMetrics metrics(label->font());
-  label->setText(
-      metrics.elidedText(label->property(WholeText).toString(), Qt::ElideMiddle,
-                         std::max(0, label->contentsRect().width())));
-}
-
-/// A line that shows the middle of a path elided and the whole of it in its
-/// tooltip, and takes the width the dialog gives it.
-void setElided(QLabel *label, const QString &text) {
-  label->setProperty(WholeText, text);
-  label->setToolTip(text);
-  elideToFit(label);
-}
 
 QLabel *line(QWidget *parent, const char *name) {
   auto *label = new QLabel(parent);
@@ -88,41 +70,50 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
 
   // What the input names, where a copy is, and what to do: each a group of
   // lines, apart from the next.
-  auto *heading = line(this, "heading");
-  heading->setText(
-      tr("The input file was linked with debug information stored here:"));
-  layout->addWidget(heading);
-  recorded_ = line(this, "recorded");
-  recorded_->setWordWrap(false);
-  recorded_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-  recorded_->setFont(Theme::instance().codeFont());
-  setElided(recorded_, reference_.value("recorded").toString());
-  layout->addWidget(recorded_);
-  layout->addSpacing(
-      ::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+  auto *lines = layout;
+  const auto recorded = reference_.value("recorded").toString();
+  const auto file = reference_.value("file").toString();
+  if (!recorded.isEmpty() || !file.isEmpty()) {
+    auto *source = new ElidedLabel(this);
+    source->setObjectName(QStringLiteral("recorded"));
+    if (recorded.isEmpty()) {
+      // No recorded location: identify the file without an empty path row.
+      source->setFullText(file);
+      lines = addLoadHeading(*layout, *source, QStringLiteral("symbol_file"));
+    } else {
+      auto *heading = line(this, "heading");
+      heading->setText(
+          tr("The input file was linked with debug information stored here:"));
+      lines = addLoadHeading(*layout, *heading, QStringLiteral("symbol_file"));
+      source->setFont(Theme::defaultCodeFont());
+      source->setProperty("statusLine", true);
+      source->setAlignment(heading->alignment());
+      source->setFullText(recorded);
+      lines->addWidget(source);
+    }
+    lines->addSpacing(
+        ::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+  }
 
   where_ = line(this, "where");
-  layout->addWidget(where_);
-  path_ = line(this, "path");
-  path_->setWordWrap(false);
-  path_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  lines->addWidget(where_);
+  path_ = new ElidedLabel(this);
+  path_->setObjectName(QStringLiteral("path"));
   path_->setProperty("statusLine", true);
-  layout->addWidget(path_);
+  lines->addWidget(path_);
   progress_ = new QProgressBar(this);
   progress_->setObjectName(QStringLiteral("progress"));
   progress_->setTextVisible(false);
   progress_->setFixedHeight(
       ::neverd::limits::gui_config::kPdbPromptDialogProgressHeight);
-  layout->addWidget(progress_);
+  lines->addWidget(progress_);
   detail_ = line(this, "detail");
   detail_->setProperty("statusLine", true);
-  layout->addWidget(detail_);
-  layout->addSpacing(
-      ::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+  lines->addWidget(detail_);
+  lines->addSpacing(::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
   question_ = line(this, "question");
-  layout->addWidget(question_);
-  layout->addSpacing(
-      ::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
+  lines->addWidget(question_);
+  lines->addSpacing(::neverd::limits::gui_config::kPdbPromptDialogGroupSpacing);
 
   buttons_ = new QDialogButtonBox(this);
   buttons_->setCenterButtons(true);
@@ -338,14 +329,8 @@ void PdbPromptDialog::reject() {
 }
 
 void PdbPromptDialog::showPath(const QString &text) {
-  setElided(path_, QDir::toNativeSeparators(text));
+  path_->setFullText(QDir::toNativeSeparators(text));
   path_->show();
-}
-
-void PdbPromptDialog::resizeEvent(QResizeEvent *event) {
-  QDialog::resizeEvent(event);
-  elideToFit(recorded_);
-  elideToFit(path_);
 }
 
 void PdbPromptDialog::keyPressEvent(QKeyEvent *event) {

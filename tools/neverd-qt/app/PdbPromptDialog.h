@@ -25,6 +25,7 @@ class QPushButton;
 
 namespace neverd::gui {
 
+class ElidedLabel;
 class Session;
 class SymbolDownload;
 
@@ -46,7 +47,6 @@ public:
 
 protected:
   void keyPressEvent(QKeyEvent *event) override;
-  void resizeEvent(QResizeEvent *event) override;
 
 private:
   /// Where the copy is, or that none is, and the question to answer.
@@ -73,7 +73,8 @@ private:
   QJsonObject reference_;
   QJsonObject choice_;
   SymbolDownload *download_;
-  QLabel *recorded_, *where_, *path_, *question_, *detail_;
+  QLabel *where_, *question_, *detail_;
+  ElidedLabel *path_;
   QProgressBar *progress_;
   QDialogButtonBox *buttons_;
   QPushButton *yes_, *no_, *cancel_, *retry_, *browse_;

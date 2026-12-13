@@ -1185,6 +1185,24 @@ replacement and deletion with Cancel as the default.
   Keep the visible / total count beside Close and the same query when
   switching. Check a narrow window, RTL and zero results.
 
+### Opening a file and answering load questions
+
+- Put the file name above its quieter parent folder. Elide the lines
+  independently, keep the full path on the name, and put the access key on
+  **Load as**, never on a string assembled from the path. Check long names,
+  a bare file name, a literal ampersand, and right-to-left text.
+- A processor stated by a header is a fact, not a choice. Use its translated
+  tree label and short code in a single summary. Show the full processor list
+  and the placement form for **Binary file**. Keep existing values on a round
+  trip. Leave the ARM/Thumb field available where it applies. Check a row that
+  cannot load, and switch formats by mouse and keyboard on a small screen.
+- Use one small leading glyph and a medium-weight question, not a colored
+  banner. Align supporting text with the question. Use the symbols, DWARF,
+  MAP and PDB glyphs; reserve the warning triangle for a mismatch and keep
+  **No** as its default. Paths elide in the middle, sample names at the end.
+  Keep full details accessible. Never leave an empty path line in a PDB
+  question when only the file name is available.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should
