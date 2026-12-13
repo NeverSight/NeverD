@@ -9433,6 +9433,18 @@ TEST(HighControlFlowSemantics, ASharedKernelWarningKeepsOneTableEntry) {
               assign(0x1008, 1, 5), Event, result(0x1024, local(1))};
     duplicateSmallReturnTails(F.Body);
     EXPECT_EQ(countKind(F, StmtKind::Call), Id == Intrinsic::None ? 2u : 1u);
+
+    // A nested exit can also copy the statements it skips to each
+    // remaining arm, independently of return-tail duplication.
+    HighStmt Outer;
+    Outer.Kind = StmtKind::If;
+    Outer.Addr = 0x1000;
+    Outer.Cond = local(0);
+    Outer.Body = {conditional(0x1008, 0x1030), assign(0x1014, 1, 10)};
+    F.Body = {assign(0x0ff0, 1, 0), conditional(0x0ff8, 0x1030), Outer, Event,
+              result(0x1030, local(1))};
+    reduceSingleUseGotos(F.Body, true);
+    EXPECT_EQ(countKind(F, StmtKind::Call), Id == Intrinsic::None ? 2u : 1u);
   }
 }
 

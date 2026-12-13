@@ -585,11 +585,19 @@ static bool isTailValue(const HighExpr &E, unsigned Depth = 0) {
   }
 }
 
+// A linked kernel site has a physical identity. In particular,
+// duplicating WARN_ONCE gives each incoming path a separate done bit.
+static bool requiresSingleOccurrence(const HighExpr &E) {
+  return E.IntrinsicId == Intrinsic::X86LinuxWarn ||
+         E.IntrinsicId == Intrinsic::X86LinuxJumpLabel ||
+         (E.SourceCallHint &&
+          E.SourceCallHint->requiresUniqueSourceOccurrence());
+}
+
 static bool hasUniqueCallOccurrence(const ExprPtr &Expression) {
   if (!Expression)
     return false;
-  if (Expression->SourceCallHint &&
-      Expression->SourceCallHint->requiresUniqueSourceOccurrence())
+  if (requiresSingleOccurrence(*Expression))
     return true;
   bool Found = false;
   Expression->forEachChildExpr(
@@ -601,13 +609,8 @@ static bool hasUniqueCallOccurrence(const ExprPtr &Expression) {
 // one native occurrence cannot: its publication owner still requires one
 // source evaluation, including after both return-tail and jump-tail copying.
 static bool isDuplicableTailCall(const HighExpr &Call) {
-  // A linked kernel site has a physical identity. In particular,
-  // duplicating WARN_ONCE gives each incoming path a separate done bit.
   return Call.Kind == ExprKind::Call && Call.IntrinsicOutputs.empty() &&
-         Call.IntrinsicId != Intrinsic::X86LinuxWarn &&
-         Call.IntrinsicId != Intrinsic::X86LinuxJumpLabel &&
-         (!Call.SourceCallHint ||
-          !Call.SourceCallHint->requiresUniqueSourceOccurrence()) &&
+         !requiresSingleOccurrence(Call) &&
          std::all_of(Call.Operands.begin(), Call.Operands.end(),
                      [](const ExprPtr &Op) { return Op && isTailValue(*Op); });
 }

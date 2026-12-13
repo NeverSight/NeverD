@@ -17954,7 +17954,15 @@ frame, including branches back to its start from inside the partition.
 A call to that symbol, an unrelated parent, or fallthrough alone does not
 grant the same ownership. Duplicate local parent names require a unique
 match in the same ELF STT_FILE group. NeverD does not copy a shared
-WARN_ONCE into separate return paths: each copy would have its own flag.
+WARN_ONCE into separate return paths or nested exits: each copy would
+have its own flag.
+
+For a linked i386 tracepoint the static-call trampoline takes the listener
+data in EAX even when the default iterator overwrites it. The key, tagged
+jump, tracepoint fields and iterator must agree. A matching frame and first
+guarded dispatch establish the incoming EDX/ECX views and consecutive stack
+words. A wide event argument can leave ECX unused. Never bind from the
+trampoline name or the number of source parameters alone.
 
 Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier

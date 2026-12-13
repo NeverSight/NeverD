@@ -40,6 +40,7 @@
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -4948,6 +4949,95 @@ TEST(X86LinuxKernelSource, PrintkKeepsItsResultAndFirstRegisterFormat) {
         }
     EXPECT_TRUE(Found);
   });
+}
+
+TEST(X86LinuxKernelSource, TraceIteratorChecksDataAndStackBeforeBinding) {
+  // EAX is callback data even though the default iterator overwrites it.
+  // The first event argument is in EDX; the wide second argument spills,
+  // leaving ECX unused. A stack count alone cannot recover this layout.
+  for (bool Thunk : {false, true}) {
+    SCOPED_TRACE(Thunk);
+    std::vector<uint8_t> B = {0xb8, 11, 0, 0, 0,    0xba, 22, 0,    0,  0,
+                              0xb9, 99, 0, 0, 0,    0x6a, 44, 0x6a, 33, 0xe8,
+                              4,    0,  0, 0, 0x83, 0xc4, 8,  0xc3};
+    const auto T = B.size();
+    B.insert(B.end(), {0xe9, 3, 0, 0, 0, 0x0f, 0xb9, 0xcc});
+    const auto F = B.size();
+    B.insert(B.end(), {0x55, 0x89, 0xe5, 0x53,
+                       0x56, // frame, save EBX, ESI
+                       0x8b, 0x1d, 0x20, 0x20,
+                       0,    0, // tracepoint.funcs
+                       0x85, 0xdb, 0x74, uint8_t(Thunk ? 21 : 18), // guard
+                       0x89, 0xd6, 0x8b, 0x0b,
+                       0x8b, 0x43, 4, // ESI=EDX, ECX=fn, EAX=data
+                       0xff, 0x75, 12,   0xff,
+                       0x75, 8}); // two stack words
+    if (Thunk)
+      B.insert(B.end(), {0xe8, 9, 0, 0, 0});
+    else
+      B.insert(B.end(), {0xff, 0xd1});
+    B.insert(B.end(), {0x83, 0xc4, 8, 0x5e, 0x5b, 0x31, 0xc0, 0x5d, 0xc3});
+    const auto Size = B.size() - F;
+    if (Thunk)
+      B.insert(B.end(), {0xff, 0xe1});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(B));
+    markLinkedKernel(I);
+    I.Symbols.front().Size = T;
+    I.addSymbol("__static_call_text_start", Entry + T, 0, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("__SCT__tp_func_example", Entry + T, 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("__traceiter_example", Entry + F, Size, true).Origin =
+        NameOrigin::Stated;
+    if (Thunk)
+      I.addSymbol("__x86_indirect_thunk_ecx", Entry + F + Size, 0, false)
+          .Origin = NameOrigin::Stated;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Size = Data.FileSz = 40;
+    Data.Data.resize(Data.Size);
+    const auto Write = [&](unsigned At, unsigned V) {
+      llvm::support::endian::write32le(Data.Data.data() + At, V);
+    };
+    Write(12, Data.VA + 36);
+    Write(16, Entry + T);
+    Write(20, Entry + F);
+    Write(36, Entry + F);
+    I.addSymbol("__tracepoint_example", Data.VA, 36, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("__SCK__tp_func_example", Data.VA + 36, 4, false).Origin =
+        NameOrigin::Stated;
+    I.Segments.push_back(std::move(Data));
+    checkKernelProjection(I, [&](const MedFunc &Body, llvm::StringRef Text) {
+      ASSERT_EQ(Body.CallInfos.size(), 1u);
+      EXPECT_EQ(Body.CallInfos.front().Args.size(), 4u);
+      EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+      llvm::SmallVector<llvm::StringRef> Lines;
+      Text.split(Lines, '\n');
+      unsigned Calls = 0;
+      for (auto L : Lines)
+        if (L.starts_with(" ") && L.contains("__SCT__tp_func_example(")) {
+          ++Calls;
+          EXPECT_EQ(L.count(','), 3u) << Text.str();
+          EXPECT_FALSE(L.contains("0x63")) << Text.str();
+        }
+      EXPECT_EQ(Calls, 1u);
+    });
+    const auto Inventory = x86LinuxCalls(I);
+    const auto It = Inventory->Direct.find(Entry + T);
+    ASSERT_NE(It, Inventory->Direct.end());
+    const auto &Args = It->second.Arguments.Parameters;
+    ASSERT_EQ(Args.size(), 4u);
+    EXPECT_EQ(Args[0].Register, x86reg::RAX);
+    EXPECT_EQ(Args[1].Register, x86reg::RDX);
+    EXPECT_EQ(Args[2].StackOffset, 4);
+    EXPECT_EQ(Args[3].StackOffset, 8);
+    // Names and the jump alone are insufficient when the static key
+    // identifies a different initial implementation.
+    I.Segments.back().Data[36] ^= 1;
+    EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + T));
+  }
 }
 
 TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {

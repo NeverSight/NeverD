@@ -12,6 +12,7 @@
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 
 #include "neverd/Limits.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -27,6 +28,7 @@
 #include "llvm/Support/Endian.h"
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <iterator>
 
@@ -162,6 +164,224 @@ X86LinuxCall registers(std::initializer_list<uint64_t> Inputs,
   return Call;
 }
 
+// include/linux/tracepoint.h: static_call(tp_func_NAME)(__data, args).
+// The iterator replaces __data when there are multiple listeners. Its
+// ordinary live-ins therefore cannot prove the trampoline's first word.
+struct TracePoint {
+  const Symbol *Site = nullptr;
+  const Symbol *Key = nullptr;
+  const Symbol *Iterator = nullptr;
+  const Symbol *Trampoline = nullptr;
+  bool Ambiguous = false;
+};
+
+struct I386TracePoints {
+  llvm::DenseMap<llvm::StringRef, TracePoint> Names;
+  llvm::DenseMap<va_t, llvm::StringRef> IndirectThunks;
+  va_t Probe = InvalidVA;
+
+  void collect(const Symbol &S) {
+    llvm::StringRef Name = S.Name;
+    const Symbol *TracePoint::*Field;
+    // Per-register labels inside the thunk array are STT_NOTYPE.
+    if ((S.IsFunc || !S.Size) && Name.consume_front("__x86_indirect_thunk_")) {
+      IndirectThunks.try_emplace(S.Addr, Name);
+      return;
+    }
+    if (S.IsFunc && Name == "__fentry__") {
+      Probe = S.Addr;
+      return;
+    }
+    if (S.IsFunc && Name.consume_front("__SCT__tp_func_"))
+      Field = &TracePoint::Trampoline;
+    else if (S.IsFunc && Name.consume_front("__traceiter_"))
+      Field = &TracePoint::Iterator;
+    else if (!S.IsFunc && Name.consume_front("__SCK__tp_func_"))
+      Field = &TracePoint::Key;
+    else if (!S.IsFunc && Name.consume_front("__tracepoint_"))
+      Field = &TracePoint::Site;
+    else
+      return;
+    auto &T = Names[Name];
+    T.Ambiguous |= T.*Field != nullptr;
+    T.*Field = &S;
+  }
+};
+
+// Reject a trampoline pointing at another implementation, including a
+// patched site. Check all three static-call pointers in struct tracepoint,
+// not just a same-named pair of functions.
+bool linkedTracePoint(const BinaryImage &Image, const TracePoint &T) {
+  if (T.Ambiguous || !T.Site || !T.Trampoline || !T.Iterator || !T.Key ||
+      T.Site->Size != 36 || T.Trampoline->Size != 8 || T.Key->Size < 4 ||
+      !T.Iterator->Size ||
+      T.Iterator->Size > limits::kMaxCallSetupStackProofWork ||
+      !Image.isCodeRange(T.Trampoline->Addr, 8) ||
+      !Image.isCodeRange(T.Iterator->Addr, T.Iterator->Size) ||
+      !Image.isDataAddress(T.Site->Addr) || !Image.isDataAddress(T.Key->Addr) ||
+      Image.hasBytePatchIn(T.Trampoline->Addr, 8) ||
+      Image.hasBytePatchIn(T.Iterator->Addr, T.Iterator->Size) ||
+      Image.hasBytePatchIn(T.Site->Addr, T.Site->Size) ||
+      Image.hasBytePatchIn(T.Key->Addr, 4))
+    return false;
+  using llvm::support::endian::read32le;
+  const auto *Site = Image.readVA(T.Site->Addr, T.Site->Size);
+  const auto *Key = Image.readVA(T.Key->Addr, 4);
+  const auto *Jump = Image.readVA(T.Trampoline->Addr, 8);
+  if (!Site || !Key || !Jump || read32le(Site + 12) != T.Key->Addr ||
+      read32le(Site + 16) != T.Trampoline->Addr ||
+      read32le(Site + 20) != T.Iterator->Addr ||
+      read32le(Key) != T.Iterator->Addr || Jump[0] != 0xe9 || Jump[5] != 0x0f ||
+      Jump[6] != 0xb9 || Jump[7] != 0xcc)
+    return false;
+  return uint32_t(T.Trampoline->Addr + 5 + read32le(Jump + 1)) ==
+         T.Iterator->Addr;
+}
+
+// Prove the physical event words on the straight-line first dispatch.
+// On i386 a wide event argument can leave ECX unused and consume two
+// stack words; neither a C arity nor a contiguous regparm prefix suffices.
+std::optional<X86LinuxCall> traceDispatch(const BinaryImage &Image,
+                                          Decoder &Dec, const TracePoint &T,
+                                          const I386TracePoints &Trace) {
+  const auto Entry = T.Iterator->Addr;
+  const auto Size = T.Iterator->Size;
+  const auto *P = Image.readVA(Entry, Size);
+  if (!P || Size < 3)
+    return std::nullopt;
+  size_t I = 0;
+  if (P[0] == 0xe8) {
+    if (Size < 8 ||
+        uint32_t(Entry + 5 + llvm::support::endian::read32le(P + 1)) !=
+            Trace.Probe)
+      return std::nullopt;
+    I = 5;
+  }
+  if (P[I] != 0x55 || P[I + 1] != 0x89 || P[I + 2] != 0xe5)
+    return std::nullopt;
+  I += 3;
+  std::array<uint16_t, limits::kMaxCallArgs> Stack{};
+  unsigned Slots = 0;
+  uint16_t DX = 0, CX = 0;
+  uint32_t Defined = 0;
+  x86_reg Functions = X86_REG_INVALID, Callback = X86_REG_INVALID;
+  bool Data = false;
+  va_t Exit = 0;
+  while (I < Size) {
+    DecodedInsn Inst;
+    if (!Dec.decodeOne(P + I, Size - I, Entry + I, Inst))
+      return std::nullopt;
+    I += Inst.Size;
+    const auto &X = Inst.Raw->detail->x86;
+    switch (Inst.Id) {
+    case X86_INS_CALL: {
+      if (!Data || !Callback || Exit < Entry + I || Exit >= Entry + Size ||
+          (!DX && CX) || (!DX && !Slots) || X.op_count != 1)
+        return std::nullopt;
+      const auto &Target = X.operands[0];
+      if (Target.type == X86_OP_IMM) {
+        const auto Addr = uint32_t(Target.imm);
+        const auto Reg = mapCapstoneReg(Callback);
+        if (!Trace.IndirectThunks.lookup(Addr).equals_insensitive(
+                getX86RegName(Reg.Offset, 4)) ||
+            !Image.isCodeAddress(Addr) || Image.functionHasBytePatch(Addr))
+          return std::nullopt;
+      } else if (Target.type != X86_OP_REG || Target.reg != Callback)
+        return std::nullopt;
+      X86LinuxCall ABI = registers({RAX}, RAX, Volatile);
+      auto &Params = ABI.Arguments.Parameters;
+      if (DX)
+        Params.push_back({SourceABICarrierKind::IntegerRegister, RDX, 0, DX});
+      if (CX)
+        Params.push_back({SourceABICarrierKind::IntegerRegister, RCX, 0, CX});
+      if (Params.size() + Slots > limits::kMaxCallArgs)
+        return std::nullopt;
+      for (unsigned J = 0; J < Slots; ++J) {
+        if (!Stack[J])
+          return std::nullopt;
+        Params.push_back(
+            {SourceABICarrierKind::Stack, 0, 4 * (J + 1), Stack[J]});
+      }
+      return ABI;
+    }
+    case X86_INS_JE:
+      if (!Functions || Exit || X.op_count != 1 ||
+          X.operands[0].type != X86_OP_IMM)
+        return std::nullopt;
+      Exit = uint32_t(X.operands[0].imm);
+      continue;
+    case X86_INS_MOV:
+    case X86_INS_MOVZX:
+    case X86_INS_MOVSX:
+    case X86_INS_PUSH:
+    case X86_INS_ADD:
+    case X86_INS_SUB:
+    case X86_INS_LEA:
+    case X86_INS_TEST:
+    case X86_INS_NOP:
+      break;
+    default:
+      return std::nullopt;
+    }
+    // The first dispatch must actually load funcs, func and data.
+    // A direct call to a different helper is not the callback.
+    const auto &Dst = X.operands[0];
+    if (Dst.type == X86_OP_REG && (Dst.access & CS_AC_WRITE)) {
+      if (Dst.reg == X86_REG_EAX)
+        Data = false;
+      if (Dst.reg == Callback)
+        Callback = X86_REG_INVALID;
+    }
+    for (const auto &O : llvm::ArrayRef(X.operands, X.op_count)) {
+      if (O.type != X86_OP_MEM)
+        continue;
+      const auto &M = O.mem;
+      if (Inst.Id == X86_INS_MOV && Dst.type == X86_OP_REG && O.size == 4 &&
+          M.segment == X86_REG_INVALID && M.index == X86_REG_INVALID) {
+        if (!Exit && M.base == X86_REG_INVALID &&
+            uint32_t(M.disp) == T.Site->Addr + 32)
+          Functions = Dst.reg;
+        if (Exit && M.base == Functions) {
+          if (!M.disp)
+            Callback = Dst.reg;
+          if (M.disp == 4 && Dst.reg == X86_REG_EAX)
+            Data = true;
+        }
+      }
+      if (M.base != X86_REG_EBP || M.disp < 0)
+        continue;
+      if (M.index != X86_REG_INVALID || M.disp < 8 || M.disp % 4 ||
+          M.disp / 4 - 2 >= limits::kMaxCallArgs || O.access != CS_AC_READ ||
+          Inst.Id == X86_INS_LEA || O.size > 4)
+        return std::nullopt;
+      const unsigned Slot = M.disp / 4 - 2;
+      Stack[Slot] = std::max<uint16_t>(Stack[Slot], O.size);
+      Slots = std::max(Slots, Slot + 1);
+    }
+    cs_regs Read, Written;
+    uint8_t NR, NW;
+    if (cs_regs_access(Dec.getHandle(), Inst.Raw, Read, &NR, Written, &NW) !=
+        CS_ERR_OK)
+      return std::nullopt;
+    for (auto R : llvm::ArrayRef(Read, NR)) {
+      const auto Reg = mapCapstoneReg(static_cast<x86_reg>(R));
+      if ((Reg.Offset == RDX || Reg.Offset == RCX) &&
+          !(Defined & family(Reg.Offset))) {
+        auto &Width = Reg.Offset == RDX ? DX : CX;
+        Width = std::max(Width, Reg.Size);
+      }
+    }
+    for (auto R : llvm::ArrayRef(Written, NW)) {
+      const auto Reg = mapCapstoneReg(static_cast<x86_reg>(R));
+      if (Reg.Offset == RBP)
+        return std::nullopt;
+      if (Reg.Offset == RDX || Reg.Offset == RCX)
+        Defined |= family(Reg.Offset);
+    }
+  }
+  return std::nullopt;
+}
+
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
                                                   const Symbol &S) {
   const auto Target = S.Addr;
@@ -262,6 +482,11 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
       continue;
     const auto It = Selected.find(S.Addr);
     if (It == Selected.end())
+      continue;
+    // The start marker shares the first trampoline's address, not
+    // its function identity. An actual competing definition still wins.
+    if (!S.IsFunc && !S.Size && S.Name == "__static_call_text_start" &&
+        llvm::StringRef(It->second->Name).starts_with("__SCT__tp_func_"))
       continue;
     if (It->second != &S) {
       Calls.Direct.erase(S.Addr);
@@ -482,11 +707,13 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     return !S.IsFunc && !S.IsSection && S.Origin == NameOrigin::Stated &&
            S.Name == "phys_initrd_start" && S.Size == 8;
   });
+  I386TracePoints Trace;
   const Symbol *Apic = nullptr, *Default = nullptr, *Read = nullptr;
   SelectedSymbols Selected;
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
+    Trace.collect(S);
     if (!S.IsFunc &&
         !llvm::StringRef(S.Name).starts_with("__put_user_nocheck_")) {
       if (S.Name == "apic")
@@ -524,6 +751,20 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       Calls->Direct.try_emplace(S.Addr, std::move(*ABI));
     if (Pair)
       Calls->Pairs.insert(S.Addr);
+  }
+  if (!Trace.Names.empty()) {
+    if (Trace.Probe != InvalidVA && !isX86LinuxPlainReturn(Image, Trace.Probe))
+      Trace.Probe = InvalidVA;
+    Decoder Dec;
+    if (Dec.init(Arch::X86))
+      for (const auto &Item : Trace.Names) {
+        const auto &T = Item.second;
+        if (!linkedTracePoint(Image, T))
+          continue;
+        if (auto ABI = traceDispatch(Image, Dec, T, Trace))
+          if (Selected.try_emplace(T.Trampoline->Addr, T.Trampoline).second)
+            Calls->Direct.try_emplace(T.Trampoline->Addr, std::move(*ABI));
+      }
   }
   discardConflictingAliases(Image, *Calls, Selected);
   if (Apic && Default && Read)
