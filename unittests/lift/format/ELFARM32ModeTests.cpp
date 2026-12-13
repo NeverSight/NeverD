@@ -1428,6 +1428,90 @@ fetch_saved:
   }
 }
 
+// A shared object reaches its own variadic definition through the PLT.
+// The register-only tail call must not forward an invented stack tail.
+// The other call supplies two actual words beyond the register save area.
+TEST_F(ELFARM32ModeTest, OwnPLTVariadicCallsShareOnlyObservedOverflow) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("variadic_plt", R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3
+.eabi_attribute 28, 1
+.text
+.thumb
+.globl report
+.type report,%function
+.thumb_func
+report:
+  sub sp, #8
+  push {r7, lr}
+  sub sp, #8
+  strd r2, r3, [sp, #16]
+  add r2, sp, #16
+  str r2, [sp, #4]
+  bl sink
+  add sp, #8
+  pop.w {r7, lr}
+  add sp, #8
+  bx lr
+.size report, .-report
+.globl short_call
+.type short_call,%function
+.thumb_func
+short_call:
+  movs r1, #2
+  movs r2, #17
+  movs r3, #23
+  vmov d0, r2, r3
+  b.w report
+.size short_call, .-short_call
+.globl long_call
+.type long_call,%function
+.thumb_func
+long_call:
+  push {r7, lr}
+  sub sp, #8
+  movs r1, #56
+  movs r2, #32
+  strd r2, r1, [sp]
+  movs r1, #4
+  movs r2, #17
+  movs r3, #23
+  bl report
+  add sp, #8
+  pop {r7, pc}
+.size long_call, .-long_call
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto Output = tmpFile("variadic-output.c");
+    std::vector<std::string> Args{"decompile", "-o", Output.string(),
+                                  tmpFile("variadic_plt.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    std::ifstream Input(Output);
+    const std::string Code(std::istreambuf_iterator<char>(Input), {});
+    EXPECT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
+    EXPECT_EQ(Code.find("neverd.not-decompiled"), std::string::npos) << Code;
+    EXPECT_NE(Code.find(LLVM ? "short_call(uint32_t arg0) {"
+                             : "short_call(int32_t arg0) {"),
+              std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("report(arg0, 2, 0x11, 0x17, 0, 0)"), std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("report(arg0, 4, 0x11, 0x17, 0x20, 0x38)"),
+              std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("var_0 = arg4;"), std::string::npos) << Code;
+    EXPECT_NE(Code.find("var_4 = arg5;"), std::string::npos) << Code;
+  }
+}
+
 // Use both result words, including mantissa bits that an integer conversion
 // would lose. The base PCS passes ldexp's exponent after a pair of words.
 // AAPCS-VFP gives the exponent r0 and takes the double from d0.

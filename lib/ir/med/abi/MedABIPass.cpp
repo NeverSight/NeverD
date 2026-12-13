@@ -1913,10 +1913,11 @@ void recoverCallAbi(
       const bool UseExternalArity =
           !SEHStackCall && ExternalArity.has_value() &&
           (IsDirectImport || IsRelocExtern || CalleeRegArgs < 0);
-      // A function-pointer variable borrows its initial routine's argument
-      // contract, including whether its total-arity summary is only an open
-      // recovery bound. It still retains its runtime target.
-      const va_t VariadicEntry = CI.IsIndirect ? VariableEntry : CI.TargetAddr;
+      // A PLT stub and a function-pointer variable borrow the local
+      // routine's argument counts above. Its variadic bit tells us whether
+      // that same total is only an open bound. Keep the runtime target.
+      const va_t VariadicEntry =
+          UseVariableArity || CI.IsIndirect ? VariableEntry : CI.TargetAddr;
       bool OpenVariadicArity = false;
       if (VariadicEntry != InvalidVA && !UseExternalArity && CalleeIsVariadic)
         if (const auto VIt = CalleeIsVariadic->find(VariadicEntry);
@@ -3706,8 +3707,13 @@ void recoverCallAbi(
       // prefix with no vector inputs. Missing omitted-callee FP metadata
       // cannot turn residual vector state into another argument. A count-only
       // or unknown vector contract (-1) still uses the ordinary recovery.
+      // AAPCS32 uses the base convention for every variadic call, even
+      // in a VFP image. A live D register can be the very value already
+      // passed in a pair of core registers, not another argument.
+      const bool BaseVariadic = TheArch == Arch::ARM && OpenVariadicArity;
       const bool NoVectorArguments =
-          SummarizedIntegerOperands && Op.CalleeVectorArgs == 0;
+          BaseVariadic ||
+          (SummarizedIntegerOperands && Op.CalleeVectorArgs == 0);
       if (RegArgsApply && !FPParamRegs.empty() && DarwinVarArgBase < 0 &&
           !CoreRegisterFloats && !HeaderVariadic &&
           !SummarizedVariadicVectors && !NoVectorArguments) {
@@ -4335,6 +4341,12 @@ void recoverCallAbi(
                                        K >= Op.CalleeRegisterArgs &&
                                        K < StackArgBase;
         const bool Gap = !FoundMask[K] || SummarizedPadding;
+        // An open bound does not prove a stack argument beyond an empty
+        // word. Only an odd slot can be skipped to align a double word.
+        // A later store past any other gap belongs to the caller's frame.
+        if (BaseVariadic && Gap && K >= StackArgBase &&
+            (K - StackArgBase) % 2 == 0)
+          break;
         // A register position the callee does not read ends nothing where its
         // known arity continues on the stack: a callee with no integer register
         // argument (a long double, a record passed in memory, a tenth double)
@@ -5272,7 +5284,9 @@ void recoverCallAbi(
 }
 
 void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
-                             BinaryFormat Fmt, llvm::ArrayRef<Export> Exports) {
+                             BinaryFormat Fmt, llvm::ArrayRef<Export> Exports,
+                             const BinaryImage *Img,
+                             const std::map<va_t, va_t> *ArgumentSources) {
   const auto &TRI = getTargetRegInfo(TheArch);
   // Darwin AArch64 passes EVERY variadic argument on the stack (no register
   // save area, no register-passed overflow): the callee's va_start points its
@@ -5315,10 +5329,29 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
                 AddressTakenVariadic.insert(O.Inputs[I].ConstVal);
             }
   }
+  // Group direct calls by the routine providing their argument layout.
+  // A PLT call can supply the widest stack tail even when no instruction
+  // calls the body directly. Leave indirect and prototyped imports alone.
+  std::map<va_t, std::vector<MedCallInfo *>> Calls;
+  for (const auto &Callee : Funcs)
+    if (Callee.IsVariadic && !AddressTakenVariadic.count(Callee.Entry))
+      Calls.try_emplace(Callee.Entry);
+  if (Calls.empty())
+    return;
+  for (auto &MF : Funcs)
+    for (auto &CI : MF.CallInfos) {
+      if (CI.IsIndirect)
+        continue;
+      va_t Entry = CI.TargetAddr;
+      if (Img && !CI.ArgumentsFromPrototype && !CI.SourceCallHint)
+        if (auto Local = importOwnRoutine(*Img, ArgumentSources, Entry))
+          Entry = *Local;
+      if (auto It = Calls.find(Entry); It != Calls.end())
+        It->second.push_back(&CI);
+    }
   for (auto &Callee : Funcs) {
-    if (!Callee.IsVariadic)
-      continue;
-    if (AddressTakenVariadic.count(Callee.Entry))
+    const auto It = Calls.find(Callee.Entry);
+    if (It == Calls.end() || It->second.empty())
       continue;
 
     // The fixed-argument prefix already recovered before this pass.  On the
@@ -5354,13 +5387,8 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
                                 : RegParamCount + Callee.VariadicFixedStackArgs;
 
     int K = 0;
-    for (const auto &MF : Funcs)
-      for (const auto &CI : MF.CallInfos)
-        if (!CI.IsIndirect && CI.TargetAddr == Callee.Entry) {
-          int Overflow = static_cast<int>(CI.Args.size()) - FixedPrefix;
-          if (Overflow > K)
-            K = Overflow;
-        }
+    for (const auto *CI : It->second)
+      K = std::max(K, static_cast<int>(CI->Args.size()) - FixedPrefix);
     if (K <= 0)
       continue; // every vararg fit in registers — the save area suffices
 
@@ -5386,12 +5414,10 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
     // declaration and each call agree (a shorter caller zero-fills the unread
     // trailing overflow slots).
     const int Arity = FixedPrefix + K;
-    for (auto &MF : Funcs)
-      for (auto &CI : MF.CallInfos)
-        if (!CI.IsIndirect && CI.TargetAddr == Callee.Entry)
-          while (static_cast<int>(CI.Args.size()) < Arity)
-            CI.Args.push_back(
-                MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize)));
+    for (auto *CI : It->second)
+      while (static_cast<int>(CI->Args.size()) < Arity)
+        CI->Args.push_back(
+            MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize)));
   }
 }
 
