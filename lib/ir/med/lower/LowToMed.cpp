@@ -2953,7 +2953,7 @@ MedFunc LowToMedConverter::convertFunction(
     }
 
     // The x86 lifter's PUSHF and the ARM lifter's MRS of APSR.
-    foldMachineFlagsIntoStatusImages(Func);
+    foldMachineFlagsIntoStatusImages(Func, NextVarId);
     debugVerifyMedFunc(Func, "foldMachineFlagsIntoStatusImages");
 
     // Model a call's floating-point/vector return (x86-64 returns it in XMM0, a

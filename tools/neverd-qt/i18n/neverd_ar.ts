@@ -2954,6 +2954,14 @@ Double-click to go to the declaration.</source>
         <translation>تغيّر %1 بعد أن فتحته مساحة العمل هذه، ربما في NeverD آخر. هل تريد استبدال محتواه الحالي بمشروع مساحة العمل هذه؟</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>تطبيق التوقيعات المرفقة تلقائيًا عند فتح ملف</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>مطابقة التوقيعات من مجلد signature بجانب الملف التنفيذي.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>فتح الملفات الأخرى في مثيل جديد</translation>
     </message>

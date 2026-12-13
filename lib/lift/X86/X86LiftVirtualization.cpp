@@ -12,6 +12,7 @@
 #include "X86LiftDetail.h"
 
 #include "neverd/ir/intrinsics/X86/X86Virtualization.h"
+#include "neverd/lift/X86/X86GuestExchange.h"
 #include "neverd/lift/X86/X86HypercallEncoding.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/lift/X86/X86SnpEncoding.h"
@@ -40,9 +41,7 @@ void writeVmxFlags(X86Lifter::LiftState &S, const NdVar &Flags) {
 void liftX86GuestExchange(X86Lifter::LiftState &S, Intrinsic Id, Arch Target,
                           const cs_x86_op *FarPointer) {
   const uint16_t Word = Target == Arch::X64 ? 8 : 4;
-  constexpr uint64_t Registers[] = {x86reg::RAX, x86reg::RBX, x86reg::RCX,
-                                    x86reg::RDX, x86reg::RSI, x86reg::RDI,
-                                    x86reg::R8,  x86reg::R10};
+  const auto &Registers = X86GuestRegisters;
   auto R = [&](unsigned I) { return NdVar::reg(Registers[I], Word); };
   const auto Result = S.makeTemp(8 * Word);
   if (Id == Intrinsic::X86FarCallImmediate32) {

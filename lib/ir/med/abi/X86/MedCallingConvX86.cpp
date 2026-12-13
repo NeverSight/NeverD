@@ -1482,7 +1482,8 @@ void dropReservingPushes(MedFunc &Func) {
   }
 }
 
-std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func) {
+std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,
+                                                       bool InheritedFrame) {
   std::vector<uint64_t> Registers;
   if (Func.Blocks.empty())
     return Registers;
@@ -1490,13 +1491,17 @@ std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func) {
     // Compilers can give private callees inputs in normally preserved
     // registers. Keep that exact machine carrier in the recovered order;
     // this does not declare an external platform calling convention.
-    if (llvm::none_of(
-            Func.Blocks.front().Ops,
-            [&](const MedOp &Op) { return isEntryLiveInCopy(Op, Register); }) ||
-        !liveInReachesUse(Func, Register, true, true) ||
-        liveInOnlyFeedsScratchImpl(Func, Register, true))
+    if (llvm::none_of(Func.Blocks.front().Ops, [&](const MedOp &Op) {
+          return isEntryLiveInCopy(Op, Register);
+        }))
       continue;
-    Registers.push_back(Register);
+    // An inherited frame adds live forwarded and stored inputs. It does
+    // not replace ordinary uses: a push of [reg] reads the address even
+    // before call recovery has bound the pushed value to an argument.
+    if ((liveInReachesUse(Func, Register, true, true) &&
+         !liveInOnlyFeedsScratchImpl(Func, Register, true)) ||
+        (InheritedFrame && liveInReachesLiveUse(Func, Register)))
+      Registers.push_back(Register);
   }
   return Registers;
 }

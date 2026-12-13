@@ -2742,13 +2742,21 @@ void recoverCallAbi(
           !CI.IsIndirect && !HeaderVariadic && !OpenVariadicArity &&
           CalleeArgs > int(IntParamRegs.size());
       const bool Win64Stack = TheArch == Arch::X64 && Fmt == BinaryFormat::COFF;
+      // The register prefix of an i386 regparm call can end before ECX:
+      // a wide argument which no longer fits starts on the stack.
+      const bool RegparmStack = LocalRegparm && CalleeRegArgs >= 0 &&
+                                CalleeRegArgs <= int(IntParamRegs.size()) &&
+                                CalleeArgs > CalleeRegArgs;
+      const int StackPrefix =
+          RegparmStack ? CalleeRegArgs : int(IntParamRegs.size());
       const bool RecoverStackJoins =
-          (Win64Stack || (TheArch == Arch::ARM && NeedsStackBoundary)) &&
-          !CI.IsIndirect && !CI.ArgumentsInCalleeRegisterOrder &&
-          !Op.SourceCallHint &&
+          (RegparmStack ||
+           ((Win64Stack || (TheArch == Arch::ARM && NeedsStackBoundary)) &&
+            !CI.ArgumentsInCalleeRegisterOrder)) &&
+          !CI.IsIndirect && !Op.SourceCallHint &&
           (!Op.IsTailCall || (TheArch == Arch::ARM && IsTailJump)) &&
           !HeaderVariadic && !OpenVariadicArity && Op.CalleeVectorArgs <= 0 &&
-          !Op.CalleeVectorSlots && CalleeArgs > int(IntParamRegs.size());
+          !Op.CalleeVectorSlots && CalleeArgs > StackPrefix;
       bool StackSetupIncomplete = false;
       std::map<int64_t, CallSetupStackLane> WideStackSlots;
       std::optional<AbiCallContext> StackContext;
@@ -2764,10 +2772,10 @@ void recoverCallAbi(
           NeedsStackBoundary ? &WideStackSlots : nullptr);
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =
-            int64_t(IntParamRegs.size()) +
+            StackPrefix +
             (Item.first - CallLayout.CallStackBase) / CallLayout.SlotBytes;
         return Slot >= CalleeArgs || Slot >= MaxArgs ||
-               (NeedsStackBoundary &&
+               ((NeedsStackBoundary || RegparmStack) &&
                 StackJoins.Nodes[Item.second].Bytes != CallLayout.SlotBytes);
       });
       if (!StackJoins.Slots.empty()) {

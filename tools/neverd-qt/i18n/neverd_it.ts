@@ -2930,6 +2930,14 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>%1 è cambiato dopo l&apos;apertura in quest&apos;area di lavoro, forse in un altro NeverD. Sostituire il contenuto attuale con il progetto di quest&apos;area di lavoro?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Applica automaticamente le firme incluse quando apri un file</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Cerca le firme nella cartella signature accanto al file eseguibile.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Apri gli altri file in una nuova istanza</translation>
     </message>

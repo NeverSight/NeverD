@@ -821,6 +821,10 @@ void Session::sendOpen(const QString &requested, const QString &path,
                       // completion before opting in to an owned SDK snapshot.
                       {"step_discovery", options.analysis},
                       {"write_behind", true}};
+  if (QSettings().value(settings::AutoSignatures).toBool())
+    payload.insert(QStringLiteral("signature_directory"),
+                   QDir(QCoreApplication::applicationDirPath())
+                       .filePath(QStringLiteral("signature")));
   const auto inputSize = QFileInfo(path).size();
   if (options.analysis &&
       inputSize >= ::neverd::limits::gui::kSessionIdleRenderMinimumImageBytes &&
@@ -905,6 +909,11 @@ void Session::sendOpen(const QString &requested, const QString &path,
         store.setValue(settings::RecentOpened, openedAt);
         for (const auto &warning : payload.value("warnings").toArray())
           emit message(warning.toString(), 1);
+        if (const auto matches = payload.value("signature_matches");
+            matches.isDouble())
+          emit message(tr("Signature pack applied: %1 byte matches")
+                           .arg(matches.toInt()),
+                       0);
         const QString fileName = QFileInfo(requested).fileName();
         const QString displayName = formatDisplayName();
         const int functionCount = payload.value("function_count").toInt();

@@ -15,6 +15,7 @@
 #include "../ResourceLimits.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/WithColor.h"
@@ -187,14 +188,17 @@ Expected<int> applyRequestedSignatures(neverd_session_t Sess,
                                        const char *Argv0) {
   int MatchCount = -1;
   if (SigAuto || !SigBase.getValue().empty()) {
-    // --sig-base names the tree; otherwise look for signatures/ next to the
-    // neverd executable, then in the working directory.
+    // Prefer the packaged tree. Retain the old plural paths for existing
+    // installations and source checkouts.
     std::filesystem::path Base = SigBase.getValue();
     if (Base.empty()) {
-      std::error_code EC;
-      auto ExeDir = std::filesystem::canonical(std::filesystem::path(Argv0), EC)
-                        .parent_path();
-      Base = ExeDir / "signatures";
+      static int Anchor;
+      const auto ExeDir =
+          std::filesystem::u8path(sys::fs::getMainExecutable(Argv0, &Anchor))
+              .parent_path();
+      Base = ExeDir / "signature";
+      if (!std::filesystem::exists(Base))
+        Base = ExeDir / "signatures";
       if (!std::filesystem::exists(Base))
         Base = std::filesystem::current_path() / "signatures";
     }

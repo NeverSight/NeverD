@@ -501,7 +501,11 @@ int neverd_apply_signature_file(neverd_session_t s, const char *path) {
   return 0;
 }
 int neverd_auto_apply_signatures(neverd_session_t s, const char *path) {
-  return neverd_apply_signature_file(s, path);
+  if (!std::filesystem::is_directory(std::filesystem::u8path(path))) {
+    session(s)->error = "mock signature directory is missing";
+    return -1;
+  }
+  return 0;
 }
 int neverd_session_analyze(neverd_session_t s) {
   if (session(s)->sourceCacheVMFixture()) {

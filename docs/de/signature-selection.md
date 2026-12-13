@@ -8,6 +8,8 @@
 
 `neverd sigs INPUT --auto --sig-base signatures` wählt Musterdateien aus, bevor deren Cache-Einträge geöffnet, geparst oder gemappt werden. SDK und GUI verwenden dieselbe `SignatureDB`-Auswahl. Explizite Ladevorgänge mit `--sig-file` und `--sig-dir` behalten den vom Aufrufer gewählten Inhalt. Die Verzeichnisauswahl umfasst gewöhnliche `.pat`- und NeverD-`.npat`-Muster, die dieselben Bibliotheksnamen und nummerierten Teile verwenden. Die `.npat`-Dateien tragen explizite Kontextbeschränkungen, die ältere Leser ignorieren; diese behalten daher die gewöhnlichen Pakete.
 
+Die optionale Automatik der Oberfläche verwendet nur `signature/` neben der Programmdatei. Auch die CLI mit `--auto` bevorzugt diesen Pfad und unterstützt weiter `signatures/`. `--sig-base` hat Vorrang. Erkannte Linux-Kernel verwenden `linux-kernel`. Komprimierte x86-Bootabbilder vorher entpacken.
+
 ## Auswahlschritte
 
 1. Abbildformat, Architektur und Zeigerbreite bestimmen das vorhandene Baumverzeichnis `pe`, `elf` oder `macho`.

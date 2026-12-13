@@ -17863,6 +17863,10 @@ VMCALL/VMMCALL retain the six in/out integer registers AX, BX, CX, DX, SI,
 DI at machine width, plus R8 and R10 in long mode. Neither the instruction
 nor the kernel fingerprint selects a KVM or Hyper-V ABI. This projection
 does not model arbitrary monitor state or authorize a continuation binding.
+For a long-mode exchange the C routes capture a missing input at entry only
+when that exact SSA seed still reaches its designated register (including
+the R10:R8 pair). A published C parameter wins. A version after a clobber
+is not a seed, and no additional argument is appended to a known prototype.
 VMGEXIT keeps the SEV exit contract. PVALIDATE publishes EAX and CF from
 one instruction; RMPADJUST publishes EAX. Native EMMS is retained only
 when the kernel uses the physical bank; an owned x87 context still takes
@@ -17901,6 +17905,11 @@ The code32 prefix can perform REP with 32-bit count and indices while its
 completion belongs to the same 64-bit bank as the successor. Control and
 debug register moves use explicit low-word extraction or extension at that
 boundary. A mixed-mode address override the bank cannot express refuses.
+The Xen entry note and proven selector reload also identify the incoming
+EBX start-info pointer. The source routes preserve a physical boot jump,
+not a C call, only when the final target equals the ELF entry, the note
+maps it to this executable section's start and the long-mode block supplies
+a full RSI boot pointer. Otherwise the indirect-target diagnostic remains.
 IRET and RETF consume just the 16 selector bits of each CS or SS slot. The
 slot stride is unchanged; padding left by a selector push is not a read
 of an earlier call's return address.
@@ -17910,6 +17919,15 @@ register argument is unused. Saves and partial-write scratch are not
 evidence of an argument. A recovered call operand that is an entry
 self-copy still names its original parameter, even when EDX:EAX has
 moved to ECX:EDX, a low lane was extended or the operand was pushed.
+For an inherited frame this includes saved registers forwarded to calls
+or stored into objects. These uses supplement the usual address reads: a
+push of a loaded word consumes its address even if the call has not yet
+claimed that stack slot. Stack argument joins start at the proven register
+prefix, even if a wide argument leaves ECX unused. After a loop, equal
+pushes on two arms can establish their shared ESP base relative to the
+call, never an absolute frame offset. A PUSHF joining computed and
+call-clobbered flags selects the respective bit at that read only. Arithmetic
+and branches do not gain a value from that status observation.
 Without a callee summary, distinguish an explicit reload from the entry
 self-copy. A pushed input needs a complete register setup and a store
 to the first outgoing slot after another value took that register. The

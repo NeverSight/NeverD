@@ -2924,6 +2924,14 @@ Double-click to go to the declaration.</source>
         <translation>%1 はこのワークベンチで開いた後に、別の NeverD などで変更されました。現在の内容をこのワークベンチのプロジェクトで置き換えますか？</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>ファイルを開くときに付属のシグネチャを自動適用</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>実行ファイルと同じ場所にある signature フォルダーからシグネチャを照合します。</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>他のファイルを新しいインスタンスで開く</translation>
     </message>

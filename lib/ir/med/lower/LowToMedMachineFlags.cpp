@@ -25,10 +25,12 @@
 
 #include "llvm/ADT/STLExtras.h"
 
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -90,7 +92,7 @@ struct ValueGraph {
     }
   }
 
-  const MedOp *def(const MedVar &V) const {
+  MedOp *def(const MedVar &V) const {
     auto It = Defs.find(keyOf(V));
     return It == Defs.end() ? nullptr : It->second;
   }
@@ -108,7 +110,8 @@ struct ValueGraph {
   /// defined it since its root was entered (the incoming version, or copies
   /// of it), an unmodelled effect left it unspecified, or every path brings
   /// one of those.  ARM's GE flags lie outside its flag range, as registers.
-  bool machineHolds(const MedVar &V, std::set<ValueKey> &Seen) const {
+  bool machineHolds(const MedVar &V, std::set<ValueKey> &Seen,
+                    bool *HasCallInput) const {
     if (V.Kind == MedVar::Unspecified)
       return true;
     if (V.Kind != MedVar::Flag && V.Kind != MedVar::Reg)
@@ -117,12 +120,24 @@ struct ValueGraph {
       return true;
     if (const MedOp *Op = def(V))
       return Op->Opcode == NdOp::COPY && Op->NumInputs == 1 &&
-             machineHolds(Op->Inputs[0], Seen);
-    if (auto It = PhiDefs.find(keyOf(V)); It != PhiDefs.end())
-      return llvm::all_of(It->second->Args, [&](const auto &Arg) {
-        return machineHolds(Arg.second, Seen);
-      });
-    return V.SSAVer == 0 || MachineFlags.contains(keyOf(V));
+             machineHolds(Op->Inputs[0], Seen, HasCallInput);
+    if (auto It = PhiDefs.find(keyOf(V)); It != PhiDefs.end()) {
+      bool All = true;
+      for (const auto &Arg : It->second->Args) {
+        All &= machineHolds(Arg.second, Seen, HasCallInput);
+        // A mixed PUSHF also needs to know whether a later arm comes
+        // from a call. Do not build shadow PHIs for ordinary flag joins.
+        if (!All && (!HasCallInput || *HasCallInput))
+          return false;
+      }
+      return All;
+    }
+    if (MachineFlags.contains(keyOf(V))) {
+      if (HasCallInput)
+        *HasCallInput = true;
+      return true;
+    }
+    return V.SSAVer == 0;
   }
 
   /// True when flag value \p V is zero on every path.
@@ -196,6 +211,7 @@ std::optional<StatusImage> statusImage(const MedOp &Op) {
 /// Bit`.
 struct FlagTerm {
   MedOp *Merge;
+  MedOp *Extend;
   MedVar Prev;
   MedVar Flag;
   unsigned Bit;
@@ -214,20 +230,139 @@ std::optional<FlagTerm> matchFlagTerm(const ValueGraph &Graph, MedOp &Merge,
   if (!Shift || Shift->Opcode != NdOp::INT_LEFT || Shift->NumInputs != 2 ||
       !Shift->Inputs[1].isConst())
     return std::nullopt;
-  const MedOp *Extend = Graph.def(Shift->Inputs[0]);
+  MedOp *Extend = Graph.def(Shift->Inputs[0]);
   if (!Extend || Extend->Opcode != NdOp::INT_ZEXT || Extend->NumInputs != 1)
     return std::nullopt;
   const MedVar &Flag = Extend->Inputs[0];
   if (Flag.Kind != MedVar::Flag && Flag.Kind != MedVar::Reg &&
       Flag.Kind != MedVar::Const && Flag.Kind != MedVar::Unspecified)
     return std::nullopt;
-  return FlagTerm{&Merge, Prev, Flag,
+  return FlagTerm{&Merge, Extend, Prev, Flag,
                   static_cast<unsigned>(Shift->Inputs[1].ConstVal)};
 }
 
+// A PUSHF after a join may read a computed bit on one edge and the
+// machine bit on another. Keep a shadow pair exclusively for status reads:
+// the original PHI (and any ordinary arithmetic or branch use) is untouched.
+// The machine bit comes from this PUSHF, not a speculative extra flags read.
+struct StatusJoins {
+  const ValueGraph &Graph;
+  int &NextId;
+  struct Bits {
+    MedVar Computed, Native;
+  };
+  struct Join {
+    PhiNode Computed, Native;
+  };
+  std::map<ValueKey, Join> Joins;
+  std::map<MedOp *, std::vector<MedOp>> Before;
+
+  MedVar temp(Arch A, uint16_t Bytes) {
+    MedVar V;
+    V.TheArch = A;
+    V.Kind = MedVar::Temp;
+    V.Size = Bytes;
+    V.Id = NextId++;
+    return V;
+  }
+
+  Bits split(const MedVar &V) {
+    const auto Zero = MedVar::makeConst(0, 1);
+    if (V.isConst())
+      return {V, Zero};
+    if (V.Kind == MedVar::Unspecified || Graph.MachineFlags.contains(keyOf(V)))
+      return {Zero, MedVar::makeConst(1, 1)};
+    if (V.Kind != MedVar::Flag)
+      return {V, Zero};
+    if (const auto *Op = Graph.def(V)) {
+      if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1 && Op->Inputs[0] != V)
+        return split(Op->Inputs[0]);
+      return {V, Zero};
+    }
+    const auto It = Graph.PhiDefs.find(keyOf(V));
+    if (It == Graph.PhiDefs.end())
+      return V.SSAVer == 0 ? Bits{Zero, MedVar::makeConst(1, 1)}
+                           : Bits{V, Zero};
+    if (It->second->ExceptionalEntry)
+      return {V, Zero};
+    // Install the two definitions before descending through a backedge.
+    auto [Pos, New] = Joins.try_emplace(keyOf(V));
+    Join &J = Pos->second;
+    if (New) {
+      J.Computed.Output = temp(V.TheArch, 1);
+      J.Native.Output = temp(V.TheArch, 1);
+      for (const auto &[Pred, Arg] : It->second->Args) {
+        const auto Input = split(Arg);
+        J.Computed.Args.emplace_back(Pred, Input.Computed);
+        J.Native.Args.emplace_back(Pred, Input.Native);
+      }
+    }
+    return {J.Computed.Output, J.Native.Output};
+  }
+
+  void merge(const FlagTerm &Term, const MedVar &Machine, uint64_t Bit) {
+    if (Term.Flag.Kind != MedVar::Flag || Term.Flag.Size != 1 ||
+        !Graph.PhiDefs.contains(keyOf(Term.Flag)))
+      return;
+    const auto *Shift = Graph.soleUser(Term.Extend->Output);
+    if (!Shift || Graph.soleUser(Shift->Output) != Term.Merge)
+      return;
+    const auto Value = split(Term.Flag);
+    if (Value.Native.isConst())
+      return;
+    auto &Ops = Before[Term.Extend];
+    const auto emit = [&](NdOp Code, uint16_t Size,
+                          std::initializer_list<MedVar> Args) {
+      auto &Op = Ops.emplace_back();
+      Op.Opcode = Code;
+      Op.Addr = Term.Extend->Addr;
+      Op.Output = temp(Machine.TheArch, Size);
+      for (const auto &Arg : Args)
+        Op.addInput(Arg);
+      return Op.Output;
+    };
+    const auto Masked = emit(NdOp::INT_AND, Machine.Size,
+                             {Machine, MedVar::makeConst(Bit, Machine.Size)});
+    const auto Native = emit(NdOp::INT_NOTEQUAL, 1,
+                             {Masked, MedVar::makeConst(0, Machine.Size)});
+    Term.Extend->Inputs[0] =
+        emit(NdOp::SELECT, 1, {Value.Native, Native, Value.Computed});
+  }
+
+  // Only now may the pointers in the def/use graph be invalidated.
+  void commit(MedFunc &Func) {
+    if (Before.empty())
+      return;
+    for (MedBlock &B : Func.Blocks) {
+      const auto Count = B.Phis.size();
+      for (size_t I = 0; I < Count; ++I) {
+        auto It = Joins.find(keyOf(B.Phis[I].Output));
+        if (It == Joins.end())
+          continue;
+        B.Phis.push_back(std::move(It->second.Computed));
+        B.Phis.push_back(std::move(It->second.Native));
+      }
+      size_t Extra = 0;
+      for (MedOp &Op : B.Ops)
+        if (auto It = Before.find(&Op); It != Before.end())
+          Extra += It->second.size();
+      if (!Extra)
+        continue;
+      std::vector<MedOp> Updated;
+      Updated.reserve(B.Ops.size() + Extra);
+      for (MedOp &Op : B.Ops) {
+        if (auto It = Before.find(&Op); It != Before.end())
+          for (MedOp &Inserted : It->second)
+            Updated.push_back(std::move(Inserted));
+        Updated.push_back(std::move(Op));
+      }
+      B.Ops = std::move(Updated);
+    }
+  }
+};
 } // namespace
 
-void foldMachineFlagsIntoStatusImages(MedFunc &Func) {
+void foldMachineFlagsIntoStatusImages(MedFunc &Func, int &NextVarId) {
   std::vector<std::pair<MedOp *, StatusImage>> Reads;
   for (MedBlock &Block : Func.Blocks)
     for (MedOp &Op : Block.Ops)
@@ -237,6 +372,7 @@ void foldMachineFlagsIntoStatusImages(MedFunc &Func) {
     return;
 
   const ValueGraph Graph(Func);
+  StatusJoins Mixed{Graph, NextVarId, {}, {}};
   for (const auto &[Read, Status] : Reads) {
     const MedVar Machine = Read->Output;
     MedOp *Clear = Graph.soleUser(Machine);
@@ -274,14 +410,21 @@ void foldMachineFlagsIntoStatusImages(MedFunc &Func) {
         continue;
       std::set<ValueKey> Seen;
       bool FromMachine;
+      bool HasCallInput = false;
       if (Register && Term.Flag.RegOff == Status.ClearFlag)
         // C keeps DF clear outside its own string operations, as the
         // machine does whenever the modelled DF is zero.
         FromMachine = Graph.isZero(Term.Flag, Seen);
       else
-        FromMachine = Graph.machineHolds(Term.Flag, Seen);
-      if (!FromMachine)
+        FromMachine = Graph.machineHolds(
+            Term.Flag, Seen,
+            Status.ClearFlag && !Graph.MachineFlags.empty() ? &HasCallInput
+                                                            : nullptr);
+      if (!FromMachine) {
+        if (HasCallInput)
+          Mixed.merge(Term, Machine, Bit);
         continue;
+      }
       Kept |= Bit;
       MedOp &Merge = *Term.Merge;
       Merge.Opcode = NdOp::COPY;
@@ -298,6 +441,7 @@ void foldMachineFlagsIntoStatusImages(MedFunc &Func) {
                                            ConstantAddressProvenance::Scalar);
     }
   }
+  Mixed.commit(Func);
 }
 
 } // namespace neverd

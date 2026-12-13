@@ -2930,6 +2930,14 @@ Double-click to go to the declaration.</translation>
         <translation>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Automatically apply bundled signatures when opening a file</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Match signatures from the signature folder beside the executable.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Open other files in a new instance</translation>
     </message>

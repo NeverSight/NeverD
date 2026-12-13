@@ -75,6 +75,30 @@ def run(executable):
         other = clients.enter_context(Client(executable))
         assert other.call("analysis_restore", wrong)["error"]["code"] == "input_changed"
 
+        # Automatic selection is part of open, not a second, unstamped
+        # request during replica creation. A missing tree is non-fatal.
+        assert snapshot["signatures"] == []
+        tree = Path(directory) / "signature"
+        auto = clients.enter_context(Client(executable))
+        options = {"path": str(binary), "analysis": False, "read_only": True,
+                   "signature_directory": str(tree)}
+        missing = ok(auto, "open", options)
+        assert any("signature" in w.lower() for w in missing["warnings"]), missing
+        assert "signature_matches" not in missing
+        tree.mkdir()
+        fixture = tree / "test.pat"
+        fixture.write_text("fixture")
+        loaded = ok(auto, "open", options)
+        assert loaded["signature_matches"] == 0, loaded
+        automatic = ok(auto, "analysis_snapshot")
+        assert "signature_directory" not in automatic["open"]
+        source, = automatic["signatures"]
+        assert source["mode"] == "auto" and source["path"] == str(tree)
+        replica = clients.enter_context(Client(executable))
+        ok(replica, "analysis_restore", automatic)
+        fixture.write_text("changed signature fixture")
+        assert auto.call("analysis_snapshot")["error"]["code"] == "input_changed"
+
         # Signature replay is tied to the source that the owner loaded.
         signature = Path(directory) / "fixture.pat"
         signature.write_text("signature fixture")

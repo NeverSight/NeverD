@@ -5513,6 +5513,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                         kEngineExecuteImplOpenPathTextPathStringFieldMax);
     if (pathText.empty())
       throw Error("invalid_request", "path is required");
+    const auto signatureDirectory =
+        stringField(p, "signature_directory", {},
+                    ::neverd::limits::worker::
+                        kEngineExecuteImplSignaturesLoadPathPathStringFieldMax);
     std::error_code ec;
     const auto path = fs::canonical(utf8Path(pathText), ec);
     if (ec || !fs::is_regular_file(path, ec))
@@ -5722,8 +5726,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     readOnly_ = readOnly;
     browseCacheEnabled_ = p.value("browse_cache", true);
     openOptions_ = p;
-    for (const char *input :
-         {"pdb", "dwarf", "map", "symbols", "initial_render_snapshot"})
+    for (const char *input : {"pdb", "dwarf", "map", "symbols",
+                              "initial_render_snapshot", "signature_directory"})
       openOptions_.erase(input);
     signatureInputs_ = Json::array();
     pdbInput_ = nullptr;
@@ -5822,9 +5826,26 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         warnings.push_back(std::string(failed) + failure.what());
       }
     }
+    // Apply before any view or snapshot is published. Replicas replay the
+    // stamped signature input, never the initial directory request.
+    Json signatures;
+    if (!signatureDirectory.empty()) {
+      try {
+        if (!fs::is_directory(utf8Path(signatureDirectory), ec))
+          throw Error("signature_load_failed",
+                      "Directory not found or unreadable");
+        signatures = execute("signatures_load",
+                             {{"path", signatureDirectory}, {"mode", "auto"}});
+      } catch (const std::exception &failure) {
+        warnings.push_back("Could not load signatures from " +
+                           signatureDirectory + ": " + failure.what());
+      }
+    }
     if (p.value("prepare_views", false))
       prepareViews();
     auto result = metadata();
+    if (!signatures.is_null())
+      result["signature_matches"] = signatures.at("byte_matches");
     for (const auto &diagnostic : result.at("loader_diagnostics"))
       warnings.push_back(diagnostic.value("message", std::string()));
     result["warnings"] = warnings;

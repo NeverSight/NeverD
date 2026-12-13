@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
 
 #include "neverd/Common.h"
@@ -1846,6 +1847,15 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     // The fail-closed form of an indirect branch whose targets were not
     // proven. There is no label to name; the failure stays at run time.
     if (Stmt.GotoTarget == InvalidVA) {
+      if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF &&
+          CurrentFunc && CurrentFunc->LinuxBootJump &&
+          CurrentFunc->LinuxBootJump->Site == Stmt.sourceAddress()) {
+        const auto &Jump = *CurrentFunc->LinuxBootJump;
+        OS << renderX64LinuxBootJump(Jump.Target, Jump.BootParams);
+        emitIndent(Indent);
+        OS << "__builtin_unreachable();\n";
+        break;
+      }
       if (Stmt.LeftImageAt != InvalidVA)
         OS << "__builtin_trap(); /* 0x" << llvm::utohexstr(Stmt.sourceAddress())
            << " goes on at 0x" << llvm::utohexstr(Stmt.LeftImageAt)
