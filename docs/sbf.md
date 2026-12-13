@@ -1099,6 +1099,31 @@ Failure to complete within the instruction, retained state or process budget
 preserves the failed request. The context query
 continues to report caller-specific bindings and its original denominator.
 
+The optional request `--kinds callx-relocated-closure` is a third
+reachability query. It takes no runtime contract but depends on two premises
+about compiled Rust. First, every CALLX target is a code address that the
+loaded image holds verbatim, as an LDDW immediate or as eight bytes at any
+offset outside the text. Second, code reaches a vtable's entries only through an address
+inside that vtable. A vtable is a run of words: drop glue or zero, a size, a
+power-of-two alignment of at most 4096, then at least one code address. Code
+words outside every vtable, and every vtable that a data word points into, are
+released to all CALLX sites. A reachable LDDW releases the code addresses it
+loads, unless every path from it reaches a call that never returns, or a
+never-returning syscall, before any return, CALLX or other call. A call that
+never returns qualifies only if it reaches no CALLX, CPI or unresolved call.
+This withholds panic payloads in programs whose panic handler never formats
+them. The query does not follow the slot after a call that never returns. It
+fails for SBF versions that retire LDDW.
+
+A closed result lists `unreachable_slots`, and an open result lists none.
+`released_slots`, `panic_sinks`, `panic_only_materializations` and
+`reachable_ranges` form a certificate. The reach contains the loader entry and
+every released slot, and it is closed under the transfer rules. A checker can
+verify this without repeating the search. An execution trace must stay inside
+`reachable_ranges`, and every observed CALLX target must be in
+`released_slots`. The contract comparison reports these exclusions in a
+separate table. Do not add them to the entry query's exclusions.
+
 All generic roots remain available, but standalone specialization is skipped
 when the static CFG/direct-call graph cannot reach an unresolved CALLX; actual
 callers can still demand return and memory specializations. Default analysis

@@ -185,21 +185,24 @@ class SbfCorpusTests(unittest.TestCase):
             events = read_events(path)
         self.assertEqual(events, [{"stage": "decode", "state": "passed"}])
 
-    def test_entry_closure_uses_only_the_host_syscall_contract(self):
+    def test_each_callx_kind_receives_only_its_contracts(self):
         cache = self.root / "cache"
         cache.mkdir()
         (cache / self.row["file"]).write_bytes(self.payload)
         with patch("scripts.run_sbf_corpus.execute",
                    side_effect=lambda *args: {"process_state": "timeout", "stages": {}}) as run:
             result = qualify(self.row, self.manifest, Path("worker"), cache,
-                             self.root / "results", ["callx-contexts", "callx-entry-closure"],
+                             self.root / "results",
+                             ["callx-contexts", "callx-entry-closure", "callx-relocated-closure"],
                              60, 8 * 1024 ** 3, assume_valid_contiguous_input=True,
                              assume_zero_heap_word=True, assume_never_returning_syscalls=True)
-        context, entry = [c.args[0] for c in run.call_args_list]
+        context, entry, relocated = [c.args[0] for c in run.call_args_list]
         for flag in ("--assume-valid-contiguous-input", "--assume-zero-heap-word"):
             self.assertIn(flag, context)
             self.assertNotIn(flag, entry)
         self.assertIn("--assume-never-returning-syscalls", entry)
+        self.assertFalse([flag for flag in relocated if flag.startswith("--assume-")])
+        self.assertTrue(relocated[-1].endswith("callx-relocated-closure.json"))
         self.assertEqual(result["requests"]["callx-entry-closure"]["process_state"], "timeout")
 
     def test_wrong_hash_never_starts_worker(self):
@@ -316,9 +319,12 @@ class SbfCorpusTests(unittest.TestCase):
                 "site_coverage": {"sites": 7, "with_target": 2}}}}}
         entry = {"process_state": "passed", "stages": {"callx-entry-closure": {
             "state": "passed", "details": {"closed": True, "proven_unreachable": 4}}}}
+        relocated = {"process_state": "passed", "stages": {"callx-relocated-closure": {
+            "state": "passed", "details": {"closed": True, "proven_unreachable": 3}}}}
         rows = [{"name": name, "file": name + ".so", "sha256": name, "profile": {},
                  "integrity": "passed", "requests": {"callx-contexts": copy.deepcopy(context),
-                                                    "callx-entry-closure": copy.deepcopy(entry)}}
+                                                    "callx-entry-closure": copy.deepcopy(entry),
+                                                    "callx-relocated-closure": copy.deepcopy(relocated)}}
                 for name in ("a", "b")]
         before = {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
                                "expected_artifacts": 2, "budgets": budgets}, "artifacts": rows}
@@ -335,6 +341,10 @@ class SbfCorpusTests(unittest.TestCase):
         self.assertIn("| 默认 | 2 | 4/14 | 1 | 2/7 | 4/14 |", report)
         self.assertIn("| 1 | 默认 | 2 | 2 | 0 | 8 |", report)
         self.assertIn("| 2 | catalogued_never_syscalls_do_not_return | 1 | 0 | 1 | 0 |", report)
+        # The premise-conditioned closure has its own table and takes no host contract.
+        relocated_table = report[report.index("## 重定位代码地址闭包"):]
+        self.assertIn("| 1 | 无 | 2 | 2 | 0 | 6 |", relocated_table)
+        self.assertIn("| 2 | 无 | 2 | 2 | 0 | 6 |", relocated_table)
         self.assertEqual([(r[0], r[2], r[3]) for r in missing],
                          [("a", "callx-contexts", "timeout"), ("b", "callx-entry-closure", "timeout")])
         # Only the entry request completed MedIR for a; neither context query did.
@@ -348,7 +358,7 @@ class SbfCorpusTests(unittest.TestCase):
         self.assertIn("| 0 | 缺少测量 | 0 | 缺少测量 | 缺少测量 |", report)
         after["artifacts"][0]["requests"]["callx-entry-closure"]["stages"][
             "callx-entry-closure"]["details"]["proven_unreachable"] = 1
-        with self.assertRaisesRegex(ValueError, "invalid CALLX entry"):
+        with self.assertRaisesRegex(ValueError, "invalid callx-entry-closure counts"):
             make_contract_report(before, after, "before", "after")
 
 

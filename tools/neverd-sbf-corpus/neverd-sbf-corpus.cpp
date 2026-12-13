@@ -19,6 +19,7 @@
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
 #include "neverd/sbf/analysis/SBFCallXEntryClosure.h"
 #include "neverd/sbf/analysis/SBFCallXPath.h"
+#include "neverd/sbf/analysis/SBFCallXRelocatedClosure.h"
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 #include "neverd/sbf/emit/SBFCEmitter.h"
 #include "neverd/sbf/emit/SBFLLVMEmitter.h"
@@ -48,11 +49,11 @@ using namespace neverd::sbf;
 namespace {
 llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("input SBF ELF"));
-llvm::cl::opt<std::string>
-    Kind("kind", llvm::cl::Required,
-         llvm::cl::desc(
-             "analysis, llvm, c, rust, callx-contexts, "
-             "callx-entry-closure, callx-path, callx-route or callx-trace"));
+llvm::cl::opt<std::string> Kind(
+    "kind", llvm::cl::Required,
+    llvm::cl::desc("analysis, llvm, c, rust, callx-contexts, "
+                   "callx-entry-closure, callx-relocated-closure, callx-path, "
+                   "callx-route or callx-trace"));
 llvm::cl::list<unsigned> PathSlots(
     "path-slots", llvm::cl::CommaSeparated,
     llvm::cl::desc("Instruction slots on the selected path ending at a CALLX"));
@@ -128,8 +129,8 @@ int run() {
   const bool Route = Kind == "callx-route";
   const bool Path = Kind == "callx-path" || Route;
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
-      Kind != "callx-contexts" && Kind != "callx-entry-closure" && !Trace &&
-      !Path) {
+      Kind != "callx-contexts" && Kind != "callx-entry-closure" &&
+      Kind != "callx-relocated-closure" && !Trace && !Path) {
     llvm::errs() << "unknown output kind\n";
     return 1;
   }
@@ -361,6 +362,43 @@ int run() {
                                  {"target_slots", Slots(Bound)}});
         JSON["target_upper_bounds"] = std::move(Targets);
       }
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
+    }
+    if (Kind == "callx-relocated-closure") {
+      auto Proof = proveCallXRelocatedClosure(*Program);
+      if (!Proof)
+        return Proof.takeError();
+      const auto Slots = [](const auto &Values) {
+        llvm::json::Array Array;
+        for (size_t Slot : Values)
+          Array.push_back(static_cast<int64_t>(Slot));
+        return Array;
+      };
+      OutputDetails["closed"] = Proof->Closed;
+      OutputDetails["proven_unreachable"] =
+          static_cast<int64_t>(Proof->UnreachableSlots.size());
+      llvm::json::Object JSON{
+          {"schema", 1},
+          {"premise",
+           llvm::json::Array{
+               "callx_targets_are_verbatim_image_code_addresses",
+               "vtable_entries_are_reached_through_addresses_inside_it"}},
+          {"closed", Proof->Closed},
+          {"vtables", static_cast<int64_t>(Proof->VTables)},
+          {"loose_code_words", static_cast<int64_t>(Proof->LooseCodeWords)},
+          {"loader_entry_slot", static_cast<int64_t>(Program->Low.EntrySlot)},
+          {"reachable_slots", static_cast<int64_t>(Proof->ReachableSlots)},
+          {"panic_only_materializations",
+           Slots(Proof->PanicOnlyMaterializations)},
+          {"panic_sinks", Slots(Proof->PanicSinks)},
+          {"released_slots", Slots(Proof->ReleasedSlots)}};
+      llvm::json::Array Ranges;
+      for (const auto &[Begin, End] : Proof->ReachableRanges)
+        Ranges.push_back(llvm::json::Array{static_cast<int64_t>(Begin),
+                                           static_cast<int64_t>(End)});
+      JSON["reachable_ranges"] = std::move(Ranges);
+      if (Proof->Closed)
+        JSON["unreachable_slots"] = Slots(Proof->UnreachableSlots);
       return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
     }
     if (Kind == "callx-contexts") {

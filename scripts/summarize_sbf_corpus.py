@@ -125,14 +125,25 @@ def missing_measurement(row, label, kind, fallback):
     return (row["name"], label, kind, missing, request.get("stop_reason") or row.get("error") or missing)
 
 
-def entry_comparison(reports, inventory):
-    kind = "callx-entry-closure"
+# Kind, heading, note, count column and whether the host contract applies.
+CLOSURE_QUERIES = (
+    ("callx-entry-closure", "独立入口查询",
+     "组号与上表顺序一致。入口查询只采用宿主返回约定，不采用上下文查询的输入和堆条件。"
+     "仅闭合的查询证明不可达；不与 MedIR 的计数相加。", "入口不可达位点", True),
+    ("callx-relocated-closure", "重定位代码地址闭包",
+     "组号与上表顺序一致。该查询不采用运行时约定，而以两条前提为条件：CALLX 目标是映像中逐字出现的"
+     "代码地址，vtable 的表项只经其内部地址访问。仅闭合的查询证明不可达；与入口查询分开报告，不相加。",
+     "前提下不可达位点", False),
+)
+
+
+def closure_comparison(reports, inventory, kind, title, note, column, host_contract):
     lines, failed = [], []
     for index, report in enumerate(reports, 1):
         rows = report["artifacts"]
         if not any(kind in row["requests"] for row in rows):
             continue
-        runtime = report["identity"].get("callx_runtime_precondition") or "默认"
+        runtime = (report["identity"].get("callx_runtime_precondition") or "默认") if host_contract else "无"
         measured = closed = excluded = 0
         for row in rows:
             request = row["requests"].get(kind, {})
@@ -147,17 +158,15 @@ def entry_comparison(reports, inventory):
             sites = inventory.get(row["file"])
             if (not isinstance(complete, bool) or type(count) is not int or count < 0
                     or (not complete and count) or (sites is not None and count > sites)):
-                raise ValueError("invalid CALLX entry counts for " + row["file"])
+                raise ValueError(f"invalid {kind} counts for " + row["file"])
             measured += 1
             closed += complete
             excluded += count
         total = excluded if measured else "缺少测量"
         lines.append(f"| {index} | {runtime} | {measured} | {closed} | {measured - closed} | {total} |")
     if lines:
-        lines = ["", "## 独立入口查询", "",
-                 "组号与上表顺序一致。入口查询只采用宿主返回约定，不采用上下文查询的输入和堆条件。"
-                 "仅闭合的查询证明不可达；不与 MedIR 的计数相加。", "",
-                 "| 组 | 宿主约定 | 成功样本 | 闭合 | 未闭合 | 入口不可达位点 |",
+        lines = ["", "## " + title, "", note, "",
+                 f"| 组 | 宿主约定 | 成功样本 | 闭合 | 未闭合 | {column} |",
                  "| --- | --- | ---: | ---: | ---: | ---: |", *lines]
     return lines, failed
 
@@ -223,8 +232,11 @@ def make_contract_report(before, after, before_path, after_path):
         unknown = sum(r["sites"] - r["with_target"] for r in measured.values())
         lines.append(f"{label}模式已测位点中有 {unknown} 个尚无目标证据，"
                      f"已核实清单中另有 {pending} 个位点缺少查询结果。")
-    entry_lines, entry_failures = entry_comparison(reports, inventory)
-    lines += entry_lines
+    closure_failures = []
+    for query in CLOSURE_QUERIES:
+        query_lines, query_failures = closure_comparison(reports, inventory, *query)
+        lines += query_lines
+        closure_failures += query_failures
     lines += ["", "## 逐样本上下文查询", "",
               "动态调用保留回退。使用条件结果前须验证实际输入、堆映射及宿主运行时契约。", "",
               f"| 样本 | {labels[0]} | {labels[1]} |", "| --- | ---: | ---: |"]
@@ -241,7 +253,7 @@ def make_contract_report(before, after, before_path, after_path):
             failed.append(failure)
         lines.append("| " + " | ".join(cells) + " |")
     lines += ["", f"第一组原始报告 `{before_path}`", "", f"第二组原始报告 `{after_path}`", ""]
-    return "\n".join(lines), failed + entry_failures
+    return "\n".join(lines), failed + closure_failures
 
 
 def main():
