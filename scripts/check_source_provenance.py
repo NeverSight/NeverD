@@ -425,6 +425,20 @@ class HistoryAllowance:
 
 HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
     HistoryAllowance(
+        path="tools/neverd-qt/tests/WorkbenchUnitTests.cpp",
+        rule="private-path",
+        commits=frozenset({"df10caecf82edf2a11466af2e1a5db5b177508b5"}),
+        line="",
+        reason=(
+            "Reviewed cleanup of one synthetic long-path fixture. Only the "
+            "exact deleted fixture line in this cleanup commit is covered; "
+            "live paths and later commits remain subject to the rule."
+        ),
+        line_sha256=frozenset({
+            "3ec8b6fc89e1d821f05a0e496239d035f1214b77b64b935d559dfbd319d0f00e",
+        }),
+    ),
+    HistoryAllowance(
         path="docs/evidence/x86-code64-prefix-faults-2026-11-28.json",
         rule="private-path",
         commits=frozenset({"150b5436a310a7036dd75d4bc8d17f27dd5d1059"}),
