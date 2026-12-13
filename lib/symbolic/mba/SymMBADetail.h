@@ -575,6 +575,17 @@ struct MaskSumView {
   SymRef apply(SymContext &Ctx, SymRef Word) const;
 };
 
+/// Pick a word-sized representative congruent to Low modulo its own width.
+SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
+                       llvm::DenseMap<uint32_t, SymRef> &Widened,
+                       WorkBudget &Budget, size_t &Storage);
+
+/// Recover whole-word products from scaled and signed partial products.
+/// Accepts a sum or a product with a leading literal and at least two other
+/// factors. Complete is set on success if no nested search is needed.
+SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
+                         WorkBudget &Budget, bool &Complete);
+
 /// Combine signed per-bit weights and identify the shared word on success.
 SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
                            size_t MaxBytes, MaskSumView *View = nullptr);

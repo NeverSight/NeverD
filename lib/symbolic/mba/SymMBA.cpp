@@ -2122,12 +2122,17 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     }
   }
   // Recover a word choice or balanced mask sum before opaque descendants
-  // spend the allowance. The retained expressions still get the normal walk.
+  // spend the allowance. Reassemble partial products at this stage too.
   size_t ControlStorage = Opts.MaxTableBytes;
-  const auto Folded =
-      Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor
-          ? foldConditionalControls(Ctx, E, Budget, ControlStorage)
-          : Balanced;
+  SymRef Folded = Balanced;
+  bool CompleteProduct = false;
+  if (Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor)
+    Folded = foldConditionalControls(Ctx, E, Budget, ControlStorage);
+  else if (Balanced == E &&
+           (Ctx.op(E) == SymOp::Add ||
+            (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
+             Ctx.isConst(Ctx.operand(E, 0)))))
+    Folded = foldProductSlices(Ctx, E, Opts, Budget, CompleteProduct);
   if (Folded != E) {
     auto Inner = Opts;
     Inner.MaxWork = Budget.unlimited()
@@ -2150,7 +2155,9 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     const bool WalkCarrier =
         WalkAnd || (!Budget.unlimited() && !View.Fields.empty());
     const auto Finished =
-        run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
+        CompleteProduct
+            ? MBAResult{.Expr = Folded}
+            : run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
     if (WalkCarrier) {
       Result.Expr = Folded;

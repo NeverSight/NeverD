@@ -22164,6 +22164,22 @@ retain a named intermediate when expanding it would cost more in source.
 The built-in candidate verifier can prove masked differences and modular
 distribution by comparing full-word coefficients before encoding an inequality.
 
+The shared symbolic simplifier can reassemble a sum of partial products
+before walking its operands. Write `H(x,i)` for x with its low i bits
+cleared. In the original bit positions, an unsigned digit [i,j) equals
+`H(x,i) - H(x,j)`; a signed digit equals `H(x,i) + H(x,j) - 2*H(x,j-1)`.
+A product's scale must compensate all right shifts. A wrapped product or
+grouped sum can be lifted only if its retained bits cover the precision
+left by the outer shift. For one term T that needs d extra shift bits,
+the aligned part is `2^d * T` and the exact correction `(1 - 2^d) * T`
+keeps the original truncation and sign. Sorted products of these suffixes
+preserve repeated factors and combine across different digit boundaries.
+Their guaranteed trailing zeroes eliminate dead high terms and bound the
+precision needed to retain real coefficient differences. Expansion is
+limited to eight factors per product and uses the existing work and
+storage budgets.
+Both the CLI and workbench use this path through symbolic simplification.
+
 The LLVM translator admits `nuw`/`nsw` additions only when independent operand
 bounds prove every requested no-overflow condition. For subtraction, the
 unsigned lower bound on the minuend must cover the subtrahend's upper bound.

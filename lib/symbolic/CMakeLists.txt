@@ -25,6 +25,7 @@ add_neverd_component_library(NeverDSymbolic
   mba/SymMBAMeasure.cpp
   mba/SymMBAPoly.cpp
   mba/SymMBAProduct.cpp
+  mba/SymMBAProductSlices.cpp
   mba/SymMBARegion.cpp
   mba/SymMBAProductColumn.cpp
   mba/SymMBAProductProgression.cpp
