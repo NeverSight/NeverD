@@ -3264,6 +3264,26 @@ Signed: %4</translation>
         <translation>Display columns: a wide East Asian character counts two</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>Columns: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Select an encoding or a code page.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Select an encoding.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Encodings: %1  ·  Code pages: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Encodings: %1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>Expand declarations</translation>
     </message>
@@ -5285,6 +5305,18 @@ Target %1</translation>
     <message>
         <source>No matches</source>
         <translation>No matches</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Clear filters</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Turn off Match case and Whole words without changing the text</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Searching…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

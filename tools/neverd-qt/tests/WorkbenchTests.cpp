@@ -3745,8 +3745,25 @@ private slots:
       for (const auto *box : boxes)
         QCOMPARE(box->mapTo(dialog, QPoint()).x(),
                  first->mapTo(dialog, QPoint()).x());
-      if (auto *codePages = dialog->findChild<QComboBox *>();
-          codePages && codePages->isVisible()) {
+      auto *summary = dialog->findChild<QLabel *>("stringEncodingSummary");
+      auto *units = dialog->findChild<QLabel *>("stringColumnExamples");
+      auto *length = dialog->findChild<QSpinBox *>("stringMinimumLength");
+      auto *detect = dialog->findChild<QCheckBox *>("stringCommonPages");
+      auto *codePages = dialog->findChild<QComboBox *>("stringPreferredPage");
+      auto *buttons = dialog->findChild<QDialogButtonBox *>();
+      QVERIFY(summary && units && length && detect && codePages && buttons);
+      auto *ok = buttons->button(QDialogButtonBox::Ok);
+      QVERIFY(ok && ok->isEnabled());
+      QVERIFY(units->isVisible());
+      QVERIFY(units->text().contains("A = 1"));
+      QVERIFY(units->text().contains(QStringLiteral("中 = 2")));
+      QVERIFY(!length->accessibleDescription().isEmpty());
+      length->setValue(length->maximum());
+      dialog->resize(dialog->minimumWidth(), dialog->height());
+      dialog->layout()->activate();
+      QVERIFY(units->width() >= units->minimumSizeHint().width());
+      QVERIFY(label->width() >= label->minimumSizeHint().width());
+      if (codePages->isVisible()) {
         codePages->showPopup();
         auto *choices = codePages->view();
         const int available = choices->viewport()->width();
@@ -3757,6 +3774,36 @@ private slots:
                                 .arg(needed)
                                 .arg(available)));
       }
+      for (auto *box : boxes)
+        box->setChecked(false);
+      detect->setChecked(false);
+      codePages->setCurrentIndex(0);
+      QVERIFY(!ok->isEnabled());
+      QVERIFY(summary->text().startsWith("Select an encoding"));
+      QVERIFY(summary->toolTip().isEmpty());
+      boxes.first()->setChecked(true);
+      QVERIFY(ok->isEnabled());
+      QVERIFY(summary->toolTip().contains(boxes.first()->text()));
+      if (!codePages->isVisible())
+        return;
+      boxes.first()->setChecked(false);
+      codePages->setCurrentIndex(1);
+      QVERIFY(ok->isEnabled());
+      QCOMPARE(summary->text(),
+               QStringLiteral("Encodings: 0  ·  Code pages: 1"));
+      QCOMPARE(summary->toolTip(), codePages->currentText());
+      if (!detect->isVisible())
+        return;
+      codePages->setCurrentIndex(0);
+      detect->setChecked(true);
+      QVERIFY(ok->isEnabled());
+      const auto pages = summary->toolTip().split(", ");
+      const auto commonCount = summary->text();
+      const int firstCommon = codePages->findText(pages.first());
+      QVERIFY(firstCommon > 0);
+      codePages->setCurrentIndex(firstCommon);
+      QCOMPARE(summary->text(), commonCount);
+      QCOMPARE(summary->toolTip().split(", ").count(pages.first()), 1);
     });
     answer.start(10);
     bench.action(ActionId::OptionsStrings)->trigger();
@@ -4192,6 +4239,14 @@ private slots:
     auto *caseSensitive = dialog->findChild<QCheckBox *>("findInViewCase");
     auto *words = dialog->findChild<QCheckBox *>("findInViewWords");
     auto *wrap = dialog->findChild<QCheckBox *>("findInViewWrap");
+    auto *relax = dialog->findChild<QToolButton *>("findInViewRelax");
+    auto *previous = dialog->findChild<QPushButton *>("findInViewPrevious");
+    auto *close = dialog->findChild<QPushButton *>("findInViewClose");
+    QVERIFY(relax && previous && close);
+    QVERIFY(!relax->isVisible());
+    dialog->resize(dialog->minimumWidth(), dialog->height());
+    dialog->layout()->activate();
+    const auto buttonRow = previous->geometry();
     input->setText("--v7");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->lineCount(), 19);
@@ -4200,6 +4255,10 @@ private slots:
     wrap->setChecked(false);
     QTest::keyClick(input, Qt::Key_Return);
     QCOMPARE(status->text(), QStringLiteral("End of search range"));
+    dialog->layout()->activate();
+    QCOMPARE(previous->geometry(), buttonRow);
+    QVERIFY(previous->width() >= previous->minimumSizeHint().width());
+    QVERIFY(status->width() >= status->minimumSizeHint().width());
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(status->text(), QStringLiteral("Start of search range"));
     wrap->setChecked(true);
@@ -4211,12 +4270,38 @@ private slots:
     QTRY_VERIFY(status->text().contains(" of "));
     words->setChecked(true);
     QCOMPARE(status->text(), QStringLiteral("No matches"));
+    // Broaden a failed search without clearing the query or changing wrap.
+    wrap->setChecked(false);
+    QVERIFY(relax->isVisible());
+    QVERIFY(!relax->icon().isNull());
+    dialog->layout()->activate();
+    QCOMPARE(previous->geometry(), buttonRow);
+    relax->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(relax, Qt::Key_Return);
+    QVERIFY(!caseSensitive->isChecked());
+    QVERIFY(!words->isChecked());
+    QVERIFY(!wrap->isChecked());
+    QCOMPARE(input->text(), QStringLiteral("int32"));
+    QVERIFY(input->hasFocus());
+    QVERIFY(!relax->isVisible());
+    QVERIFY(status->text() != QStringLiteral("No matches"));
+    wrap->setChecked(true);
+    input->setText("missing_term_exclusive_to_this_test");
+    QTRY_COMPARE(status->text(), QStringLiteral("No matches"));
+    QVERIFY(!relax->isVisible());
+    words->setChecked(true);
+    QVERIFY(relax->isVisible());
+    input->clear();
+    QVERIFY(!relax->isVisible());
+    QCOMPARE(status->text(), QStringLiteral("Enter text to find"));
     // Metacharacters are literals, not regular expressions.
     words->setChecked(false);
     input->setText("if (");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->selectedText(), QStringLiteral("if ("));
-    dialog->reject();
+    close->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(close, Qt::Key_Return);
+    QVERIFY(!dialog->isVisible());
   }
 
   void findInViewFollowsOnlyItsOwnSourceDocument() {

@@ -1101,6 +1101,24 @@ replacement and deletion with Cancel as the default.
   stale values. Test a negative signed result, long expressions, RTL, and
   a detached owner. Run clipboard-writing checks on an isolated display.
 
+### Find and string settings
+
+- In Find in view, pair the scope with the originating tab's glyph, not
+  the active tab of another pane. Keep the result on a line of its own:
+  “End of search range” used to clip both the message and Previous. Compare
+  empty, typing, waiting, a match, both ends with wrapping off, and a miss.
+  The buttons and keyboard hints must stay put.
+- **Clear filters** belongs only to a completed miss with case or word
+  restrictions. Retry once, preserving the query, the pane and wrap setting.
+  Test Return on a focused button separately from Return in the field, and
+  switch languages while the search is open. F3 must appear only once.
+- Put the unit of Minimum length next to the value. Show the widths of
+  `A` and `中` as examples of columns, not promises of which strings match.
+  Count encodings and code pages separately; a preferred page already
+  selected in the common set is not another page. When no choice remains,
+  replace the summary with a reason for the disabled OK, not a second
+  dialog. Check the largest value at minimum width and in RTL.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should

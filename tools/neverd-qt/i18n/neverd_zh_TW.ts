@@ -3258,6 +3258,26 @@ Signed: %4</source>
         <translation>顯示欄數：東亞全形字元計為兩欄</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>欄寬：%1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>請選擇一種編碼或一個字碼頁。</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>請選擇一種編碼。</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>編碼：%1  ·  字碼頁：%2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>編碼：%1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>展開宣告</translation>
     </message>
@@ -5278,6 +5298,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>沒有相符項目</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>清除篩選</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>關閉「區分大小寫」和「全字匹配」，保留搜尋文字</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>正在搜尋…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

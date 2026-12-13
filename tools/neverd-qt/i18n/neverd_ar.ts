@@ -3288,6 +3288,26 @@ Signed: %4</source>
         <translation>أعمدة العرض: يُحتسب الحرف العريض من شرق آسيا بعمودين</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>الأعمدة: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>اختر ترميزًا أو صفحة رموز.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>اختر ترميزًا.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>الترميزات: %1  ·  صفحات الرموز: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>الترميزات: %1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>توسيع التصريحات</translation>
     </message>
@@ -5313,6 +5333,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>لا توجد تطابقات</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>مسح عوامل التصفية</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>إلغاء مطابقة حالة الأحرف والبحث عن كلمات كاملة دون تغيير النص</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>جارٍ البحث…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

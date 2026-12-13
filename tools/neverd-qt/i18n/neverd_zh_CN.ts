@@ -3258,6 +3258,26 @@ Signed: %4</source>
         <translation>显示列数：东亚宽字符计为两列</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>列宽：%1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>请选择一种编码或一个代码页。</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>请选择一种编码。</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>编码：%1  ·  代码页：%2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>编码：%1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>展开声明</translation>
     </message>
@@ -5278,6 +5298,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>无匹配项</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>清除筛选</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>关闭“区分大小写”和“整词匹配”，保留查找文本</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>正在查找…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

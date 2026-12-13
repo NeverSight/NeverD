@@ -3270,6 +3270,26 @@ Signed: %4</source>
         <translation>Длина в знакоместах: широкий восточноазиатский символ занимает два</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>Столбцы: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Выберите кодировку или кодовую страницу.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Выберите кодировку.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Кодировки: %1  ·  Кодовые страницы: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Кодировки: %1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>Развернуть объявления</translation>
     </message>
@@ -5292,6 +5312,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>Совпадений нет</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Сбросить фильтры</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Отключить учёт регистра и поиск слов целиком, не меняя текст</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Поиск…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

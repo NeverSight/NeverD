@@ -3258,6 +3258,26 @@ Signed: %4</source>
         <translation>표시 열: 동아시아 전각 문자는 2열로 셉니다</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>표시 열 수: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>인코딩 또는 코드 페이지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>인코딩을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>인코딩: %1  ·  코드 페이지: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>인코딩: %1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>선언 펼치기</translation>
     </message>
@@ -5278,6 +5298,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>일치 항목 없음</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>필터 지우기</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>검색어를 유지하고 대/소문자 구분과 단어 단위 검색을 끕니다</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>검색 중…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

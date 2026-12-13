@@ -3264,6 +3264,26 @@ Con segno: %4</translation>
         <translation>Colonne di visualizzazione: un carattere largo dell&apos;Asia orientale conta come due</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>Colonne: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Seleziona una codifica o una pagina codici.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Seleziona una codifica.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Codifiche: %1  ·  Pagine codici: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Codifiche: %1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>Espandi dichiarazioni</translation>
     </message>
@@ -5285,6 +5305,18 @@ Destinazione %1</translation>
     <message>
         <source>No matches</source>
         <translation>Nessuna corrispondenza</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Rimuovi filtri</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Disattiva la distinzione tra maiuscole e minuscole e la ricerca di parole intere senza cambiare il testo</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Ricerca in corso…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

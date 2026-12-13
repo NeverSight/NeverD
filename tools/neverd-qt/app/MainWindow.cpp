@@ -4818,8 +4818,10 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
                                      const QJsonObject &current,
                                      QWidget *owner) {
   QDialog dialog(owner);
+  dialog.setObjectName(QStringLiteral("stringOptionsDialog"));
   dialog.setWindowTitle(tr("String literals"));
   auto *form = new QFormLayout(&dialog);
+  form->setSizeConstraint(QLayout::SetMinimumSize);
   QStringList chosen;
   for (const auto &name : current.value("encodings").toArray())
     chosen.append(name.toString());
@@ -4827,6 +4829,7 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
   // Code pages: those searched by default together, and the one preferred.
   QStringList common, commonSpellings;
   auto *preferred = new QComboBox(&dialog);
+  preferred->setObjectName(QStringLiteral("stringPreferredPage"));
   preferred->addItem(tr("None"), QString());
   for (const auto &value : encodings) {
     const auto encoding = value.toObject();
@@ -4856,6 +4859,7 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
     boxes.append({name, box});
   }
   auto *detect = new QCheckBox(tr("Detect common code pages"), &dialog);
+  detect->setObjectName(QStringLiteral("stringCommonPages"));
   detect->setChecked(
       !common.isEmpty() &&
       std::all_of(common.begin(), common.end(),
@@ -4892,22 +4896,70 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
           .toInt(::neverd::limits::gui::kMainWindowDefaultStringMinLength));
   length->setToolTip(
       tr("Display columns: a wide East Asian character counts two"));
-  form->addRow(tr("Minimum length:"), length);
+  length->setObjectName(QStringLiteral("stringMinimumLength"));
+  auto *units = new QLabel(&dialog);
+  units->setObjectName(QStringLiteral("stringColumnExamples"));
+  units->setProperty("statusLine", true);
+  units->setTextFormat(Qt::PlainText);
+  units->setText(
+      tr("Columns: %1").arg(leftToRight(QStringLiteral("A = 1  ·  中 = 2"))));
+  length->setAccessibleDescription(length->toolTip());
+  auto *minimum = new QHBoxLayout;
+  minimum->addWidget(length, 1);
+  minimum->addWidget(units);
+  auto *caption = new QLabel(tr("Minimum length:"), &dialog);
+  caption->setBuddy(length);
+  form->addRow(caption, minimum);
+
+  auto *summary = new QHBoxLayout;
+  auto *glyph = new QLabel(&dialog);
+  auto *status = new QLabel(&dialog);
+  status->setTextFormat(Qt::PlainText);
+  status->setObjectName(QStringLiteral("stringEncodingSummary"));
+  status->setProperty("statusLine", true);
+  summary->addWidget(glyph);
+  summary->addWidget(status, 1);
+  form->addRow(summary);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   form->addRow(buttons);
-  // At least one encoding stays selected.
   const auto update = [&] {
-    buttons->button(QDialogButtonBox::Ok)
-        ->setEnabled(preferred->currentIndex() > 0 || detect->isChecked() ||
-                     std::any_of(boxes.begin(), boxes.end(), [](auto &box) {
-                       return box.second->isChecked();
-                     }));
+    QStringList labels;
+    for (const auto &[name, box] : boxes)
+      if (box->isChecked())
+        labels.append(box->text());
+    const auto count = labels.size();
+    if (detect->isChecked())
+      labels.append(commonSpellings);
+    // Giving a common page priority changes the order, not how many
+    // distinct pages are enabled.
+    if (preferred->currentIndex() > 0 &&
+        !(detect->isChecked() &&
+          common.contains(preferred->currentData().toString())))
+      labels.append(preferred->currentText());
+    const bool valid = !labels.isEmpty();
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
+    const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+    glyph->setPixmap(icon(valid ? QStringLiteral("strings")
+                                : QStringLiteral("message_warning"))
+                         .pixmap(side, side));
+    status->setToolTip(labels.join(QStringLiteral(", ")));
+    if (!valid)
+      status->setText(preferred->count() > 1
+                          ? tr("Select an encoding or a code page.")
+                          : tr("Select an encoding."));
+    else if (preferred->count() > 1)
+      status->setText(tr("Encodings: %1  ·  Code pages: %2")
+                          .arg(count)
+                          .arg(labels.size() - count));
+    else
+      status->setText(tr("Encodings: %1").arg(count));
   };
   for (auto &box : boxes)
     connect(box.second, &QCheckBox::toggled, &dialog, update);
   connect(detect, &QCheckBox::toggled, &dialog, update);
   connect(preferred, &QComboBox::currentIndexChanged, &dialog, update);
+  connect(&Theme::instance(), &Theme::changed, &dialog, update);
   update();
   connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);

@@ -3264,6 +3264,26 @@ Mit Vorzeichen: %4</translation>
         <translation>Anzeigespalten: ein breites ostasiatisches Zeichen zählt doppelt</translation>
     </message>
     <message>
+        <source>Columns: %1</source>
+        <translation>Spalten: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Eine Kodierung oder eine Codepage auswählen.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Eine Kodierung auswählen.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Kodierungen: %1  ·  Codepages: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Kodierungen: %1</translation>
+    </message>
+    <message>
         <source>Expand declarations</source>
         <translation>Deklarationen ausklappen</translation>
     </message>
@@ -5285,6 +5305,18 @@ Ziel %1</translation>
     <message>
         <source>No matches</source>
         <translation>Keine Treffer</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Filter löschen</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Groß-/Kleinschreibung und ganze Wörter ignorieren, ohne den Suchtext zu ändern</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Suche läuft…</translation>
     </message>
     <message>
         <source>%1 of %2</source>
