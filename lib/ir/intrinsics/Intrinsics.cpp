@@ -85,6 +85,12 @@ struct CNameTable {
     C(Intrinsic::RISCVFPControl, "neverd_riscv_fp_control");
     C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
     C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
+    C(Intrinsic::X86LinuxWarn, "neverd_x86_linux_warn");
+    C(Intrinsic::X86LinuxJumpLabel, "neverd_x86_linux_jump_label");
+#define NEVERD_LINUX_XSTATE(Id, IA32, AMD64, Mnemonic, Mask, Trap, Replaces)   \
+  C(Intrinsic::Id, (Trap ? "neverd_x86_linux_" Mnemonic "_fault"               \
+                         : "neverd_x86_linux_" Mnemonic "_status"));
+#include "neverd/ir/X86/LinuxXstate.def"
     C(Intrinsic::GoClosureContext, "neverd_go_get_context");
     C(Intrinsic::GoSetClosureContext, "neverd_go_set_context");
 
@@ -204,6 +210,10 @@ struct SideEffectTable {
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     SIDEEFFECT(Intrinsic::PPCFAdd);
     SIDEEFFECT(Intrinsic::PPCFMul);
+    SIDEEFFECT(Intrinsic::X86LinuxWarn);
+    SIDEEFFECT(Intrinsic::X86LinuxJumpLabel);
+#define NEVERD_LINUX_XSTATE(Id, ...) SIDEEFFECT(Intrinsic::Id);
+#include "neverd/ir/X86/LinuxXstate.def"
     SIDEEFFECT(Intrinsic::RISCVFPControl);
     SIDEEFFECT(Intrinsic::RawEnvironmentRequirementV1);
     SIDEEFFECT(Intrinsic::ArchitecturalValueV1);

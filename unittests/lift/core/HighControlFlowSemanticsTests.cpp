@@ -9417,6 +9417,37 @@ TEST(HighControlFlowSemantics, TailCopiesStayInTheirTryProtection) {
   EXPECT_EQ(F.Body.front().Body.back().Kind, StmtKind::Goto);
 }
 
+TEST(HighControlFlowSemantics, ASharedKernelWarningKeepsOneTableEntry) {
+  // For WARN_ONCE, executing one copy per path is not equivalent to a
+  // single site: each copy would acquire its own "already warned" bit.
+  for (const auto Id : {Intrinsic::None, Intrinsic::X86LinuxWarn,
+                        Intrinsic::X86LinuxJumpLabel}) {
+    HighStmt Event;
+    Event.Kind = StmtKind::Call;
+    Event.Addr = 0x1020;
+    Event.CallExpr =
+        HighExpr::makeCall("observe", 0, {HighExpr::makeConst(3, 2)});
+    Event.CallExpr->IntrinsicId = Id;
+    HighFunc F;
+    F.Body = {assign(0x1000, 1, 7), conditional(0x1004, 0x1020),
+              assign(0x1008, 1, 5), Event, result(0x1024, local(1))};
+    duplicateSmallReturnTails(F.Body);
+    EXPECT_EQ(countKind(F, StmtKind::Call), Id == Intrinsic::None ? 2u : 1u);
+
+    // A nested exit can also copy the statements it skips to each
+    // remaining arm, independently of return-tail duplication.
+    HighStmt Outer;
+    Outer.Kind = StmtKind::If;
+    Outer.Addr = 0x1000;
+    Outer.Cond = local(0);
+    Outer.Body = {conditional(0x1008, 0x1030), assign(0x1014, 1, 10)};
+    F.Body = {assign(0x0ff0, 1, 0), conditional(0x0ff8, 0x1030), Outer, Event,
+              result(0x1030, local(1))};
+    reduceSingleUseGotos(F.Body, true);
+    EXPECT_EQ(countKind(F, StmtKind::Call), Id == Intrinsic::None ? 2u : 1u);
+  }
+}
+
 TEST(HighControlFlowSemantics, TemporariesReadOnceStayOutOfTheTailLimit) {
   // v = 7; if (c) goto tail; v = 5;
   // tail: t5 = v + 1; t6 = t5 * 3; m[0] = t6; m[1] = 1; m[2] = 2;

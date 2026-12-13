@@ -208,7 +208,8 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
     return false;
   if (Op != Other.Op)
     return false;
-  if (MemoryOrdering != Other.MemoryOrdering)
+  if (MemoryOrdering != Other.MemoryOrdering ||
+      (this != &Other && (SourceObservedLoad || Other.SourceObservedLoad)))
     return false;
   if (MemoryAddressSpace != Other.MemoryAddressSpace)
     return false;
@@ -241,6 +242,11 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
   case ExprKind::IncomingStack:
     return true;
   case ExprKind::Call:
+    // Matching operands do not make two independently patched sites or
+    // two WARN_ONCE state bits interchangeable in an if/else suffix.
+    if (this != &Other && (IntrinsicId == Intrinsic::X86LinuxWarn ||
+                           IntrinsicId == Intrinsic::X86LinuxJumpLabel))
+      return false;
     if (CallTarget != Other.CallTarget || CallAddr != Other.CallAddr ||
         SourceCallHint != Other.SourceCallHint ||
         ((SourceCalleeType || Other.SourceCalleeType) &&

@@ -153,6 +153,53 @@ std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func,
   });
 }
 
+// A common i386 unsigned comparison spills or moves the low result and
+// keeps EDX until a shared CMP/SBB. A high-word PHI alone is not evidence:
+// the low operand on this edge must be the call result, and the borrow
+// of that comparison must feed the arithmetic on the merged high word.
+static bool comparesJoinedPair(const MedBlock &Join, int From,
+                               const MedVar &SavedLow, uint64_t HiReg) {
+  if (Join.Preds.size() != 2 || !Join.ExceptionalPreds.empty())
+    return false;
+  const MedVar *Low = nullptr, *High = nullptr;
+  for (const auto &Phi : Join.Phis) {
+    if (Phi.Output.Kind != MedVar::Reg || Phi.Output.Size != SavedLow.Size)
+      continue;
+    for (const auto &[Pred, Value] : Phi.Args) {
+      if (Pred != From)
+        continue;
+      if (Value == SavedLow)
+        Low = &Phi.Output;
+      if (Phi.Output.RegOff == HiReg && Value.Kind == MedVar::Reg &&
+          Value.RegOff == HiReg)
+        High = &Phi.Output;
+    }
+  }
+  if (!Low || !High)
+    return false;
+  const MedVar *Borrow = nullptr;
+  for (const MedOp &Op : Join.Ops) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      return false;
+    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+      if (Op.Inputs[0] == *Low)
+        Low = &Op.Output;
+      if (Op.Inputs[0] == *High)
+        High = &Op.Output;
+    } else if (Op.Opcode == NdOp::INT_LESS && Op.NumInputs == 2 &&
+               Op.Inputs[1] == *Low) {
+      Borrow = &Op.Output;
+    } else if (Borrow && Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
+               Op.Inputs[0] == *Borrow) {
+      Borrow = &Op.Output;
+    } else if (Borrow && Op.Opcode == NdOp::INT_CARRY && Op.NumInputs == 2 &&
+               Op.Inputs[0] == *High && Op.Inputs[1] == *Borrow) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees) {
   modelCallWideIntReturn(Func, TheArch, ForceI64Callees, nullptr);
@@ -354,12 +401,19 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
         for (const MedOp &Nx : Continuation->Ops)
           Region.push_back(&Nx);
       bool ReadLo = false, ReadHi = false, RedefLo = false, RedefHi = false;
+      const MedVar *SavedLow = nullptr;
       for (const MedOp *Next : Region) {
         if (RedefLo && RedefHi)
           break;
         const auto &Nx = *Next;
-        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
+        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL) {
+          SavedLow = nullptr;
           break;
+        }
+        if (TheArch == Arch::X86 && Nx.Opcode == NdOp::COPY &&
+            Nx.NumInputs == 1 && Nx.Inputs[0] == Op.Output &&
+            Nx.Output.Kind == MedVar::Reg && Nx.Output.Size == Half)
+          SavedLow = &Nx.Output;
         for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
           const auto &In = Nx.Inputs[I];
           if (In.Kind != MedVar::Reg)
@@ -374,7 +428,15 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
         if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == HiReg)
           RedefHi = true;
       }
-      bool StraightLine = ReadLo && ReadHi;
+      const bool StraightLine = ReadLo && ReadHi;
+      bool JoinedPair = false;
+      if (SavedLow && !ForceI64Callees && !Continuation && !ReadHi &&
+          !RedefHi && Op.Opcode == NdOp::CALL && !Op.SourceCallHint &&
+          UniqueIds && Blk.Succs.size() == 1 && Blk.ExceptionalSuccs.empty())
+        if (auto It = FirstById.find(Blk.Succs.front());
+            It != FirstById.end() && It->second != &Blk)
+          JoinedPair =
+              comparesJoinedPair(*It->second, Blk.Id, *SavedLow, HiReg);
       // Loop-carried only when NEITHER half is consumed straight-line: a
       // genuine i64 accumulator (`acc = f(acc)`) flows both result halves to
       // the successor PHI untouched, whereas an int-returning recursive callee
@@ -394,7 +456,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
         LoopCarried = !UnreadHighResults->count(Op.Addr);
       }
       bool ForcedI64 = callForced(Op);
-      if (!(StraightLine || LoopCarried || ForcedI64))
+      if (!(StraightLine || JoinedPair || LoopCarried || ForcedI64))
         continue;
       // With ForceI64Callees this runs past copy propagation, where a read
       // of the high register can name a value the code read from another

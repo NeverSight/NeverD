@@ -61,6 +61,7 @@ namespace neverd {
 
 class ExecutableCodeOwnerIndex;
 struct AArch64LinuxKernelMetadata;
+struct X86LinuxPatchSites;
 namespace macho_loader {
 class DyldSharedCache;
 }
@@ -481,6 +482,8 @@ struct BinaryImage {
   std::optional<ELFImageMetadata> ELFMetadata;
   /// Validated arm64 Linux alternative branches and kernel routine contracts.
   std::shared_ptr<const AArch64LinuxKernelMetadata> AArch64LinuxKernel;
+  /// Linked x86 Linux warning and static-branch records in address order.
+  std::shared_ptr<const X86LinuxPatchSites> X86LinuxSites;
   /// Present only for Solana SBF ELF inputs.  The dedicated loader owns ELF
   /// parsing; the frontend consumes this typed record and never reparses Raw.
   std::optional<sbf::Metadata> SBF;

@@ -601,6 +601,17 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
     return renderMsrCall(TargetArch, Call, *Asm, Result, ResultLive, Arguments);
   if (!Asm || (TargetArch != Arch::X86 && TargetArch != Arch::X64))
     return {};
+  // A bare side-effecting SERIALIZE is also valid input IR. It has no
+  // operand, result or compiler memory clobber. Leave that spelling to the
+  // operand-free asm renderer rather than claiming the lifted contract.
+  if (Asm->getAsmString() == intrinsicAsmMnemonic(Intrinsic::X86Serialize) &&
+      Asm->getConstraintString().empty() && Asm->hasSideEffects() &&
+      !Asm->isAlignStack() && !Asm->canThrow() &&
+      Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
+      Call.getType()->isVoidTy() && Call.arg_empty() && Arguments.empty() &&
+      !Call.getFunctionType()->isVarArg() && !Call.getNumOperandBundles() &&
+      !Call.doesNotReturn() && hasOrderedSystemEffects(Call))
+    return {};
   for (auto Id : {Intrinsic::Monitor, Intrinsic::Monitorx, Intrinsic::Mwait,
                   Intrinsic::Mwaitx}) {
     if (Asm->getAsmString() != intrinsicAsmMnemonic(Id))

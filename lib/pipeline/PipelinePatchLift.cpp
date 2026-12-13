@@ -23,6 +23,7 @@
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/LinuxXstate.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
@@ -202,6 +203,17 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
       bool NeedsAdapter = Function.ConsumesX87Argument;
       for (const MedBlock &Block : Function.Blocks)
         for (const MedOp &Op : Block.Ops) {
+          if (Img.X86LinuxSites && Op.Opcode == NdOp::INTRINSIC &&
+              Op.NumInputs && Op.Inputs[0].isConst()) {
+            const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+            if (Id == Intrinsic::X86LinuxWarn ||
+                Id == Intrinsic::X86LinuxJumpLabel || x86_linux::stateOp(Id)) {
+              Result.Error = "patch output requires relocating the x86 Linux "
+                             "site tables for function 0x" +
+                             llvm::utohexstr(Function.Entry);
+              return false;
+            }
+          }
           if (Img.AArch64LinuxKernel && Op.Opcode == NdOp::INTRINSIC &&
               Op.NumInputs && Op.Inputs[0].isConst() &&
               static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==

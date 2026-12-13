@@ -1042,7 +1042,8 @@ bool MedToHighConverter::memoryReadReachesCallTarget(
   if (!ReadBlock)
     return false;
   const MedOp &Read = ReadBlock->Ops[ReadIdx];
-  if (Read.MemoryOrdering != NdMemoryOrdering::None ||
+  if (Read.SourceObservedLoad ||
+      Read.MemoryOrdering != NdMemoryOrdering::None ||
       Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const uint64_t StackPointer = getTargetRegInfo(TargetArch).StackPointer;

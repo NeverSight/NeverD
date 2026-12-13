@@ -460,6 +460,7 @@ static bool exprHasCall(const HighExpr *E) {
 static bool exprHasObservableEffect(const HighExpr *E) {
   return anyExprNode(E, [](const HighExpr &Node) {
     return Node.Kind == ExprKind::Call || Node.Kind == ExprKind::Store ||
+           Node.SourceObservedLoad ||
            Node.MemoryOrdering != NdMemoryOrdering::None ||
            Node.MemoryAddressSpace != NdMemoryAddressSpace::Default;
   });
@@ -1503,7 +1504,8 @@ static bool condStructEq(const HighExpr *A, const HighExpr *B,
     return A->ConstVal == B->ConstVal;
   // Two call nodes are two evaluations that may return different values; a
   // shared node (one call composed into both tests) already matched above.
-  if (A->Kind == ExprKind::Call)
+  if (A->Kind == ExprKind::Call || A->SourceObservedLoad ||
+      B->SourceObservedLoad)
     return false;
   if (A->Operands.size() != B->Operands.size())
     return false;
@@ -1593,7 +1595,7 @@ static const HighExpr *peelFieldPath(const HighExpr *E,
       Depth++ <
           ::neverd::limits::ir::kHighCFSimplifyIfElsePeelFieldPathDepthLimit) {
     E = peelCond(E);
-    if (!E)
+    if (!E || E->SourceObservedLoad)
       return nullptr;
     if (E->Kind == ExprKind::Load && !E->Operands.empty() && E->Operands[0]) {
       E = E->Operands[0].get();

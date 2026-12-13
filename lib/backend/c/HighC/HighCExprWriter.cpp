@@ -9352,6 +9352,9 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       return "(*" + varName(E.Operands.front()->Var) + ")";
     if (E.Operands.empty())
       return "/* bad load */";
+    if (E.SourceObservedLoad)
+      return "(*(const volatile " + typeToC(E.Type) + " *)(uintptr_t)(" +
+             addrStr(*E.Operands[0]) + "))";
     // A plain access through an integer alias has exactly the alias's type:
     // `*(_QWORD *)p` is a uint64_t.
     auto Access = [&](std::string Text) {

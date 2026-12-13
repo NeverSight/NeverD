@@ -57,6 +57,72 @@ class PairReturnEvidence {
                      isIncomingRegisterCopy(*It->second.first);
   }
 
+  // i386 epilogues can discard a reserved word with POP EDX. An
+  // address-taken callback is not an EDX:EAX producer if even one path
+  // reaches the pop without having supplied that word. A PUSH or an
+  // explicit write to the reservation is different.
+  bool popsUnwrittenWord(const MedBlock &Block, size_t Index) const {
+    if (TRI.TheArch != Arch::X86 || Index < 2)
+      return false;
+    const MedOp &Copy = Block.Ops[Index];
+    // SSA can fold the separate write of the incremented stack pointer.
+    const MedOp &Previous = Block.Ops[Index - 1];
+    if (Index >= 3 && Previous.Opcode == NdOp::COPY &&
+        Previous.Addr == Copy.Addr && Previous.Output.Kind == MedVar::Reg &&
+        Previous.Output.RegOff == TRI.StackPointer && Previous.NumInputs == 1 &&
+        Previous.Inputs[0] == Block.Ops[Index - 2].Output)
+      --Index;
+    const MedOp &Advance = Block.Ops[Index - 1], &Read = Block.Ops[Index - 2];
+    if (Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+        Advance.Opcode != NdOp::INT_ADD || Advance.NumInputs != 2 ||
+        Read.Opcode != NdOp::LOAD || Read.NumInputs != 1 ||
+        Copy.Addr != Read.Addr || Advance.Addr != Read.Addr ||
+        !(Copy.Inputs[0] == Read.Output) ||
+        !(Advance.Inputs[0] == Read.Inputs[0]) ||
+        !Advance.Inputs[1].isConst() ||
+        Advance.Inputs[1].ConstVal != TRI.PointerSize)
+      return false;
+    const MedVar &SP = Read.Inputs[0];
+    if (SP.Kind != MedVar::Reg || SP.RegOff != TRI.StackPointer)
+      return false;
+    const auto It = Definitions.find(key(SP));
+    if (It == Definitions.end())
+      return false;
+    const auto *Reserve = It->second.first;
+    if (Reserve->Opcode != NdOp::INT_SUB || Reserve->NumInputs != 2 ||
+        Reserve->Inputs[0].Kind != MedVar::Reg ||
+        Reserve->Inputs[0].RegOff != TRI.StackPointer ||
+        !Reserve->Inputs[1].isConst() ||
+        Reserve->Inputs[1].ConstVal < TRI.PointerSize)
+      return false;
+    // Walk only paths on which the new SP has not been used, including
+    // to form a spilled address or to pass a pointer into a call.
+    std::vector<std::pair<const MedBlock *, size_t>> Work{{&Block, Index - 2}};
+    std::set<int> Seen;
+    while (!Work.empty()) {
+      auto [B, End] = Work.back();
+      Work.pop_back();
+      if (!Seen.insert(B->Id).second)
+        continue;
+      bool Used = false;
+      while (End && !Used) {
+        const auto &Op = B->Ops[--End];
+        if (&Op == Reserve)
+          return true;
+        // A store can name this word via a different frame base.
+        Used = Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::ATOMIC_ADD ||
+               Op.Opcode == NdOp::ATOMIC_XCHG;
+        for (unsigned I = 0; I < Op.NumInputs && !Used; ++I)
+          Used = Op.Inputs[I] == SP;
+      }
+      if (!Used)
+        for (int Id : B->Preds)
+          if (const auto P = Blocks.find(Id); P != Blocks.end())
+            Work.emplace_back(P->second, P->second->Ops.size());
+    }
+    return false;
+  }
+
   bool testsZeroCount(const MedOp &Branch, bool Taken) const {
     auto Definition = [&](const MedVar &V) -> const MedOp * {
       const auto It = Definitions.find(key(V));
@@ -310,6 +376,7 @@ public:
         if (Op.Opcode == NdOp::SUBBYTES && !HighSlice)
           continue;
         if (Op.Output.Size < TRI.PointerSize || isEntryIdentity(Op) ||
+            popsUnwrittenWord(*Block, I) ||
             (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
              Op.Inputs[0].Kind == MedVar::Unspecified))
           return false;

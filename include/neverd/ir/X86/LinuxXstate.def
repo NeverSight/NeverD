@@ -1,0 +1,25 @@
+//===- LinuxXstate.def - Linux x86 xstate exception contracts --*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// NEVERD_LINUX_XSTATE(Status, IA32, AMD64, Mnemonic, Mask, Trap, Replaces)
+/// Mask: EDX:EAX input, XOR on success. Otherwise the status is tied.
+/// Trap: EX_TYPE_FAULT_MCE_SAFE returns the trap number in AX. Otherwise
+/// EX_TYPE_IMM_REG writes a signed immediate into the recorded register.
+/// Replaces: loading the bank invalidates the previous logical x87 tags.
+//===----------------------------------------------------------------------===//
+
+NEVERD_LINUX_XSTATE(X86LinuxXsaveStatus, Xsave, Xsave64, "xsave", true, false, false)
+NEVERD_LINUX_XSTATE(X86LinuxFxrstorStatus, Fxrstor, Fxrstor64Mem, "fxrstor", false, false, true)
+NEVERD_LINUX_XSTATE(X86LinuxXsaveFault, Xsave, Xsave64, "xsave", true, true, false)
+NEVERD_LINUX_XSTATE(X86LinuxXsavesFault, Xsaves, Xsaves64, "xsaves", true, true, false)
+NEVERD_LINUX_XSTATE(X86LinuxXrstorFault, Xrstor, Xrstor64, "xrstor", true, true, true)
+NEVERD_LINUX_XSTATE(X86LinuxXrstorsFault, Xrstors, Xrstors64, "xrstors", true, true, true)
+NEVERD_LINUX_XSTATE(X86LinuxFxsaveFault, Fxsave, Fxsave64Mem, "fxsave", false, true, false)
+NEVERD_LINUX_XSTATE(X86LinuxFxrstorFault, Fxrstor, Fxrstor64Mem, "fxrstor", false, true, true)
+NEVERD_LINUX_XSTATE(X86LinuxFrstorFault, X87Frstor, None, "frstor", false, true, true)
+NEVERD_LINUX_XSTATE(X86LinuxFnsaveFault, X87Fnsave, None, "fnsave", false, true, true)
+
+#undef NEVERD_LINUX_XSTATE

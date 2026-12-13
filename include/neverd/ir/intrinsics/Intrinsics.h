@@ -589,6 +589,13 @@ enum class Intrinsic : uint16_t {
   X86FarCallImmediate32,
   X86LoadSS32,
 
+  // Linux x86 linked-site effects. A warning still executes UD2; a static
+  // branch reads its installed instruction, not the key's usage count.
+  X86LinuxWarn,
+  X86LinuxJumpLabel,
+#define NEVERD_LINUX_XSTATE(Id, ...) Id,
+#include "neverd/ir/X86/LinuxXstate.def"
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"

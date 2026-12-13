@@ -49,6 +49,7 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -1917,6 +1918,9 @@ void recoverCallAbi(
         continue;
       }
       if (hasBoundIntegerCallArguments(Op)) {
+        // This operand list was bound to an explicit machine signature
+        // before SSA, not inferred from the caller's register setup.
+        CI.ArgumentsFromPrototype = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.IntegerRegisterArgCount = 0;
         CI.FloatingRegisterArgCount = 0;
@@ -5537,9 +5541,20 @@ void recoverCallAbi(
       // reads alone (MedOp::ExactFloatInputs).  An import takes exactly
       // those, as HighIR passes them; the scan above, which keeps a vector
       // register whole, still finds the registers this function passes on.
-      // A routine of the image takes what its own parameters do.
-      if (Op.ExactArguments &&
-          (IsDirectImport || IsIndirectImport || IsRelocExtern)) {
+      // A local definition normally takes what its own parameters do.
+      // A linked kernel logger instead saves the *whole* variadic register
+      // bank; its literal format says which of those registers are passed.
+      bool ExactFormat = IsDirectImport || IsIndirectImport || IsRelocExtern;
+      if (Op.ExactArguments && !CI.IsIndirect && Img && Img->X86LinuxSites) {
+        const auto &Loggers = Img->X86LinuxSites->Loggers;
+        if (const auto It = Loggers.find(CI.TargetAddr); It != Loggers.end()) {
+          // Keep an omitted callee's recovered prologue from imposing a
+          // fixed arity again after this pass.
+          CI.VarArgFixedCount = static_cast<int>(It->second);
+          ExactFormat = true;
+        }
+      }
+      if (Op.ExactArguments && ExactFormat) {
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.ArgReadBytes.clear();
         CI.IntegerRegisterArgCount = -1;

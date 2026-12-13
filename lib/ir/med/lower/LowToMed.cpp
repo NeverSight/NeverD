@@ -96,6 +96,7 @@
 #include "neverd/loader/ObjC/ObjCClassGetterCalls.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -482,29 +483,7 @@ bool isReturningEntryProbe(const BinaryImage &Image, const LowOp &Low,
       Med.Inputs[0].ConstVal != Low.Inputs[0].Offset)
     return false;
   const va_t Target = Low.Inputs[0].Offset;
-  const auto *Code = Image.readVA(Target, 1);
-  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
-      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
-    return false;
-  if (*Code == 0xc3)
-    return Image.isCodeAddress(Target);
-  // A return thunk is reached by one direct jump. Follow neither a call
-  // (which writes another return PC) nor a relocation without linked bytes.
-  const size_t Length = getDirectBranchLength(Image.Arch);
-  const auto *Bytes = Image.readVA(Target, Length);
-  if (!Bytes || !Image.isCodeRange(Target, Length) ||
-      Image.hasBytePatchIn(Target, Length))
-    return false;
-  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
-                                       Target, {.Jumps = true});
-  if (!Jump)
-    return false;
-  const auto Destination = Jump->target();
-  if (!Destination || !Image.isCodeAddress(*Destination) ||
-      Image.hasBytePatchIn(*Destination, 1))
-    return false;
-  const auto *Thunk = Image.readVA(*Destination, 1);
-  return Thunk && *Thunk == 0xc3;
+  return isX86LinuxPlainReturn(Image, Target);
 }
 
 /// A function whose first instruction is also a loop header enters a block
@@ -2376,26 +2355,49 @@ MedFunc LowToMedConverter::convertFunction(
           (!UserPrototypeCallees ||
            !UserPrototypeCallees->count(MOp.Inputs[0].ConstVal))) {
         const auto Target = MOp.Inputs[0].ConstVal;
-        if (TheArch == Arch::X86 && MOp.Opcode == NdOp::CALL) {
-          if (auto It = LinuxCalls->Direct.find(Target);
-              It != LinuxCalls->Direct.end()) {
-            const auto &ABI = It->second;
+        if (MOp.Opcode == NdOp::CALL) {
+          const auto BindKernel = [&](const X86LinuxCall &ABI) {
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, ABI.Arguments, false);
             MOp.CallPreservedGPRs = ABI.Preserved;
-            MOp.Output = ABI.Result ? ndVarToMedVar(NdVar::reg(*ABI.Result, 4))
-                                    : MedVar{};
+            MOp.Output = ABI.Result
+                             ? ndVarToMedVar(NdVar::reg(
+                                   *ABI.Result,
+                                   TheArch == Arch::X64 ? ABI.ResultBytes : 4))
+                             : MedVar{};
             if (!ABI.Result)
               MOp.Output.Id = -1;
+          };
+          if (auto It = LinuxCalls->Direct.find(Target);
+              It != LinuxCalls->Direct.end())
+            BindKernel(It->second);
+          else if (Image && TheArch == Arch::X64) {
+            if (auto ABI = LinuxCalls->siteCall(*Image, Func, MB, MOp))
+              BindKernel(*ABI);
+            else if (Image->X86LinuxSites &&
+                     Image->X86LinuxSites->isVoidLogger(Target) &&
+                     !Image->functionHasBytePatch(Target)) {
+              // A nonliteral format prevents argument binding, but it
+              // does not change the declared result of a logger.
+              MOp.Output = MedVar{};
+              MOp.Output.Id = -1;
+            }
           }
         } else if (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL) {
-          if (auto It = LinuxCalls->IRQSites.find(MOp.Addr);
-              It != LinuxCalls->IRQSites.end() && It->second.Slot == Target) {
+          if (auto It = LinuxCalls->ParavirtSites.find(MOp.Addr);
+              It != LinuxCalls->ParavirtSites.end() &&
+              It->second.Slot == Target) {
+            using Contract = X86LinuxCalls::Paravirt::Contract;
+            const auto ABI = It->second.ABI;
+            FixedIntegerCallArguments Args;
+            if (ABI == Contract::VcpuPreempted)
+              Args.Parameters.push_back(
+                  {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
             MOp.NumInputs = 1;
-            bindIntegerCall(MB, MOp, LOp, {}, false);
-            // PVOP_*CALLEE0 preserves GPRs, not the entire flags/vector file.
-            MOp.CallPreservedGPRs = It->second.ReturnsFlags ? 0xfffeu : 0xffffu;
-            if (!It->second.ReturnsFlags) {
+            bindIntegerCall(MB, MOp, LOp, Args, false);
+            // PVOP_*CALLEE preserves GPRs, not the flags or vector file.
+            MOp.CallPreservedGPRs = ABI == Contract::Void ? 0xffffu : 0xfffeu;
+            if (ABI == Contract::Void) {
               MOp.Output = MedVar{};
               MOp.Output.Id = -1;
             }
@@ -2941,34 +2943,40 @@ MedFunc LowToMedConverter::convertFunction(
           if (Op.Opcode == NdOp::RETURN)
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
-    // A selected definition must agree with the fixed zero-argument
+    // A selected definition must agree with the fixed void or zero-argument
     // contract used at its callers. A stack reservation made with PUSH
     // is not an additional C parameter. For a boolean result observe
     // AL before SSA, not the incoming high bytes retained by SETcc.
-    if (LinuxCalls && TheArch == Arch::X86 && SourceReturnProjectionEnabled &&
-        !BoundEntry && !Func.SourceTypeHint &&
+    if (LinuxCalls && SourceReturnProjectionEnabled && !BoundEntry &&
+        !Func.SourceTypeHint &&
         (!SourceEntryTypeHints ||
          !SourceEntryTypeHints->contains(Func.Entry)) &&
         (!UserPrototypeCallees ||
          !UserPrototypeCallees->contains(Func.Entry))) {
       auto It = LinuxCalls->Direct.find(Func.Entry);
       if (It != LinuxCalls->Direct.end() &&
-          It->second.Arguments.Parameters.empty()) {
+          (!It->second.Result || It->second.Arguments.Parameters.empty())) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;
-        if (ABI.Result && ABI.ResultBytes == 1)
+        if (!ABI.Result || ABI.ResultBytes == 1)
           for (auto &Block : Func.Blocks)
-            for (auto &Op : Block.Ops)
-              if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
-                  Op.Inputs[0].Kind == MedVar::Reg &&
-                  Op.Inputs[0].RegOff == *ABI.Result && Op.Inputs[0].Size == 4)
+            for (auto &Op : Block.Ops) {
+              if (Op.Opcode != NdOp::RETURN)
+                continue;
+              if (!ABI.Result)
+                Op.NumInputs = 0;
+              else if (Op.NumInputs == 1 && Op.Inputs[0].Kind == MedVar::Reg &&
+                       Op.Inputs[0].RegOff == *ABI.Result &&
+                       Op.Inputs[0].Size == 4)
                 Op.Inputs[0] =
                     ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
+            }
       }
     }
     buildSsa(Func, Low);
-    if (LinuxCalls && SourceReturnProjectionEnabled && TheArch == Arch::X86)
-      bindI386EntryHighBytes(Func);
+    if (LinuxCalls && SourceReturnProjectionEnabled &&
+        (TheArch == Arch::X86 || TheArch == Arch::X64))
+      bindX86EntryHighBytes(Func);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);
     if (isPowerPC64ELFv1(TheArch) ||
@@ -3418,6 +3426,8 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "foldImmutableTableScans");
     }
+    if (LinuxCalls && SourceReturnProjectionEnabled)
+      markX86LinuxGuardReads(Func);
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);
     resolveSwitchSelectorPlans(Func);

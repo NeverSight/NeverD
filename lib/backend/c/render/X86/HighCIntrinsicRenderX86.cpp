@@ -25,6 +25,7 @@
 #include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
+#include "neverd/backend/c/render/X86/X86LinuxSitesC.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/backend/llvm/X86/LLVMX86X87StateAsm.h"
@@ -1866,6 +1867,49 @@ std::string renderX86TypedIntrinsicCall(
     bool GnuToolchain,
     std::function<std::string(Intrinsic, unsigned)> FPHelperName) {
   using I = Intrinsic;
+  if (const auto *State = x86_linux::stateOp(Call.IntrinsicId)) {
+    const auto &Args = Call.Operands;
+    const unsigned Inputs = State->Mask ? 3 : 2;
+    if (State->base(TheArch) == I::None ||
+        Args.size() != Inputs + !State->Trap ||
+        (!State->Trap &&
+         (!Args.back() || Args.back()->Kind != ExprKind::Const ||
+          Args.back()->ConstVal > UINT16_MAX)))
+      throw std::invalid_argument("invalid Linux x86 xstate fixup");
+    llvm::SmallVector<std::string, 4> Values;
+    for (unsigned N = 0; N < Inputs; ++N)
+      Values.push_back(ExprFn(*Args[N]));
+    Values.push_back(std::to_string(x86_linux::faultDescriptor(
+                         *State, State->Trap ? 0 : Args.back()->ConstVal)) +
+                     "U");
+    return x86_linux::stateC(TheArch, *State, Values);
+  }
+  if (Call.IntrinsicId == I::X86LinuxWarn ||
+      Call.IntrinsicId == I::X86LinuxJumpLabel) {
+    const bool Label = Call.IntrinsicId == I::X86LinuxJumpLabel;
+    const auto &Args = Call.Operands;
+    if ((TheArch != Arch::X86 && TheArch != Arch::X64) || Call.DoesNotReturn ||
+        (Args.size() != 3 && (Label || Args.size() != 1)) ||
+        llvm::any_of(
+            Args,
+            [](const auto &V) { return !V || V->Kind != ExprKind::Const; }) ||
+        (Args.size() == 3 &&
+         !isDataAddressProvenance(Args[0]->ConstProvenance)))
+      throw std::invalid_argument("invalid x86 Linux site operands");
+    if (Label) {
+      if (!x86_linux::validLabel(Args[1]->ConstVal, Args[2]->ConstVal))
+        throw std::invalid_argument("invalid x86 Linux jump label");
+      return x86_linux::labelC(TheArch, Args[1]->ConstVal, Args[2]->ConstVal,
+                               ExprFn(*Args[0]));
+    }
+    if (!x86_linux::validWarning(Args.size() == 3 ? Args[1]->ConstVal : 0,
+                                 Args.back()->ConstVal))
+      throw std::invalid_argument("invalid x86 Linux WARN");
+    llvm::SmallVector<std::string, 3> Values;
+    for (const auto &V : Args)
+      Values.push_back(ExprFn(*V));
+    return x86_linux::warningC(TheArch, Values);
+  }
   if (Call.IntrinsicId == I::CetRdSsp)
     llvm::report_fatal_error(
         "RDSSP C projection requires a caller-scoped full-GPR expression");

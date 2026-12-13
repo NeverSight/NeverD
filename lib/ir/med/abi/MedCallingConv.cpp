@@ -31,6 +31,7 @@
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -1858,7 +1859,17 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // components fit the integer registers (goRegisterArgumentBound).
   bool GoRegisterArgumentsOnly = false;
   std::optional<size_t> BoundRegisters;
-  if (BoundEntry && ((SourceCallHintsEnabled && TargetArch == Arch::AArch64) ||
+  // Only the contract selected for this definition overrides the incoming
+  // read summary. In particular, do not turn a caller's inferred signature
+  // into a fixed prototype just because this is a kernel image.
+  bool BoundLinuxEntry = false;
+  if (BoundEntry && LinuxCalls) {
+    const auto It = LinuxCalls->Direct.find(Func.Entry);
+    BoundLinuxEntry =
+        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
+  }
+  if (BoundEntry && (BoundLinuxEntry ||
+                     (SourceCallHintsEnabled && TargetArch == Arch::AArch64) ||
                      (KernelRegparm && BoundEntry->Parameters.empty()))) {
     const auto &Parameters = BoundEntry->Parameters;
     if (Parameters.size() <= IntegerRegs.size() &&
