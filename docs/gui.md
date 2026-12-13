@@ -1142,6 +1142,12 @@ open the same editor and edit the same saved comment; `:` has no binding.
 Menus show only the primary key `;` to keep the shortcut column compact.
 Tooltips, shortcut help and the command palette list both bindings.
 
+**Edit comment** shows the address the note belongs to, or the source line
+number when the note belongs to the source alone. The count below the editor
+is for the comment itself: wrapping a long line does not increase it. Return
+inserts a line break. Ctrl+Return (Command+Return on macOS) confirms the edit
+from the text field. Escape discards the draft.
+
 Single-key shortcuts apply only while an analysis view has the keyboard focus,
 so typing in a field or dialog keeps normal text editing. **Options →
 Shortcuts** lists every command with its key. Menus, buttons and labels
@@ -1798,7 +1804,12 @@ noreturn=true`, `--set color=#RRGGBB`, `--set library=default`).
 
 **Edit → Rename** (N) names any address, as the listing and the pseudocode
 show it: a name under the cursor renames what it denotes, otherwise the item
-the cursor is on. A data name replaces `qword_A410` in its label, every operand
+the cursor is on. The dialog shows the target address or identifies a local
+variable. When a name already exists, it stays visible beside the reset arrow
+below the field. **Restore original name** puts it back into the field and
+selects it without applying an edit.
+
+A data name replaces `qword_A410` in its label, every operand
 (`mov rdx, cs:pname`) and the C (`fprintf(stderr, "%s: %s\n", pname, msg)`). A
 name has no spaces, leads to one address and is never an automatic name such
 as `sub_1234`; the engine keeps these rules for every front end

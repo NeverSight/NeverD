@@ -18,6 +18,8 @@
 #include "llvm/IR/ValueHandle.h"
 #include "llvm/Transforms/Utils/Local.h"
 
+#include <optional>
+
 namespace neverd {
 namespace {
 void discardPrivateIdentityStores(llvm::AllocaInst &Slot) {
@@ -55,11 +57,13 @@ void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds) {
   if (Seeds.empty())
     return;
   auto &Function = *Seeds.front()->getFunction();
-  llvm::DominatorTree Dominators(Function);
+  std::optional<llvm::DominatorTree> Dominators;
   for (auto *Seed : Seeds) {
     auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(Seed->getPointerOperand());
-    if (!Slot || Seed->getParent() != &Function.getEntryBlock() ||
-        Slot->getParent() != &Function.getEntryBlock() || !Seed->isSimple() ||
+    // An SEH marker may precede the block containing the private
+    // allocations. Require the seed to belong to its own allocation's
+    // block, then check dominance over the complete exceptional CFG.
+    if (!Slot || Seed->getParent() != Slot->getParent() || !Seed->isSimple() ||
         Seed->hasMetadata() || Slot->hasMetadata())
       continue;
 
@@ -87,11 +91,15 @@ void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds) {
         break;
       }
     }
-    if (!Private || !Definition || !Dominators.dominates(Seed, Definition))
+    if (!Private || !Definition)
+      continue;
+    if (!Dominators)
+      Dominators.emplace(Function);
+    if (!Dominators->dominates(Seed, Definition))
       continue;
     for (auto *User : Slot->users()) {
       if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(User);
-          Load && !Dominators.dominates(Definition, Load)) {
+          Load && !Dominators->dominates(Definition, Load)) {
         Private = false;
         break;
       }

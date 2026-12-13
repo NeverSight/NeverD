@@ -11,6 +11,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -80,6 +81,175 @@ MedOp op(NdOp Opcode, MedVar Output, std::initializer_list<MedVar> Inputs) {
   for (const MedVar &Input : Inputs)
     Result.addInput(Input);
   return Result;
+}
+
+TEST(ARMSourceFrames, FormattedForwardingReadsOnlyTheProvenArgumentWords) {
+  enum class Shape {
+    Forward,
+    WrongSlot,
+    OtherRuntime,
+    Mutable,
+    Plain,
+    Escapes,
+    Unspecified,
+    Wide,
+    Read,
+    Extra
+  };
+  for (Shape S : {Shape::Forward, Shape::WrongSlot, Shape::OtherRuntime,
+                  Shape::Mutable, Shape::Plain, Shape::Escapes,
+                  Shape::Unspecified, Shape::Wide, Shape::Read, Shape::Extra}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = 0x5100;
+    Text.Flags = SegmentFlags::Readable;
+    const bool Plain = S == Shape::Plain || S == Shape::Escapes;
+    if (Plain || S == Shape::Mutable)
+      Text.Flags = Text.Flags | SegmentFlags::Writable;
+    const std::string Format = S == Shape::Wide ? "%lld"
+                               : Plain          ? "hello"
+                                                : "n=%d";
+    Text.Data.assign(Format.begin(), Format.end());
+    Text.Data.push_back(0);
+    Text.Size = Text.FileSz = Text.Data.size();
+    auto &Data = Image.Sections.emplace_back();
+    Data.Flags = Text.Flags;
+    Data.VA = Text.VA;
+    Data.Size = Text.Size;
+    auto &Print = Image.Imports.emplace_back();
+    Print.Module = S == Shape::OtherRuntime ? "other.dll" : "ucrtbase.dll";
+    Print.Name = "__stdio_common_vfprintf";
+    Print.IATAddr = 0x6200;
+
+    std::vector<MedFunc> Funcs(3);
+    Funcs.reserve(4);
+    auto &Caller = Funcs[0];
+    auto &Wrapper = Funcs[1];
+    auto &Helper = Funcs[2];
+    auto Word = [](uint64_t Offset) { return MedVar::makeConst(Offset, 4); };
+    auto Register = [](int Id, uint64_t Offset) {
+      MedVar V = reg(Id, Offset, 0);
+      V.Size = 4;
+      V.TheArch = Arch::ARM;
+      return V;
+    };
+    MedVar SP = Register(10, armreg::SP);
+    MedVar FormatAddress = Word(Text.VA);
+    std::vector<MedVar> Inputs;
+    std::vector<MedVar> Slots;
+    for (int I = 0; I < 4; ++I) {
+      Inputs.push_back(Register(I, 4 * I));
+      auto V = temp(20 + I);
+      V.Size = 4;
+      V.TheArch = Arch::ARM;
+      Slots.push_back(V);
+    }
+    for (auto *F : {&Wrapper, &Helper}) {
+      F->Entry = F == &Wrapper ? 0x1200 : 0x1300;
+      F->CompleteLiftCoverage = true;
+      auto &B = F->Blocks.emplace_back();
+      B.Id = 0;
+      B.StartAddr = F->Entry;
+      for (auto V : Inputs) {
+        V.Kind = MedVar::Param;
+        F->Params.push_back(V);
+      }
+    }
+    Wrapper.IsVariadic = true;
+    Wrapper.VariadicFirstRegister = 0;
+    auto &Ops = Wrapper.Blocks.front().Ops;
+    for (unsigned I = 0; I < Inputs.size(); ++I) {
+      Ops.push_back(op(NdOp::INT_SUB, Slots[I], {SP, Word(16 - 4 * I)}));
+      Ops.push_back(op(NdOp::STORE, none(), {Slots[I], Inputs[I]}));
+    }
+    if (S == Shape::Read)
+      Ops.push_back(op(NdOp::STORE, none(), {Word(0x8100), Inputs[3]}));
+    auto &Forward = Wrapper.CallInfos.emplace_back();
+    Forward.BlockId = 0;
+    Forward.OpIdx = Ops.size();
+    Forward.TargetAddr = Helper.Entry;
+    Forward.Args = {Word(0), Inputs[0], Word(0),
+                    Slots[S == Shape::WrongSlot ? 2 : 1]};
+    Ops.push_back(op(NdOp::CALL, none(), {Word(Helper.Entry)}));
+    Ops.push_back(op(NdOp::RETURN, none(), {}));
+    auto &Sink = Helper.CallInfos.emplace_back();
+    Sink.BlockId = 0;
+    Sink.OpIdx = 0;
+    Sink.IsIndirect = true;
+    Sink.TargetName = Print.Name;
+    Sink.TargetAddr = Print.IATAddr;
+    Sink.Args = {MedVar::makeConst(0, 8), Inputs[0], Inputs[1], Inputs[2],
+                 Inputs[3]};
+    Helper.Blocks.front().Ops = {
+        op(NdOp::INDIR_CALL, none(), {Word(Print.IATAddr)}),
+        op(NdOp::RETURN, none(), {})};
+    auto &Use = Caller.CallInfos.emplace_back();
+    Use.TargetAddr = Wrapper.Entry;
+    Use.IntegerRegisterArgCount = 4;
+    Use.Args = {FormatAddress, Word(37), MedVar::makeUnspecified(4, Arch::ARM),
+                Word(9)};
+    if (S == Shape::Extra)
+      Use.Args.push_back(Word(8));
+    // The middle routine has no incoming read of r2. Recovery promoted
+    // it solely to pass a word of the printf register save area. Preserve
+    // a real setup, and any other use of the promoted position.
+    Caller.Entry = 0x1400;
+    Caller.CompleteLiftCoverage = true;
+    Caller.Blocks.emplace_back().Id = 0;
+    Caller.Blocks.front().StartAddr = Caller.Entry;
+    Caller.Blocks.front().Ops.push_back(
+        op(NdOp::CALL, none(), {Word(Wrapper.Entry)}));
+    Use.OpIdx = Use.BlockId = 0;
+    MedVar Promoted = Inputs[2];
+    Promoted.Kind = MedVar::Param;
+    Promoted.Id = -1;
+    Caller.Params = {Inputs[0], Inputs[1], Promoted};
+    for (auto &P : Caller.Params)
+      P.Kind = MedVar::Param;
+    if (S != Shape::Unspecified)
+      Use.Args[2] = Promoted;
+    if (S == Shape::Escapes) {
+      Caller.Blocks.front().Ops.push_back(
+          op(NdOp::STORE, none(), {Word(0x8000), Promoted}));
+    }
+    auto &Outer = Funcs.emplace_back();
+    Outer.Entry = 0x1500;
+    auto &Block = Outer.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Outer.Entry;
+    auto Left = Inputs[2];
+    Left.SSAVer = 4;
+    Outer.CallClobbers.emplace_back().Value = Left;
+    Outer.CallClobbers.back().CallSiteId = 1;
+    for (const auto &Third : {Left, Word(91)}) {
+      auto &Call = Outer.CallInfos.emplace_back();
+      Call.TargetAddr = 0x1400;
+      Call.Args = {Word(17), Word(19), Third};
+      Call.IntegerRegisterArgCount = 3;
+      Call.BlockId = 0;
+      Call.OpIdx = Block.Ops.size();
+      Block.Ops.push_back(op(NdOp::CALL, none(), {Word(0x1400)}));
+    }
+    med_calling_conv_detail::boundARMSourcePrintCalls(Image, Funcs);
+    finalizeVariadicCallees(Funcs, Image.Arch, Image.Format, {}, &Image);
+    ASSERT_GE(Use.Args.size(), 4u);
+    EXPECT_EQ(Use.Args[1], Word(37));
+    const bool Proven =
+        S == Shape::Forward || S == Shape::Extra || S == Shape::Unspecified;
+    EXPECT_EQ(Use.Args[2].isConst(), Proven);
+    EXPECT_EQ(Outer.CallInfos.back().Args[2], Word(91));
+    EXPECT_EQ(Outer.CallInfos.front().Args[2].isConst(),
+              (Proven && S != Shape::Unspecified) || S == Shape::Plain);
+    if (Proven) {
+      EXPECT_EQ(Use.Args[2].ConstVal, 0u);
+      EXPECT_EQ(Use.Args.size(), 4u);
+      EXPECT_EQ(Wrapper.VariadicOverflowCount, 0);
+    }
+  }
 }
 
 TEST(ARMSourceFrames, OnlyAUniqueProvenHandlerFrameBindsARegister) {

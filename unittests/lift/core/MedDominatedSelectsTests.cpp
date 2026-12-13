@@ -9,6 +9,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -945,6 +946,51 @@ TEST(MedDominatedSelects, OnlyTheOriginalTailCanUseAnUnreadArgumentProof) {
     EXPECT_EQ(foldUnobservedPhiArms(F.Func), V == Variant::Original);
     EXPECT_EQ(Merge.Phis.front().Args.front().second.isConst(),
               V == Variant::Original);
+  }
+}
+
+TEST(MedDominatedSelects, ANewIterationDefinesTheOperandBeforeItsNextUse) {
+  // Both the PHI and its temporary are in a large loop. Only the taken
+  // load supplies the value consumed by the predicated addition. The old
+  // value dies before the long path around the loop unless a second PHI
+  // explicitly carries that temporary into the next iteration.
+  for (bool Carry : {false, true}) {
+    SCOPED_TRACE(Carry);
+    ThumbArgumentMerge F(4, /*Backedge=*/false);
+    const int Last = 3 + limits::ir::kUnobservedArmWalkBlocks;
+    F.Func.Blocks.resize(Last + 1);
+    auto &Merge = F.Func.Blocks[1];
+    auto &Other = F.Func.Blocks[2];
+    Other.Preds.push_back(Last);
+    const auto Zero = MedVar::makeConst(0, 4);
+    const auto Sum = value(12, 4);
+    const auto Kept = value(13, 4);
+    const auto Out = value(14, 4);
+    const auto Address = MedVar::makeConst(0x3000, 4);
+    Merge.Ops.push_back(
+        operation(NdOp::INT_ADD, Sum, {F.Merged, MedVar::makeConst(1, 4)}));
+    Merge.Ops.push_back(operation(NdOp::SELECT, Out, {F.Repeat, Zero, Sum}));
+    Merge.Ops.push_back(operation(NdOp::STORE, {}, {Address, Out}));
+    auto Clear = F.Merged;
+    ++Clear.SSAVer;
+    Merge.Ops.push_back(operation(NdOp::COPY, Clear, {Zero}));
+    Merge.Succs = {3};
+    if (Carry) {
+      PhiNode Prev;
+      Prev.Output = Kept;
+      Prev.Args = {{0, Zero}, {Last, Sum}};
+      Other.Phis.push_back(Prev);
+      Other.Ops.push_back(operation(NdOp::STORE, {}, {Address, Kept}));
+    }
+    for (int I = 3; I <= Last; ++I) {
+      auto &B = F.Func.Blocks[I];
+      B.Id = I;
+      B.StartAddr = 0x1000 + I * 16;
+      B.Preds = {I == 3 ? 1 : I - 1};
+      B.Succs = {I == Last ? 2 : I + 1};
+    }
+    foldUnobservedPhiArms(F.Func);
+    EXPECT_EQ(Merge.Phis.front().Args.front().second == F.Incoming, Carry);
   }
 }
 

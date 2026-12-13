@@ -3000,16 +3000,28 @@ Double-click to go to the declaration.</source>
         <translation>주소 이름 바꾸기</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>%1의 이름:</translation>
+        <source>Edit comment</source>
+        <translation>주석 편집</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>텍스트를 입력하세요</translation>
+        <source>Comment:</source>
+        <translation>주석:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>%1의 주석:</translation>
+        <source>Lines: %1</source>
+        <translation>줄 수: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>소스 %1행</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>지역 변수</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>원래 이름 복원</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3312,10 +3324,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>%1을(를) 불러오는 방법을 알 수 없습니다: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>이 소스 줄의 주석:</translation>
     </message>
     <message>
         <source>New name:</source>

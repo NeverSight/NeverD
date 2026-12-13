@@ -3030,16 +3030,28 @@ Double-click to go to the declaration.</source>
         <translation>إعادة تسمية العنوان</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>اسم %1:</translation>
+        <source>Edit comment</source>
+        <translation>تحرير التعليق</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>يرجى إدخال نص</translation>
+        <source>Comment:</source>
+        <translation>التعليق:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>التعليق عند %1:</translation>
+        <source>Lines: %1</source>
+        <translation>عدد الأسطر: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>السطر %1 من المصدر</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>متغير محلي</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>استعادة الاسم الأصلي</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3342,10 +3354,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>تعذّر تحديد طريقة تحميل %1: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>التعليق على سطر المصدر هذا:</translation>
     </message>
     <message>
         <source>New name:</source>

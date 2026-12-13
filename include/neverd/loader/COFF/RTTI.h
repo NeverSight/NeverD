@@ -69,6 +69,12 @@ std::optional<ThrowInfoType> readThrowInfoType(const BinaryImage &Img,
 std::optional<llvm::StringRef> readTypeDescriptorName(const BinaryImage &Img,
                                                       uint64_t Address);
 
+/// The sole type descriptor of an image-relative ARM32 throw of a
+/// single word. A virtual base, a conversion, a copy callback or a
+/// destructor makes the extent the runtime can read unknown.
+std::optional<uint64_t> armWordThrowType(const BinaryImage &Img,
+                                         uint64_t Address);
+
 /// One type of a thrown object's catchable types, as an x64 CatchableType
 /// states it.
 struct X64CatchableType {

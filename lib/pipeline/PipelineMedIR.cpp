@@ -750,6 +750,12 @@ std::set<unsigned> unreadArgumentPositions(const MedFunc &Func,
         Defined.insert(sourceValueKey(Aux));
     }
   }
+  // A call's implicit clobber is a definition too. A later PHI may
+  // transport that word, but it cannot read the function's incoming
+  // register through it. Partial preserves still carry the low prefix.
+  for (const auto &Clobber : Func.CallClobbers)
+    if (!Clobber.PreservedPrefixSize)
+      Defined.insert(sourceValueKey(Clobber.Value));
   const auto entryRegister = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.Size && !Defined.count(sourceValueKey(V));
   };
@@ -1269,6 +1275,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);
   }
+  med_calling_conv_detail::settleARMSourceSpills(Image, Result.MedFuncs,
+                                                 Callees, Originals);
   med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
   if (!HasCallerBatch)
     return;

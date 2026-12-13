@@ -161,6 +161,7 @@ public:
     // Optional address scans together visit at most one function's worth of
     // distinct expression nodes, independently of nested conditional depth.
     AddressBudget = Noted.size();
+    GuardBudget = HasSelect ? Noted.size() : 0;
   }
 
   bool run() { return visit(Func.Body); }
@@ -175,10 +176,13 @@ private:
   bool Changed = false;
   VarKeyMap<unsigned> Definitions;
   size_t AddressBudget = 0;
+  size_t GuardBudget = 0;
+  bool HasSelect = false;
 
   void note(const ExprPtr &E) {
     if (!E || !Noted.insert(E.get()).second)
       return;
+    HasSelect |= E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT;
     if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
       NextId = std::max(NextId, E->Var.Id + 1);
       NextTag = std::max(NextTag, E->Var.RenameTag + 1);
@@ -360,6 +364,92 @@ private:
     return {std::move(Assign)};
   }
 
+  // Predicated instructions can survive as a SELECT in a store or
+  // call already controlled by the same condition. Walk only a straight
+  // prefix. A definition, a call, or another entry ends the proof.
+  void foldGuardedValues(HighStmt &S) {
+    if (!GuardBudget || !S.Cond ||
+        (S.Kind != StmtKind::If && S.Kind != StmtKind::IfElse))
+      return;
+    const auto SameGuard = [&](const auto &Self, const ExprPtr &A,
+                               const ExprPtr &B) -> bool {
+      if (!GuardBudget || !A || !B || A->Kind != B->Kind || A->Op != B->Op ||
+          A->Operands.size() != B->Operands.size() || !A->Type || !B->Type ||
+          A->Type->Size != B->Type->Size || A->Type->Kind != B->Type->Kind ||
+          A->Type->IsSigned != B->Type->IsSigned || hasEffect(*A) ||
+          hasEffect(*B) || A->IndirectTarget || B->IndirectTarget)
+        return false;
+      --GuardBudget;
+      if (A->Kind == ExprKind::Var)
+        return A->Operands.empty() && A->Var == B->Var &&
+               A->Var.RenameTag == B->Var.RenameTag &&
+               A->Var.Size == B->Var.Size && A->Var.RegOff == B->Var.RegOff &&
+               (effectFree(*A) || A->Var.Kind == MedVar::Flag);
+      if (A->Kind == ExprKind::Const)
+        return A->structuralEq(*B);
+      if (A->Kind != ExprKind::BinOp && A->Kind != ExprKind::UnaryOp)
+        return false;
+      if (!effectFree(*A))
+        return false;
+      for (size_t I = 0; I < A->Operands.size(); ++I)
+        if (!Self(Self, A->Operands[I], B->Operands[I]))
+          return false;
+      return true;
+    };
+    const auto Fold = [&](ExprPtr &Value, bool Taken) {
+      if (!Value || Value->Kind != ExprKind::BinOp ||
+          Value->Op != NdOp::SELECT || Value->Operands.size() != 3 ||
+          !Value->Type || hasEffect(*Value))
+        return;
+      auto Kept = Value->Operands[Taken ? 1 : 2];
+      if (!Kept || !Kept->Type || Value->Type->Kind != NdTypeKind::Int ||
+          Kept->Type->Kind != NdTypeKind::Int ||
+          Kept->Type->Size != Value->Type->Size ||
+          !SameGuard(SameGuard, S.Cond, Value->Operands.front()))
+        return;
+      if (Kept->Type->IsSigned != Value->Type->IsSigned) {
+        auto Cast = std::make_shared<HighExpr>();
+        Cast->Kind = ExprKind::BitCast;
+        Cast->Type = Value->Type;
+        Cast->Operands = {Kept};
+        Kept = std::move(Cast);
+      }
+      Value = std::move(Kept);
+      Changed = true;
+    };
+    for (bool Taken : {true, false})
+      for (auto &T : Taken ? S.Body : S.ElseBody) {
+        if (!GuardBudget || Targets.count(T.Addr))
+          break;
+        --GuardBudget;
+        if (T.Kind == StmtKind::Store) {
+          Fold(T.StoreVal, Taken);
+          if (T.MemoryOrdering != NdMemoryOrdering::None ||
+              T.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+            break;
+          continue;
+        }
+        if (T.Kind == StmtKind::Return)
+          Fold(T.RetVal, Taken);
+        ExprPtr &Call = T.Kind == StmtKind::Call ? T.CallExpr : T.Val;
+        if ((T.Kind == StmtKind::Call || T.Kind == StmtKind::Assign) && Call &&
+            Call->Kind == ExprKind::Call) {
+          auto Copy = Call;
+          for (size_t I = 0; I < Copy->Operands.size(); ++I) {
+            auto Arg = Copy->Operands[I];
+            Fold(Arg, Taken);
+            if (Arg == Copy->Operands[I])
+              continue;
+            if (Copy == Call)
+              Copy = std::make_shared<HighExpr>(*Copy);
+            Copy->Operands[I] = std::move(Arg);
+          }
+          Call = std::move(Copy);
+        }
+        break;
+      }
+  }
+
   bool visit(std::vector<HighStmt> &Body) {
     for (size_t I = 0; I < Body.size(); ++I) {
       for (std::vector<HighStmt> *Inner :
@@ -369,6 +459,7 @@ private:
         visit(Case.Body);
       for (std::vector<HighStmt> &Clause : Body[I].EHClauseBodies)
         visit(Clause);
+      foldGuardedValues(Body[I]);
       std::vector<HighStmt> Named = nameGuardedAddress(Body[I]);
       auto Repeated = name(Body[I]);
       Named.insert(Named.end(), std::make_move_iterator(Repeated.begin()),

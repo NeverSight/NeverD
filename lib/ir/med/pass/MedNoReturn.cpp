@@ -19,6 +19,7 @@
 #include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 
 #include <map>
@@ -175,6 +176,27 @@ void propagateInternalNoReturn(std::vector<MedFunc> &Funcs, Arch TheArch,
     if (!Func.Blocks.empty() && !ImportVeneers.count(Func.Entry))
       InternalEntries.insert(Func.Entry);
 
+  // A direct PLT call and the routine its slot binds to have the
+  // same termination proof. Keep the stub address on the instruction.
+  std::map<va_t, va_t> Bound;
+  std::map<va_t, std::vector<va_t>> Aliases;
+  if (Image && TheArch == Arch::ARM && Image->isELF())
+    for (const auto &[Stub, Index] : Image->ImportStubIndices) {
+      const va_t Target = localNoReturnCallee(*Image, Stub);
+      if (Target != Stub && InternalEntries.count(Target) &&
+          !Stated.count(Stub) && Image->userNoReturnAt(Target).value_or(true) &&
+          !Image->functionHasBytePatch(Target)) {
+        Bound.emplace(Stub, Target);
+        Aliases[Target].push_back(Stub);
+      }
+    }
+  const auto entryOf = [&](va_t Target) {
+    if (!Bound.empty())
+      if (const auto It = Bound.find(Target); It != Bound.end())
+        return It->second;
+    return Target;
+  };
+
   // A second run follows late ABI remodelling.  Recompute internal markers
   // from the current graph while preserving independently proven external and
   // indirect no-return calls created during LowIR conversion.  A call the
@@ -187,7 +209,7 @@ void propagateInternalNoReturn(std::vector<MedFunc> &Funcs, Arch TheArch,
       for (MedOp &Op : Block.Ops)
         if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
             Op.Inputs[0].isConst() &&
-            InternalEntries.count(Op.Inputs[0].ConstVal) != 0 &&
+            InternalEntries.count(entryOf(Op.Inputs[0].ConstVal)) != 0 &&
             !hasIndependentImportNoReturn(Op, TheArch) &&
             !endsItsPath(Block, Op))
           Op.DoesNotReturn = false;
@@ -199,15 +221,22 @@ void propagateInternalNoReturn(std::vector<MedFunc> &Funcs, Arch TheArch,
       for (const MedOp &Op : Block.Ops)
         if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
             Op.Inputs[0].isConst() &&
-            InternalEntries.count(Op.Inputs[0].ConstVal) != 0)
-          CallersByTarget[Op.Inputs[0].ConstVal].push_back(FuncIndex);
+            InternalEntries.count(entryOf(Op.Inputs[0].ConstVal)) != 0)
+          CallersByTarget[entryOf(Op.Inputs[0].ConstVal)].push_back(FuncIndex);
 
   // Calls to NoReturnEntries end their blocks; ProvenEntries' bodies never
   // return.  What the user states decides the former, as in the CFG.
   std::set<va_t> NoReturnEntries, ProvenEntries;
+  const auto mark = [&](va_t Entry) {
+    if (!NoReturnEntries.insert(Entry).second)
+      return false;
+    if (const auto It = Aliases.find(Entry); It != Aliases.end())
+      NoReturnEntries.insert(It->second.begin(), It->second.end());
+    return true;
+  };
   for (const auto &[Entry, Never] : Stated)
     if (Never && InternalEntries.count(Entry))
-      NoReturnEntries.insert(Entry);
+      mark(Entry);
   const auto statedToReturn = [&](va_t Entry) {
     const auto It = Stated.find(Entry);
     return It != Stated.end() && !It->second;
@@ -227,8 +256,7 @@ void propagateInternalNoReturn(std::vector<MedFunc> &Funcs, Arch TheArch,
       continue;
 
     ProvenEntries.insert(Func.Entry);
-    if (statedToReturn(Func.Entry) ||
-        !NoReturnEntries.insert(Func.Entry).second)
+    if (statedToReturn(Func.Entry) || !mark(Func.Entry))
       continue;
     auto Callers = CallersByTarget.find(Func.Entry);
     if (Callers == CallersByTarget.end())

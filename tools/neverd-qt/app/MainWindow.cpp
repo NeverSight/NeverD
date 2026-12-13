@@ -127,6 +127,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -326,6 +327,152 @@ protected:
     return QDialog::event(event);
   }
 };
+
+// Keep Qt's text editor, label buddy, default buttons and input handling.
+// Put the target beside the label and the secondary controls beside the
+// buttons rather than taking another line from the editor.
+QHBoxLayout *annotationRows(QInputDialog &dialog, const QString &caption,
+                            const QString &glyph, const QString &target,
+                            bool isAddress) {
+  dialog.setLabelText(caption);
+  auto *layout = qobject_cast<QBoxLayout *>(dialog.layout());
+  auto *label =
+      dialog.findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
+  auto *buttons = dialog.findChild<QDialogButtonBox *>();
+  if (!layout || !label || !buttons || layout->indexOf(label) < 0 ||
+      layout->indexOf(buttons) < 0) {
+    dialog.setLabelText(caption + QLatin1Char(' ') + target);
+    return nullptr;
+  }
+
+  layout->removeWidget(label);
+  auto *heading = new QHBoxLayout;
+  auto *symbol = new QLabel(&dialog);
+  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+  symbol->setPixmap(icon(glyph).pixmap(side, side));
+  heading->addWidget(symbol);
+  heading->addWidget(label);
+  heading->addStretch();
+  auto *location = new QLabel(target, &dialog);
+  location->setObjectName(QStringLiteral("annotationTarget"));
+  location->setTextFormat(Qt::PlainText);
+  location->setProperty("statusLine", true);
+  if (isAddress) {
+    location->setLayoutDirection(Qt::LeftToRight);
+    location->setFont(Theme::defaultCodeFont());
+    location->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  }
+  heading->addWidget(location);
+  layout->insertLayout(0, heading);
+
+  layout->removeWidget(buttons);
+  // The translated action and its keyboard hint must still fit at minimum
+  // width.
+  buttons->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+  auto *footer = new QHBoxLayout;
+  auto *details = new QHBoxLayout;
+  footer->addLayout(details, 1);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+  layout->setSizeConstraint(QLayout::SetMinimumSize);
+  return details;
+}
+
+std::optional<QString> editName(QWidget *parent, const QString &title,
+                                std::optional<Address> address,
+                                const QString &current) {
+  QInputDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("renameDialog"));
+  dialog.setWindowTitle(title);
+  dialog.setTextValue(current);
+  dialog.setOkButtonText(MainWindow::tr("Rename"));
+  const QString target =
+      address ? displayAddress(*address) : MainWindow::tr("Local variable");
+  auto *details =
+      annotationRows(dialog, MainWindow::tr("New name:"),
+                     QStringLiteral("jump_name"), target, address.has_value());
+  if (auto *field = dialog.findChild<QLineEdit *>(); field && details) {
+    field->setAccessibleDescription(target);
+    field->setClearButtonEnabled(true);
+    if (!current.isEmpty()) {
+      auto *restore = new QToolButton(&dialog);
+      restore->setObjectName(QStringLiteral("renameRestore"));
+      restore->setToolTip(MainWindow::tr("Restore original name"));
+      restore->setAccessibleName(restore->toolTip());
+      restore->setAccessibleDescription(current);
+      restore->setIcon(icon(QStringLiteral("undo")));
+      restore->setAutoRaise(true);
+      restore->setFocusPolicy(Qt::StrongFocus);
+      restore->setEnabled(false);
+      details->addWidget(restore);
+      auto *original = new ElidedLabel(&dialog);
+      original->setObjectName(QStringLiteral("renameOriginal"));
+      original->setProperty("statusLine", true);
+      original->setFullText(current);
+      original->setMinimumWidth(
+          std::min(original->fontMetrics().horizontalAdvance(current),
+                   original->fontMetrics().horizontalAdvance(
+                       QStringLiteral("name…01"))));
+      original->setToolTip(Qt::convertFromPlainText(current));
+      details->addWidget(original, 1);
+      QObject::connect(field, &QLineEdit::textChanged, restore,
+                       [restore, current](const QString &text) {
+                         restore->setEnabled(text != current);
+                       });
+      QObject::connect(restore, &QToolButton::clicked, field, [field, current] {
+        field->setText(current);
+        field->setFocus();
+        field->selectAll();
+      });
+    }
+  }
+  if (dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  return dialog.textValue().trimmed();
+}
+
+std::optional<QString> editComment(QWidget *parent, const QString &current,
+                                   std::optional<Address> address,
+                                   int sourceLine) {
+  QInputDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("commentDialog"));
+  dialog.setWindowTitle(MainWindow::tr("Edit comment"));
+  dialog.setOption(QInputDialog::UsePlainTextEditForTextInput);
+  dialog.setTextValue(current);
+  const QString target =
+      address ? displayAddress(*address)
+              : MainWindow::tr("Source line %1").arg(sourceLine + 1);
+  auto *details = annotationRows(dialog, MainWindow::tr("Comment:"),
+                                 QStringLiteral("comment_repeatable"), target,
+                                 address.has_value());
+  if (auto *field = dialog.findChild<QPlainTextEdit *>(); field && details) {
+    field->setAccessibleDescription(target);
+    auto *lines = new QLabel(&dialog);
+    lines->setObjectName(QStringLiteral("commentLines"));
+    lines->setProperty("statusLine", true);
+    details->addWidget(lines);
+    const auto refresh = [lines, field] {
+      // A soft wrap is not another line in the saved comment.
+      const int count = field->document()->isEmpty() ? 0 : field->blockCount();
+      lines->setText(MainWindow::tr("Lines: %1").arg(count));
+    };
+    QObject::connect(field, &QPlainTextEdit::textChanged, lines, refresh);
+    refresh();
+
+    const QKeySequence apply(Qt::CTRL | Qt::Key_Return);
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    setShortcutHint(*buttons->button(QDialogButtonBox::Ok), apply);
+    for (const auto &key : {apply, QKeySequence(Qt::CTRL | Qt::Key_Enter)}) {
+      auto *shortcut = new QShortcut(key, field);
+      shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+      QObject::connect(shortcut, &QShortcut::activated, &dialog,
+                       &QDialog::accept);
+    }
+  }
+  if (dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  return dialog.textValue();
+}
 
 std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
                                            bool rename,
@@ -3953,7 +4100,6 @@ void MainWindow::rename() {
                        valid](std::optional<Address> address) {
       if (!valid())
         return;
-      bool ok = false;
       const auto current = target.value("name").toString();
       if (!address)
         session_.prepareCodeName({{"address", hexAddress(function)},
@@ -3965,17 +4111,15 @@ void MainWindow::rename() {
                                   {"identity", target.value("identity")}},
                                  epoch);
       const auto name =
-          QInputDialog::getText(view->window(), tr("Rename"), tr("New name:"),
-                                QLineEdit::Normal, current, &ok)
-              .trimmed();
+          editName(view->window(), tr("Rename"), address, current);
       if (view) {
         view->window()->activateWindow();
         view->text()->setFocus();
       }
-      if (!ok || !valid() || name == current)
+      if (!name || !valid() || *name == current)
         return;
       if (address)
-        session_.rename(*address, name, epoch);
+        session_.rename(*address, *name, epoch);
       else {
         const auto original = target.value("original").toString();
         session_.editCode({{"address", hexAddress(function)},
@@ -3983,7 +4127,7 @@ void MainWindow::rename() {
                            {"source_options", sourceOptions},
                            {"kind", "name"},
                            {"original", original},
-                           {"name", name},
+                           {"name", *name},
                            {"identity", target.value("identity")}},
                           epoch);
       }
@@ -4023,13 +4167,10 @@ void MainWindow::rename() {
         if (!owner || session_.epoch() != epoch)
           return;
         const QString current = payload.value("address_name").toString();
-        bool ok = false;
-        const auto name = QInputDialog::getText(
-            owner, tr("Rename address"),
-            tr("Name of %1:").arg(displayAddress(address)), QLineEdit::Normal,
-            current, &ok);
-        if (ok && !name.trimmed().isEmpty() && name.trimmed() != current)
-          session_.rename(address, name.trimmed(), epoch);
+        const auto name =
+            editName(owner, tr("Rename address"), address, current);
+        if (name && !name->isEmpty() && *name != current)
+          session_.rename(address, *name, epoch);
       });
 }
 
@@ -4056,28 +4197,27 @@ void MainWindow::comment() {
           view->shownRepresentation() != representation ||
           view->text()->sourceOptions() != sourceOptions)
         return;
-      bool ok = false;
-      const auto text = QInputDialog::getMultiLineText(
-          view->window(), tr("Please enter text"),
-          tr("Comment this source line:"), current, &ok);
+      const auto address = addressValue(target.value("mapped_address"));
+      const auto text = editComment(view->window(), current, address,
+                                    target.value("line").toInt());
       if (view) {
         view->window()->activateWindow();
         view->text()->setFocus();
       }
-      if (!ok || !view || session_.epoch() != epoch ||
+      if (!text || !view || session_.epoch() != epoch ||
           view->text()->function() != function ||
           view->shownRepresentation() != representation ||
           view->text()->sourceOptions() != sourceOptions)
         return;
-      if (const auto address = addressValue(target.value("mapped_address")))
-        session_.setComment(*address, text, epoch);
+      if (address)
+        session_.setComment(*address, *text, epoch);
       else {
         auto payload = target;
         payload["address"] = hexAddress(function);
         payload["representation"] = representation;
         payload["source_options"] = sourceOptions;
         payload["kind"] = "comment";
-        payload["text"] = text;
+        payload["text"] = *text;
         session_.editCode(payload, epoch);
       }
       view->text()->setFocus();
@@ -4102,13 +4242,10 @@ void MainWindow::comment() {
                 [this, address, epoch, owner](const QJsonObject &payload) {
                   if (!owner || session_.epoch() != epoch)
                     return;
-                  bool ok = false;
-                  const auto text = QInputDialog::getMultiLineText(
-                      owner, tr("Please enter text"),
-                      tr("Comment at %1:").arg(displayAddress(*address)),
-                      payload.value("comment").toString(), &ok);
-                  if (ok)
-                    session_.setComment(*address, text, epoch);
+                  const auto text = editComment(
+                      owner, payload.value("comment").toString(), address, 0);
+                  if (text)
+                    session_.setComment(*address, *text, epoch);
                 });
 }
 

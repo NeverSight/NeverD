@@ -3006,16 +3006,28 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Adresse umbenennen</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Name von %1:</translation>
+        <source>Edit comment</source>
+        <translation>Kommentar bearbeiten</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Bitte Text eingeben</translation>
+        <source>Comment:</source>
+        <translation>Kommentar:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Kommentar bei %1:</translation>
+        <source>Lines: %1</source>
+        <translation>Zeilen: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Quellzeile %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Lokale Variable</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Ursprünglichen Namen wiederherstellen</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3318,10 +3330,6 @@ Mit Vorzeichen: %4</translation>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Es lässt sich nicht bestimmen, wie %1 geladen wird: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Kommentar zu dieser Quelltextzeile:</translation>
     </message>
     <message>
         <source>New name:</source>

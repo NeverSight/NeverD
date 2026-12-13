@@ -3012,16 +3012,28 @@ Double-click to go to the declaration.</source>
         <translation>Переименовать адрес</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Имя для %1:</translation>
+        <source>Edit comment</source>
+        <translation>Изменить комментарий</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Введите текст</translation>
+        <source>Comment:</source>
+        <translation>Комментарий:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Комментарий по адресу %1:</translation>
+        <source>Lines: %1</source>
+        <translation>Строк: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Строка кода %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Локальная переменная</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Восстановить исходное имя</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3324,10 +3336,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Не удалось определить, как загрузить %1: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Комментарий к этой строке исходного кода:</translation>
     </message>
     <message>
         <source>New name:</source>

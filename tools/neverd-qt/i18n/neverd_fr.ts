@@ -3006,16 +3006,28 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Renommer l&apos;adresse</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Nom de %1 :</translation>
+        <source>Edit comment</source>
+        <translation>Modifier le commentaire</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Veuillez saisir du texte</translation>
+        <source>Comment:</source>
+        <translation>Commentaire :</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Commentaire à %1 :</translation>
+        <source>Lines: %1</source>
+        <translation>Lignes : %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Ligne source %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Variable locale</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Rétablir le nom d’origine</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3318,10 +3330,6 @@ Signé : %4</translation>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Impossible de déterminer comment charger %1 : %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Commentaire de cette ligne source :</translation>
     </message>
     <message>
         <source>New name:</source>

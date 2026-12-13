@@ -518,16 +518,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         if (Index >= Result.LowFuncs.size() ||
             Result.LowFuncs[Index].Entry != Result.MedFuncs[Index].Entry)
           return std::nullopt;
-        std::set<va_t> Reads;
-        const uint64_t High = TRI.IntReturnReg2;
-        for (const LowBlock &Block : Result.LowFuncs[Index].Blocks)
-          for (const LowOp &Op : Block.Ops)
-            for (uint8_t I = 0; I < Op.NumInputs; ++I)
-              if (Op.Inputs[I].isReg() &&
-                  Op.Inputs[I].Offset < High + TRI.PointerSize &&
-                  High < Op.Inputs[I].Offset + Op.Inputs[I].Size)
-                Reads.insert(Op.Addr);
-        return Reads;
+        return integerHighWordReads(Result.LowFuncs[Index], TRI);
       };
       for (const auto &[Index, MF] : llvm::enumerate(Result.MedFuncs)) {
         const std::optional<std::set<va_t>> HighReads = highReadsOf(Index);

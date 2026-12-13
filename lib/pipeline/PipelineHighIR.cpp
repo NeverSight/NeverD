@@ -32,6 +32,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
@@ -912,6 +913,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     // A variadic callee takes its call sites' overflow arguments as trailing
     // stack parameters, which MedToHigh seeds where its va_arg walk reads
     // them, as lift mode does for the LLVM emitter.
+    med_calling_conv_detail::boundARMSourcePrintCalls(Img, Result.MedFuncs);
     finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
                             Img.Exports, &Img, &Result.callArgumentSources());
   } else {

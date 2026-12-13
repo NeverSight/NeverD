@@ -32,6 +32,7 @@
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -181,6 +182,97 @@ void settleLocalUnwindCalls(MedFunc &Func, const BinaryImage &Image,
   }
 }
 
+/// An ARM prologue may ask a helper to allocate its cookie. The call
+/// itself remains observable. Account for the helper's word before SSA,
+/// so loads relative to the body SP reach the right register homes.
+void modelARMStackCookie(MedFunc &Func, const LowFunc &Low,
+                         const BinaryImage &Image) {
+  if (Func.Blocks.empty() || !Low.ExceptionMetadata ||
+      !Low.ExceptionMetadata->GSCookie || Image.functionHasBytePatch(Low.Entry))
+    return;
+  const auto &EH = *Low.ExceptionMetadata;
+  const auto &Cookie = *EH.GSCookie;
+  // The 32-bit alignment flag changes how the runtime locates the
+  // cookie. The SP delta comes from the unwind codes and the decoded
+  // prologue, independently of the address used by the runtime.
+  if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
+      Cookie.CookieOffset >= 0 || EH.CodeRange.Begin != Low.Entry ||
+      !EH.PrologueSize)
+    return;
+  const auto &TRI = getTargetRegInfo(Arch::ARM);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Convention = sehLocalUnwindConvention(Low, TRI, Work);
+  if (!Convention) {
+    llvm::consumeError(Convention.takeError());
+    return;
+  }
+  if (!Convention->CookieInCallee)
+    return;
+  const uint16_t Word = TRI.PointerSize;
+  MedVar SP;
+  int64_t Offset = 0;
+  auto &Entry = Func.Blocks.front().Ops;
+  const auto Adjust = [&](NdOp Code, const MedOp &Call) {
+    MedOp Op;
+    Op.Opcode = Code;
+    Op.Addr = Call.Addr;
+    Op.Output = SP;
+    Op.addInput(SP);
+    Op.addInput(MedVar::makeConst(Word, Word));
+    return Op;
+  };
+  bool Allocated = false;
+  for (auto It = Entry.begin(); It != Entry.end(); ++It) {
+    const MedOp &Op = *It;
+    if (Op.Addr < Low.Entry || Op.Addr - Low.Entry >= EH.PrologueSize)
+      break;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == TRI.StackPointer) {
+      if (Op.Opcode != NdOp::INT_SUB || Op.NumInputs != 2 ||
+          Op.Inputs[0] != Op.Output || Op.Output.Size != Word ||
+          !Op.Inputs[1].isConst() || Op.Inputs[1].ConstVal > UINT32_MAX)
+        return;
+      SP = Op.Output;
+      Offset -= static_cast<int64_t>(Op.Inputs[1].ConstVal);
+    }
+    if (Op.Opcode != NdOp::CALL)
+      continue;
+    if (!Op.NumInputs || !Op.Inputs[0].isConst() || Op.SourceCallHint ||
+        !SP.Size || Offset - Word != Cookie.CookieOffset ||
+        Image.functionHasBytePatch(Op.Inputs[0].ConstVal))
+      return;
+    Entry.insert(std::next(It), Adjust(NdOp::INT_SUB, Op));
+    Allocated = true;
+    break;
+  }
+  if (!Allocated)
+    return;
+  // Only an unwind operation paired with the actual call instruction
+  // can establish a matching pop on an ordinary epilogue path.
+  std::set<va_t> Pops;
+  for (const auto &Epilog : EH.Epilogs) {
+    if (Epilog.StartOffset < 0 ||
+        Epilog.LastInstructionOffset > EH.CodeRange.End - Low.Entry)
+      continue;
+    va_t At = Epilog.StartOffset
+                  ? Low.Entry + Epilog.StartOffset
+                  : EH.CodeRange.End - Epilog.LastInstructionOffset;
+    for (const auto &Op : Epilog.Operations) {
+      if (Op.Kind == UnwindOperationKind::AllocateStack &&
+          Op.StackOffset == Word && Op.InstructionSize)
+        Pops.insert(At);
+      At += Op.InstructionSize;
+    }
+  }
+  if (!Pops.empty())
+    for (auto &Block : Func.Blocks)
+      for (auto It = Block.Ops.begin(); It != Block.Ops.end(); ++It)
+        if (It->Opcode == NdOp::CALL && It->NumInputs &&
+            It->Inputs[0].isConst() && !It->SourceCallHint &&
+            Pops.contains(It->Addr) &&
+            !Image.functionHasBytePatch(It->Inputs[0].ConstVal))
+          It = Block.Ops.insert(std::next(It), Adjust(NdOp::INT_ADD, *It));
+}
+
 } // namespace
 
 void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
@@ -188,6 +280,13 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   if (!Image || TargetFormat != BinaryFormat::COFF)
     return;
   const bool CallsRoutine = callsLowSEHLocalUnwind(Low, *Image);
+  // The decoded unwind convention includes the helper word in the
+  // distance from body SP to the establisher frame. A local unwind in
+  // the body does not change what the prologue allocated.
+  if (TargetArch == Arch::ARM &&
+      (SEHFrameUse == LowSEHFrameUse::SourceProjection ||
+       SourceReturnProjectionEnabled))
+    modelARMStackCookie(Func, Low, *Image);
   if (CallsRoutine)
     settleLocalUnwindCalls(Func, *Image, getTargetRegInfo(TargetArch));
   static const std::map<va_t, const LowFunc *> NoBodies;
