@@ -35,6 +35,8 @@ inline constexpr unsigned kCheckStackResidues = 2;
 inline constexpr unsigned kCheckIndexTrials = 4 * kCheckStackResidues;
 /// Supplemental states initialize memory with stores before long blocks.
 inline constexpr uint16_t kCheckStoreEntries = 1024;
+/// Bound scalar expansion of one repeated transfer, including completion.
+inline constexpr unsigned kCheckTransferOperations = 4 * kCheckStoreEntries;
 inline constexpr uint64_t kCheckIndexMask = 15;
 inline constexpr uint64_t kCheckNearbySpan = uint64_t{1} << 13;
 

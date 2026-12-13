@@ -90,6 +90,20 @@ class FastCheckTests(unittest.TestCase):
                 result = self.check(code)
                 self.assertRegex(result, r"checked 1, skipped 0; values compared [1-9]")
 
+    def test_ordered_string_transfers(self):
+        for code in [
+            "b904000000 f348a5 488b47f8",  # Four words, then read back.
+            "b904000000 f3aa",  # Fill with the low byte.
+            "b900000000 bf00000000 be00000000 f3a4",  # No access for zero count.
+            "488d7e01 b904000000 f3a4 488b06",  # Overlapping ranges.
+            "0fae1f 0fae17 8b07",  # Store, reload and read MXCSR.
+        ]:
+            with self.subTest(code=code):
+                self.assertRegex(self.check(code), r"checked 1, skipped 0; values compared [1-9]")
+        # An invalid destination and an unbounded count fail explicitly.
+        for code in ["bf00000000 b901000000 f3aa", "b9ffffffff f3a4"]:
+            self.assertIn("checked 0, skipped 1", self.check(code))
+
     def test_long_supplemental_path(self):
         # More distinct writes than the ordinary image-only path can hold.
         stores = "".join(
