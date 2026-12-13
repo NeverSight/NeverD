@@ -43,6 +43,7 @@
 #include "neverd/decode/X86/X86TransactionEncoding.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/X86StackFrameRules.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86SystemState.h"
 #include "neverd/ir/low/LowScalarConstant.h"
@@ -404,15 +405,23 @@ frameReturnInstruction(const SpecializationInstruction &Instruction) {
   // Every IRET begun in 64-bit mode pops SS:SP, even with a word operand.
   const unsigned Fields = Interrupt ? 5 : 2;
   if (Instruction.Origin.Control != LowInstructionControl::Terminator ||
-      Instruction.Ops.size() != Fields * 2 ||
+      Instruction.Ops.empty() ||
       !eventIntrinsic(Instruction.Ops.back(), Id, Fields + 1))
     return std::nullopt;
   const auto &Transfer = Instruction.Ops.back();
+  // Consume the exact address, read and optional selector extension
+  // emitted for each slot. The final transfer must use those results.
+  unsigned Next = 0;
+  const auto End = Instruction.Ops.size() - 1;
   for (unsigned I = 0; I != Fields; ++I) {
-    const auto &Read = Instruction.Ops[I ? I * 2 : 0];
+    const auto Width = x86ReturnFrameLoadBytes(I, FieldBytes);
+    const bool Extend = Width != FieldBytes;
+    const unsigned Needed = (I ? 2u : 1u) + unsigned(Extend);
+    if (End - Next < Needed)
+      return std::nullopt;
     NdVar Address = NdVar::reg(x86reg::RSP, 8);
     if (I) {
-      const auto &Add = Instruction.Ops[I * 2 - 1];
+      const auto &Add = Instruction.Ops[Next++];
       if (Add.Opcode != NdOp::INT_ADD || !Add.Output.isTemp() ||
           Add.Output.Size != 8 || Add.NumInputs != 2 ||
           Add.Inputs[0] != Address ||
@@ -422,13 +431,29 @@ frameReturnInstruction(const SpecializationInstruction &Instruction) {
         return std::nullopt;
       Address = Add.Output;
     }
+    const auto &Read = Instruction.Ops[Next++];
     if (Read.Opcode != NdOp::LOAD || !Read.Output.isTemp() ||
-        Read.Output.Size != FieldBytes || Read.NumInputs != 1 ||
-        Read.Inputs[0] != Address || Transfer.Inputs[I + 1] != Read.Output ||
+        Read.Output.Size != Width || Read.NumInputs != 1 ||
+        Read.Inputs[0] != Address ||
         Read.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Read.MemoryOrdering != NdMemoryOrdering::None)
       return std::nullopt;
+    auto Value = Read.Output;
+    if (Extend) {
+      const auto &Ext = Instruction.Ops[Next++];
+      if (Ext.Opcode != NdOp::INT_ZEXT || !Ext.Output.isTemp() ||
+          Ext.Output.Size != FieldBytes || Ext.NumInputs != 1 ||
+          Ext.Inputs[0] != Value ||
+          Ext.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Ext.MemoryOrdering != NdMemoryOrdering::None)
+        return std::nullopt;
+      Value = Ext.Output;
+    }
+    if (Transfer.Inputs[I + 1] != Value)
+      return std::nullopt;
   }
+  if (Next != End)
+    return std::nullopt;
   const uint16_t Discard =
       Immediate ? uint16_t(Bytes[Prefix + 1] | uint16_t(Bytes[Prefix + 2]) << 8)
                 : 0;

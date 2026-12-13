@@ -1280,8 +1280,7 @@ bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
       // CS and SS use only the low selector, even when the stack slot
       // is wider. The padding above a PUSH CS may still contain an old
       // call's return bytes; IRET does not observe them as selector bits.
-      const bool Selector = Index == 1 || Index == 4;
-      NdVar Val = S.makeTemp(Selector ? 2 : Field);
+      NdVar Val = S.makeTemp(x86ReturnFrameLoadBytes(Index, Field));
       S.emit(NdOp::LOAD, Val, {Addr});
       if (Val.Size == Field)
         return Val;
