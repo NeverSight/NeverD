@@ -93,7 +93,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDialog>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGridLayout>
@@ -178,7 +177,6 @@ constexpr KDDockWidgets::RestoreOptions kPaneRestoreOptions{
     KDDockWidgets::RestoreOption_AbsoluteFloatingDockWindows};
 /// The level of a session message that reports an error.
 constexpr int ErrorMessageLevel = 2;
-constexpr char OpcodeBytesKey[] = "listing/opcodeBytes";
 // Whether the code windows and the disassembly follow each other's cursor.
 constexpr char SynchronizeCodeKey[] = "code/synchronize";
 constexpr char AnalysisIndicatorKey[] = "analysis/indicator";
@@ -4775,102 +4773,6 @@ void MainWindow::showAbout() {
   dialog->setIconPixmap(
       windowIcon().pixmap(style()->pixelMetric(QStyle::PM_MessageBoxIconSize)));
   showModelessDialog(dialog, dialog->parentWidget());
-}
-
-void MainWindow::chooseFont() {
-  bool ok = false;
-  const QFont font =
-      QFontDialog::getFont(&ok, Theme::instance().codeFont(), commandWindow(),
-                           tr("Code font"), QFontDialog::MonospacedFonts);
-  if (ok)
-    Theme::instance().setCodeFont(font);
-}
-
-namespace {
-/// The themes a person can choose, in the order the choosers list them.
-constexpr Theme::Choice ThemeChoices[] = {
-    Theme::Choice::Dark, Theme::Choice::Light, Theme::Choice::HighContrastDark,
-    Theme::Choice::HighContrastLight, Theme::Choice::System};
-
-QStringList themeChoiceNames() {
-  return {MainWindow::tr("Dark (Visual Studio Code Dark+)"),
-          MainWindow::tr("Light (Visual Studio Code Light+)"),
-          MainWindow::tr("Dark High Contrast (Visual Studio Code)"),
-          MainWindow::tr("Light High Contrast (Visual Studio Code)"),
-          MainWindow::tr("System (follows the desktop)")};
-}
-
-int themeChoiceIndex() {
-  const auto *chosen =
-      std::find(std::begin(ThemeChoices), std::end(ThemeChoices),
-                Theme::instance().choice());
-  return static_cast<int>(chosen - std::begin(ThemeChoices));
-}
-} // namespace
-
-void MainWindow::chooseTheme() {
-  const QStringList names = themeChoiceNames();
-  bool ok = false;
-  const auto choice =
-      QInputDialog::getItem(commandWindow(), tr("Colors"), tr("Theme:"), names,
-                            themeChoiceIndex(), false, &ok);
-  if (const qsizetype index = names.indexOf(choice); ok && index >= 0)
-    Theme::instance().setChoice(ThemeChoices[index]);
-}
-
-void MainWindow::showOptions() {
-  QDialog dialog(commandWindow());
-  dialog.setWindowTitle(tr("General options"));
-  auto *form = new QFormLayout(&dialog);
-  auto *bytes = new QSpinBox(&dialog);
-  bytes->setRange(0, ::neverd::limits::gui::kMainWindowMaxOpcodeBytes);
-  bytes->setValue(disassembly_->listing()->opcodeBytes());
-  form->addRow(tr("Number of opcode bytes:"), bytes);
-  auto *theme = new QComboBox(&dialog);
-  theme->addItems(themeChoiceNames());
-  theme->setCurrentIndex(themeChoiceIndex());
-  form->addRow(tr("Theme:"), theme);
-  auto *prefixes =
-      new QCheckBox(tr("Show segment:address line prefixes"), &dialog);
-  prefixes->setChecked(true);
-  form->addRow(prefixes);
-  auto *symbolic =
-      new QCheckBox(tr("Symbolic simplification for every function"), &dialog);
-  symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
-  symbolic->setChecked(SourceDefaults::instance().symbolic());
-  form->addRow(symbolic);
-  // What each start begins with; the pseudocode windows' Fast toggle changes
-  // the mode for the session.
-  auto *fast = new QCheckBox(tr("Start in fast pseudocode"), &dialog);
-  fast->setObjectName(QStringLiteral("optionsFastPseudocode"));
-  fast->setToolTip(tr("Each start of the workbench shows fast pseudocode in "
-                      "the pseudocode windows; their Fast button changes it "
-                      "until the workbench closes"));
-  fast->setChecked(SourceDefaults::startsFast());
-  form->addRow(fast);
-  auto *newInstance =
-      new QCheckBox(tr("Open other files in a new instance"), &dialog);
-  newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
-  newInstance->setToolTip(tr("With a file open, File > Open, a recent file and "
-                             "a dropped file start a new instance instead of "
-                             "replacing it"));
-  newInstance->setChecked(
-      QSettings().value(settings::OpenInNewInstance, true).toBool());
-  form->addRow(newInstance);
-  auto *buttons = new QDialogButtonBox(
-      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-  form->addRow(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  if (dialog.exec() != QDialog::Accepted)
-    return;
-  QSettings().setValue(OpcodeBytesKey, bytes->value());
-  disassembly_->listing()->setOpcodeBytes(bytes->value());
-  disassembly_->listing()->setShowPrefixes(prefixes->isChecked());
-  Theme::instance().setChoice(ThemeChoices[theme->currentIndex()]);
-  SourceDefaults::instance().setSymbolic(symbolic->isChecked());
-  SourceDefaults::instance().setStartsFast(fast->isChecked());
-  QSettings().setValue(settings::OpenInNewInstance, newInstance->isChecked());
 }
 
 void MainWindow::showStringOptions() {

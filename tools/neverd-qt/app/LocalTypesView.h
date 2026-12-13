@@ -76,6 +76,7 @@ private:
   void reload();
   void requestList(qint64 offset, const QString &locate = {});
   void listed(const QJsonObject &payload);
+  void setSources(const QString &text);
   void selectionChanged();
   void requestLayout();
   void requestSource();
@@ -119,6 +120,8 @@ private:
   QLineEdit *filter_ = nullptr;
   QComboBox *origin_ = nullptr;
   QLabel *summary_ = nullptr;
+  QToolButton *details_ = nullptr;
+  QLabel *sources_ = nullptr;
   QStandardItemModel *model_ = nullptr;
   QSortFilterProxyModel *proxy_ = nullptr;
   QTreeView *list_ = nullptr;

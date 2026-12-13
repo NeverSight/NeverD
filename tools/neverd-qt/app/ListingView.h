@@ -96,6 +96,7 @@ public:
   const Line *cursorLine() const;
   QRect cursorViewportRect() const;
   void setShowPrefixes(bool show);
+  bool showsPrefixes() const { return showPrefixes_; }
   /// Whether this is the view the user works in: the last analysis view to
   /// take the keyboard, which the window that holds the views knows and says
   /// (MainWindow).  A dialog a command asks with leaves it so, and the edit

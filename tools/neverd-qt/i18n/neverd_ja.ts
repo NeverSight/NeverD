@@ -3094,6 +3094,10 @@ Signed: %4</source>
         <translation>テーマ：</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>外観のプレビュー</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>全般オプション</translation>
     </message>
@@ -5956,6 +5960,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>宣言したもの</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>型のソースとデータモデル</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

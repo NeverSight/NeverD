@@ -3124,6 +3124,10 @@ Signed: %4</source>
         <translation>السمة:</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>معاينة المظهر</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>الخيارات العامة</translation>
     </message>
@@ -6021,6 +6025,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>المصرَّح بها</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>مصادر الأنواع ونموذج البيانات</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

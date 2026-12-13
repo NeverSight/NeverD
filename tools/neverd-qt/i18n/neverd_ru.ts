@@ -3106,6 +3106,10 @@ Signed: %4</source>
         <translation>Тема:</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>Предпросмотр оформления</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>Общие параметры</translation>
     </message>
@@ -5982,6 +5986,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>Объявленные</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Источники типов и модель данных</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

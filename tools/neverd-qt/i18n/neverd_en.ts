@@ -3100,6 +3100,10 @@ Signed: %4</translation>
         <translation>Theme:</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>Appearance preview</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>General options</translation>
     </message>
@@ -5969,6 +5973,10 @@ Target %1</translation>
     <message>
         <source>Declared</source>
         <translation>Declared</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Type sources and data model</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

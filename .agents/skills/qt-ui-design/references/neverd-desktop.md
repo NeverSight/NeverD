@@ -1065,6 +1065,25 @@ replacement and deletion with Cancel as the default.
   shorten its middle before squeezing other labels, keep its full text
   available, and check that the glyph moves to the leading side in RTL.
 
+### Previewing appearance and reading type counts
+
+- Use the same short listing in Colors, General and Code font. Take the
+  candidate colors from the workbench's role table, including selection
+  text and current-line outlines in high contrast. Resolve System against
+  the desktop. Test system appearance changes on the native platform too:
+  the offscreen plugin may report an unknown scheme and mask a stale read.
+  Never change the application theme, the open file or saved settings to draw
+  a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
+  preserve the address suffix when the full prefix would crowd out the text.
+- Preserve the Qt font picker's writing-system sample and buttons. Keep the
+  listing left to right in mirrored dialogs. At large sizes, keep the actual
+  font size and show fewer complete rows rather than resizing the dialog.
+- In Local Types, keep the filtered count, range and skipped imports visible.
+  Program-wide sources and the data model belong behind an accessible info
+  button. Test it with Space, a page change, a single result, an empty
+  filter result and RTL. Neither paging nor disclosure should move the first
+  result down or change the selection just to show the statistics.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should
