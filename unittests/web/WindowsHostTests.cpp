@@ -20,6 +20,7 @@
 #include "neverd/web/Session.h"
 #include "neverd/web/SourceRewrite.h"
 
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/FileSystem.h"
 
 #include <aclapi.h>
@@ -200,6 +201,30 @@ TEST_F(WebWindowsHost, DirectoryEnumerationAndHandleRevisionRemainDistinct) {
             After.Times.LastWriteTime.QuadPart);
   EXPECT_FALSE(Before.same(After));
 }
+TEST_F(WebWindowsHost, SpoolSharesTheTemporaryDirectoryWithOtherWriters) {
+  const DWORD Length = GetEnvironmentVariableW(L"TMP", nullptr, 0);
+  std::wstring Previous(Length, L'\0');
+  if (Length)
+    ASSERT_EQ(GetEnvironmentVariableW(L"TMP", Previous.data(), Length),
+              Length - 1);
+  ASSERT_TRUE(SetEnvironmentVariableW(L"TMP", Root.c_str()));
+  auto Restore = llvm::make_scope_exit([&] {
+    EXPECT_TRUE(
+        SetEnvironmentVariableW(L"TMP", Length ? Previous.c_str() : nullptr));
+  });
+  // A second producer can add files to the same temporary directory. Keep
+  // strict sharing for captured inputs, even when the input is a directory.
+  win::Handle Writer(
+      CreateFileW(Root.c_str(), FILE_ADD_FILE,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  ASSERT_TRUE(Writer);
+  EXPECT_THROW(win::openRoot(path(Root), true), Error);
+  auto Spool = win::privateSpool();
+  ASSERT_TRUE(Spool);
+  EXPECT_TRUE(fs::is_empty(Root));
+}
+
 TEST_F(WebWindowsHost, SpoolIsUnlinkedPrivateNonInheritedAndReadOnlyAfterSeal) {
   auto F = win::privateSpool();
   BY_HANDLE_FILE_INFORMATION Info{};
