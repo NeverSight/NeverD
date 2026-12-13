@@ -279,6 +279,10 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Keep icon accents out of violet and lavender. In a desktop tool styled after Visual Studio Code, a violet group (and a periwinkle tint beside indigo) reads as another product's style, as the generic look of AI products, rather than as the editor's; carry views and settings in the editor's blue.
 - Let everything that folds fold back where it opened. A text whose blocks show a triangle in the gutter gives the same triangle to every other region that folds (a header of declarations, a trailer of metadata), on the region's first line, folded or open. A summary that opens on a click but leaves no marker behind traps the person in the open state, with only a key or a menu to know about.
 
+**Leave room for the user's work.**
+- Judge an empty editor in the full window. When a separate startup dialog and the toolbar already offer Open, leave the canvas clear instead of repeating a logo, a primary button and help links. Check that keyboard and file drop still work.
+- Shorten repetitive missing values in the view, not in the data. A dash can stand for an unassigned key if the full term is still readable on hover, searchable and available to a screen reader.
+
 **Judge on the user's screen.**
 - Render the real UI with the user's font size, scale and window size before judging spacing or wrapping. A headless platform's default font can be two points smaller than the desktop's, and everything then looks roomier than it is.
 - Compare variants in place: same size, same position, switched back and forth. Side by side, the eye compares two layouts; switched in place, it sees the one thing that changed.

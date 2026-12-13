@@ -236,9 +236,9 @@ workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
-Before a file opens, the primary listing offers **Open**, **Quick start**,
-the command palette, **Shortcuts** and **Help**. These are the menu commands,
-not another startup dialog. They disappear when loading starts. The File
+
+Without an open file, **NeverD View-A** stays blank. Choose **File → Open**,
+use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → About NeverD** lists the product version, Qt runtime and build
@@ -1227,8 +1227,10 @@ includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
-Choose **Assigned only** to hide commands without shortcuts while keeping
-the search text. The footer shows how many entries match out of the total.
+A dash in the **Shortcut** column means **Unassigned**. Hover over it
+for the label, or type that label in the filter to find these commands.
+Choose **Assigned only** to hide them without clearing the filter. The
+footer shows how many entries match out of the total.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one

@@ -97,7 +97,6 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -226,68 +225,6 @@ bool isMissingPseudocodeSymbol(const QString &representation,
                                const QString &code) {
   return code == QLatin1String("not_found") &&
          CodeView::isSource(representation);
-}
-
-/// The primary listing has no rows to show before a file opens. Offer the
-/// existing commands here, without adding a dock or another set of bindings.
-void addStartActions(QWidget *viewport, Session &session,
-                     const ActionRegistry &actions) {
-  auto *start = new QWidget(viewport);
-  start->setObjectName(QStringLiteral("workbenchStart"));
-  start->setCursor(Qt::ArrowCursor);
-  start->setFont(QApplication::font());
-  auto *center = new QVBoxLayout(viewport);
-  center->setSizeConstraint(QLayout::SetNoConstraint);
-  center->addWidget(start, 0, Qt::AlignCenter);
-  auto *rows = new QGridLayout(start);
-  rows->setHorizontalSpacing(24);
-  rows->setVerticalSpacing(4);
-  auto *brand = new QHBoxLayout;
-  brand->setSpacing(8);
-  auto *logo = new QLabel(start);
-  auto *title = new QLabel(QStringLiteral("NeverD"), start);
-  QFont font = start->font();
-  font.setPixelSize(start->fontMetrics().height() + 4);
-  font.setWeight(QFont::DemiBold);
-  title->setFont(font);
-  const int side = title->fontMetrics().height();
-  logo->setPixmap(icon(QStringLiteral("app")).pixmap(side, side));
-  brand->addWidget(logo);
-  brand->addWidget(title);
-  brand->addStretch();
-  brand->setContentsMargins(0, 0, 0, 12);
-  rows->addLayout(brand, 0, 0, 1, 2);
-  int row = 1;
-  for (const auto id :
-       {ActionId::FileOpen, ActionId::FileQuickStart, ActionId::OptionsPalette,
-        ActionId::OptionsShortcuts, ActionId::HelpContents}) {
-    auto *action = actions.action(id);
-    auto *button = new QToolButton(start);
-    button->setDefaultAction(action);
-    // The default icon text leaves "(O)" on a translated "Open (&O)".
-    // Menu access keys are not shortcuts for the start panel.
-    const auto updateTitle = [button, action] {
-      button->setText(commandTitle(action->text()));
-    };
-    QObject::connect(action, &QAction::changed, button, updateTitle);
-    updateTitle();
-    button->setAutoRaise(true);
-    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    button->setCursor(Qt::PointingHandCursor);
-    button->setFocusPolicy(Qt::StrongFocus);
-    rows->addWidget(button, row, 0, Qt::AlignLeading);
-    if (!action->shortcuts().isEmpty()) {
-      auto *hint = new QLabel(shortcutHint(action->shortcuts()), start);
-      hint->setProperty("statusLine", true);
-      rows->addWidget(hint, row, 1, Qt::AlignTrailing);
-    }
-    ++row;
-  }
-  const auto refresh = [start, &session] {
-    start->setVisible(!session.loaded() && !session.opening());
-  };
-  QObject::connect(&session, &Session::stateChanged, start, refresh);
-  refresh();
 }
 
 /// Each word may match a different field, in any order.
@@ -638,8 +575,8 @@ private:
   QStringList headers_;
 };
 
-/// The Shortcuts list prints a command's missing key in the placeholder
-/// color, so the keys that are assigned stand out.
+/// Keep "Unassigned" in the model for search and accessibility, without
+/// repeating the same word down the shortcut column.
 class UnassignedKeyDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
@@ -649,9 +586,11 @@ protected:
   void initStyleOption(QStyleOptionViewItem *option,
                        const QModelIndex &index) const override {
     QStyledItemDelegate::initStyleOption(option, index);
-    if (index.data(UnassignedRole).toBool())
+    if (index.data(UnassignedRole).toBool()) {
+      option->text = QStringLiteral("—");
       option->palette.setColor(
           QPalette::Text, option->palette.color(QPalette::PlaceholderText));
+    }
   }
 };
 } // namespace
@@ -1281,7 +1220,6 @@ void MainWindow::openDock(Dock *dock, bool tabbed,
 void MainWindow::buildDocks() {
   disassembly_ = new DisassemblyView(session_, space_);
   primaryDisassembly_ = disassembly_;
-  addStartActions(disassembly_->listing()->viewport(), session_, actions_);
   disassembly_->setSyncName(tr("Hex View-1"));
   actions_.attachViewShortcuts(disassembly_);
   makeDock(DisassemblyDock, QT_TR_NOOP("NeverD View-A"),
@@ -5383,7 +5321,10 @@ void MainWindow::showShortcuts() {
     item->setText(0, withoutMnemonic(text));
     const auto hint = shortcutHint(keys);
     item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
-    item->setData(1, UnassignedKeyDelegate::UnassignedRole, hint.isEmpty());
+    if (hint.isEmpty()) {
+      item->setToolTip(1, item->text(1));
+      item->setData(1, UnassignedKeyDelegate::UnassignedRole, true);
+    }
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
                   QStringList{item->text(0), sourceTitle, item->text(1),
@@ -5414,9 +5355,14 @@ void MainWindow::showShortcuts() {
   add(tr("Delete types…"), {LocalTypesView::commandKey(TypesCommand::Delete)},
       tr("Local Types"), icon(QStringLiteral("local_types_delete")));
   tree->sortItems(0, Qt::AscendingOrder);
-  tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-  tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  // Keep short keys and scopes apart as filtering changes the visible rows.
+  // Give the remaining space to the command name.
+  auto *header = tree->header();
+  header->setStretchLastSection(false);
+  header->setMinimumSectionSize(header->defaultSectionSize());
+  header->setSectionResizeMode(0, QHeaderView::Stretch);
+  header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+  header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
   layout->addWidget(tree, 1);
   auto *empty = emptyStateLabel(*tree, ChooserView::tr("No results"));
   auto *count = new QLabel(dialog);

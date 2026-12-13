@@ -23,9 +23,10 @@ themes; the System theme follows the desktop's light or dark mode, and its
 high contrast setting on Windows and macOS. It is a calm, precise analysis
 tool: a few solid surfaces a step apart, parted by hairlines, with no
 gradients, halos or shadows inside the window. Color is kept for meaning: the
-solid-color icons of toolbars and menus, a blue that marks state, and one blue
-button in each window. Asked for more polish, the user wanted this style
-unchanged, so refine within it ("Visual direction", "Workbench chrome").
+solid-color icons of toolbars and menus, a blue that marks state, and at most
+one blue button for a window's primary action. Asked for more polish, the user
+wanted this style unchanged, so refine within it ("Visual direction",
+"Workbench chrome").
 
 ### Colors
 
@@ -998,11 +999,12 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
 
 ### Make existing actions discoverable (2026-12-13)
 
-- A listing without a project is a useful place for **Open**, **Quick
-  start**, the palette, shortcuts and help. Reuse the registry actions and
-  native key hints. Keep the group in the primary listing's viewport, with
-  no minimum size imposed on its dock, and hide it before loading begins.
-  A list with no **matches** is different: keep the query editable and show
+- Keep Quick Start in its own window at startup and on **File → Quick
+  start**. After **Go** or closing a file, leave **NeverD View-A** blank.
+  No logo, Open button, drop caption or links in the listing. The toolbar
+  and menus already offer the commands. Check the full window at normal
+  and narrow widths, then open a file by dropping it onto the listing.
+- A list with no **matches** is different: keep the query editable and show
   the empty message outside the model. Return must not activate it.
 - A quick filter belongs in a **filterable** chooser's existing status line.
   Its funnel and keyboard path operate on the same field. Leave the trailing
@@ -1183,7 +1185,10 @@ replacement and deletion with Cancel as the default.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
-  switching. Check a narrow window, RTL and zero results.
+  switching. Let the action name take the extra width, not the scope.
+  Paint a quiet dash for a missing key but keep the localized word
+  **Unassigned** in the model, filter and tooltip. Check a narrow window,
+  RTL and zero results.
 
 ### Opening a file and answering load questions
 
