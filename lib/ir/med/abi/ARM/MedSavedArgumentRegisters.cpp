@@ -48,6 +48,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -629,9 +630,41 @@ class WordBorrows {
         }
       }
     } while (Changed);
+    // The address of a slot containing a borrowed pointer gives its
+    // observer the same pointer. Check escapes after finding all spills,
+    // including those that precede a store on a different incoming edge.
     for (const auto &Call : F.CallInfos)
-      if (llvm::any_of(Call.Args, Points))
+      for (const auto &[I, Arg] : llvm::enumerate(Call.Args)) {
+        if (Points(Arg))
+          return false;
+        if (Homes.empty())
+          continue;
+        const auto At = Address(Arg);
+        if (!At)
+          continue;
+        // A finally receives the establisher frame as its second
+        // argument. checkWord inspects that very handler separately.
+        // A jump out of it gives the same frame back to the runtime.
+        if (*At != 0 || Call.IsIndirect)
+          return false;
+        if (Restored && I == 0 && isLocalUnwind(Image, Call.TargetAddr))
+          continue;
+        if (!Restored && I == 1 && F.ExceptionMetadata &&
+            F.ExceptionMetadata->SEH &&
+            llvm::any_of(F.ExceptionMetadata->SEH->Scopes,
+                         [&](const SEHScopeRecord &Scope) {
+                           return Scope.Kind == SEHScopeKind::Finally &&
+                                  Scope.FilterOrFinallyVA == Call.TargetAddr;
+                         }))
+          continue;
         return false;
+      }
+    if (!Homes.empty())
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+              Address(Op.Inputs[1]))
+            return false;
     return true;
   }
 
@@ -1014,15 +1047,18 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   const MedCallInfo *Throw = nullptr;
   bool OnlyLastWord = Cxx;
   if (Settled) {
-    for (const auto &Block : Func.Blocks)
-      for (const auto &Op : Block.Ops)
-        if (Op.Output.Size)
-          Defs.emplace(valueKey(Op.Output), &Op);
+    // Most candidates have no subscript. Build the definition index only
+    // when the entry block actually writes the potential index slot.
     for (const auto &Op : Func.Blocks.front().Ops) {
       if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
           Op.Inputs[1].Size != Word || Op.Inputs[1].isConst() ||
           FrameOffset(Op.Inputs[0]) != IndexSlot)
         continue;
+      if (Defs.empty())
+        for (const auto &Block : Func.Blocks)
+          for (const auto &Def : Block.Ops)
+            if (Def.Output.Size)
+              Defs.emplace(valueKey(Def.Output), &Def);
       const auto It = Defs.find(valueKey(Op.Inputs[1]));
       if (It == Defs.end())
         continue;
@@ -1034,6 +1070,15 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       }
     }
     if (IndexStore) {
+      // An earlier reload can survive the mask store in a register.
+      // Test the defining load, even when the add is in a later block.
+      llvm::SmallPtrSet<const MedOp *, 8> EarlyLoads;
+      for (const auto &Op : Func.Blocks.front().Ops) {
+        if (&Op == IndexStore)
+          break;
+        if (Op.Opcode == NdOp::LOAD)
+          EarlyLoads.insert(&Op);
+      }
       for (const auto &Read : HandlerReads)
         if (Read.Write && Read.End > IndexSlot && Read.Begin < IndexSlot + Word)
           return Result;
@@ -1067,7 +1112,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
                   It->second->NumInputs != 1 ||
                   It->second->Output.Size != Word ||
                   FrameOffset(It->second->Inputs[0]) != IndexSlot ||
-                  (&Block == &Func.Blocks.front() && &Op < IndexStore))
+                  EarlyLoads.contains(It->second))
                 continue;
             }
             const auto Users = Reads.find(valueKey(Op.Output));
@@ -1216,6 +1261,12 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       if (isRenamedEntryLiveInCopy(Op, Register))
         Work.push_back(Op.Inputs[0]);
     }
+    // After binding, uses may name the formal directly instead of the
+    // physical entry register, in particular in a forwarded argument.
+    if (Settled)
+      for (const auto &Param : Func.Params)
+        if (Param.Kind == MedVar::Param && Param.RegOff == Register)
+          Work.push_back(Param);
     std::vector<std::pair<int64_t, int64_t>> Slots;
     std::vector<const MedOp *> Saves;
     llvm::DenseSet<ValueKey> Seen;

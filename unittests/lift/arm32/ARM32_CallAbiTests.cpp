@@ -1040,11 +1040,16 @@ TEST(ARM32_SavedRegisters, APrivateWordIsNotAnAdjacentBorrowedWord) {
     EarlyRead,
     Missing,
     Wide,
-    Supplied
+    Supplied,
+    Forwarded,
+    Indexed,
+    StaleIndex,
+    EscapedHome
   };
   for (Case Shape :
        {Case::OneWord, Case::Adjacent, Case::Escape, Case::EarlyRead,
-        Case::Missing, Case::Wide, Case::Supplied}) {
+        Case::Missing, Case::Wide, Case::Supplied, Case::Forwarded,
+        Case::Indexed, Case::StaleIndex, Case::EscapedHome}) {
     SCOPED_TRACE(static_cast<int>(Shape));
     BinaryImage Image;
     Image.Arch = Arch::ARM;
@@ -1084,29 +1089,49 @@ TEST(ARM32_SavedRegisters, APrivateWordIsNotAnAdjacentBorrowedWord) {
     }
     if (Shape == Case::Missing)
       Callees.erase(Child.Entry);
-    auto Clobber = Reg(armreg::R3, 4);
+    const bool Indexed = Shape == Case::Indexed || Shape == Case::StaleIndex;
+    const auto Saved = Indexed ? armreg::R1 : armreg::R3;
+    auto Clobber = Reg(Saved, 4);
     Caller.CallClobbers.emplace_back().Value = Clobber;
     Caller.CallClobbers.back().CallSiteId = 1;
     auto &Invoke = Caller.CallInfos.emplace_back();
     Invoke.BlockId = Invoke.OpIdx = 0;
     Invoke.TargetAddr = Body.Entry;
-    Invoke.Args = {Word(1), Word(2), Word(3),
-                   Shape == Case::Supplied ? Word(91) : Clobber};
-    Invoke.IntegerRegisterArgCount = 4;
+    Invoke.Args = {Word(1), Word(2), Word(3), Word(4)};
+    if (Indexed)
+      Invoke.Args.resize(2);
+    Invoke.Args.back() = Shape == Case::Supplied ? Word(91) : Clobber;
+    Invoke.IntegerRegisterArgCount = Invoke.Args.size();
     Add(Caller, NdOp::CALL, Reg(armreg::R0, 1), {Word(Body.Entry)});
-    Body.FrameSize = 8;
-    const auto R0 = Reg(armreg::R0), R3 = Reg(armreg::R3);
+    Body.FrameSize = Indexed ? 16 : 8;
+    const auto R0 = Reg(armreg::R0), Incoming = Reg(Saved);
     const auto SP = Reg(armreg::SP), Base = Reg(armreg::SP, 1),
                Next = Reg(armreg::R7, 1);
     for (const auto R : {armreg::R0, armreg::R1, armreg::R2, armreg::R3}) {
       Body.Params.push_back(Reg(R));
       Body.Params.back().Kind = MedVar::Param;
     }
+    if (Indexed)
+      Body.Params.resize(2);
     Add(Body, NdOp::COPY, SP, {SP});
-    Add(Body, NdOp::COPY, R3, {R3});
-    Add(Body, NdOp::INT_SUB, Base, {SP, Word(8)});
-    Add(Body, NdOp::INT_ADD, Next, {Base, Word(4)});
-    Add(Body, NdOp::STORE, {}, {Next, R3});
+    Add(Body, NdOp::COPY, Incoming, {Incoming});
+    Add(Body, NdOp::INT_SUB, Base, {SP, Word(Body.FrameSize)});
+    Add(Body, NdOp::INT_ADD, Next, {Base, Word(Body.FrameSize - 4)});
+    Add(Body, NdOp::STORE, {}, {Next, Incoming});
+    if (Indexed) {
+      // The mask has to precede the reload, not just the address use.
+      const auto Slot = Reg(armreg::R6, 1), Masked = Reg(armreg::R4, 1),
+                 Index = Reg(armreg::R5, 1), Byte = Reg(armreg::R8, 1);
+      Add(Body, NdOp::INT_ADD, Slot, {Base, Word(8)});
+      if (Shape == Case::StaleIndex)
+        Add(Body, NdOp::LOAD, Index, {Slot});
+      Add(Body, NdOp::INT_AND, Masked, {R0, Word(7)});
+      Add(Body, NdOp::STORE, {}, {Slot, Masked});
+      if (Shape == Case::Indexed)
+        Add(Body, NdOp::LOAD, Index, {Slot});
+      Add(Body, NdOp::INT_ADD, Byte, {Base, Index});
+      Add(Body, NdOp::STORE, {}, {Byte, MedVar::makeConst(5, 1)});
+    }
     if (Shape == Case::EarlyRead)
       Add(Body, NdOp::LOAD, Reg(armreg::R4, 1), {Next});
     Add(Body, NdOp::STORE, {}, {Base, Word(42)});
@@ -1116,12 +1141,22 @@ TEST(ARM32_SavedRegisters, APrivateWordIsNotAnAdjacentBorrowedWord) {
     Use.OpIdx = static_cast<int>(Body.Blocks.front().Ops.size());
     Use.Args = {Base};
     Use.TargetAddr = Child.Entry;
-    Use.IntegerRegisterArgCount = 1;
+    if (Shape == Case::Forwarded)
+      Use.Args.push_back(Body.Params.back());
+    Use.IntegerRegisterArgCount = Use.Args.size();
     Add(Body, NdOp::CALL, Reg(armreg::R0, 2), {Word(Child.Entry)});
     Add(Body, NdOp::RETURN, {}, {});
     Child.Params.push_back(R0);
     Child.Params.back().Kind = MedVar::Param;
     Add(Child, NdOp::COPY, R0, {R0});
+    if (Shape == Case::EscapedHome) {
+      // Reading the word through an escaped address of the spill also
+      // gives the next routine the borrowed pointer.
+      Child.FrameSize = 4;
+      Add(Child, NdOp::INT_SUB, Base, {SP, Word(4)});
+      Add(Child, NdOp::STORE, {}, {Base, R0});
+      Add(Child, NdOp::STORE, {}, {Word(0x3010), Base});
+    }
     auto Address = R0;
     if (Shape == Case::Adjacent) {
       Address = Reg(armreg::R2, 1);
@@ -1135,8 +1170,8 @@ TEST(ARM32_SavedRegisters, APrivateWordIsNotAnAdjacentBorrowedWord) {
     Add(Child, NdOp::LOAD, Value, {Address});
     Add(Child, NdOp::RETURN, {}, {});
     med_calling_conv_detail::settleARMSourceSpills(Image, Funcs, Callees, {});
-    EXPECT_EQ(Invoke.Args[3],
-              Shape == Case::OneWord
+    EXPECT_EQ(Invoke.Args.back(),
+              (Shape == Case::OneWord || Shape == Case::Indexed)
                   ? MedVar::makeConst(0, 4, ConstantAddressProvenance::Scalar)
               : Shape == Case::Supplied ? Word(91)
                                         : Clobber);
