@@ -224,6 +224,28 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
                        WorkBudget &Budget, size_t &Storage) {
   if (const auto Known = Widened.lookup(Low.index()))
     return Known;
+  // Two unshifted variable projections need neither a wide mask
+  // nor a traversal of the leaves. A sum or bitwise operation uses
+  // only the corresponding low input bits to produce its low bits.
+  if (Width > 64 && (Ctx.op(Low) == SymOp::Add || isBitwise(Ctx.op(Low))) &&
+      Ctx.numOperands(Low) == 2) {
+    auto Word = [&](SymRef V) -> SymRef {
+      if (Ctx.op(V) != SymOp::Extract || Ctx.node(V).Aux)
+        return {};
+      auto X = Ctx.operand(V, 0);
+      return Ctx.isVar(X) && Ctx.width(X) == Width ? X : SymRef();
+    };
+    auto A = Word(Ctx.operand(Low, 0)), B = Word(Ctx.operand(Low, 1));
+    if (A && B) {
+      constexpr size_t Cost = sizeof(SymNode) + 8 * sizeof(SymRef);
+      if (Cost > Storage || !Budget.consume(3))
+        return {};
+      Storage -= Cost;
+      auto Wide = Ctx.rebuild(Low, {A, B});
+      Widened.try_emplace(Low.index(), Wide);
+      return Wide;
+    }
+  }
   llvm::SmallVector<std::pair<SymRef, bool>, 16> Stack{{Low, false}};
   const size_t Words = llvm::APInt::getNumWords(Width);
   while (!Stack.empty()) {

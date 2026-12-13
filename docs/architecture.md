@@ -22312,8 +22312,22 @@ one product, the simplifier can move a remaining coefficient back to
 that product. It subtracts the entire corresponding suffix expansion,
 including sign contributions, processing lower columns first. A shift
 and truncation become a direct extract only when the requested bits
-contain neither padding nor sign fill. The correction terms can share
-factors without expanding arithmetic inside a digit.
+contain neither padding nor sign fill.
+
+A wrapped product of three or more factors can participate even with
+no outer shift or with an odd coefficient. For instance, a clipped
+term T that needs alignment by d bits contributes both `2^d * T`
+and the correction `(1 - 2^d) * T`. Only the aligned part enters the
+suffix expansion. The correction keeps the original signed or unsigned
+wrap. Products can share the minimum common power of a factor without
+expanding a digit. When a scale leaves just two observable bits, a
+square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
+
+If the remaining work cannot cover a second traversal, the simplifier
+can instead factor the original terms or project individual shifted
+windows inside their existing wraps. A local result must still improve
+the reading score. A small budget can yield a longer answer than a
+full expansion, but it does not change the required equivalence.
 
 Sorted products of these suffixes
 preserve repeated factors and combine across different digit boundaries.
