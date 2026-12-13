@@ -169,6 +169,10 @@ struct AbiCallContext {
   const MedBlockIdIndex *Blocks = nullptr;
 };
 
+/// The common call SP where one path stores a doubleword and others
+/// store the corresponding pair of words. The value must be read at the call.
+std::optional<MedVar> armJoinedVariadicDoubleword(const AbiCallContext &C);
+
 /// An original scalar or an index into CallSetupStackJoins::Nodes. Plans use
 /// no SSA identity until a required argument actually consumes them.
 using CallSetupStackValue = std::variant<MedVar, size_t>;

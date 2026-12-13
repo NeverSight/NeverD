@@ -13,7 +13,10 @@
 #include "../MedABIPassDetail.h"
 #include "../MedVariadicDetail.h"
 
+#include "neverd/Limits.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
@@ -22,6 +25,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace neverd {
@@ -158,6 +162,83 @@ bool forwardsPrintArguments(const MedFunc &F, const BinaryImage &Image,
   return Passed && Calls == F.CallInfos.size();
 }
 } // namespace
+
+std::optional<MedVar> armJoinedVariadicDoubleword(const AbiCallContext &C) {
+  constexpr unsigned Word = sizeof(uint32_t);
+  if (C.TheArch != Arch::ARM || C.Layout.CallStackBase ||
+      C.Layout.SlotBytes != Word || !C.Blocks || !C.Blocks->unique() ||
+      C.CallIdx < 0 || static_cast<size_t>(C.CallIdx) >= C.Blk.Ops.size())
+    return std::nullopt;
+
+  // A shared call may consume either a VSTR or an STRD. Require the same
+  // complete outgoing slot on every path. This proves storage only: a
+  // later store through another pointer may change the bytes before use.
+  std::optional<MedVar> SP;
+  bool Wide = false, Pair = false;
+  size_t Work = limits::kMaxCallSetupStackProofWork;
+  auto Visit = [&](auto &&Self, const MedBlock &B, size_t End,
+                   int Depth) -> bool {
+    if (!Work || Depth >= limits::kCallArgStoreAddressDepth ||
+        !B.ExceptionalPreds.empty())
+      return false;
+    --Work;
+    const auto &Roots = C.Func.ModuleAnalysisRoots;
+    const auto Root = Roots.lower_bound(B.StartAddr);
+    if (Root != Roots.end() && (*Root == B.StartAddr || *Root < B.EndAddr))
+      return false;
+    bool Upper = false;
+    while (End) {
+      if (!Work)
+        return false;
+      --Work;
+      const auto &Op = B.Ops[--End];
+      if (endsCallStackSetup(Op) ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.Opcode == NdOp::ATOMIC_XCHG || Op.Opcode == NdOp::ATOMIC_ADD ||
+          Op.Opcode == NdOp::ATOMIC_CMPXCHG ||
+          (Op.Output.Kind == MedVar::Reg &&
+           Op.Output.RegOff == C.TRI.StackPointer))
+        return false;
+      if (Op.Opcode != NdOp::STORE)
+        continue;
+      if (Op.NumInputs != 2 ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+      const auto &Address = Op.Inputs[0];
+      const auto &Value = Op.Inputs[1];
+      const auto Offset = C.CallStackOffset(Address);
+      if (!Offset || *Offset >= 2 * Word || *Offset < 0)
+        continue;
+      if (isIncomingRegisterSave(C.TRI, Value, &C.Func))
+        return false;
+      if (*Offset == Word && Value.Size == Word && !Upper) {
+        Upper = true;
+        continue;
+      }
+      if (*Offset || Address.Kind != MedVar::Reg || Address.Size != Word ||
+          Address.RegOff != C.TRI.StackPointer || (SP && *SP != Address) ||
+          Value.Size != (Upper ? Word : 2 * Word))
+        return false;
+      SP = Address;
+      Pair |= Upper;
+      Wide |= !Upper;
+      return true;
+    }
+    if (Upper || B.Preds.empty() || B.isFunctionEntry(C.Func.Entry))
+      return false;
+    for (int Id : B.Preds) {
+      const MedBlock *Pred = C.Blocks->first(Id);
+      if (!Pred || Pred->Succs.size() > Work ||
+          llvm::count(Pred->Succs, B.Id) != 1)
+        return false;
+      Work -= Pred->Succs.size();
+      if (!Self(Self, *Pred, Pred->Ops.size(), Depth + 1))
+        return false;
+    }
+    return true;
+  };
+  return Visit(Visit, C.Blk, C.CallIdx, 0) && Wide && Pair ? SP : std::nullopt;
+}
 
 std::set<va_t> armPrintfForwarders(llvm::ArrayRef<MedFunc> Funcs,
                                    const BinaryImage &Image) {
