@@ -629,11 +629,12 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           if (!State.Lo && !State.Hi)
             break;
         }
-        // The block the call's straight-line code goes on in ends where the
-        // call's own block would have: its joins take the halves, as those
-        // of the call's block do below.
-        if (SB == Continuation)
-          UpdateEdgePhis(*SB, State.Lo, State.Hi);
+        // Edge splitting may put an empty single-predecessor block
+        // between this result and its join. The original low word has
+        // an exact SSA identity on every such edge. The high word has
+        // only a register match, restricted to the direct continuation.
+        if (State.Lo || (SB == Continuation && State.Hi))
+          UpdateEdgePhis(*SB, State.Lo, SB == Continuation && State.Hi);
         if (State.Lo || State.Hi)
           for (int Succ : SB->Succs)
             Work.push_back({Succ, State.Lo, State.Hi});

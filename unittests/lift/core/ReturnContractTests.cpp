@@ -2492,6 +2492,44 @@ TEST(ReturnContracts, AnAssignedThrowDoesNotNeedAFallthroughResult) {
   }
 }
 
+TEST(ReturnContracts, AResultLowWordReachesAJoinThroughASplitEdge) {
+  // The low word is live on one arm only. The SSA edge block contains
+  // no uses of its own and the join names the old call result.
+  const std::set<va_t> Wide{CalleeEntry};
+  for (bool Replace : {false, true}) {
+    SCOPED_TRACE(Replace);
+    auto Low = inRegister(armreg::R0, 4, 1, 1);
+    Low.TheArch = Arch::ARM;
+    auto Later = Low;
+    Later.SSAVer = 2;
+    auto Joined = Low;
+    Joined.SSAVer = 3;
+    auto Word = [](uint32_t N) { return MedVar::makeConst(N, 4); };
+    auto Call = operation(NdOp::CALL, Low, {Word(CalleeEntry)});
+    Call.Addr = CallerEntry;
+    auto F = function(
+        CallerEntry,
+        {block({Call, operation(NdOp::COND_BR, {}, {Word(1), temporary(4)})},
+               {}, {1, 2}),
+         block({operation(NdOp::BRANCH, {}, {Word(3)})}, {0}, {3}),
+         block({operation(NdOp::BRANCH, {}, {Word(3)})}, {0}, {3}),
+         block({returning(Joined)}, {1, 2})});
+    auto &Ops = F.Blocks[1].Ops;
+    if (Replace)
+      Ops.insert(Ops.begin(), operation(NdOp::COPY, Later, {Word(9)}));
+    auto &Phi = F.Blocks[3].Phis.emplace_back();
+    Phi.Output = Joined;
+    Phi.Args = {{1, Replace ? Later : Low}, {2, Word(3)}};
+    modelCallWideIntReturn(F, Arch::ARM, &Wide);
+    const auto &Entry = F.Blocks.front().Ops;
+    ASSERT_EQ(Entry.front().Output.Size, 8u);
+    ASSERT_EQ(Entry[1].Opcode, NdOp::SUBBYTES);
+    const auto &Incoming = F.Blocks[3].Phis.front().Args;
+    EXPECT_EQ(Incoming[0].second, Replace ? Later : Entry[1].Output);
+    EXPECT_EQ(Incoming[1].second, Word(3));
+  }
+}
+
 TEST(ReturnContracts, ARMIndirectResultNeedsPhysicalPairReads) {
   // Saved incoming arguments may be copied back onto their entry SSA
   // names after a call. Reading r5 and r6 then supplies no result evidence.
