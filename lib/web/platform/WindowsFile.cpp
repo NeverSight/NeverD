@@ -213,7 +213,11 @@ Info inspect(HANDLE File, bool AdmitStreams) {
   return Result;
 }
 
-Handle openRoot(std::string_view Path, bool Directory) {
+namespace {
+enum class RootKind { Input, Directory, SpoolParent };
+
+Handle openPath(std::string_view Path, RootKind Kind) {
+  const bool Directory = Kind != RootKind::Input;
   auto P = wide(Path);
   std::replace(P.begin(), P.end(), L'/', L'\\');
   while (P.size() > 3 && P.back() == L'\\')
@@ -248,10 +252,13 @@ Handle openRoot(std::string_view Path, bool Directory) {
     const auto Part = Remaining.substr(0, Split);
     validateMemberName(utf8(Part));
     const bool Last = Split == Remaining.npos;
+    // The shared temp directory is an ancestor of the private spool, never
+    // a captured input. Allow sibling creation while still denying deletion.
+    const bool Parent = !Last || Kind == RootKind::SpoolParent;
     Current =
         openAt(Current.get(), Part, FILE_READ_DATA | FILE_READ_ATTRIBUTES,
                FILE_OPEN, !Last || Directory ? FILE_DIRECTORY_FILE : 0,
-               Last ? FILE_SHARE_READ : FILE_SHARE_READ | FILE_SHARE_WRITE);
+               Parent ? FILE_SHARE_READ | FILE_SHARE_WRITE : FILE_SHARE_READ);
     const auto Info = inspect(Current.get());
     if ((!Last || Directory) && !Info.directory())
       throw Error("unsupported_file_type");
@@ -261,6 +268,12 @@ Handle openRoot(std::string_view Path, bool Directory) {
   }
   return Current;
 }
+} // namespace
+
+Handle openRoot(std::string_view Path, bool Directory) {
+  return openPath(Path, Directory ? RootKind::Directory : RootKind::Input);
+}
+
 Handle openChild(HANDLE Parent, std::string_view Name) {
   validateMemberName(Name);
   auto Result =
@@ -360,7 +373,8 @@ Handle privateSpool() {
   const DWORD N = GetTempPathW(DWORD(Temp.size()), Temp.data());
   if (!N || N >= Temp.size())
     throw Error("blob_storage_unavailable");
-  auto Parent = openRoot(utf8(std::wstring_view(Temp.data(), N)), true);
+  auto Parent =
+      openPath(utf8(std::wstring_view(Temp.data(), N)), RootKind::SpoolParent);
   std::array<unsigned char, 16> Random{};
   if (BCryptGenRandom(nullptr, Random.data(), DWORD(Random.size()),
                       BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
