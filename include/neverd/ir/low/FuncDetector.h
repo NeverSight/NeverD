@@ -44,6 +44,12 @@ public:
   std::vector<std::pair<va_t, std::string>> detect(const BinaryImage &Img,
                                                    Decoder &Dec);
 
+  /// Add address-only leaf callbacks of the selected Windows ARM64
+  /// functions for source analysis. Does not register native entries.
+  static void addWindowsArm64Callbacks(
+      const BinaryImage &Img, Decoder &Dec,
+      std::vector<std::pair<va_t, std::string>> &Functions);
+
   /// The same discovery with cooperative cancellation. The probe may run on
   /// scan workers: it must be thread-safe, nonblocking and nonthrowing. A
   /// stopped scan joins all workers and returns nullopt without publishing

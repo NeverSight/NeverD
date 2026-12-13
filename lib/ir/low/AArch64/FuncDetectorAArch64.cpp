@@ -16,7 +16,9 @@
 
 #include "neverd/decode/AArch64/AArch64FastClassify.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -161,4 +163,146 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
 }
 
 } // namespace func_detect_detail
+
+namespace {
+
+struct CallbackArgument {
+  va_t Target;
+  size_t Length;
+};
+
+// A linked Windows ARM64 leaf may have no unwind entry, even when a
+// different function passes its address as a callback. Only inspect the
+// selected callers' unwind ranges. The page base by itself names no code.
+std::optional<CallbackArgument> callbackArgument(const uint8_t *P, va_t PC,
+                                                 size_t Left) {
+  using namespace aarch64;
+  const uint32_t Page = readLE<uint32_t>(P);
+  if ((Page & kADRP_Mask) != kADRP_Op || (Page & kRdMask) == kRdMask)
+    return std::nullopt;
+  const uint32_t Add = readLE<uint32_t>(P + 4);
+  // ADD X0, Xpage, #offset, with neither a shifted offset nor a W write.
+  if ((Add & ~branch::A64AddImm12.mask()) !=
+      (0x91000000u | ((Page & kRdMask) << 5)))
+    return std::nullopt;
+  const va_t Target =
+      *decodePCRelativeAddress(Page, PC) + branch::A64AddImm12.extract(Add);
+  const uint32_t Next = readLE<uint32_t>(P + 8);
+  if (branch::A64BranchLink.matches(Next))
+    return CallbackArgument{Target, 12};
+  // For a register call the entry may be loaded after the argument.
+  // Follow only the exact page/load/call chain, never a clobber of X0.
+  size_t At = 8;
+  unsigned Reg = 0;
+  if ((Next & kADRP_Mask) == kADRP_Op) {
+    Reg = Next & kRdMask;
+    if (!Reg || Reg == kRdMask || Left < 20)
+      return std::nullopt;
+    At += 4;
+  }
+  const uint32_t Load = readLE<uint32_t>(P + At);
+  if ((Load & 0xFFC00000u) == 0xF9400000u) {
+    if (Left - At < 8 || (Reg && ((Load >> 5) & kRdMask) != Reg))
+      return std::nullopt;
+    Reg = Load & kRdMask;
+    if (!Reg || Reg == kRdMask)
+      return std::nullopt;
+    At += 4;
+  } else if (Reg) {
+    return std::nullopt;
+  }
+  const uint32_t Call = readLE<uint32_t>(P + At);
+  const unsigned Callee = (Call >> 5) & kRdMask;
+  if ((Call & 0xFFFFFC1Fu) != 0xD63F0000u || !Callee || Callee == kRdMask ||
+      (Reg && Callee != Reg))
+    return std::nullopt;
+  return CallbackArgument{Target, At + 4};
+}
+
+bool overlapsData(const BinaryImage &Img, va_t Start, size_t Length) {
+  const auto It = Img.DataInCode.lower_bound(Start);
+  return It != Img.DataInCode.end() && *It - Start < Length;
+}
+
+// A leaf which tail-calls a writable function pointer has no RET. The
+// load must use the page base and the branch must use the loaded pointer.
+bool isPointerTail(const BinaryImage &Img, va_t Start) {
+  using namespace aarch64;
+  const auto *P = Img.readVA(Start, 12);
+  if (!P || !Img.hasExecutableCodeOwnerRange(Start, 12) ||
+      overlapsData(Img, Start, 12))
+    return false;
+  const uint32_t Page = readLE<uint32_t>(P);
+  const unsigned Reg = Page & kRdMask;
+  const uint32_t Load = readLE<uint32_t>(P + 4);
+  const unsigned Loaded = Load & kRdMask;
+  if (Reg == kRdMask || Loaded == kRdMask || (Page & kADRP_Mask) != kADRP_Op ||
+      (Load & ~branch::A64AddImm12.mask()) !=
+          (0xF9400000u | (Reg << 5) | Loaded) ||
+      readLE<uint32_t>(P + 8) != (0xD61F0000u | (Loaded << 5)))
+    return false;
+  const va_t Base = *decodePCRelativeAddress(Page, Start);
+  constexpr auto Width = sizeof(uint64_t);
+  const auto Offset = branch::A64AddImm12.extract(Load) * Width;
+  if (InvalidVA - Base < Offset + Width - 1)
+    return false;
+  const va_t Slot = Base + Offset;
+  const Section *S = Img.getSectionFor(Slot);
+  return S && !S->isExecutable() && S->isWritable() &&
+         S->contains(Slot + Width - 1) && Img.readVA(Slot, Width);
+}
+
+} // namespace
+
+void FuncDetector::addWindowsArm64Callbacks(
+    const BinaryImage &Img, Decoder &Dec,
+    std::vector<std::pair<va_t, std::string>> &Functions) {
+  if (Img.Arch != Arch::AArch64 || Img.Format != BinaryFormat::COFF ||
+      Img.IsRelocatable)
+    return;
+  FuncDetector Probe;
+  for (const auto &Function : Functions)
+    Probe.Entries.insert(Function.first);
+  std::set<va_t> Targets;
+  for (const auto &EH : Img.ExceptionMetadata.Functions) {
+    const va_t Entry = EH.CodeRange.Begin;
+    if (EH.ParseStatus != ExceptionParseStatus::Complete ||
+        EH.Kind != RuntimeFunctionKind::Primary || !EH.CodeRange.isValid() ||
+        !Probe.Entries.count(Entry))
+      continue;
+    const auto Size = EH.CodeRange.size();
+    const uint8_t *P = Img.readVA(Entry, Size);
+    if (!P || !Img.hasExecutableCodeOwnerRange(Entry, Size))
+      continue;
+    for (size_t I = 0; Size - I >= 12; I += 4) {
+      const auto Arg = callbackArgument(P + I, Entry + I, Size - I);
+      if (!Arg || overlapsData(Img, Entry + I, Arg->Length))
+        continue;
+      const va_t Target = Arg->Target;
+      if (Target < 4 || Probe.Entries.count(Target) || Targets.count(Target) ||
+          !Img.isFunctionEntryCandidateAt(Target) ||
+          Img.ExceptionMetadata.findFunction(Target) ||
+          !Img.hasExecutableCodeOwnerRange(Target - 4, 8) ||
+          overlapsData(Img, Target - 4, 8))
+        continue;
+      // A branch to an internal label is not proof of a new entry.
+      const auto *Before = Img.readVA(Target - 4, 4);
+      if (!Before)
+        continue;
+      const uint32_t Word = readLE<uint32_t>(Before);
+      if ((Word >> 16) == 0 || Word == 0xD65F03C0u) // UDF or RET X30
+        Targets.insert(Target);
+    }
+  }
+  const auto OriginalSize = Functions.size();
+  for (va_t Target : Targets)
+    if (isPointerTail(Img, Target) ||
+        Probe.verifyFunctionDecode(Img, Dec, Target, false, true))
+      Functions.emplace_back(Target, Img.getFunctionNameAt(Target));
+  if (OriginalSize != Functions.size())
+    llvm::stable_sort(Functions, [](const auto &A, const auto &B) {
+      return A.first < B.first;
+    });
+}
+
 } // namespace neverd
