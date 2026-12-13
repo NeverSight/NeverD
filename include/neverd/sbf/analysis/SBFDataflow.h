@@ -347,6 +347,21 @@ private:
   void joinCapturedRanges(const StoredRegisterMemory &Other);
 };
 
+/// While alive, typed scratch tables on this thread keep up to \p Cells cells
+/// instead of the fixed-point limit. Only an exact single-route replay owns
+/// one: it follows a supplied slot sequence, so more facts cannot amplify a
+/// fixed point. Snapshot layout and retained-byte accounting are unchanged.
+class ScopedRouteScratchCells {
+public:
+  explicit ScopedRouteScratchCells(size_t Cells);
+  ~ScopedRouteScratchCells();
+  ScopedRouteScratchCells(const ScopedRouteScratchCells &) = delete;
+  ScopedRouteScratchCells &operator=(const ScopedRouteScratchCells &) = delete;
+
+private:
+  size_t Previous;
+};
+
 /// What the register fixed point does not carry: the scratch bytes a program
 /// has written.
 struct ScratchState {

@@ -21,6 +21,7 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -556,4 +557,53 @@ TEST_F(SBFRegisterTraceTest, RejectsMismatchedAndIncompleteCaptures) {
   write(".regs", llvm::toStringRef(RegisterBytes));
   Reject("register digest");
 }
+TEST_F(SBFRegisterTraceTest, RouteKeepsStackWordPastFixedPointCellBudget) {
+  // Store a code address, write more stack cells than a fixed-point state
+  // retains, then reload the address. The exact route keeps the word; an
+  // overlapping or possibly aliasing store still forgets it.
+  constexpr unsigned Fillers = 2 * kMaxModeledScratchBytes / sizeof(uint64_t);
+  auto Build = [](uint64_t Target, llvm::ArrayRef<uint8_t> Extra) {
+    std::vector<uint8_t> Code{0x18, 0x01, 0, 0, 0, 0, 0, 0, // 0: lddw r1
+                              0,    0,    0, 0, 0, 0, 0, 0,
+                              0x7b, 0x1a, 0x00, 0xf0, 0, 0, 0, 0}; // 2: stxdw
+    llvm::support::endian::write32le(Code.data() + 4,
+                                     static_cast<uint32_t>(Target));
+    llvm::support::endian::write32le(Code.data() + 12,
+                                     static_cast<uint32_t>(Target >> 32));
+    // [r10-4096] holds the address; the fillers cover [r10-2048, r10).
+    for (unsigned J = 1; J <= Fillers; ++J) {
+      std::array<uint8_t, 8> Store{0x7a, 0x0a}; // stdw [r10-8*J], J
+      llvm::support::endian::write16le(
+          Store.data() + 2, static_cast<uint16_t>(-8 * static_cast<int>(J)));
+      llvm::support::endian::write32le(Store.data() + 4, J);
+      Code.insert(Code.end(), Store.begin(), Store.end());
+    }
+    Code.insert(Code.end(), Extra.begin(), Extra.end());
+    Code.insert(Code.end(), {0x79, 0xa2, 0x00, 0xf0, 0, 0, 0, 0, // ldxdw r2
+                             0x8d, 0,    0,    0,    2, 0, 0, 0, // callx r2
+                             0x95, 0,    0,    0,    0, 0, 0, 0}); // exit
+    return Code;
+  };
+  // Begin at the LDDW, or after the store so the word was never written.
+  auto Prove = [&](llvm::ArrayRef<uint8_t> Extra, unsigned Begin = 0) {
+    const size_t Call = 3 + Fillers + Extra.size() / kInstructionSize + 1;
+    load(Version::V0, Build(0, Extra));
+    load(Version::V0,
+         Build(Program.Low.TextAddress + (Call + 1) * kInstructionSize, Extra));
+    std::vector<unsigned> Slots;
+    if (Begin == 0)
+      Slots = {0, 2};
+    for (unsigned Slot = 3; Slot <= Call; ++Slot)
+      Slots.push_back(Slot);
+    return llvm::cantFail(proveCallXRoute(Program, Slots));
+  };
+
+  EXPECT_EQ(Prove({}), 3 + Fillers + 2);
+  EXPECT_FALSE(Prove({}, 3));
+  // stb [r10-4089], 0 overwrites the last byte of the word.
+  EXPECT_FALSE(Prove({0x72, 0x0a, 0x07, 0xf0, 0, 0, 0, 0}));
+  // stxdw [r3+0], r4 may alias the stack word.
+  EXPECT_FALSE(Prove({0x7b, 0x43, 0, 0, 0, 0, 0, 0}));
+}
+
 } // namespace

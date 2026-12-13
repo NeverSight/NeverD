@@ -109,7 +109,12 @@ are known. Each guest descent checks the destination and advances the frame
 using the selected VM configuration. An explicit guest exit must return to its
 matching caller. A summarized normal return applies the call's
 register and memory effects. The route can recover a word initialized in
-scratch memory when every byte needed by the load survives. A result has scope
+scratch memory when every byte needed by the load survives. Because a route
+replays one listed sequence rather than solving a CFG, it keeps up to 65,536
+typed scratch cells instead of the fixed-point limit of 128. A word stored
+before a long run of unrelated stack writes can therefore still be reloaded.
+A full table only forgets facts, and an overlapping or possibly aliasing
+write still invalidates the word. A result has scope
 `conditional_on_call_route`. Unknown guards remain conditions of the result.
 A measured target still requires a register trace.
 

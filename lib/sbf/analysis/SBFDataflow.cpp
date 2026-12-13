@@ -705,6 +705,28 @@ bool StoredRegisterMemory::operator==(const StoredRegisterMemory &Other) const {
          symbolicAddresses() == Other.symbolicAddresses();
 }
 
+namespace {
+constexpr size_t kFixedPointScratchCells =
+    kMaxModeledScratchBytes / sizeof(uint64_t);
+// Only ScopedRouteScratchCells widens this; it is never narrower.
+thread_local size_t RouteScratchCells = kFixedPointScratchCells;
+
+// Compare with the fixed-point limit first so ordinary writes never read the
+// thread-local value.
+bool scratchTableFull(size_t Cells) {
+  return Cells >= kFixedPointScratchCells && Cells >= RouteScratchCells;
+}
+} // namespace
+
+ScopedRouteScratchCells::ScopedRouteScratchCells(size_t Cells)
+    : Previous(RouteScratchCells) {
+  RouteScratchCells = std::max(Cells, kFixedPointScratchCells);
+}
+
+ScopedRouteScratchCells::~ScopedRouteScratchCells() {
+  RouteScratchCells = Previous;
+}
+
 bool StoredRegisterMemory::preferredCell(const RegisterValue &Address) const {
   return PreferredCells &&
          std::find(PreferredCells->begin(), PreferredCells->end(), Address) !=
@@ -775,7 +797,7 @@ void StoredRegisterMemory::writeValues(
     // prevent a later definite store from being recorded. Removing an older
     // cell only loses precision; the new store still invalidates aliases.
     const auto NewKey = memoryKey(*Key, ByteWidth);
-    if (Values.size() >= kMaxModeledScratchBytes / sizeof(uint64_t)) {
+    if (scratchTableFull(Values.size())) {
       // Keep a nearby field in the same modeled scratch window, such as a
       // byte tag beside a payload word. If the first cell is farther away,
       // discard it instead of an unrelated captured object's field. This
@@ -1228,7 +1250,7 @@ void StoredRegisterMemory::copyFrom(
   // A full fact table must still admit the copied destination. Prefer
   // replacing old stack cells; copied words are a complete snapshot taken
   // before the destination was invalidated, and forgetting old facts is safe.
-  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  const size_t Capacity = RouteScratchCells;
   const size_t KeepExisting =
       Copied.size() < Capacity ? Capacity - Copied.size() : 0;
   while (Values.size() > KeepExisting) {
@@ -1368,7 +1390,7 @@ void StoredRegisterMemory::includeCells(
     const auto Key = memoryKey(Address, Width);
     if (PreferIncluded && Values.contains(Key))
       return;
-    if (Values.size() >= kMaxModeledScratchBytes / sizeof(uint64_t)) {
+    if (scratchTableFull(Values.size())) {
       if (!PreferIncluded)
         return;
       // A complete may-write proof can recover a caller-owned field that a
