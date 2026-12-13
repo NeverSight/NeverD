@@ -958,40 +958,57 @@ TEST(ARM32_SavedRegisters, AFrameAJumpOutOfAFinallyUnwindsWithTakesNoArgument) {
 // The unwind record accounts for the extra word allocated by the helper.
 // Without that word the load aliases r1 instead of the saved r0.
 TEST(ARM32_SavedRegisters, ACheckedPrologueCallAllocatesOneWord) {
-  constexpr va_t Entry = 0x401000;
-  const auto Call = thumbBL(Entry + 4, Entry + 18);
-  for (bool Aligned : {false, true})
-    for (bool Proven : {false, true}) {
-      SCOPED_TRACE(Proven);
-      SCOPED_TRACE(Aligned);
-      std::vector<uint8_t> Code = {0x03, 0xB4, 0x80, 0xB5};
-      Code.insert(Code.end(), Call.begin(), Call.end());
-      Code.insert(Code.end(), {0x03, 0x98, 0x01, 0xB0, 0x80, 0xBC, 0x5D, 0xF8,
-                               0x0C, 0xFB, 0x81, 0xB0, 0x70, 0x47});
-      BinaryImage Img =
-          thumbImage(std::move(Code), {{Entry, "k"}, {Entry + 18, "allocate"}});
-      ExceptionFunction EH;
-      EH.CodeRange = {Entry, Entry + 18};
-      EH.Encoding = ExceptionEncoding::ARM32Unpacked;
-      EH.ParseStatus = ExceptionParseStatus::Complete;
-      EH.Kind = RuntimeFunctionKind::Primary;
-      EH.PrologueSize = 8;
-      EH.GSCookie.emplace();
-      EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
-      EH.GSCookie->CookieOffset = -20;
-      EH.GSCookie->HasAlignment = Aligned;
-      EH.UnwindOperations.emplace_back().Kind =
-          UnwindOperationKind::AllocateStack;
-      EH.UnwindOperations.back().StackOffset = Proven ? 20 : 16;
-      EH.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
-      Img.ExceptionMetadata.Functions.push_back(std::move(EH));
-      Img.ExceptionMetadata.rebuildIndex();
-      NullDebugContext Debug;
-      const auto C = thumbHighC(Img, Debug);
-      const auto Body = definitionOf(C, "k");
-      ASSERT_FALSE(Body.empty()) << C;
-      EXPECT_EQ(Body.find("arg1") == std::string::npos, Proven) << Body;
-    }
+  constexpr va_t Entry = 0x401010;
+  for (bool Unwind : {false, true})
+    for (bool Aligned : {false, true})
+      for (bool Proven : {false, true}) {
+        SCOPED_TRACE(Unwind);
+        SCOPED_TRACE(Proven);
+        SCOPED_TRACE(Aligned);
+        const va_t Helper = Entry + (Unwind ? 28 : 18);
+        const auto Call = thumbBL(Entry + 4, Helper);
+        std::vector<uint8_t> Code(16, 0);
+        Code.insert(Code.end(), {0x03, 0xB4, 0x80, 0xB5});
+        Code.insert(Code.end(), Call.begin(), Call.end());
+        Code.insert(Code.end(), {0x03, 0x98});
+        if (Unwind) {
+          // A second path leaves through __jump_unwind. Its presence must
+          // not change which home the ordinary return path reads.
+          // cbnz r0, normal; add r0, sp, #20; movs r1, #0; bl thunk
+          Code.insert(Code.end(), {0x18, 0xB9, 0x05, 0xA8, 0x00, 0x21});
+          const auto Jump = thumbBL(Entry + 16, 0x401000);
+          Code.insert(Code.end(), Jump.begin(), Jump.end());
+        }
+        Code.insert(Code.end(), {0x01, 0xB0, 0x80, 0xBC, 0x5D, 0xF8, 0x0C, 0xFB,
+                                 0x81, 0xB0, 0x70, 0x47});
+        BinaryImage Img =
+            thumbThunkImage(std::move(Code), "__jump_unwind", Entry, "k");
+        Img.Imports.front().Module = "vcruntime140.dll";
+        Symbol Allocate = Symbol::makeFunc(Helper);
+        Allocate.Name = "allocate";
+        Img.Symbols.push_back(std::move(Allocate));
+        ExceptionFunction EH;
+        EH.CodeRange = {Entry, Helper};
+        EH.Encoding = ExceptionEncoding::ARM32Unpacked;
+        EH.ParseStatus = ExceptionParseStatus::Complete;
+        EH.Kind = RuntimeFunctionKind::Primary;
+        EH.PrologueSize = 8;
+        EH.GSCookie.emplace();
+        EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
+        EH.GSCookie->CookieOffset = -20;
+        EH.GSCookie->HasAlignment = Aligned;
+        EH.UnwindOperations.emplace_back().Kind =
+            UnwindOperationKind::AllocateStack;
+        EH.UnwindOperations.back().StackOffset = Proven ? 20 : 16;
+        EH.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
+        Img.ExceptionMetadata.Functions.push_back(std::move(EH));
+        Img.ExceptionMetadata.rebuildIndex();
+        NullDebugContext Debug;
+        const auto C = thumbHighC(Img, Debug);
+        const auto Body = definitionOf(C, "k");
+        ASSERT_FALSE(Body.empty()) << C;
+        EXPECT_EQ(Body.find("arg1") == std::string::npos, Proven) << Body;
+      }
 }
 
 TEST(ARM32_SavedRegisters, OnlyASinglePlainThrownWordHasKnownExtent) {

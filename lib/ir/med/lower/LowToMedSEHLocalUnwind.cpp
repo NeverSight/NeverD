@@ -280,7 +280,10 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   if (!Image || TargetFormat != BinaryFormat::COFF)
     return;
   const bool CallsRoutine = callsLowSEHLocalUnwind(Low, *Image);
-  if (TargetArch == Arch::ARM && !CallsRoutine &&
+  // The decoded unwind convention includes the helper word in the
+  // distance from body SP to the establisher frame. A local unwind in
+  // the body does not change what the prologue allocated.
+  if (TargetArch == Arch::ARM &&
       (SEHFrameUse == LowSEHFrameUse::SourceProjection ||
        SourceReturnProjectionEnabled))
     modelARMStackCookie(Func, Low, *Image);
