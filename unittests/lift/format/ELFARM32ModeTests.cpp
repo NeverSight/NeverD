@@ -2224,6 +2224,31 @@ discard_loop:
   movs r1, #0
   pop {r4, pc}
 .size discard_loop, .-discard_loop
+
+.macro pass name, provider
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  mov r4, r1
+  bl \provider
+  mov r2, r4
+  bl combine
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+pass pass_checked, pair_value
+pass pass_scratch, unused_word
+.globl combine
+.protected combine
+.type combine,%function
+.thumb_func
+combine:
+  eor r0, r1
+  adds r0, r2
+  bx lr
+.size combine, .-combine
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   for (bool LLVM : {false, true}) {
@@ -2262,16 +2287,19 @@ discard_loop:
       EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
     }
 
-    // The status check precedes both reads. Only the separate direct
-    // caller can establish the pair, and only pair_value defines r1.
-    for (std::string_view Name : {"use_checked", "use_missing"}) {
+    // A status check can precede both reads, and combine can consume
+    // the pair without any intervening move. A separate caller proves
+    // the pair for pair_value. The scalar result has no high word and
+    // the scratch write in unused_word has no independent pair reader.
+    for (std::string_view Name :
+         {"use_checked", "use_missing", "pass_checked", "pass_scratch"}) {
       const auto Start = neverd::test::cDefinitionAt(Source, Name);
       ASSERT_NE(Start, std::string::npos) << Source;
       const auto End = Source.find("\n}", Start);
       ASSERT_NE(End, std::string::npos) << Source;
       const auto Body = Source.substr(Start, End - Start);
       EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
-                Name == "use_checked")
+                Name == "use_checked" || Name == "pass_checked")
           << Body;
     }
 
@@ -2298,6 +2326,8 @@ int main(void) {
       use_checked(0x51234567, 1) != 0x51234568 - 5 ||
       use_checked(0x71234567, 0) != 13)
     return 7;
+  if (pass_checked(0x71234567, 5) != (0x71234568 ^ 7) + 5)
+    return 8;
   return select_pair(0x71234567, 0) != (0x71234568 ^ 7) ||
          select_pair(0x71234567, 7) != (0x71234568 ^ 7);
 }

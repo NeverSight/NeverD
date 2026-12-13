@@ -186,14 +186,11 @@ struct ARMStubObservations {
   }
 };
 
-bool readsHighAtARMEntry(const LowBlock &Next,
-                         const LowInstructionBoundary &Previous,
+bool readsHighAtARMEntry(const LowBlock &Next, InstructionMode Mode,
                          const TargetRegInfo &TRI) {
-  va_t Address = Previous.Address + Previous.Size;
-  if (Address <= Previous.Address || Address != Next.StartAddr)
-    return false;
+  va_t Address = Next.StartAddr;
   for (const auto &Insn : Next.InstructionBoundaries) {
-    if (Insn.Address != Address || Insn.Mode != Previous.Mode ||
+    if (Insn.Address != Address || Insn.Mode != Mode ||
         Insn.Control != LowInstructionControl::None ||
         Insn.ControlFlags != LowInstructionControlFlag::None)
       return false;
@@ -262,13 +259,14 @@ bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
   if (!Next || Next->StartAddr == F.Entry || Next->Preds.size() != 1 ||
       Next->Preds.front() != Block.Id || !Next->ExceptionalPreds.empty())
     return false;
-  return readsHighAtARMEntry(*Next, Branch, TRI);
+  return readsHighAtARMEntry(*Next, Branch.Mode, TRI);
 }
 
 // Require physical reads of both original words to infer a pair. A
 // conditional branch can leave r1 live on its unique fallthrough edge.
 void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
                              const std::set<va_t> &Candidates,
+                             const std::set<va_t> &HighReaders,
                              ARMStubObservations &Observed) {
   const auto Word = TRI.integerReturnWordBytes();
   for (const auto &Block : F.Blocks) {
@@ -277,6 +275,7 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
     bool Low = false, High = false;
     for (const auto &Insn : Block.InstructionBoundaries) {
       if (Insn.Control == LowInstructionControl::Call) {
+        const LowOp *Previous = Site;
         Site = nullptr;
         const auto Ops = checkedInstructionOperations(Block, Insn);
         if (!Ops || Ops->empty() ||
@@ -285,8 +284,19 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
           continue;
         const LowOp &Call = Ops->back();
         if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
-            !Call.Inputs[0].isConst() ||
-            !Candidates.count(Call.Inputs[0].Offset))
+            !Call.Inputs[0].isConst())
+          continue;
+        // The second call can take r1 without a move. It only consumes
+        // a pair independently proved elsewhere. Its own instruction
+        // must leave r1 intact up to the transfer.
+        if (Previous && !High && Next == Insn.Address &&
+            HighReaders.count(Call.Inputs[0].Offset) &&
+            llvm::none_of(*Ops, [&](const LowOp &Op) {
+              return Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg2;
+            }))
+          Observed.HighReads[F.Entry].emplace(Previous->Addr, Previous->Seq,
+                                              Previous->Inputs[0].Offset);
+        if (!Candidates.count(Call.Inputs[0].Offset))
           continue;
         Site = &Call;
         Low = High = false;
@@ -352,8 +362,9 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
     const auto &Join = F.Blocks[Id];
     if (Join.Id == Id && Join.StartAddr != F.Entry && Join.Preds.size() > 1 &&
         llvm::is_contained(Join.Preds, Block.Id) &&
-        Join.ExceptionalPreds.empty() &&
-        readsHighAtARMEntry(Join, Block.InstructionBoundaries.back(), TRI))
+        Join.ExceptionalPreds.empty() && Join.StartAddr == Next &&
+        Next > Block.InstructionBoundaries.back().Address &&
+        readsHighAtARMEntry(Join, Block.InstructionBoundaries.back().Mode, TRI))
       Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
                                           Site->Inputs[0].Offset);
   }
@@ -845,9 +856,22 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
               (WideRetCallees.count(Target) || WideRetCallees.count(*Own)))
             Candidates.insert(Target);
         }
-        if (!Candidates.empty())
+        if (!Candidates.empty()) {
+          std::set<va_t> HighReaders;
+          for (const auto &F : Result.LowFuncs) {
+            if (F.Blocks.empty() || F.Blocks.front().StartAddr != F.Entry ||
+                F.Blocks.front().InstructionBoundaries.empty() ||
+                !F.hasCompleteInstructionLift() ||
+                Img.functionHasBytePatch(F.Entry))
+              continue;
+            const LowBlock &Entry = F.Blocks.front();
+            if (readsHighAtARMEntry(
+                    Entry, Entry.InstructionBoundaries.front().Mode, TRI))
+              HighReaders.insert(F.Entry);
+          }
           for (const auto &F : Result.LowFuncs)
-            collectObservedARMPairs(F, TRI, Candidates, Stubs);
+            collectObservedARMPairs(F, TRI, Candidates, HighReaders, Stubs);
+        }
         for (va_t Target : Stubs.Pairs) {
           const auto Own =
               importOwnRoutine(Img, &Result.callArgumentSources(), Target);
