@@ -2972,6 +2972,13 @@ void recoverCallAbi(
       // for a direct forwarder. The target register alone establishes none.
       const bool UnboundIndirect = CI.IsIndirect && !UseExternalArity &&
                                    !UseVariableArity && !HeaderVariadic;
+      // Only infer a callback argument from a register set up on each
+      // incoming path. A PHI can mix an explicit write with a call clobber.
+      const auto PartialCallbackRegister = [&](const MedVar &V, uint64_t Reg) {
+        return UnboundIndirect && !IntegerSummary && !Op.SourceCallHint &&
+               V.Kind == MedVar::Reg && DefSites.find(V).Phi &&
+               leftGarbageOnSomeWay(V, Reg);
+      };
       std::optional<MedVar> TargetSetupValue;
       int TargetSetupSlot = -1;
       if (UnboundIndirect && Op.NumInputs && Op.Inputs[0].Kind == MedVar::Reg) {
@@ -4315,6 +4322,8 @@ void recoverCallAbi(
               !(VectorArgumentCallees &&
                 VectorArgumentCallees->count(FPEntry)) &&
               (callLeftovers().containsForRegister(*V, Reg) ||
+               (TheArch == Arch::ARM && Op.CalleeVectorArgs <= 0 &&
+                PartialCallbackRegister(*V, Reg)) ||
                (!CI.IsIndirect && TheArch == Arch::X64 &&
                 Fmt == BinaryFormat::ELF && leftOnlyGarbage(*V, Reg)))) {
             if (PositionalFP)
@@ -4796,10 +4805,10 @@ void recoverCallAbi(
           // of an untyped callback. An explicit write (including a W view)
           // or a declared input still owns its slot.
           const bool PartialSetup =
-              UnboundIndirect && TheArch == Arch::AArch64 && !IntegerSummary &&
-              !Op.SourceCallHint && !SetInBlock[IntPartSlots[I]] &&
-              Argument.Kind == MedVar::Reg && DefSites.find(Argument).Phi &&
-              leftGarbageOnSomeWay(Argument, Register);
+              (TheArch == Arch::AArch64 ||
+               (TheArch == Arch::ARM && IntPartSlots[I] > 0)) &&
+              !SetInBlock[IntPartSlots[I]] &&
+              PartialCallbackRegister(Argument, Register);
           const bool LeftByCall =
               PartialSetup ||
               callLeftovers().containsForRegister(Argument, Register);
@@ -5219,6 +5228,43 @@ void recoverCallAbi(
             if (Slot >= 0 && RegparmSetup[Slot] < FirstStackStore &&
                 Blk.Ops[FirstStackStore].Inputs[1] == V && IntPart[Slot] != V)
               Forward(V);
+          }
+        }
+      }
+      // AAPCS32 variadic imports use the base convention. A D-register
+      // PHI left clobbered on some paths is not a second copy of the
+      // anonymous doubleword. With one core word free the aligned pair
+      // starts on the stack. Reload it where the callee would read it.
+      if (TheArch == Arch::ARM && Fmt == BinaryFormat::ELF && IsDirectImport &&
+          !CI.IsIndirect && !PatchedCallee && !PrototypeArguments &&
+          !Op.SourceCallHint && StackPart.empty() && FoundFP.size() == 1 &&
+          FoundFP.front().Kind == MedVar::Reg &&
+          FoundFP.front().Size == sizeof(uint64_t) &&
+          DefSites.find(FoundFP.front()).Phi &&
+          leftGarbageOnSomeWay(FoundFP.front(), FoundFP.front().RegOff)) {
+        const auto *Format = libc::libcPrintfFormat(CI.TargetName);
+        if (Format &&
+            Format->ParamCount == libc::varArgFixedCount(CI.TargetName, LibC)) {
+          if (Format->ParamCount + 2 == IntParamRegs.size() &&
+              IntPart.size() == IntParamRegs.size()) {
+            FoundFP.clear();
+          } else if (Format->ParamCount + 1 == IntParamRegs.size() &&
+                     IntPart.size() == Format->ParamCount) {
+            if (auto SP = armJoinedVariadicDoubleword(Ctx)) {
+              MedOp Load;
+              Load.Opcode = NdOp::LOAD;
+              Load.Addr = Op.Addr;
+              Load.OriginSeq = Op.OriginSeq;
+              Load.Output.Kind = MedVar::Temp;
+              Load.Output.Id = FreshId++;
+              Load.Output.Size = sizeof(uint64_t);
+              Load.Output.TheArch = TheArch;
+              Load.addInput(*SP);
+              StackPart.push_back(Load.Output);
+              StackPartOffsets.push_back(0);
+              CallLaneOps.push_back(std::move(Load));
+              FoundFP.clear();
+            }
           }
         }
       }

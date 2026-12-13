@@ -48,6 +48,8 @@ struct ResolvedJump {
   /// A dynamic target whose expression is available even if no successor
   /// is proven. Invalid entries and resource limits do not qualify.
   bool OpenTarget = false;
+  /// Keep the evidence for a runtime source in the listing.
+  bool Describe = false;
 };
 
 /// How a jump table's destination is formed from its index, as an

@@ -74,7 +74,10 @@ std::optional<unsigned> encoding(const cs_insn *Insn, Arch Target) {
 
   const bool Mode64 = Target == Arch::X64;
   legacyvalidation::ScalarPrefixes P;
-  if (!legacyvalidation::scalarPrefixes(Insn, Mode64, P) ||
+  // Register ADCX can be padded with a second leading 66. Both bytes
+  // select the same carry chain. Keep both in the validated ModRM offset.
+  const bool RegisterAdcx = Mode64 && !Overflow && (X.modrm & 0xc0) == 0xc0;
+  if (!legacyvalidation::scalarPrefixes(Insn, Mode64, P, RegisterAdcx) ||
       (Overflow ? !P.F3 : !P.Operand16 || P.F3))
     return std::nullopt;
   const size_t Offset = P.OpcodeOffset;

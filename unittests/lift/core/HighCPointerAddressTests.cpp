@@ -49705,8 +49705,8 @@ TEST(HighCPointerAddresses, LslReadsTheSegmentLimit) {
 }
 
 TEST(HighCPointerAddresses, MonitorAndMwaitLoadTheirRegisters) {
-  // PpmIdleExecuteTransition arms MONITOR at RAX and waits with MWAIT; both
-  // read fixed registers, which the asm blocks load.
+  // PpmIdleExecuteTransition arms MONITOR at RAX and waits with MWAIT.
+  // The constraints must preserve the address and the cleared inputs.
   constexpr va_t Entry = 0x140001000;
   const std::vector<uint8_t> Code = {0x48, 0x8b, 0xc1, // mov rax, rcx
                                      0x33, 0xc9,       // xor ecx, ecx
@@ -49718,9 +49718,13 @@ TEST(HighCPointerAddresses, MonitorAndMwaitLoadTheirRegisters) {
   const std::string HighC =
       highcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
   EXPECT_EQ(HighC.find("__halt"), std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("mov rax, _rax"), std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("    monitor\n"), std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("    mwait\n"), std::string::npos) << HighC;
+  const auto Monitor = HighC.find(
+      R"C(__asm__ volatile("monitor" :: "a"((uint64_t)(arg0)), "c"((uint32_t)(0)), "d"((uint32_t)(0)) : "memory");)C");
+  const auto Wait = HighC.find(
+      R"C(__asm__ volatile("mwait" :: "a"((uint32_t)(0)), "c"((uint32_t)(0)) : "memory");)C");
+  ASSERT_NE(Monitor, std::string::npos) << HighC;
+  ASSERT_NE(Wait, std::string::npos) << HighC;
+  EXPECT_LT(Monitor, Wait) << HighC;
 }
 
 TEST(HighCPointerAddresses, HaltIsInlineAsmForGnuToolchains) {

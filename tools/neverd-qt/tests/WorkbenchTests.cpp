@@ -123,6 +123,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QSysInfo>
@@ -22352,6 +22353,27 @@ private slots:
     }
   }
 
+  void queryCommandsFitThePane() {
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    ExtensionsView view(session);
+    auto *splitter = view.findChild<QSplitter *>();
+    auto *bar = view.findChild<QToolBar *>("queryCommands");
+    QVERIFY(splitter && bar);
+    view.resize(960, 180);
+    view.show();
+    QCOMPARE(bar->actions().size(), 3);
+    splitter->setSizes({160, 800});
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    for (auto *action : bar->actions()) {
+      QVERIFY(!action->icon().isNull());
+      QVERIFY(!action->toolTip().isEmpty());
+      auto *button = bar->widgetForAction(action);
+      QVERIFY(button && (button->focusPolicy() & Qt::TabFocus));
+    }
+    splitter->setSizes({640, 320});
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+  }
+
   void contributionsRegisterRunAndUnload() {
     QTemporaryDir directory;
     const auto path = writeFixture(directory, QStringLiteral("contrib.bin"));
@@ -22370,8 +22392,34 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
     QTRY_VERIFY_WITH_TIMEOUT(!session.contributions().isEmpty(), OpenTimeoutMs);
     const auto builtIn = session.contributions().size();
+    ExtensionsView view(session);
+    auto *list = view.findChild<QListWidget *>();
+    auto *remove = view.findChild<QAction *>("removeQueryGroup");
+    QVERIFY(list && remove);
+    QCOMPARE(list->count(), builtIn);
+    for (int row = 0; row < list->count(); ++row) {
+      const auto *item = list->item(row);
+      QVERIFY(!item->text().contains(QLatin1Char('\n')));
+      QVERIFY(!item->icon().isNull());
+    }
+    list->setCurrentRow(0);
+    QVERIFY(!remove->isEnabled());
+    const auto selected = list->currentItem()->text();
     session.registerContributions(manifest);
     QTRY_COMPARE(session.contributions().size(), builtIn + 1);
+    QVERIFY(list->currentItem());
+    QCOMPARE(list->currentItem()->text(), selected);
+    const auto imported = list->findItems(
+        QStringLiteral("Selected instructions"), Qt::MatchExactly);
+    QCOMPARE(imported.size(), 1);
+    auto *item = imported.front();
+    list->setCurrentItem(item);
+    QVERIFY(remove->isEnabled());
+    QVERIFY(!item->icon().isNull());
+    QCOMPARE(item->data(Qt::AccessibleDescriptionRole).toString(),
+             QStringLiteral("sample · panel"));
+    QVERIFY(item->toolTip().contains(item->text()));
+    QVERIFY(item->toolTip().contains("sample · panel"));
     QSignalSpy results(&session, &Session::contributionResult);
     session.executeContribution(QStringLiteral("sample:selected-code"), Base);
     QTRY_COMPARE_WITH_TIMEOUT(results.size(), 1, OpenTimeoutMs);
@@ -22380,8 +22428,9 @@ private slots:
              QStringLiteral("sample:selected-code"));
     QCOMPARE(result.value("result").toObject().value("items").toArray().size(),
              3);
-    session.unregisterContributions(QStringLiteral("sample"));
+    remove->trigger();
     QTRY_COMPARE(session.contributions().size(), builtIn);
+    QVERIFY(!remove->isEnabled());
   }
 };
 

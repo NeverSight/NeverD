@@ -1369,8 +1369,7 @@ private:
   bool phiIncomingIsRecurrent(const PhiNode &Phi, int PredId,
                               const MedVar &Arg) const;
 
-  bool phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
-                                  const MedVar &Arg) const;
+  bool phiIncomingIsRecurrentImpl(const PhiNode &Phi, const MedVar &Arg) const;
 
   /// True when proven-feasible PHI edges form a cycle using only complete
   /// pointer-value forwarders. This is structural evidence, not authority to
@@ -2396,7 +2395,7 @@ private:
 
   mutable const MedFunc *PhiRecurrenceCacheFor = nullptr;
   mutable std::unordered_map<
-      std::tuple<const PhiNode *, int, AddressProvenanceVarKey>, bool,
+      std::pair<const PhiNode *, AddressProvenanceVarKey>, bool,
       detail::ProvenanceKeyHash>
       PhiRecurrenceCache;
   mutable const MedFunc *SelfRecurrenceCacheFor = nullptr;

@@ -205,11 +205,13 @@ struct Summary {
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
-/// room is handed on; each walk starts empty.
+/// room is handed on; each walk starts empty. The scalar template table
+/// belongs to this reading and outlives both passes.
 class WalkStorage {
 public:
-  ExploredFunction take() {
+  ExploredFunction take(FunctionExplorer &Explorer) {
     std::lock_guard<std::mutex> Hold(Lock);
+    Explorer.shareTemplates(Templates);
     if (Free.empty())
       return ExploredFunction();
     ExploredFunction Kept = std::move(Free.back());
@@ -224,6 +226,7 @@ public:
 
 private:
   std::mutex Lock;
+  X64Templates::Table Templates;
   std::vector<ExploredFunction> Free;
 };
 
@@ -242,14 +245,14 @@ public:
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
-    if (Storage)
-      Function = Storage->take();
     // A code address held as a value may carry the low bits a jump
     // through it clears.
     if (!Entries.empty())
       Values.watch(Entries.front(), Entries.back() | Registers.JumpClears);
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
+    if (Storage)
+      Function = Storage->take(Explorer);
     Explorer.setImportStubs(Names.ImportStubs);
     Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
@@ -625,6 +628,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
         S.Jump = Jump.Kind;
         if (Jump.OpenTarget)
           Function.Gaps[S.Address].Reason = Jump.Why;
+        else if (Jump.Describe)
+          Function.RuntimeNotes[S.Address] = Jump.Why;
         if (Jump.Kind == JumpKind::Table || Jump.Kind == JumpKind::Runtime)
           S.B = Jump.Index;
       }
@@ -3839,7 +3844,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<FastFunctionText> Pages(Apart ? Count : 0);
   std::atomic<size_t> LeftOut{0};
   std::atomic<size_t> RuntimeJumps{0};
-  std::atomic<size_t> AssemblyLeaves{0}, Partial{0};
+  std::atomic<size_t> AssemblyLeaves{0}, AssemblyExits{0}, Partial{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0}, Evaluated{0};
   std::atomic<bool> Signing{false}, Checks{false};
   // What each function's own text reads as passed. The first pass counted
@@ -3902,7 +3907,9 @@ llvm::Error run(const BinaryImage &Image,
                                   " is left out: " + W.refusal() + "\n\n";
               continue;
             }
-            if (First && W.hasRuntimeJump())
+            if (First && W.function().AssemblyExit)
+              AssemblyExits.fetch_add(1, std::memory_order_relaxed);
+            if (First && (W.hasRuntimeJump() || W.function().AssemblyExit))
               RuntimeJumps.fetch_add(1, std::memory_order_relaxed);
             if (First && !W.function().Gaps.empty())
               Partial.fetch_add(1, std::memory_order_relaxed);
@@ -4049,6 +4056,9 @@ llvm::Error run(const BinaryImage &Image,
     if (Partial.load())
       Head << "// Partial listings: " << Partial.load()
            << ". See the instruction and path notes inside each function.\n";
+    if (AssemblyExits.load())
+      Head << "// Functions with unlifted far jumps preserved in assembly: "
+           << AssemblyExits.load() << ".\n";
     if (AssemblyLeaves.load())
       Head << "// Assembly-only functions without lifted semantics: "
            << AssemblyLeaves.load() << ".\n";

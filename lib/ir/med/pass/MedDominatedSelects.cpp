@@ -298,6 +298,62 @@ public:
         ++EntrySeeds;
       }
       Changed |= foldCarriedArms(Orphans);
+      // A tail transfer can still carry IP implicitly. Keep its original
+      // register PHI intact. When the only explicit read masks a shift
+      // count, give just that computation the inputs its predicate uses.
+      std::optional<int> NextId;
+      for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+        MedBlock &B = Func.Blocks[I];
+        if (!B.Succs.empty() || Order[I] < 0 || !B.ExceptionalPreds.empty() ||
+            !llvm::any_of(
+                B.Ops,
+                [](const MedOp &Op) {
+                  return Op.Opcode == NdOp::CALL && Op.IsTailCall;
+                }))
+          continue;
+        std::optional<PhiNode> Count;
+        for (const PhiNode &P : B.Phis) {
+          if (!guardedRegister(P.Output) || P.Output.RegOff != armreg::R12 ||
+              P.ExceptionalEntry || P.Args.size() != 2)
+            continue;
+          const auto Read = Uses.find(definitionKey(P.Output));
+          if (Read == Uses.end() || Read->second.Count != 1 ||
+              Read->second.Block != I)
+            continue;
+          const size_t K = Read->second.Op;
+          auto &Mask = B.Ops[K];
+          if (Mask.Opcode != NdOp::INT_AND || Mask.NumInputs != 2 ||
+              Mask.Output.Kind != MedVar::Temp || Mask.Inputs[0] != P.Output ||
+              Mask.Inputs[0].Size != P.Output.Size || !Mask.Inputs[1].isConst())
+            continue;
+          for (size_t A = 0; A < P.Args.size(); ++A) {
+            const auto &[Pred, Arg] = P.Args[A];
+            const auto From = IndexOfId.find(Pred);
+            if (Arg.Kind != MedVar::Reg || Arg.RegOff != P.Output.RegOff ||
+                Arg.Size != P.Output.Size || From == IndexOfId.end() ||
+                Order[From->second] < 0)
+              continue;
+            const auto Edge = edgeFact(From->second, I);
+            if (!Edge || !unobservedFrom(I, K + 1, Mask.Output, Edge))
+              continue;
+            if (!NextId)
+              NextId = med_calling_conv_detail::nextValueId(Func);
+            Count = P;
+            Count->Output.Kind = MedVar::Temp;
+            Count->Output.RegOff = 0;
+            Count->Output.Id = (*NextId)++;
+            Count->Args[A].second = MedVar::makeConst(0, P.Output.Size);
+            Mask.Inputs[0] = Count->Output;
+            break;
+          }
+          if (Count)
+            break;
+        }
+        if (Count) {
+          B.Phis.push_back(std::move(*Count));
+          Changed = true;
+        }
+      }
     }
     if (Changed)
       removeUnreadMerges(Orphans);
@@ -315,7 +371,34 @@ public:
                               V.RegOff);
   }
 
-  /// Replace with zero each arm of a PHI followsCarriers takes that nothing
+  // A predicated load can borrow a saved word or IP until it is
+  // overwritten. Require a deciding edge for these non-argument words.
+  // unobservedFrom still counts a register live at return as a use.
+  static bool guardedRegister(const MedVar &V) {
+    return V.TheArch == Arch::ARM && V.Kind == MedVar::Reg &&
+           V.RegOff >= armreg::R4 && V.RegOff <= armreg::R12 &&
+           V.Size == getTargetRegInfo(Arch::ARM).FullRegWidth;
+  }
+
+  bool sourceSecondArgumentUnread(const MedVar &Word) {
+    if (!buildDominators())
+      return false;
+    const auto &Ops = Func.Blocks.front().Ops;
+    for (size_t K = 0; K < Ops.size() && isEntrySeed(Ops[K]); ++K) {
+      const auto &Seed = Ops[K].Output;
+      if (Seed.Kind != MedVar::Reg || Seed.RegOff != armreg::R1)
+        continue;
+      if (Seed.Id != Word.Id || Seed.Size != Word.Size || Seed.SSAVer ||
+          Seed.TheArch != Arch::ARM || Ops[K].Inputs[0] != Seed)
+        return false;
+      indexReads();
+      return unobservedFrom(0, K + 1, Seed, std::nullopt,
+                            /*ScalarSource=*/true);
+    }
+    return false;
+  }
+
+  /// Replace with zero each arm of a register PHI that nothing
   /// observes on any way on from its edge (unobservedFrom), where the branch
   /// that ends the edge, or one on the way, decides what is selected.  The
   /// values replaced go to \p Orphans.
@@ -357,7 +440,8 @@ public:
         }
       }
       for (PhiNode &P : Block.Phis) {
-        if (!followsCarriers(P.Output))
+        const bool Guarded = guardedRegister(P.Output);
+        if (!Guarded && !followsCarriers(P.Output))
           continue;
         for (auto &[Pred, Arg] : P.Args) {
           const auto From = IndexOfId.find(Pred);
@@ -366,7 +450,12 @@ public:
               Order[From->second] < 0 ||
               dominates(static_cast<int>(I), static_cast<int>(From->second)))
             continue;
-          if (!unobservedFrom(I, 0, P.Output, edgeFact(From->second, I)))
+          const auto Edge = edgeFact(From->second, I);
+          if (Guarded &&
+              (!Edge || Arg.Kind != MedVar::Reg ||
+               Arg.RegOff != P.Output.RegOff || Arg.Size != P.Output.Size))
+            continue;
+          if (!unobservedFrom(I, 0, P.Output, Edge))
             continue;
           Orphans.push_back(Arg);
           Arg = MedVar::makeConst(0, P.Output.Size);
@@ -590,12 +679,14 @@ public:
   /// carrier: a call or a tail call, an intrinsic, an exception, and a
   /// return of any register but an argument register that returns nothing.
   bool unobservedFrom(size_t At, size_t FirstOp, const MedVar &Value,
-                      std::optional<Fact> Edge) const {
+                      std::optional<Fact> Edge,
+                      bool ScalarSource = false) const {
     const TargetRegInfo &TRI = getTargetRegInfo(Value.TheArch);
     // A register an argument passes and a return does not hand back.
     const auto Scratch = [&](uint64_t RegOff) {
-      return !TRI.isReturnReg(RegOff) &&
-             llvm::is_contained(TRI.IntParamRegs, RegOff);
+      return (ScalarSource && RegOff == TRI.IntReturnReg2) ||
+             (!TRI.isReturnReg(RegOff) &&
+              llvm::is_contained(TRI.IntParamRegs, RegOff));
     };
     /// A way into a block: the predecessor it comes from (none for the
     /// start), the registers that hold a carrier there, by offset and
@@ -620,7 +711,8 @@ public:
     {
       Way First;
       First.Block = At;
-      First.Registers.push_back({Value.RegOff, Value.Size});
+      if (Value.Kind == MedVar::Reg)
+        First.Registers.push_back({Value.RegOff, Value.Size});
       First.Carried.push_back(definitionKey(Value));
       if (Edge)
         First.Facts.push_back(*Edge);
@@ -726,12 +818,13 @@ public:
         }
         case NdOp::CALL:
         case NdOp::INDIR_CALL:
-          if (In || (Op.CalleeRegisterArgs < 0 &&
-                     llvm::any_of(
-                         W.Registers,
-                         [&](const auto &R) {
-                           return !tailIgnores(Op, R.first, R.second);
-                         })))
+          if (In || (ScalarSource && !W.Registers.empty()) ||
+              (Op.CalleeRegisterArgs < 0 && llvm::any_of(
+                                                W.Registers,
+                                                [&](const auto &R) {
+                                                  return !tailIgnores(
+                                                      Op, R.first, R.second);
+                                                })))
             return false;
           break;
         case NdOp::INTRINSIC:
@@ -991,6 +1084,30 @@ public:
            Op.Opcode == NdOp::INDIR_BR;
   }
 
+  // ARM LE and LS rebuild Z || (N != V) and !C || Z for each
+  // predicated instruction. Match the flag operands, including their
+  // polarity, even when the intermediate comparisons have distinct names.
+  bool samePredicate(const Condition &A, const Condition &B) const {
+    if (A.sameTest(B))
+      return true;
+    if (A.Opcode != NdOp::NOP || B.Opcode != NdOp::NOP || A.Left.Constant ||
+        B.Left.Constant)
+      return false;
+    const MedOp *X = Defs.lookup(A.Left.Key);
+    const MedOp *Y = Defs.lookup(B.Left.Key);
+    if (!X || !Y || X->Opcode != Y->Opcode || X->NumInputs != 2 ||
+        Y->NumInputs != 2 ||
+        (X->Opcode != NdOp::BOOL_OR && X->Opcode != NdOp::BOOL_AND))
+      return false;
+    for (unsigned I = 0; I < X->NumInputs; ++I) {
+      const auto Left = canonical(X->Inputs[I]);
+      const auto Right = canonical(Y->Inputs[I]);
+      if (Left.Negated != Right.Negated || !Left.sameTest(Right))
+        return false;
+    }
+    return true;
+  }
+
   /// A Thumb IT instruction can select a register and then compare it
   /// under the same predicate. A comparison temporary used only by that
   /// predicate's selected flags sees just the selected register word.
@@ -1026,7 +1143,7 @@ public:
       if (!Use.Guard)
         Use.Guard = Under;
       if (Use.Guard->Value == Under.Value &&
-          Use.Guard->Cond.sameTest(Under.Cond))
+          samePredicate(Use.Guard->Cond, Under.Cond))
         --Use.Remaining;
     };
     bool Changed = false;
@@ -1060,7 +1177,7 @@ public:
               Select->Output.RegOff != In.RegOff)
             continue;
           const auto Test = canonical(Select->Inputs[0]);
-          if (!Test.sameTest(Under.Cond))
+          if (!samePredicate(Test, Under.Cond))
             continue;
           const auto &Taken =
               Select->Inputs[Under.Value != Test.Negated ? 1 : 2];
@@ -1216,6 +1333,15 @@ private:
         break;
       if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
           Def->Inputs[0].Size == V.Size) {
+        V = Def->Inputs[0];
+        continue;
+      }
+      // The branch can compare x directly where the flag producer
+      // tested x - 0. Only a same-width identity preserves the test.
+      if (Def->Opcode == NdOp::INT_SUB && Def->NumInputs == 2 &&
+          Def->Inputs[1].isConst() && Def->Inputs[1].ConstVal == 0 &&
+          Def->Inputs[0].Size == V.Size && Def->Inputs[1].Size == V.Size &&
+          Def->Output.Size == V.Size) {
         V = Def->Inputs[0];
         continue;
       }
@@ -1450,6 +1576,26 @@ private:
 
 } // namespace
 
+bool armSourceSecondArgumentUnread(MedFunc &Func) {
+  // R1 may still hold the incoming word at BX LR. Only a settled,
+  // single-word source result lets us exclude this implicit observer.
+  if (!Func.CompleteLiftCoverage || Func.AnalysisOnly || Func.SkippedSSA ||
+      Func.Blocks.empty() || Func.Blocks.front().StartAddr != Func.Entry ||
+      !Func.Blocks.front().Preds.empty() ||
+      !Func.UnsafeIndirectBranchAddresses.empty() ||
+      llvm::any_of(Func.ModuleAnalysisRoots,
+                   [&](va_t Root) { return Root != Func.Entry; }) ||
+      Func.SourceTypeHint || Func.IsVariadic || Func.SourceParametersBound ||
+      Func.EntryKind != StackEntryKind::Call || !Func.MultiReturn.empty() ||
+      !Func.ReturnType || Func.ReturnType->Size != sizeof(uint32_t) ||
+      Func.Params.size() != 2 || !Func.IntegerArgumentRegisters.empty())
+    return false;
+  const auto &Word = Func.Params.back();
+  return Word.Kind == MedVar::Param && Word.RegOff == armreg::R1 &&
+         Word.Size == sizeof(uint32_t) && Word.Id >= 0 &&
+         Folder(Func).sourceSecondArgumentUnread(Word);
+}
+
 bool foldGuardedUndefinedArms(MedFunc &Func, Arch Architecture) {
   if (Func.SkippedSSA || Func.Blocks.size() < 3)
     return false;
@@ -1525,7 +1671,8 @@ bool foldUnobservedPhiArms(MedFunc &Func) {
   // a selection anywhere after its PHI may drop what it brings.
   const bool HasArmPhi = llvm::any_of(Func.Blocks, [](const MedBlock &Block) {
     return llvm::any_of(Block.Phis, [](const PhiNode &P) {
-      return Folder::followsCarriers(P.Output);
+      return Folder::followsCarriers(P.Output) ||
+             Folder::guardedRegister(P.Output);
     });
   });
   const auto Guarded = [](const MedBlock &Block) {

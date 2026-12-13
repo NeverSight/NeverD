@@ -10,6 +10,7 @@
 #include "PluginManagerDialog.h"
 
 #include "../ResourceLimits.h"
+#include "BidiText.h"
 #include "DialogReturnKey.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
@@ -21,6 +22,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -28,6 +30,8 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -97,6 +101,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Plugins->setRootIsDecorated(false);
   Plugins->setSelectionMode(QAbstractItemView::SingleSelection);
   Plugins->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  Plugins->header()->setStretchLastSection(false);
   Plugins->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
     Plugins->header()->setSectionResizeMode(Column,
@@ -108,7 +113,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Details->setReadOnly(true);
   Details->setPlaceholderText(tr("Select a plugin to see its manifest, "
                                  "activation and diagnostics."));
-  Splitter->setStretchFactor(0, 2);
+  Splitter->setStretchFactor(0, 1);
   Splitter->setStretchFactor(1, 1);
   Layout->addWidget(Splitter, 1);
   Status = new QLabel(this);
@@ -256,32 +261,41 @@ void PluginManagerDialog::selectPlugin() {
     if (State && State->Declaration)
       Type = State->Declaration->GuiLibrary.empty() ? tr("External process")
                                                     : tr("Native GUI");
-    QStringList Lines{tr("Plugin: %1").arg(Installation.Name),
-                      tr("ID: %1").arg(Id),
-                      tr("Version: %1").arg(Installation.Version),
-                      tr("Type: %1").arg(Type),
-                      tr("Manifest: %1").arg(Installation.Path),
-                      tr("Enabled on startup: %1")
-                          .arg(Installation.Enabled ? tr("Yes") : tr("No")),
-                      tr("Activation: %1").arg(activationText(Jobs, Id))};
-    if (Installation.Bundled)
-      Lines.append(tr("Source: Bundled with NeverD"));
-    if (const auto Owner = Jobs.componentOwner(Id))
-      if (const auto Snapshot = Jobs.host().snapshot(*Owner)) {
-        Lines.append(tr("Component generation: %1").arg(Snapshot->Id));
-        Lines.append(tr("Registrations: %1; active invocations: %2")
-                         .arg(Snapshot->Registrations)
-                         .arg(Snapshot->Invocations));
-      }
+    // Keep the details selectable as plain text. Group short fields so
+    // diagnostics and the full manifest path do not fall below the fold.
+    const auto Sep = QStringLiteral("  ·  ");
+    QTextCursor Cursor(Details->document());
+    QTextCharFormat Heading;
+    Heading.setFontWeight(QFont::DemiBold);
+    Cursor.insertText(tr("Plugin: %1").arg(Installation.Name), Heading);
+    QStringList Lines{
+        Sep + tr("Version: %1").arg(leftToRight(Installation.Version)) + Sep +
+            tr("ID: %1").arg(leftToRight(Id)),
+        tr("Enabled on startup: %1")
+                .arg(Installation.Enabled ? tr("Yes") : tr("No")) +
+            Sep + tr("Activation: %1").arg(Plugins->currentItem()->text(3))};
     if (!Installation.Diagnostic.isEmpty())
       Lines.append(tr("Diagnostic: %1").arg(Installation.Diagnostic));
     if (Stopping)
       Lines.append(
           tr("Waiting for task exit and accepted publication cleanup."));
+    Lines.append(tr("Type: %1").arg(Type));
+    if (Installation.Bundled)
+      Lines.last() += Sep + tr("Source: Bundled with NeverD");
+    Lines.append(tr("Manifest: %1").arg(leftToRight(Installation.Path)));
+    if (const auto Owner = Jobs.componentOwner(Id))
+      if (const auto Snapshot = Jobs.host().snapshot(*Owner))
+        Lines.append(tr("Component generation: %1").arg(Snapshot->Id) + Sep +
+                     tr("Registrations: %1; active invocations: %2")
+                         .arg(Snapshot->Registrations)
+                         .arg(Snapshot->Invocations));
     if (const auto Descriptor = Jobs.plugin(Id))
-      Lines.append(
-          tr("Declared read services: %1").arg(Descriptor->queries.join(", ")));
-    Details->setPlainText(Lines.join(QLatin1Char('\n')));
+      Lines.append(tr("Declared read services: %1")
+                       .arg(Descriptor->queries.isEmpty()
+                                ? QStringLiteral("—")
+                                : Descriptor->queries.join(", ")));
+    Cursor.insertText(Lines.join(QLatin1Char('\n')), QTextCharFormat{});
+    Details->moveCursor(QTextCursor::Start);
     break;
   }
 }

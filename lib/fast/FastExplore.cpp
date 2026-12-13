@@ -622,19 +622,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                                                EndingCalls.end(), Part.Address);
   };
 
-  // A bounded foreground read should not pay for a whole worker's table.
-  if (Image.Arch == Arch::X64 && !InstructionBudget && !Image.IsRelocatable &&
-      !Templates.enabled())
-    Templates.enable();
+  if (!Templates.enabled())
+    Templates.enable(Image, InstructionBudget);
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
+    const size_t PendingAtStart = Pending.size();
     Run.Open = false;
     // The first start of another function above this path's start: reaching
     // it by falling through leaves the function.
-    const va_t Boundary = Cur >= Entry && Cur < EntryBoundary
-                              ? EntryBoundary
-                              : boundaryFrom(std::upper_bound(
-                                    Entries.begin(), Entries.end(), Cur));
+    va_t Boundary = Cur >= Entry && Cur < EntryBoundary
+                        ? EntryBoundary
+                        : boundaryFrom(std::upper_bound(Entries.begin(),
+                                                        Entries.end(), Cur));
     // Whether the instruction before this one is a call that, as far as
     // the walk knows, comes back here.
     bool AfterCall = false;
@@ -764,14 +763,14 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           continue;
         }
       }
-      X64Templates::Entry *Slot = nullptr;
+      X64Templates::Entry *Vacant = nullptr;
       uint64_t Word = 0;
       if (Templates.enabled() && Available >= X64Templates::ShortBytes) {
         Word = X64Templates::word(BytesHere, Available);
-        Slot = &Templates.slot(Word);
         int64_t Delta = 0;
-        if (Slot->matches(Word, BytesHere, Available, Delta) &&
-            !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
+        const auto *Slot =
+            Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
+        if (Slot && !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
             !X64Templates::hasFields(Image, Cur, Slot->Size)) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
@@ -890,6 +889,26 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         if (Listing && !Function.Assembly && !Straddles && !Unit.HasDelaySlot &&
             !Following && !GuardsInstructions && Insn.StackIn == StackTop &&
             Failure.getAddr() == Cur) {
+          if (Image.Arch == Arch::X64 && Relocations.Addresses.empty() &&
+              Relocations.Scalars.empty() && x64FarMemoryJump(DI)) {
+            // Preserve the original bytes and the terminal edge. A far
+            // pointer includes a selector the image cannot resolve.
+            std::string &Text = Function.RuntimeNotes[Cur];
+            Text = "__asm__(\".byte ";
+            for (unsigned I = 0; I < DI.Size; ++I) {
+              if (I)
+                Text += ", ";
+              Text += hex(BytesHere[I]);
+            }
+            Text += "\"); // far jump at " + hex(Cur) +
+                    ", not lifted. Runtime selector and offset, not followed.";
+            Function.AssemblyExit = true;
+            Insn.Gap = true;
+            Insn.Leaves = Transfer::Stop;
+            Function.Ops.append(Insn, {});
+            Instructions.push_back(Insn);
+            break;
+          }
           ExploredFunction::Gap Gap;
           Gap.Reason = Failure.what();
           if ((Image.Arch == Arch::X64 || Image.Arch == Arch::X86) &&
@@ -1433,7 +1452,26 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Classify(Insn, /*Whole=*/true);
       if (Refused)
         return;
-      if (Straddles &&
+      // An x64 entry may start in the literal of a store on one arm
+      // of a branch. Follow the store's own instruction stream only
+      // when the other arm already enters the code beyond it and no
+      // further entry intervenes. On this architecture only a conditional
+      // branch can queue a target and continue down this same path.
+      if (Straddles && Listing && !Function.OverlappingEntry &&
+          Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64 &&
+          Insn.Leaves == Transfer::None && !Insn.Calls &&
+          Pending.size() > PendingAtStart &&
+          x64StoreLiteral(DI, Boundary - Cur)) {
+        const va_t Join = Pending.back().Address;
+        const auto After =
+            std::upper_bound(Entries.begin(), Entries.end(), Boundary);
+        if (Join >= Next && Join < CodeEnd &&
+            (After == Entries.end() || Join < *After)) {
+          Function.OverlappingEntry = true;
+          Boundary = boundaryFrom(After);
+        }
+      }
+      if (Straddles && Next > Boundary &&
           (Insn.Leaves == Transfer::ConditionalJump ||
            (Insn.Leaves == Transfer::None && !Insn.CallNeverReturns))) {
         std::string Why = "the instruction at " + hex(Cur) +
@@ -1450,10 +1488,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           !X64Templates::hasFields(Image, Cur, Insn.Size))
         Control.remember(DI, Function.Ops[Insn]);
-      if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
+      if (Vacant && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty())
-        X64Templates::remember(*Slot, Word, DI, Function.Ops[Insn]);
+        X64Templates::remember(*Vacant, Word, DI, Function.Ops[Insn]);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

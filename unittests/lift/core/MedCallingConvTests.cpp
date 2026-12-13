@@ -3467,6 +3467,125 @@ TEST(MedABIPass, Win64VTableIndirectRecoversThisAndSret) {
   EXPECT_EQ(TwoArgCalls, 1u);
 }
 
+TEST(MedABIPass, ARMMixedVariadicStoresNeedTheSameCompleteOutgoingSlot) {
+  constexpr Arch A = Arch::ARM;
+  const auto &TRI = getTargetRegInfo(A);
+  const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(4);
+  for (int I = 0; I < 4; ++I) {
+    F.Blocks[I].Id = I;
+    F.Blocks[I].StartAddr = F.Entry + 16 * I;
+    F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 16;
+  }
+  auto &Call = F.Blocks.back();
+  Call.Preds = {1, 2};
+  F.Blocks.front().Succs = {1, 2};
+  for (int I : {1, 2}) {
+    F.Blocks[I].Preds = {0};
+    F.Blocks[I].Succs = {3};
+  }
+  auto &Wide = F.Blocks[1].Ops;
+  auto &Pair = F.Blocks[2].Ops;
+  const MedVar SP = reg(11, 1, 4, TRI.StackPointer, A);
+  const MedVar High = temp(12, 1, 4, A);
+  Wide.push_back(binary(NdOp::STORE, {}, SP, temp(3, 1, 8, A)));
+  Pair.push_back(binary(NdOp::STORE, {}, SP, temp(4, 1, 4, A)));
+  Pair.push_back(binary(NdOp::STORE, {}, High, temp(5, 1, 4, A)));
+  Call.Ops.push_back(unary(NdOp::CALL, {}, MedVar::makeConst(0x2000, 4)));
+  MedCallInfo CI;
+  const MedBlockIdIndex Blocks(F);
+  std::vector<MedVar> Found(6);
+  std::vector<bool> FoundMask(6), FromStackScan(6);
+  const auto Offset = [&](const MedVar &V) -> std::optional<int64_t> {
+    if (V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer)
+      return 0;
+    if (V == High)
+      return 4;
+    return std::nullopt;
+  };
+  const AbiCallContext Context{F, Call,   0,      CI,        TRI,
+                               A, Layout, Found,  FoundMask, FromStackScan,
+                               6, Offset, &Blocks};
+  EXPECT_EQ(armJoinedVariadicDoubleword(Context), SP);
+  Call.ExceptionalPreds.emplace_back();
+  EXPECT_FALSE(armJoinedVariadicDoubleword(Context));
+  Call.ExceptionalPreds.clear();
+  ++Pair[0].Inputs[0].SSAVer;
+  EXPECT_FALSE(armJoinedVariadicDoubleword(Context));
+  --Pair[0].Inputs[0].SSAVer;
+  Pair.push_back(Call.Ops.front());
+  EXPECT_FALSE(armJoinedVariadicDoubleword(Context));
+  Pair.pop_back();
+  Pair.pop_back();
+  EXPECT_FALSE(armJoinedVariadicDoubleword(Context));
+}
+
+TEST(MedABIPass, ARMIndirectArgumentNeedsSetupOnEveryPath) {
+  for (bool Clobbered : {false, true})
+    for (bool Declared : {false, true}) {
+      const auto &TRI = getTargetRegInfo(Arch::ARM);
+      const auto Registers = TRI.integerParamRegs(BinaryFormat::COFF);
+      const auto Word = [&](int Slot, int Version) {
+        return reg(10 + Slot, Version, 4, Registers[Slot], Arch::ARM);
+      };
+      MedFunc F;
+      F.Entry = 0x401000;
+      F.Blocks.resize(4);
+      for (int I = 0; I < 4; ++I) {
+        F.Blocks[I].Id = I;
+        F.Blocks[I].StartAddr = F.Entry + I * 16;
+        F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 16;
+      }
+      F.Blocks[0].Succs = {1, 2};
+      for (int I : {1, 2}) {
+        F.Blocks[I].Preds = {0};
+        F.Blocks[I].Succs = {3};
+        if (Clobbered && I == 1) {
+          MedOp Prior;
+          Prior.Opcode = NdOp::CALL;
+          Prior.CallSiteId = 1;
+          Prior.addInput(MedVar::makeConst(0x402000, 4));
+          F.Blocks[I].Ops.push_back(Prior);
+          auto &Left = F.CallClobbers.emplace_back();
+          Left.Value = Word(1, I);
+          Left.CallSiteId = Prior.CallSiteId;
+        } else {
+          F.Blocks[I].Ops.push_back(
+              unary(NdOp::COPY, Word(1, I), MedVar::makeConst(I, 4)));
+        }
+      }
+      auto &Join = F.Blocks.back();
+      Join.Preds = {1, 2};
+      Join.Phis.push_back({Word(1, 3), {{1, Word(1, 1)}, {2, Word(1, 2)}}});
+      Join.Ops.push_back(
+          unary(NdOp::COPY, Word(0, 1), MedVar::makeConst(7, 4)));
+      Join.Ops.push_back(
+          unary(NdOp::COPY, Word(2, 1), MedVar::makeConst(8, 4)));
+      MedOp Call;
+      Call.Opcode = NdOp::INDIR_CALL;
+      Call.CallSiteId = 2;
+      Call.addInput(Word(3, 1));
+      if (Declared) {
+        Call.CalleeRegisterArgs = 3;
+        Call.addInput(Word(0, 1));
+        Call.addInput(Word(1, 3));
+        Call.addInput(Word(2, 1));
+      }
+      Join.Ops.push_back(Call);
+      BinaryImage Image;
+      Image.Arch = Arch::ARM;
+      Image.Bits = Bitness::Bits32;
+      Image.Format = BinaryFormat::COFF;
+      recoverCallAbi(F, Arch::ARM, {}, &Image);
+      ASSERT_FALSE(F.CallInfos.empty());
+      const auto &Args = F.CallInfos.back().Args;
+      EXPECT_EQ(Args.size(), Clobbered && !Declared ? 1u : 3u)
+          << Clobbered << " " << Declared;
+    }
+}
+
 TEST(MedABIPass, Win64InBlockConstantOverridesJoinPhi) {
   constexpr va_t Callee = 0x140002000;
   const MedVar RCX1 = reg(10, 1, 8, x86reg::RCX, Arch::X64);

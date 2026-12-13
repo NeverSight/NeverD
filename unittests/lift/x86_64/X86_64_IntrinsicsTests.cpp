@@ -38,8 +38,8 @@ std::string generatedFunction(const std::string &Source,
 void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
   // Linux SYSCALL has no equivalent MSVC intrinsic: its established C
   // projection uses GNU constraints to preserve the Linux register ABI.
-  // LLVM CPU queries also retain their side-effect and memory ordering
-  // contract through constrained assembly. HighC keeps its source intrinsics.
+  // LLVM CPU queries and cache flushes retain their memory ordering
+  // through constrained assembly. HighC keeps its source intrinsics.
   size_t Search = 0;
   unsigned AsmCount = 0;
   while ((Search = Source.find("__asm__ volatile", Search)) !=
@@ -53,17 +53,19 @@ void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
         Asm.starts_with("__asm__ volatile(\"wrmsr\"") &&
         Source.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr(", Line) <
             Search;
-    EXPECT_TRUE(Asm.starts_with("__asm__ volatile(\"syscall\"") ||
-                ScalarSystemFallback ||
-                (LLVMPath && (Asm.starts_with("__asm__ volatile(\"cpuid\"") ||
-                              Asm.starts_with("__asm__ volatile(\"xgetbv\""))))
+    EXPECT_TRUE(
+        Asm.starts_with("__asm__ volatile(\"syscall\"") ||
+        ScalarSystemFallback ||
+        (LLVMPath && (Asm.starts_with("__asm__ volatile(\"cpuid\"") ||
+                      Asm.starts_with("__asm__ volatile(\"clflush (%0)\"") ||
+                      Asm.starts_with("__asm__ volatile(\"xgetbv\""))))
         << Source.substr(Search, 200);
     Search += std::strlen("__asm__ volatile");
     ++AsmCount;
   }
-  // The fixture has four CPUID occurrences, one XGETBV, one SYSCALL and
-  // one WRMSR fallback.
-  EXPECT_EQ(AsmCount, LLVMPath ? 7u : 2u) << Source;
+  // The fixture has four CPUID occurrences, one XGETBV, one CLFLUSH,
+  // one SYSCALL and one WRMSR fallback.
+  EXPECT_EQ(AsmCount, LLVMPath ? 8u : 2u) << Source;
   for (const char *Name :
        {"test_rdtsc_intrinsic", "test_pause_intrinsic", "test_mfence_intrinsic",
         "test_lfence_intrinsic", "test_sfence_intrinsic",
@@ -74,6 +76,7 @@ void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
     ASSERT_FALSE(Body.empty()) << Name;
     if (LLVMPath && (std::strcmp(Name, "test_cpuid_intrinsic") == 0 ||
                      std::strcmp(Name, "test_cpuid_return_eax") == 0 ||
+                     std::strcmp(Name, "test_clflush_intrinsic") == 0 ||
                      std::strcmp(Name, "test_xgetbv_intrinsic") == 0)) {
       EXPECT_NE(Body.find("__asm__ volatile"), std::string::npos) << Body;
       EXPECT_NE(Body.find(": \"memory\");"), std::string::npos) << Body;
@@ -294,13 +297,18 @@ TEST_F(X86_64_Intrinsics, LlvmC_CpuidRetainsOrderedRegisterContract) {
     EXPECT_NE(Body.find(Operand), std::string::npos) << Body;
 }
 
-TEST_F(X86_64_Intrinsics, LlvmC_ClflushUsesIntrinsic) {
+TEST_F(X86_64_Intrinsics, LlvmC_ClflushRetainsAddressAndMemoryClobber) {
   auto r = decompileToC(obj("test_intrinsics_system.o"));
   ASSERT_EQ(r.exitCode, 0) << "LLVM C decompile failed: " << r.err;
   auto content = readDecompiledFile("decompiled.c");
-  EXPECT_TRUE(content.find("_mm_clflush") != std::string::npos)
-      << "Expected _mm_clflush() in LLVM C decompile (not raw __asm):\n"
-      << content.substr(0, 3000);
+  const auto Body = generatedFunction(content, "test_clflush_intrinsic");
+  ASSERT_FALSE(Body.empty());
+  EXPECT_NE(
+      Body.find(
+          R"C(__asm__ volatile("clflush (%0)" : : "r"((uintptr_t)(arg0)) : "memory");)C"),
+      std::string::npos)
+      << Body;
+  EXPECT_EQ(Body.find("_mm_clflush"), std::string::npos) << Body;
 }
 
 TEST_F(X86_64_Intrinsics, LlvmC_XgetbvRetainsOrderedRegisterContract) {

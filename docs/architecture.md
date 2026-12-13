@@ -799,8 +799,10 @@ has no new arbitrary bits; existing flag producers pass through unchanged.
 PDEP/PEXT retain the shared scalar intrinsic contract and native BMI2 lowering.
 `X86LiftADX` owns ADCX/ADOX admission and their independent unsigned CF/OF
 carry chains. It admits legacy map-2 and APX/NDD forms; ADX has no REX2 or NF
-form. It checks raw bytes, all public operands and implicit flags before a
-memory access. The decoder's opcode detail of a legacy three-byte-map
+form. A legacy x64 register ADCX can start with two consecutive 66 bytes.
+Both count toward the opcode offset and select the same CF chain. Memory
+forms retain the single selector rule. The lifter checks raw bytes, all
+public operands and implicit flags before a memory access. The decoder's opcode detail of a legacy three-byte-map
 instruction is the whole `0F 38 xx` or `0F 3A xx` sequence, and `0F 0F xx` for
 3DNow!, whose selector follows the operands; the ADX, floating-point
 (`parseFPEncoding`) and 3DNow! validators compare every byte of it, so a
@@ -17375,8 +17377,15 @@ Extending the walk keeps earlier operands valid. Starting a new function
 resets the arena and reuses the chunks. The checker rebuilds ordinary
 LowIR operations for the emulator.
 
-An unbudgeted x64 walk can reuse an integer fallthrough already decoded
-and lifted by the same worker on the same image. `X64Templates` compares
+An unbudgeted x64 read shares one table of integer fallthroughs between
+workers and passes on that image. Each bucket offers two slots. A worker
+can claim an empty slot after validating its lift, then publishes the
+completed copy. Published slots stay immutable until all workers join.
+A concurrent reader of a slot still being filled can try the next slot
+or decode locally. A standalone explorer keeps its own table. Bounded
+foreground requests do not allocate one.
+
+`X64Templates` compares
 up to eight bytes, including immediates. A complete encoding of six bytes
 or more can refer to the instruction pointer, so the worker checks decoded
 memory operands before keeping an exact match.
@@ -17394,7 +17403,7 @@ also handles EIP-relative operands, relocations, operations with out-of-line
 inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
-The same worker retains one successful lift for each unprefixed x64 near
+Each worker retains one successful lift for each unprefixed x64 near
 return, relative call, direct jump and conditional jump encoding. Only the
 last operation takes a destination. Rebind it from the new instruction end
 and signed displacement, and decide function ownership and nonreturning
@@ -17458,14 +17467,38 @@ shows incoming registers directly. Its outgoing calls still follow any
 later refinement of the target's arguments. On Win64, an index can
 select an object whose pointer supplies a fixed dispatch slot. With
 the frame restored, the listing preserves both loads and the runtime
-jump. An index on the final slot still needs its own table bound.
+jump. A writable array of records can supply the final slot if signed
+checks on the same row prove that the selected field stays in the
+section. Its initial contents give no permanent destination.
+
+On x64 PE images a runtime jump can also use the saved return address
+as both the base of an offset table and the anchor of its signed offsets,
+select between two listed entries or reconstruct one intact pointer lane
+of a vector load. The note at the jump identifies the source. A pointer
+that survives several joins must come from one unchanged load to qualify
+for the same tail transfer as that load. A constant image-relative slot
+can lead to local code only when its four bytes are immutable.
+
+The listing preserves a decoded unprefixed x64 far memory jump as inline
+assembly at the original instruction. The heading counts these functions
+separately. The selector and offset remain runtime inputs. No flat address,
+calling convention or fallthrough is assumed. The strict walk still
+rejects this instruction. On x64 PE, an entry strictly inside a store
+immediate can be listed separately when a conditional branch already
+targets code past the store before the next entry. The containing path
+continues from the end of the complete instruction.
 
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
 relocation. A comparison of an unsigned difference can bound an interval
 starting above zero. On x64 an unsigned test may be wider than the
 index source when the low bytes agree and the entire interval fits.
-A test narrower than the source leaves the upper bits unchecked.
+A narrower test on x64 PE requires every reaching definition to clear
+the upper bits, with no offset adjustment. An unsigned comparison can
+exclude an invalid row only if no incoming edge permits it. A later
+switch may reuse the exact incoming labels of an earlier closed switch
+when every path carries the same selector through the intervening joins.
+All of these backward walks share the case proof budget.
 The interval can also select bytes or words
 in a table of indices. Each byte or word picks a target from a second
 table. Case labels retain the index into the first table. When only some

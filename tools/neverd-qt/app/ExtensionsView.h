@@ -6,9 +6,9 @@
 #include <functional>
 #include <optional>
 
+class QAction;
 class QListWidget;
 class QPlainTextEdit;
-class QPushButton;
 
 namespace neverd::gui {
 
@@ -32,7 +32,7 @@ private:
   Session &session_;
   QListWidget *list_;
   QPlainTextEdit *result_;
-  QPushButton *import_, *run_, *unload_;
+  QAction *import_, *run_, *unload_;
   std::function<std::optional<Address>()> location_;
 };
 

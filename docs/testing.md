@@ -3585,7 +3585,10 @@ compared. Physical APX execution and native memory faults remain separate.
 `NeverDX86ADXTests` covers legacy x86/x64 and APX/NDD ADCX/ADOX with independent
 128-bit reference addition, all status-flag seeds, aliases, full register banks,
 interleaved CF/OF chains, memory tails and fault-before-write checks. The legacy
-prefix cases include ignored 66 on ADOX and REX cancellation. Mutated raw bytes,
+prefix cases include ignored 66 on ADOX and REX cancellation. A second leading
+66 on x64 register ADCX preserves the ordinary lift at both widths through
+all three decode routes. FAST checks the next address and keeps the diagnostic
+for a third selector. Mutated raw bytes,
 operand/implicit detail and reserved APX fields must fail before appending LowIR,
 including permissive mode. Run the bit-count and APX BMI targets alongside it
 because they share prefix and address admission. The
@@ -16370,6 +16373,11 @@ RIP- and EIP-relative operands, indexed loads, stores with a long displacement,
 zero offsets, extending loads, comparisons, arithmetic with memory on either
 side, shifts, rotates and multiplies. The two walks must also agree
 on refusal of unresolved and truncated fields.
+`SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte` fills a bucket,
+destroys the original explorer and compares every lift against an uncached
+read, including a third immediate with the same key. A budgeted read leaves
+the table unallocated. `WritesTheSameTextForAnyNumberOfWorkers` also visits
+colliding encodings with one, three and eight workers.
 `PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
 selects only the indicated bytes in a table of indices, even when the
 targets are in reverse order. A path around the guard keeps a runtime
@@ -16377,6 +16385,15 @@ default. A guard on a different register supplies no cases.
 `PE64TestsAWidenedByteAfterAJoin` follows a byte through a loop and a
 wider test. It rejects unrelated tests, unchecked high bits and signed
 values outside the range of the table.
+`PE64RequiresZeroUpperBitsOnEveryIncomingPath` changes just one arm to
+retain the high bits. `PE64CarriesSparseCaseLabelsThroughJoins` checks
+the second selector and the hole in the incoming labels. The other PE64
+fixtures vary the compared register, mutability of an image-relative
+slot, signed row bounds, vector lane alignment, saved PC, selected entry
+and reaching load. They check that an unproven transfer stays explicit.
+`PE64SeparatesAnEntryInsideAStoreLiteral` requires a second path beyond
+the store. `PE64KeepsAFarJumpInAssemblyAtItsInstruction` checks the
+raw bytes, SDK line mapping, strict walk refusal and truncated input.
 
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and

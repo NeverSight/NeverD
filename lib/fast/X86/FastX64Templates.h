@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Worker-local x64 scalar and direct transfer operations.
+/// Shared x64 scalar lifts and worker-local direct transfers.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -22,12 +22,15 @@
 #include "llvm/Support/Endian.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace neverd::fast {
 
-/// One explorer uses one decoder configuration and one immutable image.
+/// One reading uses one decoder configuration and one immutable image.
+/// Its workers share scalar lifts. Control transfers stay with the worker.
 /// Only successful integer fallthroughs enter the scalar table. A plain
 /// entry matches all bytes and excludes instruction-pointer operands.
 /// A single memory access can instead match through the ModRM and SIB and
@@ -43,7 +46,8 @@ public:
   struct Entry {
     uint64_t Bytes = 0;
     uint64_t Mask = 0;
-    uint64_t Challenger = 0;
+    enum State : uint8_t { Empty, Filling, Ready };
+    std::atomic<State> Status = Empty;
     uint16_t Size = 0;
     Displacement Field;
     std::vector<WalkOp> Ops;
@@ -70,8 +74,22 @@ public:
     }
   };
 
-  void enable() { Entries.resize(size_t{1} << limits::kX64TemplateIndexBits); }
-  bool enabled() const { return !Entries.empty(); }
+  using Bucket = std::array<Entry, limits::kX64TemplateWays>;
+  using Table = std::unique_ptr<Bucket[]>;
+
+  // The owner initializes shared storage under the walk storage lock.
+  // A standalone explorer allocates its own table on its first walk.
+  void enable(const BinaryImage &Image, const size_t *Budget,
+              Table *Shared = nullptr) {
+    if (Image.Arch != Arch::X64 || Budget || Image.IsRelocatable)
+      return;
+    Table &Storage = Shared ? *Shared : Local;
+    if (!Storage)
+      Storage = std::make_unique<Bucket[]>(size_t{1}
+                                           << limits::kX64TemplateIndexBits);
+    Entries = Storage.get();
+  }
+  bool enabled() const { return Entries != nullptr; }
 
   /// Each plain transfer opcode has one lift. Its only variable operand
   /// is the destination of the final operation. Keep all control decisions
@@ -140,10 +158,10 @@ public:
     return llvm::support::endian::read32le(Code) |
            (uint64_t(llvm::support::endian::read32le(Code + At)) << (At * 8));
   }
-  Entry &slot(uint64_t Word) {
-    // The same base register often accesses many fields. Mix in a short
-    // displacement (also past a SIB), or the immediate of a register
-    // operation. Avoid hashing the instruction after a push or pop.
+  const Entry *lookup(uint64_t Word, const uint8_t *Code, size_t Available,
+                      int64_t &Delta, Entry *&Vacant) const {
+    // Distinguish immediates, but keep rebindable displacements out of
+    // the key. Avoid hashing the instruction after a push or pop.
     const bool Rex = (Word & 0xf0) == 0x40;
     const uint32_t Body = static_cast<uint32_t>(Word >> (Rex ? 8 : 0));
     const uint8_t Opcode = Body;
@@ -151,6 +169,10 @@ public:
     unsigned Bytes = 2;
     if ((Opcode & 0xf0) == 0x50)
       Bytes = 1;
+    else if ((Opcode & 0xf8) == 0xb8 || Opcode == 0x81 || Opcode == 0xc7 ||
+             Opcode == 0x68 || Opcode == 0xa9 ||
+             (Opcode < 0x40 && (Opcode & 7) == 5))
+      Bytes = 5;
     else if (singleAddress(Opcode))
       Bytes = 2 + ((ModRM & 0xc0) != 0xc0 && (ModRM & 7) == 4);
     else if (Opcode == 0x83 || Opcode == 0x0f || Opcode == 0xc1 ||
@@ -161,7 +183,20 @@ public:
     const uint64_t Key = Word & (UINT64_MAX >> (64 - 8 * (Bytes + Rex)));
     const uint32_t Mixed = static_cast<uint32_t>(Key) * 0x9e3779b9u ^
                            static_cast<uint32_t>(Key >> 32) * 0x85ebca77u;
-    return Entries[Mixed >> (32 - limits::kX64TemplateIndexBits)];
+    Bucket &Choices = Entries[Mixed >> (32 - limits::kX64TemplateIndexBits)];
+    Vacant = nullptr;
+    for (Entry &Slot : Choices) {
+      // No reader waits for a lift. Only a published entry can be
+      // inspected, and it stays immutable until every worker has joined.
+      const auto Status = Slot.Status.load(std::memory_order_acquire);
+      if (Status == Entry::Empty) {
+        Vacant = &Slot;
+        break;
+      }
+      if (Status == Entry::Ready && Slot.matches(Word, Code, Available, Delta))
+        return &Slot;
+    }
+    return nullptr;
   }
 
   /// The loader can give identical fields different meanings at different
@@ -225,24 +260,23 @@ public:
           return;
       }
     }
-    // A stream of different field offsets should not keep replacing a
-    // common instruction or copying operations that are never used again.
-    const uint64_t Mask = UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
-    const uint64_t Bytes = Word & Mask;
-    if (Slot.Size && Slot.Challenger != Bytes) {
-      Slot.Challenger = Bytes;
-      return;
-    }
     // A third operand belongs to the walk's arena. All retained inputs
     // must be owned by the copy and no operation may need a second PC.
     for (const WalkOp &Op : Ops)
       if (Op.Inputs.More || Op.Addr != DI.Addr || Op.Output.Size > 8)
         return;
-    Slot.Mask = Mask;
-    Slot.Bytes = Bytes;
+    // The decoder may have raced another worker for this empty slot.
+    // The loser already has its own lift and needs nothing from the winner.
+    Entry::State Expected = Entry::Empty;
+    if (!Slot.Status.compare_exchange_strong(Expected, Entry::Filling,
+                                             std::memory_order_relaxed))
+      return;
+    Slot.Mask = UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
+    Slot.Bytes = Word & Slot.Mask;
     Slot.Size = DI.Size;
     Slot.Field = Field;
     Slot.Ops.assign(Ops.begin(), Ops.end());
+    Slot.Status.store(Entry::Ready, std::memory_order_release);
   }
 
 private:
@@ -293,7 +327,8 @@ private:
     return Field;
   }
 
-  std::vector<Entry> Entries;
+  Table Local;
+  Bucket *Entries = nullptr;
   std::vector<WalkOp> Return, Call, Jump8, Jump32;
   std::array<std::vector<WalkOp>, 16> Conditional8, Conditional32;
 };

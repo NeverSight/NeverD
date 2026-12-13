@@ -283,6 +283,29 @@ TEST(X86ADX, MandatorySelectorsIgnored66AndRexCancellation) {
       }
   RecordProperty("prefix_cases", Cases);
 }
+TEST(X86ADX, RepeatedOperandSelectorKeepsRegisterCarryChain) {
+  for (unsigned Width : {4u, 8u})
+    for (unsigned High : {0u, 8u})
+      for (unsigned Route : {0u, 1u, 2u}) {
+        auto Bytes =
+            encode(X86_INS_ADCX, Form::Legacy, Width, High, 0, High + 1);
+        Decoder D;
+        ASSERT_TRUE(D.init(Arch::X64));
+        const auto Lift = [&](std::vector<LowOp> &Ops) {
+          DecodedInsn I{};
+          ASSERT_EQ(decode(D, Bytes, Route, I), Bytes.size());
+          LowInstructionUndefinedEffects Effects;
+          ASSERT_NO_THROW(D.liftToLow(I, Ops, {}, {}, &Effects));
+          checkAudit(Ops, Effects);
+        };
+        std::vector<LowOp> Plain, Padded;
+        Lift(Plain);
+        Bytes.insert(Bytes.begin(), 0x66);
+        Lift(Padded);
+        EXPECT_EQ(Padded, Plain);
+      }
+}
+
 TEST(X86ADX, MemoryTailsKeepDisplacementsSegmentsAndAddressSizes) {
   unsigned Cases = 0;
   for (unsigned Id : Instructions)

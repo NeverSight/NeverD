@@ -1200,6 +1200,8 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       // Keep potential flag inputs alive and invalidate loop facts for
       // every cell the unknown operation may have written.
       LiveFlags = ~uint64_t(0);
+      if (Insn.Leaves == Transfer::Stop)
+        continue;
       for (uint64_t Offset : Function->Gaps.find(Insn.Address)->second.Writes) {
         uint32_t Cell;
         unsigned Within;
