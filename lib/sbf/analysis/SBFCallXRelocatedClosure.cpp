@@ -52,7 +52,7 @@ private:
 
   /// Aligned eight-byte words outside the text, sorted by address.
   std::vector<std::pair<va_t, uint64_t>> Words;
-  /// LDDW slot -> code slots its immediate releases.
+  /// Materializing slot -> code slots its immediate releases.
   llvm::DenseMap<size_t, std::vector<size_t>> Releases;
   /// Code slots released whether or not anything reachable refers to them.
   std::set<size_t> AlwaysReleased;
@@ -61,6 +61,7 @@ private:
   /// The NoReturn callees that reach no CALLX, CPI or unresolved call.
   std::set<size_t> Sinks;
   size_t VTableCount = 0;
+  size_t UnreferencedVTableShapes = 0;
   size_t LooseCodeWords = 0;
 
   const LowInstruction *at(size_t Slot) const {
@@ -87,6 +88,30 @@ private:
 
   static bool isLDDW(const LowInstruction &I) {
     return I.Info->Op == Operation::LoadImm && I.SlotWidth == kLDDWSlotCount;
+  }
+
+  /// The value an instruction writes verbatim: an LDDW immediate, or a move
+  /// immediate, which can reach read-only data at address 0 in SBF v3.
+  static std::optional<uint64_t> materialized(const LowInstruction &I) {
+    if (isLDDW(I))
+      return I.Immediate;
+    if (I.Info->Op == Operation::Mov && I.Info->Form == OperandForm::DstImm)
+      return I.Info->Width == 32
+                 ? uint64_t(static_cast<uint32_t>(I.RawImmediate))
+                 : I.Immediate;
+    return std::nullopt;
+  }
+
+  /// Calls F with every eight bytes outside the text, at any offset.
+  template <typename Fn> void forEachDataWord(Fn F) const {
+    for (const ProgramRegion &Region : Program.ExecutableImage.regions())
+      for (size_t Offset = 0; Offset + kWordBytes <= Region.Bytes.size();
+           ++Offset) {
+        const va_t Address = Region.Address + Offset;
+        if (!inText(Address))
+          F(Address,
+            llvm::support::endian::read64le(Region.Bytes.data() + Offset));
+      }
   }
 
   static bool isCallX(const LowInstruction &I) {
@@ -134,11 +159,14 @@ private:
   }
 
   /// Release code words outside every vtable and vtables data refers to,
-  /// at any byte offset; record what each LDDW immediate releases otherwise.
+  /// at any byte offset; record what each materialization releases otherwise.
   void collectMaterializations() {
-    std::vector<std::vector<size_t>> Tables;
-    llvm::DenseMap<va_t, llvm::SmallVector<uint32_t, 1>> TablesAt;
-    llvm::DenseSet<va_t> Members;
+    struct Shape {
+      size_t First;
+      size_t End;
+      std::optional<size_t> DropSlot;
+    };
+    std::vector<Shape> Shapes;
     for (size_t I = 0; I + kVTableHeaderWords < Words.size(); ++I) {
       const va_t Base = Words[I].first;
       // Addresses are unique and aligned, so this makes the header contiguous.
@@ -153,31 +181,59 @@ private:
           Align > kMaxVTableAlignment || Size > kMaxVTableSize ||
           Size % Align || !codeSlot(Words[I + kVTableHeaderWords].second))
         continue;
+      size_t End = I + kVTableHeaderWords;
+      while (End < Words.size() &&
+             Words[End].first == Base + (End - I) * kWordBytes &&
+             codeSlot(Words[End].second))
+        ++End;
+      Shapes.push_back({I, End, DropSlot});
+    }
+    // A fat pointer refers to a vtable by its first word. A shape that no LDDW
+    // or data word refers to that way can be part of a larger static, such as
+    // an array of structs holding function pointers, so its code words stay
+    // loose. Move immediates only release; a small constant can equal a
+    // read-only address in SBF v3.
+    llvm::DenseSet<va_t> Bases, Referenced;
+    for (const Shape &S : Shapes)
+      Bases.insert(Words[S.First].first);
+    const auto Refer = [&](uint64_t Value) {
+      if (Bases.contains(Value))
+        Referenced.insert(Value);
+    };
+    for (size_t Slot = 0; Slot < Count; ++Slot)
+      if (const LowInstruction *I = at(Slot); I && isLDDW(*I))
+        Refer(I->Immediate);
+    forEachDataWord([&](va_t, uint64_t Word) { Refer(Word); });
+
+    std::vector<std::vector<size_t>> Tables;
+    llvm::DenseMap<va_t, llvm::SmallVector<uint32_t, 1>> TablesAt;
+    llvm::DenseSet<va_t> Members;
+    for (const Shape &S : Shapes) {
+      const va_t Base = Words[S.First].first;
+      if (!Referenced.contains(Base)) {
+        ++UnreferencedVTableShapes;
+        continue;
+      }
       const auto Index = static_cast<uint32_t>(Tables.size());
       std::vector<size_t> &Methods = Tables.emplace_back();
-      if (DropSlot) {
-        Methods.push_back(*DropSlot);
+      if (S.DropSlot) {
+        Methods.push_back(*S.DropSlot);
         Members.insert(Base);
       }
-      for (size_t Word = I; Word < I + kVTableHeaderWords; ++Word)
+      for (size_t Word = S.First; Word < S.End; ++Word) {
         TablesAt[Words[Word].first].push_back(Index);
-      for (size_t Word = I + kVTableHeaderWords;
-           Word < Words.size() &&
-           Words[Word].first == Base + (Word - I) * kWordBytes;
-           ++Word) {
-        const auto Method = codeSlot(Words[Word].second);
-        if (!Method)
-          break;
-        Methods.push_back(*Method);
-        Members.insert(Words[Word].first);
-        TablesAt[Words[Word].first].push_back(Index);
+        if (Word >= S.First + kVTableHeaderWords) {
+          Methods.push_back(*codeSlot(Words[Word].second));
+          Members.insert(Words[Word].first);
+        }
       }
     }
     VTableCount = Tables.size();
     const auto Containing = [&](uint64_t Address) {
       return TablesAt.find(Address & ~(kWordBytes - 1));
     };
-    const auto ReleaseData = [&](va_t Address, uint64_t Word) {
+    // A packed static can hold either at an unaligned offset.
+    forEachDataWord([&](va_t Address, uint64_t Word) {
       if (const auto Slot = codeSlot(Word);
           Slot && !Members.contains(Address)) {
         ++LooseCodeWords;
@@ -187,26 +243,16 @@ private:
       if (const auto It = Containing(Word); It != TablesAt.end())
         for (uint32_t Index : It->second)
           AlwaysReleased.insert(Tables[Index].begin(), Tables[Index].end());
-    };
-    for (const auto &[Address, Word] : Words)
-      ReleaseData(Address, Word);
-    // A packed static can hold either at an unaligned offset.
-    for (const ProgramRegion &Region : Program.ExecutableImage.regions())
-      for (size_t Offset = 0; Offset + kWordBytes <= Region.Bytes.size();
-           ++Offset) {
-        const va_t Address = Region.Address + Offset;
-        if (Address % kWordBytes && !inText(Address))
-          ReleaseData(Address, llvm::support::endian::read64le(
-                                   Region.Bytes.data() + Offset));
-      }
+    });
     for (size_t Slot = 0; Slot < Count; ++Slot) {
       const LowInstruction *I = at(Slot);
-      if (!I || !isLDDW(*I))
+      const auto Value = I ? materialized(*I) : std::nullopt;
+      if (!Value)
         continue;
       std::vector<size_t> Targets;
-      if (const auto Code = codeSlot(I->Immediate))
+      if (const auto Code = codeSlot(*Value))
         Targets.push_back(*Code);
-      if (const auto It = Containing(I->Immediate); It != TablesAt.end())
+      if (const auto It = Containing(*Value); It != TablesAt.end())
         for (uint32_t Index : It->second)
           llvm::append_range(Targets, Tables[Index]);
       if (!Targets.empty())
@@ -321,10 +367,10 @@ private:
         Sinks.insert(Entry);
   }
 
-  /// Every path after the LDDW reaches a sink call or a never-returning
-  /// syscall before any EXIT, CALLX or other call.
+  /// Every path after the materialization reaches a sink call or a
+  /// never-returning syscall before any EXIT, CALLX or other call.
   bool panicOnly(size_t Slot) const {
-    std::vector<size_t> Work{Slot + kLDDWSlotCount};
+    std::vector<size_t> Work{Slot + Low.Instructions[Slot].SlotWidth};
     llvm::DenseSet<size_t> Seen;
     while (!Work.empty()) {
       const size_t S = Work.back();
@@ -354,6 +400,7 @@ private:
     CallXRelocatedClosure Result;
     Result.Closed = true;
     Result.VTables = VTableCount;
+    Result.UnreferencedVTableShapes = UnreferencedVTableShapes;
     Result.LooseCodeWords = LooseCodeWords;
     std::vector<size_t> Work{Low.EntrySlot};
     Work.insert(Work.end(), AlwaysReleased.begin(), AlwaysReleased.end());

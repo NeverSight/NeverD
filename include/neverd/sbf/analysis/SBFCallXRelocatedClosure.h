@@ -13,17 +13,19 @@
 ///   verbatim, as an LDDW immediate or as eight bytes at any offset outside
 ///   the text. No CALLX target is computed or read from the input.
 /// - A word group shaped like a Rust vtable (drop glue or zero, size,
-///   power-of-two alignment, then at least one code address) is a separate
-///   object. Code reaches its entries only through an address inside it.
+///   power-of-two alignment, then at least one code address) whose first
+///   word an LDDW immediate or a data word points at is a separate object.
+///   Code reaches its entries only through an address inside it.
 ///
-/// Code words outside every such vtable, and vtables that data refers to, are
-/// released to every CALLX, wherever the data word starts. Any other code
-/// address is released by the reachable LDDW that materializes it, unless every
-/// path from that LDDW reaches a never-returning call that reaches no CALLX,
-/// CPI or unresolved call, or a never-returning syscall, before any return,
-/// CALLX or other call. Panic payloads in programs whose panic handler never
-/// formats them are withheld that way. Reachability then follows control flow,
-/// direct calls and released addresses from the loader entry.
+/// Code words outside every such vtable, including vtable-shaped groups nothing
+/// points at by their first word, and vtables that data refers to, are released
+/// to every CALLX, wherever the data word starts. Any other code address is
+/// released by the reachable LDDW or move that materializes it, unless every
+/// path from there reaches a never-returning call that reaches no CALLX, CPI or
+/// unresolved call, or a never-returning syscall, before any return, CALLX or
+/// other call. Panic payloads in programs whose panic handler never formats
+/// them are withheld that way. Reachability then follows control flow, direct
+/// calls and released addresses from the loader entry.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -41,7 +43,9 @@ namespace neverd::sbf {
 struct SBFProgram;
 
 struct CallXRelocatedClosure {
-  /// False when a reachable call cannot be resolved. Nothing is then excluded.
+  /// False when a reachable call is neither a direct call nor a syscall.
+  /// Nothing is then excluded. A syscall outside NeverD's catalogue is assumed
+  /// to return; the loader's registry makes an unknown key fault.
   bool Closed = false;
   /// CALLX slots that no loader-rooted path reaches under the premise.
   std::vector<size_t> UnreachableSlots;
@@ -50,10 +54,12 @@ struct CallXRelocatedClosure {
   /// Call targets that never return and reach no CALLX, CPI or unresolved
   /// call.
   std::vector<size_t> PanicSinks;
-  /// Reachable LDDW slots whose code addresses only a panic receives.
+  /// Reachable LDDW or move slots whose addresses only a panic receives.
   std::vector<size_t> PanicOnlyMaterializations;
-  /// Recognized vtables and the code words that belong to none of them.
+  /// Recognized vtables, vtable-shaped groups nothing refers to by their
+  /// first word, and the code words that belong to no vtable.
   size_t VTables = 0;
+  size_t UnreferencedVTableShapes = 0;
   size_t LooseCodeWords = 0;
   size_t ReachableSlots = 0;
   /// Half-open slot ranges the closure reaches, LDDW continuations included,

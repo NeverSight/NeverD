@@ -160,6 +160,69 @@ TEST(SBFCallXRelocatedClosure, CodeAfterANonReturningCallIsAnotherFunction) {
   EXPECT_EQ(Proof->UnreachableSlots, (std::vector<size_t>{5, 7}));
 }
 
+TEST(SBFCallXRelocatedClosure, AShapeInsideALargerStaticStaysLoose) {
+  // static OPS: [Op; 3] = [{f, 0, 2}, {g, 16, 8}, {h, 0, 2}], loaded at its
+  // base. The words from g look like a vtable that nothing refers to by its
+  // first word; h must still be released for OPS[2].run.
+  std::vector<test::EncodedInstruction> Text = test::loadImm64(1, kRodata);
+  Text.push_back(encode(Opcode::EXIT));
+  for (int Function = 0; Function < 3; ++Function) {
+    Text.push_back(encode(Opcode::CALL_REG, 1));
+    Text.push_back(encode(Opcode::EXIT));
+  }
+  const auto Code = [](size_t Slot) {
+    return kBytecodeStart + Slot * kInstructionSize;
+  };
+  const std::array<uint64_t, 9> Words{Code(3), 0,       2, Code(5), 16,
+                                      8,       Code(7), 0, 2};
+  std::array<uint8_t, Words.size() * 8> Rodata{};
+  for (size_t Word = 0; Word < Words.size(); ++Word)
+    llvm::support::endian::write64le(Rodata.data() + 8 * Word, Words[Word]);
+  auto Image = test::makeImage(Text, Rodata);
+  Image.Sections[1].VA = kRodata;
+  Image.SBF->RodataVM = {kRodata, Rodata.size()};
+  auto Program = analyze(Image);
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  auto Proof = proveCallXRelocatedClosure(*Program);
+  ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+  EXPECT_TRUE(Proof->Closed);
+  EXPECT_EQ(Proof->VTables, 1u);
+  EXPECT_EQ(Proof->UnreferencedVTableShapes, 1u);
+  EXPECT_EQ(Proof->ReleasedSlots, (std::vector<size_t>{3, 5, 7}));
+  EXPECT_TRUE(Proof->UnreachableSlots.empty());
+}
+
+TEST(SBFCallXRelocatedClosure, AMoveImmediateReleasesAVTable) {
+  // Only an unreachable LDDW and a reachable move refer to the vtable.
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::MOV64_IMM, 1, 0, 0, static_cast<int32_t>(kVTable)),
+      encode(Opcode::EXIT)};
+  const auto Load = test::loadImm64(2, kVTable);
+  Text.insert(Text.end(), Load.begin(), Load.end());
+  Text.insert(Text.end(), {encode(Opcode::EXIT), encode(Opcode::CALL_REG, 1),
+                           encode(Opcode::EXIT)});
+  auto Proof = proveWithVTable(Text, 5);
+  ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+  EXPECT_TRUE(Proof->Closed);
+  EXPECT_EQ(Proof->VTables, 1u);
+  EXPECT_EQ(Proof->ReleasedSlots, std::vector<size_t>{5});
+  EXPECT_TRUE(Proof->UnreachableSlots.empty());
+}
+
+TEST(SBFCallXRelocatedClosure, ARecursiveCallReturnsUntilProvenOtherwise) {
+  // F calls itself before its CALLX and EXIT, so it may return.
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::CALL_IMM, 0, 1, 0, 1), encode(Opcode::EXIT),
+      encode(Opcode::CALL_IMM, 0, 1, 0, -1), encode(Opcode::CALL_REG, 1),
+      encode(Opcode::EXIT)};
+  auto Proof = proveWithVTable(Text, 4);
+  ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+  EXPECT_TRUE(Proof->Closed);
+  EXPECT_TRUE(Proof->PanicSinks.empty());
+  EXPECT_TRUE(Proof->UnreachableSlots.empty());
+}
+
 TEST(SBFCallXRelocatedClosure, ReleasesAVTableThatCanEscape) {
   const std::vector<std::pair<const char *, Fixture>> Escapes{
       {"the callee returns", {Callee::Returns}},

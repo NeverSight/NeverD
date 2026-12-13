@@ -385,6 +385,8 @@ int run() {
                "vtable_entries_are_reached_through_addresses_inside_it"}},
           {"closed", Proof->Closed},
           {"vtables", static_cast<int64_t>(Proof->VTables)},
+          {"unreferenced_vtable_shapes",
+           static_cast<int64_t>(Proof->UnreferencedVTableShapes)},
           {"loose_code_words", static_cast<int64_t>(Proof->LooseCodeWords)},
           {"loader_entry_slot", static_cast<int64_t>(Program->Low.EntrySlot)},
           {"reachable_slots", static_cast<int64_t>(Proof->ReachableSlots)},

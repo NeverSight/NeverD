@@ -1103,17 +1103,23 @@ The optional request `--kinds callx-relocated-closure` is a third
 reachability query. It takes no runtime contract but depends on two premises
 about compiled Rust. First, every CALLX target is a code address that the
 loaded image holds verbatim, as an LDDW immediate or as eight bytes at any
-offset outside the text. Second, code reaches a vtable's entries only through an address
-inside that vtable. A vtable is a run of words: drop glue or zero, a size, a
-power-of-two alignment of at most 4096, then at least one code address. Code
-words outside every vtable, and every vtable that a data word points into, are
-released to all CALLX sites. A reachable LDDW releases the code addresses it
-loads, unless every path from it reaches a call that never returns, or a
-never-returning syscall, before any return, CALLX or other call. A call that
-never returns qualifies only if it reaches no CALLX, CPI or unresolved call.
-This withholds panic payloads in programs whose panic handler never formats
-them. The query does not follow the slot after a call that never returns. It
-fails for SBF versions that retire LDDW.
+offset outside the text. Second, a vtable is a separate object, and code
+reaches its entries only through an address inside it. A vtable is a run of
+words that an LDDW immediate or a data word points at by its first word: drop
+glue or zero, a size, a power-of-two alignment of at most 4096, then at least
+one code address. A run of that shape that nothing points at by its first word
+can be part of a larger static, such as an array of structs that hold function
+pointers, so its code words count as loose. Loose code words and every vtable
+that a data word points into are released to all CALLX sites. A reachable LDDW
+or move immediate releases the code addresses it loads, unless every path from
+it reaches a call that never returns, or a never-returning syscall, before any
+return, CALLX or other call. A call that never returns qualifies only if it
+reaches no CALLX, CPI or unresolved call. This withholds panic payloads in
+programs whose panic handler never formats them. The query does not follow
+the slot after a call that never returns. It fails for SBF versions that
+retire LDDW. A reachable call that is neither a direct call nor a syscall
+leaves the result open; a syscall that NeverD does not catalogue is assumed
+to return.
 
 A closed result lists `unreachable_slots`, and an open result lists none.
 `released_slots`, `panic_sinks`, `panic_only_materializations` and
