@@ -24666,7 +24666,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
-          "filter": "FastDecompile.LeavesOutATableWithoutAGuardAndSaysWhy",
+          "filter": "FastDecompile.KeepsTheJumpWithoutGuessingAnUnguardedTable",
           "platforms": [
             "darwin",
             "linux",
@@ -25766,7 +25766,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.LeavesAJumpOutWhereTheSlotIsStoredSomethingElse",
+          "filter": "FastX86.KeepsTheJumpOpenWhereTheSlotIsStoredSomethingElse",
           "platforms": [
             "darwin",
             "linux",
@@ -25777,7 +25777,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.LeavesAJumpOutWhereAnAddressBelowTheSlotIsPassedOn",
+          "filter": "FastX86.KeepsTheJumpOpenWhereAnAddressBelowTheSlotIsPassedOn",
           "platforms": [
             "darwin",
             "linux",
@@ -25788,7 +25788,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.LeavesAJumpOutWhereTheSlotIsAWordACallIsPassed",
+          "filter": "FastX86.KeepsTheJumpOpenWhereTheSlotIsAWordACallIsPassed",
           "platforms": [
             "darwin",
             "linux",
@@ -25799,7 +25799,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.LeavesAJumpOutWhereTheSlotIsNotStoredOnEveryPath",
+          "filter": "FastX86.KeepsTheJumpOpenWhereTheSlotIsNotStoredOnEveryPath",
           "platforms": [
             "darwin",
             "linux",
@@ -25810,7 +25810,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.LeavesAJumpOutWhereAStoreIsNotPlacedInTheFrame",
+          "filter": "FastX86.KeepsTheJumpOpenWhereAStoreIsNotPlacedInTheFrame",
           "platforms": [
             "darwin",
             "linux",
@@ -25832,7 +25832,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.LeavesAJumpOutWhereItsLoopChangesTheRegister",
+          "filter": "FastX86.KeepsTheJumpOpenWhereItsLoopChangesTheRegister",
           "platforms": [
             "darwin",
             "linux",
