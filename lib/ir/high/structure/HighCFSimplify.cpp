@@ -601,7 +601,11 @@ static bool hasUniqueCallOccurrence(const ExprPtr &Expression) {
 // one native occurrence cannot: its publication owner still requires one
 // source evaluation, including after both return-tail and jump-tail copying.
 static bool isDuplicableTailCall(const HighExpr &Call) {
+  // A linked kernel site has a physical identity. In particular,
+  // duplicating WARN_ONCE gives each incoming path a separate done bit.
   return Call.Kind == ExprKind::Call && Call.IntrinsicOutputs.empty() &&
+         Call.IntrinsicId != Intrinsic::X86LinuxWarn &&
+         Call.IntrinsicId != Intrinsic::X86LinuxJumpLabel &&
          (!Call.SourceCallHint ||
           !Call.SourceCallHint->requiresUniqueSourceOccurrence()) &&
          std::all_of(Call.Operands.begin(), Call.Operands.end(),

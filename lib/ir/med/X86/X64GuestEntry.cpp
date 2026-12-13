@@ -12,11 +12,13 @@
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <array>
@@ -41,7 +43,46 @@ static bool isPVHEntry(const BinaryImage &Image, const MedFunc &Func) {
          });
 }
 
-void bindI386EntryHighBytes(MedFunc &Func) {
+bool isI386LinuxSysenter(const BinaryImage &Image, va_t Entry) {
+  if (Image.Arch != Arch::X86 || !Image.isELF())
+    return false;
+  const auto *S = Image.findSymbolAt(Entry);
+  return S && S->Name == "entry_SYSENTER_32" && S->IsFunc && S->Size &&
+         !S->IsBoundaryGuess && S->Origin == NameOrigin::Stated &&
+         isLinuxKernelTypeImage(Image) && Image.isCodeRange(Entry, S->Size) &&
+         !Image.functionHasBytePatch(Entry);
+}
+
+std::optional<uint32_t> i386LinuxEntryStackRead(const BinaryImage &Image,
+                                                const MedFunc &Func,
+                                                const MedOp &Load) {
+  // entry_32.S: movl TSS_entry2task_stack(%esp), %esp. A matching
+  // displacement alone cannot prove the pushes have been unwound.
+  if (Func.Name != "entry_SYSENTER_32" || Load.Opcode != NdOp::LOAD ||
+      Load.Output.Size != 4 || Load.NumInputs != 1 || Func.SkippedSSA ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load.MemoryOrdering != NdMemoryOrdering::None ||
+      !isI386LinuxSysenter(Image, Func.Entry))
+    return std::nullopt;
+  const auto *Code = Image.readVA(Load.Addr, 3);
+  if (!Code || Code[0] != 0x8b || Code[2] != 0x24 ||
+      (Code[1] != 0x64 && Code[1] != 0xa4))
+    return std::nullopt;
+  const bool Short = Code[1] == 0x64;
+  const auto *Bytes = Image.readVA(Load.Addr, Short ? 4 : 7);
+  if (!Bytes)
+    return std::nullopt;
+  const int32_t Displacement =
+      Short ? int8_t(Bytes[3])
+            : int32_t(llvm::support::endian::read32le(Bytes + 3));
+  if (Displacement <= 0 ||
+      entryStackOffset(Func, Load.Inputs[0], Image.Arch, Image.abiFormat(),
+                       Func.EntryKind) != Displacement)
+    return std::nullopt;
+  return uint32_t(Displacement);
+}
+
+void bindX86EntryHighBytes(MedFunc &Func) {
   if (Func.SkippedSSA || Func.Blocks.empty())
     return;
   auto &Entry = Func.Blocks.front();
@@ -59,8 +100,13 @@ void bindI386EntryHighBytes(MedFunc &Func) {
     if (V.Kind != MedVar::Reg || V.SSAVer || V.RegOff / 8 >= Words.size() ||
         !med_calling_conv_detail::isEntryLiveInCopy(Op, V.RegOff))
       continue;
-    if (V.Size == 4 && V.RegOff % 8 == 0)
-      Words[V.RegOff / 8] = &V;
+    // EDX and RDX both contain DH. Prefer the narrowest full view
+    // already present; no extra argument or post-call version is inferred.
+    if ((V.Size == 4 || V.Size == 8) && V.RegOff % 8 == 0) {
+      auto &Word = Words[V.RegOff / 8];
+      if (!Word || Word->Size > V.Size)
+        Word = &V;
+    }
     if (V.Size == 1 && V.RegOff % 8 == 1)
       High[V.RegOff / 8] = &Op;
   }

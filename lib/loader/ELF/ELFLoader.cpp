@@ -35,6 +35,7 @@
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/ObjC/ObjCEH.h"
 #include "neverd/loader/Rust/RustEH.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/Limits.h"
 #include "neverd/support/Parallel.h"
@@ -541,6 +542,9 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   Progress.check();
   dwarf_eh::recordFrameExtents(Img);
   readAArch64LinuxKernelMetadata(Img);
+  if (HasProgramHeaders)
+    readX86LinuxPatchSites(Img,
+                           llvm::cast<llvm::object::ELFObjectFileBase>(Obj));
   runPostLoadDiscovery(
       Img,
       "elf: loaded " +

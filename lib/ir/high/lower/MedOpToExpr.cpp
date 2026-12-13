@@ -18,6 +18,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -317,6 +318,18 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
   }
 
   case NdOp::LOAD: {
+    if (TargetArch == Arch::X86 && Image && CurMed)
+      if (auto Offset = i386LinuxEntryStackRead(*Image, *CurMed, Op)) {
+        auto Base = std::make_shared<HighExpr>();
+        Base->Kind = ExprKind::IncomingStack;
+        Base->Type = NdType::makeInt(4, false);
+        auto Address = HighExpr::makeBinop(
+            NdOp::INT_ADD, std::move(Base),
+            HighExpr::makeConst(*Offset, 4, ConstantAddressProvenance::Scalar));
+        Address->Type = NdType::makeInt(4, false);
+        return HighExpr::makeLoad(std::move(Address),
+                                  NdType::makeInt(4, false));
+      }
     // The return address the call pushed, which the function never
     // overwrites: C names it, where the frame has no slot for it.
     if (Op.ReturnAddressRead) {

@@ -6076,10 +6076,12 @@ bool LLVMCWriter::allocaStoreIsHidden(const llvm::AllocaInst *Slot,
 }
 
 bool LLVMCWriter::instructionIsPrinted(const llvm::Instruction &Inst) {
-  // An unused volatile/atomic result does not make its read unobservable.
-  // Keep this in the same predicate used to eliminate passthrough blocks.
+  // A materialized FS/GS name refers to the read, it does not replace it.
+  // As for volatile/atomic reads, the defining statement keeps its block
+  // even when no ordinary instructions precede the branch.
   if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst))
-    if (!Load->isSimple())
+    if (!Load->isSimple() ||
+        isLLVMX86SegmentedAddressSpace(Load->getPointerAddressSpace()))
       return !isImportCalleeOnlyLoad(Load);
   if (llvm::isa<llvm::DbgInfoIntrinsic, llvm::AllocaInst, llvm::PHINode,
                 llvm::CatchPadInst, llvm::CleanupPadInst,
@@ -7143,7 +7145,13 @@ bool LLVMCWriter::conditionChainElse(
       const auto *Br = llvm::dyn_cast<llvm::CondBrInst>(Cur->getTerminator());
       if (!Br || Br->getSuccessor(0) == Br->getSuccessor(1))
         return false;
-      if (!blockOnlyFeedsBranch(Cur))
+      // Only the first test keeps its statements. A materialized read on
+      // a later edge must execute conditionally before the test that names
+      // it; feeding only the branch does not make that read an expression.
+      if (!blockOnlyFeedsBranch(Cur) ||
+          (Prev && llvm::any_of(*Cur, [&](const llvm::Instruction &I) {
+             return llvm::isa<llvm::LoadInst>(I) && instructionIsPrinted(I);
+           })))
         return false;
       const unsigned ContIdx = ContinueOnFalse ? 1 : 0;
       const unsigned DefIdx = ContinueOnFalse ? 0 : 1;
@@ -9619,7 +9627,10 @@ LLVMCWriter::duplicatedCallTail(const llvm::BasicBlock *Edge) {
       continue;
     if (!instructionIsPrinted(Inst))
       continue;
-    if (Printed || !llvm::isa<llvm::CallInst>(&Inst))
+    // A single shared observation (for example a resumable kernel WARN)
+    // cannot move to one of its incoming edges. Keep the original join.
+    const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
+    if (Printed || !Call || Call->cannotDuplicate())
       return nullptr;
     Printed = &Inst;
   }
@@ -11345,7 +11356,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     if (Fn.hasFnAttribute(llvm::Attribute::NoInline) &&
         llvm::any_of(llvm::instructions(Fn), [](const auto &I) {
           const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);
-          return Call && Call->getIntrinsicID() == llvm::Intrinsic::sponentry;
+          return Call &&
+                 (Call->getIntrinsicID() == llvm::Intrinsic::sponentry ||
+                  Call->getIntrinsicID() ==
+                      llvm::Intrinsic::addressofreturnaddress);
         }))
       SignatureOS << kRetainStackFrame;
     if (isMIPS(Opts.TheArch)) {
@@ -11530,6 +11544,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   markSinglePrintedUseCalls(Fn);
   planRawMemoryUpdates(Fn);
   scanReferencedBlocks(Fn);
+  // Layout queries can render a select or address before a frame load has
+  // its final spelling. Its temporary name is not a definition in the body.
+  InlineCache.clear();
   // The scan predicts references and layout; it has not emitted any region.
   // Re-evaluate ownership during the statement walk, where folded conditions
   // and call results can cause a predicted inline region to be declined.

@@ -83,12 +83,14 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
@@ -1823,7 +1825,9 @@ private:
       // Neither is a selected return value. Do not impose a parameter list:
       // user_namespace/idmap and inode arguments vary by kernel generation.
       if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
-          (Func.Name == "ima_post_create_tmpfile" ||
+          (x86LinuxVoidParameters(Func.Name) ||
+           (Img.X86LinuxSites && Img.X86LinuxSites->isVoidLogger(Func.Entry)) ||
+           Func.Name == "ima_post_create_tmpfile" ||
            Func.Name == "ima_inode_post_setattr") &&
           isLinuxKernelTypeImage(Img)) {
         const auto *S = Img.findSymbolAt(Func.Entry);

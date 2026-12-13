@@ -12,6 +12,8 @@
 
 #include "llvm/ADT/SmallVector.h"
 
+#include <optional>
+
 namespace neverd {
 
 struct BinaryImage;
@@ -25,7 +27,14 @@ inline constexpr bool isX86EntryGPR(Arch A, uint64_t Reg, unsigned Size) {
 }
 
 /// The high byte and full register share a single physical entry input.
-void bindI386EntryHighBytes(MedFunc &Func);
+void bindX86EntryHighBytes(MedFunc &Func);
+
+/// A Linux hardware entry can read its stack-switch pointer from above
+/// the incoming SP. This is not a local in the reconstructed frame.
+bool isI386LinuxSysenter(const BinaryImage &Image, va_t Entry);
+std::optional<uint32_t> i386LinuxEntryStackRead(const BinaryImage &Image,
+                                                const MedFunc &Func,
+                                                const MedOp &Load);
 
 /// Physically observed Linux register inputs without a C parameter.
 llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,

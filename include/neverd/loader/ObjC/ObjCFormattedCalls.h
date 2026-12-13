@@ -17,6 +17,11 @@ objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
                         SourceCallTypeHint::FormatSyntax Syntax =
                             SourceCallTypeHint::FormatSyntax::NSString);
 
+/// Linux vsprintf also accepts L as a long-long integer qualifier.
+/// Do not enable this extension for ordinary C or Objective-C formats.
+std::optional<std::vector<TypeRef>>
+linuxPrintfArgumentTypes(llvm::ArrayRef<uint16_t> Format);
+
 /// Complete a declared message or C call using its format-language contract.
 /// The caller supplies the independently validated fixed signature.
 std::optional<SourceCallTypeHint>

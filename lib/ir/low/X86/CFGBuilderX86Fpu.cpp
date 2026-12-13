@@ -79,6 +79,10 @@ bool ownsX87Context(const BinaryImage &Img) {
 // precondition, do not touch the register stack.
 bool replacesX87Tags(Intrinsic Kind) {
   switch (Kind) {
+#define NEVERD_LINUX_XSTATE(Id, IA32, AMD64, Mnemonic, Mask, Trap, Replaces)   \
+  case Intrinsic::Id:                                                          \
+    return Replaces;
+#include "neverd/ir/X86/LinuxXstate.def"
   case Intrinsic::X87Op:
   case Intrinsic::X87Fldenv:
   case Intrinsic::X87Fldenv16:

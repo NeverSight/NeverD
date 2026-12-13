@@ -1919,7 +1919,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                  !Op.RegisterReturnFields &&
                                  !Op.ScalarCallSignature &&
                                  !Op.SourceCallHint && !Op.X87ArgumentInput;
-        if (!VarArg && !Op.IntegerCallSignature &&
+        // A bound register list describes this occurrence. When the
+        // same external entry has more than one verified shape (e.g. a
+        // static-call trampoline), only their common prefix is fixed.
+        if (!VarArg &&
+            (!Op.IntegerCallSignature || (CI && CI->ArgumentsFromPrototype)) &&
             (!AggregateRetTy || IntegerPair) && Shape &&
             Shape->Minimum != Shape->Maximum) {
           VarArg = true;

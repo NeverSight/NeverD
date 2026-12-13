@@ -117,9 +117,9 @@ predicateConversions(llvm::ArrayRef<uint16_t> Format) {
 }
 } // namespace
 
-std::optional<std::vector<TypeRef>>
-objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
-                        SourceCallTypeHint::FormatSyntax Syntax) {
+static std::optional<std::vector<TypeRef>>
+formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
+                    SourceCallTypeHint::FormatSyntax Syntax, bool Linux) {
   if (Format.size() >
           ::neverd::limits::loader::
               kObjCFormattedCallsObjcFormatArgumentTypesFormatSizeLimit ||
@@ -209,7 +209,7 @@ objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
     ++Cursor;
     TypeRef Type;
     if (llvm::StringRef("diouxX").contains(char(Conversion))) {
-      if (Length == "L")
+      if (Length == "L" && !Linux)
         return std::nullopt;
       const bool Narrow = Length.empty() || Length == "h" || Length == "hh";
       Type = NdType::makeInt(Narrow ? 4 : 8,
@@ -247,6 +247,18 @@ objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
     Result.push_back(Type);
   }
   return Result;
+}
+
+std::optional<std::vector<TypeRef>>
+objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
+                        SourceCallTypeHint::FormatSyntax Syntax) {
+  return formatArgumentTypes(Format, Syntax, false);
+}
+
+std::optional<std::vector<TypeRef>>
+linuxPrintfArgumentTypes(llvm::ArrayRef<uint16_t> Format) {
+  return formatArgumentTypes(Format, SourceCallTypeHint::FormatSyntax::Printf,
+                             true);
 }
 
 std::optional<SourceCallTypeHint>

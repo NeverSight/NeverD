@@ -29,7 +29,7 @@ InlineAsmRender renderInlineAsm(Arch TheArch, const std::string &AsmStr,
 
   if (TheArch == Arch::X86 || TheArch == Arch::X64)
     return renderX86InlineAsm(TheArch, AsmStr, Mnemonic, IsStructReturn,
-                              ResultName, ResultLive, Args);
+                              ResultName, ResultLive, Args, Constraints);
 
   return {"__asm__ volatile(\"" + AsmStr + "\" ::: \"memory\");\n", false};
 }

@@ -2864,6 +2864,50 @@ TEST(LLVMCIntrinsicSemantics, VolatileAndAtomicPointerLoadsQualifyTheSlot) {
   }
 }
 
+TEST(LLVMCIntrinsicSemantics, ShortCircuitKeepsTheSecondReadConditional) {
+  llvm::LLVMContext C;
+  llvm::Module M("conditional-load", C);
+  M.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(C);
+  auto *Fn = llvm::Function::Create(
+      llvm::FunctionType::get(B.getVoidTy(), {B.getPtrTy(), B.getPtrTy()},
+                              false),
+      llvm::GlobalValue::ExternalLinkage, "test_both", M);
+  auto *First = llvm::BasicBlock::Create(C, "first", Fn);
+  auto *Second = llvm::BasicBlock::Create(C, "second", Fn);
+  auto *Hit = llvm::BasicBlock::Create(C, "hit", Fn);
+  auto *Miss = llvm::BasicBlock::Create(C, "miss", Fn);
+  auto *Exit = llvm::BasicBlock::Create(C, "exit", Fn);
+  B.SetInsertPoint(First);
+  auto *A = B.CreateLoad(B.getInt32Ty(), Fn->getArg(0), true);
+  B.CreateCondBr(B.CreateIsNull(A), Second, Miss);
+  B.SetInsertPoint(Second);
+  auto *D = B.CreateLoad(B.getInt32Ty(), Fn->getArg(1), true);
+  B.CreateCondBr(B.CreateIsNull(D), Hit, Miss);
+  for (auto *Arm : {Hit, Miss}) {
+    B.SetInsertPoint(Arm);
+    B.CreateCall(M.getOrInsertFunction(Arm->getName(), B.getVoidTy()));
+    B.CreateBr(Exit);
+  }
+  B.SetInsertPoint(Exit);
+  B.CreateRetVoid();
+  ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+  const auto Source = "#include <stdint.h>\n" + emit(M) + R"(
+static unsigned hits, misses;
+void hit(void) { ++hits; }
+void miss(void) { ++misses; }
+int main(void) {
+  uint32_t a = 1, b = 0;
+  test_both(&a, 0);
+  test_both(&b, &a);
+  test_both(&b, &b);
+  return hits != 1 || misses != 2;
+}
+)";
+  compileAndCheck(Source, false, {}, "-O2", false, {},
+                  {"-Werror=uninitialized"});
+}
+
 TEST(LLVMCIntrinsicSemantics, UnusedObservableLoadKeepsConditionalBlock) {
   for (bool Atomic : {false, true}) {
     SCOPED_TRACE(Atomic);
@@ -4142,6 +4186,38 @@ int main(void) {
       for (const char *Level : {"-O0", "-O2"})
         compileAndCheck(Program, false, {}, Level);
     }
+  }
+}
+
+TEST(LLVMCIntrinsicSemantics, SegmentReadIsNotAPassthroughBlock) {
+  for (bool GS : {false, true}) {
+    SCOPED_TRACE(GS);
+    llvm::LLVMContext C;
+    llvm::Module M("segment-join", C);
+    M.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> B(C);
+    auto *Fn = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt32Ty(), {B.getInt1Ty()}, false),
+        llvm::GlobalValue::ExternalLinkage, "conditional_segment", M);
+    auto *Entry = llvm::BasicBlock::Create(C, "entry", Fn);
+    auto *Work = llvm::BasicBlock::Create(C, "work", Fn);
+    auto *Read = llvm::BasicBlock::Create(C, "read", Fn);
+    auto *Join = llvm::BasicBlock::Create(C, "join", Fn);
+    B.SetInsertPoint(Entry);
+    B.CreateCondBr(Fn->getArg(0), Read, Work);
+    B.SetInsertPoint(Work);
+    B.CreateCall(M.getOrInsertFunction("work_first", B.getVoidTy()));
+    B.CreateBr(Read);
+    B.SetInsertPoint(Read);
+    const unsigned AS = GS ? kLLVMX86GSAddressSpace : kLLVMX86FSAddressSpace;
+    auto *Ptr = B.CreateIntToPtr(B.getInt64(0x40), B.getPtrTy(AS));
+    auto *Load = B.CreateLoad(B.getInt32Ty(), Ptr, "observed");
+    B.CreateBr(Join);
+    B.SetInsertPoint(Join);
+    B.CreateRet(B.CreateAdd(Load, B.getInt32(1)));
+    ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+    const auto Text = emitSegmentReads(M, BinaryFormat::ELF);
+    EXPECT_EQ(llvm::StringRef(Text).count(GS ? "%%gs:" : "%%fs:"), 1u) << Text;
   }
 }
 

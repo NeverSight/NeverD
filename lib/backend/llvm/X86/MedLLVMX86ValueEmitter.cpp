@@ -16,6 +16,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/backend/LLVMValueProvenance.h"
+#include "neverd/backend/X86/X86LinuxSites.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
 #include "neverd/backend/llvm/X86/LLVMX86FPStateAsm.h"
@@ -562,6 +563,62 @@ llvm::Value *MedLLVMEmitter::emitX86IntrinsicValue(const MedOp &Op,
                                                    Intrinsic IC,
                                                    llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
+
+  if (const auto *State = x86_linux::stateOp(IC)) {
+    const unsigned Width = TargetArch == Arch::X64 ? 8 : 4;
+    const unsigned Inputs = State->Mask ? 3 : 2;
+    if (State->base(TargetArch) == I::None ||
+        Op.NumInputs != Inputs + 1 + !State->Trap || Op.Output.Size != Width ||
+        Op.Inputs[1].Size != 8 ||
+        Op.Inputs[2].Size != (State->Mask ? 4 : Width) ||
+        (State->Mask && Op.Inputs[3].Size != 4) ||
+        (!State->Trap &&
+         (!Op.Inputs[Inputs + 1].isConst() || Op.Inputs[Inputs + 1].Size != 2)))
+      throw std::invalid_argument("invalid Linux x86 xstate fixup");
+    auto *Word = Builder.getIntNTy(Width * 8);
+    llvm::SmallVector<llvm::Value *, 4> Args;
+    for (unsigned N = 1; N <= Inputs; ++N) {
+      auto *Value = getVar(Op.Inputs[N], Builder);
+      const bool Tied = N == 2 && (!State->Mask || State->Trap);
+      auto *Ty = N == 1 || Tied ? Word : Builder.getInt32Ty();
+      Args.push_back(Value->getType()->isPointerTy()
+                         ? Builder.CreatePtrToInt(Value, Ty)
+                         : Builder.CreateZExtOrTrunc(Value, Ty));
+    }
+    Args.push_back(Builder.getInt32(x86_linux::faultDescriptor(
+        *State, State->Trap ? 0 : Op.Inputs[Inputs + 1].ConstVal)));
+    llvm::SmallVector<llvm::Type *, 4> Types;
+    for (const auto *Arg : Args)
+      Types.push_back(Arg->getType());
+    auto *Type = llvm::FunctionType::get(Word, Types, false);
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(
+            Type, x86_linux::stateAsm(TargetArch, *State, true),
+            x86_linux::stateConstraints(TargetArch, *State), true),
+        Args, "xstate.status");
+  }
+  if (IC == I::X86LinuxJumpLabel) {
+    if (Op.Output.Size != 4 || Op.NumInputs != 4 || !Op.Inputs[1].isConst() ||
+        Op.Inputs[1].Size != (TargetArch == Arch::X64 ? 8 : 4) ||
+        !isDataAddressProvenance(Op.Inputs[1].Provenance) ||
+        !Op.Inputs[2].isConst() || !Op.Inputs[3].isConst() ||
+        !x86_linux::validLabel(Op.Inputs[2].ConstVal, Op.Inputs[3].ConstVal))
+      throw std::invalid_argument("invalid x86 Linux jump label");
+    auto *Key = getVar(Op.Inputs[1], Builder);
+    if (!llvm::isa_and_nonnull<llvm::Constant>(Key))
+      throw std::invalid_argument("nonconstant x86 Linux static key");
+    auto *Type =
+        llvm::FunctionType::get(Builder.getInt32Ty(), {Key->getType()}, false);
+    const auto Asm = x86_linux::labelAsm(TargetArch, Op.Inputs[2].ConstVal,
+                                         Op.Inputs[3].ConstVal, true);
+    // A key may govern multiple independently patched instructions.
+    auto *Select = Builder.CreateCall(
+        llvm::InlineAsm::get(Type, Asm, x86_linux::JumpConstraints, true),
+        {Key}, "patch.selected");
+    Select->addFnAttr(llvm::Attribute::NoMerge);
+    Select->addFnAttr(llvm::Attribute::NoDuplicate);
+    return Select;
+  }
 
   if (isX87ContextIntrinsic(IC)) {
     if (!x87ContextMedShapeIsValid(Op, TargetArch))

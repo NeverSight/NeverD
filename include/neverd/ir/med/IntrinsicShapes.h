@@ -764,8 +764,12 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   // destination changes register setup.
   if (Id == Intrinsic::A64_LsuiAtomic)
     return !RegistersOnly || !aarch64LSUIMedShapeIsValid(Op);
-  // Both Linux patch selectors define only their explicit temporary.
-  if (Id == Intrinsic::A64_LinuxAlternativeApplied)
+  // A resumed Linux WARN retains GPRs, but the handler may touch memory.
+  if (Id == Intrinsic::X86LinuxWarn)
+    return !RegistersOnly;
+  // Linux patch selectors define only their explicit temporary.
+  if (Id == Intrinsic::A64_LinuxAlternativeApplied ||
+      Id == Intrinsic::X86LinuxJumpLabel)
     return false;
   return !preservesCallSetup(Id) && !onlyChecksForAFault(Id) &&
          !(mipsScalarMedShapeIsValid(Op) &&
