@@ -3,6 +3,7 @@
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -297,6 +298,97 @@ class CTestStartupAllowanceTests(unittest.TestCase):
         self.assertIn("CTest selection does not exactly match the retained inventory row", result["errors"])
         self.assertNotIn("execution_supervision", result)
         self.assertIsNone(retained_exit)
+
+
+class BatchedDiscoveryTests(unittest.TestCase):
+    def rows(self):
+        return [{"name": f"Suite.Named.Verify/{name}", "config": "Release",
+                 "command": ["/build/bin/" + OWNER, "--gtest_filter=" + name],
+                 "properties": [{"name": "LABELS", "value": [OWNER]},
+                                {"name": "TIMEOUT", "value": 120}]}
+                for name in ("first", "second")]
+
+    def discover(self, expected, observed):
+        def discover(command, stdout, stderr, *, timeout):
+            self.assertEqual(timeout, collector.CTEST_STARTUP_ALLOWANCE_SECONDS)
+            stdout.write(json.dumps({"tests": observed}).encode())
+            return {"timed_out": False, "returncode": 0}
+
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.object(collector, "run_bounded", side_effect=discover) as run:
+            folder = Path(root)
+            receipt = collector.discover_cases(folder, folder, expected, OWNER)
+            run.assert_called_once()
+            return receipt
+
+    def test_one_discovery_keeps_two_exact_names_and_owner(self):
+        expected = self.rows()
+        receipt = self.discover(expected, list(reversed(expected)))
+        self.assertNotIn("error", receipt)
+        command = receipt["command"]
+        self.assertEqual(command[command.index("--label-regex") + 1], "^" + OWNER + "$")
+        expr = command[command.index("--tests-regex") + 1]
+        self.assertEqual(expr, r"^(Suite\.Named\.Verify/first|Suite\.Named\.Verify/second)$")
+
+    def test_missing_extra_duplicate_changed_command_and_timeout_fail_closed(self):
+        a, b = self.rows()
+        alternatives = ([a], [a, b, {**b, "name": "extra"}], [a, a],
+                        [a, {**b, "command": ["other"]}],
+                        [a, {**b, "properties": [*b["properties"][:-1],
+                                                 {"name": "TIMEOUT", "value": 600}]}])
+        for observed in alternatives:
+            with self.subTest(observed=observed):
+                self.assertIn("error", self.discover([a, b], observed))
+
+
+    def test_main_launches_each_case_with_its_own_capture_and_timeout(self):
+        jobs = collector.CASES["Linux"]
+        rows = [{**row, "name": name,
+                 "command": ["/build/bin/" + owner, "--gtest_filter=" + name]}
+                for row, (name, owner) in zip(self.rows(), jobs)]
+
+        for mismatch in (False, True):
+            with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                inventory, output = root / "inventory.json", root / "capture"
+                collector.write_json(inventory, {"tests": rows})
+                calls = []
+
+                def run(command, stdout, stderr, *, timeout, env=None):
+                    calls.append((command, timeout, env))
+                    if "--show-only=json-v1" in command:
+                        expr = command[command.index("--tests-regex") + 1]
+                        eligible = rows[:1] if mismatch else rows
+                        stdout.write(json.dumps({"tests": [row for row in eligible
+                                                           if re.fullmatch(expr, row["name"])]}).encode())
+                        return {"timed_out": False, "returncode": 0}
+                    function = env["NEVERD_CI_FAILURE_SNAPSHOT_FUNCTION"]
+                    name = next(row["name"] for row in rows if row["name"].endswith("/" + function))
+                    junit_file = Path(command[command.index("--output-junit") + 1])
+                    log_file = Path(command[command.index("--output-log") + 1])
+                    self.assertEqual(junit_file.parent, Path(env["NEVERD_CI_FAILURE_SNAPSHOT_DIR"]))
+                    self.assertEqual(command[command.index("--tests-regex") + 1],
+                                     "^" + re.escape(name) + "$")
+                    ET.ElementTree(junit(name, status="run", child=None)).write(junit_file)
+                    log_file.write_text(f"1: [ RUN      ] {name}\n1: [       OK ] {name} (1 ms)\n")
+                    return {"timed_out": False, "returncode": 0}
+
+                argv = ["collector", "--build-dir", str(root), "--inventory", str(inventory),
+                        "--output-dir", str(output)]
+                with mock.patch.object(collector, "run_bounded", side_effect=run), \
+                        mock.patch.object(collector.sys, "argv", argv), \
+                        mock.patch.dict(collector.os.environ, {"RUNNER_OS": "Linux"}), \
+                        mock.patch.object(collector, "check_capture", return_value=([], [])):
+                    self.assertEqual(collector.main(), int(mismatch))
+                summary = collector.read_json(output / "summary.json")
+                self.assertEqual(summary["semantic_all_passed"], not mismatch)
+                self.assertEqual(len(summary["cases"]), 2)
+                self.assertEqual([timeout for _, timeout, _ in calls],
+                                 [600, 600, 720, 600] if mismatch else [600, 720, 720])
+                self.assertEqual([r["semantic_outcome"] for r in summary["cases"]],
+                                 ["passed", "unavailable"] if mismatch else ["passed", "passed"])
+                receipt = collector.read_json(output / OWNER / "discovery-receipt.json")
+                self.assertEqual("error" in receipt, mismatch)
 
 
 if __name__ == "__main__":
