@@ -3,6 +3,42 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM32 guard review and isolated execution (2026-12-13)
+
+In the next pass over 68 images, 80 of the 291 reads came from a false
+continuation after a call that could only fast-fail. For a linked Windows
+Thumb image the unpredicated two-byte UDF 0xDEFB terminates execution.
+Check the encoding, instruction mode and IT state before dropping an edge.
+Keep ordinary exceptions, wide UDF and relocatable inputs resumable. The
+96 changed return declarations in each view cover 70 terminal instructions,
+16 terminal helpers and ten functions that can also return normally.
+The 384-image comparison lost no definitions with either optimization
+setting. Only the 48 ARM32 images changed.
+
+There are now 135 HighC and 76 LLVM C guarded reads in whole-image output.
+Each guard has an initialized validity flag and a value on its valid path.
+Of 163 ELF sites, control flow ruled out the invalid arm at 153, bit-vector
+conditions ruled it out at nine and one entire site was unreachable. These
+sample proofs do not justify dropping a general fallback. The 48 remaining
+PE reads guard xcpt4 failure reports. A count one below the expected count
+reaches the report. The format lives in writable memory. A second integer
+conversion made a different register value observable in a controlled test.
+No such format change was observed in the normal runs.
+
+Use scripts/check_windows_arm_seh.py with --export-arm32 NEW_DIR to stage
+24 programs and eight companion DLLs. Run run.cmd in that directory on
+the target, then give --collect-arm32 DIR --output FILE to the same Python
+script on the host. Only direct execution with --require-arm32 verifies
+native Windows support. Offline transcripts are a separate result.
+
+scripts/check_windows_arm32_guest.py takes the same corpus root and
+--packages, --kernel, --runtime and --output. Two diskless QEMU ARMv7
+runs with Debian armhf, Wine 11 and Microsoft ARM32 vcruntime140.dll
+matched all 24 transcripts, with 720 checks passed and 24 source-defined
+skips. Wine's own runtime produced 16 failed case lines despite zero exit
+codes. Check the entire output. These runs exercise original PE programs
+under Wine. Windows ARM32 kernel dispatch still needs a compatible host.
+
 ## ARM32 path checks and native ARM exceptions (2026-12-13)
 
 The 394 guarded reads in the 68-input comparison now number 175 in
