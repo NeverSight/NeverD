@@ -120,7 +120,8 @@ std::set<size_t> overwrittenRegisterCopies(
       Dead.fill(0);
       continue;
     case NdOp::INTRINSIC:
-      Dead.fill(0);
+      // An intrinsic reads only its explicit inputs. Its register results
+      // are the writes after it, so CPUID still ends a copy into RBX.
       break;
     default:
       break;
