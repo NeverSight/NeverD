@@ -38,6 +38,10 @@ TEST_P(X86LegacyDebugRegisterNativeTest, OriginalRegisterWidthsAndAliases) {
 }
 
 TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriority) {
+  // Prepare the same second-level mappings as the mixed-mode MOV-DR
+  // oracle. Keep the original comparisons on kernels without this ioctl.
+  PrefaultGeneralDetect = neverd::test::supportsX86KVMPrefault(KVM);
+  RecordProperty("kvm_prefault", PrefaultGeneralDetect ? 1 : 0);
   for (bool Code32 : {false, true})
     for (bool Stack32 : {false, true})
       for (bool Gate32 : {false, true})

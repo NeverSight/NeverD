@@ -18,6 +18,7 @@ protected:
 
   unsigned Comparisons = 0;
   unsigned RoundTrips = 0;
+  bool PrefaultGeneralDetect = false;
 
   struct ExecutionBreakpoint {
     uint32_t DR7 = 0x401;
@@ -586,7 +587,7 @@ protected:
     Flush.cr3 = 0x14000;
     ASSERT_EQ(ioctl(CPU, KVM_SET_SREGS, &Flush), 0) << errno;
     ASSERT_EQ(ioctl(CPU, KVM_SET_SREGS, &Special), 0) << errno;
-    if (Watch)
+    if (Watch || PrefaultGeneralDetect)
       ASSERT_NO_FATAL_FAILURE(
           neverd::test::prefaultX86KVMBacking(CPU, MemorySize));
     struct {

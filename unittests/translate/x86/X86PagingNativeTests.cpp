@@ -78,13 +78,8 @@ protected:
   kvm_run *Run = nullptr;
   std::vector<uint64_t> CPUIDStorage;
   X86PagingFeatures Features;
-  /// Set while a row sets the physical-address bit just above the reported
-  /// MAXPHYADDR. A virtual machine can report fewer address bits than its
-  /// processor enforces; such a host never faults on that bit, and the guest
-  /// never leaves the instruction.
+  // Only the first read of the dedicated MAXPHYADDR test qualifies the host.
   bool ProbingAddressBit = false;
-  /// The host did not fault on that bit, so its rows have no oracle.
-  bool AddressBitUnenforced = false;
   kvm_sregs Initial{};
   unsigned EventComparisons = 0;
   /// Every comparison stops within milliseconds; a guest past this bound
@@ -414,6 +409,13 @@ protected:
                                             OperandBytes));
     }();
     const bool HasExpected = bool(Expected);
+    if (ProbingAddressBit) {
+      ASSERT_TRUE(HasExpected) << llvm::toString(Expected.takeError());
+      ASSERT_EQ(Expected->Status, X86PageWalkStatus::Exception);
+      ASSERT_TRUE(Expected->Exception);
+      ASSERT_EQ(Expected->Exception->Vector, 14u);
+      ASSERT_NE(Expected->Exception->ErrorCode & 8u, 0u);
+    }
     kvm_sregs Special = Initial;
     Special.cr0 = State.CR0;
     Special.cr3 = State.CR3;
@@ -467,10 +469,10 @@ protected:
       kvm_sregs StoppedSpecial{};
       ioctl(CPU, KVM_GET_REGS, &Stopped);
       ioctl(CPU, KVM_GET_SREGS, &StoppedSpecial);
-      if (ProbingAddressBit && Error == EINTR && Stopped.rip == Code) {
-        AddressBitUnenforced = true;
-        return;
-      }
+      if (ProbingAddressBit && Error == EINTR && Stopped.rip == Code)
+        GTEST_SKIP() << "No native fault within the bound for CPUID "
+                        "physical-address bit "
+                     << unsigned(Features.PhysicalAddressBits);
       FAIL() << (Error == EINTR ? "guest did not stop within the bound"
                                 : "KVM_RUN failed")
              << ": errno=" << Error << " rip=0x" << std::hex << Stopped.rip
@@ -479,6 +481,17 @@ protected:
     }
     if (Run->exit_reason == KVM_EXIT_MMIO) {
       ASSERT_EQ(ioctl(CPU, KVM_GET_REGS, &Registers), 0);
+      // Some VMs report a smaller MAXPHYADDR than the CPU enforces. Only
+      // accept the exact next-table read with that bit still in the GPA.
+      // Tear down this vCPU without completing the pending MMIO.
+      if (ProbingAddressBit && ChangeLevel == 0 &&
+          Kind == MemoryAccessKind::Read && Registers.rip == Code &&
+          !Run->mmio.is_write && Run->mmio.len == OperandBytes &&
+          Entries.size() > 1 && Run->mmio.phys_addr == (Set | Entries[1]))
+        GTEST_SKIP() << "Host used CPUID physical-address bit "
+                     << unsigned(Features.PhysicalAddressBits)
+                     << " in the next-table GPA 0x" << std::hex
+                     << Run->mmio.phys_addr;
       FAIL() << "unexpected paging fixture MMIO at GPA 0x" << std::hex
              << Run->mmio.phys_addr << " rip=0x" << Registers.rip
              << " length=" << std::dec << Run->mmio.len
@@ -489,7 +502,7 @@ protected:
               unsigned(Shutdown ? KVM_EXIT_SHUTDOWN : KVM_EXIT_DEBUG));
     ASSERT_EQ(ioctl(CPU, KVM_GET_REGS, &Registers), 0);
     ASSERT_EQ(ioctl(CPU, KVM_GET_SREGS, &Special), 0);
-    ASSERT_TRUE(bool(Expected))
+    ASSERT_TRUE(HasExpected)
         << llvm::toString(Expected.takeError())
         << " native rip=" << Registers.rip << " cr2=" << Special.cr2
         << " rax=" << Registers.rax << " stack=" << get(Registers.rsp);
@@ -657,23 +670,13 @@ TEST_P(X86PagingNativeTest, OriginalInstructionsMatchPagingFaultsAndCommit) {
         }
   if (GetParam() != 2)
     for (unsigned Level = 0; Level != Levels; ++Level)
-      for (uint64_t Reserved :
-           {uint64_t(1) << Features.PhysicalAddressBits, uint64_t(1) << 62})
-        for (MemoryAccessKind Kind :
-             {MemoryAccessKind::Read, MemoryAccessKind::Write,
-              MemoryAccessKind::Execute}) {
-          // Bit 62 is reserved on every processor; the bit above MAXPHYADDR
-          // only where the host enforces what it reports.
-          ProbingAddressBit = Reserved == uint64_t(1)
-                                              << Features.PhysicalAddressBits;
-          if (ProbingAddressBit && AddressBitUnenforced)
-            continue;
-          ASSERT_NO_FATAL_FAILURE(
-              compare(Level, 0, Reserved, Kind, 3, true, 0, false));
-          if (!(ProbingAddressBit && AddressBitUnenforced))
-            ++Comparisons;
-        }
-  ProbingAddressBit = false;
+      for (MemoryAccessKind Kind :
+           {MemoryAccessKind::Read, MemoryAccessKind::Write,
+            MemoryAccessKind::Execute}) {
+        ASSERT_NO_FATAL_FAILURE(
+            compare(Level, 0, uint64_t(1) << 62, Kind, 3, true, 0, false));
+        ++Comparisons;
+      }
   if (GetParam() >= 4)
     for (unsigned Failure : {1u, 2u, 3u, 5u, 6u, 7u})
       for (unsigned CPL : {0u, 3u})
@@ -715,12 +718,35 @@ TEST_P(X86PagingNativeTest, OriginalInstructionsMatchPagingFaultsAndCommit) {
       }
   RecordProperty("cpu_comparisons", Comparisons);
   RecordProperty("event_cpu_comparisons", EventComparisons);
-  if (AddressBitUnenforced)
-    GTEST_SKIP() << "the host never faulted on physical-address bit "
-                 << Features.PhysicalAddressBits
-                 << ", which its CPUID reports as reserved; the rows that "
-                    "set it were skipped";
 }
+
+// Keep the host-dependent MAXPHYADDR checks independent of ordinary faults,
+// bit 62, event delivery and state commit, even on a nested virtual CPU.
+class X86PhysicalAddressBitNativeTest : public X86PagingNativeTest {};
+
+TEST_P(X86PhysicalAddressBitNativeTest, ReportedPhysicalAddressBitIsReserved) {
+  if (!neverd::test::hostCpuIsIntel())
+    GTEST_SKIP() << neverd::test::IntelOracleOnlyReason;
+  ASSERT_LT(Features.PhysicalAddressBits, 62u);
+  const uint64_t Reserved = uint64_t(1) << Features.PhysicalAddressBits;
+  const unsigned Levels = GetParam() >= 4 ? GetParam() : 2;
+  unsigned Comparisons = 0;
+  for (unsigned Level = 0; Level != Levels; ++Level)
+    for (MemoryAccessKind Kind :
+         {MemoryAccessKind::Read, MemoryAccessKind::Write,
+          MemoryAccessKind::Execute}) {
+      ProbingAddressBit = Comparisons == 0;
+      ASSERT_NO_FATAL_FAILURE(
+          compare(Level, 0, Reserved, Kind, 3, true, 0, false));
+      if (IsSkipped())
+        return;
+      ++Comparisons;
+    }
+  RecordProperty("cpu_comparisons", Comparisons);
+}
+
+INSTANTIATE_TEST_SUITE_P(PagingModes, X86PhysicalAddressBitNativeTest,
+                         testing::Values(3u, 4u, 5u));
 
 #include "X86CompatibilityPagingNativeTests.inc"
 #include "X86LegacyArplNativeTests.inc"
