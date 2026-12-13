@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center">
 
@@ -149,7 +149,7 @@ cmake --build build
 | `build/bin/libneverd.*` | エンジンの共有ライブラリ |
 | `build/bin/sdk/` | 正規の C SDK インクルードルート。`neverd/sdk/` の階層は維持してください（例：`<neverd/sdk/NeverDCAPI.h>`） |
 | `build/bin/sdk/python/` | 型付き Python プラグインパッケージとサンプル |
-| `build/bin/signatures/` | 同梱のシグネチャライブラリ |
+| `build/bin/signature/` | 同梱のシグネチャライブラリ |
 | `build/bin/neverd-bench` | ベンチマークハーネス（JSON で計測結果を出力） |
 | `build/bin/neverd-sigmaker` | 静的ライブラリから `.pat` を生成 |
 

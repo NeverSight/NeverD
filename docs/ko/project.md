@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center">
 
@@ -149,7 +149,7 @@ cmake --build build
 | `build/bin/libneverd.*` | 엔진 공유 라이브러리 |
 | `build/bin/sdk/` | 표준 C SDK include 루트입니다. `neverd/sdk/` 계층 구조를 유지하세요(예: `<neverd/sdk/NeverDCAPI.h>`) |
 | `build/bin/sdk/python/` | 타입 힌트를 갖춘 Python 플러그인 패키지와 예제 |
-| `build/bin/signatures/` | 함께 제공되는 시그니처 라이브러리 |
+| `build/bin/signature/` | 함께 제공되는 시그니처 라이브러리 |
 | `build/bin/neverd-bench` | 벤치마크 도구(측정값을 JSON으로 출력) |
 | `build/bin/neverd-sigmaker` | 정적 라이브러리에서 `.pat` 생성 |
 

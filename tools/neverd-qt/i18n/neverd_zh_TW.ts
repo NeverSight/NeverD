@@ -2924,6 +2924,14 @@ Double-click to go to the declaration.</source>
         <translation>%1 在此工作區開啟後已被變更，可能來自另一個 NeverD。要以此工作區的專案取代其目前內容嗎？</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>開啟檔案時自動套用內建簽章</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>從執行檔旁的 signature 資料夾比對簽章。</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>在新的執行個體中開啟其他檔案</translation>
     </message>

@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center">
 
@@ -149,7 +149,7 @@ Die erste Konfiguration baut den LLVM-Fork lokal, was oft 30–60 Minuten dauert
 | `build/bin/libneverd.*` | Shared Library der Engine |
 | `build/bin/sdk/` | Kanonisches Include-Stammverzeichnis des C-SDK; behalten Sie die Hierarchie `neverd/sdk/` bei, etwa in `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Typisiertes Python-Plugin-Paket mit Beispielen |
-| `build/bin/signatures/` | Mitgelieferte Signaturbibliotheken |
+| `build/bin/signature/` | Mitgelieferte Signaturbibliotheken |
 | `build/bin/neverd-bench` | Benchmark-Harness (JSON-Zeitmessungen) |
 | `build/bin/neverd-sigmaker` | Erzeugt `.pat`-Dateien aus statischen Bibliotheken |
 

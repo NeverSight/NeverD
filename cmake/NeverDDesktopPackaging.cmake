@@ -4,6 +4,15 @@ if(NOT NEVERD_BUNDLE_DESKTOP_RUNTIME OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUA
   return()
 endif()
 include(GNUInstallDirs)
+if(APPLE)
+  install(CODE "
+    set(signature_bundle \"\${CMAKE_INSTALL_PREFIX}/NeverD.app\")
+    file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin\")
+    file(CREATE_LINK \"../NeverD.app/Contents/Resources/signature\"
+      \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin/signature\" SYMBOLIC)
+  ")
+endif()
+install(SCRIPT "${CMAKE_CURRENT_LIST_DIR}/NeverDStageSignatures.cmake")
 if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
   include(InstallRequiredSystemLibraries)

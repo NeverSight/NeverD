@@ -2924,6 +2924,14 @@ Double-click to go to the declaration.</source>
         <translation>%1은(는) 이 작업 공간에서 연 뒤에 변경되었습니다. 다른 NeverD에서 변경되었을 수 있습니다. 현재 내용을 이 작업 공간의 프로젝트로 바꾸시겠습니까?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>파일을 열 때 기본 제공 시그니처 자동 적용</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>실행 파일 옆의 signature 폴더에서 시그니처를 찾습니다.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>다른 파일을 새 인스턴스에서 열기</translation>
     </message>

@@ -8,6 +8,8 @@
 
 `neverd sigs INPUT --auto --sig-base signatures` seleziona i file di pattern prima di aprire, analizzare o mappare le loro voci di cache. SDK e GUI usano la stessa selezione di `SignatureDB`. I caricamenti espliciti con `--sig-file` e `--sig-dir` mantengono il contenuto scelto dal chiamante. La selezione di una directory copre i pattern `.pat` ordinari e i `.npat` di NeverD, che condividono i nomi delle librerie e le parti numerate. I file `.npat` portano vincoli di contesto espliciti che i lettori meno recenti ignorano, quindi questi conservano i pacchetti ordinari.
 
+Il caricamento automatico facoltativo nell’interfaccia usa solo `signature/` accanto all’eseguibile. Anche la CLI con `--auto` preferisce questa cartella e supporta ancora `signatures/`. `--sig-base` ha la precedenza. I kernel Linux riconosciuti usano `linux-kernel`. Prima decomprimere le immagini di avvio x86 compresse.
+
 ## Passi di selezione
 
 1. Il formato dell’immagine, l’architettura e la larghezza dei puntatori scelgono la directory ad albero esistente `pe`, `elf` o `macho`.

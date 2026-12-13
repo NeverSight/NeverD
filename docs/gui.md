@@ -110,6 +110,13 @@ over the workbench replaces the program here, asking first about unsaved changes
 as IDA's does. **Open other files in a new instance** in **Options → General** turns
 this off, and these then replace the program here too.
 
+**Options → General → Automatically apply bundled signatures when opening a file**
+is off by default. When enabled, each open uses [automatic selection](signature-selection.md)
+from `signature/` beside the workbench executable, not beside the input or in
+the working directory. Output reports byte matches or a warning if the tree
+could not be loaded. This does not change the current image or disable manual
+signature loading.
+
 When a PE capture omits its trailing TLS or certificate data, the loader
 reports the unavailable metadata. The original header bytes remain available
 in the hex view. TLS uses an image RVA and the certificate uses a file offset.
@@ -2207,7 +2214,12 @@ writer, and ends when sharing or the GUI closes or the project changes. See
 
 `cmake --install build-gui --prefix dist` invokes Qt's deployment script for
 the Widgets, Svg and Sql plugins. The matching engine and its dependencies must
-be included in a distributable package. macOS can create an ad-hoc signed
+be included in a distributable package. Initialize the signature submodule
+with `git submodule update --init signatures` before packaging. The desktop
+installer ships the runtime packs under `bin/signature/`; on macOS the data
+lives in `NeverD.app/Contents/Resources/signature` with relative links from
+`bin` and the app's `Contents/MacOS` directory so the signed app can move
+independently. macOS can create an ad-hoc signed
 development bundle with:
 
 ```sh

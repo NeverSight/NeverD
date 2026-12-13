@@ -147,7 +147,7 @@ The first configure builds the LLVM fork locally, which often takes 30–60 minu
 | `build/bin/libneverd.*` | Engine shared library |
 | `build/bin/sdk/` | Canonical C SDK include root; keep the `neverd/sdk/` hierarchy, as in `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Typed Python plugin package and examples |
-| `build/bin/signatures/` | Bundled signature libraries |
+| `build/bin/signature/` | Bundled signature libraries |
 | `build/bin/neverd-bench` | Benchmark harness (JSON timings) |
 | `build/bin/neverd-sigmaker` | `.pat` generator from static libraries |
 

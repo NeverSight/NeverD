@@ -2936,6 +2936,14 @@ Double-click to go to the declaration.</source>
         <translation>%1 изменился после открытия в этой рабочей области, возможно, в другом экземпляре NeverD. Заменить его текущее содержимое проектом этой рабочей области?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Автоматически применять встроенные сигнатуры при открытии файла</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Искать сигнатуры в папке signature рядом с исполняемым файлом.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Открывать другие файлы в новом экземпляре</translation>
     </message>

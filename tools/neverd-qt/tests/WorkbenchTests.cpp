@@ -150,6 +150,7 @@
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
 #include <limits>
 #include <memory>
+#include <utility>
 
 using namespace neverd::gui;
 
@@ -6076,6 +6077,57 @@ private slots:
     QCOMPARE(view->text()->function(), std::optional<Address>(function));
   }
 #endif
+
+  void bundledSignaturesAreOptIn() {
+    const QScopeGuard forget(
+        [] { QSettings().remove(settings::AutoSignatures); });
+    Workbench bench;
+    const auto choose = [&](bool enabled, bool save) {
+      bool found = false;
+      bool checked = false;
+      QObject scope;
+      QTimer::singleShot(0, &scope, [&] {
+        auto *dialog =
+            qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+          return;
+        if (auto *box =
+                dialog->findChild<QCheckBox *>("optionsAutoSignatures")) {
+          found = true;
+          checked = box->isChecked();
+          box->setChecked(enabled);
+        }
+        dialog->done(save ? QDialog::Accepted : QDialog::Rejected);
+      });
+      bench.action(ActionId::OptionsGeneral)->trigger();
+      return std::make_pair(found, checked);
+    };
+    const auto input =
+        writeFixture(bench.layout, QStringLiteral("signatures.bin"));
+    bench.session.open(input);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QVERIFY(!bench.session.metadata().contains("signature_matches"));
+    QCOMPARE(choose(true, true), std::make_pair(true, false));
+    QVERIFY(QSettings().value(settings::AutoSignatures).toBool());
+    QCOMPARE(choose(false, false), std::make_pair(true, true));
+    QVERIFY(QSettings().value(settings::AutoSignatures).toBool());
+    QSignalSpy opened(&bench.session, &Session::opened);
+    bench.session.open(input);
+    QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, OpenTimeoutMs);
+    const auto data = bench.session.metadata();
+    const auto directory =
+        QCoreApplication::applicationDirPath() + "/signature";
+    if (QFileInfo(directory).isDir())
+      QVERIFY(data.contains("signature_matches"));
+    else {
+      const auto warnings = data.value("warnings").toArray();
+      QVERIFY(std::any_of(warnings.begin(), warnings.end(), [&](const auto &w) {
+        return w.toString().contains(directory);
+      }));
+    }
+    QCOMPARE(choose(false, true), std::make_pair(true, true));
+    QVERIFY(!QSettings().value(settings::AutoSignatures).toBool());
+  }
 
   void optionsSayWhetherEachStartIsFast() {
     // Each start begins as Options > General says, with the full

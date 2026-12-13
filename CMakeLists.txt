@@ -226,15 +226,7 @@ if(NEVERD_BUILD_PLUGINS)
   add_subdirectory(plugins/example)
 endif()
 
-# --- Copy signature files to build/bin/sig/ ---
-# Auto-detection expects sig/ alongside the executable.
-add_custom_target(copy_sigs ALL
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_BINARY_DIR}/bin/signatures
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/signatures
-        ${CMAKE_BINARY_DIR}/bin/signatures
-    COMMENT "Copying signature files to build/bin/signatures/"
-)
+include(cmake/NeverDBuildSignatures.cmake)
 
 # --- Unit tests ---
 option(NEVERD_ENABLE_SEMANTIC_TESTS

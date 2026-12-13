@@ -454,6 +454,8 @@ def main() -> None:
     copy_notices(bundle, source, origins, version, args.qt_licenses or source / "licenses" / ("Qt-" + version),
                  kddw_source, json_license, args.engine.parent / "licenses")
     (resources / "dependency-audit.json").write_text(json.dumps(report, indent=2) + "\n")
+    run("cmake", f"-Dsignature_bundle={bundle}", "-P",
+        source.parents[1] / "cmake/NeverDStageSignatures.cmake")
     # Dependency repair invalidates Mach-O signatures. Preserve entitlements
     # when the final recursive bundle signing revisits the engine hosts.
     sign_bundle(bundle, source.parents[1] / "resources/macos/neverd-hypervisor.entitlements")

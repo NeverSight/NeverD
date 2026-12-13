@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center">
 
@@ -149,7 +149,7 @@ cmake --build build
 | `build/bin/libneverd.*` | 引擎共享函式庫 |
 | `build/bin/sdk/` | C SDK 的標準 include 根目錄；請保持 `neverd/sdk/` 階層不變，例如 `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | 附型別標註的 Python 外掛套件與範例 |
-| `build/bin/signatures/` | 隨附的簽章庫 |
+| `build/bin/signature/` | 隨附的簽章庫 |
 | `build/bin/neverd-bench` | 基準測試工具（以 JSON 輸出耗時資料） |
 | `build/bin/neverd-sigmaker` | 從靜態函式庫產生 `.pat` 檔 |
 

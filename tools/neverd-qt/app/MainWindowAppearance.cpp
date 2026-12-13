@@ -306,6 +306,14 @@ void MainWindow::showOptions() {
                       "until the workbench closes"));
   fast->setChecked(SourceDefaults::startsFast());
   form->addRow(fast);
+  auto *signatures = new QCheckBox(
+      tr("Automatically apply bundled signatures when opening a file"),
+      &dialog);
+  signatures->setObjectName(QStringLiteral("optionsAutoSignatures"));
+  signatures->setToolTip(
+      tr("Match signatures from the signature folder beside the executable."));
+  signatures->setChecked(QSettings().value(settings::AutoSignatures).toBool());
+  form->addRow(signatures);
   auto *newInstance =
       new QCheckBox(tr("Open other files in a new instance"), &dialog);
   newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
@@ -323,6 +331,7 @@ void MainWindow::showOptions() {
   Theme::instance().setChoice(selectedTheme(*theme));
   SourceDefaults::instance().setSymbolic(symbolic->isChecked());
   SourceDefaults::instance().setStartsFast(fast->isChecked());
+  QSettings().setValue(settings::AutoSignatures, signatures->isChecked());
   QSettings().setValue(settings::OpenInNewInstance, newInstance->isChecked());
 }
 

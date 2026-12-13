@@ -8,6 +8,8 @@
 
 `neverd sigs INPUT --auto --sig-base signatures` 會在開啟、解析或對應快取項目之前選出模式檔案。SDK 與 GUI 使用同一套 `SignatureDB` 選擇邏輯。明確指定的 `--sig-file` 與 `--sig-dir` 載入維持呼叫端所選的內容。目錄選擇涵蓋一般的 `.pat` 與 NeverD 的 `.npat` 模式，兩者共用函式庫名稱主幹與編號分卷。`.npat` 檔案帶有明確的情境限制，舊版讀取器會忽略這些檔案，只保留一般簽章包。
 
+工作台啟用自動套用後只使用執行檔旁的 `signature/` 目錄。CLI 的 `--auto` 也優先使用該目錄，並相容舊版 `signatures/`；明確指定的 `--sig-base` 優先。已辨識的 Linux 核心使用獨立的 `linux-kernel` 簽章樹；壓縮的 x86 開機映像需先解壓縮。
+
 ## 選擇步驟
 
 1. 映像格式、架構與指標寬度決定現有的 `pe`、`elf` 或 `macho` 樹狀目錄。

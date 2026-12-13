@@ -23,6 +23,13 @@ class DesktopArchives(unittest.TestCase):
         self.build = self.root / "build"
         self.dist = self.build / "dist"
         (self.root / "program").write_text("#!/bin/sh\necho desktop-package-test\n")
+        for name in ("README.md", "elf/x86/64/a.pat", "pe/x86/32/b.npat", "macho/arm/64/c.pat",
+                     "linux-kernel/arm/64/rbtree.pat", "linux-kernel/x86/64/rbtree.pat",
+                     "linux-kernel/x86/32/rbtree.pat", "features/rules/lib.json",
+                     "features/profiles/lib.json", ".git", "reports/data"):
+            item = self.root / "signatures" / name
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_text(name)
         (self.root / "CMakeLists.txt").write_text("""
 cmake_minimum_required(VERSION 3.24)
 project(DesktopFixture VERSION 1.2.3 LANGUAGES NONE)
@@ -41,6 +48,9 @@ foreach(name neverd-qt neverd-agent-qt)
 endforeach()
 install(FILES program DESTINATION share/neverd RENAME dependency-audit.txt)
 install(FILES program DESTINATION sdk COMPONENT Other)
+get_filename_component(modules "@MODULE@" DIRECTORY)
+install(CODE [[set(signature_source "${CMAKE_CURRENT_LIST_DIR}/../signatures")]])
+install(SCRIPT "${modules}/NeverDStageSignatures.cmake")
 include("@MODULE@")
 """.replace("@MODULE@", MODULE.as_posix()))
 
@@ -73,6 +83,9 @@ include("@MODULE@")
             for name in ("neverd", "neverd-qt", "neverd-agent", "neverd-agent-qt"):
                 self.assertIn(f"{path.stem}/bin/{name}.exe", paths)
             self.assertFalse(any("/sdk/" in name for name in paths))
+            self.assertIn(f"{path.stem}/bin/signature/pe/x86/32/b.npat", paths)
+            self.assertIn(f"{path.stem}/bin/signature/features/profiles/lib.json", paths)
+            self.assertFalse(any("/.git" in name or "/reports/" in name for name in paths))
 
     @unittest.skipIf(sys.platform == "win32", "requires POSIX executable permissions")
     def test_linux_tar_preserves_execute_permissions(self):
@@ -84,6 +97,37 @@ include("@MODULE@")
             for name in ("neverd", "neverd-qt", "neverd-agent", "neverd-agent-qt", "neverd-worker"):
                 self.assertTrue(archive.getmember(f"{prefix}/bin/{name}").mode & 0o111)
             self.assertFalse(any("/sdk/" in name for name in archive.getnames()))
+            self.assertIn(f"{prefix}/bin/signature/elf/x86/64/a.pat", archive.getnames())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires codesign")
+    def test_macos_signed_signature_directory(self):
+        app = self.root / "NeverD.app"
+        macos = app / "Contents/MacOS"
+        macos.mkdir(parents=True)
+        shutil.copy("/usr/bin/true", macos / "NeverD")
+        # Replace the development link, without modifying its target.
+        (macos / "signature").symlink_to("../../../signature")
+        subprocess.run(["cmake", f"-Dsignature_source={self.root / 'signatures'}",
+                        f"-Dsignature_bundle={app}", "-P",
+                        MODULE.with_name("NeverDStageSignatures.cmake")],
+                       check=True, stdout=subprocess.PIPE)
+        folder = macos / "signature"
+        self.assertEqual(os.readlink(folder), "../Resources/signature")
+        self.assertEqual((folder / "linux-kernel/arm/64/rbtree.pat").read_text(),
+                         "linux-kernel/arm/64/rbtree.pat")
+        self.assertFalse((self.root / "signature").exists())
+        subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+
+    def test_uninitialized_tree_blocks_distribution_only(self):
+        stage = MODULE.with_name("NeverDStageSignatures.cmake")
+        args = ["cmake", f"-Dsignature_source={self.root / 'missing'}",
+                f"-Dsignature_destination={self.root / 'out'}"]
+        subprocess.run([*args, "-Dsignature_optional=ON", "-P", stage], check=True,
+                       stdout=subprocess.PIPE)
+        result = subprocess.run([*args, "-P", stage], stderr=subprocess.PIPE, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing signature packs", result.stderr)
 
     def test_missing_cli_stops_publication(self):
         self.configure("Linux", "-DOMIT_CLI=ON")
@@ -160,6 +204,7 @@ neverd_install_mac_product(neverd-agent-qt "NeverD Agent")
             (dev / "Info.plist").chmod(0o444)
             (dev / "Resources").mkdir(exist_ok=True)
             (dev / "Resources/qt.conf").write_text(f"[Paths]\nQmlImports = {build}\n")
+            (dev / "MacOS/signature").symlink_to("../../../signature")
             (dev / "MacOS/licenses").mkdir()
             (dev / "MacOS/licenses/old-build.txt").touch()
             subprocess.run(["cmake", "--install", build, "--prefix", stage], check=True, stdout=subprocess.PIPE)
