@@ -45,6 +45,15 @@ Json take(const char *Text) {
 }
 
 class Harness {
+  Json reference(const char *Operation, const Json &Args) {
+    try {
+      return Reference.execute(Operation, Args);
+    } catch (const transport::Error &E) {
+      throw std::runtime_error(std::string(Operation) +
+                               " failed in reference backend (" + E.code + ")");
+    }
+  }
+
 public:
   WebTools Tools;
   neverd::web_client::Backend Reference;
@@ -54,18 +63,19 @@ public:
       : Tools(Paths), Inputs(std::move(Paths)) {}
 
   Json get(const char *Operation, Json Args = Json::object()) {
-    return evidence(Tools.call("neverd_" + std::string(Operation), Args));
+    return evidence(Tools.call("neverd_" + std::string(Operation), Args), false,
+                    Operation);
   }
   Json same(const char *Operation, Json Args) {
     auto Actual = get(Operation, Args);
     Args["schema_version"] = 1;
-    require(Actual == Reference.execute(Operation, Args),
+    require(Actual == reference(Operation, Args),
             "MCP evidence differs from the shared worker/C API adapter");
     return Actual;
   }
   Json fail(const char *Operation, Json Args, const char *Code) {
-    auto Error =
-        evidence(Tools.call("neverd_" + std::string(Operation), Args), true);
+    auto Error = evidence(Tools.call("neverd_" + std::string(Operation), Args),
+                          true, Operation);
     require(Error.at("error").at("code") == Code,
             "Wrong tool failure diagnostic");
     return Error;
@@ -73,14 +83,13 @@ public:
   Json import(std::size_t Index, std::size_t ExpectedArtifacts = 1) {
     const auto Preview = get("web_import_preview", {{"input_index", Index}});
     const auto Other =
-        Reference.execute("web_import_preview",
-                          {{"schema_version", 1}, {"path", Inputs.at(Index)}});
+        reference("web_import_preview",
+                  {{"schema_version", 1}, {"path", Inputs.at(Index)}});
     const auto Commit = get("web_import_commit",
                             {{"preview_token", Preview.at("preview_token")}});
-    require(Commit == Reference.execute(
-                          "web_import_commit",
-                          {{"schema_version", 1},
-                           {"preview_token", Other.at("preview_token")}}),
+    require(Commit == reference("web_import_commit",
+                                {{"schema_version", 1},
+                                 {"preview_token", Other.at("preview_token")}}),
             "MCP publication differs from the backend");
     Revision = Commit.at("revision").get<std::string>();
     same("web_metadata", Json::object());

@@ -16,6 +16,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <string_view>
 
 namespace neverd::mcp::test {
 inline void require(bool Condition, const char *Message) {
@@ -26,9 +28,17 @@ inline void redacted(const Json &Reply) {
   require(Reply.dump().find("CANARY") == std::string::npos,
           "MCP output exposed private evidence");
 }
-inline Json evidence(const Json &Reply, bool Failed = false) {
+inline Json evidence(const Json &Reply, bool Failed = false,
+                     std::string_view Operation = "MCP tool") {
   redacted(Reply);
-  require(Reply.at("isError") == Failed, "Unexpected tool failure state");
+  if (Reply.at("isError") != Failed) {
+    if (Failed)
+      throw std::runtime_error(std::string(Operation) +
+                               " unexpectedly succeeded");
+    const auto &Error = Reply.at("structuredContent").at("error");
+    throw std::runtime_error(std::string(Operation) + " failed in MCP (" +
+                             Error.at("code").get<std::string>() + ")");
+  }
   require(Reply.at("content").size() == 1 &&
               Reply.at("content")[0].at("type") == "text",
           "Missing equivalent JSON text result");
