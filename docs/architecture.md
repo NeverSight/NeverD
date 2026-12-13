@@ -17375,8 +17375,15 @@ Extending the walk keeps earlier operands valid. Starting a new function
 resets the arena and reuses the chunks. The checker rebuilds ordinary
 LowIR operations for the emulator.
 
-An unbudgeted x64 walk can reuse an integer fallthrough already decoded
-and lifted by the same worker on the same image. `X64Templates` compares
+An unbudgeted x64 read shares one table of integer fallthroughs between
+workers and passes on that image. Each bucket offers two slots. A worker
+can claim an empty slot after validating its lift, then publishes the
+completed copy. Published slots stay immutable until all workers join.
+A concurrent reader of a slot still being filled can try the next slot
+or decode locally. A standalone explorer keeps its own table. Bounded
+foreground requests do not allocate one.
+
+`X64Templates` compares
 up to eight bytes, including immediates. A complete encoding of six bytes
 or more can refer to the instruction pointer, so the worker checks decoded
 memory operands before keeping an exact match.
@@ -17394,7 +17401,7 @@ also handles EIP-relative operands, relocations, operations with out-of-line
 inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
-The same worker retains one successful lift for each unprefixed x64 near
+Each worker retains one successful lift for each unprefixed x64 near
 return, relative call, direct jump and conditional jump encoding. Only the
 last operation takes a destination. Rebind it from the new instruction end
 and signed displacement, and decide function ownership and nonreturning

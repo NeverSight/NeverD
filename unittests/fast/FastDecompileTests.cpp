@@ -348,6 +348,49 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
   }
 }
 
+TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
+  // MOV eax,imm32. The immediate's high byte is beyond the index key.
+  // Fill a bucket, then visit a third immediate and both original forms.
+  constexpr uint8_t Code[] = {
+      0xc7, 0xc0, 1, 0, 0, 1, 0xc3, 0xc7, 0xc0, 1, 0, 0, 2, 0xc3,
+      0xc7, 0xc0, 1, 0, 0, 3, 0xc3, 0xc7, 0xc0, 1, 0, 0, 1, 0xc3};
+  constexpr va_t Entries[] = {0x401000, 0x401007, 0x40100e, 0x401015};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = Entries[0];
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::X64Templates::Table Table;
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = std::size(Code);
+  Plain.setReadBudget(&Budget, nullptr);
+  Plain.shareTemplates(Table);
+  EXPECT_FALSE(Table);
+  for (unsigned K : {0, 1, 2, 3, 1, 0, 2}) {
+    SCOPED_TRACE(K);
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareTemplates(Table);
+    ASSERT_TRUE(Table);
+    fast::ExploredFunction A, B;
+    Reader.explore(Entries[K], A);
+    Plain.explore(Entries[K], B);
+    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+    ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+    ASSERT_EQ(A.Instructions.size(), 2u);
+    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+    const auto Actual = A.Ops[A.Instructions.front()];
+    const auto Expected = B.Ops[B.Instructions.front()];
+    ASSERT_EQ(Actual.size(), Expected.size());
+    for (size_t I = 0; I < Actual.size(); ++I)
+      EXPECT_EQ(Actual[I].expand(), Expected[I].expand());
+  }
+}
+
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
   constexpr va_t Entry = 0x401000;
   constexpr va_t Far = Entry + fast::limits::kWalkBitmapBytes;
@@ -3353,6 +3396,13 @@ TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
     Text.insert(Text.end(), std::begin(Code), std::begin(Code) + 4);
     Text.resize(At + 16, 0xcc);
     Functions.emplace_back(0x401000 + At, "copy_" + std::to_string(Copy));
+  }
+  // Different workers can fill the same bucket in either pass.
+  for (unsigned I = 0; I < 24; ++I) {
+    Functions.emplace_back(0x401000 + Text.size(),
+                           "constant_" + std::to_string(I));
+    Text.insert(Text.end(),
+                {0xc7, 0xc0, 1, 0, 0, static_cast<uint8_t>(I % 3), 0xc3});
   }
   Image.Segments.front().Size = Image.Segments.front().FileSz = Text.size();
   Image.Sections.front().Size = Image.Sections.front().FileSz = Text.size();

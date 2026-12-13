@@ -622,10 +622,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                                                EndingCalls.end(), Part.Address);
   };
 
-  // A bounded foreground read should not pay for a whole worker's table.
-  if (Image.Arch == Arch::X64 && !InstructionBudget && !Image.IsRelocatable &&
-      !Templates.enabled())
-    Templates.enable();
+  if (!Templates.enabled())
+    Templates.enable(Image, InstructionBudget);
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     Run.Open = false;
@@ -764,14 +762,14 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           continue;
         }
       }
-      X64Templates::Entry *Slot = nullptr;
+      X64Templates::Entry *Vacant = nullptr;
       uint64_t Word = 0;
       if (Templates.enabled() && Available >= X64Templates::ShortBytes) {
         Word = X64Templates::word(BytesHere, Available);
-        Slot = &Templates.slot(Word);
         int64_t Delta = 0;
-        if (Slot->matches(Word, BytesHere, Available, Delta) &&
-            !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
+        const auto *Slot =
+            Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
+        if (Slot && !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
             !X64Templates::hasFields(Image, Cur, Slot->Size)) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
@@ -1450,10 +1448,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           !X64Templates::hasFields(Image, Cur, Insn.Size))
         Control.remember(DI, Function.Ops[Insn]);
-      if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
+      if (Vacant && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty())
-        X64Templates::remember(*Slot, Word, DI, Function.Ops[Insn]);
+        X64Templates::remember(*Vacant, Word, DI, Function.Ops[Insn]);
       Instructions.push_back(Insn);
       if (!Continues)
         break;

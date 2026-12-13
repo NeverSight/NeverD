@@ -375,6 +375,11 @@ public:
     NoReturnReads = Reads;
   }
 
+  /// Called under the reading's storage lock after setting the budget.
+  void shareTemplates(X64Templates::Table &Table) {
+    Templates.enable(Image, InstructionBudget, &Table);
+  }
+
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled) { Listing = Enabled; }

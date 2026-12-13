@@ -205,11 +205,13 @@ struct Summary {
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
-/// room is handed on; each walk starts empty.
+/// room is handed on; each walk starts empty. The scalar template table
+/// belongs to this reading and outlives both passes.
 class WalkStorage {
 public:
-  ExploredFunction take() {
+  ExploredFunction take(FunctionExplorer &Explorer) {
     std::lock_guard<std::mutex> Hold(Lock);
+    Explorer.shareTemplates(Templates);
     if (Free.empty())
       return ExploredFunction();
     ExploredFunction Kept = std::move(Free.back());
@@ -224,6 +226,7 @@ public:
 
 private:
   std::mutex Lock;
+  X64Templates::Table Templates;
   std::vector<ExploredFunction> Free;
 };
 
@@ -242,14 +245,14 @@ public:
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
-    if (Storage)
-      Function = Storage->take();
     // A code address held as a value may carry the low bits a jump
     // through it clears.
     if (!Entries.empty())
       Values.watch(Entries.front(), Entries.back() | Registers.JumpClears);
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
+    if (Storage)
+      Function = Storage->take(Explorer);
     Explorer.setImportStubs(Names.ImportStubs);
     Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,

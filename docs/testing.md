@@ -16370,6 +16370,11 @@ RIP- and EIP-relative operands, indexed loads, stores with a long displacement,
 zero offsets, extending loads, comparisons, arithmetic with memory on either
 side, shifts, rotates and multiplies. The two walks must also agree
 on refusal of unresolved and truncated fields.
+`SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte` fills a bucket,
+destroys the original explorer and compares every lift against an uncached
+read, including a third immediate with the same key. A budgeted read leaves
+the table unallocated. `WritesTheSameTextForAnyNumberOfWorkers` also visits
+colliding encodings with one, three and eight workers.
 `PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
 selects only the indicated bytes in a table of indices, even when the
 targets are in reverse order. A path around the guard keeps a runtime
