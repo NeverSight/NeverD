@@ -77,13 +77,16 @@ void FunctionGraph::build(const ExploredFunction &Function,
     BlockOf[I] = Jumps && !Insn.LeavesFunction ? Mark(Insn.Target) : UINT32_MAX;
     // Whatever follows an instruction that can send control elsewhere, or
     // does not adjoin the next one, starts a block.
-    if (I + 1 < N && (Insn.Leaves != Transfer::None || Insn.CallNeverReturns ||
-                      Insn.FallsIntoEntry ||
-                      Insn.Address + Insn.Size != Instructions[I + 1].Address))
+    if (I + 1 == N)
+      continue;
+    const va_t End = Insn.Address + Insn.Size;
+    const va_t Next = Instructions[I + 1].Address;
+    if (Insn.Leaves != Transfer::None || Insn.CallNeverReturns ||
+        Insn.FallsIntoEntry || End != Next)
       Leader[I + 1] = 1;
     // The walk admitted two differently prefixed instructions with
     // one common end. Their shared successor starts its own block.
-    if (I + 2 < N && Insn.Address + Insn.Size > Instructions[I + 1].Address)
+    if (End > Next && I + 2 < N)
       Leader[I + 2] = 1;
   }
 

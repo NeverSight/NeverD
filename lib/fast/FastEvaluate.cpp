@@ -1203,6 +1203,17 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       if (Registers.CalleesMayTakeArguments && Registers.StackPointer < 64)
         Extra |= uint64_t(1) << Registers.StackPointer;
     }
+    // Most temporaries use the first few slots of the lifter's per-
+    // instruction storage. Track those by bit and keep all other offsets
+    // verbatim, including unaligned temporaries and delay-slot inputs.
+    const auto TempBit = [](uint64_t Offset) -> uint64_t {
+      const uint64_t Delta = Offset - TmpBase;
+      if (Delta % TmpStride ||
+          Delta / TmpStride >= std::numeric_limits<uint64_t>::digits)
+        return 0;
+      return uint64_t(1) << (Delta / TmpStride);
+    };
+    uint64_t LiveSlots = 0;
     LiveTemps.clear();
     const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
     const size_t First = Function->Ops.offset(Insn);
@@ -1211,10 +1222,15 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
       bool Seen = true;
       if (Op.Output.isTemp()) {
-        const auto Live = llvm::find(LiveTemps, Op.Output.Offset);
-        Seen = Live != LiveTemps.end();
-        if (Seen)
-          LiveTemps.erase(Live);
+        if (const uint64_t Bit = TempBit(Op.Output.Offset)) {
+          Seen = LiveSlots & Bit;
+          LiveSlots &= ~Bit;
+        } else {
+          const auto Live = llvm::find(LiveTemps, Op.Output.Offset);
+          Seen = Live != LiveTemps.end();
+          if (Seen)
+            LiveTemps.erase(Live);
+        }
       } else if (Op.Output.isReg() && Op.Output.Size) {
         uint32_t Cell = UINT32_MAX;
         const uint64_t Writes = outputCells(Registers, Op.Output, Cell);
@@ -1238,7 +1254,9 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       for (uint8_t J = 0; J < Op.NumInputs; ++J) {
         const NdVar &In = Op.Inputs[J];
         if (In.isTemp()) {
-          if (!llvm::is_contained(LiveTemps, In.Offset))
+          if (const uint64_t Bit = TempBit(In.Offset))
+            LiveSlots |= Bit;
+          else if (!llvm::is_contained(LiveTemps, In.Offset))
             LiveTemps.push_back(In.Offset);
         } else if (In.isReg() && In.Offset < FlagBytesEnd &&
                    (In.Offset >= FlagBytesBegin ||

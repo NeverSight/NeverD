@@ -2572,6 +2572,57 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   EXPECT_TRUE(Graph.Preds.empty());
 }
 
+TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
+  const auto Image = win64Caller({0xc3}, 1, "unused.dll", "unused");
+  const auto Registers = fast::registerModel(Image);
+  fast::ExploredFunction Function;
+  Function.Entry = Image.Entry;
+  auto &Insn = Function.Instructions.emplace_back();
+  Insn.Address = Function.Entry;
+  Insn.Size = 1;
+  Insn.Leaves = fast::Transfer::Return;
+
+  // Slots 0 and 64 must be distinct. The temporary between slots 2
+  // and 3 is also live. The first definition of slot 0 is dead.
+  const NdVar First = NdVar::tmp(TmpBase, 8);
+  const NdVar Last = NdVar::tmp(TmpBase + 63 * TmpStride, 8);
+  const NdVar Beyond = NdVar::tmp(TmpBase + 64 * TmpStride, 8);
+  const NdVar Between = NdVar::tmp(TmpBase + 2 * TmpStride + 1, 8);
+  const NdVar Result =
+      NdVar::reg(Registers.cellOffset(Registers.IntegerResult), 8);
+  std::vector<LowOp> Ops;
+  const auto Add = [&](NdVar Out, NdVar Left, NdVar Right) {
+    auto &Op = Ops.emplace_back();
+    Op.Opcode = NdOp::INT_ADD;
+    Op.Output = Out;
+    Op.addInput(Left);
+    Op.addInput(Right);
+  };
+  const NdVar One = NdVar::cst(1, 8);
+  Add(First, One, One);
+  Add(First, One, NdVar::cst(2, 8));
+  Add(Beyond, One, NdVar::cst(3, 8));
+  Add(Between, One, NdVar::cst(4, 8));
+  Add(Last, First, Beyond);
+  Add(Result, Last, Between);
+  Ops.emplace_back().Opcode = NdOp::RETURN;
+  Insn.Count = static_cast<uint32_t>(Ops.size());
+  Function.Ops.append(Insn, Ops);
+
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  fast::BlockEvaluator Evaluator(Registers, Values);
+  std::string Why;
+  ASSERT_TRUE(Evaluator.evaluate(Function, Graph, nullptr, Body, Why)) << Why;
+  EXPECT_EQ(Evaluator.seenOperations(), Ops.size() - 1);
+  ASSERT_EQ(Body.Statements.size(), 1u);
+  const auto Return = Body.operands(Body.Statements.front());
+  ASSERT_FALSE(Return.empty());
+  EXPECT_EQ(Values.asConstant(Return.front()), 12u);
+}
+
 // One execution unit may be split into guarded parts. The retained
 // operations must own all active operands after the lifter starts over.
 TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {

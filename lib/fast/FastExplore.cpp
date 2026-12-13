@@ -1257,10 +1257,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
-  std::sort(Instructions.begin(), Instructions.end(),
-            [](const ExploredInstruction &A, const ExploredInstruction &B) {
-              return A.Address < B.Address;
-            });
+  // A walk that stayed in address order needs only the overlap check.
+  const auto ByAddress = [](const ExploredInstruction &A,
+                            const ExploredInstruction &B) {
+    return A.Address < B.Address;
+  };
+  if (!std::is_sorted(Instructions.begin(), Instructions.end(), ByAddress))
+    std::sort(Instructions.begin(), Instructions.end(), ByAddress);
   for (size_t I = 1; I < Instructions.size(); ++I) {
     const auto &A = Instructions[I - 1];
     const auto &B = Instructions[I];
