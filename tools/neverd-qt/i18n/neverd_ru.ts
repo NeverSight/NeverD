@@ -2248,6 +2248,10 @@
         <translation>Нет элементов</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Закладок пока нет</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Нет результатов</translation>
     </message>
@@ -2976,6 +2980,10 @@ Double-click to go to the declaration.</source>
         <translation>Отметить позицию</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Переименовать закладку</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Описание:</translation>
     </message>
@@ -3054,6 +3062,34 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Expression:</source>
         <translation>Выражение:</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>Вычислить</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Шестнадцатеричное</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Десятичное</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Восьмеричное</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Со знаком</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Копировать: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Скопировано: %1</translation>
     </message>
     <message>
         <source>Hex: %1h

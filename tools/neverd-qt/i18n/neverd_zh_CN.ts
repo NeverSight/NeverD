@@ -2246,6 +2246,10 @@
         <translation>无项目</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>暂无书签</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>无结果</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>标记位置</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>重命名书签</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>描述：</translation>
     </message>
@@ -3042,6 +3050,34 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Expression:</source>
         <translation>表达式：</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>计算</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>十六进制</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>十进制</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>八进制</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>有符号数</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>复制%1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>已复制：%1</translation>
     </message>
     <message>
         <source>Hex: %1h

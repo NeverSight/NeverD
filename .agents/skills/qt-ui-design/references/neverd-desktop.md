@@ -1084,6 +1084,23 @@ replacement and deletion with Cancel as the default.
   filter result and RTL. Neither paging nor disclosure should move the first
   result down or change the selection just to show the statistics.
 
+### Bookmarks and calculator results
+
+- A genuinely empty bookmark list can offer **Mark position**. Use the
+  existing action, its icon and its current shortcut, not a second binding
+  or a fake table row. When room runs out, keep the message. Hide the
+  command as soon as rows arrive; a filter miss is not an empty project.
+- A bookmark's address is context, not part of its editable description.
+  Keep it visible while typing. On a second visit, select the saved name,
+  including literal ampersands or angle brackets. Check both Cancel and
+  updating the name without losing a note.
+- Keep the calculator expression visible and available in full on hover.
+  Align monospace digits, label each representation and name each copy
+  button for that representation. A copy takes only the displayed value;
+  feedback must not move the rows. Use plain text for the error, without
+  stale values. Test a negative signed result, long expressions, RTL, and
+  a detached owner. Run clipboard-writing checks on an isolated display.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should

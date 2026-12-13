@@ -323,6 +323,52 @@ protected:
   }
 };
 
+std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
+                                           bool rename,
+                                           const QString &initial) {
+  QDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("bookmarkDialog"));
+  dialog.setWindowTitle(rename ? MainWindow::tr("Rename bookmark")
+                               : MainWindow::tr("Mark position"));
+  auto *layout = new QVBoxLayout(&dialog);
+  auto *heading = new QHBoxLayout;
+  auto *label = new QLabel(MainWindow::tr("Description:"), &dialog);
+  heading->addWidget(label);
+  heading->addStretch();
+  auto *glyph = new QLabel(&dialog);
+  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+  glyph->setPixmap(icon(QStringLiteral("bookmark")).pixmap(side, side));
+  heading->addWidget(glyph);
+  auto *location = new QLabel(displayAddress(address), &dialog);
+  location->setObjectName(QStringLiteral("bookmarkAddress"));
+  location->setProperty("statusLine", true);
+  location->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  location->setLayoutDirection(Qt::LeftToRight);
+  location->setFont(Theme::defaultCodeFont());
+  heading->addWidget(location);
+  layout->addLayout(heading);
+  auto *field = new QLineEdit(initial, &dialog);
+  field->setObjectName(QStringLiteral("bookmarkDescription"));
+  field->setClearButtonEnabled(true);
+  label->setBuddy(field);
+  field->setAccessibleName(label->text());
+  layout->addWidget(field);
+  auto *buttons = new QDialogButtonBox(
+      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  layout->addWidget(buttons);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
+                   &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
+                   &QDialog::reject);
+  dialog.resize(::neverd::limits::gui_config::kMainWindowInputDialogWidth,
+                dialog.sizeHint().height());
+  field->setFocus();
+  field->selectAll();
+  if (dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  return field->text();
+}
+
 /// Keep an empty filter's feedback outside the model: it is not a command
 /// that Return can activate. The viewport excludes headings and scroll bars.
 QLabel *noResultsLabel(QAbstractItemView &view) {
@@ -1300,6 +1346,8 @@ MainWindow::Dock *MainWindow::chooserDock(ChooserKind kind) {
   choosers_.insert(int(kind), view);
   if (kind == ChooserKind::PatchedBytes)
     connectPatchedBytes(view);
+  if (kind == ChooserKind::Bookmarks)
+    view->offerFirstBookmark(actions_.action(ActionId::EditBookmark));
   connect(view, &ChooserView::activated, this,
           [this](Address address) { navigate(address); });
   auto *dock = makeDock(id, nullptr, view->model().iconName(), view);
@@ -2508,25 +2556,32 @@ void MainWindow::connectActions() {
     const auto address = currentAddress();
     if (!address)
       return;
-    bool ok = false;
-    const auto text = QInputDialog::getText(
-        commandWindow(), tr("Mark position"), tr("Description:"),
-        QLineEdit::Normal, displayAddress(*address), &ok);
-    if (!ok)
+    const auto key = hexAddress(*address);
+    const auto current = std::find_if(
+        bookmarks_.cbegin(), bookmarks_.cend(),
+        [&key](const QJsonValue &value) {
+          return value.toObject().value("address").toString() == key;
+        });
+    const bool rename = current != bookmarks_.cend();
+    const auto initial = rename ? (*current).toObject().value("text").toString()
+                                : displayAddress(*address);
+    const auto epoch = session_.epoch();
+    const auto text =
+        bookmarkDescription(commandWindow(), *address, rename, initial);
+    if (!text || session_.epoch() != epoch)
       return;
-    // Marking a marked address again renames its bookmark.
+    // Use the latest rows: a shared project's bookmarks may have changed
+    // while the dialog was open. Keep any note on the existing bookmark.
     auto rows = bookmarks();
     bool renamed = false;
     for (auto &&value : rows)
-      if (auto row = value.toObject();
-          row.value("address").toString() == hexAddress(*address)) {
-        row.insert(QStringLiteral("text"), text);
+      if (auto row = value.toObject(); row.value("address").toString() == key) {
+        row.insert(QStringLiteral("text"), *text);
         value = row;
         renamed = true;
       }
     if (!renamed)
-      rows.append(
-          QJsonObject{{"address", hexAddress(*address)}, {"text", text}});
+      rows.append(QJsonObject{{"address", key}, {"text", *text}});
     setBookmarks(rows);
   });
 
@@ -4708,45 +4763,6 @@ void MainWindow::stepFunction(bool forward) {
           }
         }
       });
-}
-
-void MainWindow::showCalculator() {
-  const QPointer<QWidget> owner = commandView();
-  const auto epoch = session_.epoch();
-  const auto base = currentAddress();
-  auto *input = new QInputDialog(owner);
-  input->setObjectName(QStringLiteral("calculatorDialog"));
-  input->setWindowTitle(tr("Evaluate expression"));
-  input->setLabelText(tr("Expression:"));
-  input->setInputMode(QInputDialog::TextInput);
-  connect(input, &QDialog::accepted, this, [this, input, owner, epoch, base] {
-    const auto text = input->textValue();
-    if (text.trimmed().isEmpty() || !owner || session_.epoch() != epoch)
-      return;
-    resolveExpression(
-        session_, this, text, base,
-        [this, owner, epoch](std::optional<Address> value,
-                             const QString &error) {
-          if (!owner || session_.epoch() != epoch)
-            return;
-          const QString result =
-              value ? tr("Hex: %1h\nDecimal: %2\nOctal: %3\nSigned: %4")
-                          .arg(displayAddress(*value))
-                          .arg(*value)
-                          .arg(QString::number(*value, 8))
-                          .arg(qint64(*value))
-                    : error;
-          auto *dialog = new QMessageBox(
-              value ? QMessageBox::Information : QMessageBox::Warning,
-              tr("Evaluate expression"), result, QMessageBox::Ok, owner);
-          dialog->setObjectName(QStringLiteral("calculatorResultDialog"));
-          showModelessDialog(dialog, owner, &session_);
-          if (value)
-            output_->append(
-                result.split(QLatin1Char('\n')).join(QStringLiteral("  ")), 0);
-        });
-  });
-  showModelessDialog(input, owner, &session_);
 }
 
 void MainWindow::showAbout() {

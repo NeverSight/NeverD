@@ -147,6 +147,7 @@
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <kddockwidgets/qtwidgets/views/TabBar.h>
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
+#include <limits>
 #include <memory>
 
 using namespace neverd::gui;
@@ -2712,9 +2713,9 @@ private slots:
       } else {
         inspect.stop();
         if (calculator) {
-          auto *result = qobject_cast<QMessageBox *>(dialog);
+          auto *result = dialog->findChild<QLabel *>("calculatorValueDecimal");
           QVERIFY(result);
-          QVERIFY(result->text().contains(QStringLiteral("Decimal: 16")));
+          QCOMPARE(result->text(), QStringLiteral("16"));
         }
       }
     });
@@ -21173,9 +21174,13 @@ private slots:
     QTimer answer;
     bool accepted = false;
     connect(&answer, &QTimer::timeout, &answer, [&] {
-      if (auto *dialog =
-              qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
-        dialog->setTextValue(text);
+      if (auto *dialog = visibleDialog("bookmarkDialog")) {
+        auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
+        if (!field) {
+          dialog->reject();
+          return;
+        }
+        field->setText(text);
         accepted = true;
         dialog->accept();
       }
@@ -21201,6 +21206,112 @@ private slots:
     if (!QTest::qWaitFor([&] { return read; }, OpenTimeoutMs))
       return QStringLiteral("(no reply)");
     return comment;
+  }
+
+  void calculatorKeepsTheExpressionAndCopiesOneValue() {
+    Workbench bench;
+    const auto evaluate = [&](const QString &text) {
+      bench.action(ActionId::ViewCalculator)->trigger();
+      auto *input =
+          qobject_cast<QInputDialog *>(visibleDialog("calculatorDialog"));
+      QVERIFY(input);
+      auto *edit = input->findChild<QLineEdit *>("calculatorInput");
+      QVERIFY(edit && edit->isClearButtonEnabled());
+      edit->setText(text);
+      input->accept();
+    };
+    const auto expression = QStringLiteral("0xFFFFFFFFFFFFFFFF");
+    evaluate(expression);
+    QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
+    auto *dialog = visibleDialog("calculatorResultDialog");
+    QVERIFY(!dialog->isModal());
+    auto *formula = dialog->findChild<QLabel *>("calculatorExpression");
+    QVERIFY(formula);
+    QCOMPARE(formula->accessibleName(), expression);
+    auto *feedback = dialog->findChild<QLabel *>("calculatorFeedback");
+    QVERIFY(feedback && feedback->text().isEmpty());
+    const auto maximum = std::numeric_limits<quint64>::max();
+    int right = -1;
+    const auto check = [&](const QString &id, const QString &value) {
+      auto *label = dialog->findChild<QLabel *>("calculatorValue" + id);
+      auto *copy = dialog->findChild<QToolButton *>("calculatorCopy" + id);
+      QVERIFY(label && copy && !copy->accessibleName().isEmpty());
+      QCOMPARE(label->text(), value);
+      if (right < 0)
+        right = label->geometry().right();
+      QCOMPARE(label->geometry().right(), right);
+      QVERIFY(!copy->geometry().intersects(label->geometry()));
+      QTest::keyClick(copy, Qt::Key_Space);
+      QCOMPARE(clipboardText(), value);
+      QVERIFY(feedback->accessibleName().contains(value));
+      QVERIFY(dialog->isVisible());
+    };
+    check("Hex", "FFFFFFFFFFFFFFFFh");
+    check("Decimal", QString::number(maximum));
+    check("Octal", QString::number(maximum, 8));
+    check("Signed", "-1");
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output);
+    QTRY_VERIFY(output->findChild<QPlainTextEdit *>()->toPlainText().contains(
+        "Decimal: 18446744073709551615"));
+    dialog->reject();
+
+    evaluate("1 / 0");
+    QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
+    dialog = visibleDialog("calculatorResultDialog");
+    auto *error = dialog->findChild<QLabel *>("calculatorError");
+    QVERIFY(error && !error->text().isEmpty());
+    QCOMPARE(error->textFormat(), Qt::PlainText);
+    QVERIFY(!dialog->findChild<QToolButton *>("calculatorCopyHex"));
+    dialog->reject();
+  }
+
+  void emptyBookmarksOfferTheMarkCommandAndKeepTheName() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "bookmark.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *view = bench.window->disassembly();
+    QTRY_VERIFY(view->currentItem());
+    const auto here = displayAddress(*view->currentItem());
+    bench.action(ActionId::ViewBookmarks)->trigger();
+    QTRY_VERIFY(bench.window->findChild<QToolButton *>("bookmarkFirst"));
+    auto *button = bench.window->findChild<QToolButton *>("bookmarkFirst");
+    QTRY_VERIFY(button->isVisible() && button->isEnabled());
+    auto *mark = bench.action(ActionId::EditBookmark);
+    QCOMPARE(button->defaultAction(), mark);
+    QVERIFY(!button->accessibleName().isEmpty());
+    QVERIFY(button->text().contains(
+        mark->shortcut().toString(QKeySequence::NativeText)));
+    const QString description = QStringLiteral("Entry & <start>");
+    for (const bool rename : {false, true}) {
+      bool inspected = false;
+      QTimer lifetime;
+      QTimer::singleShot(0, &lifetime, [&] {
+        auto *dialog = visibleDialog("bookmarkDialog");
+        QVERIFY(dialog);
+        auto close = qScopeGuard([&] { dialog->reject(); });
+        auto *label = dialog->findChild<QLabel *>("bookmarkAddress");
+        auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
+        QVERIFY(label && field);
+        QCOMPARE(label->text(), here);
+        QCOMPARE(field->selectedText(), rename ? description : here);
+        field->setText(rename ? QStringLiteral("Discarded") : description);
+        inspected = true;
+        if (!rename) {
+          close.dismiss();
+          dialog->accept();
+        }
+      });
+      if (rename)
+        mark->trigger();
+      else
+        QTest::keyClick(button, Qt::Key_Space);
+      QVERIFY(inspected);
+      QVERIFY(!button->isVisible());
+      QCOMPARE(bookmarkTexts(bench), QStringList{description});
+    }
   }
 
   void projectFilesTravelWithTheBinary() {

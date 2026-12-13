@@ -924,6 +924,12 @@ stays in the field. Cross references (X, Ctrl+X, Ctrl+J) list call
 (`p`), jump (`j`), read (`r`), write (`w`) and offset (`o`) references from the
 worker's reference index.
 
+In **Bookmarks**, the empty list offers **Mark position** with its current
+shortcut (Alt+M by default). The address stays beside the description as
+you type. Mark the same address again to edit the existing description.
+Cancel keeps it; confirming updates the same bookmark without replacing
+its note.
+
 Quick filters show waiting, loading/searching, sorting, elapsed time, result
 count, no-results and error states beside the filter. The progress strip shows
 scanned rows when the worker knows a total; otherwise it animates. **Cancel**
@@ -1230,6 +1236,13 @@ disassembly line's `segment:address` prefix, with either button, selects that
 word: the segment name or the address. A prefix word copies only once a click
 selects it. A drag still selects characters, and a right click inside a
 selection keeps it.
+
+**View → Calculator** (`?`) keeps your expression above its results.
+Copy hexadecimal, decimal, octal or signed decimal separately with the
+button next to the number. The copy contains only the displayed value,
+including the trailing `h` for hexadecimal. The result stays open and
+Output keeps all four representations. If evaluation fails, the expression
+and the reason appear together instead of a set of values.
 
 Export previews, Find, shortcut help, calculator results, connection and tool
 schema information, and the Pathfinder, type-library and comparison counterpart

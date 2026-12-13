@@ -2247,6 +2247,10 @@
         <translation>Keine Einträge</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Noch keine Lesezeichen</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Keine Ergebnisse</translation>
     </message>
@@ -2970,6 +2974,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Position markieren</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Lesezeichen umbenennen</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Beschreibung:</translation>
     </message>
@@ -3048,6 +3056,34 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
     <message>
         <source>Expression:</source>
         <translation>Ausdruck:</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>Berechnen</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Hexadezimal</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Dezimal</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Oktal</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Mit Vorzeichen</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Kopieren: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Kopiert: %1</translation>
     </message>
     <message>
         <source>Hex: %1h

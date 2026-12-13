@@ -2247,6 +2247,10 @@
         <translation>Aucun élément</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Aucun signet pour le moment</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Aucun résultat</translation>
     </message>
@@ -2970,6 +2974,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Marquer la position</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Renommer le signet</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Description :</translation>
     </message>
@@ -3048,6 +3056,34 @@ Double-cliquez pour aller à la déclaration.</translation>
     <message>
         <source>Expression:</source>
         <translation>Expression :</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>Calculer</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Hexadécimal</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Décimal</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Octal</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Signé</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Copier : %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Copié : %1</translation>
     </message>
     <message>
         <source>Hex: %1h

@@ -2246,6 +2246,10 @@
         <translation>항목 없음</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>아직 북마크가 없습니다</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>결과 없음</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>책갈피 추가</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>북마크 이름 바꾸기</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>설명:</translation>
     </message>
@@ -3042,6 +3050,34 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Expression:</source>
         <translation>식:</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>계산</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>16진수</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>10진수</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>8진수</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>부호 있는 정수</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>%1 복사</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>복사됨: %1</translation>
     </message>
     <message>
         <source>Hex: %1h

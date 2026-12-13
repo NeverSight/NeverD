@@ -2246,6 +2246,10 @@
         <translation>項目なし</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>ブックマークはまだありません</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>結果なし</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>位置をマーク</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>ブックマークの名前を変更</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>説明：</translation>
     </message>
@@ -3042,6 +3050,34 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Expression:</source>
         <translation>式：</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>計算</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>16 進数</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>10 進数</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>8 進数</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>符号付き整数</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>%1をコピー</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>コピーしました: %1</translation>
     </message>
     <message>
         <source>Hex: %1h

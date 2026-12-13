@@ -2251,6 +2251,10 @@
         <translation>لا توجد عناصر</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>لا توجد إشارات مرجعية بعد</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>لا توجد نتائج</translation>
     </message>
@@ -2994,6 +2998,10 @@ Double-click to go to the declaration.</source>
         <translation>وضع علامة على الموضع</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>إعادة تسمية الإشارة المرجعية</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>الوصف:</translation>
     </message>
@@ -3072,6 +3080,34 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Expression:</source>
         <translation>التعبير:</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>احسب</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>ست عشري</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>عشري</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>ثماني</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>بإشارة</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>نسخ: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>تم النسخ: %1</translation>
     </message>
     <message>
         <source>Hex: %1h

@@ -2247,6 +2247,10 @@
         <translation>No items</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>No bookmarks yet</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>No results</translation>
     </message>
@@ -2970,6 +2974,10 @@ Double-click to go to the declaration.</translation>
         <translation>Mark position</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Rename bookmark</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Description:</translation>
     </message>
@@ -3048,6 +3056,34 @@ Double-click to go to the declaration.</translation>
     <message>
         <source>Expression:</source>
         <translation>Expression:</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>Calculate</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Hexadecimal</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Decimal</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Octal</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Signed</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Copy %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Copied: %1</translation>
     </message>
     <message>
         <source>Hex: %1h

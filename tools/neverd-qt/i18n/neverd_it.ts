@@ -2247,6 +2247,10 @@
         <translation>Nessun elemento</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Ancora nessun segnalibro</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Nessun risultato</translation>
     </message>
@@ -2970,6 +2974,10 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Segna posizione</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Rinomina segnalibro</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Descrizione:</translation>
     </message>
@@ -3048,6 +3056,34 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     <message>
         <source>Expression:</source>
         <translation>Espressione:</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>Calcola</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Esadecimale</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Decimale</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Ottale</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Con segno</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Copia: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Copiato: %1</translation>
     </message>
     <message>
         <source>Hex: %1h
