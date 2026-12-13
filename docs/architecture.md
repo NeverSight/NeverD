@@ -17073,11 +17073,13 @@ stack to recover.
 Otherwise a stack address carries both an offset and the last call of
 unknown effect in its chain. A return, join or loop constrains the
 difference between two cumulative cleanup amounts. The evaluator solves
-single unknowns and zero sums first. If these rules stall, it closes
-the bounds on pairs of cumulative amounts for up to
-`kMaxCoupledStackCalls` unknowns. Each cleanup lies between zero and the
-largest whole-word return immediate. Only matching lower and upper bounds
-give a new cleanup fact. The evaluator retries with each such fact.
+single unknowns and zero sums first. When these rules stall, it finds
+a feasible set of cumulative amounts by propagating lower bounds. Each
+cleanup lies between zero and the largest whole-word return immediate.
+The evaluator uses tight constraints in both directions to identify the
+differences that are fixed in every solution. It retries with only those
+facts. Storage grows linearly with calls and constraints. The work limit
+`kMaxStackConstraintVisits` bounds repeated visits to them.
 
 A contradictory system still fails. A feasible but ambiguous system may
 produce a partial listing. Each unresolved call gets a note, and an
@@ -17088,9 +17090,9 @@ aliased stores and saves. An aligned stack with no entry-relative offset
 can start such a chain, but cannot prove a return or join. When a direct
 jump or fallthrough reaches another entry with an unknown stack argument
 area, the listing retains the transfer and its live registers. It supplies
-no inferred arguments. A conditional branch with an unresolved fallthrough
-still fails. Summaries and checks require a unique amount for every
-observable cleanup.
+no inferred arguments. A conditional fallthrough to another entry keeps
+its own guard, separate from the taken edge. Summaries and checks require
+a unique amount for every observable cleanup.
 
 When a return cannot locate its stack pointer relative to entry, the
 callee supplies no cleanup fact. Its caller can still retain a symbolic

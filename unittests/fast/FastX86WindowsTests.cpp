@@ -566,6 +566,52 @@ TEST(FastX86Windows, CouplesReturnConstraintsWithoutSplittingAnUnknownSum) {
   }
 }
 
+TEST(FastX86Windows, ChecksLongChainsWithoutChoosingAnArbitraryCleanup) {
+  // SUB ESP,amount / 40 indirect calls / RET. The total is known.
+  const auto Read = [](uint32_t Amount) {
+    std::vector<uint8_t> Bytes{0x81,
+                               0xec,
+                               static_cast<uint8_t>(Amount),
+                               static_cast<uint8_t>(Amount >> 8),
+                               static_cast<uint8_t>(Amount >> 16),
+                               static_cast<uint8_t>(Amount >> 24)};
+    for (unsigned I = 0; I < 40; ++I)
+      Bytes.insert(Bytes.end(), {0xff, 0xd0});
+    Bytes.push_back(0xc3);
+    return fasttest::decompile(stackFixture(Bytes), {{Text, "nd_fixture_16"}});
+  };
+  const auto Open = Read(4);
+  EXPECT_NE(Open.find("Partial listings: 1"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("stack pointer kept symbolic"), std::string::npos)
+      << Open;
+  constexpr uint32_t All = 40 * 65532;
+  const auto Fixed = Read(All);
+  EXPECT_FALSE(leftOut(Fixed, "nd_fixture_16")) << Fixed;
+  EXPECT_EQ(Fixed.find("stack cleanup unknown"), std::string::npos) << Fixed;
+  const auto Excess = Read(All + 4);
+  EXPECT_TRUE(leftOut(Excess, "nd_fixture_16")) << Excess;
+  EXPECT_NE(Excess.find("take off the stack does not"), std::string::npos)
+      << Excess;
+}
+
+TEST(FastX86Windows, SeparatesTheTwoExitsAfterAnUnplacedCall) {
+  // PUSH 7 / CALL EAX / TEST EAX,EAX / JZ to the second entry.
+  const auto Image =
+      stackFixture({0x6a, 7, 0xff, 0xd0, 0x85, 0xc0, 0x74, 1, 0xc3, 0xc3});
+  const auto Output = fasttest::decompile(Image, {{Text, "nd_fixture_17"},
+                                                  {Text + 8, "nd_fixture_18"},
+                                                  {Text + 9, "nd_fixture_19"}});
+  const auto F = functionText(Output, "nd_fixture_17");
+  const auto Test = F.find("if (");
+  const auto Fall = F.find("goto nd_fixture_18;");
+  const auto Taken = F.find("goto nd_fixture_19;");
+  EXPECT_LT(Test, Fall) << Output;
+  EXPECT_LT(Fall, Taken) << Output;
+  EXPECT_NE(Taken, std::string::npos) << Output;
+  EXPECT_NE(F.find("stack pointer kept symbolic"), std::string::npos) << Output;
+  EXPECT_EQ(F.find("return "), std::string::npos) << Output;
+}
+
 // A routine that returns with the stack pointer moved, as one that makes
 // its caller's frame does, is left out, and a call of it moves its
 // caller's stack pointer by what is not known: a caller whose frame

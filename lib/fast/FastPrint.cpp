@@ -2138,6 +2138,12 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
   }
 }
 
+void FunctionPrinter::symbolicTransfer(const Statement &S) {
+  Out->append("goto ");
+  callee(S);
+  Out->append("; // stack cleanup unknown, transfer not followed\n");
+}
+
 void FunctionPrinter::callee(const Statement &S) {
   if (S.A != NoValue) {
     // Without a mask the machine applies to the address anyway.
@@ -2767,6 +2773,11 @@ const Statement *FunctionPrinter::endOf(uint32_t Id) const {
     return nullptr;
   const llvm::ArrayRef<Statement> Statements =
       Body->statements(Body->Blocks[Id]);
+  // A symbolic fallthrough keeps the branch as the block terminator.
+  if (Statements.size() >= 2 &&
+      Statements.back().PrintedCleanup == Statement::Cleanup::Symbolic &&
+      Statements[Statements.size() - 2].Kind == StatementKind::Branch)
+    return &Statements[Statements.size() - 2];
   for (size_t Back = 1; Back <= 2 && Back <= Statements.size(); ++Back) {
     const Statement &S = Statements[Statements.size() - Back];
     if (S.Kind == StatementKind::Branch ||
@@ -3067,8 +3078,7 @@ bool FunctionPrinter::arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next) {
 bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   const Block &G = Graph->Blocks[X];
   Arm Then = armOf(X, G.Taken, Next);
-  // The other way runs into the next function when the block says so,
-  // which its last statement already wrote.
+  // A fallthrough into another function has no local successor.
   Arm Else = G.Next == NoBlock ? Arm::None : armOf(X, G.Next, Next);
   // A way that only passes blocks that write nothing, which nothing else
   // leads to, on to where the choice goes on is no arm: control runs off
@@ -3128,6 +3138,16 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  if (Else == Arm::None) {
+    const Statement &Last = Body->statements(Body->Blocks[X]).back();
+    if (Last.PrintedCleanup == Statement::Cleanup::Symbolic) {
+      If(true);
+      Done();
+      if (!Dry)
+        symbolicTransfer(Last);
+      return arm(Then, X, G.Taken, Next);
+    }
+  }
   if (Then == Arm::Falls && (Else == Arm::Falls || Else == Arm::None)) {
     Done();
     return Else == Arm::Falls || Then == Arm::Falls;
@@ -3313,9 +3333,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append(". Further path not followed.\n");
           }
         } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
-          Out->append("goto ");
-          callee(*End);
-          Out->append("; // stack cleanup unknown, transfer not followed\n");
+          symbolicTransfer(*End);
         } else if (End->Jump == JumpKind::Tail) {
           if (!Flow->returnsNothing())
             Out->append("return ");

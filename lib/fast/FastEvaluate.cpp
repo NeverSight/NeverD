@@ -21,6 +21,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
+#include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -2502,8 +2503,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
       Why = Refusal;
       return false;
     }
-    if (!Found && (B.Equations.empty() ||
-                   B.Unknowns.size() <= limits::kMaxCoupledStackCalls)) {
+    if (!Found) {
       if (!B.Equations.empty() && !solveCoupledEffects(Found)) {
         Why = Refusal;
         return false;
@@ -2531,19 +2531,14 @@ void BlockEvaluator::equate(Value A, Value B) {
   E.Left = Values.stackAfter(A);
   E.Right = Values.stackAfter(B);
   E.Sum = Values.stackOffset(B) - Values.stackOffset(A);
-  const auto Count = [&](uint32_t After, int32_t Way) {
-    for (; After != 0; After = Body->Unknowns[After - 1].Before) {
-      const auto Term = llvm::find_if(
-          E.Terms, [&](const auto &Known) { return Known.first == After; });
-      if (Term == E.Terms.end())
-        E.Terms.push_back({After, Way});
-      else
-        Term->second += Way;
-    }
-  };
-  Count(E.Left, 1);
-  Count(E.Right, -1);
-  llvm::erase_if(E.Terms, [](const auto &Term) { return Term.second == 0; });
+  // Each call refers to an earlier prefix. Peel off the newer end
+  // until the chains meet. Their common prefix cancels in full.
+  uint32_t Left = E.Left, Right = E.Right;
+  while (Left != Right) {
+    uint32_t &Later = Left > Right ? Left : Right;
+    E.Terms.emplace_back(Later, Left > Right ? 1 : -1);
+    Later = Body->Unknowns[Later - 1].Before;
+  }
   Body->Equations.push_back(std::move(E));
 }
 
@@ -2643,8 +2638,8 @@ bool BlockEvaluator::solveStackEffects(bool &Found) {
 bool BlockEvaluator::listUnknownEffects() {
   // A jump with an unplaced argument area still has a known destination.
   // Retain its live machine state as for any open transfer. Do not issue
-  // a call with assumed parameters. A conditional branch and its fallthrough
-  // must remain separate, so never replace that block's terminator here.
+  // a call with assumed parameters. A fallthrough after a conditional
+  // branch is a separate statement and keeps the original predicate.
   for (Statement &S : Body->Statements) {
     if (S.Kind != StatementKind::TailCall && S.Kind != StatementKind::RunsInto)
       continue;
@@ -2653,10 +2648,6 @@ bool BlockEvaluator::listUnknownEffects() {
       return false;
     if (Values.isStack(Args[Args.size() - S.StackArguments - 1]))
       continue;
-    const Block &B = Graph->Blocks[S.Block];
-    if (Function->Instructions[B.First + B.Count - 1].Leaves ==
-        Transfer::ConditionalJump)
-      return false;
     S.Kind = StatementKind::ComputedJump;
     S.Jump = JumpKind::Runtime;
     S.PrintedCleanup = Statement::Cleanup::Symbolic;
@@ -2674,54 +2665,80 @@ bool BlockEvaluator::listUnknownEffects() {
 }
 
 bool BlockEvaluator::solveCoupledEffects(bool &Found) {
-  // P[i] counts the words removed along the chain ending at call i.
-  // A return or join fixes P[left] - P[right]. Each individual removal
-  // P[i] - P[before] is a nonnegative whole number of words.
+  // P[i] is the cumulative cleanup in words along the chain ending at
+  // call i. A join fixes P[left] - P[right]. Each call adds between zero
+  // and the largest whole-word return immediate to its predecessor.
   const auto &Calls = Body->Unknowns;
   const unsigned Word = Registers.AddressBytes;
   const int64_t Max = std::numeric_limits<uint16_t>::max() / Word;
   const size_t N = Calls.size() + 1;
-  // Every prefix reaches zero in fewer than N steps. Use that bound
-  // instead of an infinite sentinel so all path sums fit.
-  const int64_t Limit = Max * static_cast<int64_t>(N);
-  llvm::SmallVector<int64_t, 16> Bounds(N * N, Limit);
-  const auto Upper = [&](size_t I, size_t J) -> int64_t & {
-    return Bounds[I * N + J];
-  };
-  for (size_t I = 0; I < N; ++I)
-    Upper(I, I) = 0;
-  for (size_t I = 1; I < N; ++I) {
-    const size_t Before = Calls[I - 1].Before;
-    Upper(I, Before) = Max;
-    Upper(Before, I) = 0;
-  }
+  const int64_t Limit = Max * static_cast<int64_t>(Calls.size());
   const auto Conflict = [&] {
     return fail("what the calls including the one at " + hex(Calls.front().At) +
                 " take off the stack does not bring the stack pointer to "
                 "one place where its paths meet or it returns");
   };
-  for (const StackEquation &E : Body->Equations) {
-    const int64_t Words = E.Sum / Word;
-    if (E.Sum % Word || Words < -Limit || Words > Limit)
+  for (const StackEquation &E : Body->Equations)
+    if (E.Sum % Word || E.Sum / Word < -Limit || E.Sum / Word > Limit)
       return Conflict();
-    Upper(E.Left, E.Right) = std::min(Upper(E.Left, E.Right), Words);
-    Upper(E.Right, E.Left) = std::min(Upper(E.Right, E.Left), -Words);
+
+  // Find one feasible assignment by relaxing lower bounds. Calls are
+  // numbered after their predecessors, so two linear walks propagate
+  // both bounds across an entire chain. A change on pass N proves a
+  // positive cycle. Charge actual visits even for a very sparse graph.
+  llvm::SmallVector<int64_t, 16> P(N, 0);
+  const size_t Cost = Calls.size() + Body->Equations.size();
+  size_t Budget = limits::kMaxStackConstraintVisits;
+  for (size_t Pass = 1;; ++Pass) {
+    if (Cost > Budget)
+      return fail("the stack cleanup constraints exceed the work limit");
+    Budget -= Cost;
+    bool Changed = false;
+    const auto Raise = [&](size_t I, int64_t Lower) {
+      if (P[I] < Lower) {
+        P[I] = Lower;
+        Changed = true;
+      }
+    };
+    for (const StackEquation &E : Body->Equations) {
+      const int64_t Words = E.Sum / Word;
+      Raise(E.Left, P[E.Right] + Words);
+      Raise(E.Right, P[E.Left] - Words);
+    }
+    for (size_t I = 1; I < N; ++I)
+      Raise(I, P[Calls[I - 1].Before]);
+    for (size_t I = Calls.size(); I; --I)
+      Raise(Calls[I - 1].Before, P[I] - Max);
+    if (!Changed)
+      break;
+    if (Pass == N || P[0] != 0)
+      return Conflict();
   }
-  // The shortest path is the tightest upper bound on a difference. A
-  // negative cycle contradicts the equations. Publish only exact amounts.
-  for (size_t K = 0; K < N; ++K) {
-    if (Upper(K, K) < 0)
-      return Conflict();
-    for (size_t I = 0; I < N; ++I)
-      for (size_t J = 0; J < N; ++J)
-        Upper(I, J) = std::min(Upper(I, J), Upper(I, K) + Upper(K, J));
+
+  // Only tight bounds can force a difference. A path of tight bounds
+  // gives one inequality on that difference, a path back the other.
+  // Publish exactly the pairs connected in both directions. The actual
+  // assignment above is never used to guess an ambiguous amount.
+  std::vector<std::vector<size_t>> Tight(N);
+  for (const StackEquation &E : Body->Equations) {
+    Tight[E.Left].push_back(E.Right);
+    Tight[E.Right].push_back(E.Left);
   }
   for (size_t I = 1; I < N; ++I) {
+    const size_t Before = Calls[I - 1].Before;
+    if (P[I] == P[Before])
+      Tight[Before].push_back(I);
+    if (P[I] == P[Before] + Max)
+      Tight[I].push_back(Before);
+  }
+  const auto Component = stronglyConnectedComponents(Tight);
+  for (size_t I = 1; I < N; ++I) {
     const auto &Call = Calls[I - 1];
-    const int64_t Words = Upper(I, Call.Before);
-    if (Words == -Upper(Call.Before, I))
+    if (Component[I] == Component[Call.Before]) {
+      const int64_t Words = P[I] - P[Call.Before];
       Found |=
           TookOff.try_emplace(Call.At, static_cast<int>(Words * Word)).second;
+    }
   }
   return true;
 }

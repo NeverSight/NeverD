@@ -16606,17 +16606,19 @@ individual calls, and call-relative addresses from fixed frame slots.
 A dynamically aligned stack needs an independent restore before return.
 The listing retains uncertain accesses with a note and the strict walk
 rejects them. A transfer to another entry preserves the target without
-inferring a call contract. Tests also cover unknown runtime targets,
-contradictory cleanup and recursive callees. Two identical callers check
-the difference between an unplaced return and a known displacement.
+inferring a call contract. A conditional fallthrough to an entry keeps
+both destinations. A chain of forty calls covers feasible, uniquely
+determined and excessive cleanup totals. Tests also cover unknown runtime
+targets, contradictory cleanup and recursive callees. Two identical callers
+check the difference between an unplaced return and a known displacement.
 
-The suite also covers a function of 32-bit structured exception handling whose `__finally` body, which it
-calls itself, and a filter lie among its code, read without walking either
-as a path of its own; one whose `__except` body puts back the stack pointer
-the function saved and calls a routine nothing is known of, read with the
-frame the runtime enters it with, and its filter read as a function of its
-own; and a call whose caller releases the word it pushed for it right
-after, read as leaving its arguments.
+The 32-bit structured exception handling cases cover a function with
+its own `__finally` handler and a filter in the same code range. Neither
+is walked as an ordinary path of that function. An `__except` handler
+starts with the runtime frame and restores the saved stack pointer.
+Its filter is read separately. Another test covers a caller that releases
+one word immediately after the call.
+
 The Win64 cases in `FastX86WindowsTests.cpp` compare every configured
 kernel and user declaration against direct header lookup. They cover
 conflicting native service signatures, missing types and indirect results.

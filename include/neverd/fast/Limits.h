@@ -149,9 +149,9 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80;
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
-/// Prefix differences use a quadratic table and a cubic closure only
-/// after the linear cleanup rules stall on a coupled system.
-inline constexpr unsigned kMaxCoupledStackCalls = 32;
+/// Bound the number of call and equation pairs visited across rounds
+/// when the linear stack cleanup rules leave coupled amounts.
+inline constexpr size_t kMaxStackConstraintVisits = size_t{1} << 20;
 /// Blocks followed past a call to find whether what comes after it reads a
 /// floating value the call left on x87's register stack. A compiler uses
 /// the value within a few blocks of the call; a path still unread past
