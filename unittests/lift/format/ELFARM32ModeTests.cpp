@@ -1578,6 +1578,8 @@ scale_floor:
       // Avoid passing a host pointer through a 32-bit guest register.
       std::ofstream(Harness) << R"(
 #define _GNU_SOURCE 1
+// The Windows UCRT also declares atof through math.h.
+#include <math.h>
 #include <stdlib.h>
 #undef atof
 #define atof(s) (0x1.2345681234567p0)
