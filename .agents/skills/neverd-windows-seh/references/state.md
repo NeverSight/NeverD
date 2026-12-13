@@ -3,6 +3,33 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows ARM64 callback and unwind arguments (2026-12-13)
+
+Against `c65c28b967`, the 66 omitted LLVM C bodies in the 384-image
+Windows sweep came from 57 ARM64 images. In each optimization mode, 54
+callers had unbound callback addresses and 12 outlined routines passed
+another function's block to the runtime. The 54 diagnostics are included
+in the 66 omissions. The sweep now emits all 66 bodies and identifies 80
+additional callback entries in both C views. The 48 ARM32 images did not
+change.
+
+For a linked ARM64 image, check an uninterrupted argument setup in a
+complete primary unwind range, a separate entry and a callable exit.
+Whole-image source can name that entry. A single-function view keeps
+the original VA. For a local unwind, require the runtime import, decoded
+block and parent range to agree before printing a parent-relative PC.
+Six of the 12 standalone routines read X25 or X27. Expose that input
+only in source when no live scope or ordinary call supplies an ABI.
+Do not infer a parent frame offset or authorize a native transfer.
+
+Recheck WindowsEHModesCorpus.Arm64*, ARMSourceFrames.* and
+AArch64FunctionDiscovery.*. Under QEMU user mode the 80 LLVM C leaves
+ran with and without optimization. The 12 outlined bodies ran in both
+views, both selection modes and both optimization modes with two input
+states. A recording stand-in checked the arguments to _local_unwind.
+These checks cover the emitted computations. The Windows guest run
+below covers operating-system dispatch of the original programs.
+
 ## Windows ARM32 dispatch and conditional reads (2026-12-13)
 
 The original MSVC programs ran under Windows 10 ARM64 19045.2006 in
