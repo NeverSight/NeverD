@@ -596,14 +596,15 @@ TEST(MachineInstructionText, AArch64SystemOperandsReadAsListed) {
 }
 
 /// HighC of one AArch64 or ARM function that calls \p Id with \p Operand.
-std::string highC(Arch TheArch, Intrinsic Id, uint64_t Operand,
-                  uint16_t Bytes) {
+std::string highC(Arch TheArch, Intrinsic Id, uint64_t Operand, uint16_t Bytes,
+                  bool DoesNotReturn = false) {
   HighFunc Func;
   Func.Name = "f";
   Func.ReturnType = NdType::makeVoid();
   auto Call =
       HighExpr::makeCall("", 0x1000, {HighExpr::makeConst(Operand, Bytes)});
   Call->IntrinsicId = Id;
+  Call->DoesNotReturn = DoesNotReturn;
   Call->Type = NdType::makeVoid();
   HighStmt Statement;
   Statement.Kind = StmtKind::Call;
@@ -648,6 +649,12 @@ TEST(MachineInstructionText, HighCPrintsTheInstruction) {
   EXPECT_NE(C.find("__asm__ volatile(\"udf #0xFE\" ::: \"memory\")"),
             std::string::npos)
       << C;
+  for (bool Terminal : {false, true}) {
+    C = highC(Arch::ARM, Intrinsic::ArmUdf, 0xFB, 2, Terminal);
+    EXPECT_NE(C.find("udf #0xFB"), std::string::npos) << C;
+    EXPECT_EQ(C.find("__builtin_unreachable()") != std::string::npos, Terminal)
+        << C;
+  }
   C = highC(Arch::ARM, Intrinsic::ArmHlt, 0x1234, 2);
   EXPECT_NE(C.find("__asm__ volatile(\"hlt #0x1234\" ::: \"memory\")"),
             std::string::npos)
