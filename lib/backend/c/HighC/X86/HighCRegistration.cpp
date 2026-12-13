@@ -165,8 +165,9 @@ void HighCWriter::writeRegistrationEntryDeclarations(
   // _CallSettingFrame with EBP the frame's: its node lies at [ebp-0xC] in a
   // direct frame, so the action reads that frame's slots.
   X86UnwindActionParents.clear();
-  // Native guest captures on ELF have no registration-frame callbacks.
-  if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF)
+  // Native inputs on ELF have no registration-frame callbacks.
+  if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
+      Opts.Format == BinaryFormat::ELF)
     return;
   if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
       Opts.Image)

@@ -35,11 +35,13 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/HostMemory.h"
@@ -980,6 +982,9 @@ private:
     try {
       LowToMedConverter Converter;
       Converter.setBinaryImage(&Img);
+      if (!LinuxCalls)
+        LinuxCalls = x86LinuxCalls(Img);
+      Converter.setX86LinuxCalls(LinuxCalls);
       Converter.setSourceCallHintsEnabled(false);
       Converter.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());
       Converter.setCallExitConstants(&Result.CallExitConstants.get());
@@ -1143,6 +1148,7 @@ private:
   std::optional<libc::NoReturnTargetIndex> OwnNoReturnTargets;
   std::optional<InternalNoReturnIndex> OwnNoReturnCallees;
   bool OwnersLent = false;
+  std::shared_ptr<const X86LinuxCalls> LinuxCalls;
   std::optional<std::map<va_t, Intrinsic>> OwnRuntimeRoutineCalls;
   std::optional<std::vector<va_t>> OwnCodePointerTargets;
   std::shared_ptr<X87CallGraphCache> X87Graphs;
@@ -3183,6 +3189,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // Leaving selected calls open until an emitter runs makes local frame
   // spills look like observing operands to source preparation.
   matchCallsToCalleeSignatures(Img, Result);
+  if (SourceParameterReads && Img.Arch == Arch::X86 &&
+      isLinuxKernelTypeImage(Img))
+    for (auto &F : Result.MedFuncs)
+      foldI386UnreadMerges(F);
 }
 
 void matchCallsToCalleeSignatures(const BinaryImage &Img,

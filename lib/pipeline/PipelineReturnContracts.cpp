@@ -86,6 +86,7 @@
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/pipeline/Limits.h"
@@ -1817,6 +1818,20 @@ private:
     // refuses one an alias the linker folded with it contradicts (KeClearEvent
     // and KeResetEvent): the name alone does not choose between them.
     if (!Img.functionHasBytePatch(Func.Entry)) {
+      // The IMA notification hooks return void. A fast path may leave the
+      // namespace argument in EAX, while a slow path leaves a helper result.
+      // Neither is a selected return value. Do not impose a parameter list:
+      // user_namespace/idmap and inode arguments vary by kernel generation.
+      if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
+          (Func.Name == "ima_post_create_tmpfile" ||
+           Func.Name == "ima_inode_post_setattr") &&
+          isLinuxKernelTypeImage(Img)) {
+        const auto *S = Img.findSymbolAt(Func.Entry);
+        if (S && S->Name == Func.Name && S->IsFunc && S->Size &&
+            !S->IsBoundaryGuess && S->Origin == NameOrigin::Stated &&
+            Img.isCodeRange(S->Addr, S->Size))
+          return true;
+      }
       // ARM PLT stubs may be lifted as anonymous functions. The final
       // load into pc can address the slot through ip, without a constant
       // operand for callAddressOf. Use the loader's exact stub identity.

@@ -17859,14 +17859,32 @@ support. See [the KVM domain](x86-kvm-hypercalls.md). This inventory does not
 imply coverage of every newer SEV/SNP instruction.
 
 A linked x86 Linux kernel ELF uses a separate native instruction projection.
-VMCALL/VMMCALL retain the six in/out integer registers AX, BX, CX, DX, SI,
-DI at machine width, plus R8 and R10 in long mode. Neither the instruction
-nor the kernel fingerprint selects a KVM or Hyper-V ABI. This projection
-does not model arbitrary monitor state or authorize a continuation binding.
-For a long-mode exchange the C routes capture a missing input at entry only
-when that exact SSA seed still reaches its designated register (including
-the R10:R8 pair). A published C parameter wins. A version after a clobber
-is not a seed, and no additional argument is appended to a known prototype.
+The generic VMCALL/VMMCALL contract retains AX, BX, CX, DX, SI and DI at
+machine width, plus R8 and R10 in long mode. Neither the instruction nor
+the kernel fingerprint alone selects a protocol. For recognized Linux
+KVM calls, VMware version queries and PCI BIOS calls, source MedIR records
+a validated input mask separately from the physical outputs. Both C routes
+use the same tied registers; far calls keep CF. Unknown exchanges keep the
+full input set. This does not model arbitrary monitor state or authorize
+a continuation binding.
+
+The C routes capture an otherwise unbound register only from an observed
+entry SSA seed. A published parameter wins. A version after a clobber is
+not a seed, and no additional argument is appended to a known prototype.
+A partial write drops a dependency on old high bytes only when byte demand
+through joins, calls and returns proves those bytes unobserved.
+
+`X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
+the status of a user store is in ECX, not EAX; a user load can produce
+EDX:EAX. A register pair is not two independent C calls. Indirect calls
+through a proved kernel slot keep their runtime target. In particular an
+x64 paravirtual IRQ call requires agreement between the patch record,
+the instruction, the pv_ops slot and the native implementation. Stack
+argument joins require every normal predecessor; an exact forward MOVS
+copy supplies arguments from the completed outgoing area, not stale ECX.
+A call to a known non-returning kernel routine stays in the graph; its
+impossible fallthrough must not supply clobbered values to another path.
+Patched definitions and explicit user overrides take precedence.
 VMGEXIT keeps the SEV exit contract. PVALIDATE publishes EAX and CF from
 one instruction; RMPADJUST publishes EAX. Native EMMS is retained only
 when the kernel uses the physical bank; an owned x87 context still takes

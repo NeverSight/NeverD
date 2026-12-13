@@ -25,6 +25,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -1045,6 +1046,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       }
     }
     if (!I64RetCallees.empty()) {
+      const auto LinuxCalls = x86LinuxCalls(Img);
       // Re-lift every DIRECT caller of an i64 callee from LowIR with the
       // i64-callee set known, so the call is modeled as defining the EDX:EAX
       // / R1:R0 pair BEFORE buildSsa.  SSA construction then creates the
@@ -1099,6 +1101,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         bool SelfWide = WideRetCallees.count(Result.MedFuncs[I].Entry) != 0;
         LowToMedConverter Reconv;
         Reconv.setBinaryImage(&Img);
+        Reconv.setX86LinuxCalls(LinuxCalls);
         Reconv.setCalleePopMap(&CalleePop);
         // SharedValue 字段经 .get() 取内部容器地址传递。
         Reconv.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());

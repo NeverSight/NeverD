@@ -72,7 +72,9 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
@@ -1581,6 +1583,9 @@ MedFunc LowToMedConverter::convertFunction(
   const auto ZeroExtendedAddresses =
       x86ZeroExtendedAddressOutputs(Low, TheArch);
 
+  if (!LinuxCalls && Image && Fmt == BinaryFormat::ELF &&
+      (TheArch == Arch::X86 || TheArch == Arch::X64))
+    LinuxCalls = x86LinuxCalls(*Image);
   MedFunc Func;
   Func.AnalysisOnly = SourceLow.AnalysisOnly || Low.AnalysisOnly ||
                       std::any_of(Low.JumpTables.begin(), Low.JumpTables.end(),
@@ -1780,6 +1785,7 @@ MedFunc LowToMedConverter::convertFunction(
                                    SourceCallRuntimeHintsEnabled
                                ? detail::shadowCallStackAccesses(*Image, Low)
                                : detail::ShadowCallStackAccesses();
+  llvm::SmallVector<va_t, 2> LinuxWideSites;
   auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
     uint8_t DispatchDefined =
@@ -2343,6 +2349,56 @@ MedFunc LowToMedConverter::convertFunction(
         for (unsigned K = 0; K <= LOp.X87ScratchSlots; ++K)
           MOp.X87ClobberedSlots |= uint8_t(1u << ((Slot + 8 - K) & 7));
       }
+      if (LinuxCalls && TheArch == Arch::X86 && !TailCall &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
+          !MOp.SourceCallHint && !X87Arguments &&
+          !LinuxCalls->WideSlots.empty()) {
+        std::optional<va_t> Slot;
+        if (CachedTarget && CachedTarget->ThroughSlot)
+          Slot = CachedTarget->Address;
+        else if (LOp.NumInputs == 1 && LOp.Inputs[0].isConst())
+          Slot = LOp.Inputs[0].Offset;
+        if (const auto *Args = LinuxCalls->wideSlotCall(
+                *Image, Low, LB, LowOpIndex, Slot, CallTargetWork)) {
+          bindIntegerCall(MB, MOp, LOp, *Args, false);
+          LinuxWideSites.push_back(MOp.Addr);
+        }
+      }
+      if (LinuxCalls && !TailCall &&
+          (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) &&
+          MOp.NumInputs && MOp.Inputs[0].isConst() && !MOp.SourceCallHint &&
+          !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
+          !X87Arguments &&
+          (!UserPrototypeCallees ||
+           !UserPrototypeCallees->count(MOp.Inputs[0].ConstVal))) {
+        const auto Target = MOp.Inputs[0].ConstVal;
+        if (TheArch == Arch::X86 && MOp.Opcode == NdOp::CALL) {
+          if (auto It = LinuxCalls->Direct.find(Target);
+              It != LinuxCalls->Direct.end()) {
+            const auto &ABI = It->second;
+            MOp.NumInputs = 1;
+            bindIntegerCall(MB, MOp, LOp, ABI.Arguments, false);
+            MOp.CallPreservedGPRs = ABI.Preserved;
+            MOp.Output = ABI.Result ? ndVarToMedVar(NdVar::reg(*ABI.Result, 4))
+                                    : MedVar{};
+            if (!ABI.Result)
+              MOp.Output.Id = -1;
+          }
+        } else if (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL) {
+          if (auto It = LinuxCalls->IRQSites.find(MOp.Addr);
+              It != LinuxCalls->IRQSites.end() && It->second.Slot == Target) {
+            MOp.NumInputs = 1;
+            bindIntegerCall(MB, MOp, LOp, {}, false);
+            // PVOP_*CALLEE0 preserves GPRs, not the entire flags/vector file.
+            MOp.CallPreservedGPRs = It->second.ReturnsFlags ? 0xfffeu : 0xffffu;
+            if (!It->second.ReturnsFlags) {
+              MOp.Output = MedVar{};
+              MOp.Output.Id = -1;
+            }
+          }
+        }
+      }
       const bool ImmediateCall =
           TheArch == Arch::X86 && Fmt == BinaryFormat::COFF &&
           LOp.Opcode == NdOp::CALL && LOp.NumInputs == 1 &&
@@ -2365,6 +2421,13 @@ MedFunc LowToMedConverter::convertFunction(
                               LOp.Addr == Low.Entry && !TailCall &&
                               isReturningEntryProbe(*Image, LOp, MOp);
       if (CookieCall || EntryProbe) {
+        // A checked entry probe reads none of the incoming regparm
+        // registers. Do not let a second ABI pass promote them by position.
+        if (EntryProbe && TheArch == Arch::X86 && !MOp.SourceCallHint &&
+            !MOp.IntegerCallSignature && !MOp.ScalarCallSignature) {
+          MOp.NumInputs = 1;
+          bindIntegerCall(MB, MOp, LOp, {}, false);
+        }
         MOp.Output = MedVar{};
         MOp.Output.Id = -1;
         // The family-mask summary is x64-only. The checked leaf preserves
@@ -2754,7 +2817,7 @@ MedFunc LowToMedConverter::convertFunction(
                                         Func.ExplicitMIPSRecordResult ||
                                         BoundMIPSRecordCall;
     MIPSReturnsQualified = !RequireMIPSReturnProof;
-    modelKnownWideCallReturns(Func);
+    modelKnownWideCallReturns(Func, LinuxWideSites);
     debugVerifyMedFunc(Func, "modelKnownWideCallReturns");
 
     modelSEHFinallyRegisters(Func);
@@ -2876,6 +2939,8 @@ MedFunc LowToMedConverter::convertFunction(
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
     buildSsa(Func, Low);
+    if (LinuxCalls && SourceReturnProjectionEnabled && TheArch == Arch::X86)
+      bindI386EntryHighBytes(Func);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);
     if (isPowerPC64ELFv1(TheArch) ||
@@ -3196,6 +3261,8 @@ MedFunc LowToMedConverter::convertFunction(
 
     propagate(Func);
     debugVerifyMedFunc(Func, "propagate");
+    if (LinuxCalls && SourceReturnProjectionEnabled)
+      bindX86LinuxExchanges(*Image, Func);
     // A bound call passes what the block stored in its outgoing slots; the
     // loads become dead, as for a call recovery takes from those stores.
     if (forwardBoundCallStackArguments(Func))

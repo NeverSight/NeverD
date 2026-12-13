@@ -20,13 +20,16 @@
 #include "neverd/libc/WindowsCRT.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Path.h"
 
 #include <algorithm>
@@ -559,10 +562,57 @@ bool isIndirectCallDispatchThunk(std::string_view Name) {
 }
 
 namespace {
+// The MCE timeout loop has no normal exit. Its panic may be split into
+// a .cold symbol, so neither a loop nor a name alone proves this contract.
+bool waitsForKernelPanic(const BinaryImage &Img, const Symbol &Sym) {
+  if (Img.Arch != Arch::X86 || Sym.Name != "wait_for_panic" || Sym.Size < 8 ||
+      !Img.isELF() || !isLinuxKernelTypeImage(Img) ||
+      !Img.isCodeRange(Sym.Addr, Sym.Size))
+    return false;
+  const auto End = Sym.Addr + Sym.Size;
+  const auto *Tail = Img.readVA(End - 8, 8);
+  if (!Tail || Tail[0] != 0x0f || Tail[1] != 0x84 || Tail[6] != 0xeb ||
+      static_cast<int8_t>(Tail[7]) >= -8 ||
+      End + static_cast<int8_t>(Tail[7]) < Sym.Addr)
+    return false;
+  const auto ColdVA = static_cast<uint32_t>(
+      End - 2 + llvm::support::endian::read32le(Tail + 2));
+  const Symbol *Cold = Img.findSymbolAt(ColdVA);
+  if (!Cold || !Cold->IsFunc || Cold->Origin != NameOrigin::Stated ||
+      Cold->Name != "wait_for_panic.cold" || Cold->Size < 5 ||
+      Cold->IsBoundaryGuess || !Img.isCodeRange(ColdVA, Cold->Size) ||
+      Img.functionHasBytePatch(ColdVA) ||
+      !Img.userNoReturnAt(ColdVA).value_or(true))
+    return false;
+  const va_t Site = ColdVA + Cold->Size - 5;
+  const auto *Bytes = Img.readVA(Site, 5);
+  if (!Bytes)
+    return false;
+  const auto Call =
+      decodeDirectBranch(Img.Arch, Img.Mode, Bytes, 5, Site, {.Calls = true});
+  if (!Call || !Call->target())
+    return false;
+  const auto *Panic = Img.findSymbolAt(*Call->target());
+  return Panic && Panic->Name == "panic" && Panic->IsFunc &&
+         Panic->Origin == NameOrigin::Stated && !Panic->IsBoundaryGuess &&
+         Panic->Size && Img.isCodeRange(Panic->Addr, Panic->Size) &&
+         !Img.functionHasBytePatch(Panic->Addr) &&
+         Img.userNoReturnAt(Panic->Addr).value_or(true);
+}
+
 bool isNoReturnKernelDefinition(const BinaryImage &Img, const Symbol &Sym) {
-  return Img.AArch64LinuxKernel && Sym.IsFunc &&
-         Sym.Origin == NameOrigin::Stated &&
-         isLinuxKernelNoReturnName(Sym.Name);
+  if (!Sym.IsFunc || Sym.Origin != NameOrigin::Stated)
+    return false;
+  if (Img.AArch64LinuxKernel)
+    return isLinuxKernelNoReturnName(Sym.Name);
+  // Match the linked Linux declarations, not an import or a user-space
+  // homonym. The call remains observable. Only its impossible normal return
+  // must not contribute clobbered flags and registers at the caller's join.
+  return (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
+         (Sym.Name == "panic" || Sym.Name == "fortify_panic" ||
+          Sym.Name == "__fortify_panic" || waitsForKernelPanic(Img, Sym)) &&
+         !Sym.IsBoundaryGuess && Sym.Size && Img.isELF() &&
+         isLinuxKernelTypeImage(Img) && Img.isCodeRange(Sym.Addr, Sym.Size);
 }
 
 bool isNoReturnKernelRoutine(AArch64LinuxRoutineABI ABI) {

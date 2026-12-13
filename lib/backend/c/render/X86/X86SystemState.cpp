@@ -12,6 +12,7 @@
 
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
@@ -31,10 +32,13 @@ std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
          llvm::utohexstr(BootParams) + ") : \"memory\");\n";
 }
 
-std::string renderX64GuestEntry(uint64_t Register, uint16_t Bytes) {
-  if (!llvm::is_contained(X86GuestRegisters, Register) ||
-      (Bytes != 8 && !(Register == x86reg::RBX && Bytes == 4)))
-    throw std::invalid_argument("invalid x86 guest entry register");
+std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes) {
+  if (!isX86EntryGPR(A, Register, Bytes))
+    throw std::invalid_argument("invalid x86 Linux entry register");
+  // The compiler prologue has already installed the new frame pointer.
+  if (Register == x86reg::RBP)
+    return std::string(Bytes == 8 ? "(uint64_t)" : "(uint32_t)") +
+           "(uintptr_t)__builtin_frame_address(1)";
   // A memory destination cannot overwrite another input still to be saved.
   const auto Name = x64GuestEntryName(Register, Bytes);
   const std::string Prefix = Bytes == 8 ? "({ uint64_t" : "({ uint32_t";
@@ -472,6 +476,13 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
         Selector->ConstVal <= UINT16_MAX)
       Shape.SegmentedBlockSelector = static_cast<uint16_t>(Selector->ConstVal);
   }
+  if (x86RegisterExchange(Id) && !Expression.Operands.empty()) {
+    const auto *Mask = Expression.Operands.back().get();
+    if (Mask && Mask->Kind == ExprKind::Const && Mask->Type &&
+        Mask->Type->Kind == NdTypeKind::Int && Mask->Type->Size == 1 &&
+        Mask->ConstVal <= UINT8_MAX)
+      Shape.ExchangeMask = static_cast<uint16_t>(Mask->ConstVal);
+  }
   if ((Id == Intrinsic::X86LoadCS || Id == Intrinsic::X86FarCallImmediate32) &&
       !Expression.Operands.empty() && Expression.Operands.front() &&
       Expression.Operands.front()->Kind == ExprKind::Const)
@@ -502,7 +513,7 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
   }
   const auto P =
       x86SystemStateAsm(Id, TargetArch, x86SystemStateWidth(Id, Shape),
-                        Shape.MemoryAddressSpace, Shape.SegmentedBlockSelector);
+                        Shape.MemoryAddressSpace, Shape.selector());
   if (!P)
     throw std::invalid_argument("unsupported x86 system assembly contract");
   std::vector<std::string> Outputs;
@@ -516,7 +527,9 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
     NativeArguments.front() = std::to_string(static_cast<uint32_t>(Far));
     NativeArguments.insert(NativeArguments.begin(), std::to_string(Far >> 32));
   }
-  if (C.Kind == X86SystemStateKind::GuestCall && TargetArch == Arch::X64) {
+  if (Shape.ExchangeMask)
+    NativeArguments.pop_back();
+  else if (C.Kind == X86SystemStateKind::GuestCall && TargetArch == Arch::X64) {
     Text += "__uint128_t __neverd_pair = " + Arguments.back() + "; ";
     NativeArguments.back() = "__neverd_pair";
     NativeArguments.push_back("__neverd_pair >> 64");
@@ -568,17 +581,19 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
     throw std::invalid_argument("invalid x86 physical boot jump");
   }
   if (Asm && Asm->getAsmString() == X64GuestEntryAsm) {
-    if (TargetArch == Arch::X64 && Asm->hasSideEffects() && !Asm->canThrow() &&
-        !Asm->isAlignStack() && Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
-        Call.arg_empty() &&
+    if ((TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
+        Asm->hasSideEffects() && !Asm->canThrow() && !Asm->isAlignStack() &&
+        Asm->getDialect() == llvm::InlineAsm::AD_ATT && Call.arg_empty() &&
         (Call.getType()->isIntegerTy(64) || Call.getType()->isIntegerTy(32)) &&
         !Call.getNumOperandBundles() && !Call.doesNotReturn()) {
       const auto Bytes = Call.getType()->getIntegerBitWidth() / 8;
-      for (uint64_t Register : X86GuestRegisters)
-        if (Asm->getConstraintString() ==
-            x64GuestEntryConstraint(Register, Bytes))
+      for (uint64_t Register = x86reg::RAX; Register <= x86reg::R15;
+           Register += 8)
+        if (isX86EntryGPR(TargetArch, Register, Bytes) &&
+            Asm->getConstraintString() ==
+                x64GuestEntryConstraint(Register, Bytes))
           return (ResultLive ? Result + " = " : "") +
-                 renderX64GuestEntry(Register, Bytes) + ";\n";
+                 renderX86LinuxEntry(TargetArch, Register, Bytes) + ";\n";
     }
     throw std::invalid_argument("invalid x86 guest entry capture");
   }
@@ -661,7 +676,8 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
       continue;
     Known = true;
     std::vector<uint16_t> Widths = {0, 1, 2, 4, 8, 16};
-    if (C.Kind == X86SystemStateKind::GuestCall)
+    if (C.Kind == X86SystemStateKind::GuestCall ||
+        C.Kind == X86SystemStateKind::FarCall)
       Widths = {uint16_t(TargetArch == Arch::X64 ? 64 : 32)};
     if (Segmented) {
       Widths.clear();
@@ -673,9 +689,24 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
       for (const auto Space :
            {NdMemoryAddressSpace::Default, NdMemoryAddressSpace::X86FS,
             NdMemoryAddressSpace::X86GS}) {
-        const auto P = x86SystemStateAsm(
-            Id, TargetArch, Segmented ? 0 : Width, Space,
-            Segmented ? std::optional<uint16_t>(Width) : std::nullopt);
+        auto P = x86SystemStateAsm(Id, TargetArch, Segmented ? 0 : Width, Space,
+                                   Segmented ? std::optional<uint16_t>(Width)
+                                             : std::nullopt);
+        if (P && P->Text == Asm->getAsmString() && x86RegisterExchange(Id) &&
+            Call.arg_size() < P->InputBytes.size()) {
+          const auto &Masks = Id == Intrinsic::X86FarCall32
+                                  ? X86FarInputMasks
+                                  : X86GuestInputMasks;
+          for (auto Mask : Masks) {
+            auto Candidate =
+                x86SystemStateAsm(Id, TargetArch, Width, Space, Mask);
+            if (Candidate &&
+                Candidate->Constraints == Asm->getConstraintString()) {
+              P = std::move(Candidate);
+              break;
+            }
+          }
+        }
         if (!P || P->Text != Asm->getAsmString() ||
             P->Constraints != Asm->getConstraintString() ||
             !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||

@@ -1202,6 +1202,13 @@ x86SystemStateMedShape(const MedOp &Op, Arch TargetArch = Arch::Unknown) {
       Op.NumInputs > 1 && Op.Inputs[1].isConst() && Op.Inputs[1].Size == 2 &&
       Op.Inputs[1].ConstVal <= UINT16_MAX)
     Shape.SegmentedBlockSelector = static_cast<uint16_t>(Op.Inputs[1].ConstVal);
+  if (Shape.ValidId && Op.NumInputs > 1 &&
+      x86RegisterExchange(static_cast<Intrinsic>(Op.Inputs[0].ConstVal))) {
+    const auto &Mask = Op.Inputs[Op.NumInputs - 1];
+    if (Mask.isConst() && Mask.Size == 1 && Mask.ConstVal <= UINT8_MAX &&
+        !isAddressProvenance(Mask.Provenance))
+      Shape.ExchangeMask = static_cast<uint16_t>(Mask.ConstVal);
+  }
   if (Shape.ValidId &&
       Op.Inputs[0].ConstVal == static_cast<uint16_t>(Intrinsic::Xabort) &&
       Op.NumInputs > 1 && Op.Inputs[1].isConst() && Op.Inputs[1].Size == 1 &&
@@ -1218,7 +1225,8 @@ x86SystemStateMedShape(const MedOp &Op, Arch TargetArch = Arch::Unknown) {
 /// preserves an explicit register assignment, but is not evidence of
 /// argument setup across a join or for an outgoing memory slot.
 inline bool x86LockedMemoryPreservesRegisters(const MedOp &Op, Arch A) {
-  if (Op.Opcode != NdOp::INTRINSIC || Op.Output.Kind != MedVar::Temp ||
+  if (Op.Opcode != NdOp::INTRINSIC ||
+      (Op.Output.Kind != MedVar::Temp && Op.Output.Kind != MedVar::Flag) ||
       !hasValidMedIntrinsicId(Op) || Op.Inputs[0].ConstVal > UINT16_MAX)
     return false;
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);

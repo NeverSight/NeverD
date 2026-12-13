@@ -642,8 +642,9 @@ bool X86Lifter::liftFPU(LiftState &S, const cs_insn *Insn, const cs_x86 &X86) {
 
   case X86_INS_FNINIT:
     S.emitVoidIntrinsic(Intrinsic::X87Fninit);
-    // The native reset defines the status word, including all condition
-    // codes. Its SSA consumers must see that same definition.
+    // FNINIT defines both words. In particular FISTP reads rounding
+    // control from the reset, not from a preceding call's clobber.
+    S.emit(NdOp::COPY, NdVar::reg(x86reg::FPU_CW, 2), {NdVar::cst(0x037f, 2)});
     S.emit(NdOp::COPY, NdVar::reg(x86reg::FPU_SW, 2), {NdVar::cst(0, 2)});
     FPUTop = 0;
     FpuReset = true;
