@@ -27,6 +27,13 @@
 // lets a store loop amplify analysis memory without improving recovery.
 SBF_ANALYSIS_LIMIT(MaxModeledScratchBytes, 1'024)
 
+// A CALLX route replays one supplied slot sequence instead of solving a CFG,
+// so no store loop can amplify its facts. Formatting routes write many stack
+// cells between storing a vtable pointer and reloading it, so the route keeps
+// more typed cells than a fixed-point state. A full table still only loses
+// facts; aliasing writes always invalidate them.
+SBF_ANALYSIS_LIMIT(CallXRouteModeledScratchCells, 65'536)
+
 // ScratchFlow retains immutable entry/exit snapshots while solving the CFG.
 // Charge every logical reference conservatively, even when two slots share a
 // snapshot, so adversarial block layouts cannot amplify a 10 MiB program into
