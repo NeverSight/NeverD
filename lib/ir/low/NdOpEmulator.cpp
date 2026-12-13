@@ -656,6 +656,42 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
 
+// These shuffles copy bits within 128-bit lanes. Take both inputs before
+// committing a legacy two-address operation, including a self shuffle.
+static std::vector<uint8_t> shuffleX86Lanes(Intrinsic Id,
+                                            llvm::ArrayRef<uint8_t> Left,
+                                            llvm::ArrayRef<uint8_t> Right,
+                                            unsigned Immediate) {
+  std::vector<uint8_t> Result(Left.size());
+  for (unsigned Lane = 0; Lane < Result.size(); Lane += 16) {
+    const auto A = Left.slice(Lane, 16);
+    const auto B = Right.slice(Lane, 16);
+    for (unsigned I = 0; I < 16; ++I) {
+      if (Id == Intrinsic::Pshufb) {
+        Result[Lane + I] = B[I] & 0x80 ? 0 : A[B[I] & 15];
+      } else if (Id == Intrinsic::Palignr) {
+        const unsigned Source = Immediate + I;
+        Result[Lane + I] = Source < 16   ? B[Source]
+                           : Source < 32 ? A[Source - 16]
+                                         : 0;
+      } else if (Id == Intrinsic::Shufps) {
+        const unsigned Word = (Immediate >> ((I / 4) * 2)) & 3;
+        Result[Lane + I] = (I < 8 ? A : B)[Word * 4 + I % 4];
+      } else {
+        const bool High =
+            Id == Intrinsic::Unpckhps || Id == Intrinsic::Unpckhpd;
+        const unsigned Width =
+            Id == Intrinsic::Unpckhpd || Id == Intrinsic::Unpcklpd ? 8 : 4;
+        const unsigned Element = I / Width;
+        const unsigned Source =
+            (High ? 8 : 0) + (Element / 2) * Width + I % Width;
+        Result[Lane + I] = (Element & 1 ? B : A)[Source];
+      }
+    }
+  }
+  return Result;
+}
+
 // Keep the target-specific intrinsic tables out of the ordinary scalar path.
 LLVM_ATTRIBUTE_NOINLINE bool
 NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
@@ -665,6 +701,36 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
     switch (Id) {
+    case Intrinsic::Unpcklps:
+    case Intrinsic::Unpckhps:
+    case Intrinsic::Unpcklpd:
+    case Intrinsic::Unpckhpd:
+    case Intrinsic::Pshufb:
+    case Intrinsic::Palignr:
+    case Intrinsic::Shufps: {
+      const bool HasImmediate =
+          Id == Intrinsic::Palignr || Id == Intrinsic::Shufps;
+      const unsigned Width = Op.Output.Size;
+      if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+          (Width != 16 && Width != 32 && Width != 64) ||
+          Op.NumInputs != (HasImmediate ? 4 : 3) || Op.Inputs[0].Size != 2 ||
+          Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
+          (HasImmediate && (!Op.Inputs[3].isConst() || Op.Inputs[3].Size != 1 ||
+                            Op.Inputs[3].Offset > UINT8_MAX)))
+        return false;
+      for (const auto &V : {Op.Inputs[1], Op.Inputs[2]})
+        if (V.Size != Width || (!V.isReg() && !V.isTemp()) ||
+            !knownOperandBytes(V, 0, Width))
+          return false;
+      writeOutputBytes(Op.Output,
+                       shuffleX86Lanes(Id, readOperandBytes(Op.Inputs[1]),
+                                       readOperandBytes(Op.Inputs[2]),
+                                       HasImmediate ? Op.Inputs[3].Offset : 0));
+      return true;
+    }
     case Intrinsic::RISCVHPMRead:
       return executeRISCVHPMCounter(Op);
 #define NEVERD_RISCV_COUNTER(Name, ...)                                        \
@@ -1297,6 +1363,8 @@ bool NdOpEmulator::stepWithState(
   case NdOp::FLOAT_ABS:
   case NdOp::FLOAT_SQRT:
   case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
     return executeFloatArith(Op);
 
   case NdOp::FLOAT_INT2FLOAT:
