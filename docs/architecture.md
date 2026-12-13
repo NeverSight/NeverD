@@ -17332,13 +17332,40 @@ arguments also account for calls and the module save slot. These sets depend
 on the operations and edges, so a retry with different value assumptions
 reuses them. A new graph gets a fresh pass.
 
-The route refuses instead of guessing. A function with an instruction that
-does not decode or lift, with x87 code whose register stack does not agree,
-or with a computed jump it cannot resolve is named in the output with the
-reason and left out; the other
-functions are still written. A jump table is read only as far as the guards on
-every way into its block bound its index, to the largest bound any way lets
-through, and only from memory that is read-only after relocation. The search
+The route reports malformed instructions, inconsistent x87 stacks and
+unsupported transfers by function and leaves the affected bodies out.
+For an immutable x64 leaf consisting of a canonical VMCALL or VMMCALL and
+an immediate near return, the reader can show the two instructions in a
+`__attribute__((naked))` assembly body. Each instruction has its own line
+and address. The heading counts these bodies separately. The lifter and
+the walk checker still report an unbound hypercall, and callers receive
+no argument, preservation or result facts from the listing.
+
+A fixed image address that points inside code continues the walk with the
+current registers and frame. Two x64 entries immediately before and after
+a REX prefix can share the same successor when both decode and lift as
+straight-line instructions ending there. Other overlapping instructions
+still fail. For a masked displacement into code the reader evaluates the
+offset arithmetic at its original widths and labels each case by its
+byte displacement.
+
+The reader lists a runtime transfer explicitly as `goto *` when the target
+depends on a replacement context, a runtime dispatcher, a volatile register
+after a call or a store to the destination. On Win64 a scaled displacement
+can also select code between the jump and a known forward join, and some
+incoming paths can bound a table index while others leave it open. In both
+cases the switch keeps the original transfer in its default arm. The
+reader keeps register writes live at such exits and counts functions with
+runtime transfers separately. The summary pass and the walk checker require
+closed successors.
+
+For a closed jump table the guards on every way into its block must bound
+the index. Entries are read only from memory that is read-only after
+relocation. A comparison of an unsigned difference can bound an interval
+starting above zero. A non-code entry can be excluded only when every
+incoming path rules it out, including through an earlier switch on the
+same index. Case labels keep their original values across such holes.
+The search
 goes back along each way, through blocks several ways lead to, for at most
 `kMaxGuardChain` blocks along one way and `kMaxGuardSteps` steps in all; a way
 that reaches the function's entry or a limit unbounded leaves the table

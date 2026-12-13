@@ -3899,6 +3899,241 @@ TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {
       << Text;
 }
 
+TEST(FastDecompile, PE64FollowsAnInteriorCodeAddressWithALiveFrame) {
+  // push rcx; lea rax, [rip+3]; jmp rax; int3; pop rax; add eax, 7; ret
+  uint8_t Code[] = {0x51, 0x48, 0x8d, 0x05, 3,    0,    0, 0,
+                    0xff, 0xe0, 0xcc, 0x58, 0x83, 0xc0, 7, 0xc3};
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    return fasttest::decompile(Image, {{Image.Entry, "forward"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("+ 7"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("switch ("), std::string::npos) << Text;
+  Code[4] = 0x70;
+  EXPECT_NE(Render().find("is left out:"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64BoundsASignExtendedMaskedIndex) {
+  // and ecx, 1; movsxd rcx, ecx; lea rdx, [table]; jmp [rdx+rcx*8]
+  uint8_t Code[] = {0x83, 0xe1, 1,    0x48, 0x63, 0xc9, 0x48, 0x8d, 0x15, 0xf3,
+                    0x0f, 0,    0,    0xff, 0x24, 0xca, 0xb8, 10,   0,    0,
+                    0,    0xc3, 0xb8, 20,   0,    0,    0,    0xc3};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    const va_t Table = Image.Base + 0x2000;
+    uint8_t Slots[16];
+    writeLE<uint64_t>(Slots, Image.Entry + 16);
+    writeLE<uint64_t>(Slots + 8, Image.Entry + 22);
+    fasttest::mapBytes(Image, ".rdata", Table, SegmentFlags::Readable,
+                       std::begin(Slots), std::end(Slots));
+    Image.CodePtrRelocSlots = {Table, Table + 8};
+    for (va_t Slot : Image.CodePtrRelocSlots)
+      Image.BaseRelocations.push_back(
+          {Slot, llvm::COFF::IMAGE_REL_BASED_DIR64});
+    return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 2:"), std::string::npos) << Text;
+  Code[2] = 0x81;
+  EXPECT_NE(Render().find("is left out:"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64DoesNotRenumberCasesAcrossAnExcludedHole) {
+  // cmp ecx,1; je done; cmp ecx,2; ja done; movsxd rax,ecx
+  // lea rdx,[image]; mov eax,[rdx+rax*4+0x2000]; add rax,rdx; jmp rax
+  uint8_t Code[] = {0x83, 0xf9, 1,    0x74, 0x27, 0x83, 0xf9, 2,    0x77, 0x22,
+                    0x48, 0x63, 0xc1, 0x48, 0x8d, 0x15, 0xec, 0xef, 0xff, 0xff,
+                    0x8b, 0x84, 0x82, 0,    0x20, 0,    0,    0x48, 0x01, 0xd0,
+                    0xff, 0xe0, 0xb8, 10,   0,    0,    0,    0xc3, 0xb8, 20,
+                    0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  uint8_t Slots[] = {0x20, 0x10, 0, 0, 0, 0, 0, 0, 0x26, 0x10, 0, 0};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "sparse"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 2:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return 0x14;"), std::string::npos) << Text;
+  Code[1] = 0xfa; // A comparison of edx excludes no value of ecx.
+  EXPECT_NE(Render().find("which is not code"), std::string::npos);
+  // Let the first edge bypass the bound entirely. It must retain the
+  // runtime transfer, even once the unreachable hole is repaired.
+  Code[4] = 5;
+  EXPECT_NE(Render().find("which is not code"), std::string::npos);
+  Slots[4] = 0x20;
+  Slots[5] = 0x10;
+  const std::string Open = Render();
+  EXPECT_NE(Open.find("case 1:"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("default:"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("runtime target, not followed"), std::string::npos)
+      << Open;
+  Code[6] = 0xfa; // No path bounds the index any more.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64DispatchesByByteOffsetIntoCode) {
+  // and ecx,1; shl ecx,2; lea rdx,[cases]; add rdx,rcx; jmp rdx
+  uint8_t Code[] = {0x83, 0xe1, 1,    0xc1, 0xe1, 2,    0x48, 0x8d, 0x15,
+                    5,    0,    0,    0,    0x48, 0x01, 0xca, 0xff, 0xe2,
+                    0x31, 0xc0, 0xc3, 0x90, 0x6a, 7,    0x58, 0xc3};
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    return fasttest::decompile(Image, {{Image.Entry, "by_offset"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 4:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 1:"), std::string::npos) << Text;
+  Code[2] = 3; // Other displacements fall outside the executable mapping.
+  EXPECT_NE(Render().find("is left out:"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64TwoEntriesAroundARexPrefixShareTheirSuccessor) {
+  // test edx,edx; je narrow; rex.w; narrow: mov eax,ecx; add rax,1; ret
+  uint8_t Code[] = {0x85, 0xd2, 0x74, 1,    0x48, 0x89,
+                    0xc8, 0x48, 0x83, 0xc0, 1,    0xc3};
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    return fasttest::decompile(Image, {{Image.Entry, "width"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("uint32_t"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("+ 1"), std::string::npos) << Text;
+  Code[4] = 0x66; // A non-REX overlap still has no supported listing.
+  EXPECT_NE(Render().find("overlap"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64HonorsLoaderOwnedDispatchSlots) {
+  constexpr uint8_t Code[] = {0xff, 0x25, 0xfa, 0x0f, 0, 0};
+  constexpr uint8_t Slot[8] = {};
+  auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const va_t At = Image.Base + 0x2000;
+  fasttest::mapBytes(Image, ".rdata", At, SegmentFlags::Readable,
+                     std::begin(Slot), std::end(Slot));
+  const auto Render = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "forward"}});
+  };
+  EXPECT_NE(Render().find("is left out:"), std::string::npos);
+  Image.RuntimeCallablePointerSlots.push_back(
+      {At, RuntimeCallablePointerSlotKind::GuardCFDispatch});
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("goto *g_402000"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
+  // The first switch sends 0 and 2 on to a second table indexed by the
+  // same register. 1 returns early and its second entry is not code.
+  constexpr uint8_t Code[] = {
+      0x83, 0xe1, 3,    0x48, 0x8d, 0x15, 0xf6, 0xef, 0xff, 0xff, 0x8b, 0x84,
+      0x8a, 0,    0x20, 0,    0,    0x48, 1,    0xd0, 0xff, 0xe0, 0x83, 0xf9,
+      2,    0x77, 0x1b, 0x48, 0x63, 0xc1, 0x8b, 0x84, 0x82, 0x10, 0x20, 0,
+      0,    0x48, 1,    0xd0, 0xff, 0xe0, 0xb8, 10,   0,    0,    0,    0xc3,
+      0xb8, 20,   0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  uint8_t Tables[] = {0x16, 0x10, 0, 0, 0x36, 0x10, 0, 0, 0x16, 0x10, 0, 0,
+                      0x36, 0x10, 0, 0, 0x2a, 0x10, 0, 0, 0,    0,    0, 0,
+                      0x30, 0x10, 0, 0};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Tables),
+                       std::end(Tables));
+    return fasttest::decompile(Image, {{Image.Entry, "nested"}});
+  };
+  const std::string Text = Render();
+  ASSERT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 1:", Text.find("case 1:") + 1), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return 0x14;"), std::string::npos) << Text;
+  Tables[4] = 0x16;
+  EXPECT_NE(Render().find("which is not code"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64RetainsTheRuntimeExitBeyondKnownCodeOffsets) {
+  // The direct branch reaches done. The computed one subtracts rcx*4
+  // from done. There is exactly one complete stride after the jump.
+  constexpr uint8_t Code[] = {0x48, 0x83, 0xec, 8,    0x48, 0x83, 0xf9, 1,
+                              0x76, 0x17, 0x48, 0xc1, 0xe1, 2,    0x48, 0x8d,
+                              5,    0x0c, 0,    0,    0,    0x48, 0x29, 0xc8,
+                              0xff, 0xe0, 0xcc, 0xcc, 0xcc, 0x83, 0xc2, 4,
+                              0x90, 0x89, 0xd0, 0x48, 0x83, 0xc4, 8,    0xc3};
+  const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const std::string Text = fasttest::decompile(Image, {{Image.Entry, "run"}});
+  EXPECT_NE(Text.find("case 4:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 8:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("default:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("runtime target, not followed"), std::string::npos)
+      << Text;
+}
+
+TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
+  // mov rdx,[rcx+8]; mov rsp,[rcx]; jmp rdx
+  constexpr uint8_t Code[] = {0x48, 0x8b, 0x51, 8,   0x48,
+                              0x8b, 0x21, 0xff, 0xe2};
+  const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Entry, "resume"}});
+  EXPECT_NE(Text.find("rsp = "), std::string::npos) << Text;
+  EXPECT_NE(Text.find("rcx + 8"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, PE64HypercallDoesNotImplyAnABI) {
+  for (uint8_t Last : {0xc1, 0xd9}) {
+    uint8_t Code[] = {0x0f, 0x01, Last, 0xc3};
+    const auto Render = [&] {
+      const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+      return fasttest::decompile(Image, {{Image.Entry, "boundary"}});
+    };
+    const std::string Text = Render();
+    EXPECT_NE(Text.find("Assembly-only functions without lifted semantics: 1"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("hypervisor ABI unspecified"), std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("__attribute__((naked))"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("__asm__("), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("return "), std::string::npos) << Text;
+    const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fast::FastDecompileOutput Output;
+    ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+        Image, {{Image.Entry, "boundary"}}, Output)));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Page = Output.Functions.front();
+    EXPECT_EQ(Output.Heading + Page.Text, Text);
+    ASSERT_EQ(Page.Lines.size(), 2u);
+    ASSERT_EQ(Page.Instructions.size(), 2u);
+    llvm::SmallVector<llvm::StringRef, 16> Lines;
+    llvm::StringRef(Page.Text).split(Lines, '\n');
+    for (unsigned I = 0; I < 2; ++I) {
+      const auto [Line, Address] = Page.Lines[I];
+      ASSERT_LT(Line, Lines.size());
+      EXPECT_EQ(Address, Image.Entry + I * 3);
+      EXPECT_EQ(Page.Instructions[I].first, Address);
+      EXPECT_EQ(Page.Instructions[I].second, Line);
+      EXPECT_EQ(Lines[Line].trim(), I              ? "\"ret\");"
+                                    : Last == 0xc1 ? "\"vmcall\\n\""
+                                                   : "\"vmmcall\\n\"");
+    }
+    const auto Split = fasttest::decompile(
+        Image, {{Image.Entry, "first"}, {Image.Entry + 3, "separate"}});
+    EXPECT_EQ(Split.find("__attribute__((naked))"), std::string::npos) << Split;
+    Code[3] = 0x90;
+    EXPECT_NE(Render().find("unlifted instruction"), std::string::npos);
+  }
+}
+
 TEST(FastDecompile, PE64AbsoluteTableDispatchesToInteriorCases) {
   BinaryImage Image;
   Image.Format = BinaryFormat::COFF;

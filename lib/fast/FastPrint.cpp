@@ -3154,12 +3154,24 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
 bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
   const Block &G = Graph->Blocks[X];
   const llvm::ArrayRef<uint32_t> Cases = Graph->cases(G);
+  if (End.B == NoValue && Cases.size() == 1) {
+    const uint32_t To = Cases.front();
+    return arm(armOf(X, To, Next), X, To, Next);
+  }
   if (!Dry) {
     mark(End.Address);
     indent();
     Out->append("switch (");
     operand(End.B, PrecLowest, Need::Number);
     Out->append(") {\n");
+    if (End.Jump == JumpKind::Runtime) {
+      indent();
+      Out->append("default:\n");
+      indent();
+      Out->append("    goto *");
+      value(End.A, PrecUnary);
+      Out->append("; // runtime target, not followed\n");
+    }
     UseAssigned = false;
     Assigned.clear();
   }
@@ -3179,7 +3191,7 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
         if (Cases[J] == To) {
           indent();
           Out->append("case ");
-          decimal(J);
+          decimal(Graph->CaseIndices[G.FirstCase + J]);
           Out->append(":\n");
         }
     ++Level;
@@ -3242,7 +3254,8 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     }
     if (End && End->Kind == StatementKind::Branch)
       return branch(X, *End, Next);
-    if (End && End->Jump == JumpKind::Table)
+    if (End && (End->Jump == JumpKind::Table ||
+                (End->Jump == JumpKind::Runtime && G.CaseCount)))
       return table(X, *End, Next);
     if (!Dry) {
       UseAssigned = false;
@@ -3270,7 +3283,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append("g_");
             hex(End->Target);
           }
-          Out->append("; // computed jump\n");
+          Out->append("; // runtime target, not followed\n");
         }
       }
       return false;

@@ -285,9 +285,7 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
   const auto EndsUnknown = [&](uint32_t Id) {
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
-    return !Statements.empty() &&
-           Statements.back().Kind == StatementKind::ComputedJump &&
-           Statements.back().Jump == JumpKind::Unresolved;
+    return !Statements.empty() && Statements.back().hasUnknownSuccessor();
   };
   // What a block reads of a cell no path to it changed is what the
   // function was passed in it: most read every argument so.
@@ -1247,9 +1245,7 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
     // A computed jump whose destinations are unknown may go to code
     // that reads anything.
     const llvm::ArrayRef<Statement> Statements = Body.statements(B);
-    if (!Statements.empty() &&
-        Statements.back().Kind == StatementKind::ComputedJump &&
-        Statements.back().Jump == JumpKind::Unresolved)
+    if (!Statements.empty() && Statements.back().hasUnknownSuccessor())
       Out = ~uint64_t(0);
     uint64_t In = Reads[Id];
     uint64_t Defined = Writes[Id];
@@ -1476,10 +1472,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
                            [&](uint32_t) { Followed = true; });
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
-    Last[Id] =
-        !Followed && !(!Statements.empty() &&
-                       Statements.back().Kind == StatementKind::ComputedJump &&
-                       Statements.back().Jump == JumpKind::Unresolved);
+    Last[Id] = !Followed && !(!Statements.empty() &&
+                              Statements.back().hasUnknownSuccessor());
   }
   // What is read, with every store taken to read what it stores; and once
   // more where that shows a store of an argument as the function was

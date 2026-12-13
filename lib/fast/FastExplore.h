@@ -208,6 +208,13 @@ struct ExploredFunction {
   bool Intrinsics = false;
   /// Why the function is left out; empty when every instruction lifted.
   std::string Refusal;
+  /// The reader can display an exact assembly leaf even when the lifter
+  /// cannot assign a calling convention to the machine interaction.
+  struct AssemblyLeaf {
+    const char *Mnemonic;
+    va_t Return;
+  };
+  std::optional<AssemblyLeaf> Assembly;
   /// The first place a call comes back to that could not be read, and why:
   /// the walk stopped that path there. Whoever reads the function's values
   /// either finds that the call does not come back, and walks again with
@@ -230,6 +237,7 @@ struct ExploredFunction {
     Floating = false;
     Intrinsics = false;
     Refusal.clear();
+    Assembly.reset();
     Unread = InvalidVA;
     UnreadWhy.clear();
   }
@@ -360,6 +368,12 @@ public:
   /// \p Targets, addresses inside it that no instruction names, such as the
   /// cases of a jump table.
   void extend(ExploredFunction &Function, llvm::ArrayRef<va_t> Targets);
+
+  /// The part before the next independent function entry. A transfer to
+  /// a shared suffix outside it does not establish a caller's convention.
+  bool inEntryRange(va_t Target) const {
+    return Target >= Current && Target < EntryBoundary;
+  }
 
 private:
   void walk(ExploredFunction &Function);

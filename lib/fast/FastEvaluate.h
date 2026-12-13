@@ -82,7 +82,11 @@ enum class StatementKind : uint8_t {
 enum class JumpKind : uint8_t {
   /// Not known: the code it reaches is not part of what was read.
   Unresolved,
-  /// A jump table: B indexes the cases of the statement's block.
+  /// An explicit transfer through A. Any cases indexed by B are only
+  /// part of its domain. Keep the incoming machine state live at the exit.
+  Runtime,
+  /// B indexes the cases of the statement's block, or is NoValue for a
+  /// single fixed successor.
   Table,
   /// A jump to another function with the frame given back: the import a
   /// slot holds, or the destination A computes.
@@ -90,6 +94,10 @@ enum class JumpKind : uint8_t {
 };
 
 struct Statement {
+  bool hasUnknownSuccessor() const {
+    return Kind == StatementKind::ComputedJump &&
+           (Jump == JumpKind::Unresolved || Jump == JumpKind::Runtime);
+  }
   StatementKind Kind = StatementKind::Stop;
   JumpKind Jump = JumpKind::Unresolved;
   NdOp Opcode = NdOp::NOP;
