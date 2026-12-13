@@ -4752,10 +4752,26 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
 }
 
-TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
-  // The decoder accepts the repeated operand prefix on adcx rax, rcx.
-  // The lifter rejects it. Neither the old zero nor the old CF survives.
+TEST(FastDecompile, PaddedCarryChainUsesTheDecodedInstructionLength) {
   constexpr uint8_t Code[] = {0x31, 0xc0, 0x66, 0x66, 0x48, 0x0f, 0x38,
+                              0xf6, 0xc1, 0x48, 0x83, 0xd0, 7,    0xc3};
+  const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+  fast::FastDecompileOutput Out;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image, {{Image.Entry, "add"}}, Out)));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &Page = Out.Functions.front();
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions[2].first, Image.Entry + 9);
+  EXPECT_EQ(Page.Text.find("Partial listing"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("rcx"), std::string::npos) << Page.Text;
+  EXPECT_EQ(Page.Text.find("__unknown_after"), std::string::npos) << Page.Text;
+}
+
+TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
+  // The decoder accepts the third operand prefix on adcx rax, rcx.
+  // The lifter rejects it. Neither the old zero nor the old CF survives.
+  constexpr uint8_t Code[] = {0x31, 0xc0, 0x66, 0x66, 0x66, 0x48, 0x0f, 0x38,
                               0xf6, 0xc1, 0x48, 0x83, 0xd0, 7,    0xc3};
   const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
   const std::vector<std::pair<va_t, std::string>> Entries = {
@@ -4784,7 +4800,7 @@ TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
   llvm::StringRef(Page.Text).split(Lines, '\n');
   ASSERT_LT(Page.Instructions[1].second, Lines.size());
   EXPECT_TRUE(Lines[Page.Instructions[1].second].contains("adcx"));
-  EXPECT_EQ(Page.Instructions[2].first, Image.Entry + 9);
+  EXPECT_EQ(Page.Instructions[2].first, Image.Entry + 10);
   std::string Walk;
   llvm::raw_string_ostream OS(Walk);
   ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
@@ -4797,8 +4813,8 @@ TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
 TEST(FastDecompile, PartialListingReplacesOnlyTheUnknownWrites) {
   // The skipped adcx may change RAX and CF. EDX survives and a subsequent
   // move into EAX establishes a fresh, known return value.
-  constexpr uint8_t Code[] = {0xba, 42,   0,    0,    0,    0x66, 0x66, 0x48,
-                              0x0f, 0x38, 0xf6, 0xc1, 0x89, 0xd0, 0xc3};
+  constexpr uint8_t Code[] = {0xba, 42,   0,    0,    0,    0x66, 0x66, 0x66,
+                              0x48, 0x0f, 0x38, 0xf6, 0xc1, 0x89, 0xd0, 0xc3};
   const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
   const auto Text = fasttest::decompile(Image, {{Image.Entry, "overwrite"}});
   EXPECT_NE(Text.find("adcx"), std::string::npos) << Text;
@@ -4808,8 +4824,8 @@ TEST(FastDecompile, PartialListingReplacesOnlyTheUnknownWrites) {
 
 TEST(FastDecompile, PartialListingDoesNotTreatASkippedWriteAsACall) {
   // jmp rax after an unlifted adcx. There is no call in this body.
-  constexpr uint8_t Code[] = {0x66, 0x66, 0x48, 0x0f, 0x38,
-                              0xf6, 0xc1, 0xff, 0xe0};
+  constexpr uint8_t Code[] = {0x66, 0x66, 0x66, 0x48, 0x0f,
+                              0x38, 0xf6, 0xc1, 0xff, 0xe0};
   const auto Image = sysvCaller(Code, "unused");
   const auto Text = fasttest::decompile(Image, {{Image.Entry, "open_end"}});
   expectOpenJump(Text);

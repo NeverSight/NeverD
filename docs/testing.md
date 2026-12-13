@@ -3585,7 +3585,10 @@ compared. Physical APX execution and native memory faults remain separate.
 `NeverDX86ADXTests` covers legacy x86/x64 and APX/NDD ADCX/ADOX with independent
 128-bit reference addition, all status-flag seeds, aliases, full register banks,
 interleaved CF/OF chains, memory tails and fault-before-write checks. The legacy
-prefix cases include ignored 66 on ADOX and REX cancellation. Mutated raw bytes,
+prefix cases include ignored 66 on ADOX and REX cancellation. A second leading
+66 on x64 register ADCX preserves the ordinary lift at both widths through
+all three decode routes. FAST checks the next address and keeps the diagnostic
+for a third selector. Mutated raw bytes,
 operand/implicit detail and reserved APX fields must fail before appending LowIR,
 including permissive mode. Run the bit-count and APX BMI targets alongside it
 because they share prefix and address admission. The

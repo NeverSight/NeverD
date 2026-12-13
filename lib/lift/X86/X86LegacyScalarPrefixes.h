@@ -29,8 +29,8 @@ struct ScalarPrefixes {
 
 /// A legacy prefix cancels a preceding REX; the last adjacent REX wins.
 /// The family validates its selectors, opcode map and any REX2 escape.
-inline bool scalarPrefixes(const cs_insn *Insn, bool Mode64,
-                           ScalarPrefixes &P) {
+inline bool scalarPrefixes(const cs_insn *Insn, bool Mode64, ScalarPrefixes &P,
+                           bool AllowLeading66Pair = false) {
   P = {};
   while (P.OpcodeOffset < Insn->size) {
     const uint8_t B = Insn->bytes[P.OpcodeOffset];
@@ -48,7 +48,7 @@ inline bool scalarPrefixes(const cs_insn *Insn, bool Mode64,
         return false;
       P.Address = true;
     } else if (B == 0x66) {
-      if (P.Operand16)
+      if (P.Operand16 && !(AllowLeading66Pair && P.OpcodeOffset == 1))
         return false;
       P.Operand16 = true;
     } else if (B == 0xf3) {

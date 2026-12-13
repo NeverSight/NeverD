@@ -799,8 +799,10 @@ has no new arbitrary bits; existing flag producers pass through unchanged.
 PDEP/PEXT retain the shared scalar intrinsic contract and native BMI2 lowering.
 `X86LiftADX` owns ADCX/ADOX admission and their independent unsigned CF/OF
 carry chains. It admits legacy map-2 and APX/NDD forms; ADX has no REX2 or NF
-form. It checks raw bytes, all public operands and implicit flags before a
-memory access. The decoder's opcode detail of a legacy three-byte-map
+form. A legacy x64 register ADCX can start with two consecutive 66 bytes.
+Both count toward the opcode offset and select the same CF chain. Memory
+forms retain the single selector rule. The lifter checks raw bytes, all
+public operands and implicit flags before a memory access. The decoder's opcode detail of a legacy three-byte-map
 instruction is the whole `0F 38 xx` or `0F 3A xx` sequence, and `0F 0F xx` for
 3DNow!, whose selector follows the operands; the ADX, floating-point
 (`parseFPEncoding`) and 3DNow! validators compare every byte of it, so a
