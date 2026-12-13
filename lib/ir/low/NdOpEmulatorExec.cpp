@@ -273,17 +273,19 @@ bool NdOpEmulator::executeWideArith(const LowOp &Op) {
 
   // Do not silently truncate an unimplemented wide arithmetic opcode to its
   // low host word.  These operations are required by the x86 double-width
-  // MUL/IMUL and RDX:RAX DIV/IDIV families.  Every operand and the result
-  // must have the same width: accepting a narrower divisor or output here
-  // would make the operation look successful after silently truncating it.
+  // MUL/IMUL and RDX:RAX DIV/IDIV families. Only an unsigned shift count
+  // may be narrower than the result. ToAPInt zero-extends that count.
+  const bool Shift = Op.Opcode == NdOp::INT_LEFT ||
+                     Op.Opcode == NdOp::INT_RIGHT ||
+                     Op.Opcode == NdOp::INT_ASHR;
   const bool IsSupportedWide =
-      Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_DIV ||
+      Shift || Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_DIV ||
       Op.Opcode == NdOp::INT_SDIV || Op.Opcode == NdOp::INT_REM ||
-      Op.Opcode == NdOp::INT_SREM || Op.Opcode == NdOp::INT_LEFT ||
-      Op.Opcode == NdOp::INT_RIGHT || Op.Opcode == NdOp::INT_ASHR;
+      Op.Opcode == NdOp::INT_SREM;
   if (!IsSupportedWide || Op.Output.Size == 0 ||
-      Op.Inputs[0].Size != Op.Output.Size ||
-      Op.Inputs[1].Size != Op.Output.Size)
+      Op.Inputs[0].Size != Op.Output.Size || !Op.Inputs[1].Size ||
+      Op.Inputs[1].Size > Op.Output.Size ||
+      (!Shift && Op.Inputs[1].Size != Op.Output.Size))
     return false;
 
   const unsigned BitWidth = static_cast<unsigned>(Op.Output.Size) * 8;

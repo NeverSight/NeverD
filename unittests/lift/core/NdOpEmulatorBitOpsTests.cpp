@@ -181,11 +181,34 @@ TEST_F(NdOpEmulatorTest,
           EXPECT_EQ(
               *Emu.getRegisterBytes(0x300),
               shiftedBytes(Input, HighCountBit ? Bits : Count, Opcode, Bytes));
+          if (!HighCountBit && Count <= std::numeric_limits<uint8_t>::max()) {
+            Shift.Inputs[1] = NdVar::cst(Count, 1);
+            ASSERT_TRUE(Emu.step(Shift));
+            ASSERT_TRUE(Emu.getRegisterBytes(0x300).has_value());
+            EXPECT_EQ(*Emu.getRegisterBytes(0x300),
+                      shiftedBytes(Input, Count, Opcode, Bytes));
+          }
           EXPECT_FALSE(Emu.skips().any());
         }
       }
     }
   }
+}
+
+TEST_F(NdOpEmulatorTest, WideArithmeticRejectsInvalidCountOrDivisorWidth) {
+  NdOpEmulator Emu(Img);
+  Emu.setStrictMode(true);
+  LowOp Op;
+  Op.Opcode = NdOp::INT_LEFT;
+  Op.Output = NdVar::reg(0x300, 16);
+  Op.addInput(NdVar::cst(1, 16));
+  Op.addInput(NdVar::cst(1, 32));
+  EXPECT_FALSE(Emu.step(Op));
+  Op.Inputs[1] = NdVar::cst(1, 0);
+  EXPECT_FALSE(Emu.step(Op));
+  Op.Opcode = NdOp::INT_DIV;
+  Op.Inputs[1] = NdVar::cst(1, 1);
+  EXPECT_FALSE(Emu.step(Op));
 }
 
 TEST_F(NdOpEmulatorTest, PieceOp) {
