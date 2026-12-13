@@ -125,11 +125,9 @@ struct Summary {
   /// nothing is known of, or one the walk did not follow.
   std::vector<va_t> SlotTails;
   bool UnknownTail = false;
-  /// Where a callee may take its arguments: it was left out because a
-  /// return found the stack pointer elsewhere than where it started, so a
-  /// call of it moves the stack pointer by what is not known. A function
-  /// that jumps or runs into it is still taken to return for it.
-  bool MovesStack = false;
+  /// Either failure leaves the cleanup of a call unknown. Only a
+  /// proven displacement rules out a symbolic cleanup in its caller.
+  ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   /// It returns a value on the register stack.
   bool ReturnsOnStack = false;
   /// Where a function may return a value of two registers: the calls
@@ -389,6 +387,9 @@ public:
   void walk(std::string &Text) const;
 
   const ExploredFunction &function() const { return Function; }
+  bool needsPartialListingNote() const {
+    return !Function.Gaps.empty() || !Body.Unknowns.empty();
+  }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
   uint64_t seenOperations() const { return Evaluator.seenOperations(); }
@@ -438,9 +439,7 @@ private:
   /// from that may hold a constant there; false when there are none new.
   bool assume(Value Destination);
   bool WalkFailed = false;
-  /// The last reading failed because a return found the stack pointer
-  /// elsewhere than where the function started.
-  bool MovedStack = false;
+  ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   /// The function returns a value on the register stack, as its reading
   /// of that stack found.
   bool ReturnsOnStack = false;
@@ -452,7 +451,7 @@ private:
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
                   const Refused *Known) {
-  MovedStack = false;
+  FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
   // Code that only gives its caller the address it was called from, in a
   // register a call otherwise keeps: every call of it is read as that, and
@@ -502,8 +501,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
         break;
       }
     }
-    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal)) {
-      MovedStack = Evaluator.movedStackPointer();
+    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
+                            Use == Purpose::Listing)) {
+      FailedReturn = Evaluator.returnStackFailure();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {
@@ -1851,7 +1851,9 @@ void Worker::stackEffect(Summary &Out, bool Read) const {
   // And one left out because a return found the stack pointer moved, as
   // a routine that sets up its caller's frame does, takes off what is not
   // known from a call of it.
-  Out.MovesStack = Registers.CalleesMayTakeArguments && !Read && MovedStack;
+  Out.FailedReturn = Registers.CalleesMayTakeArguments && !Read
+                         ? FailedReturn
+                         : ReturnStackFailure::None;
   Out.ReturnsOnStack = ReturnsOnStack;
   // The computed jumps the reading found to leave the function: through an
   // import's slot, or to a destination it computes.
@@ -2995,9 +2997,10 @@ llvm::Error run(const BinaryImage &Image,
         }
       }
       for (size_t I = 0; I < Count; ++I) {
-        const int Now = Summaries[I].MovesStack ? Unknown
-                        : Takes[I] == None      ? 0
-                                                : Takes[I];
+        const int Now = Summaries[I].FailedReturn != ReturnStackFailure::None
+                            ? Unknown
+                        : Takes[I] == None ? 0
+                                           : Takes[I];
         const int Before = Facts.Pops.lookup(Entries[I]);
         if (Now == Before)
           continue;
@@ -3044,8 +3047,10 @@ llvm::Error run(const BinaryImage &Image,
         llvm::all_of(RejectedPops, [&](const auto &Old) {
           return Facts.Pops.lookup(Old.first) == Old.second;
         })) {
-      for (const auto &Old : RejectedPops)
+      for (const auto &Old : RejectedPops) {
         Facts.Pops[Old.first] = CallFacts::UnknownPops;
+        Facts.UnbalancedStack.insert(Old.first);
+      }
       break;
     }
     if (LostPops.size() == Moved.size())
@@ -3151,6 +3156,12 @@ llvm::Error run(const BinaryImage &Image,
   // A function a prototype declares takes what it declares, whatever its
   // body reads or passes on.
   std::vector<uint8_t> Declared(Count);
+  // A declaration also describes calls to a function whose first walk
+  // failed. It supplies no evidence about the body or its register writes.
+  const auto HasArguments = [&](size_t I) {
+    return Summaries[I].Read || Declared[I];
+  };
+  size_t WithArguments = 0;
   for (size_t I = 0; I < Count; ++I) {
     SavesAll[I] = Summaries[I].Variadic;
     Shape[I] = Summaries[I].Arguments;
@@ -3166,12 +3177,8 @@ llvm::Error run(const BinaryImage &Image,
         SavesAll[I] = 0;
         Declared[I] = 1;
       }
+    WithArguments += HasArguments(I);
   }
-  // A declaration also describes calls to a function whose first walk
-  // failed. It supplies no evidence about the body or its register writes.
-  const auto HasArguments = [&](size_t I) {
-    return Summaries[I].Read || Declared[I];
-  };
   // The integer positions counted only because ones after them are taken,
   // whose cells the function neither reads nor passes on itself: a floating
   // argument at such a position takes it.
@@ -3332,59 +3339,69 @@ llvm::Error run(const BinaryImage &Image,
       Laters.push_back(Resolved);
     }
   }
+  // Stack words and named stubs propagate in the original entry order.
+  // The eligible edges and their destinations stay fixed across rounds.
+  struct StackEdge {
+    size_t From;
+    size_t To;
+    uint32_t Passed;
+  };
+  std::vector<StackEdge> StackEdges;
+  std::vector<size_t> NamedAliases;
+  for (size_t I = 0; I < Count; ++I) {
+    if (Declared[I])
+      continue;
+    if (SameName[I] != NoFunction)
+      NamedAliases.push_back(I);
+    if (Registers.ListsStackArguments)
+      for (va_t Tail : Summaries[I].Tails)
+        if (const auto Index = IndexOf.find(Tail); Index != IndexOf.end())
+          StackEdges.push_back({I, Index->second, Summaries[I].StackPassedOn});
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
     // leaves for by a jump: the one that leaves is passed them too, as far
     // as it leaves them in place as it was passed them.
-    if (Registers.ListsStackArguments)
-      for (size_t I = 0; I < Count; ++I)
-        for (va_t Tail : Summaries[I].Tails) {
-          const auto Index = IndexOf.find(Tail);
-          if (Index == IndexOf.end() || Declared[I])
-            continue;
-          // It takes what it takes itself and the words it leaves in place
-          // that the other takes; any other below the last is none it
-          // takes. Words are only added, so this ends.
-          const ArgumentShape &To = Shape[Index->second];
-          const uint32_t Takes =
-              stackWordsTaken(Shape[I]) |
-              (Summaries[I].StackPassedOn & stackWordsTaken(To));
-          const unsigned Reach = std::max<unsigned>(
-              Shape[I].Stack,
-              static_cast<unsigned>(32 - llvm::countl_zero(Takes)));
-          const uint32_t Skipped = Registers.LeavesOutUntakenStackWords
-                                       ? lowWords(Reach) & ~Takes
-                                       : 0;
-          if (Shape[I].Stack < Reach || Shape[I].StackSkipped != Skipped) {
-            RaiseStack(I, To, Reach);
-            Shape[I].StackSkipped = Skipped;
-            TakeStackPositions(I);
-            Changed = true;
-          }
-        }
-    for (size_t I = 0; I < Count; ++I)
-      if (SameName[I] != NoFunction && !Declared[I]) {
-        const ArgumentShape &Own = Shape[SameName[I]];
-        // The stub takes what the definition takes, its words as well.
-        const uint32_t Skipped =
-            lowWords(std::max(Shape[I].Stack, Own.Stack)) &
-            ~(stackWordsTaken(Shape[I]) | stackWordsTaken(Own));
-        if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
-            Shape[I].ResultAddress < Own.ResultAddress ||
-            Shape[I].Stack < Own.Stack || Shape[I].StackSkipped != Skipped) {
-          RaiseStack(I, Own, Own.Stack);
-          Shape[I].StackSkipped = Skipped;
-          // The stub only jumps there: what the definition leaves out it
-          // leaves out.
-          Shape[I].Skipped = Own.Skipped;
-          Shape[I].FloatSkipped = Own.FloatSkipped;
-          Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
-          Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
-          Shape[I].ResultAddress |= Own.ResultAddress;
-          Changed = true;
-        }
+    for (const auto &[I, Target, Passed] : StackEdges) {
+      // It takes what it takes itself and the words it leaves in place
+      // that the other takes; any other below the last is none it
+      // takes. Words are only added, so this ends.
+      const ArgumentShape &To = Shape[Target];
+      const uint32_t Takes =
+          stackWordsTaken(Shape[I]) | (Passed & stackWordsTaken(To));
+      const unsigned Reach = std::max<unsigned>(
+          Shape[I].Stack, static_cast<unsigned>(32 - llvm::countl_zero(Takes)));
+      const uint32_t Skipped =
+          Registers.LeavesOutUntakenStackWords ? lowWords(Reach) & ~Takes : 0;
+      if (Shape[I].Stack < Reach || Shape[I].StackSkipped != Skipped) {
+        RaiseStack(I, To, Reach);
+        Shape[I].StackSkipped = Skipped;
+        TakeStackPositions(I);
+        Changed = true;
       }
+    }
+    for (size_t I : NamedAliases) {
+      const ArgumentShape &Own = Shape[SameName[I]];
+      // The stub takes what the definition takes, its words as well.
+      const uint32_t Skipped =
+          lowWords(std::max(Shape[I].Stack, Own.Stack)) &
+          ~(stackWordsTaken(Shape[I]) | stackWordsTaken(Own));
+      if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
+          Shape[I].ResultAddress < Own.ResultAddress ||
+          Shape[I].Stack < Own.Stack || Shape[I].StackSkipped != Skipped) {
+        RaiseStack(I, Own, Own.Stack);
+        Shape[I].StackSkipped = Skipped;
+        // The stub only jumps there: what the definition leaves out it
+        // leaves out.
+        Shape[I].Skipped = Own.Skipped;
+        Shape[I].FloatSkipped = Own.FloatSkipped;
+        Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
+        Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
+        Shape[I].ResultAddress |= Own.ResultAddress;
+        Changed = true;
+      }
+    }
     for (const ResolvedForward &F : Forwards) {
       const size_t I = F.Function;
       ArgumentShape Callee = *F.Callee;
@@ -3467,6 +3484,8 @@ llvm::Error run(const BinaryImage &Image,
   // Drop the propagation edges before adding to the maps they refer to.
   std::vector<ResolvedForward>().swap(Forwards);
   std::vector<ResolvedLater>().swap(Laters);
+  std::vector<StackEdge>().swap(StackEdges);
+  std::vector<size_t>().swap(NamedAliases);
   // A callee that never returns cannot change the registers the caller
   // sees on return. Keep the edge for argument and reachability analysis
   // but exclude it from the transitive write set.
@@ -3484,10 +3503,11 @@ llvm::Error run(const BinaryImage &Image,
       if (NeverReturns.contains(Callee))
         continue;
       const auto Index = IndexOf.find(Callee);
-      if (Index == IndexOf.end())
+      if (Index == IndexOf.end()) {
         Writes[I] = ~uint64_t(0);
-      else
-        CalleeOf.push_back(Index->second);
+        break;
+      }
+      CalleeOf.push_back(Index->second);
     }
     CalleeFrom[I + 1] = CalleeOf.size();
   }
@@ -3495,6 +3515,8 @@ llvm::Error run(const BinaryImage &Image,
     Changed = false;
     for (size_t I = 0; I < Count; ++I) {
       uint64_t Mask = Writes[I];
+      if (Mask == ~uint64_t(0))
+        continue;
       for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
         Mask |= Writes[CalleeOf[K]];
       if (Mask != Writes[I]) {
@@ -3505,6 +3527,7 @@ llvm::Error run(const BinaryImage &Image,
   }
   std::vector<size_t>().swap(CalleeOf);
   std::vector<size_t>().swap(CalleeFrom);
+  Facts.Functions.reserve(Facts.Functions.size() + WithArguments);
   for (size_t I = 0; I < Count; ++I)
     if (HasArguments(I)) {
       CalleeFacts &Known = Facts.Functions[Entries[I]];
@@ -3704,28 +3727,46 @@ llvm::Error run(const BinaryImage &Image,
   // known to have no other callers. A single-body reading cannot exclude
   // result uses in the other listed functions, even for a recursive call.
   if (!Only && Count != 0) {
-    llvm::DenseSet<va_t> Read, SlotRead, Called, Taken, Exported;
+    // Only listed entries can lose their result. A call of a stub reads
+    // through to its owner, but only a direct call counts for Called.
+    std::vector<uint8_t> Called(Count), ReadBy(Count);
+    const auto Keep = [&](size_t I) {
+      if (I != NoFunction)
+        ReadBy[I] = 1;
+    };
+    const auto KeepEntry = [&](va_t Address) {
+      if (auto It = IndexOf.find(Address); It != IndexOf.end())
+        Keep(It->second);
+    };
+    llvm::DenseSet<va_t> SlotRead;
     for (const Summary &S : Summaries) {
-      Read.insert(S.ResultReads.begin(), S.ResultReads.end());
+      for (va_t Address : S.ResultReads)
+        Keep(Defined(Address));
       SlotRead.insert(S.SlotResultReads.begin(), S.SlotResultReads.end());
-      Called.insert(S.Callees.begin(), S.Callees.end());
-      Taken.insert(S.Addresses.begin(), S.Addresses.end());
+      for (va_t Address : S.Callees) {
+        if (auto It = IndexOf.find(Address); It != IndexOf.end())
+          Called[It->second] = 1;
+        if (!S.Read)
+          Keep(Defined(Address));
+      }
+      for (va_t Address : S.Addresses)
+        KeepEntry(Address);
     }
     // Another module binds only to what the image's dynamic table names.
-    for (const Export &Exported_ : Image.Exports)
-      if (!Exported_.StaticOnly)
-        Exported.insert(Exported_.Addr);
+    for (const Export &Exported : Image.Exports)
+      if (!Exported.StaticOnly)
+        KeepEntry(Exported.Addr);
     // A word of data that is an entry, or that a relocation makes one,
     // with the low bits a jump through it clears.
     const unsigned Word = Image.getPointerSize();
     const bool Little = archLittleEndian(Image.Arch);
     const auto TakenAt = [&](va_t At) {
       At &= ~Registers.JumpClears;
-      if (At >= Entries.front() && At <= Entries.back() && IndexOf.count(At))
-        Taken.insert(At);
+      if (At >= Entries.front() && At <= Entries.back())
+        KeepEntry(At);
     };
-    // The words of the data, looked through in pieces on the workers: the
-    // set they go to is only asked what it holds.
+    // Workers look up the entry indices in parallel. Merge their reads
+    // only after every piece is finished.
     struct DataPiece {
       const Segment *Seg;
       size_t Begin;
@@ -3739,7 +3780,7 @@ llvm::Error run(const BinaryImage &Image,
           Pieces.push_back({&Seg, Off,
                             std::min(Seg.Data.size(),
                                      Off + fast::limits::kDataScanPieceBytes)});
-    std::vector<std::vector<va_t>> Held(Pieces.size());
+    std::vector<std::vector<size_t>> Held(Pieces.size());
     parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
       for (size_t P = Claim(); P < Total; P = Claim()) {
         const DataPiece &Piece = Pieces[P];
@@ -3751,14 +3792,15 @@ llvm::Error run(const BinaryImage &Image,
             Bits |= uint64_t(Data[Off + K])
                     << (8 * (Little ? K : Word - 1 - K));
           const va_t At = Bits & ~Registers.JumpClears;
-          if (At >= Entries.front() && At <= Entries.back() &&
-              IndexOf.count(At))
-            Held[P].push_back(At);
+          if (At >= Entries.front() && At <= Entries.back())
+            if (auto It = IndexOf.find(At); It != IndexOf.end())
+              Held[P].push_back(It->second);
         }
       }
     });
-    for (const std::vector<va_t> &Found : Held)
-      Taken.insert(Found.begin(), Found.end());
+    for (const auto &Found : Held)
+      for (size_t I : Found)
+        Keep(I);
     for (const RelocationEntry &Entry : Image.Relocations)
       for (const va_t At :
            {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
@@ -3769,11 +3811,6 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].ThunkSlot != InvalidVA && SameName[I] != NoFunction)
         SlotOwns.try_emplace(Summaries[I].ThunkSlot, SameName[I]);
-    std::vector<uint8_t> ReadBy(Count, 0);
-    const auto Keep = [&](size_t I) {
-      if (I != NoFunction)
-        ReadBy[I] = 1;
-    };
     // A result passed on where the callee takes the argument, or may: one
     // nothing is known of. A call passes the further arguments of one that
     // takes more than it counts in registers it sets for them.
@@ -3782,16 +3819,13 @@ llvm::Error run(const BinaryImage &Image,
         const CalleeFacts *Callee = Facts.find(P.To, P.ToSlot);
         if (!Callee || !Callee->ArgumentsKnown ||
             (P.Position < Callee->Arguments.Integers &&
-             !((Callee->Arguments.Skipped >> P.Position) & 1)))
-          (P.FromSlot ? SlotRead : Read).insert(P.From);
+             !((Callee->Arguments.Skipped >> P.Position) & 1))) {
+          if (P.FromSlot)
+            SlotRead.insert(P.From);
+          else
+            Keep(Defined(P.From));
+        }
       }
-    for (va_t Address : Read)
-      Keep(Defined(Address));
-    // A caller left out may read what it calls returns.
-    for (const Summary &S : Summaries)
-      if (!S.Read)
-        for (va_t Callee : S.Callees)
-          Keep(Defined(Callee));
     for (va_t Slot : SlotRead)
       if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
         Keep(Found->second);
@@ -3804,10 +3838,8 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
-      Void[I] = S.Read && !S.ResultUnknown && !ReadBy[I] &&
-                Called.count(Entry) && !Exported.count(Entry) &&
-                !Taken.count(Entry) && Entry != Image.Entry &&
-                !Facts.PairResults.count(Entry) &&
+      Void[I] = S.Read && !S.ResultUnknown && !ReadBy[I] && Called[I] &&
+                Entry != Image.Entry && !Facts.PairResults.count(Entry) &&
                 !Facts.StackResults.count(Entry);
     }
     for (bool Changed = true; Changed;) {
@@ -3860,6 +3892,8 @@ llvm::Error run(const BinaryImage &Image,
   Calls.reserve(Count);
   for (size_t I = 0; I < Count; ++I) {
     Summary &S = Summaries[I];
+    if (S.FailedReturn == ReturnStackFailure::Displaced)
+      Facts.UnbalancedStack.insert(Entries[I]);
     const bool CanRefine =
         S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
     const bool CheckVoid =
@@ -3947,7 +3981,7 @@ llvm::Error run(const BinaryImage &Image,
               AssemblyExits.fetch_add(1, std::memory_order_relaxed);
             if (First && (W.hasRuntimeJump() || W.function().AssemblyExit))
               RuntimeJumps.fetch_add(1, std::memory_order_relaxed);
-            if (First && !W.function().Gaps.empty())
+            if (First && W.needsPartialListingNote())
               Partial.fetch_add(1, std::memory_order_relaxed);
             Insns += W.function().Instructions.size() -
                      W.function().MissingInstructions;

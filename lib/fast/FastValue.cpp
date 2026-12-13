@@ -79,12 +79,20 @@ bool sameNode(const ValueNode &L, const ValueNode &R) {
 ValueGraph::ValueGraph() { clear(); }
 
 void ValueGraph::clear(size_t Expected) {
-  Nodes.clear();
-  Nodes.emplace_back();
-  Watched.clear();
   size_t Slots = limits::kInitialValueIndexSlots;
   while (Slots < Expected * 2)
     Slots *= 2;
+  // The workers see the largest functions first. Reclaim excess storage
+  // once a function fits the initial index, keeping it across large walks.
+  if (Slots == limits::kInitialValueIndexSlots) {
+    if (Nodes.capacity() > limits::kRetainedValueNodes)
+      std::vector<ValueNode>().swap(Nodes);
+    if (Index.capacity() > 2 * limits::kRetainedValueNodes)
+      std::vector<Value>().swap(Index);
+  }
+  Nodes.clear();
+  Nodes.emplace_back();
+  Watched.clear();
   Index.assign(Slots, NoValue);
 }
 
@@ -855,7 +863,7 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
           constant(uint64_t{0} - *KB, Size, addressNegated(Nodes[B].Aux)));
     // Two stack addresses made after the same calls of unknown effect lie
     // a known distance apart.
-    if (isStack(A) && isStack(B) && Size == Nodes[A].Size &&
+    if (isStackRelative(A) && isStackRelative(B) && Size == Nodes[A].Size &&
         Nodes[A].C == Nodes[B].C)
       return constant(
           static_cast<uint64_t>(stackOffset(A) - stackOffset(B)) & Ones, Size);

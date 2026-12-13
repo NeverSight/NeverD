@@ -147,6 +147,9 @@ struct CallFacts {
   /// takes nothing off.
   static constexpr int UnknownPops = -1;
   llvm::DenseMap<va_t, int> Pops;
+  /// A moving or self-contradictory return cannot be described as
+  /// argument cleanup even in a partial listing of the caller.
+  llvm::DenseSet<va_t> UnbalancedStack;
   /// The same of the imports, by the address of the slot each is bound
   /// to, for those of which it is known. What one that is not here takes
   /// off is not known where the platform's callees may take arguments off,

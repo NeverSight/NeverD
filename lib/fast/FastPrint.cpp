@@ -740,6 +740,21 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return constant(N, Parent == PrecLowest);
   case ValueKind::Stack: {
     const int64_t Offset = Values.stackOffset(V);
+    if (const uint32_t After = Values.stackAfter(V)) {
+      const auto &Call = Body->Unknowns[After - 1];
+      const int64_t Delta = Offset - Call.Offset;
+      if (Delta)
+        Out->push_back('(');
+      Out->append("__stack_after_call(0x");
+      hex(Call.At);
+      Out->push_back(')');
+      if (Delta) {
+        Out->append(Delta < 0 ? " - " : " + ");
+        decimal(Delta < 0 ? -static_cast<uint64_t>(Delta) : Delta);
+        Out->push_back(')');
+      }
+      return typed(N.Size, PrecPrimary);
+    }
     const auto Slot = SlotBytes.find(Offset);
     if (Slot != SlotBytes.end() && Slot->second.Array) {
       // The address of bytes of an array of slots that overlap.
@@ -2123,6 +2138,12 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
   }
 }
 
+void FunctionPrinter::symbolicTransfer(const Statement &S) {
+  Out->append("goto ");
+  callee(S);
+  Out->append("; // stack cleanup unknown, transfer not followed\n");
+}
+
 void FunctionPrinter::callee(const Statement &S) {
   if (S.A != NoValue) {
     // Without a mask the machine applies to the address anyway.
@@ -2334,6 +2355,11 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     Out->push_back(';');
     if (S.NeverReturns)
       Out->append(" // does not return");
+    else if (S.PrintedCleanup == Statement::Cleanup::Unused)
+      Out->append(
+          " // stack cleanup unknown, stack pointer replaced before use");
+    else if (S.PrintedCleanup == Statement::Cleanup::Symbolic)
+      Out->append(" // stack cleanup unknown, stack pointer kept symbolic");
     Out->push_back('\n');
     Others();
     break;
@@ -2747,6 +2773,11 @@ const Statement *FunctionPrinter::endOf(uint32_t Id) const {
     return nullptr;
   const llvm::ArrayRef<Statement> Statements =
       Body->statements(Body->Blocks[Id]);
+  // A symbolic fallthrough keeps the branch as the block terminator.
+  if (Statements.size() >= 2 &&
+      Statements.back().PrintedCleanup == Statement::Cleanup::Symbolic &&
+      Statements[Statements.size() - 2].Kind == StatementKind::Branch)
+    return &Statements[Statements.size() - 2];
   for (size_t Back = 1; Back <= 2 && Back <= Statements.size(); ++Back) {
     const Statement &S = Statements[Statements.size() - Back];
     if (S.Kind == StatementKind::Branch ||
@@ -3047,8 +3078,7 @@ bool FunctionPrinter::arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next) {
 bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   const Block &G = Graph->Blocks[X];
   Arm Then = armOf(X, G.Taken, Next);
-  // The other way runs into the next function when the block says so,
-  // which its last statement already wrote.
+  // A fallthrough into another function has no local successor.
   Arm Else = G.Next == NoBlock ? Arm::None : armOf(X, G.Next, Next);
   // A way that only passes blocks that write nothing, which nothing else
   // leads to, on to where the choice goes on is no arm: control runs off
@@ -3108,6 +3138,16 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  if (Else == Arm::None) {
+    const Statement &Last = Body->statements(Body->Blocks[X]).back();
+    if (Last.PrintedCleanup == Statement::Cleanup::Symbolic) {
+      If(true);
+      Done();
+      if (!Dry)
+        symbolicTransfer(Last);
+      return arm(Then, X, G.Taken, Next);
+    }
+  }
   if (Then == Arm::Falls && (Else == Arm::Falls || Else == Arm::None)) {
     Done();
     return Else == Arm::Falls || Then == Arm::Falls;
@@ -3292,6 +3332,8 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append(Function->Gaps.find(End->Address)->second.Reason);
             Out->append(". Further path not followed.\n");
           }
+        } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
+          symbolicTransfer(*End);
         } else if (End->Jump == JumpKind::Tail) {
           if (!Flow->returnsNothing())
             Out->append("return ");
@@ -3454,7 +3496,8 @@ void FunctionPrinter::findProtector() {
   Survivor.assign(Blocks, NoBlock);
   Omitted.assign(Blocks, 0);
   Protected = false;
-  if (!Registers.ProtectorFailure || Graph->Entry == NoBlock)
+  if (!Body->Unknowns.empty() || !Registers.ProtectorFailure ||
+      Graph->Entry == NoBlock)
     return;
   // The guard is as wide as an address.
   const unsigned Guard = Registers.AddressBytes;
@@ -3641,6 +3684,9 @@ void FunctionPrinter::findProtector() {
 void FunctionPrinter::findSaves(FunctionFlow &Fl) {
   const size_t Nodes = Values.size();
   Saves.assign(Body->Statements.size(), 0);
+  // An access relative to a call can alias a saved register.
+  if (!Body->Unknowns.empty())
+    return;
   // What something reads: a statement, a register a later block reads,
   // or a value that is itself read.
   Used.assign(Nodes, 0);
