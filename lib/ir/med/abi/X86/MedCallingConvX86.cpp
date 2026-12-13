@@ -1047,7 +1047,9 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
           Op.Inputs[1].Size != Op.Output.Size)
         return false;
       const uint64_t Lanes = InputMasks[0] | InputMasks[1];
-      if (Lanes & 0xff)
+      // A terminal full-width arithmetic operation is itself a use.
+      // Only a downstream consumer can prove the upper lanes discarded.
+      if ((Lanes & 0xff) || !Uses.contains(valueKey(Op.Output)))
         return false;
       OutputTaint = Lanes | (uint64_t{0} - Lanes);
       break;

@@ -8263,6 +8263,24 @@ TEST(MedCallingConvValueFlow, TracksPreservedBitsThroughScratchRegisters) {
       makeX86PartialWriteScratchFlow(false, true, true), x86reg::RCX));
 }
 
+TEST(MedCallingConvValueFlow, ArithmeticNeedsEvidenceOfANarrowRead) {
+  for (NdOp Opcode : {NdOp::INT_ADD, NdOp::INT_SUB}) {
+    auto F = makeX86PartialWriteScratchFlow(true, true);
+    auto &Ops = F.Blocks.front().Ops;
+    Ops.back().Opcode = Opcode;
+    EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RCX));
+    const MedVar Sum = Ops.back().Output;
+    const MedVar Low = temp(31, 0, 1, Arch::X86);
+    Ops.push_back(binary(NdOp::SUBBYTES, Low, Sum, MedVar::makeConst(0, 4)));
+    Ops.push_back(binary(NdOp::INT_ADD, temp(32, 0, 1, Arch::X86), Low,
+                         MedVar::makeConst(1, 1)));
+    EXPECT_TRUE(liveInOnlyFeedsScratch(F, x86reg::RCX));
+    Ops.push_back(binary(NdOp::INT_ADD, temp(33, 0, 4, Arch::X86), Sum,
+                         MedVar::makeConst(1, 4)));
+    EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RCX));
+  }
+}
+
 MedFunc convertTwoCallFPFlow(NdOp SecondOpcode, bool ReadInSuccessor,
                              bool PreserveSecondCall) {
   constexpr Arch TheArch = Arch::X64;
