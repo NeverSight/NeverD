@@ -976,6 +976,87 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   }
   return Result;
 }
+
+/// MSVC can repeat the protected range of a nested finally in the parent,
+/// immediately before the row that calls its owner. Only the child runs
+/// that range. Keep the original binary table intact and project the copy
+/// in source MedIR only when that child has the identical row itself.
+void projectNestedARMFinallyScopes(
+    const BinaryImage &Image, MedFunc &Parent,
+    const std::map<va_t, const ExceptionFunction *> &Bodies,
+    const std::map<va_t, va_t> &Owners) {
+  if (!Parent.ExceptionMetadata || !Parent.ExceptionMetadata->SEH)
+    return;
+  auto &EH = *Parent.ExceptionMetadata;
+  auto &Rows = EH.SEH->Scopes;
+  if (EH.Encoding != ExceptionEncoding::ARM32Unpacked ||
+      EH.ParseStatus != ExceptionParseStatus::Complete ||
+      EH.CodeRange.Begin != Parent.Entry || !EH.FragmentRanges.empty() ||
+      Rows.size() < 2 || Rows.size() > std::numeric_limits<uint32_t>::max() ||
+      llvm::all_of(Rows,
+                   [&](const SEHScopeRecord &R) {
+                     return EH.CodeRange.contains(R.GuardedRange);
+                   }) ||
+      Image.functionHasBytePatch(Parent.Entry))
+    return;
+
+  const auto IsFinally = [](const SEHScopeRecord &R) {
+    return R.Kind == SEHScopeKind::Finally &&
+           R.ParseStatus == ExceptionParseStatus::Complete &&
+           R.FilterOrFinallyVA && R.HandlerVA == R.FilterOrFinallyVA &&
+           !R.ContinuationVA && !R.NormalizedFilterVA;
+  };
+  constexpr uint32_t Foreign = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> Index(Rows.size(), Foreign);
+  uint32_t Next = 0;
+  for (size_t I = 0; I < Rows.size(); ++I) {
+    const auto &Row = Rows[I];
+    if (EH.CodeRange.contains(Row.GuardedRange)) {
+      Index[I] = Next++;
+      continue;
+    }
+    if (I + 1 == Rows.size() || !IsFinally(Row))
+      return;
+    const auto &Outer = Rows[I + 1];
+    if (!IsFinally(Outer) || !EH.CodeRange.contains(Outer.GuardedRange))
+      return;
+    const auto Owner = Owners.find(Outer.HandlerVA);
+    const auto Body = Bodies.find(Outer.HandlerVA);
+    if (Owner == Owners.end() || Owner->second != Parent.Entry ||
+        Body == Bodies.end() || !Body->second ||
+        Image.functionHasBytePatch(Outer.HandlerVA))
+      return;
+    const auto &Child = *Body->second;
+    if (Child.Encoding != ExceptionEncoding::ARM32Unpacked ||
+        Child.ParseStatus != ExceptionParseStatus::Complete ||
+        Child.CodeRange.Begin != Outer.HandlerVA ||
+        EH.CodeRange.overlaps(Child.CodeRange) ||
+        !Child.CodeRange.contains(Row.GuardedRange) ||
+        Child.ownsCode(Row.HandlerVA) || EH.ownsCode(Row.HandlerVA) ||
+        !Child.SEH || Child.SEH->Scopes.size() != 1)
+      return;
+    const auto &Owned = Child.SEH->Scopes.front();
+    if (!IsFinally(Owned) || Owned.HandlerVA != Row.HandlerVA ||
+        Owned.GuardedRange.Begin != Row.GuardedRange.Begin ||
+        Owned.GuardedRange.End != Row.GuardedRange.End)
+      return;
+  }
+
+  // The local unwind protocol names rows by index. Validate every use
+  // before changing either the table or the exits.
+  for (const auto &Exit : Parent.SEHLocalUnwindExits)
+    for (const auto &Handler : Exit.Handlers)
+      if (Handler.ScopeIndex >= Rows.size() ||
+          Index[Handler.ScopeIndex] == Foreign ||
+          Rows[Handler.ScopeIndex].HandlerVA != Handler.Entry)
+        return;
+  for (auto &Exit : Parent.SEHLocalUnwindExits)
+    for (auto &Handler : Exit.Handlers)
+      Handler.ScopeIndex = Index[Handler.ScopeIndex];
+  std::erase_if(Rows, [&](const SEHScopeRecord &Row) {
+    return !EH.CodeRange.contains(Row.GuardedRange);
+  });
+}
 } // namespace
 
 std::set<uint64_t> dropOnlySavedArgumentRegisters(
@@ -1025,18 +1106,24 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
     return;
   using Bindings = std::map<uint64_t, SEHFuncletRegisterValue>;
   std::map<va_t, const Bindings *> Frames;
-  for (const MedFunc &Parent : Funcs)
+  std::map<va_t, const ExceptionFunction *> Bodies;
+  for (const MedFunc &Parent : Funcs) {
+    if (Parent.ExceptionMetadata && Parent.ExceptionMetadata->SEH &&
+        !Bodies.emplace(Parent.Entry, &*Parent.ExceptionMetadata).second)
+      Bodies[Parent.Entry] = nullptr;
     for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
       auto It = Owners.find(Entry);
       if (It != Owners.end() && It->second == Parent.Entry)
         if (!Frames.emplace(Entry, &Values).second)
           Frames[Entry] = nullptr;
     }
+  }
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const auto Registers = TRI.integerParamRegs(BinaryFormat::COFF);
   constexpr size_t FrameIndex = 1;
   const uint16_t Word = TRI.PointerSize;
   for (MedFunc &Callback : Funcs) {
+    projectNestedARMFinallyScopes(Image, Callback, Bodies, Owners);
     const auto It = Frames.find(Callback.Entry);
     if (It == Frames.end() || !It->second || Callback.Blocks.empty() ||
         Image.functionHasBytePatch(Callback.Entry) || Callback.SourceTypeHint ||

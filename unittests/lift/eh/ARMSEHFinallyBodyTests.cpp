@@ -845,14 +845,25 @@ TEST(ARMSEHCallbackFrame, ACallbackTheParentCallsKeepsItsArguments) {
       << Source;
 }
 
-TEST(ARMSEHCallbackFrame, AThumbCallbackKeepsItsReadOfTheParentsRegister) {
-  // MSVC's ARM callbacks never read r1, so no code says which frame the
-  // runtime passes there: the handler's r4 stays unknown alone.
-  const std::string F =
-      functionText(decompileHighC(makeThumbImage()), ThumbFunclet);
+TEST(ARMSEHCallbackFrame, AThumbCallbackReadsTheProvenParentSlot) {
+  // The parent pushed two words, allocated eight bytes and set r4 to
+  // sp + 4. The source callback receives the parent's entry SP explicitly.
+  BinaryImage Image = makeThumbImage();
+  const std::string F = functionText(decompileHighC(Image), ThumbFunclet);
   ASSERT_FALSE(F.empty());
-  EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
-  EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+  EXPECT_NE(F.find("arg1 - 0xC"), std::string::npos) << F;
+  EXPECT_NE(F.find("= 99;"), std::string::npos) << F;
+  EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
+
+  // Replace add r4, sp, #4 with mov r4, r0. An incoming value supplies
+  // no distance from the frame and must still fail closed.
+  const uint16_t FromArgument = 0x4604;
+  std::memcpy(Image.Segments.front().Data.data() + 4, &FromArgument,
+              sizeof(FromArgument));
+  const std::string Unknown = functionText(decompileHighC(Image), ThumbFunclet);
+  ASSERT_FALSE(Unknown.empty());
+  EXPECT_EQ(Unknown.find("arg1"), std::string::npos) << Unknown;
+  EXPECT_NE(Unknown.find("__builtin_trap"), std::string::npos) << Unknown;
 }
 
 /// makeThumbImage's parent with a handler that has a frame of its own and
