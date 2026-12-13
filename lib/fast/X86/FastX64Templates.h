@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Worker-local copies of position-independent scalar x64 operations.
+/// Worker-local x64 scalar and direct transfer operations.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -19,14 +19,16 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/Support/Endian.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 namespace neverd::fast {
 
 /// One explorer uses one decoder configuration and one immutable image.
-/// Only successful integer fallthroughs enter this table. No instruction
+/// Only successful integer fallthroughs enter the scalar table. No instruction
 /// of four bytes or less in the families below has room for an IP-relative
 /// address (a ModRM byte and a disp32 after the opcode). None depends on
 /// the x87 stack or consumes a following instruction.
@@ -42,6 +44,62 @@ public:
 
   void enable() { Entries.resize(size_t{1} << limits::kX64TemplateIndexBits); }
   bool enabled() const { return !Entries.empty(); }
+
+  /// Each plain transfer opcode has one lift. Its only variable operand
+  /// is the destination of the final operation. Keep all control decisions
+  /// (function ownership, nonreturning calls) local to the new occurrence.
+  struct Control {
+    std::vector<WalkOp> *Ops = nullptr;
+    va_t Target = InvalidVA;
+    uint16_t Size = 0;
+
+    void remember(const DecodedInsn &DI, llvm::ArrayRef<WalkOp> Lifted) const {
+      if (DI.Size != Size || Lifted.empty() ||
+          Lifted.size() > limits::kMaxX64TemplateOps)
+        return;
+      const WalkOp &Last = Lifted.back();
+      if (Size == 1) {
+        if (Last.Opcode != NdOp::RETURN)
+          return;
+      } else if ((Last.Opcode != NdOp::CALL && Last.Opcode != NdOp::BRANCH &&
+                  Last.Opcode != NdOp::COND_BR) ||
+                 !Last.NumInputs || Last.Inputs[0] != NdVar::cst(Target, 8)) {
+        return;
+      }
+      for (const WalkOp &Op : Lifted)
+        if (Op.Inputs.More || Op.Addr != DI.Addr ||
+            (&Op != &Last && !Op.Output.isTemp()))
+          return;
+      Ops->assign(Lifted.begin(), Lifted.end());
+    }
+  };
+
+  /// No prefixes, indirect operands or return adjustments. In particular,
+  /// a call with displacement zero materializes the PC instead of calling.
+  Control control(const uint8_t *Bytes, size_t Available, va_t At) {
+    const uint8_t Op = Bytes[0];
+    if (Op == 0xc3)
+      return {&Return, InvalidVA, 1};
+    if ((Op & 0xf0) == 0x70 || Op == 0xeb) {
+      if (Available < 2)
+        return {};
+      return {Op == 0xeb ? &Jump8 : &Conditional8[Op & 15],
+              At + 2 + static_cast<int8_t>(Bytes[1]), 2};
+    }
+    if (Op == 0xe8 || Op == 0xe9) {
+      if (Available < 5)
+        return {};
+      const int32_t Delta = llvm::support::endian::read32le(Bytes + 1);
+      if (Op == 0xe8 && !Delta)
+        return {};
+      return {Op == 0xe8 ? &Call : &Jump32, At + 5 + Delta, 5};
+    }
+    if (Op == 0x0f && Available >= 6 && (Bytes[1] & 0xf0) == 0x80) {
+      const int32_t Delta = llvm::support::endian::read32le(Bytes + 2);
+      return {&Conditional32[Bytes[1] & 15], At + 6 + Delta, 6};
+    }
+    return {};
+  }
 
   /// The index is only a hint. A hit compares the entire encoding, including
   /// prefixes, immediates and displacement. Shorter tails use the decoder.
@@ -115,6 +173,8 @@ public:
 
 private:
   std::vector<Entry> Entries;
+  std::vector<WalkOp> Return, Call, Jump8, Jump32;
+  std::array<std::vector<WalkOp>, 16> Conditional8, Conditional32;
 };
 
 } // namespace neverd::fast

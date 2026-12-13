@@ -29,6 +29,7 @@
 #include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -36,6 +37,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -517,6 +519,80 @@ BinaryImage win64Caller(llvm::ArrayRef<uint8_t> Code, uint16_t Subsystem,
   Bound.IATAddr = 0x403000;
   Image.Imports.push_back(Bound);
   return Image;
+}
+
+TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
+  // A second occurrence of each encoding goes backwards to itself. Each
+  // conditional also has a return on the path through the next instruction.
+  constexpr va_t Entry = 0x401000;
+  std::vector<uint8_t> Code;
+  std::vector<va_t> Entries;
+  const auto Add = [&](std::initializer_list<uint8_t> Bytes) {
+    Entries.push_back(Entry + Code.size());
+    Code.insert(Code.end(), Bytes);
+  };
+  for (uint8_t CC = 0; CC != 16; ++CC) {
+    const auto Short = static_cast<uint8_t>(0x70 + CC);
+    const auto Near = static_cast<uint8_t>(0x80 + CC);
+    Add({Short, 1, 0xc3, 0xc3});
+    Add({Short, 0xfe, 0xc3});
+    Add({0x0f, Near, 1, 0, 0, 0, 0xc3, 0xc3});
+    Add({0x0f, Near, 0xfa, 0xff, 0xff, 0xff, 0xc3});
+  }
+  Add({0xeb, 1, 0xcc, 0xc3});
+  Add({0xeb, 0xfe});
+  Add({0xe9, 1, 0, 0, 0, 0xcc, 0xc3});
+  Add({0xe9, 0xfb, 0xff, 0xff, 0xff});
+  Add({0xe8, 7, 0, 0, 0, 0xc3});
+  const va_t Never = Entry + Code.size();
+  Add({0xe8, 0xfb, 0xff, 0xff, 0xff, 0xc3});
+  Add({0xe8, 0, 0, 0, 0, 0x58, 0xc3}); // Materialize the next PC.
+  Add({0xe9, 0, 0, 0, 0});             // The destination is another function.
+  const va_t Fixup = Entry + Code.size();
+  Add({0xe8, 1, 0, 0, 0, 0xc3});
+  Add({0x0f, 0x85, 0}); // The displacement is truncated.
+
+  auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  Image.UnappliedCodeRelocations.emplace(Fixup + 1, 4);
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const llvm::DenseSet<va_t> NoReturnEntries = {Never};
+  fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  Cached.setAlsoNeverReturn(&NoReturnEntries);
+  Plain.setAlsoNeverReturn(&NoReturnEntries);
+  size_t Budget = Code.size();
+  Plain.setReadBudget(&Budget, nullptr);
+  fast::ExploredFunction A, B;
+  for (va_t At : Entries) {
+    SCOPED_TRACE(At);
+    Cached.explore(At, A);
+    Plain.explore(At, B);
+    ASSERT_EQ(A.Refusal, B.Refusal);
+    if (At >= Fixup) {
+      EXPECT_FALSE(A.Refusal.empty());
+      continue;
+    }
+    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+    ASSERT_FALSE(A.Instructions.empty());
+    for (size_t I = 0; I < A.Instructions.size(); ++I) {
+      const auto &X = A.Instructions[I];
+      const auto &Y = B.Instructions[I];
+      EXPECT_EQ(X.Address, Y.Address);
+      EXPECT_EQ(X.Size, Y.Size);
+      EXPECT_EQ(X.Target, Y.Target);
+      EXPECT_EQ(X.Leaves, Y.Leaves);
+      EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
+      EXPECT_EQ(bool(X.CallNeverReturns), bool(Y.CallNeverReturns));
+      EXPECT_EQ(bool(X.LeavesFunction), bool(Y.LeavesFunction));
+      const auto Ops = A.Ops[X];
+      const auto Expected = B.Ops[Y];
+      ASSERT_EQ(Ops.size(), Expected.size());
+      for (size_t J = 0; J < Ops.size(); ++J)
+        EXPECT_EQ(Ops[J].expand(), Expected[J].expand());
+    }
+  }
 }
 
 /// A System V x86-64 image whose code calls through the slot at 0x403000,

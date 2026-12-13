@@ -553,6 +553,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Function.Refusal = std::move(Why);
   };
 
+  const auto FollowTarget = [&](ExploredInstruction &Part,
+                                std::optional<InstructionMode> Mode) {
+    if (startsAnotherFunction(Part.Target))
+      Part.LeavesFunction = true;
+    else
+      Pending.push_back({Part.Target, Mode});
+  };
+  const auto DirectCall = [&](ExploredInstruction &Part, va_t Target) {
+    Part.Calls = true;
+    Part.Target = Target;
+    Part.CallNeverReturns = neverReturnsFrom(Target) ||
+                            std::binary_search(EndingCalls.begin(),
+                                               EndingCalls.end(), Part.Address);
+  };
+
   // A bounded foreground read should not pay for a whole worker's table.
   if (Image.Arch == Arch::X64 && !InstructionBudget && !Image.IsRelocatable &&
       !Templates.enabled())
@@ -658,6 +673,43 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse("the walk leaves the instructions that the one before " +
                       hex(FollowedAt) + " governs");
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
+      X64Templates::Control Control;
+      if (Templates.enabled()) {
+        const va_t Limit = std::min({CodeLimit, CodeEnd, Boundary});
+        Control = Templates.control(BytesHere, Limit - Cur, Cur);
+        if (Control.Ops && !Control.Ops->empty() &&
+            (Control.Size == 1 || isAddressKey(Control.Target)) &&
+            !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
+            !X64Templates::hasFields(Image, Cur, Control.Size)) {
+          auto &Insn = Instructions.emplace_back();
+          Insn.Address = Cur;
+          Insn.Size = Control.Size;
+          Insn.StackIn = Insn.StackOut = StackTop;
+          Function.Ops.appendTemplate(Insn, *Control.Ops);
+          WalkOp &Last = Function.Ops[Insn].back();
+          if (Last.Opcode == NdOp::RETURN) {
+            Insn.Leaves = Transfer::Return;
+            break;
+          }
+          Last.Inputs[0] = NdVar::cst(Control.Target, 8);
+          if (Last.Opcode == NdOp::CALL) {
+            DirectCall(Insn, Control.Target);
+            if (Insn.CallNeverReturns)
+              break;
+          } else {
+            Insn.Target = Control.Target;
+            Insn.Leaves = Last.Opcode == NdOp::BRANCH
+                              ? Transfer::Jump
+                              : Transfer::ConditionalJump;
+            FollowTarget(Insn, std::nullopt);
+            if (Insn.Leaves == Transfer::Jump)
+              break;
+          }
+          AfterCall = Insn.Calls;
+          Cur += Insn.Size;
+          continue;
+        }
+      }
       X64Templates::Entry *Slot = nullptr;
       uint32_t Word = 0;
       if (Templates.enabled() && CodeLimit - Cur >= sizeof(Word) &&
@@ -956,14 +1008,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.Leaves = Transfer::IndirectJump;
             break;
           case NdOp::CALL:
-            Part.Calls = true;
-            if (Direct) {
-              Part.Target = Op.Inputs[0].Offset;
-              Part.CallNeverReturns =
-                  neverReturnsFrom(Part.Target) ||
-                  std::binary_search(EndingCalls.begin(), EndingCalls.end(),
-                                     Part.Address);
-            }
+            if (Direct)
+              DirectCall(Part, Op.Inputs[0].Offset);
+            else
+              Part.Calls = true;
             break;
           case NdOp::INDIR_CALL:
             Part.Calls = true;
@@ -1055,10 +1103,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.Target = Target->Address;
             Mode = Target->Mode;
           }
-          if (startsAnotherFunction(Part.Target))
-            Part.LeavesFunction = true;
-          else
-            Pending.push_back({Part.Target, Mode});
+          FollowTarget(Part, Mode);
           return Part.Leaves == Transfer::ConditionalJump;
         }
         case Transfer::IndirectJump:
@@ -1345,6 +1390,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Refused)
         return;
       Function.Ops.append(Insn, Ops);
+      if (Control.Ops && Control.Ops->empty() && !Insn.Intrinsic &&
+          Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
+          !X64Templates::hasFields(Image, Cur, Insn.Size))
+        Control.remember(DI, Function.Ops[Insn]);
       if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty())
