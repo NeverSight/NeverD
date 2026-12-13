@@ -16673,21 +16673,40 @@ Change these tests with `lib/fast`. A change to a shared lifter, to
 route; run the suite for those too.
 
 `neverd-fast-check` checks the values the route derives on a whole image. For
-each block it runs the block's lifted operations through `NdOpEmulator` from
-pseudo-random registers and memory, and compares every store, branch
-condition, call argument register and register the block leaves written with
-what the route computed for it. A block with an operation the emulator does
-not carry out exactly is counted and skipped; the summary reports blocks
-checked, blocks skipped by reason, values compared and mismatching blocks,
-which must be zero. Half the trials draw their register values from the
-image's largest writable range, so that the reads and writes through them are
-ones the emulator carries out; an image whose writable ranges are all under a
-kilobyte gets none of those, and nearly every block of it that touches memory
-is skipped. Read the share of blocks checked before trusting a zero.
+each block it runs the lifted operations through strict `NdOpEmulator` from
+pseudo-random registers and memory. It compares available store values and
+addresses, branch conditions, call argument registers and written registers
+with the value graph. On x64 the check gathers vector inputs from adjacent
+cells, splits writes back into cells and checks complete vector stores. It
+also checks the inputs, old word and memory result of scalar atomic operations.
+Opaque intrinsic results come from the emulator after matching the effect
+and its inputs. A mismatch fails the check even when a later operation would
+have skipped that trial.
+
+Half the ordinary trials draw registers from the image's largest readable
+and writable range if it spans at least a kilobyte. If none completes,
+x64 can retry in a separate image with sparse writable ranges disjoint from
+the input. These trials provide aligned pointers, small indices, stack
+alignment on either side of a call and distinct FS and GS bases. The last
+states can initialize an untouched, aligned zero word in writable data as a
+process might. They preserve all original trials, read-only bytes and prior
+accesses. Use `--image-only` to disable all supplemental trials.
+
+A checked block has at least one completed trial. The summary separates
+ordinary completions with no observable comparison, supplemental completions
+(which require a comparison), and the subset using initialized globals.
+The value count includes comparisons made before a trial stopped. Read
+these counts alongside the skip reasons and require zero mismatching blocks.
+A skipped check says nothing by itself about whether the SDK emitted code
+for that block. A trap, a timestamp and other unmodeled effects remain
+explicit skips.
 
 ```sh
 cmake --build build-release --target neverd-fast-check
 build-release/bin/neverd-fast-check --trials 8 image
+build-release/bin/neverd-fast-check --trials 8 --image-only image
+NEVERD_FAST_CHECK=build-release/bin/neverd-fast-check \
+  python3 tools/neverd-bench/tests/test_fast_check.py
 build-release/bin/neverd-fast-check --only 401000 --max-reports 4 image
 build-release/bin/neverd-fast-check --only 401000 --ops image
 ```

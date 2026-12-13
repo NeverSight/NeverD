@@ -12,7 +12,23 @@
 #ifndef NEVERD_TOOLS_NEVERD_BENCH_RESOURCELIMITS_H
 #define NEVERD_TOOLS_NEVERD_BENCH_RESOURCELIMITS_H
 
+#include <cstdint>
+
 namespace neverd::bench {
+
+// neverd-fast-check. The two sparse x64 ranges hold wide and truncated
+// pointers. The first 64 KiB remains unmapped. Leave room in each range for
+// scaled indices, a stack and distinct thread-local bases.
+inline constexpr unsigned kCheckTrials = 2;
+inline constexpr unsigned kCheckMaxReports = 20;
+inline constexpr uint64_t kCheckMinWritableSpan = 0x400;
+inline constexpr uint8_t kCheckLinearAddressBits = 48;
+inline constexpr uint64_t kCheckArenaBase = uint64_t{1} << 36;
+inline constexpr uint64_t kCheckArenaSize = uint64_t{1} << 42;
+inline constexpr uint64_t kCheckPointerSpan = kCheckArenaSize / 32;
+inline constexpr uint64_t kCheckCompactBase = uint64_t{1} << 16;
+inline constexpr uint64_t kCheckCompactEnd = uint64_t{1} << 32;
+inline constexpr uint64_t kCheckCompactSpan = uint64_t{1} << 22;
 
 inline constexpr unsigned kSignatureRepetitions = 7;
 inline constexpr unsigned kSignatureIndexRepetitions = 1;
