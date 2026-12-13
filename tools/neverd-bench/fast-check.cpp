@@ -128,9 +128,46 @@ bool addTrialMemory(const BinaryImage &Image, BinaryImage &Memory) {
 
 struct Counts {
   uint64_t Supplemental = 0, Initialized = 0, Unobserved = 0;
+  uint64_t Direct = 0, Fallthrough = 0, Partial = 0, Recovered = 0;
   uint64_t Blocks = 0, Checked = 0, Skipped = 0, Values = 0, Mismatches = 0;
   std::map<std::string, uint64_t> SkipReasons;
 };
+
+// A plain jump or a run of NOPs has no register result to sample. Check
+// its graph edge against the lifted destination or the fallthrough PC.
+enum class EdgeCheck { Other, Direct, Fallthrough, Mismatch };
+
+EdgeCheck checkEdge(const ExploredFunction &Function,
+                    const FunctionGraph &Graph, const fast::Block &G) {
+  va_t Next = Function.Instructions[G.First].Address;
+  bool Jump = false;
+  for (uint32_t I = G.First; I < G.First + G.Count; ++I) {
+    const auto &Insn = Function.Instructions[I];
+    const auto Ops = Function.Ops[Insn];
+    if (Insn.Gap || !Insn.Size || Ops.size() != 1 || Insn.GuardsNext ||
+        Insn.Joined || Insn.Threaded || Insn.LeavesFunction ||
+        Insn.FallsIntoEntry || Insn.Address != Next ||
+        Insn.Size > UINT64_MAX - Next)
+      return EdgeCheck::Other;
+    const auto &Op = Ops.front();
+    if (Op.Opcode == NdOp::NOP && !Op.NumInputs && !Op.Output.Size) {
+      Next += Insn.Size;
+      continue;
+    }
+    if (Op.Opcode != NdOp::BRANCH || Op.NumInputs != 1 ||
+        !Op.Inputs[0].isConst() || I + 1 != G.First + G.Count)
+      return EdgeCheck::Other;
+    Jump = true;
+    Next = Op.Inputs[0].Offset;
+  }
+  const uint32_t To = Jump ? G.Taken : G.Next;
+  if (!Jump && To == NoBlock && G.Taken == NoBlock)
+    return EdgeCheck::Other;
+  if (To >= Graph.Blocks.size() || (Jump ? G.Next : G.Taken) != NoBlock ||
+      Function.Instructions[Graph.Blocks[To].First].Address != Next)
+    return EdgeCheck::Mismatch;
+  return Jump ? EdgeCheck::Direct : EdgeCheck::Fallthrough;
+}
 
 /// One block under one random state.
 class BlockCheck {
@@ -1165,6 +1202,23 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
     Compare(Out.V, Emulator.getRegister(Registers.cellOffset(Out.Cell)),
             What.c_str(), End);
   }
+  // A retained flag can be dead at the next block. Compare it when it
+  // has a single definition here. With multiple writes the last one may
+  // have been elided and the retained value need not be the final flag.
+  if (!Compared && !B.StatementCount && Image.Arch == Arch::X64)
+    for (const auto &Out : Body.outs(B)) {
+      if (!Registers.TruthValued[Out.Cell] ||
+          Registers.cellBytes(Out.Cell) != 1)
+        continue;
+      const auto Offset = Registers.cellOffset(Out.Cell);
+      unsigned Writes = 0;
+      for (uint32_t I = G.First; I < G.First + G.Count; ++I)
+        for (const auto &Op : Function.Ops[Function.Instructions[I]])
+          if (Op.Output.isReg() && Offset - Op.Output.Offset < Op.Output.Size)
+            ++Writes;
+      if (Writes == 1)
+        Compare(Out.V, Emulator.getRegister(Offset), "a retained flag", End);
+    }
   return Trouble;
 }
 
@@ -1245,6 +1299,17 @@ int run() {
     if (!Only.empty() && Entry != Wanted)
       continue;
     Explorer.explore(Entry, Function);
+    // Always try the strict walk first. On a failed x64 walk the listing
+    // can identify a proven overlap or isolate a diagnostic at the exact
+    // instruction boundary. A gap itself can never pass a trial.
+    const bool Retry = !Function.Refusal.empty() && Image.Arch == Arch::X64;
+    if (Retry) {
+      if (ShowOps && !Only.empty())
+        llvm::outs() << "strict walk refused: " << Function.Refusal << '\n';
+      Explorer.setListing(true);
+      Explorer.explore(Entry, Function);
+      Explorer.setListing(false);
+    }
     std::string Why = Function.Refusal;
     // What a call comes back to could not be read: the route reads on
     // only where the function's values show the call to stay away, which
@@ -1272,20 +1337,62 @@ int run() {
         llvm::outs() << "refused: " << Why << '\n';
     }
     if (Why.empty()) {
-      Graph.build(Function, {});
-      Evaluator.evaluate(Function, Graph, nullptr, Body, Why);
+      Graph.build(Function, {}, /*SplitGaps=*/Retry);
+      if (Retry && llvm::none_of(Graph.Order, [&](uint32_t Id) {
+            return !Function.Instructions[Graph.Blocks[Id].First].Gap;
+          }))
+        Why = "no complete block after the failed walk";
+      else
+        Evaluator.evaluate(Function, Graph, nullptr, Body, Why);
     }
     if (!Why.empty()) {
       ++Refused;
       continue;
     }
     ++Evaluated;
+    if (Retry) {
+      if (Function.Gaps.empty() && !Function.AssemblyExit)
+        ++Total.Recovered;
+      else
+        ++Total.Partial;
+    }
     FunctionFlow Flow(Registers, Values);
     Flow.analyze(Graph, Body, nullptr);
     BlockCheck Check(Image, Registers, Values, Function, Graph, Body, Flow);
     std::optional<BlockCheck> Extra;
     for (uint32_t Id : Graph.Order) {
       ++Total.Blocks;
+      const auto &G = Graph.Blocks[Id];
+      const auto &First = Function.Instructions[G.First];
+      if (First.Gap) {
+        const char *Reason = !First.Size
+                                 ? "a path without a complete instruction"
+                             : First.Leaves == Transfer::Stop
+                                 ? "an unlifted terminal instruction"
+                                 : "an unlifted instruction";
+        ++Total.SkipReasons[Reason];
+        ++Total.Skipped;
+        continue;
+      }
+      const auto &B = Body.Blocks[Id];
+      if (Trials && Image.Arch == Arch::X64 && !B.StatementCount &&
+          !B.OutCount) {
+        const auto Edge = checkEdge(Function, Graph, G);
+        if (Edge != EdgeCheck::Other) {
+          ++Total.Checked;
+          if (Edge == EdgeCheck::Mismatch) {
+            ++Total.Mismatches;
+            if (Reported++ < MaxReports)
+              llvm::outs() << "MISMATCH function 0x" << llvm::utohexstr(Entry)
+                           << " block 0x" << llvm::utohexstr(First.Address)
+                           << ": an inconsistent successor\n";
+          } else if (Edge == EdgeCheck::Direct)
+            ++Total.Direct;
+          else
+            ++Total.Fallthrough;
+          continue;
+        }
+      }
       bool AnyChecked = false, Observed = false;
       std::string Reason;
       using State = BlockCheck::State;
@@ -1295,7 +1402,6 @@ int run() {
         uint64_t Compared = 0;
         const std::string Result =
             Runner.run(Id, Seed, Skip, Compared, Kind, StackSlot);
-        Total.Values += Compared;
         if (Skip) {
           // A later state can fault before reaching an unsupported effect
           // seen earlier. Keep the specific reason for the block.
@@ -1308,6 +1414,7 @@ int run() {
           Reason = "no observable values in the supplemental state";
           return true;
         }
+        Total.Values += Compared;
         AnyChecked = true;
         Observed |= Compared != 0;
         if (!Result.empty()) {
@@ -1364,6 +1471,17 @@ int run() {
                << ", skipped " << Total.Skipped << "; values compared "
                << Total.Values << "; mismatching blocks " << Total.Mismatches
                << '\n';
+  if (Total.Recovered)
+    llvm::outs() << "  recovered complete walks " << Total.Recovered << '\n';
+  if (Total.Partial)
+    llvm::outs() << "  partial walks with isolated gaps " << Total.Partial
+                 << '\n';
+  if (Total.Direct)
+    llvm::outs() << "  verified direct jumps without data " << Total.Direct
+                 << '\n';
+  if (Total.Fallthrough)
+    llvm::outs() << "  verified nop fallthroughs without data "
+                 << Total.Fallthrough << '\n';
   if (Total.Unobserved)
     llvm::outs() << "  completed original trials without a comparison "
                  << Total.Unobserved << '\n';

@@ -35,7 +35,7 @@ CHECKER = os.environ.get("NEVERD_FAST_CHECK") or shutil.which("neverd-fast-check
 
 @unittest.skipUnless(CHECKER, "set NEVERD_FAST_CHECK to the built checker")
 class FastCheckTests(unittest.TestCase):
-    def check(self, source, *options, writable=False):
+    def run_blocks(self, source, *options, writable=False):
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / "block-fixture.elf"
             image.write_bytes(executable(bytes.fromhex(source) + b"\xc3", writable))
@@ -43,9 +43,30 @@ class FastCheckTests(unittest.TestCase):
                 [CHECKER, "--only", "401000", "--trials", "2", *options, image],
                 check=True, text=True, stdout=subprocess.PIPE,
             ).stdout
-        self.assertIn("functions evaluated 1, refused 0; blocks 1,", result)
         self.assertIn("mismatching blocks 0", result)
         return result
+
+    def check(self, source, *options, writable=False):
+        result = self.run_blocks(source, *options, writable=writable)
+        self.assertIn("functions evaluated 1, refused 0; blocks 1,", result)
+        return result
+
+    def test_edges_are_separate_from_data(self):
+        jump = self.run_blocks("eb00")
+        self.assertIn("verified direct jumps without data 1", jump)
+        self.assertIn("values compared 2;", jump)  # Only the two return trials.
+        branch = self.run_blocks("74019090")
+        self.assertIn("verified nop fallthroughs without data 1", branch)
+        self.assertIn("blocks 3, checked 3, skipped 0", branch)
+
+    def test_incomplete_walk(self):
+        # A far transfer depends on a runtime selector. Check the other arm.
+        result = self.run_blocks("7403 ff6808 b801000000")
+        self.assertIn("partial walks with isolated gaps 1", result)
+        self.assertIn("blocks 3, checked 2, skipped 1", result)
+        self.assertIn("an unlifted terminal instruction", result)
+        # A gap on its own has no independently checkable block.
+        self.assertIn("functions evaluated 0, refused 1", self.run_blocks("ff6808"))
 
     def test_values(self):
         # Every fixture ends in a return appended by check().
