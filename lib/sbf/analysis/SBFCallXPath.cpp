@@ -6,6 +6,7 @@
 
 #include "neverd/sbf/analysis/SBFCallXPath.h"
 
+#include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/runtime/SBFSemantics.h"
 
@@ -140,8 +141,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       Allowed = It->BranchTarget == Next;
     } else if (It->Semantics.Terminator == TerminatorKind::ConditionalJump) {
       const auto &Left = State[It->Dst];
+      const bool RegisterSource =
+          It->Semantics.Source == OperandSourceKind::SourceRegister;
       const auto Right =
-          It->Semantics.Source == OperandSourceKind::SourceRegister
+          RegisterSource
               ? State[It->Src]
               : RegisterValue{
                     RegisterValue::Kind::Constant,
@@ -154,8 +157,24 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
             evaluateBranchCondition(It->Op, It->Width, Left.Value, Right.Value)
                 ? It->BranchTarget == Next
                 : Next == Fallthrough;
-      else
+      else {
         Allowed |= It->BranchTarget == Next;
+        // The slot sequence distinguishes the comparison outcomes only
+        // when the two edges have different destinations. A 32-bit guard
+        // cannot supply the high bits of a guest address.
+        if (Allowed && It->Width == kDoubleWordBitWidth &&
+            It->BranchTarget != Fallthrough &&
+            ((It->Op == Operation::Eq && It->BranchTarget == Next) ||
+             (It->Op == Operation::Ne && Next == Fallthrough))) {
+          if (Left.ValueKind == RegisterValue::Kind::Unknown &&
+              Right.ValueKind == RegisterValue::Kind::Constant)
+            State.Registers[It->Dst] = Right;
+          else if (RegisterSource &&
+                   Right.ValueKind == RegisterValue::Kind::Unknown &&
+                   Left.ValueKind == RegisterValue::Kind::Constant)
+            State.Registers[It->Src] = Left;
+        }
+      }
     }
     if (!Allowed)
       return llvm::createStringError(

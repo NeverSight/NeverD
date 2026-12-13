@@ -95,6 +95,13 @@ When the target register resolves to an in-range raw PC, the result includes
 can enter the final block through another predecessor with a different target.
 Entry reachability and observed execution require their own evidence.
 
+Both path and route replay can bind an unknown register to a known constant
+on the taken edge of a 64-bit JEQ or the fallthrough edge of a 64-bit JNE.
+The constant can come from either register or the normalized immediate. A
+32-bit comparison leaves the high bits unknown. If both edges have the same
+destination, the listed slots do not establish equality. Later register
+writes and call clobbers still apply.
+
 Use `--kind=callx-route` for a sequence that crosses a call boundary. The next
 slot can be the resolved guest entry, or the caller fallthrough after a normal
 return. These two interpretations must have distinct slots when both targets
