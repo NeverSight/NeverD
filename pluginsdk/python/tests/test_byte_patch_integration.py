@@ -509,7 +509,11 @@ class BytePatchIntegrationTests(unittest.TestCase):
 
         failed = subprocess.run(command + ["43"], capture_output=True, timeout=60,
                                 preexec_fn=refuse_regular_file_writes)
-        self.assertGreater(failed.returncode, 0, failed.stderr)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        # An inherited SIG_IGN makes EFBIG an ordinary write error. Even on
+        # hosts without llvm-symbolizer there must be no crash report.
+        self.assertNotIn(b"Stack dump:", failed.stderr)
+        self.assertNotIn(b"LLVM ERROR:", failed.stderr)
         self.assertIn(b"cannot write byte patches", failed.stderr)
         self.assertEqual(sidecar.read_bytes(), saved)
         self.assertEqual(list(sidecar.parent.glob("patches.json.tmp-*")), [])

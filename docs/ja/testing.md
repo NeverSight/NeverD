@@ -2177,6 +2177,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: interactive-byte-patches -->
 ## 対話的パッチの責務
 
+POSIX では、`patch-bytes` は親プロセスの `SIGXFSZ` を無視する設定を引き継ぎます。SDK テストでは出力ファイルのサイズを制限し、CLI がクラッシュダンプを生成せずに書き込みエラーを報告し、保存済みのパッチを保持して一時ファイルを削除し、制限解除後の再試行に成功することを確認します。
+
 `NeverDBytePatchTests` はバイトの上書き層、再配置の拒否、PC 相対アセンブル、PE 署名とチェックサムを検査します。`NeverDWorkerPatch` はプレビュー、古い入力、取り消しとやり直し、一括復元、読み取り専用レプリカ、再オープン、排他的エクスポートを検査します。
 
 `NeverDWorkerNativePatch` は実際の SDK でも同じ動作を検証します。`NeverDWorkerSourceBytePatch` は Linux 上でソースの証明、独立したプレビュー、スタックフレームのシンボル、ネイティブ C 関数の置換を検証します。

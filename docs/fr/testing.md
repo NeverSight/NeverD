@@ -2292,6 +2292,8 @@ L’analyse du type de retour suit les copies des adresses d’importation et de
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilité des correctifs interactifs
 
+Sous POSIX, `patch-bytes` respecte le choix du processus parent d’ignorer `SIGXFSZ`. Le test du SDK limite la taille du fichier de sortie et vérifie que la commande signale l’erreur d’écriture sans produire de vidage mémoire, conserve le correctif enregistré, supprime le fichier temporaire et réussit après la levée de la limite.
+
 `NeverDBytePatchTests` vérifie la couche de modifications, le refus des relocalisations, l’assemblage relatif au PC, la signature PE et la somme de contrôle. `NeverDWorkerPatch` vérifie l’aperçu, les entrées périmées, l’annulation et le rétablissement, la restauration groupée, les répliques en lecture seule, la réouverture et l’export exclusif.
 
 `NeverDWorkerNativePatch` répète ces vérifications avec le SDK réel. `NeverDWorkerSourceBytePatch` vérifie sous Linux la preuve source, la prévisualisation isolée, les symboles de pile et le remplacement natif en C.

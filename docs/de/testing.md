@@ -2293,6 +2293,8 @@ Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziel
 <!-- i18n-section: interactive-byte-patches -->
 ## Zuständigkeit für interaktive Patches
 
+Unter POSIX übernimmt `patch-bytes` die Einstellung des Elternprozesses, `SIGXFSZ` zu ignorieren. Der SDK-Test begrenzt die Größe der Ausgabedatei und prüft, dass die CLI den Schreibfehler ohne Absturzabbild meldet, den gespeicherten Patch erhält und die temporäre Datei entfernt. Nach Aufheben des Limits muss der nächste Versuch gelingen.
+
 `NeverDBytePatchTests` prüft die Byteüberlagerung, die Ablehnung von Relokationen, PC-relative Assemblierung sowie PE-Signatur und Prüfsumme. `NeverDWorkerPatch` prüft Vorschau, veraltete Eingaben, Rückgängig und Wiederholen, gemeinsame Wiederherstellung, schreibgeschützte Replikate, erneutes Öffnen und exklusiven Export.
 
 `NeverDWorkerNativePatch` wiederholt diese Prüfungen mit dem echten SDK. `NeverDWorkerSourceBytePatch` prüft unter Linux Quelltextnachweise, isolierte Vorschauen, Stackframe-Symbole und den nativen Funktionsersatz in C.

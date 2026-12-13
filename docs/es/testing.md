@@ -2278,6 +2278,8 @@ El análisis del tipo de retorno sigue las copias de las direcciones de importac
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilidad de los parches interactivos
 
+En POSIX, `patch-bytes` respeta la decisión del proceso padre de ignorar `SIGXFSZ`. La prueba del SDK limita el tamaño del archivo de salida y comprueba que la herramienta informe del error de escritura sin generar un volcado de memoria, conserve el parche guardado, elimine el archivo temporal y complete el siguiente intento al retirar el límite.
+
 `NeverDBytePatchTests` comprueba la capa de modificaciones, el rechazo de reubicaciones, el ensamblado relativo al PC, la firma PE y la suma de comprobación. `NeverDWorkerPatch` comprueba la vista previa, las entradas obsoletas, deshacer y rehacer, la restauración por lotes, las réplicas de solo lectura, la reapertura y la exportación exclusiva.
 
 `NeverDWorkerNativePatch` repite estas comprobaciones con el SDK real. `NeverDWorkerSourceBytePatch` verifica en Linux la prueba del código fuente, la vista previa aislada, los símbolos de pila y la sustitución nativa en C.

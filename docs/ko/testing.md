@@ -2167,6 +2167,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: interactive-byte-patches -->
 ## 대화형 패치의 책임
 
+POSIX에서 `patch-bytes`는 부모 프로세스의 `SIGXFSZ` 무시 설정을 따릅니다. SDK 테스트는 출력 파일 크기를 제한하고 CLI가 크래시 덤프 없이 쓰기 오류를 보고하는지, 저장된 패치를 보존하고 임시 파일을 삭제하는지, 제한을 해제하면 재시도에 성공하는지 확인합니다.
+
 `NeverDBytePatchTests`는 바이트 오버레이, 재배치 거부, PC 상대 어셈블리, PE 서명과 체크섬을 검사합니다. `NeverDWorkerPatch`는 미리 보기, 오래된 입력, 실행 취소와 다시 실행, 일괄 복원, 읽기 전용 복제본, 다시 열기, 독점 내보내기를 검사합니다.
 
 `NeverDWorkerNativePatch`는 실제 SDK에서도 같은 동작을 검증합니다. `NeverDWorkerSourceBytePatch`는 Linux에서 소스 증명, 독립된 미리보기, 스택 프레임 심볼 및 네이티브 C 함수 교체를 검증합니다.

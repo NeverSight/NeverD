@@ -74,7 +74,10 @@ static void reportOutOfMemory(void *, const char *Reason, bool) {
 }
 
 static int realMain(int Argc, char *Argv[]) {
-  InitLLVM X(Argc, Argv);
+  // Preserve ignored signals inherited from the caller. In particular,
+  // SIGXFSZ must let a failed write report EFBIG without starting a crash dump.
+  InitLLVM X(Argc, Argv, /*InstallPipeSignalExitHandler=*/true,
+             /*NeedsPOSIXUtilitySignalHandling=*/true);
   install_bad_alloc_error_handler(reportOutOfMemory);
 
   cl::ParseCommandLineOptions(

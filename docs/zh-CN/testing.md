@@ -2149,6 +2149,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: interactive-byte-patches -->
 ## 交互式补丁的职责
 
+在 POSIX 系统上，`patch-bytes` 会沿用父进程忽略 `SIGXFSZ` 的设置。SDK 测试限制输出文件大小，检查命令行工具能否报告写入错误且不生成崩溃转储、保留已保存的补丁、删除临时文件，并在解除限制后重试成功。
+
 `NeverDBytePatchTests` 覆盖字节覆盖层、重定位拒绝、PC 相对汇编和 PE 签名及校验和。`NeverDWorkerPatch` 覆盖预览、过期输入、撤销重做、批量还原、只读副本、重新打开及独占导出。
 
 `NeverDWorkerNativePatch` 使用真实 SDK 重复验证。`NeverDWorkerSourceBytePatch` 在 Linux 上验证源码证明、独立预览、栈帧符号和原生 C 函数替换。

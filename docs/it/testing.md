@@ -2273,6 +2273,8 @@ L’analisi del tipo restituito segue le copie degli indirizzi di importazione e
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilità delle patch interattive
 
+Su POSIX, `patch-bytes` rispetta la scelta del processo padre di ignorare `SIGXFSZ`. Il test dell’SDK limita le dimensioni del file di output e verifica che la CLI segnali l’errore di scrittura senza produrre un dump, conservi la patch salvata, elimini il file temporaneo e completi il nuovo tentativo dopo la rimozione del limite.
+
 `NeverDBytePatchTests` verifica il livello di modifica dei byte, il rifiuto delle rilocazioni, l’assemblaggio relativo al PC, la firma PE e il checksum. `NeverDWorkerPatch` verifica anteprima, input obsoleto, annullamento e ripristino, ripristino in gruppo, repliche di sola lettura, riapertura ed esportazione esclusiva.
 
 `NeverDWorkerNativePatch` ripete queste verifiche con l’SDK reale. `NeverDWorkerSourceBytePatch` verifica su Linux la prova del sorgente, l’anteprima isolata, i simboli dello stack e la sostituzione nativa in C.

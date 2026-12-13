@@ -2123,6 +2123,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: interactive-byte-patches -->
 ## 互動式修補的職責
 
+在 POSIX 系統上，`patch-bytes` 會沿用父行程忽略 `SIGXFSZ` 的設定。SDK 測試限制輸出檔案大小，確認命令列工具能回報寫入錯誤且不產生當機傾印、保留已儲存的修補內容、刪除暫存檔，並在解除限制後重試成功。
+
 `NeverDBytePatchTests` 涵蓋位元組覆寫層、重定位拒絕、PC 相對組譯及 PE 簽章與總和檢查碼。`NeverDWorkerPatch` 涵蓋預覽、過期輸入、復原重做、批次還原、唯讀副本、重新開啟及獨占匯出。
 
 `NeverDWorkerNativePatch` 使用真實 SDK 重複驗證。`NeverDWorkerSourceBytePatch` 在 Linux 上驗證原始碼證明、獨立預覽、堆疊框架符號與原生 C 函式替換。
