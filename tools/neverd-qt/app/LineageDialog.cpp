@@ -153,9 +153,8 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   FunctionTitle->setFullText(
       tr("Select a snapshot to browse all retained functions."));
   FL->addWidget(FunctionTitle);
-  Search = new QLineEdit(FunctionPane);
+  Search = makeFilterEdit(FunctionPane);
   Search->setObjectName("lineageSearch");
-  Search->setClearButtonEnabled(true);
   Search->setPlaceholderText(tr("Find a function by name or address"));
   Search->setAccessibleName(tr("Function filter"));
   FL->addWidget(Search);

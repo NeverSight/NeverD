@@ -1206,6 +1206,13 @@ replacement and deletion with Cancel as the default.
 
 ### Filtered lists and previews
 
+- Use `makeFilterEdit` for a dedicated list filter. It shares the command
+  center's 12 px lens and 6 px gap. The lens is painted, not a leading
+  action: no click interception, tab stop or new shortcut. Mirror the text
+  margin on direction changes, keep Qt's clear button at the trailing end
+  and use `PlaceholderText` in every theme. Check an empty query, mixed
+  scripts and a long query in a narrow pane. A path or expression editor
+  is not a list filter, even if it has a clear button.
 - Put noninteractive feedback on the viewport with `emptyStateLabel`, not
   in a selectable result. Do not cover a header, move keyboard focus or
   manufacture a default action. Give search fields a clear button, including
@@ -1218,7 +1225,10 @@ replacement and deletion with Cancel as the default.
   installation from a search that found nothing. Give spare column width
   to the plugin name. In the details, keep saved intent and the current
   activation side by side, then any diagnostic, before a long path or
-  registration counts. Keep paths selectable as plain text.
+  registration counts. Keep paths selectable as plain text. Use
+  `SecondaryText` for the version, ID and runtime counts, not for the
+  activation or diagnostic. Refresh the extra selections, not the
+  transcript, when the theme changes.
 - Check **Analysis queries** at the height of a bottom dock, not just as a
   full window. Give each query one row. Keep its name ahead of the group
   and kind, with both available on hover and to assistive technology. Drop
@@ -1236,7 +1246,9 @@ replacement and deletion with Cancel as the default.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
-  switching. Let the action name take the extra width, not the scope.
+  switching. Lead with the filter, put the list-priority note in the
+  wrapping footer beside the count and keep scope in secondary ink. Let
+  the action name take the extra width, not the scope.
   Paint a quiet dash for a missing key but keep the localized word
   **Unassigned** in the model, filter and tooltip. Check a narrow window,
   RTL and zero results.

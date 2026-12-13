@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -80,12 +81,11 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
   Filters->addWidget(Sort);
   Filters->addStretch();
   Root->addLayout(Filters);
-  Search = new QLineEdit(this);
+  Search = makeFilterEdit(this);
   Search->setObjectName("counterpartSearch");
   Search->setAccessibleName(tr("Search counterpart functions"));
   Search->setPlaceholderText(
       tr("Search by function name or hexadecimal address"));
-  Search->setClearButtonEnabled(true);
   Root->addWidget(Search);
   Status = Label("counterpartStatus");
   Candidates =

@@ -14,6 +14,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFileSystemModel>
 #include <QFontDialog>
@@ -624,7 +625,57 @@ void insetSpinBoxText(QLineEdit &editor, const QAbstractSpinBox &box) {
   if (editor.textMargins() != margins)
     editor.setTextMargins(margins);
 }
+
+class FilterEdit final : public QLineEdit {
+public:
+  explicit FilterEdit(QWidget *parent) : QLineEdit(parent) {
+    setClearButtonEnabled(true);
+    reserveLens();
+  }
+
+protected:
+  void changeEvent(QEvent *event) override {
+    QLineEdit::changeEvent(event);
+    if (event->type() == QEvent::LayoutDirectionChange)
+      reserveLens();
+  }
+
+  void paintEvent(QPaintEvent *event) override {
+    QLineEdit::paintEvent(event);
+    constexpr int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
+    constexpr int lens = ::neverd::limits::gui_config::kTitleBarLensSize;
+    QPainter painter(this);
+    paintSearchLens(painter, isRightToLeft() ? width() - inset - lens : inset,
+                    height() / 2.0, palette().color(QPalette::PlaceholderText));
+  }
+
+private:
+  void reserveLens() {
+    // A leading QAction would intercept clicks meant for the editor.
+    constexpr int room = ::neverd::limits::gui_config::kTitleBarLensSize +
+                         ::neverd::limits::gui_config::kTitleBarLensGap;
+    setTextMargins(isRightToLeft() ? 0 : room, 0, isRightToLeft() ? room : 0,
+                   0);
+  }
+};
 } // namespace
+
+void paintSearchLens(QPainter &painter, qreal left, qreal middle,
+                     const QColor &ink) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(QPen(ink, 1.2));
+  const QRectF lens(left + 0.5, middle - 5.5, 8, 8);
+  painter.drawEllipse(lens);
+  painter.drawLine(
+      QPointF(lens.right() - 1.2, lens.bottom() - 1.2),
+      QPointF(left + ::neverd::limits::gui_config::kTitleBarLensSize - 0.5,
+              middle + 5.5));
+  painter.restore();
+}
+
+QLineEdit *makeFilterEdit(QWidget *parent) { return new FilterEdit(parent); }
 
 void styleCommandButton(QPushButton &button, const QString &iconName) {
   button.setIcon(icon(iconName));

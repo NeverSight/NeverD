@@ -937,9 +937,11 @@ keys makes Copy take bytes again.
 **Imports**, **Exports**, **Names**, **Strings**, **Segments** and
 **Bookmarks** are lists with sortable columns. In lists that support quick
 filtering, click the funnel at the end of the status line, press Ctrl+F or
-start typing. Click the funnel again or press Escape in the field to clear
-the filter and return to the list. The same control appears in the function,
-name and entry-point jump dialogs. **Jump
+start typing. The magnifier marks the filter field. Its clear button
+removes the query without closing the field. Click the funnel again or
+press Escape in the field to clear the filter and return to the list.
+The same control appears in the function, name and entry-point jump dialogs.
+**Jump
 anywhere** (G) takes an address, a name or an expression such as `main+0x10`
 and suggests names as you type. Beside the suggestions a disassembly preview
 shows where Enter goes, the chosen suggestion or else the typed expression, as
@@ -1243,7 +1245,8 @@ type. These list commands take priority over the workbench's Ctrl+E.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter. The
-footer shows how many entries match out of the total.
+footer shows how many entries match out of the total and reminds you
+when list commands take priority.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one

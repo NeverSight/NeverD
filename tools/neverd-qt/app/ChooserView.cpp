@@ -15,6 +15,7 @@
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -962,7 +963,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     : QWidget(parent), session_(session),
       model_(new ChooserModel(session, space, kind, this)),
       table_(new QTreeView(this)), filterRow_(new QWidget(this)),
-      filter_(new QLineEdit(filterRow_)),
+      filter_(makeFilterEdit(filterRow_)),
       empty_(new QLabel(table_->viewport())), status_(new QLabel(this)),
       progress_(new ProgressStrip(this)),
       cancel_(new QPushButton(tr("Cancel"), this)) {
@@ -1070,7 +1071,6 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   table_->verticalScrollBar()->installEventFilter(this);
   layout->addWidget(table_, 1);
   filter_->setObjectName(QStringLiteral("chooserFilter"));
-  filter_->setClearButtonEnabled(true);
   filter_->installEventFilter(this);
   auto *filterRow = new QHBoxLayout(filterRow_);
   filterRow->setContentsMargins(
