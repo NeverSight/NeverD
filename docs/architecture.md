@@ -17349,6 +17349,12 @@ frame of the function it starts only, not of another function of the list
 that lies among its code. The second pass reads each function with those facts
 and writes its text.
 
+The argument pass resolves tail destinations and named aliases once in
+entry order. It drops these edges before growing the callee table. The
+result pass records direct calls and reasons to retain a result by entry
+index. Reads through stubs reach their definitions. An exported address
+or an address taken as data retains the exact entry at that address.
+
 For a viewer, the worker builds the navigation map while it still has the
 function's instructions in address order. It keeps the statement lines in
 text order and sorts a temporary list of their addresses and line numbers.
