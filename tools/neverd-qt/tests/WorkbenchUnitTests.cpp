@@ -56,6 +56,7 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QFrame>
 #include <QHash>
 #include <QHoverEvent>
 #include <QImage>
@@ -3448,7 +3449,10 @@ private slots:
     bar.show();
     QVERIFY(QTest::qWaitForWindowExposed(&bar));
     const int idle = indicator->sizeHint().width();
+    auto *dot = indicator->findChild<QFrame *>("analysisIdle");
+    QVERIFY(dot && dot->isVisible() && !indicator->strip()->isVisible());
     progress.update(true, false, true, QStringLiteral("input"), {});
+    QVERIFY(!dot->isVisible() && indicator->strip()->isVisible());
     const int busy = indicator->sizeHint().width();
     QVERIFY(busy > idle);
     // A narrow status bar may still shrink it to the text it shows.
@@ -3467,8 +3471,9 @@ private slots:
     progress.update(false, true, true, QString(), {{"state", "ready"}});
     QCOMPARE(indicator->text(), QStringLiteral("AU: analysis finished"));
     QCOMPARE(indicator->sizeHint().width(), busy);
-    // Idle, it takes no more room than its text.
+    // Idle returns to the compact dot and caption, not the busy reservation.
     progress.update(false, false, true, QString(), {});
+    QVERIFY(dot->isVisible() && !indicator->strip()->isVisible());
     QCOMPARE(indicator->text(), QStringLiteral("AU: idle"));
     QCOMPARE(indicator->sizeHint().width(), idle);
   }

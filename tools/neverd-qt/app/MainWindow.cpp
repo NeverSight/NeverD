@@ -1491,15 +1491,79 @@ void MainWindow::showOverview() {
   openDock(dock, false);
 }
 
+// Keep each icon with its text when QStatusBar shows a temporary message.
+// Only the permanent file summary gives up width. Its full text stays in the
+// label for accessibility, even when only the two ends fit on screen.
+class MainWindow::StatusLabel final : public QLabel {
+public:
+  StatusLabel(QStatusBar *bar, const QString &name, const QString &glyph,
+              bool summary = false)
+      : QLabel(bar), glyph_(rowIcon(glyph)), summary_(summary) {
+    setObjectName(name);
+    setTextFormat(Qt::PlainText);
+    setProperty("statusLine", !summary);
+  }
+
+  void setDirection(bool down) {
+    const auto caption = down ? MainWindow::tr("Down") : MainWindow::tr("Up");
+    if (text() == caption)
+      return;
+    glyph_ = rowIcon(down ? QStringLiteral("down") : QStringLiteral("up"));
+    setText(caption);
+  }
+
+  QSize sizeHint() const override {
+    auto size = QLabel::sizeHint();
+    size.setWidth(text().isEmpty() ? 0 : size.width() + IconRoom);
+    return size;
+  }
+
+  QSize minimumSizeHint() const override {
+    auto size = QLabel::minimumSizeHint();
+    size.setWidth(summary_ || text().isEmpty() ? 0 : size.width() + IconRoom);
+    return size;
+  }
+
+protected:
+  void paintEvent(QPaintEvent *) override {
+    auto room = contentsRect();
+    if (text().isEmpty() || room.width() <= IconRoom)
+      return;
+    QPainter painter(this);
+    auto symbol = room;
+    symbol.setWidth(IconSize);
+    glyph_.paint(&painter,
+                 QStyle::visualRect(layoutDirection(), contentsRect(), symbol));
+    room.setLeft(room.left() + IconRoom);
+    const auto caption =
+        fontMetrics().elidedText(text(), Qt::ElideMiddle, room.width());
+    style()->drawItemText(
+        &painter, QStyle::visualRect(layoutDirection(), contentsRect(), room),
+        Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine, palette(),
+        isEnabled(), caption, foregroundRole());
+  }
+
+private:
+  static constexpr int IconSize =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  static constexpr int IconRoom =
+      IconSize + ::neverd::limits::gui_config::kStatusGlyphGap;
+  QIcon glyph_;
+  bool summary_;
+};
+
 void MainWindow::buildStatusBar() {
   auto *bar = statusBar();
   // The window manager resizes the window from its edges.
   bar->setSizeGripEnabled(false);
   progress_ = new AnalysisProgress(this);
   analysisIndicator_ = new AnalysisIndicator(*progress_, bar);
-  directionLabel_ = new QLabel(bar);
-  diskLabel_ = new QLabel(bar);
-  fileLabel_ = new QLabel(bar);
+  directionLabel_ = new StatusLabel(
+      bar, QStringLiteral("searchDirectionStatus"), QStringLiteral("down"));
+  diskLabel_ = new StatusLabel(bar, QStringLiteral("diskStatus"),
+                               QStringLiteral("drive"));
+  fileLabel_ = new StatusLabel(bar, QStringLiteral("fileStatus"),
+                               QStringLiteral("bytes"), true);
   analysisIndicator_->setIdleToolTip(
       tr("Background analysis: references and labels are indexed while you "
          "browse"));
@@ -3234,7 +3298,7 @@ void MainWindow::updateStatusBar() {
   progress_->update(session_.opening(), session_.loaded(),
                     session_.idleAnalysis(), session_.openingFile(),
                     session_.background());
-  directionLabel_->setText(searchDown_ ? tr("Down") : tr("Up"));
+  directionLabel_->setDirection(searchDown_);
   const QString path = session_.loaded()
                            ? QFileInfo(session_.filePath()).absolutePath()
                            : QDir::homePath();
@@ -3260,6 +3324,7 @@ void MainWindow::updateStatusBar() {
   }
   if (!session_.loaded()) {
     fileLabel_->clear();
+    fileLabel_->setToolTip({});
     return;
   }
   QString displayName = session_.formatDisplayName();
@@ -3267,10 +3332,14 @@ void MainWindow::updateStatusBar() {
     displayName = QStringLiteral("%1 · %2").arg(session_.architecture(),
                                                 session_.format());
   const QString platform = session_.platformName();
-  fileLabel_->setText(QStringLiteral("%1%2%3").arg(
+  const QString summary = QStringLiteral("%1%2%3").arg(
       displayName,
       platform.isEmpty() ? QString() : QStringLiteral(" · ") + platform,
-      session_.readOnly() ? tr(" · read-only") : QString()));
+      session_.readOnly() ? tr(" · read-only") : QString());
+  if (fileLabel_->text() != summary) {
+    fileLabel_->setText(summary);
+    fileLabel_->setToolTip(Qt::convertFromPlainText(summary));
+  }
 }
 
 //===----------------------------------------------------------------------===//
@@ -6704,8 +6773,17 @@ QRect MainWindow::pluginViewArea(const QWidget &surface,
       line && line->isVisible() && surface.isAncestorOf(line)) {
     const QRect row(line->mapTo(&surface, QPoint{}), line->size());
     if (row.bottom() >= area.bottom() - row.height() / 2 &&
-        row.width() >= area.width() / 2)
+        output_->width() >= area.width() / 2) {
       area.setBottom(std::min(area.bottom(), row.top() - 1));
+      // The launcher must not cover the log's vertical scroll bar. Reserve
+      // its side even before the log fills, so the launcher doesn't jump.
+      const int extent = output_->style()->pixelMetric(
+          QStyle::PM_ScrollBarExtent, nullptr, output_);
+      if (output_->isRightToLeft())
+        area.adjust(extent, 0, 0, 0);
+      else
+        area.adjust(0, 0, -extent, 0);
+    }
   }
   return area;
 }

@@ -6248,6 +6248,78 @@ private slots:
     QVERIFY(!action(menu, "outputClear")->isEnabled());
   }
 
+  void outputButtonsLeaveTheCommandDraftAndHistoryAlone() {
+    Workbench bench;
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output);
+    auto *log = output->findChild<QPlainTextEdit *>();
+    auto *line = output->findChild<QLineEdit *>("outputCommand");
+    auto *help = output->findChild<QToolButton *>("outputHelp");
+    auto *clear = output->findChild<QToolButton *>("outputClearButton");
+    QVERIFY(log && line && help && clear);
+    QVERIFY(!help->accessibleName().isEmpty() &&
+            !clear->accessibleName().isEmpty());
+    QVERIFY(!help->icon().isNull() && !clear->icon().isNull());
+    const auto history = QSettings().value("output/history");
+    const auto draft = QStringLiteral("42 + 17");
+    line->setText(draft);
+    log->clear();
+    QVERIFY(!clear->isEnabled());
+    help->click();
+    QVERIFY(log->toPlainText().contains("Commands:"));
+    QVERIFY(clear->isEnabled());
+    QCOMPARE(line->text(), draft);
+    clear->click();
+    QVERIFY(log->document()->isEmpty());
+    QVERIFY(!clear->isEnabled());
+    QCOMPARE(line->text(), draft);
+    QCOMPARE(QSettings().value("output/history"), history);
+    output->run("help");
+    QVERIFY(log->toPlainText().startsWith("> help\nCommands:"));
+    QCOMPARE(log->document()
+                 ->begin()
+                 .begin()
+                 .fragment()
+                 .charFormat()
+                 .foreground()
+                 .color(),
+             Theme::instance().chrome("RowIconNavigation"));
+    output->run("clear");
+    QVERIFY(!clear->isEnabled());
+  }
+
+  void statusBarKeepsTheFileWithTemporaryMessages() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "status-labels.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *bar = bench.window->statusBar();
+    auto *direction = bar->findChild<QLabel *>("searchDirectionStatus");
+    auto *disk = bar->findChild<QLabel *>("diskStatus");
+    auto *file = bar->findChild<QLabel *>("fileStatus");
+    QVERIFY(direction && disk && file);
+    QTRY_VERIFY(!disk->text().isEmpty());
+    QTRY_VERIFY(!file->text().isEmpty());
+    QVERIFY(!file->toolTip().isEmpty());
+    const auto summary = file->text();
+    bar->showMessage("Saving");
+    QTRY_VERIFY(!direction->isVisible() && !disk->isVisible());
+    QVERIFY(file->isVisible());
+    QCOMPARE(file->text(), summary);
+    bar->clearMessage();
+    QTRY_VERIFY(direction->isVisible() && disk->isVisible());
+    const int minimum = bar->minimumSizeHint().width();
+    const auto longName = QString(300, 'x') + QStringLiteral(" · read-only");
+    file->setText(longName);
+    bench.window->resize(640, 600);
+    QTRY_VERIFY(file->width() < file->sizeHint().width());
+    QCOMPARE(file->text(), longName);
+    QVERIFY(bar->minimumSizeHint().width() <= minimum);
+    QVERIFY(direction->width() >= direction->sizeHint().width());
+    QVERIFY(disk->width() >= disk->sizeHint().width());
+  }
+
   void outputLogFollowsTheTheme_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark-to-light") << true;
@@ -6269,8 +6341,12 @@ private slots:
     auto *log = output->findChild<QPlainTextEdit *>();
     QVERIFY(log);
     log->clear();
-    for (int level = 0; level <= 2; ++level)
-      output->append(QStringLiteral("level %1").arg(level), level);
+    output->append(QStringLiteral("plain"));
+    output->append(QStringLiteral("warning\ncontinued"), 1);
+    output->append(QStringLiteral("error"), 2);
+    // Icons are painted alongside the log, never inserted into its text.
+    const auto original = QStringLiteral("plain\nwarning\ncontinued\nerror");
+    QCOMPARE(log->toPlainText(), original);
     const auto written = [log] {
       QList<QColor> colors;
       for (auto block = log->document()->begin(); block.isValid();
@@ -6279,15 +6355,16 @@ private slots:
       return colors;
     };
     const auto levels = [&theme] {
-      return QList<QColor>{theme.color(ColorRole::CodeDefault),
-                           theme.color(ColorRole::CodePreprocessor),
-                           theme.color(ColorRole::ListingError)};
+      return QList<QColor>{
+          theme.color(ColorRole::CodeDefault), theme.chrome("IconWarning"),
+          theme.chrome("IconWarning"), theme.chrome("IconError")};
     };
     QCOMPARE(written(), levels());
     const auto before = written();
     theme.setMode(dark ? Theme::Mode::Light : Theme::Mode::Dark);
     QCOMPARE(written(), levels());
     QVERIFY(written() != before);
+    QCOMPARE(log->toPlainText(), original);
   }
 
   void copyingCharacterSelections() {

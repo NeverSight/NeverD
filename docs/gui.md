@@ -288,10 +288,17 @@ The workbench opens with the default desktop:
 - **Output** across the bottom, with a command line for expressions and
   workbench commands. A fresh layout gives it about 16% of the window
   height, within its size limits. Saved layouts keep their pane sizes;
-- the status bar with the analysis indicator (`AU: idle`, or a slim bar beside
-  the current step and its progress), the search direction and free disk
-  space. It shares the windows' surface below a hairline, as in Visual Studio
-  Code's Modern themes.
+- the status bar with the analysis indicator (a dot beside `AU: idle`, a slim
+  progress bar while busy), the search direction and free disk space. The
+  file summary at the other end stays visible during temporary messages.
+  If the middle of a long summary is shortened, hover for the full text.
+
+In **Output**, click **NeverD** beside the command line to show command
+help. **Clear output** at the other end clears the log. Both leave anything
+you are typing and the Up/Down history alone. Echoed commands start with
+`>`. A warning has an amber triangle and an error a red cross. These marks
+stay beside the first line when scrolling horizontally and are not copied
+with the text.
 
 Opening a file never blocks the workbench with a wait box. While a file opens
 into the empty workbench, a card over **NeverD View-A** names the file, the
