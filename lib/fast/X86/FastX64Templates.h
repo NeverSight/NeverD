@@ -30,7 +30,7 @@ namespace neverd::fast {
 /// One explorer uses one decoder configuration and one immutable image.
 /// Only successful integer fallthroughs enter the scalar table. A plain
 /// entry matches all bytes and excludes instruction-pointer operands.
-/// A memory move or LEA can instead match through the ModRM and SIB and
+/// A single memory access can instead match through the ModRM and SIB and
 /// rebind its displacement and next PC. Neither form uses the x87 stack.
 class X64Templates {
 public:
@@ -151,7 +151,7 @@ public:
     unsigned Bytes = 2;
     if ((Opcode & 0xf0) == 0x50)
       Bytes = 1;
-    else if (isMoveOrLea(Opcode))
+    else if (singleAddress(Opcode))
       Bytes = 2 + ((ModRM & 0xc0) != 0xc0 && (ModRM & 7) == 4);
     else if (Opcode == 0x83 || Opcode == 0x0f || Opcode == 0xc1 ||
              Opcode == 0x69)
@@ -246,18 +246,25 @@ public:
   }
 
 private:
-  static bool isMoveOrLea(uint8_t Opcode) {
-    return (Opcode & 0xfc) == 0x88 || Opcode == 0x8d;
+  // Unprefixed opcode after an optional REX. MOV, LEA, MOVSXD, CMP and
+  // TEST have one address. For the other arithmetic families only the
+  // forms with the direction bit set write a register.
+  static bool singleAddress(uint8_t Opcode) {
+    return (Opcode & 0xfc) == 0x88 || Opcode == 0x8d || Opcode == 0x63 ||
+           (Opcode & 0xfc) == 0x38 || (Opcode & 0xfe) == 0x84 ||
+           (Opcode < 0x40 && (Opcode & 6) == 2);
   }
 
-  // Plain MOV/LEA, with at most one REX. The displacement is the entire
-  // suffix and has exactly one use: computeEA adds it to the address
-  // temporary. For RIP-relative addressing the first copy also takes the
-  // end of this instruction. Leave absolute SIB addresses to the decoder.
+  // Keep register destinations and comparisons separate from memory
+  // updates. The latter can build the address twice, once for each access.
+  // Only rebind a trailing displacement with one address addition.
   static Displacement displacement(uint64_t Word, const DecodedInsn &DI,
                                    llvm::ArrayRef<WalkOp> Ops) {
     const bool Rex = (Word & 0xf0) == 0x40;
-    if (!isMoveOrLea(Word >> (Rex ? 8 : 0)))
+    const uint8_t Opcode = Word >> (Rex ? 8 : 0);
+    const bool Extend =
+        Opcode == 0x0f && (DI.Id == X86_INS_MOVZX || DI.Id == X86_INS_MOVSX);
+    if (!singleAddress(Opcode) && !Extend)
       return {};
     const cs_x86 &X = DI.Raw->detail->x86;
     const uint8_t Bytes = X.encoding.disp_size;
@@ -272,14 +279,18 @@ private:
         return {};
     } else if (!(X.modrm & 0xc0))
       return {};
+    Displacement Field;
     for (size_t I = 0; I < Ops.size(); ++I) {
       const WalkOp &Op = Ops[I];
       if (Op.Opcode == NdOp::INT_ADD && Op.Output.isTemp() &&
           Op.NumInputs == 2 && Op.Inputs[0] == Op.Output &&
-          Op.Inputs[1] == NdVar::scalar(static_cast<uint64_t>(X.disp), 8))
-        return {Bytes, static_cast<uint8_t>(I), Relative};
+          Op.Inputs[1] == NdVar::scalar(static_cast<uint64_t>(X.disp), 8)) {
+        if (Field.Bytes)
+          return {};
+        Field = {Bytes, static_cast<uint8_t>(I), Relative};
+      }
     }
-    return {};
+    return Field;
   }
 
   std::vector<Entry> Entries;

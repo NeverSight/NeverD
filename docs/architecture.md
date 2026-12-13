@@ -9737,16 +9737,15 @@ slots promoted to SSA only. It preserves the lifted control flow without the
 LLVMC optimization pipeline; the module cache distinguishes these inspection
 modules from optimized source modules. Native CFG, ABI and exception recovery
 still precede emission. EVM and SBF keep their own LLVM emission paths.
-Native LowIR, MedIR and LLVM views postpone HighIR construction after the
+Native MedIR and LLVM views postpone HighIR construction after the
 shared source MedIR call/return recovery. A later HighIR or HighC request resumes
 only that projection through the ordinary HighIR completion boundary; it does
-not relift instructions or mutate the MedIR retained by LLVM emission. The CFG
-(`neverd_cfg_json`, the `cfg` function view and the worker's graphs) reads the
-selected function's LowIR alone, so its run also postpones MedIR and the source
-analysis (`Pipeline::resumeMedIR`). Any other view of the same selection
-resumes that run from its LowIR, through the stages and options a straight run
-takes; a graph therefore neither builds discarded pseudocode nor the callee
-signatures only source recovery reads.
+not relift instructions or mutate the MedIR retained by LLVM emission. Native
+CFG, LowIR text and pages, and original call sites read the finalized LowIR
+alone. A deeper view of the same selection resumes the run from that point
+(`Pipeline::resumeMedIR`). A later refusal of source recovery leaves these
+lower views readable and retains the refusal for requests for the failed
+stage. A partially built LowIR inventory is never published this way.
 Call-register summaries are postponed with MedIR as well. The pending work
 owns the exact image-analysis inputs independently of the optional run cache;
 the image and debug context stay alive and unchanged until resumption. If
@@ -13044,6 +13043,12 @@ across the retries, and only a completed stage can drop it. Otherwise one
 expensive candidate early in the inventory would let the ones after it fall
 back to tail calls.
 
+In a relative table dispatch, a narrow register write can clear the upper
+bytes of the same register before the low part is sign extended. LowIR
+tracks the reaching write through that clear to the original table load.
+An intervening write to the selected bytes breaks this proof. A distinct
+zero extension still conflicts with a signed interpretation.
+
 The AArch64 compact table (`tryAArch64CompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,
@@ -14513,11 +14518,24 @@ within the synthetic frame. LLVMC preserves a host pointer through a mask
 that is an identity at the target pointer width, so generated C does not
 truncate valid host address bits.
 
+MedIR can resolve an entry-block stack allocation when its size has one
+proved machine-width value. A widened unsigned quotient must fit the selected
+low bytes and its divisor must exclude zero. A private reload must match
+the entire preceding constant store, with only copies and address arithmetic
+between them. Both C writers use the resulting frame extent. This proof
+leaves memory effects and division fault checks in place.
+
 Before either source route, MedIR can replace a stack-alignment mask with an
 exact offset only when an authenticated entry-SP definition and the target
 ABI's guaranteed alignment prove every discarded bit. Binary lift and patch
 keep the original operation. The LLVM-to-C route explicitly requests this
 source projection even though it otherwise uses the direct LLVM pipeline.
+
+When an x64 entry realigns the stack more strictly than the ABI requires,
+`MedPrologueSaves` checks every possible incoming stack residue within
+the existing work budget. Only a save proved private and free of body
+reads in every layout can be marked this way. Conditional offsets stay
+local to that proof.
 
 The same source projection marks prologue saves: a store of a callee-saved
 register's entry value (`push rbx`, an AArch64 `stp`, MSVC's `mov [rsp+8],
@@ -15304,6 +15322,13 @@ came (`and edi, 0xf`) keeps the width its own definition types, so a caller
 still passes the 0x1234 it set rather than the 0x34 the function looks at. The
 function's own definition loses the parameter with its callers' bindings, and
 its body keeps no trace of the masked bytes on either route.
+
+On x64 the same local-write rule follows the required bytes through an
+in-place complement or zero extension. Before source parameter discovery,
+MedIR byte demand can discard synthetic upper slices of partial register
+writes when no observer needs them. Calls and block exits retain their
+implicit physical register uses.
+
 FS/GS and ordered stores keep their register observations. Returning an
 incoming-area address also retains its possible readers; it cannot establish
 a variadic forwarding contract. The variadic save-area rule still requires
@@ -17333,6 +17358,15 @@ Each instruction records its chunk and range. The chunk's base plus the local
 index gives the operation's position even after the walk sorts instructions
 by address.
 
+When the walk visits code out of order, a dense span of instruction
+starts can serve both the sort and the graph. Each byte offset holds
+the current index of its instruction or a hole. The walk places the
+instructions in address order and updates the index as it goes. Branch
+and case targets then use exact lookups. The index fits within the byte
+size of the instruction records and the existing walk bitmap span.
+Sparse walks use comparison sort. Ordered walks skip sorting. Every
+extension discards the previous index before ordering the new list.
+
 A `WalkOp` stores the first two inputs inline and takes space for any further
 inputs from the walk's arena. All active operands keep their width, provenance
 and owning address. The register stack pass can rename registers in either
@@ -17347,9 +17381,11 @@ up to eight bytes, including immediates. A complete encoding of six bytes
 or more can refer to the instruction pointer, so the worker checks decoded
 memory operands before keeping an exact match.
 
-Plain MOV and LEA instructions can share a lift across different nonzero
-displacements. All bytes before the displacement must match, including
-any REX prefix and SIB byte. The original lift must add
+Moves, extending loads, LEA, comparisons and register arithmetic can
+share a lift across different nonzero displacements. All bytes before
+the displacement must match, including any REX prefix and SIB byte.
+Arithmetic that updates memory can form its address twice and needs
+an exact match. The original lift must add
 the signed displacement to the address temporary. For RIP-relative forms
 it must also copy the end address of the instruction. A hit updates those
 operands and the address on every operation in the new copy. A zero
@@ -17427,7 +17463,10 @@ jump. An index on the final slot still needs its own table bound.
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
 relocation. A comparison of an unsigned difference can bound an interval
-starting above zero. On x64 the interval can also select bytes or words
+starting above zero. On x64 an unsigned test may be wider than the
+index source when the low bytes agree and the entire interval fits.
+A test narrower than the source leaves the upper bits unchecked.
+The interval can also select bytes or words
 in a table of indices. Each byte or word picks a target from a second
 table. Case labels retain the index into the first table. When only some
 incoming paths give bounds on Win64, the reader follows just their union

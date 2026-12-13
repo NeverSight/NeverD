@@ -31,7 +31,7 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 
 /// A worker's direct-mapped index of short x64 integer instructions.
 /// Reserve space for common displacements while bounding storage per worker.
-inline constexpr unsigned kX64TemplateIndexBits = 12;
+inline constexpr unsigned kX64TemplateIndexBits = 14;
 
 /// Bound each copy by the size of a scalar operation and its flag writes.
 /// Longer sequences still lift normally without occupying a slot.

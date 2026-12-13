@@ -476,8 +476,7 @@ void FunctionExplorer::extend(ExploredFunction &Function,
     return;
   for (va_t Target : Targets) {
     if (startsAnotherFunction(Target)) {
-      Function.Instructions.clear();
-      Function.Ops.clear();
+      Function.clearInstructions();
       Pending.clear();
       Function.Refusal = "a jump table names " + hex(Target) +
                          ", where another function starts";
@@ -543,12 +542,67 @@ void WalkOperations::appendTemplate(ExploredInstruction &Insn,
     Op.Addr = Insn.Address;
 }
 
+void ExploredFunction::orderInstructions(size_t Span) {
+  Starts.clear();
+  const auto ByAddress = [](const ExploredInstruction &A,
+                            const ExploredInstruction &B) {
+    return A.Address < B.Address;
+  };
+  if (std::is_sorted(Instructions.begin(), Instructions.end(), ByAddress))
+    return;
+
+  // Limit the auxiliary index to the storage of the instructions it
+  // orders. Sparse walks and paths outside the bitmap use comparison sort.
+  const size_t RecordBytes = Instructions.size() * sizeof(ExploredInstruction);
+  if (Span && Span <= RecordBytes / sizeof(uint32_t)) {
+    Starts.assign(Span, UINT32_MAX);
+    for (uint32_t I = 0; I < Instructions.size(); ++I) {
+      const va_t Offset = Instructions[I].Address - Entry;
+      if (Offset >= Span || Starts[Offset] != UINT32_MAX) {
+        Starts.clear();
+        break;
+      }
+      Starts[Offset] = I;
+    }
+  }
+  if (Starts.empty()) {
+    std::sort(Instructions.begin(), Instructions.end(), ByAddress);
+    return;
+  }
+
+  // Place each instruction at its final index. Only the displaced
+  // instruction can need a new index later in the sweep.
+  uint32_t Next = 0;
+  for (uint32_t &I : Starts) {
+    if (I == UINT32_MAX)
+      continue;
+    if (I != Next) {
+      Starts[Instructions[Next].Address - Entry] = I;
+      std::swap(Instructions[Next], Instructions[I]);
+      I = Next;
+    }
+    ++Next;
+  }
+}
+
+uint32_t ExploredFunction::indexOf(va_t Address) const {
+  if (!Starts.empty()) {
+    const va_t Offset = Address - Entry;
+    return Offset < Starts.size() ? Starts[Offset] : UINT32_MAX;
+  }
+  const auto It = std::lower_bound(
+      Instructions.begin(), Instructions.end(), Address,
+      [](const ExploredInstruction &I, va_t A) { return I.Address < A; });
+  if (It == Instructions.end() || It->Address != Address)
+    return UINT32_MAX;
+  return static_cast<uint32_t>(It - Instructions.begin());
+}
+
 void FunctionExplorer::walk(ExploredFunction &Function) {
   const va_t Entry = Function.Entry;
   std::vector<ExploredInstruction> &Instructions = Function.Instructions;
   auto Refuse = [&](std::string Why) {
-    Instructions.clear();
-    Function.Ops.clear();
+    Function.clearInstructions();
     Pending.clear();
     Function.Refusal = std::move(Why);
   };
@@ -1408,13 +1462,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
-  // A walk that stayed in address order needs only the overlap check.
-  const auto ByAddress = [](const ExploredInstruction &A,
-                            const ExploredInstruction &B) {
-    return A.Address < B.Address;
-  };
-  if (!std::is_sorted(Instructions.begin(), Instructions.end(), ByAddress))
-    std::sort(Instructions.begin(), Instructions.end(), ByAddress);
+  Function.orderInstructions(Seen.empty() ? SeenWords.size() * 64 : 0);
   for (size_t I = 1; I < Instructions.size(); ++I) {
     const auto &A = Instructions[I - 1];
     const auto &B = Instructions[I];

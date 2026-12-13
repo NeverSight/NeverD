@@ -16358,18 +16358,25 @@ assembly, invalidated integer and flag values, exact successor, a sibling
 return beside an unknown transfer, and a truncated opcode with no invented
 size. The walk checker must refuse the same unlifted instruction. Open jump
 tests require a mapped diagnostic and no invented case or tail call.
+`DenseWalkKeepsInstructionPositionsAcrossExtensions` checks exact start
+lookups after reordering and after extending into holes. It also exercises
+the fallback for a sparse span and the reset between functions.
 `ReusedDirectTransfersMatchBudgetedDecodes` compares x64 operations and edges
 against an uncached walk for short and near branches in both directions,
 calls, returns, a relocation field and a truncated displacement.
 `ReusedMemoryOperandsMatchEveryDecodedOccurrence` visits the same entries in
 both orders. It compares each expanded operation with a budgeted decode for
 RIP- and EIP-relative operands, indexed loads, stores with a long displacement,
-zero offsets, shifts, rotates and multiplies. The two walks must also agree
+zero offsets, extending loads, comparisons, arithmetic with memory on either
+side, shifts, rotates and multiplies. The two walks must also agree
 on refusal of unresolved and truncated fields.
 `PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
 selects only the indicated bytes in a table of indices, even when the
 targets are in reverse order. A path around the guard keeps a runtime
 default. A guard on a different register supplies no cases.
+`PE64TestsAWidenedByteAfterAJoin` follows a byte through a loop and a
+wider test. It rejects unrelated tests, unchecked high bits and signed
+values outside the range of the table.
 
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and

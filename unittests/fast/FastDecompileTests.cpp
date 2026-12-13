@@ -247,6 +247,51 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, DenseWalkKeepsInstructionPositionsAcrossExtensions) {
+  fast::ExploredFunction F;
+  F.Entry = 0x401000;
+  const auto Add = [&](uint32_t Offset) {
+    auto &I = F.Instructions.emplace_back();
+    I.Address = F.Entry + Offset;
+    I.First = 100 + Offset;
+    I.Size = 2;
+  };
+  for (uint32_t Offset : {0, 12, 6, 4, 16, 8, 2, 18})
+    Add(Offset);
+  F.orderInstructions(64);
+  ASSERT_FALSE(F.Starts.empty());
+  const auto Check = [&] {
+    uint32_t Next = 0;
+    for (uint32_t Offset = 0; Offset <= 20; ++Offset) {
+      const uint32_t Index = F.indexOf(F.Entry + Offset);
+      if (Next < F.Instructions.size() &&
+          F.Instructions[Next].Address == F.Entry + Offset) {
+        EXPECT_EQ(Index, Next);
+        EXPECT_EQ(F.Instructions[Next].First, 100 + Offset);
+        ++Next;
+      } else {
+        EXPECT_EQ(Index, UINT32_MAX);
+      }
+    }
+    EXPECT_EQ(Next, F.Instructions.size());
+    EXPECT_EQ(F.indexOf(F.Entry - 1), UINT32_MAX);
+    EXPECT_EQ(F.indexOf(F.Entry + 64), UINT32_MAX);
+  };
+  Check();
+  Add(10);
+  F.orderInstructions(64);
+  Check();
+  Add(20);
+  F.orderInstructions(64);
+  Check();
+  Add(14);
+  F.orderInstructions(fast::limits::kWalkBitmapBytes);
+  EXPECT_TRUE(F.Starts.empty());
+  Check();
+  F.clear();
+  EXPECT_EQ(F.indexOf(0x401000), UINT32_MAX);
+}
+
 TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
   // The first two loads share a prefix and differ in the displacement.
   // A third repeats the first bytes at another address, and the last
@@ -650,6 +695,22 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
   Add({0x67, 0x8b, 0x05, 8, 0, 0, 0});
   Add({0x3b, 0x05, 8, 0, 0, 0});
   Add({0x3b, 0x05, 8, 0, 0, 0});
+  // One address addition can move with its displacement. Memory
+  // updates such as xor [rsp + disp8],ecx may build the address twice.
+  for (uint8_t D : {1, 4, 127, 128, 255, 0}) {
+    Add({0x48, 0x63, 0x44, 0x24, D});
+    Add({0x0f, 0xb6, 0x44, 0x24, D});
+    Add({0x48, 0x0f, 0xbf, 0x44, 0x24, D});
+    Add({0x48, 0x03, 0x44, 0x24, D});
+    Add({0x48, 0x3b, 0x44, 0x24, D});
+    Add({0x48, 0x85, 0x44, 0x24, D});
+    Add({0x48, 0x31, 0x4c, 0x24, D});
+    Add({0x48, 0x09, 0x4c, 0x24, D});
+  }
+  Add({0x0f, 0xbe, 0x05, 8, 0, 0, 0});
+  Add({0x0f, 0xbe, 0x05, 0xf0, 0xff, 0xff, 0xff});
+  Add({0x67, 0x0f, 0xb6, 0x05, 8, 0, 0, 0});
+  Add({0x67, 0x0f, 0xb6, 0x05, 8, 0, 0, 0});
   Add({0x48, 0x69, 0xc1, 1, 2, 3, 4});
   Add({0x48, 0x69, 0xc1, 1, 2, 3, 5});
   Add({0xc1, 0xe8, 3, 0xc1, 0xc0, 7});
@@ -4438,6 +4499,44 @@ TEST(FastDecompile, PE64BoundsARoundedUnsignedQuotient) {
   Code[2] = 0xf9;
   Code[9] = 0xff; // Rounding starts with an addition that can wrap.
   EXPECT_NE(Render(Code).find("no guard bounds"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64TestsAWidenedByteAfterAJoin) {
+  // movzx eax,cl; loop: dec edx; jne loop; nop
+  // check: cmp eax,1; ja done; lea rdx,[image]
+  // mov ecx,[rdx+rax*4+0x2000]; add rcx,rdx; jmp rcx
+  uint8_t Code[] = {0x0f, 0xb6, 0xc1, 0xff, 0xca, 0x75, 0xfc, 0x90, 0x83, 0xf8,
+                    1,    0x77, 0x1f, 0x48, 0x8d, 0x15, 0xec, 0xef, 0xff, 0xff,
+                    0x8b, 0x8c, 0x82, 0,    0x20, 0,    0,    0x48, 1,    0xd1,
+                    0xff, 0xe1, 0xb8, 7,    0,    0,    0,    0xc3, 0xb8, 9,
+                    0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  constexpr uint8_t Slots[] = {0x20, 0x10, 0, 0, 0x26, 0x10, 0, 0};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 2:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Text;
+  Code[9] = 0xfa; // A test of edx puts no bound on eax.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+  Code[9] = 0xf8;
+  Code[0] = 0x48;
+  Code[1] = 0x89; // mov rax,rcx leaves the high half unchecked.
+  Code[2] = 0xc8;
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+
+  // Sign extension is safe only when the test excludes negative bytes.
+  constexpr uint8_t Signed[] = {0x48, 0x0f, 0xbe, 0xc1, 0xff, 0xca, 0x75, 0xfc};
+  std::copy(std::begin(Signed), std::end(Signed), Code);
+  EXPECT_NE(Render().find("case 1:"), std::string::npos);
+  Code[10] = 0xff; // cmp eax,-1 also admits negative values.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
 }
 
 TEST(FastDecompile, PE64BoundsTheLowWordOfASignExtendedIndex) {

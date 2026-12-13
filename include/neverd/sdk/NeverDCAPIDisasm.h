@@ -293,11 +293,11 @@ NEVERD_API int neverd_forget_function_analysis(neverd_session_t Sess,
                                                neverd_va_t FuncEntry);
 
 /// Prepare the requested view with the same entry and recovery checks.
-/// Native "low", "med", "llvm" and "llvmc" postpone HighIR construction,
-/// preserving shared CFG/ABI/exception analysis. A later source or "high" view
-/// completes HighIR on demand. Native "cfg" prepares the control-flow graphs
-/// alone (neverd_cfg_json); any other view of the function continues that
-/// analysis on demand. "fast" prepares nothing: its view reads every
+/// Native "low", "cfg" and "call_sites" require only the finalized LowIR.
+/// These views remain readable if later source analysis fails. Native "med",
+/// "llvm" and "llvmc" postpone HighIR construction, preserving shared
+/// CFG/ABI/exception analysis. A later source or "high" view completes HighIR
+/// on demand. "fast" prepares nothing: its view reads every
 /// function in one run of the fast decompile route when it is first paged.
 /// Other valid representations keep ordinary preparation; unknown names fail.
 /// Returns 1 on success or 0 with neverd_last_error on failure.

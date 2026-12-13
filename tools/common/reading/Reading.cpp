@@ -13,6 +13,7 @@
 #include "Reading.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -387,6 +388,12 @@ struct Access {
   std::uint64_t Address;
 };
 
+struct ByteArray {
+  std::uint64_t Pad;
+  std::uint64_t Size;
+};
+using ByteArrays = std::map<std::uint64_t, ByteArray>;
+
 class Scanner {
   std::string_view Code;
   std::size_t I;
@@ -415,9 +422,19 @@ public:
       ++I;
     return Code.substr(Begin, I - Begin);
   }
-  /// `&g_BASE_bytes[OFFSET]`, as BASE plus OFFSET.
-  std::optional<std::uint64_t> byteAddress() {
-    if (!expect("&g_"))
+  std::optional<std::uint64_t> decimal() {
+    std::uint64_t Value;
+    const auto [End, Error] =
+        std::from_chars(Code.data() + I, Code.data() + Code.size(), Value);
+    if (Error != std::errc())
+      return std::nullopt;
+    I = End - Code.data();
+    return Value;
+  }
+
+  /// The base and decimal subscript in a declaration or use of g_BASE_bytes.
+  std::optional<std::pair<std::uint64_t, std::uint64_t>> byteArray() {
+    if (!expect("g_"))
       return std::nullopt;
     const std::size_t Base = I;
     while (I < Code.size() && upperHex(Code[I]))
@@ -425,25 +442,44 @@ public:
     const auto BaseText = Code.substr(Base, I - Base);
     if (BaseText.empty() || BaseText.size() > 16 || !expect("_bytes["))
       return std::nullopt;
-    const std::size_t Offset = I;
-    while (I < Code.size() && std::isdigit(static_cast<unsigned char>(Code[I])))
-      ++I;
-    const auto OffsetText = Code.substr(Offset, I - Offset);
-    std::uint64_t BaseValue = 0, OffsetValue = 0;
-    if (OffsetText.empty() || !expect("]") ||
+    std::uint64_t Address;
+    const auto Index = decimal();
+    if (!Index || !expect("]") ||
         std::from_chars(BaseText.data(), BaseText.data() + BaseText.size(),
-                        BaseValue, 16)
-                .ec != std::errc() ||
-        std::from_chars(OffsetText.data(),
-                        OffsetText.data() + OffsetText.size(), OffsetValue)
-                .ec != std::errc() ||
-        OffsetValue > UINT64_MAX - BaseValue)
+                        Address, 16)
+                .ec != std::errc())
       return std::nullopt;
-    return BaseValue + OffsetValue;
+    return std::pair{Address, *Index};
   }
 };
 
-std::optional<Access> accessAt(std::string_view Code, std::size_t At) {
+/// HighC aligns the storage and puts the image base at its original residue.
+/// Only a declaration establishes which indices name bytes in the image.
+void collectByteArrays(std::string_view Code, ByteArrays &Arrays) {
+  constexpr std::string_view Decl = "unsigned char g_";
+  for (auto At = Code.find(Decl); At != Code.npos;
+       At = Code.find(Decl, At + Decl.size())) {
+    const auto Start = Code.rfind('\n', At);
+    Scanner Scan(Code, Start == Code.npos ? 0 : Start + 1);
+    std::uint64_t Align = 1;
+    if (Scan.expect("_Alignas(")) {
+      const auto Value = Scan.decimal();
+      if (!Value || !std::has_single_bit(*Value) || !Scan.expect(") "))
+        continue;
+      Align = *Value;
+    }
+    Scan.expect("extern ");
+    if (Scan.at() != At || !Scan.expect("unsigned char "))
+      continue;
+    if (const auto Array = Scan.byteArray()) {
+      const auto [Base, Size] = *Array;
+      Arrays.emplace(Base, ByteArray{Base % Align, Size});
+    }
+  }
+}
+
+std::optional<Access> accessAt(std::string_view Code, std::size_t At,
+                               const ByteArrays &Arrays) {
   Scanner Scan(Code, At);
   std::optional<std::string_view> Type;
   if (Scan.expect("*(")) {
@@ -462,11 +498,20 @@ std::optional<Access> accessAt(std::string_view Code, std::size_t At) {
   const bool Parenthesized = Scan.expect("(");
   if (Type && !Parenthesized)
     return std::nullopt;
-  const auto Address = Scan.byteAddress();
-  if (!Address || (Parenthesized && !Scan.expect(")")))
+  if (!Scan.expect("&"))
+    return std::nullopt;
+  const auto Array = Scan.byteArray();
+  if (!Array || (Parenthesized && !Scan.expect(")")))
+    return std::nullopt;
+  const auto [Base, Index] = *Array;
+  const auto It = Arrays.find(Base);
+  if (It == Arrays.end() || Index < It->second.Pad || Index >= It->second.Size)
+    return std::nullopt;
+  const auto Offset = Index - It->second.Pad;
+  if (Offset > UINT64_MAX - Base)
     return std::nullopt;
   return Access{Scan.at() - At, Type ? std::string(*Type) : std::string(),
-                *Address};
+                Base + Offset};
 }
 
 std::string globalName(std::uint64_t Address) {
@@ -479,9 +524,10 @@ std::string globalName(std::uint64_t Address) {
   return "g_" + Hex;
 }
 
-template <typename VisitT> void accesses(std::string_view Code, VisitT Visit) {
+template <typename VisitT>
+void accesses(std::string_view Code, const ByteArrays &Arrays, VisitT Visit) {
   for (std::size_t I = Code.find_first_of("*("); I != std::string_view::npos;) {
-    if (const auto Found = accessAt(Code, I)) {
+    if (const auto Found = accessAt(Code, I, Arrays)) {
       Visit(I, *Found);
       I = Code.find_first_of("*(", I + Found->Length);
     } else {
@@ -726,11 +772,18 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
       std::none_of(Taken.begin(), Taken.end(),
                    [](const std::string &Name) { return hexNamed(Name, "s"); });
 
+  ByteArrays Arrays;
+  if (Text.find("_bytes[") != Text.npos)
+    visitCode(Function.empty() ? Text : Function,
+              [&](std::size_t, std::string_view Code) {
+                collectByteArrays(Code, Arrays);
+              });
+
   // Each address used in a byte-array global, with the types it is read
   // and written as, in order of first use, and how often.
   std::map<std::uint64_t, std::vector<std::pair<std::string, unsigned>>> Uses;
   visitCode(Text, [&](std::size_t, std::string_view Code) {
-    accesses(Code, [&](std::size_t, const Access &Found) {
+    accesses(Code, Arrays, [&](std::size_t, const Access &Found) {
       auto &Types = Uses[Found.Address];
       if (Found.Type.empty())
         return;
@@ -758,7 +811,7 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   std::string View = outsideLiterals(Text, [&](std::string_view Code) {
     std::string Out;
     std::size_t Last = 0;
-    accesses(Code, [&](std::size_t At, const Access &Found) {
+    accesses(Code, Arrays, [&](std::size_t At, const Access &Found) {
       const auto It = Named.find(Found.Address);
       if (It == Named.end())
         return;

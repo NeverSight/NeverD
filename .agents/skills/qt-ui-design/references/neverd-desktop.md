@@ -226,6 +226,11 @@ judge each change in the real window.
   `withoutMnemonic` to hide access keys, including suffixes such as `(&F)`,
   while keeping literal ampersands and the menu's ellipsis. Use
   `commandTitle` for a window title or tooltip without the ellipsis.
+- For a form row with an access key and several controls, pass a `QLabel`
+  to `QFormLayout::addRow` and call `setBuddy` on the label with the input,
+  not the Browse button. Qt can infer the buddy for a widget but not for a
+  layout. Check both `&Artifact` and `输入文件(&A)` in the rendered form;
+  `QLabel::text()` keeps the marker even when it is drawn correctly.
 - In the command palette and shortcut help, show “No results” over the
   empty list, not in a dummy row. Clear the filter and check that the
   message disappears and the palette has a current command again.
@@ -1176,7 +1181,19 @@ replacement and deletion with Cancel as the default.
   forget the current item and hide its details, but remember the stable ID
   for restoration. Disable item actions, not Import. Test filtering to zero,
   refreshing the catalog and clearing the filter. Distinguish an empty
-  installation from a search that found nothing.
+  installation from a search that found nothing. Give spare column width
+  to the plugin name. In the details, keep saved intent and the current
+  activation side by side, then any diagnostic, before a long path or
+  registration counts. Keep paths selectable as plain text.
+- Check **Analysis queries** at the height of a bottom dock, not just as a
+  full window. Give each query one row. Keep its name ahead of the group
+  and kind, with both available on hover and to assistive technology. Drop
+  toolbar labels as a group before moving commands into the overflow menu.
+  Widen it again to check the translated labels return.
+  Check an imported group, the built-in rows, a long title, Return and RTL.
+  Jump addresses and shortcut hints keep their space. Use `SecondaryText`
+  for descriptions, not a fixed opacity on the foreground: 60% text on
+  white falls to 3.5:1 in Light+ and 4:1 in Light High Contrast.
 - Jump anywhere must preview what Return would use: an explicit selection,
   otherwise the text. A typed address need not match a name. Invalidate old
   responses before the typing delay, including on clear. Check ↓ then ↑,

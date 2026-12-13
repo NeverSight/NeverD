@@ -174,6 +174,9 @@ struct ExploredFunction {
   va_t Entry = 0;
   /// The instructions, by address.
   std::vector<ExploredInstruction> Instructions;
+  /// The permutation used to order a dense walk also maps branch targets
+  /// to instruction indices. Empty on ordered and sparse walks.
+  std::vector<uint32_t> Starts;
   /// Their operations, in the order the walk lifted them.
   WalkOperations Ops;
   /// Only populated for a partial listing. A skipped scalar invalidates
@@ -237,10 +240,19 @@ struct ExploredFunction {
   va_t Unread = InvalidVA;
   std::string UnreadWhy;
 
+  /// Sort by address, using the byte span of the start bitmap when dense.
+  void orderInstructions(size_t Span);
+  /// Look up an exact instruction start, or return UINT32_MAX.
+  uint32_t indexOf(va_t Address) const;
+  void clearInstructions() {
+    Instructions.clear();
+    Starts.clear();
+    Ops.clear();
+  }
+
   void clear() {
     Entry = 0;
-    Instructions.clear();
-    Ops.clear();
+    clearInstructions();
     Gaps.clear();
     MissingInstructions = 0;
     ExceptionEntries.clear();

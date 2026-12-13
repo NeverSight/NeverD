@@ -7,17 +7,19 @@
 namespace neverd::gui {
 
 /// Draws an item's text with a dimmed secondary text, such as an address or
-/// a shortcut, at the item's right edge, as quick-pick lists describe their
+/// a shortcut, at the item's trailing edge, as quick-pick lists describe their
 /// entries.  The secondary text is the item's SecondaryTextRole data.
 class SecondaryTextDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int SecondaryTextRole = Qt::UserRole + 100;
   enum class SelectedHint { Dimmed, FullContrast };
+  enum class Priority { Hint, Title };
 
   /// \p font, when given, is the font the secondary text prints in.
   explicit SecondaryTextDelegate(
       std::optional<QFont> font = std::nullopt, QObject *parent = nullptr,
-      SelectedHint selectedHint = SelectedHint::Dimmed);
+      SelectedHint selectedHint = SelectedHint::Dimmed,
+      Priority priority = Priority::Hint);
 
   void paint(QPainter *painter, const QStyleOptionViewItem &option,
              const QModelIndex &index) const override;
@@ -25,6 +27,7 @@ public:
 private:
   std::optional<QFont> font_;
   SelectedHint selectedHint_;
+  Priority priority_;
 };
 
 } // namespace neverd::gui
