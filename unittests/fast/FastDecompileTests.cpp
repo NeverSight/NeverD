@@ -29,6 +29,7 @@
 #include "neverd/support/WorkerThreadCount.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -245,6 +246,31 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
   Explorer.extend(Function, {Text + 7});
   EXPECT_NE(Function.Refusal.find("another function starts"),
             std::string::npos);
+}
+
+TEST(FastDecompile, SharedReturnAnswersKeepInferencesLocalToThePass) {
+  constexpr va_t Entry = 0x401000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.UserNoReturn[Entry + 1] = true;
+  const va_t Entries[] = {Entry, Entry + 1};
+  const llvm::DenseMap<va_t, size_t> Index = {{Entry, 0}, {Entry + 1, 1}};
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::FunctionExplorer::ReturnCache Cache(Index);
+  const llvm::DenseSet<va_t> Inferred = {Entry, Entry + 2};
+  for (bool UseInference : {false, true, false}) {
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareReturns(Cache);
+    llvm::DenseSet<va_t> Reads;
+    Reader.setReadBudget(nullptr, &Reads);
+    if (UseInference)
+      Reader.setAlsoNeverReturn(&Inferred);
+    EXPECT_EQ(Reader.neverReturnsFrom(Entry), UseInference);
+    EXPECT_TRUE(Reader.neverReturnsFrom(Entry + 1));
+    EXPECT_EQ(Reader.neverReturnsFrom(Entry + 2), UseInference);
+    EXPECT_EQ(Reads.size(), 3u);
+  }
 }
 
 TEST(FastDecompile, DenseWalkKeepsInstructionPositionsAcrossExtensions) {

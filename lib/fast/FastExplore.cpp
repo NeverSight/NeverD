@@ -282,18 +282,37 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
     return false;
   if (NoReturnReads)
     NoReturnReads->insert(Target);
-  const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
-  if (New) {
-    bool Never = NoReturn.contains(Image, Target) ||
-                 (AlsoNeverReturn && AlsoNeverReturn->count(Target));
+  const auto FromImage = [&] {
+    bool Never = NoReturn.contains(Image, Target);
     // A stub paired with its slot by its jump calls what the slot holds:
     // the routine the slot's name binds it to, whichever module defines it.
     if (!Never && StubSlots)
       if (const auto Slot = StubSlots->find(Target); Slot != StubSlots->end())
         Never = (NeverReturningStubs && NeverReturningStubs->count(Target)) ||
                 neverReturnsThrough(Slot->second);
-    Answer->second = Never;
+    return Never;
+  };
+  if (SharedReturns) {
+    const auto It = SharedReturns->Index.find(Target);
+    if (It != SharedReturns->Index.end()) {
+      if (AlsoNeverReturn && AlsoNeverReturn->contains(Target))
+        return true;
+      // No other data is published with the answer. Concurrent first
+      // queries compute the same result from the immutable image.
+      auto &Slot = SharedReturns->Answers[It->second];
+      const auto Known = Slot.load(std::memory_order_relaxed);
+      if (Known != ReturnCache::Unknown)
+        return Known == ReturnCache::Never;
+      const bool Never = FromImage();
+      Slot.store(Never ? ReturnCache::Never : ReturnCache::Unproved,
+                 std::memory_order_relaxed);
+      return Never;
+    }
   }
+  const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
+  if (New)
+    Answer->second =
+        FromImage() || (AlsoNeverReturn && AlsoNeverReturn->contains(Target));
   return Answer->second;
 }
 

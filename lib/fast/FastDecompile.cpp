@@ -212,12 +212,16 @@ public:
   ExploredFunction take(FunctionExplorer &Explorer) {
     std::lock_guard<std::mutex> Hold(Lock);
     Explorer.shareTemplates(Templates);
+    if (Returns)
+      Explorer.shareReturns(*Returns);
     if (Free.empty())
       return ExploredFunction();
     ExploredFunction Kept = std::move(Free.back());
     Free.pop_back();
     return Kept;
   }
+  std::optional<FunctionExplorer::ReturnCache> Returns;
+
   void give(ExploredFunction &&Function) {
     Function.clear();
     std::lock_guard<std::mutex> Hold(Lock);
@@ -2429,7 +2433,6 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Owners = Prepared->Owners;
   const auto &NoReturn = Prepared->NoReturn;
   const auto &Fixups = Prepared->Fixups;
-  WalkStorage Walks;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -2444,6 +2447,11 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Entries.size(); ++I)
       IndexOf.try_emplace(Entries[I], I);
   }
+  WalkStorage Walks;
+  // The whole-image index is final here. A bounded view still discovers
+  // its callees and records each query through its local explorer.
+  if (!Only && Image.decodesImportThunks())
+    Walks.Returns.emplace(IndexOf);
   const auto HasEntry = [&](va_t Address) {
     return CalledFunctions ? Prepared->Names.count(Address) != 0
                            : IndexOf.count(Address) != 0;

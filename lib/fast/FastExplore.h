@@ -30,6 +30,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Allocator.h"
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -435,6 +436,19 @@ public:
     Templates.enable(Image, InstructionBudget, &Table);
   }
 
+  /// One reading's immutable image and stub bindings. Each listed entry
+  /// has a dense index and a single answer shared across workers and passes.
+  /// Whether a pass has proved more functions never return is separate.
+  struct ReturnCache {
+    enum Answer : uint8_t { Unknown, Unproved, Never };
+    const llvm::DenseMap<va_t, size_t> &Index;
+    std::vector<std::atomic<Answer>> Answers;
+
+    explicit ReturnCache(const llvm::DenseMap<va_t, size_t> &Index)
+        : Index(Index), Answers(Index.size()) {}
+  };
+  void shareReturns(ReturnCache &Cache) { SharedReturns = &Cache; }
+
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled) { Listing = Enabled; }
@@ -577,6 +591,7 @@ private:
   /// Answers of the no-return index, which serves some under a lock.
   size_t *InstructionBudget = nullptr;
   llvm::DenseSet<va_t> *NoReturnReads = nullptr;
+  ReturnCache *SharedReturns = nullptr;
   llvm::DenseMap<va_t, bool> NoReturnTargets;
   llvm::DenseMap<va_t, bool> NoReturnSlots;
 };
