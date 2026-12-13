@@ -2707,6 +2707,7 @@ target_include_directories(NeverDAArch64DivisionSemanticTests PRIVATE
 )
 
 add_neverd_unittest(NeverDAArch64DecodeValidityTests
+  aarch64/AArch64GuardCoverageTests.cpp
   aarch64/AArch64DecodeOccurrenceTests.cpp
   aarch64/AArch64DecodeValidityTests.cpp
   aarch64/AArch64RegisterBitTransferTests.cpp

@@ -1174,6 +1174,12 @@ TEST(IsNoReturnFunction, RustRoutinesDeclaredToReturnNever) {
         "_RNvNtCs123_4core3num23from_str_radix_panic_ct",
         "_RNvNtCs123_4core3num23from_str_radix_panic_rt",
         "_RNvNtCs123_4core3num22from_ascii_radix_panic",
+        "_RNvNvNvNtCs123_4core4cell22panic_already_borrowed8do_panic7runtime",
+        "_RNvNvNvNtNtCs123_4core5slice5index16slice_index_fails1_8do_"
+        "panic7runtime",
+        "_RNvNvMNtCs123_4core5sliceSp15copy_from_slice17len_mismatch_fail",
+        "_RNvNvNvNvMNtCs123_4core5sliceSp15copy_from_slice17len_mismatch_fail"
+        "8do_panic7runtime",
         "__RNvNtNtCsbAqs9W1eE8G_4core5slice5index16slice_index_fail",
         "__RNvNtCsl2jJwwz0T1e_5alloc7raw_vec12handle_error",
         "__RNvCs9wFQrvczXsK_7___rustc17rust_begin_unwind",
@@ -1186,6 +1192,7 @@ TEST(IsNoReturnFunction, RustRoutinesDeclaredToReturnNever) {
   // takes the panic; a crate's own `panicking::panic` is not core's.
   for (const char *Name :
        {"_RNvNtCs123_4core3num20from_str_radix_panic",
+        "_RNvNvNvNtCs123_4user4cell22panic_already_borrowed8do_panic7runtime",
         "_RNvNtCsgejaSCmAoRz_3std6thread9panicking",
         "__RNvNtNtCsgejaSCmAoRz_3std9panicking11panic_count8increase",
         "_RNvNtCsgejaSCmAoRz_3std7process2id",
@@ -1381,6 +1388,33 @@ TEST(IsNoReturnTarget, KernelExitNeedsAStatedKernelDefinition) {
   for (va_t Addr : {0x1000, 0x1004, 0x1008, 0x100c}) {
     EXPECT_EQ(isNoReturnTarget(Img, Addr), Addr == 0x1000);
     EXPECT_EQ(Index.contains(Img, Addr), Addr == 0x1000);
+  }
+}
+
+TEST(IsNoReturnTarget, KernelPanicAndContextTransfersNeedExactDefinitions) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  va_t Next = 0x1000;
+  for (const char *Name :
+       {"skb_panic", "skb_under_panic", "skb_over_panic", "__panic_unhandled",
+        "nmi_panic_self_stop", "local_cpu_stop", "__hyp_call_panic",
+        "__kvm_nvhe___host_enter", "__kvm_nvhe___kvm_host_psci_cpu_entry",
+        "rust_helper_BUG", "kunit_try_catch_throw"}) {
+    Img.addSymbol(Name, Next, 4, true);
+    EXPECT_FALSE(isNoReturnTarget(Img, Next)) << Name;
+    Next += 4;
+  }
+  const va_t End = Next;
+  for (const char *Name : {"__udelay", "skb_panic_counter", "rust_helper_WARN",
+                           "__kvm_nvhe___host_enter_restore_full"}) {
+    Img.addSymbol(Name, Next, 4, true);
+    Next += 4;
+  }
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const NoReturnTargetIndex Index(Img);
+  for (va_t PC = 0x1000; PC < Next; PC += 4) {
+    EXPECT_EQ(isNoReturnTarget(Img, PC), PC < End) << PC;
+    EXPECT_EQ(Index.contains(Img, PC), PC < End) << PC;
   }
 }
 

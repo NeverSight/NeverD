@@ -42,6 +42,14 @@ RUST_NO_RETURN_PATH("core::option::unwrap_failed")
 RUST_NO_RETURN_PATH("core::option::expect_failed")
 RUST_NO_RETURN_PATH("core::result::unwrap_failed")
 RUST_NO_RETURN_PATH("core::slice::index::slice_index_fail")
+RUST_NO_RETURN_PATH("<[_]>::copy_from_slice::len_mismatch_fail")
+// const_eval_select can outline the runtime half under a nested path.
+// Match only known diverging definitions, never a free do_panic suffix.
+RUST_NO_RETURN_PATH("core::slice::index::slice_index_fail::do_panic::runtime")
+RUST_NO_RETURN_PATH("<[_]>::copy_from_slice::len_mismatch_fail::do_panic::runtime")
+RUST_NO_RETURN_PATH("core::cell::panic_already_borrowed::do_panic::runtime")
+RUST_NO_RETURN_PATH(
+    "core::cell::panic_already_mutably_borrowed::do_panic::runtime")
 RUST_NO_RETURN_PATH("core::slice::index::slice_start_index_len_fail")
 RUST_NO_RETURN_PATH("core::slice::index::slice_end_index_len_fail")
 RUST_NO_RETURN_PATH("core::slice::index::slice_index_order_fail")
