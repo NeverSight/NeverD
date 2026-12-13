@@ -571,6 +571,28 @@ TEST(PDBFunctionNameRegistry, IdenticalNamesRemainUnique) {
   EXPECT_EQ(*Registry.name(0x140001000), "leaks_memory");
 }
 
+TEST(PDBFunctionNameRegistry, PublishesOnlyUniqueNamesInAddressOrder) {
+  pdb_loader_detail::FunctionNameRegistry Registry;
+  EXPECT_TRUE(Registry.empty());
+  Registry.observe(12, "fixture_dual_a");
+  Registry.observe(12, "fixture_dual_b");
+  Registry.observe(4, "");
+  EXPECT_FALSE(Registry.empty());
+  Registry.observe(16, "fixture_upper");
+  Registry.observe(8, "fixture_lower");
+  Registry.observe(8, "fixture_lower");
+  Registry.observe(12, "fixture_dual_a");
+
+  using Entry = std::pair<va_t, std::string>;
+  std::vector<Entry> Published;
+  std::move(Registry).consumeUnique([&](va_t Address, std::string &&Name) {
+    Published.emplace_back(Address, std::move(Name));
+  });
+  const std::vector<Entry> Expected = {{8, "fixture_lower"},
+                                       {16, "fixture_upper"}};
+  EXPECT_EQ(Published, Expected);
+}
+
 TEST(PDBNamedOffset, LocalWinsIncomingParamHomeInEitherOrder) {
   for (const bool ParamFirst : {true, false}) {
     SCOPED_TRACE(ParamFirst);
