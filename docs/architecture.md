@@ -9364,7 +9364,12 @@ demand across all uses before shortening either operand. At wide widths a
 signed literal with a short significand only multiplies its significant limbs.
 Smaller multi-limb products use the native bitvector multiplication. Constant
 folding, evaluation and polynomial normalization use the same word arithmetic to
-restore its sign and zero suffix. A fixed shift or rotation
+restore its sign and zero suffix. For wide flat products, the evaluation
+plan alternates two buffers and computes only the surviving low columns.
+With native 128-bit arithmetic it sums each diagonal of 64-bit limb
+products and carries accumulator wraps into the next column. Other builds
+use the LLVM low-word product. This changes neither the verification
+assignments nor the width observed by any consumer. A fixed shift or rotation
 can supply a low word from its source when every observed bit precedes the
 first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
@@ -22325,8 +22330,22 @@ one product, the simplifier can move a remaining coefficient back to
 that product. It subtracts the entire corresponding suffix expansion,
 including sign contributions, processing lower columns first. A shift
 and truncation become a direct extract only when the requested bits
-contain neither padding nor sign fill. The correction terms can share
-factors without expanding arithmetic inside a digit.
+contain neither padding nor sign fill.
+
+A wrapped product of three or more factors can participate even with
+no outer shift or with an odd coefficient. For instance, a clipped
+term T that needs alignment by d bits contributes both `2^d * T`
+and the correction `(1 - 2^d) * T`. Only the aligned part enters the
+suffix expansion. The correction keeps the original signed or unsigned
+wrap. Products can share the minimum common power of a factor without
+expanding a digit. When a scale leaves just two observable bits, a
+square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
+
+If the remaining work cannot cover a second traversal, the simplifier
+can instead factor the original terms or project individual shifted
+windows inside their existing wraps. A local result must still improve
+the reading score. A small budget can yield a longer answer than a
+full expansion, but it does not change the required equivalence.
 
 Sorted products of these suffixes
 preserve repeated factors and combine across different digit boundaries.
