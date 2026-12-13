@@ -8774,16 +8774,15 @@ TEST(MachOChainedPointerBoundary, RebaseRunFollowedByBindKeepsPointerRoles) {
     EXPECT_EQ(Image.CodePtrRelocSlots.count(DataVA + 16), 0u);
     ASSERT_EQ(Image.DyldBindSlots.count(DataVA + 16), 1u);
     EXPECT_EQ(Image.DyldBindSlots.at(DataVA + 16).Addend, 16);
-    auto Imported = std::find_if(Image.Imports.begin(), Image.Imports.end(),
-                                 [](const Import &I) {
-                                   return I.Name == "___stdoutp";
-                                 });
+    auto Imported =
+        std::find_if(Image.Imports.begin(), Image.Imports.end(),
+                     [](const Import &I) { return I.Name == "___stdoutp"; });
     ASSERT_NE(Imported, Image.Imports.end());
     EXPECT_EQ(Imported->IATAddr, DataVA + 16);
     EXPECT_EQ(Image.DataPtrRelocSlots.count(DataVA + 24), 1u);
-    for (const auto &[Slot, Target] : {
-             std::pair{DataVA, CStringVA}, std::pair{DataVA + 8, CodeVA},
-             std::pair{DataVA + 24, WritableVA + 8}}) {
+    for (const auto &[Slot, Target] :
+         {std::pair{DataVA, CStringVA}, std::pair{DataVA + 8, CodeVA},
+          std::pair{DataVA + 24, WritableVA + 8}}) {
       ASSERT_NE(Image.readVA(Slot, 8), nullptr);
       EXPECT_EQ(readPtr(Image.readVA(Slot, 8), true), Target);
       EXPECT_EQ(Image.MachOResolvedChainedPointerSlots.count(Slot), 1u);
@@ -9687,8 +9686,8 @@ TEST(MachOClassicRebaseBoundary, RepeatedPointersKeepExactCodeOwnerRanges) {
   const std::vector<uint8_t> Stream = {
       static_cast<uint8_t>(REBASE_OPCODE_SET_TYPE_IMM) |
           static_cast<uint8_t>(REBASE_TYPE_POINTER),
-      static_cast<uint8_t>(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | 1),
-      8, static_cast<uint8_t>(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 4),
+      static_cast<uint8_t>(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | 1), 8,
+      static_cast<uint8_t>(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 4),
       static_cast<uint8_t>(REBASE_OPCODE_DONE)};
   std::memcpy(Binary.data() + RebaseOff, Stream.data(), Stream.size());
 
