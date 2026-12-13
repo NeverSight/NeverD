@@ -101,6 +101,15 @@ void inputDemand(const MedOp &Op, MedByteMask Bytes, NeedFn &&Need,
         return;
       }
       break;
+    case NdOp::SELECT:
+      if (Op.NumInputs == 3 && Op.Inputs[1].Size == Op.Output.Size &&
+          Op.Inputs[2].Size == Op.Output.Size) {
+        Need(Op.Inputs[0], medBytesOf(Op.Inputs[0]));
+        Need(Op.Inputs[1], Bytes);
+        Need(Op.Inputs[2], Bytes);
+        return;
+      }
+      break;
     case NdOp::INT_ZEXT:
       if (Op.NumInputs == 1 && Covered(Op.Inputs[0])) {
         Need(Op.Inputs[0], Bytes & medBytesOf(Op.Inputs[0]));

@@ -13,11 +13,13 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
-#include "neverd/lift/X86/X86GuestExchange.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 
 #include "llvm/ADT/STLExtras.h"
+
+#include <algorithm>
+#include <array>
 
 namespace neverd {
 
@@ -39,62 +41,117 @@ static bool isPVHEntry(const BinaryImage &Image, const MedFunc &Func) {
          });
 }
 
-llvm::SmallVector<MedVar, 4> x64GuestEntryRegisters(const BinaryImage &Image,
+void bindI386EntryHighBytes(MedFunc &Func) {
+  if (Func.SkippedSSA || Func.Blocks.empty())
+    return;
+  auto &Entry = Func.Blocks.front();
+  if (Entry.StartAddr != Func.Entry || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty())
+    return;
+  std::array<const MedVar *, 4> Words{};
+  std::array<MedOp *, 4> High{};
+  auto End = Entry.Ops.begin();
+  for (; End != Entry.Ops.end(); ++End) {
+    auto &Op = *End;
+    if (Op.Opcode != NdOp::COPY || Op.OriginSeq >= 0 || Op.Addr != Func.Entry)
+      break;
+    const auto &V = Op.Output;
+    if (V.Kind != MedVar::Reg || V.SSAVer || V.RegOff / 8 >= Words.size() ||
+        !med_calling_conv_detail::isEntryLiveInCopy(Op, V.RegOff))
+      continue;
+    if (V.Size == 4 && V.RegOff % 8 == 0)
+      Words[V.RegOff / 8] = &V;
+    if (V.Size == 1 && V.RegOff % 8 == 1)
+      High[V.RegOff / 8] = &Op;
+  }
+  // Keep the initial self-copies a contiguous prefix. Reuse the SSA name
+  // already assigned to AH/BH/CH/DH so consumers across blocks agree.
+  for (unsigned I = 0; I < High.size(); ++I)
+    if (High[I] && Words[I]) {
+      High[I]->Opcode = NdOp::SUBBYTES;
+      High[I]->Inputs[0] = *Words[I];
+      High[I]->addInput(
+          MedVar::makeConst(1, 4, ConstantAddressProvenance::Scalar));
+    }
+  if (llvm::any_of(High, [](const MedOp *Op) {
+        return Op && Op->Opcode == NdOp::SUBBYTES;
+      })) {
+    std::stable_partition(Entry.Ops.begin(), End, [](const MedOp &Op) {
+      return Op.Opcode == NdOp::COPY;
+    });
+  }
+}
+
+llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
                                                     const MedFunc &Func) {
   llvm::SmallVector<MedVar, 4> Result;
-  if (Func.SkippedSSA || Func.Blocks.empty())
+  if (Func.SkippedSSA || Func.Blocks.empty() || !Image.isELF() ||
+      !isLinuxKernelTypeImage(Image))
     return Result;
   const auto &Entry = Func.Blocks.front();
-  if (!Entry.Preds.empty() || !Entry.ExceptionalPreds.empty())
+  if (Entry.StartAddr != Func.Entry || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty())
     return Result;
-  const bool PVH = isPVHEntry(Image, Func);
-  llvm::SmallVector<const MedVar *, 8> Seeds;
+
+  // Index the exact entry definitions, not all reads of a register number.
+  // A PHI input after a call can name a clobber of the very same register.
+  std::array<const MedVar *, 2 * (x86reg::R15 / 8 + 1)> Seeds{};
+  auto Slot = [](const MedVar &V) { return V.RegOff / 4 + (V.Size == 8); };
+  unsigned Pending = 0;
   for (const MedOp &Op : Entry.Ops) {
     if (Op.Opcode != NdOp::COPY)
       break;
     const auto &V = Op.Output;
     if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-        !llvm::is_contained(X86GuestRegisters, V.RegOff) ||
+        !isX86EntryGPR(Image.Arch, V.RegOff, V.Size) ||
         !med_calling_conv_detail::isEntryLiveInCopy(Op, V.RegOff) ||
         Op.Inputs[0].RegOff != V.RegOff || Op.Inputs[0].Size != V.Size ||
-        llvm::any_of(Func.Params,
-                     [&](const MedVar &P) { return P.RegOff == V.RegOff; }))
+        llvm::any_of(Func.Params, [&](const MedVar &P) {
+          return P.Id >= 0 && P.RegOff == V.RegOff;
+        }))
       continue;
-    if (PVH && V.Size == 4 && V.RegOff == x86reg::RBX)
+    if (V.Size == 4 && V.RegOff == x86reg::RBX && isPVHEntry(Image, Func))
       Result.push_back(V);
-    else if (V.Size == 8)
-      Seeds.push_back(&V);
+    else {
+      Seeds[Slot(V)] = &V;
+      ++Pending;
+    }
   }
-  if (Seeds.empty() || !isLinuxKernelTypeImage(Image))
+  if (!Pending)
     return Result;
-  auto Observe = [&](const MedVar &Input, unsigned Lane) {
-    if (Input.Kind != MedVar::Reg || Input.Size != 8 ||
-        Input.RegOff != X86GuestRegisters[Lane])
+
+  auto Observe = [&](const MedVar &Input) {
+    if (Input.Kind != MedVar::Reg || Input.SSAVer != 0 ||
+        !isX86EntryGPR(Image.Arch, Input.RegOff, Input.Size))
       return;
-    if (llvm::any_of(Seeds, [&](const MedVar *V) { return *V == Input; }) &&
-        !llvm::is_contained(Result, Input))
-      Result.push_back(Input);
+    auto &Seed = Seeds[Slot(Input)];
+    if (Seed && *Seed == Input) {
+      Result.push_back(*Seed);
+      Seed = nullptr;
+      --Pending;
+    }
   };
+  // Recovered call operands can outlive their setup copies.
+  for (const auto &Call : Func.CallInfos)
+    for (const auto &Arg : Call.Args)
+      Observe(Arg);
   for (const auto &Block : Func.Blocks) {
-    const MedOp *Pair = nullptr;
+    for (const auto &Phi : Block.Phis)
+      for (const auto &Arg : Phi.Args)
+        Observe(Arg.second);
     for (const MedOp &Op : Block.Ops) {
-      if (Op.Dead)
+      if (!Pending)
+        return Result;
+      // An ABI save/restore, the seed itself, or a speculative return
+      // register is not evidence that the body consumes an incoming value.
+      if (Op.Dead || Op.PrologueSave ||
+          (Op.Opcode == NdOp::RETURN &&
+           (Op.NumInputs != 1 || Op.Inputs[0].RegOff == x86reg::RAX)) ||
+          (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+           Op.Output == Op.Inputs[0]))
         continue;
-      if (Op.Opcode == NdOp::CONCAT && Op.Output.Size == 16 &&
-          Op.NumInputs == 2)
-        Pair = &Op;
-      if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 8 ||
-          !Op.Inputs[0].isConst() || Op.Output.Size != 64 ||
-          (Op.Inputs[0].ConstVal != uint64_t(Intrinsic::X86GuestVmcall) &&
-           Op.Inputs[0].ConstVal != uint64_t(Intrinsic::X86GuestVmmcall)))
-        continue;
-      for (unsigned I = 0; I < 6; ++I)
-        Observe(Op.Inputs[I + 1], I);
-      if (Pair && Pair->Addr == Op.Addr && Pair->Output == Op.Inputs[7] &&
-          Op.Inputs[7].Size == 16) {
-        Observe(Pair->Inputs[0], 7);
-        Observe(Pair->Inputs[1], 6);
-      }
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        Observe(Op.Inputs[I]);
     }
   }
   return Result;

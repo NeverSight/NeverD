@@ -27,7 +27,7 @@ namespace neverd {
 struct HighExpr;
 
 /// Read a guest input at function entry, not at its use.
-std::string renderX64GuestEntry(uint64_t Register, uint16_t Bytes);
+std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes);
 std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams);
 
 /// Render one XCR write. The selector and both halves are dwords on

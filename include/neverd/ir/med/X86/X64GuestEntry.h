@@ -8,6 +8,7 @@
 #define NEVERD_IR_MED_X86_X64GUESTENTRY_H
 
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -15,9 +16,19 @@ namespace neverd {
 
 struct BinaryImage;
 
-/// Native guest inputs which still name the entry seed and have no C
-/// parameter: full-width exchanges or the PVH code32 start-info pointer.
-llvm::SmallVector<MedVar, 4> x64GuestEntryRegisters(const BinaryImage &Image,
+/// SP is owned by the stack model. The 32-bit view also occurs in code32
+/// entry stubs inside x86-64 kernels.
+inline constexpr bool isX86EntryGPR(Arch A, uint64_t Reg, unsigned Size) {
+  return x86reg::isGeneralRegOffset(Reg) && Reg != x86reg::RSP &&
+         ((A == Arch::X86 && Size == 4 && Reg <= x86reg::RDI) ||
+          (A == Arch::X64 && (Size == 4 || Size == 8) && Reg <= x86reg::R15));
+}
+
+/// The high byte and full register share a single physical entry input.
+void bindI386EntryHighBytes(MedFunc &Func);
+
+/// Physically observed Linux register inputs without a C parameter.
+llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
                                                     const MedFunc &Func);
 
 } // namespace neverd

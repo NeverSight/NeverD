@@ -85,7 +85,7 @@ llvm::Value *MedLLVMEmitter::emitX86SystemState(const MedOp &Op, Intrinsic Id,
   const auto C = x86SystemStateContract(Id);
   const auto P =
       x86SystemStateAsm(Id, TargetArch, x86SystemStateWidth(Id, Shape),
-                        Op.MemoryAddressSpace, Shape.SegmentedBlockSelector);
+                        Op.MemoryAddressSpace, Shape.selector());
   if (!P)
     llvm::report_fatal_error("unsupported x86 system assembly contract");
   std::vector<llvm::Value *> Arguments;

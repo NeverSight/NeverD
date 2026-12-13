@@ -9061,12 +9061,12 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
                          c_stack::kNativeEntrySPName)
         .str();
   case ExprKind::EntryRegister:
-    if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF &&
-        CurrentFunc && E.EntryVA == CurrentFunc->Entry &&
-        E.EntryFunctionVA == E.EntryVA && E.Var.Kind == MedVar::Reg &&
-        E.Var.SSAVer == 0 && E.Operands.empty() && E.Type &&
-        E.Type->Size == E.Var.Size)
-      return renderX64GuestEntry(E.Var.RegOff, E.Var.Size);
+    if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
+        Opts.Format == BinaryFormat::ELF && CurrentFunc &&
+        E.EntryVA == CurrentFunc->Entry && E.EntryFunctionVA == E.EntryVA &&
+        E.Var.Kind == MedVar::Reg && E.Var.SSAVer == 0 && E.Operands.empty() &&
+        E.Type && E.Type->Size == E.Var.Size)
+      return renderX86LinuxEntry(Opts.TheArch, E.Var.RegOff, E.Var.Size);
     return registrationEntryExpression(E);
   case ExprKind::Var:
   case ExprKind::Phi: {

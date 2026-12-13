@@ -13,8 +13,10 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ARMCallRegisters.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -29,10 +31,12 @@
 
 namespace neverd {
 
-void LowToMedConverter::modelKnownWideCallReturns(MedFunc &Func) {
+void LowToMedConverter::modelKnownWideCallReturns(
+    MedFunc &Func, llvm::ArrayRef<va_t> LinuxWideSites) {
   const bool HaveDirect = I64Callees && !I64Callees->empty();
   const bool HaveIndirect = I64IndirectSites && !I64IndirectSites->empty();
-  if (!HaveDirect && !HaveIndirect)
+  const bool KernelI386 = LinuxCalls && !LinuxCalls->Pairs.empty();
+  if (!HaveDirect && !HaveIndirect && !KernelI386 && LinuxWideSites.empty())
     return;
   const auto &TRI = getTargetRegInfo(TargetArch);
   if (TRI.integerReturnWordBytes() != 4 || TRI.IntReturnReg2 == 0)
@@ -54,10 +58,15 @@ void LowToMedConverter::modelKnownWideCallReturns(MedFunc &Func) {
   // accumulator.
   auto returnsPair = [&](const MedOp &Op) -> bool {
     if (Op.Opcode == NdOp::CALL)
-      return HaveDirect && Op.NumInputs >= 1 && Op.Inputs[0].isConst() &&
-             I64Callees->count(Op.Inputs[0].ConstVal);
+      return Op.NumInputs >= 1 && Op.Inputs[0].isConst() &&
+             ((HaveDirect && I64Callees->count(Op.Inputs[0].ConstVal)) ||
+              (KernelI386 && !Op.SourceCallHint &&
+               (!UserPrototypeCallees ||
+                !UserPrototypeCallees->count(Op.Inputs[0].ConstVal)) &&
+               LinuxCalls->Pairs.contains(Op.Inputs[0].ConstVal)));
     if (Op.Opcode == NdOp::INDIR_CALL)
-      return HaveIndirect && I64IndirectSites->count(Op.Addr);
+      return (HaveIndirect && I64IndirectSites->count(Op.Addr)) ||
+             llvm::is_contained(LinuxWideSites, Op.Addr);
     return false;
   };
 
@@ -321,7 +330,10 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       auto &Op = Blk.Ops[OI];
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
         continue;
-      if (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != LoReg)
+      if (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != LoReg ||
+          (TheArch == Arch::X86 &&
+           callPreservesRegisterBytes(TheArch, Op.CallPreservedGPRs, HiReg,
+                                      Half)))
         continue;
 
       // The call returns i64 only when the caller consumes BOTH halves the same

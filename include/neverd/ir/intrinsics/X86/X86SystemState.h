@@ -25,7 +25,13 @@ struct X86SystemStateShape {
   Arch TargetArch = Arch::Unknown;
   NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None;
   NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  // A segmented block carries its selector first. A source projection of
+  // a known register exchange carries its input mask last, never in LowIR.
   std::optional<uint16_t> SegmentedBlockSelector;
+  std::optional<uint16_t> ExchangeMask;
+  std::optional<uint16_t> selector() const {
+    return ExchangeMask ? ExchangeMask : SegmentedBlockSelector;
+  }
   std::optional<uint8_t> TransactionAbortCode;
   // Immediate CS or packed selector:offset, never a relocated process VA.
   std::optional<uint64_t> FarImmediate;
@@ -47,6 +53,17 @@ struct X86SystemStateLayout {
   bool HasFlag = false;
 };
 
+// In X86GuestRegisters order. A short call is not a valid exchange by
+// itself: the last operand must explicitly identify an admitted binding.
+// All physical outputs (including far-call CF) retain their original offsets.
+inline constexpr uint16_t X86GuestInputMasks[] = {0x03, 0x0f, 0x3f};
+inline constexpr uint16_t X86FarInputMasks[] = {0x31, 0x33, 0x3b};
+
+inline bool x86RegisterExchange(Intrinsic Id) {
+  return Id == Intrinsic::X86GuestVmcall || Id == Intrinsic::X86GuestVmmcall ||
+         Id == Intrinsic::X86FarCall32;
+}
+
 inline std::optional<X86SystemStateLayout>
 x86SystemStateLayout(Intrinsic Id, Arch TargetArch, uint16_t Width,
                      std::optional<uint16_t> Selector = std::nullopt) {
@@ -57,6 +74,28 @@ x86SystemStateLayout(Intrinsic Id, Arch TargetArch, uint16_t Width,
   if (!C.Mnemonic)
     return std::nullopt;
   using K = X86SystemStateKind;
+  if (Selector && x86RegisterExchange(Id)) {
+    const bool Far = Id == Intrinsic::X86FarCall32;
+    const bool Long = !Far && Width == 64;
+    if ((Far && Width != 32) || (Long && TargetArch == Arch::X86) ||
+        (!Long && (TargetArch == Arch::X64 || Width != 32)))
+      return std::nullopt;
+    const auto &Masks = Far ? X86FarInputMasks : X86GuestInputMasks;
+    for (auto Mask : Masks) {
+      if (Mask != *Selector || (!Long && Mask == 0x3f))
+        continue;
+      X86SystemStateLayout L;
+      L.OutputSize = Width;
+      if (Far)
+        L.InputSizes[L.Arguments++] = 8;
+      for (unsigned I = 0; I < 6; ++I)
+        if (Mask & (1u << I))
+          L.InputSizes[L.Arguments++] = Long ? 8 : 4;
+      L.InputSizes[L.Arguments++] = 1;
+      return L;
+    }
+    return std::nullopt;
+  }
   switch (C.Kind) {
   case K::SegmentedBlock: {
     if (TargetArch == Arch::X64 || !Selector ||
@@ -276,9 +315,12 @@ inline uint16_t x86SystemStateMemoryBytes(Intrinsic Id, uint16_t Width) {
 inline bool x86SystemStateShapeIsValid(Intrinsic Id,
                                        const X86SystemStateShape &Shape) {
   const auto C = x86SystemStateContract(Id);
-  const auto L =
-      x86SystemStateLayout(Id, Shape.TargetArch, x86SystemStateWidth(Id, Shape),
-                           Shape.SegmentedBlockSelector);
+  if ((Shape.ExchangeMask && !x86RegisterExchange(Id)) ||
+      (Shape.SegmentedBlockSelector &&
+       C.Kind != X86SystemStateKind::SegmentedBlock))
+    return false;
+  const auto L = x86SystemStateLayout(
+      Id, Shape.TargetArch, x86SystemStateWidth(Id, Shape), Shape.selector());
   const auto Ordering = (C.Kind == X86SystemStateKind::LockedLogic ||
                          C.Kind == X86SystemStateKind::LockedBit)
                             ? NdMemoryOrdering::SequentiallyConsistent
