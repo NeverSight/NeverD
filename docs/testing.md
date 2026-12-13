@@ -16374,6 +16374,9 @@ on refusal of unresolved and truncated fields.
 selects only the indicated bytes in a table of indices, even when the
 targets are in reverse order. A path around the guard keeps a runtime
 default. A guard on a different register supplies no cases.
+`PE64TestsAWidenedByteAfterAJoin` follows a byte through a loop and a
+wider test. It rejects unrelated tests, unchecked high bits and signed
+values outside the range of the table.
 
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and

@@ -419,7 +419,9 @@ std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
     const Value Compared = Holds ? C.A : C.B;
     const Value Limit = Holds ? C.B : C.A;
     const auto K = Values.asConstant(Limit);
-    if (!K || Values.node(Limit).Aux || Values.node(Compared).Size != Bytes)
+    // A wider unsigned test bounds the same low bytes when the whole
+    // interval fits their width. A narrower test leaves high bits free.
+    if (!K || Values.node(Limit).Aux || Values.node(Compared).Size < Bytes)
       continue;
     const LowPart Test = lowPart(Compared, Across);
     if (Test.Root != Wanted.Root || Test.Bytes != Bytes)

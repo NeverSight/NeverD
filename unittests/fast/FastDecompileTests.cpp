@@ -4501,6 +4501,44 @@ TEST(FastDecompile, PE64BoundsARoundedUnsignedQuotient) {
   EXPECT_NE(Render(Code).find("no guard bounds"), std::string::npos);
 }
 
+TEST(FastDecompile, PE64TestsAWidenedByteAfterAJoin) {
+  // movzx eax,cl; loop: dec edx; jne loop; nop
+  // check: cmp eax,1; ja done; lea rdx,[image]
+  // mov ecx,[rdx+rax*4+0x2000]; add rcx,rdx; jmp rcx
+  uint8_t Code[] = {0x0f, 0xb6, 0xc1, 0xff, 0xca, 0x75, 0xfc, 0x90, 0x83, 0xf8,
+                    1,    0x77, 0x1f, 0x48, 0x8d, 0x15, 0xec, 0xef, 0xff, 0xff,
+                    0x8b, 0x8c, 0x82, 0,    0x20, 0,    0,    0x48, 1,    0xd1,
+                    0xff, 0xe1, 0xb8, 7,    0,    0,    0,    0xc3, 0xb8, 9,
+                    0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  constexpr uint8_t Slots[] = {0x20, 0x10, 0, 0, 0x26, 0x10, 0, 0};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 2:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Text;
+  Code[9] = 0xfa; // A test of edx puts no bound on eax.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+  Code[9] = 0xf8;
+  Code[0] = 0x48;
+  Code[1] = 0x89; // mov rax,rcx leaves the high half unchecked.
+  Code[2] = 0xc8;
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+
+  // Sign extension is safe only when the test excludes negative bytes.
+  constexpr uint8_t Signed[] = {0x48, 0x0f, 0xbe, 0xc1, 0xff, 0xca, 0x75, 0xfc};
+  std::copy(std::begin(Signed), std::end(Signed), Code);
+  EXPECT_NE(Render().find("case 1:"), std::string::npos);
+  Code[10] = 0xff; // cmp eax,-1 also admits negative values.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+}
+
 TEST(FastDecompile, PE64BoundsTheLowWordOfASignExtendedIndex) {
   // movsx rax,dl; cmp eax,1; ja default; lea rdx,[image]
   // mov ecx,[rdx+rax*4+0x2000]; add rcx,rdx; jmp rcx
