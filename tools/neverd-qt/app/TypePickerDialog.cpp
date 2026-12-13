@@ -2,10 +2,12 @@
 
 #include "../ResourceLimits.h"
 #include "Address.h"
+#include "BidiText.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -23,6 +25,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QSplitter>
+#include <QStackedLayout>
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -169,6 +172,9 @@ public:
       dim.setAlphaF(0.75);
     const QColor lit = selected ? text : theme.color(ColorRole::MatchHighlight);
     painter->save();
+    // drawLit advances from the left for each run of a code identifier.
+    // Mirroring each run separately piles the whole name on the right.
+    painter->setLayoutDirection(Qt::LeftToRight);
     QRect rect = item.rect.adjusted(6, 0, -10, 0);
     rowIcon(QStringLiteral("local_types"))
         .paint(painter, QRect(rect.left(), rect.center().y() - 8, 16, 16),
@@ -294,14 +300,16 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
           : tr("Reading what the code does through the operand's pointer…"),
       this);
   subject_->setObjectName(QStringLiteral("typePickerSubject"));
+  subject_->setProperty("statusLine", true);
+  subject_->setTextFormat(Qt::PlainText);
   subject_->setWordWrap(true);
   layout->addWidget(subject_);
 
-  search_ = new QLineEdit(this);
+  search_ = makeFilterEdit(this);
   search_->setObjectName(QStringLiteral("typePickerSearch"));
   search_->setPlaceholderText(
       tr("Search types: a name, a typedef, Type.member or .member"));
-  search_->setClearButtonEnabled(true);
+  search_->setAccessibleName(search_->placeholderText());
   search_->installEventFilter(this);
   layout->addWidget(search_);
 
@@ -316,7 +324,8 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
 
   auto *preview = new QWidget(splitter);
   auto *previewLayout = new QVBoxLayout(preview);
-  previewLayout->setContentsMargins(12, 0, 0, 0);
+  previewLayout->setContentsMargins(isRightToLeft() ? 0 : 12, 0,
+                                    isRightToLeft() ? 12 : 0, 0);
   member_ = new QLabel(preview);
   member_->setObjectName(QStringLiteral("typePickerMember"));
   QFont code = Theme::instance().codeFont();
@@ -324,12 +333,18 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   large.setPointSizeF(QFontInfo(code).pointSizeF() + 2);
   large.setBold(true);
   member_->setFont(large);
+  member_->setTextFormat(Qt::PlainText);
   member_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   memberType_ = new QLabel(preview);
+  memberType_->setTextFormat(Qt::PlainText);
+  memberType_->setProperty("statusLine", true);
+  memberType_->setWordWrap(true);
   memberType_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   expression_ = new QLabel(preview);
   expression_->setObjectName(QStringLiteral("typePickerExpression"));
   expression_->setFont(code);
+  expression_->setTextFormat(Qt::PlainText);
+  expression_->setVisible(!parameter_);
   expression_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   note_ = new QLabel(preview);
   note_->setWordWrap(true);
@@ -356,7 +371,18 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   splitter->addWidget(preview);
   splitter->setStretchFactor(0, 5);
   splitter->setStretchFactor(1, 6);
-  layout->addWidget(splitter, 1);
+
+  // A miss replaces both panes, not just the rows under the old headings.
+  results_ = new QStackedLayout;
+  results_->addWidget(splitter);
+  empty_ = new QLabel(this);
+  empty_->setObjectName(QStringLiteral("typePickerEmpty"));
+  empty_->setProperty("emptyState", true);
+  empty_->setTextFormat(Qt::PlainText);
+  empty_->setAlignment(Qt::AlignCenter);
+  empty_->setWordWrap(true);
+  results_->addWidget(empty_);
+  layout->addLayout(results_, 1);
 
   every_ = new QCheckBox(this);
   every_->setObjectName(QStringLiteral("typePickerEvery"));
@@ -399,8 +425,13 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   debounce_.setInterval(
       ::neverd::limits::gui::kTypePickerDialogSearchDebounceMs);
   connect(&debounce_, &QTimer::timeout, this, &TypePickerDialog::search);
-  connect(search_, &QLineEdit::textChanged, this,
-          [this] { debounce_.start(); });
+  connect(search_, &QLineEdit::textChanged, this, [this] {
+    // Invalidate the previous answer on edit, not after the debounce.
+    // The old row can stay in view, but Return must not apply it.
+    ++serial_;
+    apply_->setEnabled(false);
+    debounce_.start();
+  });
 
   resize(1000, 600);
   const QSettings settings;
@@ -434,7 +465,7 @@ QStringList TypePickerDialog::others() const {
 }
 
 void TypePickerDialog::search() {
-  const quint64 serial = ++serial_;
+  const quint64 serial = serial_;
   QJsonObject payload{
       {"limit", ::neverd::limits::gui::kTypePickerDialogSearchLimit}};
   const QString text = search_->text().trimmed();
@@ -519,19 +550,7 @@ void TypePickerDialog::listed(const QJsonObject &payload, bool first) {
            "members",
            "", others)
             .arg(base.isEmpty() ? tr("the pointer") : base));
-    // A search typed while the first was on its way runs again over them.
-    if (!search_->text().trimmed().isEmpty()) {
-      search();
-      return;
-    }
   }
-  const QString previous = list_->currentItem()
-                               ? list_->currentItem()
-                                     ->data(CandidateRole)
-                                     .toJsonObject()
-                                     .value(QStringLiteral("name"))
-                                     .toString()
-                               : QString();
   list_->clear();
   int select = 0;
   for (const auto &value :
@@ -540,27 +559,35 @@ void TypePickerDialog::listed(const QJsonObject &payload, bool first) {
     auto *item = new QListWidgetItem(list_);
     item->setData(CandidateRole, candidate);
     item->setText(candidate.value(QStringLiteral("name")).toString());
-    if (item->text() == previous)
+    if (item->text() == previousType_)
       select = list_->count() - 1;
   }
   const int total = payload.value(QStringLiteral("total")).toInt();
+  if (!list_->count()) {
+    showEmpty(
+        search_->text().trimmed().isEmpty()
+            ? tr("The program has no structures or unions. Declare them in "
+                 "Local types (%1).")
+                  .arg(QKeySequence(Qt::SHIFT | Qt::Key_F1)
+                           .toString(QKeySequence::NativeText))
+            : tr("No type matches."));
+    return;
+  }
   summary_->setText(list_->count() < total
                         ? tr("%1 of %n types", "", total).arg(list_->count())
                         : tr("%n types", "", total));
-  if (list_->count()) {
-    list_->setCurrentRow(select);
-  } else {
-    preview();
-    if (!total)
-      summary_->setText(
-          search_->text().trimmed().isEmpty()
-              ? tr("The program has no structures or unions. Declare them in "
-                   "Local types (%1).")
-                    .arg(QKeySequence(Qt::SHIFT | Qt::Key_F1)
-                             .toString(QKeySequence::NativeText))
-              : tr("No type matches."));
-  }
-  apply_->setEnabled(list_->count() > 0);
+  list_->setCurrentRow(select);
+  results_->setCurrentIndex(0);
+  every_->setEnabled(true);
+  apply_->setEnabled(true);
+}
+
+void TypePickerDialog::showEmpty(const QString &message) {
+  empty_->setText(message);
+  results_->setCurrentWidget(empty_);
+  summary_->clear();
+  every_->setEnabled(false);
+  apply_->setEnabled(false);
 }
 
 void TypePickerDialog::failed(const QString &message, bool first) {
@@ -573,9 +600,7 @@ void TypePickerDialog::failed(const QString &message, bool first) {
     return;
   }
   list_->clear();
-  preview();
-  summary_->setText(message);
-  apply_->setEnabled(false);
+  showEmpty(message);
 }
 
 int TypePickerDialog::ownAccess() const {
@@ -601,6 +626,8 @@ void TypePickerDialog::preview() {
     evidenceTitle_->clear();
     return;
   }
+  // Keep the last real selection across a filter with no matches.
+  previousType_ = item->text();
   const QJsonObject candidate = item->data(CandidateRole).toJsonObject();
   const QString record =
       candidate.contains(QStringLiteral("record"))
@@ -620,7 +647,7 @@ void TypePickerDialog::preview() {
            int(candidate.value(QStringLiteral("recordSize"))
                    .toInteger(
                        candidate.value(QStringLiteral("size")).toInteger())))
-            .arg(record));
+            .arg(leftToRight(record)));
     expression_->clear();
   }
   // What the operand becomes.
@@ -738,7 +765,7 @@ void TypePickerDialog::preview() {
     auto *line = new QTreeWidgetItem(evidence_);
     line->setText(0, fitMark(kind));
     line->setForeground(0, fitColor(kind));
-    line->setText(1, offsetText(row.offset));
+    line->setText(1, leftToRight(offsetText(row.offset)));
     line->setText(2, row.bytes ? QString::number(row.bytes)
                                : QStringLiteral("\u2014"));
     line->setText(3, row.use == QLatin1String("write")     ? tr("write")
@@ -748,8 +775,9 @@ void TypePickerDialog::preview() {
     line->setText(4, kind == QLatin1String("outside") ? tr("outside the type")
                      : kind == QLatin1String("padding") && path.isEmpty()
                          ? tr("padding")
-                         : path);
-    line->setText(5, row.fit.value(QStringLiteral("type")).toString());
+                         : leftToRight(path));
+    line->setText(
+        5, leftToRight(row.fit.value(QStringLiteral("type")).toString()));
     if (kind != QLatin1String("exact"))
       line->setForeground(4, fitColor(kind));
     if (!row.at.isEmpty())
@@ -795,7 +823,7 @@ bool TypePickerDialog::eventFilter(QObject *object, QEvent *event) {
 
 void TypePickerDialog::accept() {
   const auto *item = list_->currentItem();
-  if (!item)
+  if (!apply_->isEnabled() || !item)
     return;
   const QJsonObject candidate = item->data(CandidateRole).toJsonObject();
   type_ = candidate.contains(QStringLiteral("record"))

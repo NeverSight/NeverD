@@ -30,6 +30,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QStackedLayout;
 class QTreeWidget;
 
 namespace neverd::gui {
@@ -66,6 +67,7 @@ private:
   void search();
   void listed(const QJsonObject &payload, bool first);
   void failed(const QString &message, bool first);
+  void showEmpty(const QString &message);
   void preview();
   /// Where the operand's own access is among the accesses judged.
   int ownAccess() const;
@@ -74,7 +76,10 @@ private:
   QJsonObject query_;
   QLabel *subject_ = nullptr;
   QLineEdit *search_ = nullptr;
+  QStackedLayout *results_ = nullptr;
+  QLabel *empty_ = nullptr;
   QListWidget *list_ = nullptr;
+  QString previousType_;
   QLabel *member_ = nullptr;
   QLabel *memberType_ = nullptr;
   QLabel *expression_ = nullptr;

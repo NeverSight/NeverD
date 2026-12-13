@@ -989,7 +989,9 @@ program's: the image's own first, in the order they join, then those the
 user added, each with its data model, the record ABI its records are laid
 out by, the types and prototypes it joined, and the records it left out
 because the program sizes a type they hold otherwise (their names in the
-tooltip). Ins offers the libraries whose records lay out as the program's
+tooltip). The library name takes the spare width in both the list and the
+Add dialog. In a narrow pane, scroll horizontally to see the counts.
+Ins offers the libraries whose records lay out as the program's
 and adds the one chosen; Del leaves the selected library out, or takes back
 one the user added. The program's types are read again, and the project
 keeps the choice in `libraries.json`, outside undo history. `neverd types
@@ -1922,6 +1924,9 @@ search matches type names and their typedefs as an editor's quick open does
 (`kthr`, `PKAPC`), member paths after a dot (`irp.curstack`) and `.member` in
 every type. The preview shows what the operand becomes and where each access
 lands, marked when it lands inside a member, on padding or outside the type.
+Here and in **Convert to struct `*`**, Apply waits for the current search.
+If nothing matches, clear the filter to return to the previous type and its
+preview.
 A pointer into a record, as a list entry's is, gets the member it points at
 and its delta (`[rcx+(_KAPC.Type-10h)]`). Apply shows the operand as a member
 and, unless unchecked, every other instruction that goes through the same

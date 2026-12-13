@@ -951,16 +951,16 @@ Commands and forms:
   last column takes what room is left. Cross references gave the type of a
   reference, one letter, the 24 digits of `Text`, and the address after it
   ended in an ellipsis; the type takes `Letter`, 3 digits.
-- A `QTreeWidget` in a dialog hints 256 pixels whatever its columns. Add a
-  Type Library opened narrower than its three headings, with a scroll bar
-  across the list; it sets the tree's minimum width from the header's
-  length. A last section that stretches never shrinks below the size it had
-  when it began to stretch, which is Qt's default of 100 pixels for a tree's
-  header, so the list turns the stretch off, sizes every column to its
-  contents, takes its minimum width, and turns the stretch on again. Leaving
-  the stretch off instead ends the last column, and a selected row's
-  highlight, a scroll bar's width before the list's edge: check that the
-  header's length equals the viewport's width, not that it is at most that.
+- In **Type libraries**, let the name use the spare width but never less
+  than its contents. Keep the supporting fields in `SecondaryText` and the
+  counts aligned with their headings. At narrow dock widths allow horizontal
+  scrolling, not a collapsed name. Test wide → narrow → wide and a refresh.
+- **Add a Type Library** must fit all three columns on first show. Polish
+  the tree and header, disable last-section stretch and measure the content
+  before setting the minimum width including the frame and scrollbar.
+  Stretch the name, not the ABI. With and without a resize, compare the
+  header's length to the viewport's width for equality. A shorter header
+  cuts off the highlight even when every heading fits.
 - A report of JSON reads in the code font (`Theme::codeFont`), as evidence
   panes do; Validate scalar returns printed it in the interface font.
 
@@ -1061,8 +1061,7 @@ strings in eleven languages:
   windows do not.
 - "1 bytes" in the structure offset picker.
 - x87 support's rows are 30 pixels high and the tree lists' 22.
-- Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
-  last column ends at the last heading.
+- Region hypotheses' two tables start 6 pixels apart.
 
 The Windows menu follows creation order. Check the Alt+digit targets when
 comparing layouts; disk space and recent-file times can legitimately change
@@ -1218,6 +1217,16 @@ replacement and deletion with Cancel as the default.
   manufacture a default action. Give search fields a clear button, including
   comparison, version history and model search. Do not apply it to every
   form field. Clearing the model search must not start a scan.
+- **Structure offset** and **Convert to struct `*`** share `TypePickerDialog`.
+  Invalidate an old result as soon as the filter changes, before the
+  debounce. Guard the default button, Return in the filter and activation
+  in the list. With no matches, replace both result panes with one hint
+  without taking focus from the filter or resetting the splitter. Clear
+  the query and check that the last type is selected by name, its preview
+  is back and Apply is usable again. In Arabic, check a partially matched
+  identifier such as `_LIST_ENTRY`: paint its runs in one left-to-right
+  direction, and keep the signs of offsets and pointer stars on the
+  correct side in the evidence table.
 - In Plugin manager, the selected item must be visible. With zero results
   forget the current item and hide its details, but remember the stable ID
   for restoration. Disable item actions, not Import. Test filtering to zero,

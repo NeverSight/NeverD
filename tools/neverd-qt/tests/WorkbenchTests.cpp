@@ -16159,6 +16159,45 @@ private slots:
     QTRY_COMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
   }
 
+  void typePickerWaitsForTheCurrentSearchAndRestoresThePreview() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("local-types.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    TypePickerDialog picker(
+        bench.session,
+        {{"function", hexAddress(Base + 0x70)}, {"parameter", 0}}, "arg0");
+    picker.show();
+    auto *filter = picker.findChild<QLineEdit *>("typePickerSearch");
+    auto *list = picker.findChild<QListWidget *>("typePickerList");
+    auto *preview = picker.findChild<QLabel *>("typePickerMember");
+    auto *evidence = picker.findChild<QTreeWidget *>("typePickerEvidence");
+    auto *apply = picker.findChild<QPushButton *>("typePickerApply");
+    QVERIFY(filter && list && preview && evidence && apply);
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 2, OpenTimeoutMs);
+    list->setCurrentRow(1);
+    const auto selected = preview->text();
+    QVERIFY(selected.contains("_LIST_ENTRY"));
+    filter->setText("no-such-type");
+    QVERIFY(!apply->isEnabled());
+    // First Return submits the pending search. A second one cannot apply
+    // the old row before the worker answers.
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTest::keyClick(filter, Qt::Key_Return);
+    QVERIFY(picker.isVisible());
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 0, OpenTimeoutMs);
+    auto *empty = picker.findChild<QLabel *>("typePickerEmpty");
+    QVERIFY(empty && empty->isVisible() && !empty->text().isEmpty());
+    QVERIFY(!evidence->isVisible() && !preview->isVisible());
+    QVERIFY(!apply->isEnabled());
+    filter->clear();
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 2, OpenTimeoutMs);
+    QVERIFY(!empty->isVisible() && evidence->isVisible() && apply->isEnabled());
+    QCOMPARE(preview->text(), selected);
+  }
+
   void structureOffsetsRankTypesByTheCodesAccesses() {
     // T on `mov rax, [rcx+8]` lists the local types by how function_7's
     // accesses through rcx land on their members, the one that holds them
@@ -16709,6 +16748,46 @@ private slots:
                              OpenTimeoutMs);
     bench.action(ActionId::EditUndo)->trigger();
     QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 3, OpenTimeoutMs);
+  }
+
+  void typeLibraryRowsFillTheViewWithoutLosingNames() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("local-types.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    TypeLibrariesView view(bench.session);
+    view.resize(1160, 320);
+    view.show();
+    auto *table = view.table();
+    auto *header = table->header();
+    QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 2, OpenTimeoutMs);
+    QTRY_COMPARE(header->length(), table->viewport()->width());
+    const int wide = table->columnWidth(0);
+    view.resize(380, 290);
+    QTRY_VERIFY(table->columnWidth(0) < wide);
+    // Preserve the full name and let the counts scroll in a narrow dock.
+    const auto *row = table->topLevelItem(1);
+    QVERIFY(table->columnWidth(0) >=
+            table->fontMetrics().horizontalAdvance(row->text(0)));
+    for (int i = 0; i < header->count(); ++i)
+      QVERIFY(header->sectionSize(i) >= header->sectionSizeHint(i));
+    view.resize(1160, 320);
+    QTRY_COMPARE(header->length(), table->viewport()->width());
+    QCOMPARE(table->columnWidth(0), wide);
+
+    view.addLibrary();
+    auto *dialog = view.findChild<QDialog *>("addTypeLibraryDialog");
+    QVERIFY(dialog);
+    auto *choices = dialog->findChild<QTreeWidget *>("typeLibraryChoices");
+    QVERIFY(choices);
+    QTRY_COMPARE(choices->header()->length(), choices->viewport()->width());
+    const auto nameWidth = choices->columnWidth(0);
+    dialog->resize(dialog->width() + 200, dialog->height());
+    QTRY_VERIFY(choices->columnWidth(0) > nameWidth);
+    QCOMPARE(choices->header()->length(), choices->viewport()->width());
+    dialog->reject();
   }
 
   void typeLibrariesWaitForTheirCatalogueBeforeOfferingChoices() {
