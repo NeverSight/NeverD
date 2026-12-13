@@ -17,6 +17,9 @@ class CodeEdits {
 public:
   static void validateRow(const Json &row);
   static Json change(Json row, const Json &request);
+  /// History keeps whole rows, not the original request. Returns the one
+  /// view whose number bases changed, or empty for any other change.
+  static std::string numberRepresentation(Json before, const Json &after);
   /// Refuse obsolete or ambiguous targets before a durable edit is committed.
   static void validateChange(const Json &view, const Json &request);
   /// State affecting analysis, excluding only local display names and their

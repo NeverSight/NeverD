@@ -1681,26 +1681,31 @@ void Engine::archiveNamedView(
   archivedViewsBySource_.emplace(archived->sourceKey, std::move(archived));
 }
 
-void Engine::localNamesChanged() {
-  if (computedStrings_)
+void Engine::sourceDisplayChanged(std::string_view viewPrefix) {
+  if (viewPrefix.empty() && computedStrings_)
     computedStrings_->ordered = false;
-  // Local display names do not change instructions, functions or the prepared
-  // pipeline. Keep original documents for checked, lazy redecoration; encoded
-  // pages and already decorated documents still belong to their old revision.
+  // Encoded pages carry the old revision. Their original documents still
+  // stand: only the affected source needs decorating again.
   const bool held = imageFactsRevision_ == revision_;
   ++revision_;
   if (held)
     imageFactsRevision_ = revision_;
-  ++localNameRevisions_;
+  ++sourceDisplayRevisions_;
   namedViewsRevision_ = revision_;
   forgetEncodedPages();
-  decorateNamedViewsAgain();
+  decorateNamedViewsAgain(viewPrefix);
 }
 
-void Engine::decorateNamedViewsAgain() {
-  for (const auto &document : namedViews_)
+void Engine::decorateNamedViewsAgain(std::string_view viewPrefix) {
+  for (const auto &document : namedViews_) {
+    if (!document->sourceKey.starts_with(viewPrefix))
+      continue;
     document->othersReached = true;
-  namedViewsByKey_.clear();
+    if (!viewPrefix.empty())
+      namedViewsByKey_.erase(document->key);
+  }
+  if (viewPrefix.empty())
+    namedViewsByKey_.clear();
 }
 
 void Engine::forgetEncodedPages() {
@@ -4450,7 +4455,7 @@ Json Engine::updateAnalysisNames(const Json &snapshot) {
   } else if (oldNames != newNames)
     // As the owner's listing takes a function's new name.
     functionNamesChanged(!namesInPlace());
-  localNamesChanged();
+  sourceDisplayChanged();
   // A render made under a declaration answers while the store's inputs read
   // as they did then; what it read itself it says (DeclaredRender).
   if (declaredRender_ && renderInputsDigest() != declaredRender_->inputs)
@@ -4669,15 +4674,15 @@ Json Engine::execute(const std::string &operation, const Json &p) {
 Engine::Reply Engine::executeResponse(const std::string &operation,
                                       const Json &p) {
   // A change to the project can drop the engine's prepared functions; a
-  // change of local display names alone drops nothing it prepared.
-  const auto before = revision_ - localNameRevisions_;
+  // change of a local name or number base drops nothing it prepared.
+  const auto before = revision_ - sourceDisplayRevisions_;
   struct RestartOnChange {
     Engine &engine;
     std::uint64_t before;
     ~RestartOnChange() {
       engine.lastRequest_ = std::chrono::steady_clock::now();
       engine.localTypeNamesPending_ = true;
-      if (engine.revision_ - engine.localNameRevisions_ != before) {
+      if (engine.revision_ - engine.sourceDisplayRevisions_ != before) {
         engine.restartWarming();
         engine.restartSummaries();
       }
@@ -6263,6 +6268,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const auto value = command.at(redo ? "after" : "before");
     const auto address = parseAddress(command.at("address").get<std::string>());
     const std::string kind = command.at("kind").get<std::string>();
+    std::string numberRepresentation;
+    if (kind == "code" && !command.contains("rows"))
+      numberRepresentation = CodeEdits::numberRepresentation(
+          command.at("before"), command.at("after"));
     // A step the session takes in place takes its table's rows alone, as the
     // edit took them, and writes them as the project writes edits; any other
     // reads every table again from the files once they are written.
@@ -6444,6 +6453,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
           ++revision_;
           if (noted || viewsReadIt)
             namedViewsTakeRevision(true);
+        } else if (!numberRepresentation.empty()) {
+          sourceDisplayChanged(hexAddress(address) + ":" +
+                               numberRepresentation + ":");
         } else {
           invalidate();
           ++revision_;
@@ -6466,6 +6478,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     result["dirty"] = dirty_;
     result["saved"] = !dirty_;
     result["address"] = hexAddress(ProjectHistory::displayAddress(command));
+    if (!numberRepresentation.empty())
+      result["number_representation"] = numberRepresentation;
     return result;
   }
   if (operation == "analyze") {
@@ -7664,16 +7678,22 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     // The history owner canonicalizes address order. Keep that same table in
     // memory so replicas and reopened projects compare identical revisions.
     codeEdits_ = store.committedTable("code_edits");
-    const bool localName = p.value("kind", std::string()) == "name";
-    if (localName)
-      localNamesChanged();
-    else {
+    const bool localName = p.at("kind") == "name";
+    Json result{{"saved", true},
+                {"address", hexAddress(address)},
+                {"local_names_only", localName}};
+    if (localName) {
+      sourceDisplayChanged();
+    } else if (p.at("kind") == "number") {
+      const auto &representation =
+          p.at("representation").get_ref<const std::string &>();
+      sourceDisplayChanged(hexAddress(address) + ":" + representation + ":");
+      result["number_representation"] = representation;
+    } else {
       invalidate();
       ++revision_;
     }
-    return {{"saved", true},
-            {"address", hexAddress(address)},
-            {"local_names_only", localName}};
+    return result;
   }
   if (operation == "save") {
     requireWriter();

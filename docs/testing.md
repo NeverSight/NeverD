@@ -8966,7 +8966,10 @@ and on from the context menu. `codeMenusKeepFrequentActionsOneClickAway`
 checks direct actions and context-specific submenus in Pseudocode and LowIR.
 `pseudocodeNumbersTakeTheBaseTheUserPicks` covers H's toggle, the **Number
 format** submenu and its previews, `#`, undo, and a
-refused character constant; `codeEditKeepsThePlaceInALongFunction` checks that
+refused character constant, without refreshing the listing or function list.
+`NeverDWorkerLocalNameCache` checks engine page reuse across number edits,
+undo and redo, including unchanged tags for other functions and representations.
+`codeEditKeepsThePlaceInALongFunction` checks that
 the reload after an edit puts the cursor and the view back on a third-page row;
 `codeTextSelectsLikeAnEditor` presses Ctrl+A while pages still arrive and
 after the load, drags beyond the bottom edge until the view scrolls past the

@@ -548,6 +548,8 @@ only ASCII characters of an int (`'eliF'`); a base that would change the
 number is refused with a message. The base belongs to the number on its line,
 is a step of the history, and is kept with the project like a source comment;
 a line the decompiler writes differently afterwards drops it.
+Changing a number's base, undoing it or redoing it updates that function's
+source view without restarting analysis or refreshing the function list.
 
 Native HighC keeps ordinary cleanup but skips optional symbolic expression
 simplification by default. Choose **Optimization → Symbolic simplification**

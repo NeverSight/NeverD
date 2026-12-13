@@ -53,8 +53,10 @@ NavigationBand::NavigationBand(Session &session, AddressSpace &space,
   });
   connect(&session_, &Session::generationChanged, this,
           [this] { refresh_.start(); });
-  connect(&session_, &Session::revisionChanged, this,
-          [this] { refresh_.start(); });
+  connect(&session_, &Session::revisionChanged, this, [this] {
+    if (!session_.queries().sourceDisplayOnly())
+      refresh_.start();
+  });
   connect(&session_, &Session::unloaded, this, [this] {
     classes_.clear();
     space_.clear();

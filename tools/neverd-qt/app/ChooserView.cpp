@@ -172,8 +172,8 @@ ChooserModel::ChooserModel(Session &session, const AddressSpace &space,
           [this, epoch = session_.epoch()]() mutable {
             const bool sameProject = epoch == session_.epoch();
             epoch = session_.epoch();
-            // A local display name changes neither rows nor their order.
-            if (session_.queries().localNamesOnly())
+            // Source presentation changes neither rows nor their order.
+            if (session_.queries().sourceDisplayOnly())
               return;
             // Edits invalidate engine answers, not the visible inventory.
             // Stage fresh pages and publish only actual changes, just as for

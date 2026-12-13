@@ -276,6 +276,8 @@ void numberFormats() {
                        {"radix", "decimal"}};
   CodeEdits::validateChange(original, number);
   auto row = CodeEdits::change(nullptr, number);
+  check(CodeEdits::numberRepresentation(nullptr, row) == "c",
+        "The first number format did not identify its view");
   // The literal after a comment that ends on the line is its first.
   auto spanned = number;
   spanned["line"] = 2;
@@ -292,6 +294,8 @@ void numberFormats() {
                        {"name", "total_value"},
                        {"identity", target(original, "value").at("identity")}};
   row = CodeEdits::change(row, rename);
+  check(CodeEdits::numberRepresentation(nullptr, row).empty(),
+        "A name and a number were mistaken for a number alone");
   auto edited = page(source);
   decorate(edited, row);
   const auto &text = edited.at("text").get_ref<const std::string &>();
@@ -324,6 +328,8 @@ void numberFormats() {
   }());
   check(!cleared.at("views").at("c").contains("numbers"),
         "Giving the numbers back left a base behind");
+  check(CodeEdits::numberRepresentation(row, cleared) == "c",
+        "Clearing the last number format did not identify its view");
   auto changed = page("int32_t target(int32_t value) {\n"
                       "  /* 1\n"
                       "     2 */ value = value + 24; /* 7 */\n"

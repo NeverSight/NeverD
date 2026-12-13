@@ -7663,6 +7663,17 @@ private slots:
     QCOMPARE(target->literal.Text, std::string("24"));
     QCOMPARE(target->chosen, neverd::LiteralRadix::Number);
 
+    auto *listing = bench.window->disassembly()->listing();
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing) &&
+                !bench.session.busy());
+    const auto requests = ListingViewTestAccess::requests(*listing);
+    const auto generation = bench.session.generation();
+    auto *functions = bench.functions();
+    QVERIFY(functions);
+    bool refreshedFunctions = false;
+    QObject observer;
+    connect(&bench.session, &Session::revisionChanged, &observer,
+            [&] { refreshedFunctions |= functions->model().loading(); });
     QVERIFY(bench.action(ActionId::EditOperandDecimal)->isEnabled());
     QVERIFY(!bench.action(ActionId::EditOperandOffset)->isEnabled());
     bench.action(ActionId::EditOperandDecimal)->trigger();
@@ -7719,6 +7730,10 @@ private slots:
             code->allText().contains(QStringLiteral("v1 & 4294967295U;")),
         OpenTimeoutMs);
     QVERIFY(code->allText().contains(QStringLiteral("v0 + 030; /* 8 */")));
+    QTRY_VERIFY(!bench.session.busy());
+    QCOMPARE(bench.session.generation(), generation);
+    QCOMPARE(ListingViewTestAccess::requests(*listing), requests);
+    QVERIFY(!refreshedFunctions);
   }
 
   void codeTextSelectsLikeAnEditor_data() {

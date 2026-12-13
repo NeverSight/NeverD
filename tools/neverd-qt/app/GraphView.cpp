@@ -70,7 +70,7 @@ GraphView::GraphView(Session &session, QWidget *parent)
   connect(&session_.highlightLocks(), &HighlightLocks::changed, this,
           qOverload<>(&QWidget::update));
   connect(&session_, &Session::revisionChanged, this, [this] {
-    if (function_ && (!session_.queries().localNamesOnly() || waiting_))
+    if (function_ && (!session_.queries().sourceDisplayOnly() || waiting_))
       showFunction(*function_, pendingCursor_);
   });
   connect(&session_, &Session::generationChanged, this, [this] {

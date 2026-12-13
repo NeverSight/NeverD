@@ -582,6 +582,42 @@ private slots:
              QJsonValue("renamed"));
   }
 
+  void numberFormatsCarryOnlyTheirOwnSource() {
+    Harness h;
+    establish(h);
+    const auto view = text("0x11500", "source");
+    for (const auto &page :
+         {view, text("0x11500", "c"), text("0x11510", "source")}) {
+      const int at = h.sent.size();
+      h.service.subscribe(page, &h.owner, {});
+      QTRY_COMPARE(h.sent.size(), at + 1);
+      h.reply(at, {{"text", "336"}, {"etag", QString::number(at)}});
+      QTRY_VERIFY(!h.service.hasPending());
+    }
+    const QJsonObject edit{{"address", "0x11500"},
+                           {"representation", "source"},
+                           {"kind", "number"}};
+    h.service.enqueueCommand("code_edit", edit, &h.owner, {});
+    QTRY_COMPARE(h.sent.size(), 4);
+    const auto reads = h.sent[3].payload["then"].toArray();
+    QCOMPARE(reads.size(), 1);
+    QCOMPARE(reads[0].toObject()["payload"].toObject()["if_none_match"], "0");
+    h.reply(3, {{"address", "0x11500"}, {"number_representation", "source"}},
+            "2");
+    QVERIFY(h.service.sourceDisplayOnly());
+    QVERIFY(!h.service.localNamesOnly());
+    QVERIFY(h.service.affectsCode("0x11500", "source"));
+    QVERIFY(!h.service.affectsCode("0x11500", "c"));
+    QVERIFY(!h.service.affectsCode("0x11510", "source"));
+
+    // An older worker doesn't confirm the scope: refresh normally.
+    h.service.enqueueCommand("code_edit", edit, &h.owner, {});
+    QTRY_COMPARE(h.sent.size(), 5);
+    h.reply(4, {{"address", "0x11500"}, {"saved", true}}, "3");
+    QVERIFY(!h.service.sourceDisplayOnly());
+    QVERIFY(h.service.affectsCode("0x11500", "c"));
+  }
+
   void anEditCarriesTheReadsOfThePagesItsViewsShow() {
     // An edit carries the read of a page read at the revision it leaves, as
     // the view showing it makes it after the edit; the answer is that read's,

@@ -697,6 +697,37 @@ void CodeEdits::validateRow(const Json &row) {
   }
 }
 
+namespace {
+Json &viewForEdit(Json &row, const std::string &representation) {
+  auto &view = row["views"][representation];
+  if (view.is_null())
+    view = {{"names", Json::object()}, {"comments", Json::object()}};
+  return view;
+}
+} // namespace
+
+std::string CodeEdits::numberRepresentation(Json before, const Json &after) {
+  if (after.is_null())
+    return {};
+  if (before.is_null())
+    before = {{"addr", after.at("addr")}, {"views", Json::object()}};
+  for (const auto &[representation, view] : after.at("views").items()) {
+    auto &previous = viewForEdit(before, representation);
+    if (previous == view)
+      continue;
+    // Substituting just the bases must account for the entire step, including
+    // any fields outside the view (stack frames and call types, for example).
+    if (view.contains("numbers"))
+      previous["numbers"] = view.at("numbers");
+    else
+      previous.erase("numbers");
+    if (before == after)
+      return representation;
+    break;
+  }
+  return {};
+}
+
 Json CodeEdits::change(Json row, const Json &request) {
   const auto representation = stringField(
       request, "representation", {},
@@ -706,9 +737,7 @@ Json CodeEdits::change(Json row, const Json &request) {
   if (row.is_null())
     row = {{"addr", stringField(request, "address")},
            {"views", Json::object()}};
-  auto &view = row["views"][representation];
-  if (view.is_null())
-    view = {{"names", Json::object()}, {"comments", Json::object()}};
+  auto &view = viewForEdit(row, representation);
   const auto kind = stringField(
       request, "kind", {},
       ::neverd::limits::worker::kCodeEditsChangeKindKindStringFieldMax);

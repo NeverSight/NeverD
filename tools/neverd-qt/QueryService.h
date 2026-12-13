@@ -104,6 +104,10 @@ public:
   QString revision() const;
   /// The current context change is a confirmed local display-name commit.
   bool localNamesOnly() const;
+  /// Local names and number bases leave assembly, graphs and lists intact.
+  bool sourceDisplayOnly() const;
+  /// A number base belongs to a single function and source representation.
+  bool affectsCode(const QString &address, const QString &representation) const;
   quint64 sessionEpoch() const;
   // Monotonic within an open project; ordinary edit revisions do not reset it.
   bool analysisComplete() const;

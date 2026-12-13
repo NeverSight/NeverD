@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local display names reuse analysis; obsolete and semantic edits do not."""
+"""Local display names and number bases reuse analysis; semantic edits do not."""
 import copy
 import json
 from contextlib import ExitStack
@@ -30,7 +30,32 @@ def run(executable):
         replica = clients.enter_context(Client(executable))
         ok(replica, "analysis_restore", snapshot)
         first = source(replica)
-        source(owner, B)
+        # A number is local to one function and representation. Keep the
+        # engine pages, and even the decorated pages of unrelated views.
+        other = {"address": B, "representation": "source", "limit": 4,
+                 "if_none_match": ""}
+        other["if_none_match"] = ok(owner, "decompile", other)["etag"]
+        c = {**other, "address": A, "representation": "c", "if_none_match": ""}
+        c["if_none_match"] = ok(owner, "decompile", c)["etag"]
+        number = {"address": A, "representation": "source", "kind": "number",
+                  "line": 1, "anchor": original["rows"][1]["code_anchor"],
+                  "index": 0, "radix": "hex"}
+        generation = owner.call("metadata")["background"]["generation"]
+        for operation, hexadecimal in (("code_edit", True), ("undo", False),
+                                       ("redo", True), ("undo", False)):
+            change = ok(owner, operation, number if operation == "code_edit" else {})
+            current = source(owner)
+            assert current["fixture_pages"] == original["fixture_pages"], current
+            assert current["fixture_prepares"] == original["fixture_prepares"], current
+            assert current["text"] == (original["text"].replace("= 1;", "= 0x1;")
+                                       if hexadecimal else original["text"])
+            assert current["rows"][1].get("code_number_radixes", {}) == (
+                {"0": "hex"} if hexadecimal else {})
+            assert change["number_representation"] == "source"
+            assert not change.get("local_names_only")
+            assert owner.call("metadata")["background"]["generation"] == generation
+            for kept in (other, c):
+                assert ok(owner, "decompile", kept)["unchanged"]
         edit = request(original, "current_thread")
         assert ok(owner, "code_edit_prepare", request(original, "value"))["ready"]
         assert owner.call("code_edit", {**edit, "identity": "0x1"})["error"]["code"] == "stale_target"

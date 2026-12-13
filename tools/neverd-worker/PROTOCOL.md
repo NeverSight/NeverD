@@ -970,7 +970,11 @@ rewrite/safety admission keep their original analysis.
 `code_edit`. It prepares and validates the target without saving, incrementing
 revision or writing history; the GUI can run it while the name dialog is open.
 A successful local-name commit adds `local_names_only:true` to its response.
-Other code edits continue through full invalidation.
+A committed number format adds `number_representation` naming the affected
+source representation at `address`. Undo and redo return the same field when
+the history step changes only that view's number bases. The project revision
+advances, but the listing generation, prepared analysis and original source
+pages stand. Clients without this confirmation refresh normally.
 
 `analysis_update_names` accepts an owner `analysis_snapshot` only in an existing
 readonly replica created by `analysis_restore`. Every input and option, and all
