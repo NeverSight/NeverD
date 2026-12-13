@@ -18,6 +18,7 @@
 #define NEVERD_LIB_FAST_FASTEXPLORE_H
 
 #include "FastOperation.h"
+#include "X86/FastX64Templates.h"
 
 #include "neverd/Common.h"
 #include "neverd/decode/Decoder.h"
@@ -124,6 +125,8 @@ public:
   /// Keep the operations of one instruction or one part of a guarded
   /// instruction. Its range initially refers to the lifter's scratch space.
   void append(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted);
+  /// Copy an address-independent sequence with its new instruction address.
+  void appendTemplate(ExploredInstruction &Insn, llvm::ArrayRef<WalkOp> Ops);
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
@@ -152,6 +155,7 @@ public:
   }
 
 private:
+  std::vector<WalkOp> &start(ExploredInstruction &Insn, size_t Count);
   NdVar *extraInputs(const LowOp &Op);
   llvm::BumpPtrAllocator Extra;
   struct Chunk {
@@ -407,6 +411,7 @@ private:
   /// instruction but a lifted one changes.
   uint8_t StackTop = 0;
   Decoder Dec;
+  X64Templates Templates;
   /// Reused for one execution unit at a time, including any delay slot.
   std::vector<LowOp> Lifted;
   bool Ready = false;

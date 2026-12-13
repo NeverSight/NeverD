@@ -3094,6 +3094,10 @@ Signed: %4</source>
         <translation>主题：</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>外观预览</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>常规选项</translation>
     </message>
@@ -5956,6 +5960,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>自己声明的</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>类型来源与数据模型</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

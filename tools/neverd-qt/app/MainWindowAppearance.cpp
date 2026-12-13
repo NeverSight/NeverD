@@ -1,0 +1,329 @@
+//===- MainWindowAppearance.cpp - Workbench appearance settings -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Let the user compare the listing before applying a theme or font.
+//===----------------------------------------------------------------------===//
+#include "../Config.h"
+#include "../ResourceLimits.h"
+#include "CodeView.h"
+#include "DevicePixels.h"
+#include "DisassemblyView.h"
+#include "ListingView.h"
+#include "MainWindow.h"
+#include "SettingsKeys.h"
+#include "ThemePalette.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFontDialog>
+#include <QFontMetricsF>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QPainter>
+#include <QPixmap>
+#include <QSettings>
+#include <QSpinBox>
+#include <QStyleHints>
+#include <algorithm>
+#include <cmath>
+
+namespace neverd::gui {
+namespace {
+namespace config = ::neverd::limits::gui_config;
+constexpr char OpcodeBytesKey[] = "listing/opcodeBytes";
+
+// Use a fixed, local example even with no file open. Changing a preview
+// never writes a preference, changes the worker's listing or reloads it.
+class ListingSample final : public QWidget {
+public:
+  ListingSample(const ListingView &listing, QWidget *parent)
+      : QWidget(parent), prefixes_(listing.showsPrefixes()),
+        bytes_(listing.opcodeBytes()) {
+    setObjectName(QStringLiteral("appearancePreview"));
+    setAccessibleName(MainWindow::tr("Appearance preview"));
+    setLayoutDirection(Qt::LeftToRight);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged,
+            this, qOverload<>(&QWidget::update));
+    connect(&Theme::instance(), &Theme::changed, this,
+            qOverload<>(&QWidget::update));
+  }
+
+  void setChoice(Theme::Choice choice) {
+    choice_ = choice;
+    update();
+  }
+
+  void setCodeFont(const QFont &font) {
+    codeFont_ = font;
+    codeFont_.setHintingPreference(QFont::PreferVerticalHinting);
+    update();
+  }
+
+  void setColumns(bool prefixes, int bytes) {
+    prefixes_ = prefixes;
+    bytes_ = bytes;
+    update();
+  }
+
+  QSize sizeHint() const override {
+    // Size at the normal reading size. Trying a large face must not move
+    // the dialog buttons out of reach.
+    const QFontMetrics metrics(Theme::defaultCodeFont());
+    return {config::kMainWindowInputDialogWidth,
+            4 * metrics.lineSpacing() +
+                2 * config::kWorkbenchStyleDialogSpacing};
+  }
+
+protected:
+  void paintEvent(QPaintEvent *) override {
+    const auto mode = resolveTheme(choice_, Theme::instance().mode());
+    const auto color = [mode](ColorRole role) { return viewColor(mode, role); };
+    using Role = ColorRole;
+    QPainter painter(this);
+    painter.setFont(codeFont_);
+    // Draw punctuation on the same side as ListingView in every locale.
+    painter.setLayoutDirection(Qt::LeftToRight);
+    const QFontMetricsF metrics(codeFont_);
+    const int rowHeight = int(std::ceil(metrics.lineSpacing()));
+    const int ascent = int(std::ceil(metrics.ascent()));
+    const int inset = config::kWorkbenchStyleDialogSpacing;
+    DeviceBox surface{color(Role::ListingBackground), QColor()};
+    surface.radius = config::kWorkbenchStyleControlRadius;
+    paintDeviceBox(painter, rect(), surface);
+
+    // A wider font shows fewer rows at its true size; center the current
+    // line and prefer the operands to an address cut off mid-column.
+    const int visible = std::clamp(height() / rowHeight, 1, 4);
+    const int first = 2 - visible / 2;
+    const int y = (height() - visible * rowHeight) / 2;
+    const int top = y - first * rowHeight;
+    painter.setClipRect(0, y, width(), visible * rowHeight);
+    const QRect current(0, top + 2 * rowHeight, width(), rowHeight);
+    paintDeviceBox(painter, current,
+                   DeviceBox{color(Role::ListingCurrentLine),
+                             color(Role::ListingCurrentLineBorder)});
+    const int byteColumns = std::min(bytes_, 3);
+    // Keep the changing end of the address when a narrow desktop
+    // cannot fit the full prefix. Reserve the two column gaps as well.
+    const int byteWidth = byteColumns ? 3 * byteColumns + 1 : 0;
+    const qreal prefixWidth =
+        width() - 2 * inset -
+        metrics.horizontalAdvance(QString(byteWidth, QLatin1Char(' ')) +
+                                  QStringLiteral("    imul  eax, esi"));
+    qreal x = 0;
+    int baseline = 0;
+    const auto write = [&](const QString &text, Role role,
+                           bool selected = false) {
+      const qreal advance = metrics.horizontalAdvance(text);
+      QColor ink = color(role);
+      if (selected) {
+        painter.fillRect(QRectF(x, baseline - ascent, advance, rowHeight),
+                         color(Role::ListingSelection));
+        const QColor selectedText = color(Role::ListingSelectionText);
+        if (selectedText.alpha())
+          ink = selectedText;
+      }
+      painter.setPen(ink);
+      painter.drawText(QPointF(x, baseline), text);
+      x += advance;
+    };
+    const auto row = [&](int index, const QString &address,
+                         const QString &bytes) {
+      x = inset;
+      baseline = top + index * rowHeight + ascent;
+      if (prefixes_ && prefixWidth > 0) {
+        const auto prefix =
+            metrics.elidedText(address, Qt::ElideLeft, prefixWidth);
+        if (!prefix.isEmpty())
+          write(prefix + QStringLiteral("  "), Role::PrefixRegularFunction);
+      }
+      if (byteColumns)
+        write(bytes.left(byteColumns * 3).leftJustified(byteWidth),
+              Role::ListingOpcodeBytes);
+    };
+    row(0, QStringLiteral(".text:00401000"), {});
+    write(QStringLiteral("area:"), Role::ListingCodeName);
+    row(1, QStringLiteral(".text:00401000"), QStringLiteral("89 F8"));
+    write(QStringLiteral("  mov   "), Role::ListingMnemonic);
+    write(QStringLiteral("eax"), Role::ListingRegister, true);
+    write(QStringLiteral(", "), Role::ListingPunctuation);
+    write(QStringLiteral("edi"), Role::ListingRegister);
+    row(2, QStringLiteral(".text:00401002"), QStringLiteral("0F AF C6"));
+    write(QStringLiteral("  imul  "), Role::ListingMnemonic);
+    write(QStringLiteral("eax"), Role::ListingRegister);
+    write(QStringLiteral(", "), Role::ListingPunctuation);
+    write(QStringLiteral("esi"), Role::ListingRegister);
+    row(3, QStringLiteral(".text:00401005"), QStringLiteral("C3"));
+    write(QStringLiteral("  ret"), Role::ListingFlowMnemonic);
+  }
+
+private:
+  Theme::Choice choice_ = Theme::instance().choice();
+  QFont codeFont_ = Theme::instance().codeFont();
+  bool prefixes_;
+  int bytes_;
+};
+
+// A small version of the actual palette, including both token contrasts.
+// Supply the same pixmap for the selected row: selection belongs to the row.
+QIcon themeSwatch(Theme::Choice choice) {
+  const auto mode = resolveTheme(choice, Theme::instance().mode());
+  QPixmap image(32, 32);
+  image.fill(Qt::transparent);
+  QPainter painter(&image);
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setPen(QPen(Theme::instance().chrome("SecondaryText"), 1.5));
+  painter.setBrush(viewColor(mode, ColorRole::ListingBackground));
+  painter.drawRoundedRect(QRectF(2, 2, 28, 28), 5, 5);
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(viewColor(mode, ColorRole::ListingMnemonic));
+  painter.drawRoundedRect(QRectF(7, 9, 18, 5), 1, 1);
+  painter.setBrush(viewColor(mode, ColorRole::ListingCodeName));
+  painter.drawRoundedRect(QRectF(7, 18, 12, 5), 1, 1);
+  painter.end();
+  QIcon icon(image);
+  icon.addPixmap(image, QIcon::Selected);
+  return icon;
+}
+
+Theme::Choice selectedTheme(const QComboBox &combo) {
+  return static_cast<Theme::Choice>(combo.currentData().toInt());
+}
+
+QComboBox *themeSelector(QFormLayout &form, ListingSample &sample) {
+  auto *combo = new QComboBox(form.parentWidget());
+  combo->setObjectName(QStringLiteral("appearanceTheme"));
+  const auto add = [&](Theme::Choice choice, const QString &name) {
+    combo->addItem(themeSwatch(choice), name, int(choice));
+  };
+  add(Theme::Choice::Dark, MainWindow::tr("Dark (Visual Studio Code Dark+)"));
+  add(Theme::Choice::Light,
+      MainWindow::tr("Light (Visual Studio Code Light+)"));
+  add(Theme::Choice::HighContrastDark,
+      MainWindow::tr("Dark High Contrast (Visual Studio Code)"));
+  add(Theme::Choice::HighContrastLight,
+      MainWindow::tr("Light High Contrast (Visual Studio Code)"));
+  add(Theme::Choice::System, MainWindow::tr("System (follows the desktop)"));
+  combo->setCurrentIndex(combo->findData(int(Theme::instance().choice())));
+  form.addRow(MainWindow::tr("Theme:"), combo);
+  QObject::connect(
+      combo, &QComboBox::currentIndexChanged, &sample,
+      [combo, &sample] { sample.setChoice(selectedTheme(*combo)); });
+  return combo;
+}
+
+bool accepted(QDialog &dialog, QFormLayout &form) {
+  auto *buttons = new QDialogButtonBox(
+      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form.addRow(buttons);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
+                   &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
+                   &QDialog::reject);
+  return dialog.exec() == QDialog::Accepted;
+}
+} // namespace
+
+void MainWindow::chooseFont() {
+  QFontDialog dialog(commandWindow());
+  dialog.setOptions(QFontDialog::MonospacedFonts |
+                    QFontDialog::DontUseNativeDialog);
+  // The initial font populates the list. Filter it before that happens.
+  dialog.setCurrentFont(Theme::instance().codeFont());
+  dialog.setWindowTitle(tr("Code font"));
+  // Keep Qt's writing-system sample and insert the listing immediately
+  // before the buttons, without depending on private object names or row IDs.
+  auto *grid = qobject_cast<QGridLayout *>(dialog.layout());
+  auto *buttons = dialog.findChild<QDialogButtonBox *>();
+  if (grid && buttons && grid->indexOf(buttons) >= 0) {
+    auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+    const int row = grid->rowCount();
+    grid->removeWidget(buttons);
+    grid->addWidget(sample, row, 0, 1, -1);
+    grid->setRowMinimumHeight(row + 1, config::kWorkbenchStyleDialogSpacing);
+    grid->addWidget(buttons, row + 2, 0, 1, -1);
+    dialog.resize(config::kWorkbenchStyleFontDialogSize +
+                  QSize(0, sample->sizeHint().height() +
+                               config::kWorkbenchStyleDialogSpacing));
+    connect(&dialog, &QFontDialog::currentFontChanged, sample,
+            &ListingSample::setCodeFont);
+  }
+  if (dialog.exec() == QDialog::Accepted)
+    Theme::instance().setCodeFont(dialog.selectedFont());
+}
+
+void MainWindow::chooseTheme() {
+  QDialog dialog(commandWindow());
+  dialog.setWindowTitle(tr("Colors"));
+  auto *form = new QFormLayout(&dialog);
+  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+  auto *theme = themeSelector(*form, *sample);
+  form->addRow(sample);
+  if (accepted(dialog, *form))
+    Theme::instance().setChoice(selectedTheme(*theme));
+}
+
+void MainWindow::showOptions() {
+  QDialog dialog(commandWindow());
+  dialog.setWindowTitle(tr("General options"));
+  auto *form = new QFormLayout(&dialog);
+  auto *bytes = new QSpinBox(&dialog);
+  bytes->setRange(0, ::neverd::limits::gui::kMainWindowMaxOpcodeBytes);
+  bytes->setValue(disassembly_->listing()->opcodeBytes());
+  form->addRow(tr("Number of opcode bytes:"), bytes);
+  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+  auto *theme = themeSelector(*form, *sample);
+  auto *prefixes =
+      new QCheckBox(tr("Show segment:address line prefixes"), &dialog);
+  prefixes->setObjectName(QStringLiteral("optionsShowPrefixes"));
+  prefixes->setChecked(disassembly_->listing()->showsPrefixes());
+  form->addRow(prefixes);
+  form->addRow(sample);
+  const auto updateSample = [=] {
+    sample->setColumns(prefixes->isChecked(), bytes->value());
+  };
+  connect(prefixes, &QCheckBox::toggled, sample, updateSample);
+  connect(bytes, &QSpinBox::valueChanged, sample, updateSample);
+  auto *symbolic =
+      new QCheckBox(tr("Symbolic simplification for every function"), &dialog);
+  symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
+  symbolic->setChecked(SourceDefaults::instance().symbolic());
+  form->addRow(symbolic);
+  // What each start begins with; the pseudocode windows' Fast toggle changes
+  // the mode for the session.
+  auto *fast = new QCheckBox(tr("Start in fast pseudocode"), &dialog);
+  fast->setObjectName(QStringLiteral("optionsFastPseudocode"));
+  fast->setToolTip(tr("Each start of the workbench shows fast pseudocode in "
+                      "the pseudocode windows; their Fast button changes it "
+                      "until the workbench closes"));
+  fast->setChecked(SourceDefaults::startsFast());
+  form->addRow(fast);
+  auto *newInstance =
+      new QCheckBox(tr("Open other files in a new instance"), &dialog);
+  newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
+  newInstance->setToolTip(tr("With a file open, File > Open, a recent file and "
+                             "a dropped file start a new instance instead of "
+                             "replacing it"));
+  newInstance->setChecked(
+      QSettings().value(settings::OpenInNewInstance, true).toBool());
+  form->addRow(newInstance);
+  if (!accepted(dialog, *form))
+    return;
+  QSettings().setValue(OpcodeBytesKey, bytes->value());
+  disassembly_->listing()->setOpcodeBytes(bytes->value());
+  disassembly_->listing()->setShowPrefixes(prefixes->isChecked());
+  Theme::instance().setChoice(selectedTheme(*theme));
+  SourceDefaults::instance().setSymbolic(symbolic->isChecked());
+  SourceDefaults::instance().setStartsFast(fast->isChecked());
+  QSettings().setValue(settings::OpenInNewInstance, newInstance->isChecked());
+}
+
+} // namespace neverd::gui

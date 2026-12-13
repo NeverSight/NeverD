@@ -118,6 +118,11 @@ public:
   FunctionNameState state(va_t Address) const;
   std::optional<std::string> name(va_t Address) const;
 
+  /// Conflicts still count as observations when choosing a symbol stream.
+  bool empty() const { return Records.empty(); }
+  /// Transfer unambiguous names in address order after the last observation.
+  void consumeUnique(llvm::function_ref<void(va_t, std::string &&)> Emit) &&;
+
 private:
   struct Record {
     FunctionNameState State = FunctionNameState::Absent;

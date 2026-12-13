@@ -1317,6 +1317,109 @@ chain chain_local, __aeabi_ui2d
   }
 }
 
+// A successful check leaves its flag in r0 and returns the converted
+// double in d0. Only consume passes it straight through to cos. Another
+// caller overwrites d0 and the disputed function has an integer reader.
+TEST_F(ELFARM32ModeTest, ARMDoubleThroughCheckedPLTCalls) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("pass_double", R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3-d16
+.eabi_attribute 28, 1
+.text
+.thumb
+.macro begin name
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+.endm
+begin convert
+  vmov s0, r0
+  vcvt.f64.s32 d0, s0
+  bx lr
+.size convert, .-convert
+.macro wrap name
+begin \name
+  push {r4, lr}
+  mov r4, r0
+  ldr r0, [r4, #4]
+  bl convert
+  ldr r0, [r4]
+  cbz r0, 1f
+  pop {r4, pc}
+1:
+  vmov r0, r1, d0
+  bl abort
+.size \name, .-\name
+.endm
+wrap through
+wrap overwritten
+wrap disputed
+.macro use name, callee, replace=0
+begin \name
+  push {r4, lr}
+  mov r4, r1
+  bl \callee
+.if \replace
+  vmov.f64 d0, #1.0
+.endif
+  bl cos
+  vstr d0, [r4]
+  movs r0, #1
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+use consume, through
+use independent, overwritten, 1
+use ambiguous, disputed
+begin conflict
+  push {r4, lr}
+  bl disputed
+  adds r0, #1
+  pop {r4, pc}
+.size conflict, .-conflict
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ELFMetadata);
+  ASSERT_TRUE(Image->ELFMetadata->Flags & llvm::ELF::EF_ARM_ABI_FLOAT_HARD);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("pass_double.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    EXPECT_NE(C.out.find("double through("), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("double overwritten("), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("double disputed("), std::string::npos) << C.out;
+    for (std::string_view Name :
+         {"through", "consume", "independent", "ambiguous"}) {
+      SCOPED_TRACE(Name);
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      // LLVM can fold cos(1.0) to a constant after the overwrite.
+      if (Name == "independent")
+        EXPECT_NE(Body.find("overwritten("), std::string::npos) << Body;
+      else
+        EXPECT_NE(Body.find(Name == "through" ? "convert(" : "cos("),
+                  std::string::npos)
+            << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") != std::string::npos,
+                Name == "ambiguous")
+          << Body;
+      if (Name == "consume")
+        EXPECT_NE(Body.find("through("), std::string::npos) << Body;
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, ARMGuardedStackForwardingAndRepeatedLoadGuards) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
@@ -1983,6 +2086,30 @@ use_branch:
   pop {r4,pc}
 .size use_branch, .-use_branch
 
+.macro guarded_read name, target
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,lr}
+  mov r4, r1
+  bl \target
+  cbz r4, 2f
+  cmp r1, #6
+  bls 1f
+  adds r0, r1
+  pop {r4,pc}
+1:
+  subs r0, r1
+  pop {r4,pc}
+2:
+  movs r0, #13
+  pop {r4,pc}
+.size \name, .-\name
+.endm
+guarded_read use_checked, pair_value
+guarded_read use_missing, scalar_result
+
 .globl use_split
 .type use_split,%function
 .thumb_func
@@ -2102,6 +2229,31 @@ discard_loop:
   movs r1, #0
   pop {r4, pc}
 .size discard_loop, .-discard_loop
+
+.macro pass name, provider
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4, lr}
+  mov r4, r1
+  bl \provider
+  mov r2, r4
+  bl combine
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+pass pass_checked, pair_value
+pass pass_scratch, unused_word
+.globl combine
+.protected combine
+.type combine,%function
+.thumb_func
+combine:
+  eor r0, r1
+  adds r0, r2
+  bx lr
+.size combine, .-combine
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   for (bool LLVM : {false, true}) {
@@ -2140,6 +2292,22 @@ discard_loop:
       EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
     }
 
+    // A status check can precede both reads, and combine can consume
+    // the pair without any intervening move. A separate caller proves
+    // the pair for pair_value. The scalar result has no high word and
+    // the scratch write in unused_word has no independent pair reader.
+    for (std::string_view Name :
+         {"use_checked", "use_missing", "pass_checked", "pass_scratch"}) {
+      const auto Start = neverd::test::cDefinitionAt(Source, Name);
+      ASSERT_NE(Start, std::string::npos) << Source;
+      const auto End = Source.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << Source;
+      const auto Body = Source.substr(Start, End - Start);
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
+                Name == "use_checked" || Name == "pass_checked")
+          << Body;
+    }
+
     // The high word of a pair forwarded through a conditional epilogue
     // must reach both the wrapper's caller and the caller's XOR.
     const auto Harness = tmpFile("observed-pair-run.c");
@@ -2159,6 +2327,12 @@ int main(void) {
     return 5;
   if (use_restored(0x71234567, 7) != (0x71234568 ^ 7))
     return 6;
+  if (use_checked(0x71234567, 1) != 0x71234568 + 7 ||
+      use_checked(0x51234567, 1) != 0x51234568 - 5 ||
+      use_checked(0x71234567, 0) != 13)
+    return 7;
+  if (pass_checked(0x71234567, 5) != (0x71234568 ^ 7) + 5)
+    return 8;
   return select_pair(0x71234567, 0) != (0x71234568 ^ 7) ||
          select_pair(0x71234567, 7) != (0x71234568 ^ 7);
 }

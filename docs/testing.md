@@ -7344,6 +7344,11 @@ metadata, stack/nonvolatile writes, conditional control flow, no-return calls,
 missing home space, local/interior/continuation targets, non-executable ranges,
 truncation, relocatable input and targets with no callable exit. These run in
 `NeverDImageAnalysisBoundaryTests` and the aggregate lift suite.
+`X64FunctionAddresses.TakingADeclaredDispatchAddressPreservesItsEntry`
+checks that taking a PE64 function's address leaves its existing entry
+evidence intact. The same indirect jump with only a padding guess and
+an address reference still lacks a callable exit. A malformed body
+still fails the decode probe.
 `FunctionDiscoveryAlignment.RexBytesBeginFunctionsOnlyIn64BitCode` checks that
 the padding scan starts an x64 function at a REX byte after an int3, but no
 IA-32 function at the same INC/DEC byte.

@@ -3094,6 +3094,10 @@ Signed: %4</source>
         <translation>佈景主題：</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>外觀預覽</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>一般選項</translation>
     </message>
@@ -5956,6 +5960,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>自行宣告的</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>型別來源與資料模型</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

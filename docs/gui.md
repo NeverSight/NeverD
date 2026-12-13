@@ -1163,12 +1163,17 @@ expect build-dependent records such as `task_struct`. For a compressed
 x86 boot kernel, load its uncompressed vmlinux to read BTF.
 
 Local Types displays up to 256 rows at a time. When the results span
-several pages, Previous, the page number and Next appear below the list.
+several pages, the Previous and Next arrows flank the current page and
+page count below the list. You can also type a page number.
 The first row stays in place as you filter. Search, origin filters and
 column sorting apply to the entire library. Following a member's type or
 returning to an earlier selection locates its page automatically. The
 status line shows the match count, the displayed range for paged results
 and any skipped types. Hover for the first available import diagnostic.
+Toggle the **Type sources and data model** info button to see where the
+program's types came from. These source counts describe the program,
+even when the filter limits the results. Expanding the details leaves
+the selected type and preview alone.
 C++ member pointers are shown as explicitly identified
 ABI storage, with their owner and target retained in the layout response.
 
@@ -2059,6 +2064,13 @@ same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
 selected or hovered item where the others fill it.
+
+**Options → Colors** and **Options → General** preview the chosen palette
+on a short example listing, even with no file open. General also previews
+the address prefixes and up to the three bytes in the longest example
+instruction. **Options → Font** shows the same example at the selected
+typeface and size. Only **OK** applies the changes to the workbench;
+**Cancel** leaves the current theme, font and listing alone.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. **Import queries…** adds query definitions from

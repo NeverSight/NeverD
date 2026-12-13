@@ -3100,6 +3100,10 @@ Con segno: %4</translation>
         <translation>Tema:</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>Anteprima aspetto</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>Opzioni generali</translation>
     </message>
@@ -5969,6 +5973,10 @@ Destinazione %1</translation>
     <message>
         <source>Declared</source>
         <translation>Dichiarati</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Origini dei tipi e modello dei dati</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

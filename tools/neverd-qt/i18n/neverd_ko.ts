@@ -3094,6 +3094,10 @@ Signed: %4</source>
         <translation>테마:</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>모양 미리 보기</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>일반 옵션</translation>
     </message>
@@ -5956,6 +5960,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>직접 선언한 형식</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>형식 출처 및 데이터 모델</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

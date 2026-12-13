@@ -87,6 +87,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileOpenEvent>
+#include <QFontDialog>
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QHeaderView>
 #include <QHelpEvent>
@@ -15299,6 +15301,92 @@ private slots:
     }
   }
 
+  void appearanceChoicesPreviewOnlyUntilAccepted_data() {
+    QTest::addColumn<int>("command");
+    QTest::newRow("colors") << int(ActionId::OptionsColors);
+    QTest::newRow("general") << int(ActionId::OptionsGeneral);
+    QTest::newRow("font") << int(ActionId::OptionsFont);
+  }
+
+  void appearanceChoicesPreviewOnlyUntilAccepted() {
+    QFETCH(int, command);
+    Workbench bench;
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto font = theme.codeFont();
+    const auto restore = qScopeGuard([&] {
+      theme.setChoice(choice);
+      if (theme.codeFont() != font)
+        theme.setCodeFont(font);
+    });
+    auto *listing = bench.window->disassembly()->listing();
+    listing->setShowPrefixes(false);
+    const bool general = ActionId(command) == ActionId::OptionsGeneral;
+    const bool fonts = ActionId(command) == ActionId::OptionsFont;
+    const auto target =
+        theme.dark() ? Theme::Choice::Light : Theme::Choice::Dark;
+    const auto savedTheme = QSettings().value("appearance/theme");
+    const auto savedFont = QSettings().value("appearance/codeFont");
+    const int size = QFontInfo(font).pointSize() + 2;
+    QSignalSpy changed(&theme, &Theme::changed);
+    for (const bool accept : {false, true}) {
+      bool inspected = false;
+      QTimer::singleShot(0, this, [&] {
+        auto *dialog = visibleDialog();
+        QVERIFY(dialog);
+        // Never leave the modal loop open on a failed assertion.
+        auto close = qScopeGuard([&] { dialog->reject(); });
+        auto *sample = dialog->findChild<QWidget *>("appearancePreview");
+        QVERIFY(sample && sample->isVisible());
+        QVERIFY(!sample->accessibleName().isEmpty());
+        const auto first = sample->grab().toImage();
+        if (fonts) {
+          auto *picker = qobject_cast<QFontDialog *>(dialog);
+          QVERIFY(picker);
+          auto larger = font;
+          larger.setPointSize(size);
+          picker->setCurrentFont(larger);
+        } else {
+          auto *options = dialog->findChild<QComboBox *>("appearanceTheme");
+          QVERIFY(options);
+          options->setCurrentIndex(options->findData(int(target)));
+        }
+        const auto second = sample->grab().toImage();
+        QVERIFY(first != second);
+        if (general) {
+          auto *prefix = dialog->findChild<QCheckBox *>("optionsShowPrefixes");
+          auto *bytes = dialog->findChild<QSpinBox *>();
+          QVERIFY(prefix && !prefix->isChecked() && bytes);
+          prefix->click();
+          const auto addressed = sample->grab().toImage();
+          QVERIFY(addressed != second);
+          const int original = bytes->value();
+          bytes->setValue(original ? 0 : 3);
+          QVERIFY(sample->grab().toImage() != addressed);
+          bytes->setValue(original);
+          QVERIFY(!listing->showsPrefixes());
+        }
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(theme.choice(), choice);
+        QCOMPARE(theme.codeFont(), font);
+        QCOMPARE(QSettings().value("appearance/theme"), savedTheme);
+        QCOMPARE(QSettings().value("appearance/codeFont"), savedFont);
+        inspected = true;
+        if (accept) {
+          close.dismiss();
+          dialog->accept();
+        }
+      });
+      bench.action(ActionId(command))->trigger();
+      QVERIFY(inspected);
+      QCOMPARE(listing->showsPrefixes(), general && accept);
+      QCOMPARE(theme.choice(), accept && !fonts ? target : choice);
+      QCOMPARE(QFontInfo(theme.codeFont()).pointSize(),
+               accept && fonts ? size : QFontInfo(font).pointSize());
+      QCOMPARE(changed.count(), int(accept));
+    }
+  }
+
   void windowChromeLeavesRoomToType() {
     Workbench bench;
     // The window manager resizes the window from its edges.
@@ -15330,6 +15418,22 @@ private slots:
     QVERIFY(previous->isVisible() && next->isVisible() && page->isVisible());
     const int listTop = list->mapTo(types, QPoint()).y();
     QVERIFY(page->mapTo(types, QPoint()).y() > listTop);
+    auto *summary = types->findChild<QLabel *>("localTypesSummary");
+    auto *details = types->findChild<QToolButton *>("localTypesDetails");
+    auto *sources = types->findChild<QLabel *>("localTypesSources");
+    QVERIFY(summary && details && sources);
+    QVERIFY(summary->text().contains("1–256"));
+    QVERIFY(details->isVisible() && !details->accessibleName().isEmpty());
+    QVERIFY(!sources->isVisible() && !sources->text().isEmpty());
+    QVERIFY(!summary->text().contains(sources->text()));
+    const auto name = types->currentType();
+    details->setFocus();
+    QTest::keyClick(details, Qt::Key_Space);
+    QTRY_VERIFY(sources->isVisible());
+    QCOMPARE(types->currentType(), name);
+    QCOMPARE(list->mapTo(types, QPoint()).y(), listTop);
+    details->click();
+    QVERIFY(!sources->isVisible());
     next->click();
     QTRY_COMPARE(list->model()->index(0, 1).data().toString(),
                  QStringLiteral("PageType253"));
@@ -15351,6 +15455,11 @@ private slots:
     // moving the first row under the pointer.
     QVERIFY(!previous->isVisible() && !next->isVisible() && !page->isVisible());
     QCOMPARE(list->mapTo(types, QPoint()).y(), listTop);
+    details->click();
+    QVERIFY(sources->isVisible());
+    filter->setText(QStringLiteral("not_a_real_type_name"));
+    QTRY_VERIFY(summary->text().contains("not_a_real_type_name"));
+    QVERIFY(!sources->isVisible() && !details->isVisible());
     types->showType(QStringLiteral("_DEVICE"));
     QTRY_COMPARE(types->currentType(), QStringLiteral("_DEVICE"));
     QTRY_VERIFY(next->isVisible() && next->isEnabled());

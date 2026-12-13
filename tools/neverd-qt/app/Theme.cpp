@@ -11,6 +11,7 @@
 
 #include "../Config.h"
 #include "Language.h"
+#include "ThemePalette.h"
 #include "WorkbenchStyle.h"
 
 #include <QApplication>
@@ -210,6 +211,18 @@ constexpr PaletteRole PaletteRoles[] = {
 static_assert(std::size(PaletteRoles) == QPalette::NColorRoles - 1);
 } // namespace
 
+Theme::Mode resolveTheme(Theme::Choice choice, Theme::Mode shown) {
+  if (choice == Theme::Choice::System)
+    return desktopMode(QGuiApplication::styleHints()->colorScheme(),
+                       platform::desktopContrast(), shown);
+  return chosenMode(choice);
+}
+
+QColor viewColor(Theme::Mode mode, ColorRole role) {
+  return QColor(ViewColors[static_cast<std::size_t>(role)]
+                    .values[static_cast<std::size_t>(mode)]);
+}
+
 Theme &Theme::instance() {
   static Theme theme;
   return theme;
@@ -282,11 +295,7 @@ void Theme::setChoice(Choice choice) {
   choice_ = choice;
   QSettings().setValue(ModeKey, choiceName(choice));
   const Mode shown = mode_;
-  if (choice == Choice::System) {
-    followColorScheme(QGuiApplication::styleHints()->colorScheme());
-    return;
-  }
-  mode_ = chosenMode(choice);
+  mode_ = resolveTheme(choice, shown);
   if (mode_ != shown)
     apply();
 }
@@ -362,7 +371,7 @@ void Theme::resetCodeFontSize() {
 void Theme::loadColors() {
   const auto column = static_cast<std::size_t>(mode_);
   for (std::size_t i = 0; i < std::size(ViewColors); ++i)
-    colors_[i] = QColor(ViewColors[i].values[column]);
+    colors_[i] = viewColor(mode_, static_cast<ColorRole>(i));
   chrome_.clear();
   for (const auto &entry : ChromeColors)
     chrome_.insert(QString::fromLatin1(entry.name),
@@ -372,18 +381,16 @@ void Theme::loadColors() {
 void Theme::apply() {
   auto *application =
       qobject_cast<QApplication *>(QCoreApplication::instance());
-  // The system's theme takes the desktop's light or dark mode now and
-  // whenever it changes.
-  if (application) {
-    if (!followsDesktop_) {
-      followsDesktop_ = true;
-      connect(application->styleHints(), &QStyleHints::colorSchemeChanged, this,
-              &Theme::followColorScheme);
-      application->installEventFilter(this);
-    }
+  // Read the saved System choice at startup. Later, followDesktop supplies
+  // the new scheme and contrast; a second query here could overwrite the
+  // notification with the platform's previous values.
+  if (application && !followsDesktop_) {
+    followsDesktop_ = true;
+    connect(application->styleHints(), &QStyleHints::colorSchemeChanged, this,
+            &Theme::followColorScheme);
+    application->installEventFilter(this);
     if (choice_ == Choice::System)
-      mode_ = desktopMode(application->styleHints()->colorScheme(),
-                          platform::desktopContrast(), mode_);
+      mode_ = resolveTheme(choice_, mode_);
   }
   loadColors();
   if (!application) {

@@ -403,13 +403,33 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
     requestList(qint64(page - 1) * ::neverd::limits::gui::kChooserViewPageSize);
   });
 
+  // Keep the result range visible. Source counts describe the whole
+  // program, not just the rows left by the current filter.
+  auto *footer = new QHBoxLayout;
   summary_ = new QLabel(left);
   summary_->setObjectName(QStringLiteral("localTypesSummary"));
   summary_->setProperty("statusLine", true);
   summary_->setTextFormat(Qt::PlainText);
-  // Every count shows, on more lines when the list is narrow.
   summary_->setWordWrap(true);
-  leftLayout->addWidget(summary_);
+  makeRowShrinkable(*summary_);
+  footer->addWidget(summary_, 1);
+  details_ = new QToolButton(left);
+  details_->setObjectName(QStringLiteral("localTypesDetails"));
+  details_->setIcon(rowIcon(QStringLiteral("about")));
+  details_->setAutoRaise(true);
+  details_->setCheckable(true);
+  details_->hide();
+  footer->addWidget(details_);
+  leftLayout->addLayout(footer);
+  sources_ = new QLabel(left);
+  sources_->setObjectName(QStringLiteral("localTypesSources"));
+  sources_->setTextFormat(Qt::PlainText);
+  sources_->setProperty("statusLine", true);
+  sources_->setWordWrap(true);
+  makeRowShrinkable(*sources_);
+  sources_->hide();
+  leftLayout->addWidget(sources_);
+  connect(details_, &QToolButton::toggled, sources_, &QWidget::setVisible);
 
   // The type.
   auto *right = new QWidget(splitter);
@@ -700,8 +720,19 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
       model_->setHeaderData(column, Qt::Horizontal,
                             int(Qt::AlignRight | Qt::AlignVCenter),
                             Qt::TextAlignmentRole);
-    previousPage_->setText(tr("Previous"));
-    nextPage_->setText(tr("Next"));
+    const auto pageButton = [](QToolButton *button, const QString &label,
+                               const QString &arrow) {
+      button->setAutoRaise(true);
+      button->setToolTip(label);
+      button->setAccessibleName(label);
+      button->setIcon(rowIcon(arrow));
+    };
+    const auto back = QStringLiteral("back");
+    const auto forward = QStringLiteral("forward");
+    pageButton(previousPage_, tr("Previous"), isRightToLeft() ? forward : back);
+    pageButton(nextPage_, tr("Next"), isRightToLeft() ? back : forward);
+    details_->setToolTip(tr("Type sources and data model"));
+    details_->setAccessibleName(details_->toolTip());
     listPage_->setPrefix(tr("Page "));
     back_->setToolTip(tr("Back to the type shown before (Esc)"));
     back_->setAccessibleName(back_->toolTip());
@@ -808,6 +839,12 @@ QStringList LocalTypesView::selectedNames() const {
   return names;
 }
 
+void LocalTypesView::setSources(const QString &text) {
+  sources_->setText(text);
+  details_->setVisible(!text.isEmpty());
+  sources_->setVisible(!text.isEmpty() && details_->isChecked());
+}
+
 void LocalTypesView::reload() {
   ++listSerial_;
   if (!session_.loaded() || !session_.listsLocalTypes()) {
@@ -821,6 +858,8 @@ void LocalTypesView::reload() {
     layout_->clear();
     source_->clear();
     heading_->clear();
+    setSources({});
+    summary_->setToolTip({});
     summary_->setText(session_.loaded() ? tr("This engine has no local types.")
                                         : QString());
     updateActions();
@@ -848,6 +887,8 @@ void LocalTypesView::requestList(qint64 offset, const QString &locate) {
   if (!locate.isEmpty())
     options["locate"] = locate;
   pagination_->setEnabled(false);
+  setSources({});
+  summary_->setToolTip({});
   summary_->setText(tr("Reading the program's types…"));
   session_.read(
       QStringLiteral("local_types"), options, this,
@@ -877,6 +918,7 @@ void LocalTypesView::listed(const QJsonObject &payload) {
         1, int(std::max<qint64>(
                1, (total + ::neverd::limits::gui::kChooserViewPageSize - 1) /
                       ::neverd::limits::gui::kChooserViewPageSize)));
+    listPage_->setSuffix(QStringLiteral(" / %1").arg(listPage_->maximum()));
     listPage_->setValue(
         int(offset / ::neverd::limits::gui::kChooserViewPageSize + 1));
   }
@@ -978,11 +1020,12 @@ void LocalTypesView::listed(const QJsonObject &payload) {
       declared = origins.value("user").toInteger();
     }
     const QString count = QLocale().toString(total);
-    QStringList parts{paged ? tr("Types: %1 · showing %2–%3")
+    summary_->setText(paged ? tr("Types: %1 · showing %2–%3")
                                   .arg(count)
                                   .arg(offset + 1)
                                   .arg(offset + types.size())
-                            : tr("Types: %1").arg(count)};
+                            : tr("Types: %1").arg(count));
+    QStringList parts;
     if (fromPdb)
       parts << tr("%n from the PDB", "", int(fromPdb));
     if (fromDwarf)
@@ -993,8 +1036,10 @@ void LocalTypesView::listed(const QJsonObject &payload) {
       parts << tr("%n from system headers", "", int(fromHeaders));
     if (declared)
       parts << tr("%n declared", "", int(declared));
-    parts << payload.value("dataModel").toString();
-    summary_->setText(parts.join(QStringLiteral(" · ")));
+    const QString model = payload.value("dataModel").toString();
+    if (!model.isEmpty())
+      parts << model;
+    setSources(parts.join(QStringLiteral(" · ")));
   }
   const QJsonArray mismatches =
       payload.value("stats").toObject().value("nestingMismatches").toArray();

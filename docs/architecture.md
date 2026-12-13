@@ -17325,6 +17325,14 @@ Extending the walk keeps earlier operands valid. Starting a new function
 resets the arena and reuses the chunks. The checker rebuilds ordinary
 LowIR operations for the emulator.
 
+An unbudgeted x64 walk can reuse an integer fallthrough already decoded
+and lifted by the same worker on the same image. `X64Templates` requires
+a full byte match. An IP-relative operand would take these opcodes past
+four bytes. A hit uses the new instruction address
+on every operation. Relocations, instructions that need out-of-line inputs,
+and reads near the end of a function or code range use the decoder.
+The table size and maximum operations per entry live in `fast/Limits.h`.
+
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all
 register outputs, even dead ones. The block masks used for loops and stack
@@ -17361,7 +17369,10 @@ The heading counts functions with runtime transfers separately. The
 summary pass and the walk checker require closed successors. Without a
 summary or declaration, the listing marks the prototype as unknown and
 shows incoming registers directly. Its outgoing calls still follow any
-later refinement of the target's arguments.
+later refinement of the target's arguments. On Win64, an index can
+select an object whose pointer supplies a fixed dispatch slot. With
+the frame restored, the listing preserves both loads and the runtime
+jump. An index on the final slot still needs its own table bound.
 
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
@@ -17369,6 +17380,12 @@ relocation. A comparison of an unsigned difference can bound an interval
 starting above zero. A non-code entry can be excluded only when every
 incoming path rules it out, including through an earlier switch on the
 same index. Case labels keep their original values across such holes.
+When an index and a guard sign-extend the same source to different
+widths, an unsigned upper bound below the tested sign bit rules out
+negative inputs. For unsigned division rounded up to a power-of-two
+unit, the guard must bound the value before the rounding addition.
+The sum must fit in that width, and any alignment mask must clear
+exactly the low bits discarded by the shift.
 The search
 goes back along each way, through blocks several ways lead to, for at most
 `kMaxGuardChain` blocks along one way and `kMaxGuardSteps` steps in all; a way

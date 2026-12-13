@@ -3100,6 +3100,10 @@ Mit Vorzeichen: %4</translation>
         <translation>Farbschema:</translation>
     </message>
     <message>
+        <source>Appearance preview</source>
+        <translation>Darstellungsvorschau</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>Allgemeine Optionen</translation>
     </message>
@@ -5969,6 +5973,10 @@ Ziel %1</translation>
     <message>
         <source>Declared</source>
         <translation>Selbst deklariert</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Typquellen und Datenmodell</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>
