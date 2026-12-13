@@ -9737,16 +9737,15 @@ slots promoted to SSA only. It preserves the lifted control flow without the
 LLVMC optimization pipeline; the module cache distinguishes these inspection
 modules from optimized source modules. Native CFG, ABI and exception recovery
 still precede emission. EVM and SBF keep their own LLVM emission paths.
-Native LowIR, MedIR and LLVM views postpone HighIR construction after the
+Native MedIR and LLVM views postpone HighIR construction after the
 shared source MedIR call/return recovery. A later HighIR or HighC request resumes
 only that projection through the ordinary HighIR completion boundary; it does
-not relift instructions or mutate the MedIR retained by LLVM emission. The CFG
-(`neverd_cfg_json`, the `cfg` function view and the worker's graphs) reads the
-selected function's LowIR alone, so its run also postpones MedIR and the source
-analysis (`Pipeline::resumeMedIR`). Any other view of the same selection
-resumes that run from its LowIR, through the stages and options a straight run
-takes; a graph therefore neither builds discarded pseudocode nor the callee
-signatures only source recovery reads.
+not relift instructions or mutate the MedIR retained by LLVM emission. Native
+CFG, LowIR text and pages, and original call sites read the finalized LowIR
+alone. A deeper view of the same selection resumes the run from that point
+(`Pipeline::resumeMedIR`). A later refusal of source recovery leaves these
+lower views readable and retains the refusal for requests for the failed
+stage. A partially built LowIR inventory is never published this way.
 Call-register summaries are postponed with MedIR as well. The pending work
 owns the exact image-analysis inputs independently of the optional run cache;
 the image and debug context stay alive and unchanged until resumption. If
