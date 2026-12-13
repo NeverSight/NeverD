@@ -17412,7 +17412,12 @@ jump. An index on the final slot still needs its own table bound.
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
 relocation. A comparison of an unsigned difference can bound an interval
-starting above zero. A non-code entry can be excluded only when every
+starting above zero. On x64 the interval can also select bytes or words
+in a table of indices. Each byte or word picks a target from a second
+table. Case labels retain the index into the first table. When only some
+incoming paths give bounds on Win64, the reader follows just their union
+and keeps the computed jump as the default.
+A non-code entry can be excluded only when every
 incoming path rules it out, including through an earlier switch on the
 same index. Case labels keep their original values across such holes.
 When an index and a guard sign-extend the same source to different

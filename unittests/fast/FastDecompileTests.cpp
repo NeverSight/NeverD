@@ -4319,6 +4319,54 @@ TEST(FastDecompile, PE64DoesNotRenumberCasesAcrossAnExcludedHole) {
   EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
 }
 
+TEST(FastDecompile, PE64FollowsGuardedEntriesThroughTwoTables) {
+  // One path skips the check of ecx. The other selects bytes 2 and 3,
+  // which pick the second and first targets in that order.
+  // cmp edx,0; je table; cmp ecx,1; ja done
+  // table: lea eax,[rcx+2]; lea rdx,[image]; movzx eax,[rdx+rax+0x2010]
+  // mov ecx,[rdx+rax*4+0x2000]; add rcx,rdx; jmp rcx
+  uint8_t Code[] = {0x83, 0xfa, 0,    0x74, 5,    0x83, 0xf9, 1,    0x77, 0x2a,
+                    0x8d, 0x41, 2,    0x48, 0x8d, 0x15, 0xec, 0xef, 0xff, 0xff,
+                    0x0f, 0xb6, 0x84, 2,    0x10, 0x20, 0,    0,    0x8b, 0x8c,
+                    0x82, 0,    0x20, 0,    0,    0x48, 1,    0xd1, 0xff, 0xe1,
+                    0xb8, 10,   0,    0,    0,    0xc3, 0xb8, 20,   0,    0,
+                    0,    0xc3, 0x31, 0xc0, 0xc3};
+  uint8_t Slots[] = {0x28, 0x10, 0, 0, 0x2e, 0x10, 0,    0,    0, 0,
+                     0,    0,    0, 0, 0,    0,    0xff, 0xff, 1, 0};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+  };
+  const std::string Open = Render();
+  EXPECT_NE(Open.find("case 2:"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("case 3:"), std::string::npos) << Open;
+  EXPECT_EQ(Open.find("case 1:"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("default:"), std::string::npos) << Open;
+  EXPECT_NE(Open.find("runtime target, not followed"), std::string::npos)
+      << Open;
+
+  Slots[18] = 0xff; // The second lookup leaves the read-only section.
+  EXPECT_NE(Render().find("not in memory that is read-only"),
+            std::string::npos);
+  Slots[18] = 1;
+  Code[4] = 0x2f; // The only path to the table now passes the check.
+  const std::string Closed = Render();
+  EXPECT_NE(Closed.find("case 2:\n                return 0x14;"),
+            std::string::npos)
+      << Closed;
+  EXPECT_NE(Closed.find("case 3:\n                return 0xa;"),
+            std::string::npos)
+      << Closed;
+  EXPECT_EQ(Closed.find("runtime target"), std::string::npos) << Closed;
+  Code[6] = 0xfa; // Testing edx leaves the byte index unbounded.
+  const std::string Unknown = Render();
+  EXPECT_NE(Unknown.find("no guard bounds"), std::string::npos) << Unknown;
+  EXPECT_EQ(Unknown.find("case "), std::string::npos) << Unknown;
+}
+
 TEST(FastDecompile, PE64DispatchesByByteOffsetIntoCode) {
   // and ecx,1; shl ecx,2; lea rdx,[cases]; add rdx,rcx; jmp rdx
   uint8_t Code[] = {0x83, 0xe1, 1,    0xc1, 0xe1, 2,    0x48, 0x8d, 0x15,

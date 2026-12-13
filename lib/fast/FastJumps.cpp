@@ -1235,29 +1235,34 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Matched = Match(Fixed);
   }
   if (Matched) {
-
-    std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
     uint64_t First = 0;
-    if (!Bound && Image.Arch == Arch::X64)
-      Bound = guardedRange(Shape.Index, S.Block, First);
-    // An entry of a table of indices that no guard bounds is what the
-    // value that picks it makes it: each value the guard on that one lets
-    // through has its case, through both tables.
+    const auto FindBound = [&](Value Index) {
+      auto Bound = boundOf(Index, S.Block);
+      if (!Bound && Image.Arch == Arch::X64)
+        Bound = guardedRange(Index, S.Block, First);
+      return Bound;
+    };
+    Value Selector = Shape.Index;
+    auto Bound = FindBound(Selector);
+    // For a table of indices the guard can constrain the value selecting
+    // a byte or word. Keep both the ranges and case labels in that domain.
     IndexTable Indices;
     if (!Bound &&
-        matchIndexTable(Values, Registers.AddressBytes, Shape.Index, Indices))
-      Bound = boundOf(Indices.Index, S.Block);
+        matchIndexTable(Values, Registers.AddressBytes, Shape.Index, Indices)) {
+      Selector = Indices.Index;
+      Bound = FindBound(Selector);
+    }
     // Partial coverage is useful only where a guard actually bounds a
     // path into this table. Read precisely the union of those intervals;
     // the original computed destination remains explicit on all others.
     llvm::SmallVector<std::pair<uint64_t, uint64_t>, 4> Intervals;
     const auto &G = Graph.Blocks[S.Block];
     if (!Bound && Image.Format == BinaryFormat::COFF &&
-        Image.Arch == Arch::X64 && !Indices.Index && G.PredCount > 1 &&
+        Image.Arch == Arch::X64 && G.PredCount > 1 &&
         G.PredCount <= fast::limits::kMaxGuardChain) {
       for (uint32_t Pred : Graph.preds(G)) {
         uint64_t Begin = 0;
-        if (const auto End = guardedRange(Shape.Index, S.Block, Begin, Pred)) {
+        if (const auto End = guardedRange(Selector, S.Block, Begin, Pred)) {
           Intervals.emplace_back(Begin, *End);
           Bound = std::max(Bound.value_or(0), *End);
         }
@@ -1274,8 +1279,6 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                  " entries";
       return;
     }
-    const Value Selector =
-        Indices.Index != NoValue ? Indices.Index : Shape.Index;
     Jump.Targets.reserve(*Bound - First + 1);
     for (uint64_t I = First; I <= *Bound; ++I) {
       if (!Intervals.empty() &&
