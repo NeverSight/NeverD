@@ -2555,6 +2555,51 @@ TEST_F(SessionCAPITest, DecompileFunctionsNamesARefusedUnboundedCallSlot) {
       std::string::npos);
 }
 
+TEST_F(SessionCAPITest, LowViewsSurviveARefusedSourceFrame) {
+  const auto Input =
+      write("low-after-refusal.elf",
+            makeNativeELF(false, 0x400000, {}, UnboundedSlotCode));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Main = neverd_session_entry_addr(Session);
+  const auto Entry = Main + 0xb;
+  for (const auto Address : {Main, Entry, Main + 0x20}) {
+    if (neverd_func_find_by_addr(Session, Address) < 0)
+      ASSERT_EQ(neverd_func_create(Session, Address), 0);
+  }
+
+  const auto Graph = takeString(neverd_cfg_json(Session, Entry));
+  ASSERT_NE(Graph, "{}");
+  auto &State = *neverd::sdk::toSession(Session);
+  const auto *Low = State.findLowFunc(Entry);
+  ASSERT_NE(Low, nullptr);
+  const auto Text = takeString(neverd_ir_low(Session, Entry));
+  const auto Page =
+      takeString(neverd_ir_view_json(Session, Entry, "low", 0, 8));
+  ASSERT_FALSE(Text.empty());
+  ASSERT_FALSE(Page.empty());
+  EXPECT_TRUE(State.PipeResult.MedIRDeferred);
+  EXPECT_TRUE(takeString(neverd_decompile(Session, Entry)).empty());
+  const auto Reason = takeString(neverd_last_error(Session));
+  ASSERT_NE(Reason.find("physical CALL return slot"), std::string::npos);
+  EXPECT_EQ(takeString(neverd_cfg_json(Session, Entry)), Graph);
+  EXPECT_EQ(takeString(neverd_ir_low(Session, Entry)), Text);
+  EXPECT_EQ(takeString(neverd_ir_view_json(Session, Entry, "low", 0, 8)), Page);
+  EXPECT_EQ(State.findLowFunc(Entry), Low);
+  EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
+  EXPECT_TRUE(takeString(neverd_decompile(Session, Entry)).empty());
+  EXPECT_EQ(takeString(neverd_last_error(Session)), Reason);
+
+  // A source-first failure has no previously returned graph to fall back on.
+  ASSERT_EQ(neverd_forget_function_analysis(Session, Entry), 1);
+  ASSERT_TRUE(takeString(neverd_decompile(Session, Entry)).empty());
+  EXPECT_EQ(takeString(neverd_ir_low(Session, Entry)), Text);
+  EXPECT_EQ(takeString(neverd_cfg_json(Session, Entry)), Graph);
+  EXPECT_EQ(neverd_prepare_function_view(Session, Entry, "med"), 0);
+  EXPECT_NE(
+      takeString(neverd_last_error(Session)).find("physical CALL return slot"),
+      std::string::npos);
+}
+
 // The code a data executable's entry runs, and where it and the data start.
 constexpr uint64_t DataELFBase = 0x400000;
 constexpr uint64_t DataELFEntry = DataELFBase + 0xb0;
@@ -12717,7 +12762,7 @@ TEST_F(SessionCAPITest, NativeIRQueriesPrepareOnlyTheirRequestedFunction) {
         EXPECT_NE(Low, nullptr);
         EXPECT_EQ(Read(Entry), Prepared);
         EXPECT_EQ(State.findLowFunc(Entry), Low);
-        if (std::strcmp(Stage, "cfg") == 0) {
+        if (std::strcmp(Stage, "cfg") == 0 || std::strcmp(Stage, "low") == 0) {
           EXPECT_TRUE(State.PipeResult.MedIRDeferred);
           EXPECT_TRUE(State.PipeResult.MedFuncs.empty());
         } else if (std::strcmp(Stage, "high") != 0) {
@@ -12776,7 +12821,7 @@ TEST_F(SessionCAPITest,
     ASSERT_FALSE(Source.empty()) << takeString(neverd_last_error(Session));
     ASSERT_FALSE(LLVM.empty()) << takeString(neverd_last_error(Session));
     ASSERT_FALSE(IR.empty()) << takeString(neverd_last_error(Session));
-    for (const char *View : {"low", "med", "llvm", "llvmc"}) {
+    for (const char *View : {"med", "llvm", "llvmc"}) {
       SCOPED_TRACE(View);
       neverd::sdk::SessionTestAccess::selectFunction(State, Entry);
       ASSERT_EQ(neverd_prepare_function_view(Session, Entry, View), 1);
@@ -12804,6 +12849,23 @@ TEST_F(SessionCAPITest,
       EXPECT_TRUE(State.PipeResult.HighIRDeferred);
       EXPECT_EQ(State.findLowFunc(Entry), nullptr);
       EXPECT_NE(State.findLowFunc(Entry + 0x10), nullptr);
+    }
+    // Preparation, the whole LowIR text and the paged view must each be
+    // usable first, without invoking source stack or ABI recovery.
+    for (unsigned First = 0; First != 3; ++First) {
+      neverd::sdk::SessionTestAccess::selectFunction(State, Entry);
+      if (First == 0) {
+        ASSERT_EQ(neverd_prepare_function_view(Session, Entry, "low"), 1);
+      } else if (First == 1) {
+        EXPECT_EQ(takeString(neverd_ir_low(Session, Entry)), AnalysisViews[0]);
+      } else {
+        EXPECT_EQ(
+            takeString(neverd_ir_view_json(Session, Entry, "low", 0, 2048)),
+            AnalysisViews[3]);
+      }
+      EXPECT_TRUE(State.PipeResult.MedIRDeferred);
+      EXPECT_TRUE(State.PipeResult.MedFuncs.empty());
+      EXPECT_EQ(takeString(neverd_decompile(Session, Entry)), Source);
     }
     // The CFG API can be the first analysis request without explicit view
     // preparation. It reads LowIR alone, and a later HighIR view must still
@@ -15697,11 +15759,11 @@ std::optional<std::string> restrictedLLVMC(neverd_session_t Session,
 TEST_F(SessionCAPITest, RestrictedLLVMCPrintsANativeRegistrationFrame) {
   // xcpt4's /Od function at 0x405A80, a __try/__except inside a
   // __try/__finally, is lowered natively when it is the selection.
-  const auto Unit = restrictedLLVMC(
-      Session,
-      "msvc/x86/native/no-gs/o0/windows-seh-tests/"
-      "xcpt4-msvc-x86-native-no-gs-o0.exe",
-      0x405A80);
+  const auto Unit =
+      restrictedLLVMC(Session,
+                      "msvc/x86/native/no-gs/o0/windows-seh-tests/"
+                      "xcpt4-msvc-x86-native-no-gs-o0.exe",
+                      0x405A80);
   if (!Unit)
     GTEST_SKIP() << "the windows-eh corpus is not configured";
   EXPECT_EQ(Unit->find("neverd.not-decompiled"), std::string::npos) << *Unit;

@@ -535,6 +535,9 @@ struct PipelineResult {
   bool CallersComplete = false;
   /// Shared source MedIR is ready; HighIR projection has not been requested.
   bool HighIRDeferred = false;
+  /// Native function selection and CFG pruning finished. A later source
+  /// failure leaves these graphs available without admitting partial MedIR.
+  bool LowIRReady = false;
   /// LowIR is ready; MedIR and everything after it have not been requested.
   bool MedIRDeferred = false;
   /// A graph-only view keeps the exact inputs for the call summaries MedIR

@@ -934,14 +934,12 @@ int neverd_prepare_function(neverd_session_t Sess, neverd_va_t FuncEntry) {
   return prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/true);
 }
 
-// A client can inspect the ordinary C view before supplying a missing call
-// contract. If that run refused MedIR, request just the original LowIR again.
-static bool prepareOriginalCalls(neverd_session_t Sess, neverd_va_t &Entry) {
-  auto &S = *toSession(Sess);
-  Entry = S.Img.ppc64GlobalEntry(Entry);
-  if (S.PipeRan && !S.PipeResult.Success && S.findLowFunc(Entry))
-    S.selectFunction(Entry);
-  return prepareFunction(Sess, Entry, Session::PipelineDepth::LowIR);
+static Session::PipelineDepth viewDepth(llvm::StringRef Stage) {
+  if (Stage == "cfg" || Stage == "low" || Stage == "call_sites")
+    return Session::PipelineDepth::LowIR;
+  if (Stage == "med" || Stage == "llvm" || Stage == "llvmc")
+    return Session::PipelineDepth::Analysis;
+  return Session::PipelineDepth::HighIR;
 }
 
 int neverd_forget_function_analysis(neverd_session_t Sess,
@@ -978,25 +976,16 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
   if (!S)
     return 0;
   const llvm::StringRef Stage = Representation ? Representation : "";
-  if (Stage == "call_sites")
-    return prepareOriginalCalls(Sess, FuncEntry);
   // The fast reader owns its interprocedural facts and page preparation.
   if (Stage == "fast" || Stage == "fast-local" || Stage == "fast-bounded")
     return 1;
-  if (Stage != "cfg" && Stage != "low" && Stage != "med" && Stage != "high" &&
-      Stage != "llvm" && Stage != "llvmc" && Stage != "source" &&
-      !sourceDialectFromKey(Stage)) {
+  if (Stage != "cfg" && Stage != "call_sites" && Stage != "low" &&
+      Stage != "med" && Stage != "high" && Stage != "llvm" &&
+      Stage != "llvmc" && Stage != "source" && !sourceDialectFromKey(Stage)) {
     S->setError("invalid function view");
     return 0;
   }
-  // The control-flow graph reads LowIR alone; the other IR views share the
-  // analysis the source views take before HighIR.
-  return prepareFunction(Sess, FuncEntry,
-                         Stage == "cfg" ? Session::PipelineDepth::LowIR
-                         : Stage == "low" || Stage == "med" ||
-                                 Stage == "llvm" || Stage == "llvmc"
-                             ? Session::PipelineDepth::Analysis
-                             : Session::PipelineDepth::HighIR);
+  return prepareFunction(Sess, FuncEntry, viewDepth(Stage));
 }
 
 static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
@@ -1920,7 +1909,7 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
                      size_t Limit, std::optional<SourceDialect> Dialect) {
   auto &S = *toSession(Sess);
   assert((Stage == "llvmc" || Dialect) && "an unoffered view reached a page");
-  if (!prepareFunction(Sess, Entry, /*NeedHighIR=*/Stage != "llvmc"))
+  if (!prepareFunction(Sess, Entry, viewDepth(Stage)))
     throw std::runtime_error(S.LastError);
   (void)S.synchronizeFunctions();
   const Session::FunctionSource *Source = nullptr;
@@ -2053,7 +2042,7 @@ const char *neverd_ir_low(neverd_session_t Sess, neverd_va_t FuncEntry) {
   auto *S = toSession(Sess);
   S->clearError();
 
-  if (!prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/false))
+  if (!prepareFunction(Sess, FuncEntry, viewDepth("low")))
     return dupStr(std::string());
 
   if (S->PipeResult.EVM)
@@ -2508,9 +2497,9 @@ const char *neverd_ir_view_ex_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       requirePrecallImage(S->Img);
     const bool OriginalMIPSCalls =
         isMIPS(S->Img.Arch) && !Options.CallTypes.empty();
-    if (!(OriginalMIPSCalls
-              ? prepareOriginalCalls(Sess, FuncEntry)
-              : prepareFunction(Sess, FuncEntry, Stage != "llvmc")))
+    if (!prepareFunction(Sess, FuncEntry,
+                         OriginalMIPSCalls ? Session::PipelineDepth::LowIR
+                                           : viewDepth(Stage)))
       return nullptr;
     if (S->PipeResult.EVM || S->PipeResult.SBF)
       throw std::invalid_argument("source transformations require native code");
@@ -2556,7 +2545,7 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
     // A missing prototype can itself prevent either C view from being built.
     // Expose the original occurrence from LowIR so that it can be typed.
     if (Stage == "call_sites") {
-      if (!prepareOriginalCalls(Sess, FuncEntry))
+      if (!prepareFunction(Sess, FuncEntry, viewDepth(Stage)))
         return nullptr;
       const LowFunc *Low = S->findLowFunc(FuncEntry);
       if (!Low) {
@@ -2610,7 +2599,7 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       Result["mapping_status"] = "unsupported_representation";
       return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
     }
-    if (!prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/Stage == "high"))
+    if (!prepareFunction(Sess, FuncEntry, viewDepth(Stage)))
       return nullptr;
     if (S->PipeResult.EVM || S->PipeResult.SBF) {
       Result["mapping_status"] = "unsupported_architecture";
