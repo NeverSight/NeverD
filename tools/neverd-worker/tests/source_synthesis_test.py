@@ -126,7 +126,7 @@ def signed_weight_fields_elf():
         f"(((x ^ y ^ z) & {positive}U) - ((x ^ y ^ z) & {negative}U))")
 
 
-def sliced_product_elf():
+def sliced_product_elf(*, staggered=False):
     # System V x64: split each input at bit 11. Only the all-high
     # product disappears (33 trailing zeroes in a 32-bit result).
     low = ("89f8 25ff070000", "89f1 81e1ff070000", "4189d0 4181e0ff070000")
@@ -138,9 +138,17 @@ def sliced_product_elf():
         code.extend(bytes.fromhex("0fafc1 410fafc0"))
         if digits:
             code.extend(bytes.fromhex("c1e0"))
-            code.append(11 * digits.bit_count())
+            shift = 11 * digits.bit_count()
+            if staggered:
+                shift -= {3: 1, 5: 2}.get(digits, 0)
+            code.append(shift)
         code.extend(bytes.fromhex("4101c1"))
     code.extend(bytes.fromhex("4489c8 c3"))
+    if staggered:
+        # Two double-high terms have 1/2 and 1/4 of their full weight.
+        # Their discarded portions still affect the 32-bit result.
+        return elf(code), ("x*y*z - ((x&2047U)*(y>>11)*(z>>11) << 21)"
+                           " - (3U*(x>>11)*(y&2047U)*(z>>11) << 20)")
     return elf(code), "x*y*z"
 
 
@@ -1029,6 +1037,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
             assert code.count("*") < int(kind.rsplit("-", 1)[1]) // 2, text
         elif kind.startswith("residue-"):
             assert "*" not in code and "<<" not in code, text
+        elif kind == "staggered-product":
+            assert code.count("*") <= 7 and ">>" in code, text
         elif kind == "sliced-product":
             assert code.count("*") == 2 and "&" not in code and ">>" not in code, text
         elif kind == "sparse-weight-fields":
@@ -1097,6 +1107,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
                                   "mixed-weight-fields", "signed-weight-fields",
                                   "sparse-weight-fields"):
                         assert code.count("&") >= 3, ordinary
+                    elif kind == "staggered-product":
+                        assert code.count("*") > 7, ordinary
                     elif kind == "sliced-product":
                         assert code.count("*") > 2, ordinary
                     elif kind == "masked":
@@ -1284,6 +1296,7 @@ if __name__ == "__main__":
             ("mixed-weight-fields", *mixed_weight_fields_elf()),
             ("signed-weight-fields", *signed_weight_fields_elf()),
             ("sliced-product", *sliced_product_elf()),
+            ("staggered-product", *sliced_product_elf(staggered=True)),
             ("sparse-weight-fields", *sparse_weight_fields_elf()),
             ("frame", frame_elf(), "2U*z-x"),
             ("weighted", weighted_elf(), f"37U*((x^y)&{WEIGHTED_UNION}U)+z"),

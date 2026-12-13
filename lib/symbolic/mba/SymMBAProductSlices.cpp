@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <cstddef>
+#include <iterator>
 #include <map>
 #include <utility>
 
@@ -155,18 +157,196 @@ struct SliceSum {
   llvm::DenseMap<uint32_t, Slice> Views{0};
   unsigned Products = 0;
   bool Split = false;
-  SymRef Unaligned = {};
-  unsigned Gap = 0;
 
-  // One misplaced cell or prematurely clipped sum need not block the
-  // remaining products. Align T by d bits, and retain (1 - 2^d) * T.
-  // This is exact even though powers of two have no modular inverse.
+  // Each misplaced term T contributes 2^d*T to the aligned sum and
+  // (1-2^d)*T at its original precision. Keep the sparse expansion of
+  // a single unscaled product when it can absorb a coefficient later.
+  struct Part {
+    Weight *Target;
+    unsigned Shift;
+    bool Negative;
+  };
+  struct Correction {
+    SymRef Term;
+    unsigned Gap;
+    unsigned Right = 0, Zeros = 0;
+    size_t Begin = 0, End = 0;
+  };
+  llvm::SmallVector<Correction, 2> Corrections;
+  llvm::SmallVector<Part, 4> Parts;
+  bool Track = false; // Record a single product, not a sum inside a wrap.
+
   bool align(SymRef Term, unsigned Distance) {
-    if (Unaligned)
+    if (Bytes < sizeof(Correction))
       return false;
-    Unaligned = Term;
-    Gap = Distance;
+    Bytes -= sizeof(Correction);
+    Corrections.push_back({Term, Distance});
     return true;
+  }
+
+  // Share a repeated factor without distributing additions inside
+  // a digit. Each descent removes one factor of every selected term.
+  SymRef factor(SymRef E, unsigned Depth = 0) {
+    if (Ctx.op(E) != SymOp::Add || Depth == limits::kMaxSliceProductFactors ||
+        Ctx.numOperands(E) > limits::kStructuralFactorMaxTerms)
+      return E;
+    const auto Terms = Ctx.operands(E);
+    llvm::SmallVector<SymRef, limits::kStructuralFactorMaxEdges> Keys;
+    for (auto T : Terms) {
+      if (Ctx.op(T) != SymOp::Mul)
+        continue;
+      auto Factors = Ctx.operands(T);
+      if (Factors.size() > 1 + limits::kMaxSliceProductFactors ||
+          Keys.size() + Factors.size() > limits::kStructuralFactorMaxEdges)
+        return E;
+      if (Ctx.isConst(Factors.front()))
+        Factors = Factors.drop_front();
+      std::unique_copy(Factors.begin(), Factors.end(),
+                       std::back_inserter(Keys));
+    }
+    const size_t Edges = Keys.size() + Terms.size();
+    if (!Budget.canConsume(3 * Edges) || Bytes < 3 * Edges * sizeof(SymRef))
+      return E;
+    Budget.consume(3 * Edges);
+    Bytes -= 3 * Edges * sizeof(SymRef);
+    llvm::sort(Keys);
+    SymRef Best, Prev;
+    unsigned Max = 1, Count = 0;
+    for (auto V : Keys) {
+      Count = V == Prev ? Count + 1 : 1;
+      Prev = V;
+      if (Count > Max || (Count == Max && Best &&
+                          readingCost(Ctx, V) > readingCost(Ctx, Best))) {
+        Best = V;
+        Max = Count;
+      }
+    }
+    if (!Best)
+      return E;
+    llvm::SmallVector<SymRef, 8> Rest, Quotients;
+    for (auto T : llvm::to_vector(Terms)) {
+      auto F =
+          Ctx.op(T) == SymOp::Mul ? Ctx.operands(T) : llvm::ArrayRef<SymRef>();
+      auto It = llvm::find(F, Best);
+      if (It == F.end()) {
+        Rest.push_back(T);
+        continue;
+      }
+      auto Q = llvm::to_vector(F);
+      Q.erase(Q.begin() + (It - F.begin()));
+      Quotients.push_back(Ctx.mkMul(Q));
+    }
+    if (Rest.size() > 1) {
+      auto Other = factor(Ctx.mkAdd(Rest), Depth + 1);
+      Rest.assign(1, Other);
+    }
+    Rest.push_back(Ctx.mkMul(Best, factor(Ctx.mkAdd(Quotients), Depth + 1)));
+    auto R = Ctx.mkAdd(Rest);
+    return readingScore(Ctx, R) < readingScore(Ctx, E) ? R : E;
+  }
+
+  // Only parity is observable at the top bit of a scaled product.
+  // A closed digit square need not be expanded into its suffixes.
+  SymRef factorOriginal(llvm::SmallVectorImpl<SymRef> &Terms) {
+    for (auto &T : Terms) {
+      if (Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) < 3 ||
+          Ctx.numOperands(T) > 1 + limits::kMaxSliceProductFactors)
+        continue;
+      const auto Scale = Ctx.operand(T, 0);
+      if (Ctx.isConst(Scale) && Budget.canConsume(Words + Ctx.numOperands(T))) {
+        Budget.consume(Words + Ctx.numOperands(T));
+        if (Ctx.constValue(Scale).isSignMask()) {
+          auto V = llvm::to_vector(Ctx.operands(T));
+          V.erase(std::unique(V.begin(), V.end()), V.end());
+          T = Ctx.mkMul(V);
+        }
+      }
+    }
+    return factor(Ctx.mkAdd(Terms));
+  }
+
+  // The residual still observes the original wrap. Read a contiguous
+  // digit directly when the shift contributes neither padding nor
+  // sign fill, without revisiting the surrounding product solver.
+  SymRef compactProduct(SymRef Term) {
+    llvm::SmallVector<SymRef, 1 + limits::kMaxSliceProductFactors> Values;
+    const auto N = Ctx.numOperands(Term);
+    for (unsigned I = 0; I < N; ++I) {
+      const auto V = Ctx.operand(Term, I);
+      const auto Op = Ctx.op(V);
+      if (Op != SymOp::Extract && Op != SymOp::AShr && Op != SymOp::LShr)
+        continue;
+      const auto F = Views.lookup(V.index());
+      if (!F.Word || !Ctx.isVar(F.Word) || F.Signed || !F.Right ||
+          F.Begin != F.Right || Ctx.operand(V, 0) == F.Word)
+        continue;
+      if (Values.empty()) {
+        if (!Budget.consume(N))
+          return {};
+        auto Ops = Ctx.operands(Term);
+        Values.assign(Ops.begin(), Ops.end());
+      }
+      auto Part = Ctx.mkExtract(F.Word, F.Begin, F.End - F.Begin);
+      Values[I] = Ctx.mkZExtOrTrunc(Part, Ctx.width(V));
+    }
+    return Values.empty() ? Term : Ctx.mkMul(Values);
+  }
+
+  SymRef compact(SymRef Term) {
+    if (Ctx.numOperands(Term) != 2 || !Ctx.isConst(Ctx.operand(Term, 0)))
+      return compactProduct(Term);
+    auto Ext = Ctx.operand(Term, 1);
+    if (Ctx.op(Ext) != SymOp::ZExt && Ctx.op(Ext) != SymOp::SExt)
+      return Term;
+    auto Body = Ctx.operand(Ext, 0);
+    SymRef Result;
+    if (Ctx.op(Body) == SymOp::Mul)
+      Result = compactProduct(Body);
+    else {
+      auto Terms = llvm::to_vector(Ctx.operands(Body));
+      for (auto &T : Terms) {
+        T = compactProduct(T);
+        if (!T)
+          return {};
+      }
+      Result = factor(Ctx.mkAdd(Terms));
+    }
+    if (!Result)
+      return {};
+    if (Result == Body)
+      return Term;
+    return Ctx.mkMul(Ctx.operand(Term, 0), Ctx.rebuild(Ext, {Result}));
+  }
+
+  // Like terms may have been collected *before* alignment. Move an
+  // outstanding leading coefficient D back onto its original digit
+  // product P by subtracting D times the complete expansion of 2^r*P.
+  // Secondary terms (including sign fill) must move with it.
+  SymRef residual(Correction C, bool Merge) {
+    auto T = C.Term;
+    if (!Budget.consume(Words + Ctx.numOperands(T)))
+      return {};
+    auto Delta =
+        llvm::APInt(Width, 1) - llvm::APInt::getOneBitSet(Width, C.Gap);
+    if (!Merge || C.Begin == C.End || Parts[C.Begin].Target->Units.isZero())
+      return Ctx.mkMul(Ctx.mkConst(Delta), T);
+    if (!Budget.consume(Words * (3 + C.End - C.Begin)))
+      return {};
+    const auto D = Parts[C.Begin].Target->value(Width);
+    for (auto [A, Shift, Negative] :
+         llvm::ArrayRef(Parts).slice(C.Begin, C.End - C.Begin))
+      if (!A->accumulate(D, Shift, !Negative, Width, Budget))
+        return {};
+    auto Args = Ctx.operands(T);
+    if (Ctx.isConst(Args.front())) {
+      auto K = Ctx.constValue(Args.front());
+      Delta = K - K.shl(C.Gap);
+      Args = Args.drop_front();
+    }
+    Delta += D.shl(C.Right);
+    auto Values = llvm::to_vector(Args);
+    Values.push_back(Ctx.mkConst(Delta));
+    return Ctx.mkMul(Values);
   }
 
   bool expand(llvm::ArrayRef<Slice> Fields, const llvm::APInt &Scale,
@@ -190,6 +370,12 @@ struct SliceSum {
         Bytes -= Cost;
         It = Coefficients.emplace_hint(It, std::move(Sorted),
                                        Weight{llvm::APInt(1, 0), 0});
+      }
+      if (Track) {
+        if (Bytes < sizeof(Part))
+          return false;
+        Bytes -= sizeof(Part);
+        Parts.push_back({&It->second, Power, Negative});
       }
       return It->second.accumulate(Scale, Power, Negative, Width, Budget);
     }
@@ -219,7 +405,7 @@ struct SliceSum {
   }
 
   bool add(SymRef Term, unsigned Outer = 0,
-           const llvm::APInt *Multiplier = nullptr) {
+           const llvm::APInt *Multiplier = nullptr, bool SingleCell = false) {
     // A shift of an already truncated product can leave a redundant
     // high mask around the entire term.
     if (Ctx.op(Term) == SymOp::And) {
@@ -262,10 +448,12 @@ struct SliceSum {
       if (Precision < Width - Shift) {
         if (!Precision || !align(Term, Width - Shift - Precision))
           return false;
+        SingleCell =
+            Ctx.op(Body) == SymOp::Mul && !Ctx.isConst(Ctx.operand(Body, 0));
         Shift = Width - Precision;
       }
       if (Ctx.op(Body) == SymOp::Mul)
-        return add(Body, Shift, Odd);
+        return add(Body, Shift, Odd, SingleCell);
       if (Ctx.op(Body) != SymOp::Add)
         return false;
       const auto Children = Ctx.operands(Body);
@@ -317,8 +505,13 @@ struct SliceSum {
       Fields.push_back(F);
     }
     if (Right > Zeros) {
-      if (Outer || !align(Term, Right - Zeros))
+      if (Outer ||
+          llvm::any_of(
+              Fields,
+              [&](const Slice &F) { return Ctx.op(F.Word) == SymOp::Mul; }) ||
+          !align(Term, Right - Zeros))
         return false;
+      SingleCell = true;
       Zeros = Right;
     }
     // Divide once, not once per occurrence of a shared field. The quotient
@@ -345,7 +538,20 @@ struct SliceSum {
           return false;
       }
     }
-    return expand(Fields, Scale, Power, Zeros, false);
+    // No inner coefficient or spare power may be hidden in the
+    // transfer matrix. In this case its first column has unit weight.
+    Track = SingleCell && !Power;
+    const auto Start = Parts.size();
+    if (!expand(Fields, Scale, Power, Zeros, false))
+      return false;
+    if (Track) {
+      auto &C = Corrections.back();
+      C.Right = Right;
+      C.Zeros = Zeros;
+      C.Begin = Start;
+      C.End = Parts.size();
+    }
+    return true;
   }
 };
 
@@ -366,13 +572,33 @@ bool mayHaveSlices(const SymContext &Ctx, SymRef Term) {
     if (Low & 1)
       return false;
     auto Body = Ops.front();
-    // The low limb often rules out an isolated short residue. Allow
-    // a grouped sum to contribute an aligned part and one correction.
+    // A short grouped sum can still contribute with a correction.
     const unsigned Live = Low ? Ctx.width(Term) - std::countr_zero(Low) : 0;
     if (Ctx.op(Body) == SymOp::ZExt || Ctx.op(Body) == SymOp::SExt) {
       Body = Ctx.operand(Body, 0);
-      if (Ctx.width(Body) < Live && Ctx.op(Body) != SymOp::Add)
-        return false;
+      if (Ctx.width(Body) < Live && Ctx.op(Body) != SymOp::Add) {
+        // For an isolated short product, require a complete high digit
+        // and no nested coefficient. Otherwise leave the narrow domain
+        // to the ordinary walk.
+        if (Ctx.op(Body) != SymOp::Mul ||
+            Ctx.numOperands(Body) > limits::kMaxSliceProductFactors)
+          return false;
+        const auto Start = Ctx.width(Term) - Ctx.width(Body);
+        bool High = false;
+        for (auto F : Ctx.operands(Body)) {
+          if (Ctx.op(F) != SymOp::Extract)
+            return false;
+          auto Src = Ctx.operand(F, 0);
+          if (Ctx.op(Src) == SymOp::AShr || Ctx.op(Src) == SymOp::LShr) {
+            if (!Ctx.isConst(Ctx.operand(Src, 1)))
+              return false;
+            High |= Ctx.constWords(Ctx.operand(Src, 1)).front() == Start;
+          } else
+            High |= Ctx.node(F).Aux == Start;
+        }
+        if (!High)
+          return false;
+      }
     } else if (Ctx.op(Body) == SymOp::And && Ctx.numOperands(Body) == 2 &&
                Ctx.isConst(Ctx.operand(Body, 0))) {
       const auto Mask = Ctx.constWords(Ctx.operand(Body, 0)).front();
@@ -439,16 +665,25 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   return Args.empty() ? Root : Ctx.mkMul(Args);
 }
 
-bool directProduct(const SymContext &Ctx, SymRef R) {
+bool directProduct(const SymContext &Ctx, SymRef R, bool Digits = false) {
   auto Simple = [&](SymRef V) { return Ctx.isConst(V) || Ctx.isVar(V); };
   auto Word = [&](SymRef V) {
     if (Ctx.op(V) == SymOp::ZExt || Ctx.op(V) == SymOp::SExt) {
       auto Low = Ctx.operand(V, 0);
-      return Ctx.op(Low) == SymOp::Mul &&
-             Ctx.numOperands(Low) <= limits::kMaxSliceProductFactors &&
-             llvm::all_of(Ctx.operands(Low), [&](SymRef F) {
-               return Ctx.op(F) == SymOp::Extract && Simple(Ctx.operand(F, 0));
-             });
+      auto Digit = [&](SymRef F) {
+        return Ctx.op(F) == SymOp::Extract && Simple(Ctx.operand(F, 0));
+      };
+      auto Product = [&](SymRef M) {
+        return Ctx.op(M) == SymOp::Mul &&
+               Ctx.numOperands(M) <= limits::kMaxSliceProductFactors &&
+               llvm::all_of(Ctx.operands(M), Digit);
+      };
+      return Product(Low) ||
+             (Digits &&
+              (Digit(Low) ||
+               (Ctx.op(Low) == SymOp::Add &&
+                Ctx.numOperands(Low) <= limits::kMaxPolynomialCofactorTerms &&
+                llvm::all_of(Ctx.operands(Low), Product))));
     }
     return Simple(V) ||
            ((isBitwise(Ctx.op(V)) || Ctx.op(V) == SymOp::Add) &&
@@ -477,11 +712,39 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
   if (Terms.size() > limits::kMaxPolynomialCofactorTerms)
     return Root;
   // One masked residue mixed into unrelated arithmetic cannot telescope.
-  unsigned Partial = 0;
-  for (auto T : Terms)
-    if (mayHaveSlices(Ctx, T) && ++Partial == 2)
-      break;
-  if (Partial < 2)
+  std::bitset<limits::kMaxPolynomialCofactorTerms> Partial;
+  SymRef SharedScale;
+  for (auto [I, V] : llvm::enumerate(Terms)) {
+    auto T = V;
+    if (mayHaveSlices(Ctx, T)) {
+      Partial.set(I);
+      continue;
+    }
+    // An isolated narrow product with a nontrivial coefficient needs
+    // its own walk. A pure shift can stay outside the recovered terms;
+    // a coefficient common to the entire sum can still be factored.
+    SymRef Scale;
+    if (Ctx.op(T) == SymOp::Mul && Ctx.numOperands(T) == 2 &&
+        Ctx.isConst(Ctx.operand(T, 0))) {
+      Scale = Ctx.operand(T, 0);
+      T = Ctx.operand(T, 1);
+    }
+    if ((Ctx.op(T) == SymOp::ZExt || Ctx.op(T) == SymOp::SExt) &&
+        Ctx.op(Ctx.operand(T, 0)) == SymOp::Mul) {
+      if (!Scale)
+        return Root;
+      const auto Limb = Ctx.constWords(Scale).front();
+      if (Limb && !std::has_single_bit(Limb)) {
+        if (SharedScale && SharedScale != Scale)
+          return Root;
+        SharedScale = Scale;
+      }
+    }
+  }
+  if (Partial.count() < 2 ||
+      (SharedScale && !llvm::all_of(Terms, [&](SymRef T) {
+         return Ctx.op(T) == SymOp::Mul && Ctx.operand(T, 0) == SharedScale;
+       })))
     return Root;
   const auto MaxBytes = Opts.MaxTableBytes;
   const size_t Storage = 2 * Terms.size() * sizeof(SymRef);
@@ -491,14 +754,63 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
   const auto Words = llvm::APInt::getNumWords(Width);
   SliceSum Sum{Ctx, Budget, MaxBytes - Storage, Width, Words, {}, {}};
   llvm::SmallVector<SymRef, 8> Result;
-  for (auto T : llvm::to_vector(Terms)) {
-    if (!mayHaveSlices(Ctx, T))
+  auto Originals = llvm::to_vector(Terms);
+  bool Tightened = false;
+  for (auto [I, T] : llvm::enumerate(Originals)) {
+    if (!Partial[I]) {
       Result.push_back(T);
-    else if (!Sum.add(T))
+      continue;
+    }
+    const auto Count = Sum.Corrections.size();
+    if (!Sum.add(T))
       return Root;
+    if (Sum.Corrections.size() != Count) {
+      auto &Fix = Sum.Corrections.back();
+      auto Compact = Sum.compact(Fix.Term);
+      if (!Compact)
+        return Root;
+      if (Compact != Fix.Term) {
+        T = Fix.Term = Compact;
+        Tightened = true;
+      }
+    }
   }
   if (!Sum.Split)
     return Root;
+  const bool HasCorrections = !Sum.Corrections.empty();
+  const bool Several = Sum.Corrections.size() > 1;
+  const bool Direct =
+      HasCorrections && !Budget.unlimited() &&
+      llvm::all_of(Result, [&](SymRef V) { return directProduct(Ctx, V); }) &&
+      llvm::all_of(Sum.Views, [&](const auto &Entry) {
+        auto W = Entry.second.Word;
+        if (auto Wide = Sum.Widened.lookup(W.index()))
+          W = Wide;
+        return Ctx.op(W) != SymOp::Mul && directProduct(Ctx, W);
+      });
+  auto Better = [&](SymRef F, SymRef V) {
+    return readingScore(Ctx, F) < readingScore(Ctx, V);
+  };
+  auto Finish = [&](SymRef Candidate) {
+    if (!Better(Candidate, Root))
+      return Root;
+    Complete = true;
+    return Candidate;
+  };
+  // Transfer low columns first: a secondary term can affect the
+  // leading coefficient of a later, higher digit.
+  if (Several) {
+    if (!Budget.consume(Sum.Corrections.size()))
+      return Root;
+    llvm::sort(Sum.Corrections,
+               [](const auto &A, const auto &B) { return A.Zeros < B.Zeros; });
+    for (auto C : Sum.Corrections) {
+      auto R = Sum.residual(C, true);
+      if (!R)
+        return Root;
+      Result.push_back(R);
+    }
+  }
   // A suffix brings known zeroes to the product. Ignore coefficients
   // that vanish modulo its remaining precision. A genuine imbalance
   // survives as a masked correction, never as a guessed cancellation.
@@ -514,7 +826,13 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     if (Scale.Shift + Scale.Units.countr_zero() >= Live)
       Scale.Units.clearAllBits();
     else if (++Kept > Sum.Products)
+      return Direct ? Finish(Sum.factorOriginal(Originals)) : Root;
+  }
+  if (HasCorrections && !Several) {
+    auto R = Sum.residual(Sum.Corrections.front(), false);
+    if (!R)
       return Root;
+    Result.push_back(R);
   }
   for (const auto &[Key, Scale] : Sum.Coefficients) {
     if (Scale.Units.isZero())
@@ -540,23 +858,33 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     }
     Result.push_back(Ctx.mkMul(Factors));
   }
-  if (Sum.Unaligned) {
-    if (!Budget.consume(Words + Ctx.numOperands(Sum.Unaligned)))
-      return Root;
-    auto Delta =
-        llvm::APInt(Width, 1) - llvm::APInt::getOneBitSet(Width, Sum.Gap);
-    Result.push_back(Ctx.mkMul(Ctx.mkConst(Delta), Sum.Unaligned));
+  auto Candidate = Result.empty() ? Ctx.mkZero(Width) : Ctx.mkAdd(Result);
+  // Reopening all residuals would distribute the same masked words
+  // again. Share literal factors without crossing a field boundary.
+  if (Direct && Several) {
+    Candidate = Sum.factor(Candidate);
+    if (Kept + Sum.Corrections.size() >= Originals.size() ||
+        !Better(Candidate, Root)) {
+      auto Other = Sum.factorOriginal(Originals);
+      if (Better(Other, Candidate))
+        Candidate = Other;
+    }
+    return Finish(Candidate);
   }
-  const auto Candidate = Result.empty() ? Ctx.mkZero(Width) : Ctx.mkAdd(Result);
-  if (readingScore(Ctx, Candidate) >= readingScore(Ctx, Root))
+  if (Tightened) {
+    const auto Compact = Ctx.mkAdd(Originals);
+    if (Better(Compact, Candidate)) {
+      Candidate = Compact;
+      Result.assign(Originals.begin(), Originals.end());
+    }
+  }
+  if (!Better(Candidate, Root))
     return Root;
-  // A free product, or a product of direct word operations, has no
-  // nested field arithmetic left. Factor the native sum once instead of
-  // expanding its freshly recovered masks a second time. Compound
-  // carriers and unrestricted requests keep the ordinary deep walk.
   Complete = !Budget.unlimited() && llvm::all_of(Result, [&](SymRef R) {
-    return directProduct(Ctx, R);
+    return directProduct(Ctx, R, HasCorrections);
   });
+  if (Complete && HasCorrections)
+    return Sum.factor(Candidate);
   if (Complete && Width <= 64 && Ctx.op(Candidate) == SymOp::Add) {
     SolveReport Rep;
     auto Factored = solveArithmetic(Ctx, Candidate, Opts, Budget, Rep);
