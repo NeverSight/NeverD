@@ -25,7 +25,7 @@ QWidget#titleBar[active="false"] QMenuBar { color: ${TitleBarInactiveText}; }
    back. */
 QMenu { color: ${MenuText}; border: 1px native; padding: 4px; }
 QToolBar { background: ${ToolBar}; border: none; spacing: 1px; padding: 2px 4px; }
-QToolBar#focusToolbar { background: transparent; padding: 0; }
+QToolBar#focusToolbar, QToolBar#queryCommands { background: transparent; padding: 0; }
 /* The style draws a toolbar's separator as a hairline in this room. */
 QToolBar::separator { width: 1px; margin: 0 4px; }
 QToolBar::handle:horizontal { image: url(:/neverd/icons/grip_vertical-${Mode}.svg); width: 6px; margin: 0 2px; }
@@ -34,7 +34,7 @@ QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.sv
    frames it while it has focus, which it takes only from the keyboard. */
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
 /* Keep the funnel within the height of the chooser's status line. */
-QToolButton#chooserFilterToggle { padding: 0; }
+QToolButton#chooserFilterToggle, QToolBar#queryCommands QToolButton#qt_toolbar_ext_button { padding: 0; }
 QToolButton:pressed, QToolButton:checked { color: ${ToolButtonCheckedText}; }
 QToolButton::menu-indicator { image: none; width: 0; }
 /* A button with a list beside its command, as Back lists its stops, opens the

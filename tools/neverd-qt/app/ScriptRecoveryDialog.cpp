@@ -74,7 +74,9 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
         Path->setText(Folder);
     });
   }
-  Inputs->addRow(tr("&Artifact"), FileRow);
+  auto *ArtifactLabel = new QLabel(tr("&Artifact"), this);
+  ArtifactLabel->setBuddy(Path);
+  Inputs->addRow(ArtifactLabel, FileRow);
   Profile = new QComboBox(this);
   Profile->setObjectName(Prefix + QStringLiteral("Profile"));
   Profile->addItem(tr("Detect from artifact"), "auto");

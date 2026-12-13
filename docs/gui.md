@@ -2140,9 +2140,13 @@ typeface and size. Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
-functions and strings queries. **Import queries…** adds query definitions from
-a versioned JSON file, and **Remove group** removes all queries belonging to
-the selected imported group. Address-based queries use the current address.
+functions and strings queries. Each row shows the query name, with its group
+and kind at the other end when space permits. Hover for the full details.
+As the pane narrows, the toolbar shows just the icons, then moves commands
+that no longer fit into its overflow menu. **Import queries…** adds query
+definitions from a versioned JSON file.
+**Remove group** applies only to imported groups and removes all queries in
+the selected group. Address-based queries use the current address.
 These definitions describe read-only analysis operations; they cannot run
 scripts or register arbitrary engine operations. See the manifest schema in the
 [worker protocol](../tools/neverd-worker/PROTOCOL.md#declarative-contribution-manifests).
@@ -2335,7 +2339,11 @@ Filter by name, ID or path. If nothing matches, the previous details
 disappear and commands for that plugin are unavailable. Import remains
 available. Clear the filter to return to the last visible plugin, if it
 is still installed.
-The manager keeps requested settings separate from NPH activation state.
+
+The details pane shows the version and ID beside the plugin name. Compare
+**Enabled on startup** with **Activation** to see whether the requested
+setting matches the current state. Any diagnostic follows these fields.
+The full manifest path remains selectable, even when it wraps.
 Commands and task history are grouped by plugin name and stable ID. Context
 menu settings choose direct actions with optional icons or a Plugins submenu.
 The task pane starts hidden and opens on invocation. Providers run outside the

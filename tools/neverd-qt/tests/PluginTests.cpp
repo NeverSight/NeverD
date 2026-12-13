@@ -37,6 +37,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QGraphicsView>
+#include <QHeaderView>
 #include <QImage>
 #include <QJsonDocument>
 #include <QLabel>
@@ -422,8 +423,12 @@ raise SystemExit(run(handler))
     auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
     auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
     QVERIFY(filter && details && remove && location && toggle && retry);
+    QVERIFY(!list->header()->stretchLastSection());
     const auto initial = details->toPlainText();
-    QVERIFY(!initial.isEmpty());
+    QVERIFY(initial.contains(manifest));
+    QVERIFY(initial.contains("workbench-explorer"));
+    QVERIFY(initial.contains("Enabled on startup: Yes"));
+    QVERIFY(initial.contains("Activation: Active"));
     QVERIFY(remove->isEnabled() && location->isEnabled() &&
             toggle->isEnabled());
     filter->setText("no_such_plugin_123");
@@ -444,6 +449,8 @@ raise SystemExit(run(handler))
     QTRY_VERIFY(!pane.jobs().retiring("workbench-explorer"));
     QCOMPARE(list->topLevelItem(0)->text(2), QStringLiteral("No"));
     QCOMPARE(list->topLevelItem(0)->text(3), QStringLiteral("Inactive"));
+    QVERIFY(details->toPlainText().contains("Enabled on startup: No"));
+    QVERIFY(details->toPlainText().contains("Activation: Inactive"));
     QVERIFY(!QSettings()
                  .value("guiPlugins/enabled/workbench-explorer", true)
                  .toBool());

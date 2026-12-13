@@ -281,6 +281,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 
 **Leave room for the user's work.**
 - Judge an empty editor in the full window. When a separate startup dialog and the toolbar already offer Open, leave the canvas clear instead of repeating a logo, a primary button and help links. Check that keyboard and file drop still work.
+- In a shallow dock, try one row per item before adding a scrollbar. Let a descriptive hint yield to the name in a narrow pane. Keep the full text available on hover and to screen readers, and put commands that do not fit into an overflow menu.
 - Shorten repetitive missing values in the view, not in the data. A dash can stand for an unassigned key if the full term is still readable on hover, searchable and available to a screen reader.
 
 **Judge on the user's screen.**

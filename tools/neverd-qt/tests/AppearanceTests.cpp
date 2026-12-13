@@ -25,6 +25,7 @@
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
+#include "ScriptRecoveryDialog.h"
 #include "Session.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
@@ -198,6 +199,22 @@ private slots:
       }
       if (normal)
         QVERIFY(contrast(down, bar) > contrast(hover, bar));
+    }
+  }
+
+  void scriptArtifactMnemonicTargetsThePath() {
+    for (auto language : {ScriptLanguage::Lua, ScriptLanguage::Python}) {
+      ScriptRecoveryDialog dialog(QString{}, nullptr, language);
+      auto *path = dialog.findChild<QLineEdit *>(
+          language == ScriptLanguage::Lua ? "luaPath" : "pythonPath");
+      QVERIFY(path);
+      const auto labels = dialog.findChildren<QLabel *>();
+      const auto artifact =
+          std::find_if(labels.cbegin(), labels.cend(), [](const QLabel *label) {
+            return label->text() == ScriptRecoveryDialog::tr("&Artifact");
+          });
+      QVERIFY(artifact != labels.cend());
+      QCOMPARE((*artifact)->buddy(), path);
     }
   }
 

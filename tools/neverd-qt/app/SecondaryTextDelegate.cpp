@@ -1,6 +1,7 @@
 #include "SecondaryTextDelegate.h"
 
 #include "../Config.h"
+#include "Theme.h"
 
 #include <QApplication>
 #include <QPainter>
@@ -8,16 +9,12 @@
 #include <utility>
 
 namespace neverd::gui {
-namespace {
-// The secondary text reads as a description of its item.
-constexpr qreal SecondaryOpacity = 0.6;
-} // namespace
-
 SecondaryTextDelegate::SecondaryTextDelegate(std::optional<QFont> font,
                                              QObject *parent,
-                                             SelectedHint selectedHint)
+                                             SelectedHint selectedHint,
+                                             Priority priority)
     : QStyledItemDelegate(parent), font_(std::move(font)),
-      selectedHint_(selectedHint) {}
+      selectedHint_(selectedHint), priority_(priority) {}
 
 void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
@@ -36,29 +33,40 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   const int right =
       item.rect.right() -
       ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryMargin;
-  // The item's own text elides before it reaches the secondary text.
-  const QRect text =
-      style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget);
+  // Measure from the leading edge, including the icon slot, in either
+  // direction.
+  const QRect text = QStyle::visualRect(
+      item.direction, item.rect,
+      style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget));
   const int room = std::max(
       0, right - width -
              ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap -
              text.left());
-  item.text =
-      QFontMetrics(item.font).elidedText(item.text, item.textElideMode, room);
+  // A query's source can give way to its title. Keyboard shortcuts
+  // and addresses, on the other hand, are useful even in a narrow list.
+  if (priority_ == Priority::Title &&
+      room < item.fontMetrics.horizontalAdvance(item.text)) {
+    style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
+    return;
+  }
+  item.text = item.fontMetrics.elidedText(item.text, item.textElideMode, room);
   style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
 
-  QColor color = item.palette.color(item.state & QStyle::State_Selected
-                                        ? QPalette::HighlightedText
-                                        : QPalette::Text);
-  if (!(item.state & QStyle::State_Selected) ||
-      selectedHint_ == SelectedHint::Dimmed)
-    color.setAlphaF(SecondaryOpacity);
+  // A fixed opacity on Text makes descriptions look disabled on light
+  // surfaces, particularly in high contrast.
+  QColor color = Theme::instance().chrome(QStringLiteral("SecondaryText"));
+  if (!(item.state & QStyle::State_Enabled))
+    color = item.palette.color(QPalette::Disabled, QPalette::Text);
+  else if ((item.state & QStyle::State_Selected) &&
+           selectedHint_ == SelectedHint::FullContrast)
+    color = item.palette.color(QPalette::HighlightedText);
   painter->save();
   painter->setFont(font);
   painter->setPen(color);
-  painter->drawText(
-      QRect(right - width + 1, item.rect.top(), width, item.rect.height()),
-      Qt::AlignRight | Qt::AlignVCenter, secondary);
+  const QRect hint(right - width + 1, item.rect.top(), width,
+                   item.rect.height());
+  painter->drawText(QStyle::visualRect(item.direction, item.rect, hint),
+                    Qt::AlignCenter, secondary);
   painter->restore();
 }
 
