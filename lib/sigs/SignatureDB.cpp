@@ -17,6 +17,7 @@
 #include "neverd/loader/ImageProfile.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/LinkerThunk.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/sigs/Limits.h"
 #include "neverd/sigs/PatternParser.h"
 #include "neverd/sigs/SignatureMatcher.h"
@@ -357,6 +358,13 @@ SignatureDB::treeDirectory(const BinaryImage &Img) {
 #include "SignatureFiles.def"
   default:
     break;
+  }
+  // The Linux EFI wrapper is not a Windows runtime, nor is vmlinux a
+  // user-space ELF. A compressed x86 boot payload has no linked text here.
+  if (isLinuxKernelTypeImage(Img)) {
+    if (Img.Arch != Arch::AArch64 && !Img.isELF())
+      return std::nullopt;
+    Format = TreeDirectoryLinuxKernel;
   }
   if (!Format || !Family)
     return std::nullopt;

@@ -4688,6 +4688,12 @@ stream's member list, or whose members cannot sit where they say
 (`layoutProblem`).
 
 Local Types uses the kernel's own metadata before any header library.
+The common arm64, x86-64 and i386 declarations come from
+`signatures/linux-kernel/LinuxKernel.h` when the signatures tree is present;
+source archives carry the same fallback. Use the same image classification
+for the separate `linux-kernel/<arch>/<bits>` signature tree. A matching
+byte pattern supplies a candidate only. Do not search a compressed x86
+boot payload for linked code or mix these patterns into user-space ELF/PE.
 For a recognized arm64 Linux Image, including GKI, search the loaded bytes
 once on demand for a unique bounded BTF stream. For linked arm64, x86-64
 and i386 kernels read the allocated .BTF section. A version string or an
