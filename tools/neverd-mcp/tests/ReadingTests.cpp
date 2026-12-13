@@ -17,6 +17,7 @@ using neverd::binmcp::test::require;
 using neverd::reading::readingView;
 
 namespace {
+constexpr const char *Image = "unsigned char g_A000_bytes[64];\n";
 constexpr const char *Function = R"(int32_t f(int64_t arg0) {
     _Alignas(16) struct frame_1000 {
         uint8_t gap0[8];
@@ -40,8 +41,8 @@ bool contains(const std::string &Text, const std::string &Part) {
 } // namespace
 
 MCP_TEST(AbbreviationsAreListedAndReversible) {
-  const auto View = readingView(Function);
-  require(View.Text.substr(0, View.Text.find('\n')) == "i32 f(i64 arg0) {",
+  const auto View = readingView(std::string(Image) + Function);
+  require(View.Text.starts_with(std::string(Image) + "i32 f(i64 arg0) {\n"),
           "types are abbreviated in a signature");
   require(contains(View.Text, "_Alignas(16) struct frame_1000 { u8 gap0[8]; "
                               "i64 s10; u32 s8; } stack_storage;"),
@@ -72,7 +73,8 @@ MCP_TEST(LiteralsAndCommentsKeepTheirText) {
 
 MCP_TEST(AnAddressReadWithTwoTypesIsDeclaredWithTheCommonerOne) {
   const auto View =
-      readingView("void f(void) {\n    t = *(int32_t "
+      readingView(std::string(Image) +
+                  "void f(void) {\n    t = *(int32_t "
                   "*)(uintptr_t)(&g_A000_bytes[4]);\n    u = *(uint32_t "
                   "*)(uintptr_t)(&g_A000_bytes[4]);\n    *(uint32_t "
                   "*)(uintptr_t)(&g_A000_bytes[4]) = 2;\n}\n");
@@ -85,6 +87,7 @@ MCP_TEST(AnAddressReadWithTwoTypesIsDeclaredWithTheCommonerOne) {
 
 MCP_TEST(AnAddressTakenAsAnIntegerIsNamed) {
   const auto View = readingView(
+      std::string(Image) +
       "void f(void) {\n    p = (uintptr_t)&g_A000_bytes[8];\n    q = "
       "(uintptr_t)(&g_A000_bytes[8]);\n    x = *(int64_t "
       "*)(uintptr_t)(&g_A000_bytes[16]);\n    r = (uintptr_t)&g_A000_bytes[16];"
@@ -98,8 +101,53 @@ MCP_TEST(AnAddressTakenAsAnIntegerIsNamed) {
           "an address only taken is a byte array: " + View.Legend);
 }
 
+MCP_TEST(AlignedImageBytesUseImageOffsetsAcrossPages) {
+  const std::string Head = "_Alignas(16) unsigned char g_1006_bytes[32];\n"
+                           "_Alignas(8) extern unsigned char g_2000_bytes[8];\n"
+                           "void f(void) {\n";
+  const std::string First = "    p = (uintptr_t)&g_1006_bytes[8];\n";
+  const std::string Last =
+      "    x = *(uint32_t *)(uintptr_t)(&g_1006_bytes[8]);\n"
+      "    q = (uintptr_t)&g_2000_bytes[3];\n}\n";
+  const auto Whole = Head + First + Last;
+  const auto Page = readingView(Last, Whole);
+  require(contains(readingView(First, Whole).Text, "(uptr)&g_1008;"),
+          "the global address excludes the six padding bytes");
+  require(contains(Page.Text, "x = g_1008;") &&
+              contains(Page.Legend, "u32 g_1008"),
+          "a later page and its legend name the same image address");
+  require(contains(Page.Text, "(uptr)&g_2003;"),
+          "aligned storage at an aligned base has no padding");
+}
+
+MCP_TEST(OnlyMappedImageBytesGetAnAddress) {
+  const std::string Text =
+      "_Alignas(4) unsigned char g_3002_bytes[8];\n"
+      "/* unsigned char g_4000_bytes[8]; */\n"
+      "#define g_5003_bytes ((unsigned char *)(uintptr_t)0x5003ULL)\n"
+      "unsigned char g_FFFFFFFFFFFFFFFE_bytes[4];\n"
+      "void f(void) {\n"
+      "    a = (uintptr_t)&g_3002_bytes[1];\n"
+      "    b = (uintptr_t)&g_3002_bytes[8];\n"
+      "    c = (uintptr_t)&g_4000_bytes[2];\n"
+      "    d = (uintptr_t)&g_3002_bytes[2];\n"
+      "    e = (uintptr_t)&g_5003_bytes[1];\n"
+      "    z = (uintptr_t)&g_FFFFFFFFFFFFFFFE_bytes[3];\n}\n";
+  const auto View = readingView(Text);
+  require(contains(View.Text, "&g_3002_bytes[1]") &&
+              contains(View.Text, "&g_3002_bytes[8]") &&
+              contains(View.Text, "&g_4000_bytes[2]"),
+          "padding, one-past and missing declarations keep their indices");
+  require(contains(View.Text, "&g_5003_bytes[1]") &&
+              contains(View.Text, "&g_FFFFFFFFFFFFFFFE_bytes[3]"),
+          "original image macros and overflowing offsets remain explicit");
+  require(contains(View.Text, "d = (uptr)&g_3002;"),
+          "the first mapped byte names the image base");
+}
+
 MCP_TEST(NamesTheTextAlreadyUsesAreNotReused) {
   const auto View = readingView(
+      std::string(Image) +
       "void f(int64_t i64) {\n    int32_t g_A004 = 0;\n    var_m8 = 1;\n"
       "    stack_storage.var_m8 = *(int32_t "
       "*)(uintptr_t)(&g_A000_bytes[4]);\n}\n");
