@@ -3235,6 +3235,52 @@ unguarded:
   EXPECT_TRUE(Broken.ValueDispatches.empty());
 }
 
+TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverADirectThumbCallee) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  auto Image =
+      loadStrippedSharedAssembly("called_recipe", R"(
+.syntax unified
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  .fnstart
+  push {r4, lr}
+  bl leaf
+  pop {r4, pc}
+  .word 0
+.type leaf,%function
+.thumb_func
+leaf:
+  movs r0, #2
+  bx lr
+  .cantunwind
+  .fnend
+)",
+                                 /*StripSections=*/false, /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const va_t First = clearThumbBit(Image->Entry);
+  const va_t Leaf = First + 12;
+  const auto *Recipe = Image->ExceptionMetadata.findFunction(Leaf);
+  ASSERT_NE(Recipe, nullptr);
+  ASSERT_EQ(Recipe->CodeRange.Begin, First);
+  ASSERT_EQ(Image->instructionModeAt(Leaf), InstructionMode::Thumb);
+  auto DetectsLeaf = [&]() {
+    Decoder Dec;
+    if (!Dec.init(*Image))
+      return false;
+    return llvm::any_of(FuncDetector().detect(*Image, Dec),
+                        [&](const auto &F) { return F.first == Leaf; });
+  };
+  EXPECT_TRUE(DetectsLeaf());
+  Image->addSymbol("whole", First, Recipe->CodeRange.size(), true);
+  EXPECT_FALSE(DetectsLeaf());
+}
+
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM fixture requires cross-target clang";
