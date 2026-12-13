@@ -2462,7 +2462,7 @@ private slots:
   void loadDialogKeepsTheFileVisibleAndShowsOnlyRelevantFields() {
     const QString name = QStringLiteral("Gallery & Notes.exe");
     const QString path =
-        QStringLiteral("/home/") + QString(160, 'a') + u'/' + name;
+        QStringLiteral("/test/") + QString(160, 'a') + u'/' + name;
     const QJsonArray rows{QJsonObject{{"loader", "pe"},
                                       {"processor", "x86_64"},
                                       {"text", "PE"},
