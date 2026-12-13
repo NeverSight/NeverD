@@ -224,8 +224,13 @@ thin neutral outline. The line icons distinguish **New** (green), **Go**
 outlined file icon, its name above the folder and last-opened time. The
 format stays readable by its label as well as its color, for example orange
 for ELF and blue for PE. Long names retain both ends; hovering shows the full path
-and time. Delete or its context menu forgets it. A file dragged over the dialog
-shows that a drop opens it. **Display at startup** decides whether the next
+and time. The count beside **Recent files** includes missing entries. Select a
+file marked **Missing** to reveal **Choose file…**. Activating a path that
+is still missing also opens the file picker. Cancel keeps the selection; choosing
+another file opens it as **New** without rewriting the old entry. Delete or
+**Remove from list** forgets a path without deleting the file. After the last
+removal, **New** is the default. A file dragged over the dialog shows that a
+drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
 workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
@@ -235,6 +240,10 @@ Before a file opens, the primary listing offers **Open**, **Quick start**,
 the command palette, **Shortcuts** and **Help**. These are the menu commands,
 not another startup dialog. They disappear when loading starts. The File
 menu shortens long recent paths from the left; hover for the full path.
+
+**Help → About NeverD** lists the product version, Qt runtime and build
+architecture above the license and credits. **Copy version info** copies just
+those two lines, without the open file, paths or machine name.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;

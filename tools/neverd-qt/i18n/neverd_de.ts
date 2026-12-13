@@ -3100,8 +3100,20 @@ Mit Vorzeichen: %4</translation>
         <translation>Über NeverD</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interaktive Arbeitsumgebung für Disassemblierung und Dekompilierung.&lt;/p&gt;&lt;p&gt;Lizenziert unter der GNU Affero General Public License v3. Die meisten Symbole sind &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; von Microsoft, verwendet unter &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; Operandformate sind Umrisse von JetBrains Mono NL; das Steuer-Chrome, die Quick-Start-Glyphen und das Logo sind von NeverD.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>Interaktive Arbeitsumgebung für Disassemblierung und Dekompilierung.</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Lizenziert unter der GNU Affero General Public License v3. Die meisten Symbole sind &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; von Microsoft, verwendet unter &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; Operandformate sind Umrisse von JetBrains Mono NL; das Steuer-Chrome, die Quick-Start-Glyphen und das Logo sind von NeverD.</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>Versionsinfos kopieren</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Kopiert</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -4486,7 +4498,7 @@ Ziel %1</translation>
     </message>
     <message>
         <source>Recent files</source>
-        <translation>Zuletzt verwendete Dateien</translation>
+        <translation>Zuletzt geöffnet</translation>
     </message>
     <message>
         <source>&amp;New</source>
@@ -4519,6 +4531,10 @@ Ziel %1</translation>
     <message>
         <source>Drop a file here to open it</source>
         <translation>Datei hierher ziehen, um sie zu öffnen</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>Datei wählen…</translation>
     </message>
     <message>
         <source>Missing</source>

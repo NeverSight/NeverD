@@ -125,6 +125,7 @@
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QSysInfo>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -2687,14 +2688,6 @@ private slots:
     QTimer inspect;
     connect(&inspect, &QTimer::timeout, this, [&] {
       QPointer<QDialog> dialog = visibleDialog();
-      // About can also be presented as a modeless panel.
-      if (!dialog && ActionId(command) == ActionId::HelpAbout)
-        for (auto *widget : QApplication::topLevelWidgets())
-          if (auto *about = qobject_cast<QMessageBox *>(widget);
-              about && about->isVisible()) {
-            dialog = about;
-            break;
-          }
       if (!dialog || !dialog->isVisible() || !dialog->windowHandle())
         return;
       const auto close = qScopeGuard([&] {
@@ -14859,6 +14852,117 @@ private slots:
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
     QCOMPARE(dialog.start(), QuickStartDialog::Start::Previous);
     QCOMPARE(dialog.file(), elf);
+  }
+
+  void quickStartOffersAChoiceForMissingFiles() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("gone & back.bin"));
+    const QString replacement = directory.filePath(QStringLiteral("other.bin"));
+    QVERIFY(QFile(replacement).open(QIODevice::WriteOnly));
+    const QStringList files{replacement, path};
+    QSettings().setValue(settings::RecentFiles, files);
+    const auto restore = qScopeGuard([] {
+      QSettings().remove(settings::RecentFiles);
+      QSettings().remove(settings::QuickStartSize);
+    });
+
+    int requests = 0;
+    QString chosen;
+    const auto pick = [&](QWidget *) {
+      ++requests;
+      return chosen;
+    };
+    QuickStartDialog start(pick);
+    start.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&start));
+    auto *list = start.findChild<QListWidget *>();
+    auto *pickFile =
+        start.findChild<QToolButton *>(QStringLiteral("quickStartChooseFile"));
+    auto *count = start.findChild<QLabel *>(QStringLiteral("quickStartCount"));
+    QVERIFY(list && pickFile && count);
+    QVERIFY(!pickFile->isVisible());
+    const auto geometry = list->geometry();
+    list->setCurrentRow(1);
+    QTRY_VERIFY(pickFile->isVisible());
+    QCOMPARE(list->geometry(), geometry);
+    QVERIFY(!pickFile->accessibleName().isEmpty());
+    QVERIFY(list->currentItem()
+                ->data(Qt::AccessibleDescriptionRole)
+                .toString()
+                .contains(path));
+
+    // Cancelling the picker leaves both the history and the selection alone.
+    QTest::keyClick(list, Qt::Key_Return);
+    QCOMPARE(requests, 1);
+    QVERIFY(start.isVisible());
+    QCOMPARE(list->currentRow(), 1);
+    QCOMPARE(start.start(), QuickStartDialog::Start::None);
+    QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
+    chosen = replacement;
+    pickFile->click();
+    QCOMPARE(start.start(), QuickStartDialog::Start::New);
+    QCOMPARE(start.file(), replacement);
+    QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
+
+    // Previous checks again rather than trusting the startup snapshot.
+    QuickStartDialog restored(pick);
+    auto *recent = restored.findChild<QListWidget *>();
+    QVERIFY(recent);
+    recent->setCurrentRow(1);
+    QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+    auto *previous = buttonNamed(&restored, QStringLiteral("&Previous"));
+    QVERIFY(previous);
+    previous->click();
+    QCOMPARE(restored.start(), QuickStartDialog::Start::Previous);
+    QCOMPARE(restored.file(), path);
+    QCOMPARE(requests, 2);
+
+    QuickStartDialog empty(noFile);
+    auto *history = empty.findChild<QListWidget *>();
+    auto *newFile = buttonNamed(&empty, QStringLiteral("&New"));
+    auto *total = empty.findChild<QLabel *>(QStringLiteral("quickStartCount"));
+    QVERIFY(history && newFile && total);
+    QTest::keyClick(history, Qt::Key_Delete);
+    QCOMPARE(total->text(), empty.locale().toString(1));
+    QTest::keyClick(history, Qt::Key_Delete);
+    QVERIFY(total->text().isEmpty());
+    QVERIFY(newFile->isDefault());
+  }
+
+  void aboutShowsCreditsAndCopiesOnlyBuildInfo() {
+    Workbench bench;
+    bench.action(ActionId::HelpAbout)->trigger();
+    QTRY_VERIFY(visibleDialog(QStringLiteral("aboutDialog")));
+    auto *dialog = visibleDialog(QStringLiteral("aboutDialog"));
+    auto *buttons = dialog->findChild<QDialogButtonBox *>();
+    auto *copy =
+        dialog->findChild<QToolButton *>(QStringLiteral("aboutCopyVersion"));
+    QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
+    QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
+    QString links;
+    for (auto *label : dialog->findChildren<QLabel *>())
+      if (label->openExternalLinks())
+        links += label->text();
+    QVERIFY(links.contains(
+        QStringLiteral("https://github.com/microsoft/vscode-codicons")));
+    QVERIFY(links.contains(
+        QStringLiteral("https://creativecommons.org/licenses/by/4.0/")));
+    QVERIFY(
+        links.contains(QStringLiteral("https://github.com/NeverSight/NeverD")));
+
+    // Only write to the isolated test clipboard, never a desktop session.
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+      copy->setFocus();
+      QTest::keyClick(copy, Qt::Key_Space);
+      QCOMPARE(QApplication::clipboard()->text(),
+               QStringLiteral("NeverD %1\nQt %2 · %3")
+                   .arg(QCoreApplication::applicationVersion(),
+                        QString::fromLatin1(qVersion()),
+                        QSysInfo::buildCpuArchitecture()));
+      QVERIFY(dialog->isVisible());
+    }
+    dialog->reject();
   }
 
   void quickStartKeysFollowTheTranslatedAccessKeys() {

@@ -31,6 +31,7 @@
 #include "ItemViewActivation.h"
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
+#include "KeepTranslated.h"
 #include "Language.h"
 #include "LineageDialog.h"
 #include "LinkDispatch.h"
@@ -132,10 +133,12 @@
 #include <QStorageInfo>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QSysInfo>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTextDocument>
 #include <QTextStream>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
@@ -145,6 +148,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <initializer_list>
 #include <iterator>
 #include <kddockwidgets/Config.h>
@@ -4766,28 +4770,113 @@ void MainWindow::stepFunction(bool forward) {
 }
 
 void MainWindow::showAbout() {
-  const QString title = tr("About NeverD");
-  auto *dialog = new QMessageBox(
-      QMessageBox::NoIcon, title,
-      tr("<h3>NeverD %1</h3><p>Interactive disassembler and decompiler "
-         "workbench.</p><p>Licensed under the GNU Affero General Public "
-         "License v3. Most icons are <a "
-         "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
-         "by Microsoft, used under <a "
-         "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
-         "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
-         "the control chrome, quick start glyphs and the logo are "
-         "NeverD's.</p>"
-         "<p><a href=\"https://github.com/NeverSight/NeverD\">"
-         "github.com/NeverSight/NeverD</a></p>")
-          .arg(QCoreApplication::applicationVersion()),
-      QMessageBox::Ok, commandView());
+  auto *dialog = new QDialog(commandView());
   dialog->setObjectName(QStringLiteral("aboutDialog"));
-  // QMessageBox suppresses its native title on macOS. Our title bar reads
-  // the QWidget caption instead.
-  dialog->QWidget::setWindowTitle(title);
-  dialog->setIconPixmap(
+  auto *layout = new QVBoxLayout(dialog);
+  layout->setSpacing(12);
+  auto *header = new QHBoxLayout;
+  header->setSpacing(12);
+  auto *logo = new QLabel(dialog);
+  logo->setPixmap(
       windowIcon().pixmap(style()->pixelMetric(QStyle::PM_MessageBoxIconSize)));
+  header->addWidget(logo);
+  const QString version =
+      QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
+  const QString runtime = QStringLiteral("Qt %1 · %2")
+                              .arg(QString::fromLatin1(qVersion()),
+                                   QSysInfo::buildCpuArchitecture());
+  auto *build = new QVBoxLayout;
+  build->setSpacing(2);
+  auto *title = new QLabel(leftToRight(version), dialog);
+  title->setTextFormat(Qt::PlainText);
+  QFont font = dialog->font();
+  font.setPixelSize(dialog->fontMetrics().height());
+  font.setWeight(QFont::DemiBold);
+  title->setFont(font);
+  auto *detail = new QLabel(leftToRight(runtime), dialog);
+  detail->setProperty("statusLine", true);
+  build->addWidget(title);
+  build->addWidget(detail);
+  header->addLayout(build);
+  header->addStretch();
+
+  auto *copied = new QLabel(dialog);
+  copied->setProperty("statusLine", true);
+  auto policy = copied->sizePolicy();
+  policy.setRetainSizeWhenHidden(true);
+  copied->setSizePolicy(policy);
+  copied->hide();
+  auto *copy = new QToolButton(dialog);
+  copy->setObjectName(QStringLiteral("aboutCopyVersion"));
+  copy->setIcon(icon(QStringLiteral("copy")));
+  copy->setAutoRaise(true);
+  copy->setFocusPolicy(Qt::StrongFocus);
+  auto *reset = new QTimer(dialog);
+  reset->setSingleShot(true);
+  connect(reset, &QTimer::timeout, copied, &QWidget::hide);
+  connect(copy, &QToolButton::clicked, dialog,
+          [version, runtime, copied, reset] {
+            QApplication::clipboard()->setText(version + u'\n' + runtime);
+            copied->show();
+            reset->start(std::chrono::seconds(2));
+          });
+  header->addWidget(copied);
+  header->addWidget(copy);
+  layout->addLayout(header);
+
+  auto *description = new QLabel(dialog);
+  description->setWordWrap(true);
+  layout->addWidget(description);
+  auto *credits = new QLabel(dialog);
+  credits->setProperty("statusLine", true);
+  credits->setTextFormat(Qt::RichText);
+  credits->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  credits->setOpenExternalLinks(true);
+  credits->setWordWrap(true);
+  credits->setMinimumWidth(
+      ::neverd::limits::gui_config::kMainWindowInputDialogWidth);
+  layout->addWidget(credits);
+  auto *footer = new QHBoxLayout;
+  auto *repository = new QLabel(
+      QStringLiteral("<a href=\"https://github.com/NeverSight/NeverD\">"
+                     "github.com/NeverSight/NeverD</a>"),
+      dialog);
+  repository->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  repository->setOpenExternalLinks(true);
+  footer->addWidget(repository);
+  footer->addStretch();
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, dialog);
+  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+
+  keepTranslated(*dialog, [dialog, layout, copy, copied, description, credits] {
+    dialog->setWindowTitle(tr("About NeverD"));
+    copy->setToolTip(tr("Copy version info"));
+    copy->setAccessibleName(copy->toolTip());
+    copied->setText(tr("Copied"));
+    description->setText(
+        tr("Interactive disassembler and decompiler workbench."));
+    credits->setText(
+        tr("Licensed under the GNU Affero General Public "
+           "License v3. Most icons are <a "
+           "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
+           "by Microsoft, used under <a "
+           "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
+           "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
+           "the control chrome, quick start glyphs and the logo are "
+           "NeverD's."));
+    // The custom frame takes space inside the window. Measure at the actual
+    // text width after polish, including when a translation adds a line.
+    dialog->ensurePolished();
+    layout->activate();
+    const int width = layout->totalMinimumSize().width();
+    dialog->setFixedSize(width, layout->totalHeightForWidth(width));
+  });
+  auto *ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setDefault(true);
+  ok->setFocus();
+
   showModelessDialog(dialog, dialog->parentWidget());
 }
 

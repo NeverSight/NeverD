@@ -1119,6 +1119,23 @@ replacement and deletion with Cancel as the default.
   replace the summary with a reason for the disabled OK, not a second
   dialog. Check the largest value at minimum width and in RTL.
 
+### Quick Start and About
+
+- A missing path is not a disabled row. Keep the filename and folder legible,
+  use the themed question-mark badge and a written **Missing** status, and
+  offer **Choose file…** only for that selection. Reserve its header space so
+  the list stays put. Count history entries, not files found on disk. Check
+  Return, picker cancellation, a path restored since startup and deleting
+  the last entry: **New** must take over as the default.
+- At minimum height, shrink the space around the logo before the action
+  rows touch the startup checkbox. Mirror the badge, key cap, separator
+  and text slots in RTL; keep paths readable left to right.
+- Keep the About build lines distinct from attribution and links. Copy only
+  the displayed public build facts, not the window title, current file or
+  user environment. Reserve space for translated feedback. Check a live
+  change to a taller language: the frame must fit the wrapped credits,
+  repository link and default OK without truncation.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should
