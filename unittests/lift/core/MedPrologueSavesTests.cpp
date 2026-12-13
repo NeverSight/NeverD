@@ -393,6 +393,33 @@ INSTANTIATE_TEST_SUITE_P(SourceStackAccesses, MedPrologueSaves,
 
 const MedOp &save(const MedFunc &Func) { return Func.Blocks[0].Ops[4]; }
 
+TEST_P(MedPrologueSaves, AlignedSaveMustBePrivateForEveryEntryResidue) {
+  for (int Case : {0, 1, 2}) {
+    SCOPED_TRACE(Case);
+    auto Func = pushedRbx();
+    Func.FrameSize = 48;
+    auto &Ops = Func.Blocks[0].Ops;
+    const auto Mask =
+        MedVar::makeConst(uint64_t(-32), 8, ConstantAddressProvenance::Scalar);
+    Ops[3] = op(NdOp::INT_AND, sp(1), {sp(0), Mask});
+    Ops.insert(Ops.begin() + 4,
+               op(NdOp::INT_SUB, temp(11), {sp(1), MedVar::makeConst(8, 8)}));
+    Ops[5].Inputs[0] = temp(11);
+    Ops[7].Inputs[0] = temp(11);
+    Ops[9] = op(NdOp::COPY, sp(2), {sp(0)});
+    if (Case == 1) {
+      // The save is at -16 or -32. A store at -32 aliases only one layout.
+      Ops.insert(Ops.begin() + 7, op(NdOp::INT_SUB, temp(12),
+                                     {sp(0), MedVar::makeConst(32, 8)}));
+      Ops.insert(Ops.begin() + 8, op(NdOp::STORE, none(), {temp(12), rcx(0)}));
+    }
+    if (Case == 2)
+      Ops.back().Inputs[0] = temp(10);
+    markStackAccesses(Func, Arch::X64, BinaryFormat::ELF);
+    EXPECT_EQ(Ops[5].PrologueSave, Case == 0);
+  }
+}
+
 TEST_P(MedPrologueSaves, ACallCanObserveAnExposedSaveSlot) {
   for (bool InMetadata : {false, true}) {
     for (bool PassSlot : {false, true}) {

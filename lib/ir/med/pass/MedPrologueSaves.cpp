@@ -11,6 +11,7 @@
 #include "MedEntryStackOffsets.h"
 #include "MedFrameBorrowReads.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceStackFrame.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -24,6 +25,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
+#include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X87ControlWord.h"
 #include "neverd/loader/BinaryImage.h"
@@ -259,7 +261,8 @@ bool isNeutralAtomic(const MedOp &Op, unsigned PointerSize) {
 void frameAccessesOf(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                      StackEntryKind Entry, std::vector<FrameAccess> &Loads,
                      std::vector<FrameAccess> &Stores,
-                     std::vector<FrameAccess> *NeutralAtomics = nullptr) {
+                     std::vector<FrameAccess> *NeutralAtomics = nullptr,
+                     llvm::ArrayRef<ProvenStackOffset> Seeds = {}) {
   const unsigned PointerSize = getTargetRegInfo(Architecture).PointerSize;
   std::vector<MedOp *> Accesses;
   for (MedBlock &Block : Func.Blocks)
@@ -274,8 +277,8 @@ void frameAccessesOf(MedFunc &Func, Arch Architecture, BinaryFormat Format,
   Addresses.reserve(Accesses.size());
   for (const MedOp *Op : Accesses)
     Addresses.push_back(Op->Inputs[0]);
-  const std::vector<std::optional<int64_t>> Offsets =
-      entryStackOffsets(Func, Addresses, Architecture, Format, Entry);
+  const auto Offsets = entryStackOffsetsFromProvenDefinitions(
+      Func, Addresses, Seeds, Architecture, Format, Entry);
   for (size_t I = 0; I < Accesses.size(); ++I) {
     if (!Offsets[I])
       continue;
@@ -415,7 +418,8 @@ std::optional<std::vector<FrameObserver>>
 calleeSaveObservers(const MedFunc &Func, Arch Architecture, BinaryFormat Format,
                     StackEntryKind Entry, const TargetRegInfo &TRI,
                     llvm::ArrayRef<FrameAccess> Loads,
-                    llvm::ArrayRef<FrameAccess> Stores) {
+                    llvm::ArrayRef<FrameAccess> Stores,
+                    llvm::ArrayRef<ProvenStackOffset> Seeds) {
   FrameAccessMap Accesses;
   for (const FrameAccess &Access : Loads)
     Accesses.emplace(Access.Op, &Access);
@@ -532,8 +536,8 @@ calleeSaveObservers(const MedFunc &Func, Arch Architecture, BinaryFormat Format,
     }
     Ends.push_back(Chains.size());
   }
-  const auto Offsets =
-      entryStackOffsets(Func, Chains, Architecture, Format, Entry);
+  const auto Offsets = entryStackOffsetsFromProvenDefinitions(
+      Func, Chains, Seeds, Architecture, Format, Entry);
   std::vector<FrameObserver> Placed;
   size_t Begin = 0;
   for (const size_t End : Ends) {
@@ -721,12 +725,14 @@ void markKernelFailureSaves(MedFunc &Func, const BinaryImage &Image,
   }
 }
 
-void markCalleeSavePrologueSaves(
-    MedFunc &Func, Arch Architecture, BinaryFormat Format, StackEntryKind Entry,
-    std::vector<FrameAccess> &Loads, std::vector<FrameAccess> &Stores,
-    const ValueReads &Reads, std::vector<CalleeSaveRead> &BodyReads,
-    std::vector<FrameAccess> *NeutralAtomics = nullptr,
-    const BinaryImage *Image = nullptr) {
+void proveCalleeSaves(MedFunc &Func, Arch Architecture, BinaryFormat Format,
+                      StackEntryKind Entry, std::vector<FrameAccess> &Loads,
+                      std::vector<FrameAccess> &Stores, const ValueReads &Reads,
+                      std::vector<CalleeSaveRead> &BodyReads,
+                      std::vector<FrameAccess> *NeutralAtomics,
+                      const BinaryImage *Image,
+                      const ProvenStackOffset *Aligned,
+                      std::set<MedOp *> *PureSaves) {
   const auto &TRI = getTargetRegInfo(Architecture);
   const BinaryFormat Convention =
       Func.CC == CallingConv::Win64 ? BinaryFormat::COFF : BinaryFormat::ELF;
@@ -735,8 +741,9 @@ void markCalleeSavePrologueSaves(
   const IntegerArgumentLayout Layout =
       TRI.integerArgumentLayout(Convention == BinaryFormat::COFF);
 
+  const llvm::ArrayRef<ProvenStackOffset> Seeds(Aligned, Aligned ? 1 : 0);
   frameAccessesOf(Func, Architecture, Format, Entry, Loads, Stores,
-                  NeutralAtomics);
+                  NeutralAtomics, Seeds);
   if (Architecture == Arch::AArch64 && Image && Image->AArch64LinuxKernel)
     markKernelFailureSaves(Func, *Image, TRI, Layout, Stores);
 
@@ -855,7 +862,7 @@ void markCalleeSavePrologueSaves(
   if (Saves.empty())
     return;
   const auto Observers = calleeSaveObservers(Func, Architecture, Format, Entry,
-                                             TRI, Loads, Stores);
+                                             TRI, Loads, Stores, Seeds);
   if (!Observers)
     return;
   const auto InSave = [&](const ProvenSave &Save, int64_t At) {
@@ -879,10 +886,77 @@ void markCalleeSavePrologueSaves(
                   InSave(Save, Observer.Address));
         }))
       continue;
+    if (PureSaves) {
+      if (Save.Uses.empty())
+        PureSaves->insert(Save.Access->Op);
+      continue;
+    }
     Save.Access->Op->PrologueSave = true;
     for (MedOp *Use : Save.Uses)
       BodyReads.push_back({Use, Save.Saved});
   }
+}
+
+void markCalleeSavePrologueSaves(
+    MedFunc &Func, Arch Architecture, BinaryFormat Format, StackEntryKind Entry,
+    std::vector<FrameAccess> &Loads, std::vector<FrameAccess> &Stores,
+    const ValueReads &Reads, std::vector<CalleeSaveRead> &BodyReads,
+    std::vector<FrameAccess> *NeutralAtomics = nullptr,
+    const BinaryImage *Image = nullptr) {
+  proveCalleeSaves(Func, Architecture, Format, Entry, Loads, Stores, Reads,
+                   BodyReads, NeutralAtomics, Image, nullptr, nullptr);
+  if (Architecture != Arch::X64 || Entry != StackEntryKind::Call ||
+      Func.SkippedSSA || Func.AnalystStackFrame || Func.Blocks.empty() ||
+      Func.FrameSize <= 0)
+    return;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const auto &First = Func.Blocks.front();
+  const auto Mask = llvm::find_if(First.Ops, [&](const MedOp &Op) {
+    return Op.Opcode == NdOp::INT_AND && Op.Output.Kind == MedVar::Reg &&
+           Op.Output.RegOff == TRI.StackPointer;
+  });
+  if (Mask == First.Ops.end() || Mask->Dead || Mask->NumInputs != 2)
+    return;
+  const auto Roots = entryStackRealignmentRoots(Func, Architecture, Format);
+  if (Roots.size() != 1 || keyOf(Roots.front()) != keyOf(Mask->Output))
+    return;
+  const unsigned K = Mask->Inputs[0].isConst() ? 0 : 1;
+  const auto Base =
+      entryStackOffset(Func, Mask->Inputs[1 - K], Architecture, Format, Entry);
+  const uint64_t Alignment = -Mask->Inputs[K].ConstVal;
+  const uint64_t Step =
+      guaranteedEntryStackAlignment(Architecture, Format, Entry);
+  if (!Base || *Base > 0 || *Base < -limits::ir::kSourceStackFrameMaxFrame ||
+      !Step || Alignment <= Step || Alignment > uint64_t(Func.FrameSize) + 1)
+    return;
+  // An aligned frame has one fixed layout for each possible incoming SP
+  // residue. Reuse the ordinary access and escape checks in each layout.
+  // Only the intersection is transport. Never publish a conditional offset
+  // as an absolute entry slot or use it to forward a body read.
+  size_t Work = 0;
+  for (const auto &Block : Func.Blocks)
+    Work += Block.Ops.size() + Block.Phis.size();
+  if (Work > limits::ir::kSourceEntrySpillWork / (Alignment / Step))
+    return;
+  const uint64_t Residue =
+      syntheticEntryStackResidue(Architecture, Format, Entry);
+  const uint64_t FirstPad = (uint64_t(*Base) + Residue) & (Step - 1);
+  std::set<MedOp *> Common;
+  for (uint64_t Pad = FirstPad; Pad < Alignment; Pad += Step) {
+    ProvenStackOffset Aligned{&*Mask, *Base - static_cast<int64_t>(Pad)};
+    std::vector<FrameAccess> LocalLoads, LocalStores;
+    std::set<MedOp *> Candidates;
+    proveCalleeSaves(Func, Architecture, Format, Entry, LocalLoads, LocalStores,
+                     Reads, BodyReads, nullptr, Image, &Aligned, &Candidates);
+    if (Pad == FirstPad)
+      Common = std::move(Candidates);
+    else
+      std::erase_if(Common, [&](MedOp *Op) { return !Candidates.count(Op); });
+    if (Common.empty())
+      break;
+  }
+  for (MedOp *Save : Common)
+    Save->PrologueSave = true;
 }
 
 bool hasStackReturnAddress(Arch Architecture, StackEntryKind Entry) {

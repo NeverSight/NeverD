@@ -14504,6 +14504,12 @@ ABI's guaranteed alignment prove every discarded bit. Binary lift and patch
 keep the original operation. The LLVM-to-C route explicitly requests this
 source projection even though it otherwise uses the direct LLVM pipeline.
 
+When an x64 entry realigns the stack more strictly than the ABI requires,
+`MedPrologueSaves` checks every possible incoming stack residue within
+the existing work budget. Only a save proved private and free of body
+reads in every layout can be marked this way. Conditional offsets stay
+local to that proof.
+
 The same source projection marks prologue saves: a store of a callee-saved
 register's entry value (`push rbx`, an AArch64 `stp`, MSVC's `mov [rsp+8],
 rbx` into a Win64 home slot) whose bytes nothing reads but that register's
