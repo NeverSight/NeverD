@@ -4752,6 +4752,253 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
 }
 
+TEST(FastDecompile, PE64KeepsAFarJumpInAssemblyAtItsInstruction) {
+  // One arm ends with jmp far [rax+8]. The other still returns normally.
+  constexpr uint8_t Code[] = {0x85, 0xc9, 0x74, 3, 0xff, 0x68, 8,
+                              0xb8, 42,   0,    0, 0,    0xc3};
+  const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+  const std::vector<std::pair<va_t, std::string>> Entries = {
+      {Image.Entry, "far_exit"}};
+  fast::FastDecompileOutput Out;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, Out)));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &Page = Out.Functions.front();
+  EXPECT_NE(Out.Heading.find("unlifted far jumps preserved in assembly: 1"),
+            std::string::npos)
+      << Out.Heading;
+  EXPECT_EQ(Page.Text.find("Partial listing"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("return 0x2a;"), std::string::npos) << Page.Text;
+  EXPECT_EQ(Page.Text.find("jumps there"), std::string::npos) << Page.Text;
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  llvm::StringRef(Page.Text).split(Lines, '\n');
+  ASSERT_EQ(Page.Instructions.size(), 5u);
+  EXPECT_EQ(Page.Instructions[2].first, Image.Entry + 4);
+  ASSERT_LT(Page.Instructions[2].second, Lines.size());
+  const auto Line = Lines[Page.Instructions[2].second];
+  EXPECT_TRUE(Line.contains_insensitive(".byte 0xff, 0x68, 0x8")) << Line.str();
+  EXPECT_TRUE(Line.contains("not lifted")) << Line.str();
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  OS.flush();
+  EXPECT_TRUE(llvm::StringRef(Walk).starts_with("X 401000 ")) << Walk;
+  const auto Short =
+      win64Caller({0xff, 0x68}, 1, "sample.dll", "no_import_used");
+  EXPECT_EQ(fasttest::decompile(Short, Entries).find(".byte"),
+            std::string::npos);
+}
+
+TEST(FastDecompile, PE64SeparatesAnEntryInsideAStoreLiteral) {
+  // A listed ret inside the immediate is independent of the mov. The
+  // taken path also reaches this function's code beyond the literal.
+  uint8_t Code[] = {0x85, 0xd2, 0x75, 0x0d, 0xc7, 0x41, 8,    1,    0,    0xc3,
+                    0,    0xb8, 42,   0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  const auto Render = [&](unsigned At) {
+    const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    return fasttest::decompile(
+        Image, {{Image.Entry, "outer_path"}, {Image.Entry + At, "inner_path"}});
+  };
+  const std::string Text = Render(9);
+  EXPECT_NE(Text.find("inside a store immediate"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return 0x2a;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("inner_path("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  EXPECT_NE(Render(7).find("runs into the function"), std::string::npos);
+  Code[2] = Code[3] = 0x90;
+  EXPECT_NE(Render(9).find("runs into the function"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64UsesTheSavedPCForBothTableAndDestination) {
+  // pop rcx; movsxd rax,[rcx+rdx*4+16]; add rcx,rax; jmp rcx
+  uint8_t Code[] = {0x59, 0x48, 0x63, 0x44, 0x91, 0x10,
+                    0x48, 0x01, 0xc1, 0xff, 0xe1};
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    return fasttest::decompile(Image, {{Image.Entry, "resume_at_offset"}});
+  };
+  const auto Text = Render();
+  EXPECT_NE(Text.find("caller supplies the base"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+  Code[4] = 0x93; // The base now comes from rbx.
+  expectOpenJump(Render());
+}
+
+TEST(FastDecompile, PE64SelectsBetweenTwoKnownEntries) {
+  // lea rax,[first]; lea rdx,[second]; test ecx,ecx; cmovne rax,rdx; jmp rax
+  uint8_t Code[] = {0x48, 0x8d, 0x05, 15,   0,    0,    0,    0x48,
+                    0x8d, 0x15, 9,    0,    0,    0,    0x85, 0xc9,
+                    0x48, 0x0f, 0x45, 0xc2, 0xff, 0xe0, 0xc3, 0xc3};
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    return fasttest::decompile(Image, {{Image.Entry, "pick_entry"},
+                                       {Image.Entry + 22, "path_a"},
+                                       {Image.Entry + 23, "path_b"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("selects between function entries"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+  Code[10] = 10;
+  expectOpenJump(Render());
+}
+
+TEST(FastDecompile, PE64TracksOneLoadedPointerAcrossRepeatedJoins) {
+  std::vector<uint8_t> Code = {0x48, 0x8b, 0x01};
+  for (unsigned I = 0; I != 10; ++I)
+    Code.insert(Code.end(), {0x85, 0xd2, 0x74, 2, 0x90, 0x90});
+  Code.insert(Code.end(), {0xff, 0xe0});
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    return fasttest::decompile(Image, {{Image.Entry, "carry_forward"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("jumps there"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  Code[7] = 0x31;
+  Code[8] = 0xc0; // One path supplies zero instead.
+  expectOpenJump(Render());
+}
+
+TEST(FastDecompile, PE64RequiresBothSignedBoundsOnWritableRows) {
+  // cmp edx,0; jge body; ret; body: cmp edx,3; jge end
+  // movsxd rax,edx; lea rcx,[rax+rax*4]; lea rax,[rows]; jmp [rax+rcx*8]
+  uint8_t Code[] = {0x83, 0xfa, 0,    0x7d, 1,    0xc3, 0x83, 0xfa, 3,    0x7d,
+                    0x11, 0x48, 0x63, 0xc2, 0x48, 0x8d, 0x0c, 0x80, 0x48, 0x8d,
+                    0x05, 0xe7, 0x0f, 0,    0,    0xff, 0x24, 0xc8, 0xc3};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    const uint8_t Rows[88] = {};
+    fasttest::mapBytes(Image, ".data", Image.Base + 0x2000,
+                       SegmentFlags::Readable | SegmentFlags::Writable,
+                       std::begin(Rows), std::end(Rows));
+    return fasttest::decompile(Image, {{Image.Entry, "by_row"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("a writable record"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case "), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  Code[8] = 4; // The last field would extend beyond the section.
+  expectOpenJump(Render());
+  Code[8] = 3;
+  Code[1] = 0xf9; // The lower bound checks a different register.
+  expectOpenJump(Render());
+}
+
+TEST(FastDecompile, PE64FollowsOnlyAnImmutableLocalRVA) {
+  // lea rax,[image]; mov ecx,[slot]; add rcx,rax; jmp rcx
+  constexpr uint8_t Code[] = {0x48, 0x8d, 0x05, 0xf9, 0xef, 0xff, 0xff, 0x8b,
+                              0x0d, 0xf3, 0x0f, 0,    0,    0x48, 1,    0xc1,
+                              0xff, 0xe1, 0xb8, 42,   0,    0,    0,    0xc3};
+  const auto Render = [](llvm::ArrayRef<uint8_t> Bytes, SegmentFlags Flags) {
+    auto Image = win64Caller(Bytes, 1, "sample.dll", "no_import_used");
+    constexpr uint8_t Slot[] = {0x12, 0x10, 0, 0};
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000, Flags,
+                       std::begin(Slot), std::end(Slot));
+    return fasttest::decompile(Image, {{Image.Entry, "at_rva"}});
+  };
+  const std::string Text = Render(Code, SegmentFlags::Readable);
+  EXPECT_NE(Text.find("return 0x2a;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  expectOpenJump(Render(Code, SegmentFlags::Readable | SegmentFlags::Writable));
+}
+
+TEST(FastDecompile, PE64RequiresZeroUpperBitsOnEveryIncomingPath) {
+  // test edx,edx; jz other; mov eax,ecx; jmp join; other: mov eax,edx
+  // join: cmp eax,1; ja done; lea rdx,[image]; mov ecx,[rdx+rax*4+0x2000]
+  // add rcx,rdx; jmp rcx
+  uint8_t Code[] = {0x85, 0xd2, 0x74, 5,    0x40, 0x89, 0xc8, 0xeb, 2,    0x89,
+                    0xd0, 0x83, 0xf8, 1,    0x77, 31,   0x48, 0x8d, 0x15, 0xe9,
+                    0xef, 0xff, 0xff, 0x8b, 0x8c, 0x82, 0,    0x20, 0,    0,
+                    0x48, 1,    0xd1, 0xff, 0xe1, 0xb8, 3,    0,    0,    0,
+                    0xc3, 0xb8, 5,    0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    constexpr uint8_t Slots[] = {0x23, 0x10, 0, 0, 0x29, 0x10, 0, 0};
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "bound_join"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return 5;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  Code[4] = 0x48; // One arm copies the entire register, high bits included.
+  expectOpenJump(Render());
+}
+
+TEST(FastDecompile, PE64ReadsOneWholeLaneOfAVectorPointer) {
+  // movups xmm1,[rcx]; test edx,edx; je done; psrldq xmm1,8
+  // movq rax,xmm1; test rax,rax; je done; jmp rax
+  uint8_t Code[] = {0x0f, 0x10, 9,    0x85, 0xd2, 0x74, 17,   0x66, 0x0f,
+                    0x73, 0xd9, 8,    0x66, 0x48, 0x0f, 0x7e, 0xc8, 0x48,
+                    0x85, 0xc0, 0x74, 2,    0xff, 0xe0, 0xc3};
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    return fasttest::decompile(Image, {{Image.Entry, "lane_pointer"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("a vector load"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+  Code[11] = 7; // One byte comes from the other lane.
+  expectOpenJump(Render());
+}
+
+TEST(FastDecompile, PE64CarriesSparseCaseLabelsThroughJoins) {
+  // Only 0 and 2 reach the second switch. Neither of the joins
+  // between switches changes the selector in ecx.
+  uint8_t Code[] = {0x83, 0xf9, 2,    0x77, 21,   0x89, 0xc8, 0x48, 0x8d, 0x15,
+                    0xf2, 0xef, 0xff, 0xff, 0x8b, 0x84, 0x82, 0,    0x20, 0,
+                    0,    0x48, 1,    0xd0, 0xff, 0xe0, 0xc3, 0x85, 0xdb, 0x74,
+                    1,    0x90, 0x85, 0xdb, 0x74, 1,    0x90, 0x89, 0xc8, 0x48,
+                    0x8d, 0x15, 0xd2, 0xef, 0xff, 0xff, 0x8b, 0x84, 0x82, 0x10,
+                    0x20, 0,    0,    0x48, 1,    0xd0, 0xff, 0xe0, 0xb8, 3,
+                    0,    0,    0,    0xc3, 0xb8, 5,    0,    0,    0,    0xc3};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    constexpr uint8_t Slots[] = {
+        0x1b, 0x10, 0,    0,    0x1a, 0x10, 0, 0, 0x1b, 0x10, 0,    0,    0, 0,
+        0,    0,    0x3a, 0x10, 0,    0,    0, 0, 0,    0,    0x40, 0x10, 0, 0};
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "sparse_joins"}});
+  };
+  const std::string Text = Render();
+  EXPECT_EQ(llvm::StringRef(Text).count("case 0:"), 2u) << Text;
+  EXPECT_EQ(llvm::StringRef(Text).count("case 1:"), 1u) << Text;
+  EXPECT_EQ(llvm::StringRef(Text).count("case 2:"), 2u) << Text;
+  EXPECT_NE(Text.find("return 5;"), std::string::npos) << Text;
+  Code[38] = 0xd8; // The second switch now uses ebx.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64ExcludesOnlyRowsContradictedByAnUnsignedTest) {
+  // and ecx,3; cmp ecx,2; ja done. The last masked row is not executable.
+  uint8_t Code[] = {0x83, 0xe1, 3,    0x83, 0xf9, 2,    0x77, 19,   0x48, 0x8d,
+                    0x15, 0xf1, 0xef, 0xff, 0xff, 0x8b, 0x84, 0x8a, 0,    0x20,
+                    0,    0,    0x48, 1,    0xd0, 0xff, 0xe0, 0xc3};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    constexpr uint8_t Slots[] = {0x1b, 0x10, 0, 0, 0x1b, 0x10, 0, 0,
+                                 0x1b, 0x10, 0, 0, 0,    0,    0, 0};
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "filtered_rows"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 2:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 3:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  Code[4] = 0xfa;
+  EXPECT_NE(Render().find("which is not code"), std::string::npos);
+}
+
 TEST(FastDecompile, PaddedCarryChainUsesTheDecodedInstructionLength) {
   constexpr uint8_t Code[] = {0x31, 0xc0, 0x66, 0x66, 0x48, 0x0f, 0x38,
                               0xf6, 0xc1, 0x48, 0x83, 0xd0, 7,    0xc3};

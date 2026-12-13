@@ -186,6 +186,12 @@ struct ExploredFunction {
     llvm::SmallVector<uint64_t, 2> Writes;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
+  /// Proven runtime exits with a source worth recording at the transfer.
+  llvm::DenseMap<va_t, std::string> RuntimeNotes;
+  /// A listing can preserve an exact far transfer in assembly. Neither
+  /// this nor overlapping instruction streams are used in summaries.
+  bool AssemblyExit = false;
+  bool OverlappingEntry = false;
   size_t MissingInstructions = 0;
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
@@ -254,6 +260,9 @@ struct ExploredFunction {
     Entry = 0;
     clearInstructions();
     Gaps.clear();
+    RuntimeNotes.clear();
+    AssemblyExit = false;
+    OverlappingEntry = false;
     MissingInstructions = 0;
     ExceptionEntries.clear();
     FrameEntries.clear();

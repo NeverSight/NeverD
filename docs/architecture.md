@@ -17467,14 +17467,38 @@ shows incoming registers directly. Its outgoing calls still follow any
 later refinement of the target's arguments. On Win64, an index can
 select an object whose pointer supplies a fixed dispatch slot. With
 the frame restored, the listing preserves both loads and the runtime
-jump. An index on the final slot still needs its own table bound.
+jump. A writable array of records can supply the final slot if signed
+checks on the same row prove that the selected field stays in the
+section. Its initial contents give no permanent destination.
+
+On x64 PE images a runtime jump can also use the saved return address
+as both the base of an offset table and the anchor of its signed offsets,
+select between two listed entries or reconstruct one intact pointer lane
+of a vector load. The note at the jump identifies the source. A pointer
+that survives several joins must come from one unchanged load to qualify
+for the same tail transfer as that load. A constant image-relative slot
+can lead to local code only when its four bytes are immutable.
+
+The listing preserves a decoded unprefixed x64 far memory jump as inline
+assembly at the original instruction. The heading counts these functions
+separately. The selector and offset remain runtime inputs. No flat address,
+calling convention or fallthrough is assumed. The strict walk still
+rejects this instruction. On x64 PE, an entry strictly inside a store
+immediate can be listed separately when a conditional branch already
+targets code past the store before the next entry. The containing path
+continues from the end of the complete instruction.
 
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
 relocation. A comparison of an unsigned difference can bound an interval
 starting above zero. On x64 an unsigned test may be wider than the
 index source when the low bytes agree and the entire interval fits.
-A test narrower than the source leaves the upper bits unchecked.
+A narrower test on x64 PE requires every reaching definition to clear
+the upper bits, with no offset adjustment. An unsigned comparison can
+exclude an invalid row only if no incoming edge permits it. A later
+switch may reuse the exact incoming labels of an earlier closed switch
+when every path carries the same selector through the intervening joins.
+All of these backward walks share the case proof budget.
 The interval can also select bytes or words
 in a table of indices. Each byte or word picks a target from a second
 table. Case labels retain the index into the first table. When only some

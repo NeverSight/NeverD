@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Worker-local x64 scalar and direct transfer operations.
+/// Shared x64 scalar lifts and worker-local direct transfers.
 ///
 //===----------------------------------------------------------------------===//
 

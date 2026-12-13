@@ -21,6 +21,32 @@
 
 namespace neverd::fast {
 
+/// The unprefixed FF /5 reads a far pointer from memory. Capstone can
+/// call it either JMP or LJMP. Only the bytes, not a flat target or an
+/// ordinary call convention, are available to the listing.
+inline bool x64FarMemoryJump(const DecodedInsn &DI) {
+  if ((DI.Id != X86_INS_JMP && DI.Id != X86_INS_LJMP) || !DI.Raw ||
+      !DI.Raw->detail || DI.Raw->illegal || DI.Size < 2 ||
+      DI.Raw->size != DI.Size || DI.Raw->bytes[0] != 0xff)
+    return false;
+  const cs_x86 &X = DI.Raw->detail->x86;
+  return X.encoding.modrm_offset == 1 && X.modrm == DI.Raw->bytes[1] &&
+         (X.modrm & 0x38) == 0x28 && (X.modrm & 0xc0) != 0xc0 &&
+         X.op_count == 1 && X.operands[0].type == X86_OP_MEM;
+}
+
+/// Whether the other entry starts strictly inside the trailing literal of
+/// a decoded store. The address calculation and operation are already fixed.
+inline bool x64StoreLiteral(const DecodedInsn &DI, uint64_t Offset) {
+  if (DI.Id != X86_INS_MOV || !DI.Raw || !DI.Raw->detail || DI.Raw->illegal)
+    return false;
+  const cs_x86 &X = DI.Raw->detail->x86;
+  return X.op_count == 2 && X.operands[0].type == X86_OP_MEM &&
+         X.operands[1].type == X86_OP_IMM && X.encoding.imm_offset &&
+         X.encoding.imm_offset < Offset &&
+         X.encoding.imm_offset + X.encoding.imm_size == DI.Size;
+}
+
 /// Only data instructions with a known fallthrough and a single explicit
 /// integer destination. An empty set means stop. Do not infer fallthrough
 /// or the absence of implicit writes from missing disassembler metadata.

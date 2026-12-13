@@ -16385,6 +16385,15 @@ default. A guard on a different register supplies no cases.
 `PE64TestsAWidenedByteAfterAJoin` follows a byte through a loop and a
 wider test. It rejects unrelated tests, unchecked high bits and signed
 values outside the range of the table.
+`PE64RequiresZeroUpperBitsOnEveryIncomingPath` changes just one arm to
+retain the high bits. `PE64CarriesSparseCaseLabelsThroughJoins` checks
+the second selector and the hole in the incoming labels. The other PE64
+fixtures vary the compared register, mutability of an image-relative
+slot, signed row bounds, vector lane alignment, saved PC, selected entry
+and reaching load. They check that an unproven transfer stays explicit.
+`PE64SeparatesAnEntryInsideAStoreLiteral` requires a second path beyond
+the store. `PE64KeepsAFarJumpInAssemblyAtItsInstruction` checks the
+raw bytes, SDK line mapping, strict walk refusal and truncated input.
 
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
