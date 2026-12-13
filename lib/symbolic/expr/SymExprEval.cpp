@@ -1200,18 +1200,63 @@ void evalNodeAPImpl(const SymContext &Ctx, SymRef R, size_t NumArgs,
   llvm_unreachable("unhandled SymOp in evalNodeAP");
 }
 
-// tcMultiply writes the low words into a disjoint destination. Alternating
+// Compute only columns that survive truncation. Out is disjoint from both
+// inputs; the inputs may coincide for a square. Non-word-aligned top bits
+// are masked by the APInt constructor or insertBits at the caller.
+void multiplyPrefix(uint64_t *Out, const uint64_t *A, const uint64_t *B,
+                    unsigned Words) {
+#if defined(__SIZEOF_INT128__)
+  using Wide = __uint128_t;
+  unsigned Left = Words, Right = Words;
+  while (Left && !A[Left - 1])
+    --Left;
+  while (Right && !B[Right - 1])
+    --Right;
+  if (!Left || !Right) {
+    std::fill_n(Out, Words, 0);
+    return;
+  }
+  Wide Carry = 0;
+  for (unsigned K = 0; K < Words; ++K) {
+    // Each diagonal has at most Words products. Count overflows out of
+    // bit 127 separately; they enter the next carry at bit 64. Use two
+    // independent accumulators to shorten the dependency chain.
+    Wide Even = Carry, Odd = 0;
+    uint64_t Wraps = 0;
+    auto Add = [&](Wide &Sum, Wide Value) {
+      Sum += Value;
+      Wraps += Sum < Value;
+    };
+    unsigned I = K < Right ? 0 : K + 1 - Right;
+    const unsigned End = std::min(K + 1, Left);
+    for (; I + 1 < End; I += 2) {
+      Add(Even, Wide(A[I]) * B[K - I]);
+      Add(Odd, Wide(A[I + 1]) * B[K - I - 1]);
+    }
+    if (I < End)
+      Add(Even, Wide(A[I]) * B[K - I]);
+    Add(Even, Odd);
+    Out[K] = static_cast<uint64_t>(Even);
+    Carry = (Even >> 64) | (Wide(Wraps) << 64);
+  }
+#else
+  llvm::APInt::tcMultiply(Out, A, B, Words);
+#endif
+}
+
+// multiplyPrefix writes the low words into a disjoint destination. Alternating
 // the buffers avoids allocating a full-width APInt for each factor.
 llvm::APInt multiplyLowWords(llvm::ArrayRef<llvm::APInt> Values,
                              llvm::ArrayRef<uint32_t> Factors, unsigned Bits,
                              llvm::ArrayRef<uint64_t> Columns = {}) {
   const unsigned Words = llvm::APInt::getNumWords(Bits);
-  llvm::SmallVector<uint64_t, 16> Storage(2 * size_t(Words));
+  llvm::SmallVector<uint64_t, 16> Storage;
+  Storage.resize_for_overwrite(2 * size_t(Words));
   auto *Product = Storage.data();
   auto *Next = Product + Words;
   std::copy_n(Values[Factors.front()].getRawData(), Words, Product);
   auto Multiply = [&](const uint64_t *Right) {
-    llvm::APInt::tcMultiply(Next, Product, Right, Words);
+    multiplyPrefix(Next, Product, Right, Words);
     std::swap(Product, Next);
   };
   const auto First = Columns.empty() ? Factors.size() : Columns.front();
@@ -1244,7 +1289,7 @@ llvm::APInt multiplyShiftedPrefix(const llvm::APInt &Scale,
   llvm::SmallVector<uint64_t, 8> Scratch(2 * size_t(N));
   auto *High = Scratch.data(), *Product = High + N;
   llvm::APInt::tcExtract(High, N, Scale.getRawData(), Bits, Shift);
-  llvm::APInt::tcMultiply(Product, High, Prefix.getRawData(), N);
+  multiplyPrefix(Product, High, Prefix.getRawData(), N);
   llvm::APInt Result(Scale.getBitWidth(), 0);
   for (unsigned I = 0; I < N; ++I) {
     const unsigned Offset = I * 64;
@@ -1484,6 +1529,13 @@ llvm::APInt SymEvalPlan::evalWith(
         for (size_t K = 1; K < St.NumArgs; ++K)
           V += ScratchAP[A[K]].zextOrTrunc(St.Width);
       ScratchAP[I].insertBits(V, 0);
+      continue;
+    }
+
+    // A flat product can use a single pair of alternating buffers.
+    // Keep binary literal scales on the short-significand path below.
+    if (St.Op == SymOp::Mul && St.Width > 64 && St.NumArgs > 2) {
+      ScratchAP[I] = multiplyLowWords(ScratchAP, {A, St.NumArgs}, St.Width);
       continue;
     }
 

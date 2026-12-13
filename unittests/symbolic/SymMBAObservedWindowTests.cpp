@@ -457,6 +457,41 @@ TEST(SymMBAObservedWindow, JoinsUnscaledAndOddWeightedWrappedColumns) {
   }
 }
 
+TEST(SymMBAObservedWindow, VerifiesWideColumnsWithCarriesAndHighPadding) {
+  std::mt19937_64 Random(0x636f6c756d6e73ULL);
+  for (unsigned W : {65u, 127u, 128u, 129u, 257u, 513u, 2048u, 4097u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Plain = C.mkMul({X, Y, Z, X});
+    const unsigned Shift = W / 3;
+    auto Scaled = C.mkShl(C.mkMul({X, Y, Z}), C.mkConst(W, Shift));
+    auto Root = C.mkAdd(Plain, Scaled);
+    auto Short = simplifyWindow(C, Root);
+    SymEvalPlan Plan(C, Root), Reduced(C, Short);
+    auto Word = [&] {
+      llvm::SmallVector<uint64_t, 8> Limbs(llvm::APInt::getNumWords(W));
+      std::generate(Limbs.begin(), Limbs.end(), [&] { return Random(); });
+      return llvm::APInt(W, Limbs);
+    };
+    for (unsigned I = 0; I < 32; ++I) {
+      auto A = Word(), B = Word(), D = Word();
+      if (I == 0)
+        A = B = D = llvm::APInt::getAllOnes(W);
+      if (I == 1)
+        B.clearAllBits();
+      if (I == 2)
+        A = llvm::APInt::getSignMask(W);
+      if (I == 3)
+        D = llvm::APInt(W, 3);
+      auto ABC = A * B * D;
+      auto Expected = ABC * A + ABC.shl(Shift);
+      EXPECT_EQ(Plan.eval({A, B, D}), Expected);
+      EXPECT_EQ(Reduced.eval({A, B, D}), Expected);
+    }
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

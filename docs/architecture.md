@@ -9364,7 +9364,12 @@ demand across all uses before shortening either operand. At wide widths a
 signed literal with a short significand only multiplies its significant limbs.
 Smaller multi-limb products use the native bitvector multiplication. Constant
 folding, evaluation and polynomial normalization use the same word arithmetic to
-restore its sign and zero suffix. A fixed shift or rotation
+restore its sign and zero suffix. For wide flat products, the evaluation
+plan alternates two buffers and computes only the surviving low columns.
+With native 128-bit arithmetic it sums each diagonal of 64-bit limb
+products and carries accumulator wraps into the next column. Other builds
+use the LLVM low-word product. This changes neither the verification
+assignments nor the width observed by any consumer. A fixed shift or rotation
 can supply a low word from its source when every observed bit precedes the
 first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
