@@ -26052,7 +26052,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86WindowsTests.cpp",
-          "filter": "FastX86Windows.LeavesOutWhatNoPlaceOfTheStackPointerSettles",
+          "filter": "FastX86Windows.DistinguishesUnusedCleanupFromContradictoryCleanup",
           "platforms": [
             "darwin",
             "linux",
