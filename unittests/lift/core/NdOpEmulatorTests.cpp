@@ -820,6 +820,11 @@ TEST_F(NdOpEmulatorTest, AnOpcodeWithNoModelIsCountedAndSteppedOverByDefault) {
 }
 
 TEST_F(NdOpEmulatorTest, AFullWriteBackStoreIsReportedRatherThanSilent) {
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Size = 0x8000;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.Segments.push_back(std::move(Data));
   NdOpEmulator Emu(Img);
   Emu.setRegister(0, 0x42);
 
@@ -847,6 +852,20 @@ TEST_F(NdOpEmulatorTest, AFullWriteBackStoreIsReportedRatherThanSilent) {
 
   Emu.setStrictMode(true);
   EXPECT_FALSE(Emu.step(TooMany));
+
+  // A checker can budget additional initial writes. Tightening a limit
+  // never drops existing entries and reset starts a fresh path.
+  ASSERT_TRUE(Emu.setStoreLimit(limits::kMaxEmulatorStoreEntries + 1));
+  ASSERT_TRUE(Emu.step(TooMany));
+  EXPECT_FALSE(Emu.setStoreLimit(limits::kMaxEmulatorStoreEntries));
+  Emu.reset();
+  Emu.clearSkips();
+  Emu.setRegister(0, 0x42);
+  for (int I = 0; I <= limits::kMaxEmulatorStoreEntries; ++I)
+    ASSERT_TRUE(Emu.step(storeTo(0x2000 + uint64_t(I) * 8)));
+  EXPECT_TRUE(Emu.step(storeTo(0x2000)));
+  EXPECT_FALSE(Emu.step(TooMany));
+  EXPECT_EQ(Emu.skips().DroppedStores, 1u);
 }
 
 //===----------------------------------------------------------------------===//

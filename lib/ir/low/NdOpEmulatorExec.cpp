@@ -1215,8 +1215,7 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
 
     // Reserve the store slot before reading or exposing any architectural
     // result.  CMPccXADD performs a write even when its condition is false.
-    if (!MemStore.contains(*Address) &&
-        static_cast<int>(MemStore.size()) >= limits::kMaxEmulatorStoreEntries) {
+    if (!MemStore.contains(*Address) && MemStore.size() >= StoreLimit) {
       ++Skips.DroppedStores;
       return false;
     }
@@ -1986,8 +1985,7 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
       if (!StoreStart)
         return true;
       UpdatedStarts[*StoreStart] = 0;
-      if (static_cast<int>(UpdatedStarts.size()) >
-          limits::kMaxEmulatorStoreEntries) {
+      if (UpdatedStarts.size() > StoreLimit) {
         ++Skips.DroppedStores;
         return false;
       }
@@ -2758,8 +2756,7 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
     for (unsigned I = 0; I < ElementBytes; ++I)
       UpdatedBytes[Address + I] = static_cast<uint8_t>(Value >> (I * 8));
   }
-  if (static_cast<int>(UpdatedStore.size()) >
-      limits::kMaxEmulatorStoreEntries) {
+  if (UpdatedStore.size() > StoreLimit) {
     ++Skips.DroppedStores;
     return !strictMode();
   }

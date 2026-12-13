@@ -522,8 +522,7 @@ bool NdOpEmulator::storeMemoryBytes(uint64_t Addr,
   const uint16_t Size = static_cast<uint16_t>(Value.size());
   if (!canWriteMemoryBytes(Addr, Size, Wrap32))
     return false;
-  if (!MemStore.contains(Addr) &&
-      static_cast<int>(MemStore.size()) >= limits::kMaxEmulatorStoreEntries) {
+  if (!MemStore.contains(Addr) && MemStore.size() >= StoreLimit) {
     // A dropped store leaves whatever was underneath it visible to the next
     // load of the same address, so it is not a missing write but a wrong read
     // waiting to happen.  The bound stays; what changes is that a caller can
