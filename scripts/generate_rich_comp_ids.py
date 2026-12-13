@@ -21,9 +21,9 @@ import json
 import re
 from pathlib import Path
 
-REVISION = "787e9abe64e3a0c56947a4388e9c3a351b35a158"
+REVISION = "d09bd12c40f7109a8512b2c65bd1de5ad58ab844"
 SOURCE = "https://github.com/dishather/richprint/blob/" + REVISION + "/comp_id.txt"
-SOURCE_SHA256 = "74c01fcf97e9152337c45fa63b8947a2621af4b95a501fb3c21f76223190b89f"
+SOURCE_SHA256 = "1fd68605dab68f81a789e97332bc0f93b661589009a48f650b16487eb61b801a"
 
 # richprint's marks, from the legend at the top of comp_id.txt.  The "Std" and
 # "Book" editions of the old compilers produce code like the others.
