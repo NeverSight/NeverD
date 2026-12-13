@@ -125,6 +125,11 @@ add_subdirectory(third_party/capstone)
 # scanned. The cycle makes CMake name libcapstone.a again after it.
 if(TARGET capstone_x86_printer_access)
     target_link_libraries(capstone_x86_printer_access INTERFACE capstone_static)
+    # The object target used by Capstone's standalone executable does not
+    # carry the Release iterator archives or their linker options.
+    if(TARGET fuzz_disasm)
+        target_link_libraries(fuzz_disasm PRIVATE "$<$<CONFIG:Release>:capstone_static>")
+    endif()
 endif()
 
 # Capstone's decode DFA is the single hottest dependency in the front end, so
