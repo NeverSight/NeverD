@@ -19,12 +19,12 @@
 ///   every access repeats, a slot var_mN as sN;
 /// - each run of declarations becomes one declaration per type, a pointer
 ///   type's names each with their own stars;
-/// - an address at a constant offset into a byte-array global, read or
+/// - an address at a constant offset into a declared byte-array global, read or
 ///   written through a typed dereference or taken as an integer, is named by
 ///   its address, g_ADDR.  The legend declares each name with the type most of
 ///   its accesses have; an access of another type keeps its cast, as
 ///   `*(T *)&g_ADDR`, and an address that is only taken is declared a byte
-///   array.  The array's own pointer, and arithmetic on it, are left as
+///   array.  Indices outside the mapped bytes and raw array pointers stay as
 ///   written.
 ///
 /// - the temporaries the engine names by their values, tB_I, are numbered tN
