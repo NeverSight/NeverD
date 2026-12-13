@@ -62,10 +62,12 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
   auto *shareRow = new QHBoxLayout;
   auto *sessionLabel = new QLabel(this);
   shareRow->addWidget(sessionLabel, 1);
-  sharing_ = new QPushButton(this);
-  copyCredential_ = new QPushButton(this);
-  shareRow->addWidget(sharing_);
-  shareRow->addWidget(copyCredential_);
+  sharing_ = new QPushButton(icon(QStringLiteral("mcp")), {}, this);
+  copyCredential_ = new QPushButton(icon(QStringLiteral("copy")), {}, this);
+  for (auto *button : {sharing_, copyCredential_}) {
+    button->setFlat(true);
+    shareRow->addWidget(button);
+  }
   layout->addLayout(shareRow);
   sharingStatus_ = new QLabel(this);
   sharingStatus_->setWordWrap(true);
@@ -135,13 +137,14 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
   rightLayout->setContentsMargins(0, 0, 0, 0);
   auto *titleRow = new QHBoxLayout;
   selectedTitle_ = new QLabel(right);
-  schema_ = new QPushButton(right);
-  call_ = new QPushButton(right);
-  cancelCall_ = new QPushButton(right);
+  schema_ = new QPushButton(icon(QStringLiteral("pseudocode")), {}, right);
+  call_ = new QPushButton(icon(QStringLiteral("entry")), {}, right);
+  cancelCall_ = new QPushButton(icon(QStringLiteral("cancel")), {}, right);
   titleRow->addWidget(selectedTitle_, 1);
-  titleRow->addWidget(schema_);
-  titleRow->addWidget(call_);
-  titleRow->addWidget(cancelCall_);
+  for (auto *button : {schema_, call_, cancelCall_}) {
+    button->setFlat(true);
+    titleRow->addWidget(button);
+  }
   rightLayout->addLayout(titleRow);
   selectedDescription_ = new QLabel(right);
   selectedDescription_->setWordWrap(true);

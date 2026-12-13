@@ -39,7 +39,7 @@ states").
 | `Window` | `#252526` | `#F3F3F3` | Dialogs and panes; the status bar and headings take the same value |
 | `Base` | `#1E1E1E` | `#FFFFFF` | Lists and read-only text; code views and listings fill with the same value from `CodeBackground` and `ListingBackground` in `ThemeColors.def` |
 | `TitleBar`, `MenuBar`, `ToolBar` | `#2D2D2D` | `#F3F3F3` | The one band above the windows |
-| `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions; the edge of a push button |
+| `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions |
 | `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#A1A7AE`, `#6E6E6E` | `#3B3B3B`, `#656C73`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state |
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
@@ -51,11 +51,12 @@ states").
 | `MenuSelectionText` | `#FFFFFF` | `#292929` | Highlighted text in menus and combo box popups |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window |
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
-| `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
+| `ButtonBorder` | `#444B52` | `#C8CED3` | Hairline around a standalone secondary button; no fill at rest |
+| `ButtonHover`, `ButtonPressed` | `#303F4B`, `#394E60` | `#E0E9F1`, `#CBDDEB` | Feedback on a secondary button; a checked command keeps the pressed fill |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
 | `Input`, `InputBorder`, `FieldFocus` | `#2D2F32`, `#4B4F54`, `#729FC3` | `#FFFFFF`, `#C4C9CE`, `#426F94` | A field, its edge and the edge with focus |
 | `PlaceholderText` | `#A0A6AC` | `#697078` | A hint in an empty field |
-| `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Controls that cannot act ("Control states") |
+| `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
 The accent, the main button, keyboard focus and selection are four roles;
 keep them apart. A new color is a new role with values for all four themes,
@@ -91,7 +92,7 @@ In logical pixels, which Qt scales for the screen.
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
 | Corners | 3 for fields, push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
-| Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
+| Push button | Padding 4 by 14, or 4 by 9 on flat commands; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
@@ -109,10 +110,10 @@ In logical pixels, which Qt scales for the screen.
   chosen from evidence. Its look (`showAsMainAction`) is decided apart from
   the key (the default button and Return); a window of tools calls
   `leaveWithoutDefaultButton()` ("Auditing every window", `SKILL.md` 1.7).
-- Quiet states: a control that cannot act is the same control turned down, a
-  faint plate under a dimmed label with nothing standing out more than about
-  1.25:1, and a main button keeps a faint accent. Commands that cannot apply
-  in the window's mode stay away as a group; single commands disable in place
+- Quiet states: a disabled command in a strip dims its icon and label without
+  adding a face. Standalone buttons and fields keep a faint plate; a main
+  button keeps a faint accent. Commands that cannot apply in the window's
+  mode stay away as a group; single commands disable in place
   ("Control states", "Judging a look").
 - Every state reads: hover shows on every enabled control and never on a
   disabled one; keyboard focus draws a frame in `Focus` around the whole
@@ -563,8 +564,20 @@ once: the user called the disabled buttons "lifeless", and found a disabled
 combo box that looked enabled. Take each value from a primary source, as the
 rules below do, not from taste.
 
-- A button or field that cannot act recedes to a faint plate under a dimmed
-  label (`ControlDisabled`, `ControlDisabledBorder`, `DisabledText`): the
+- Let only the main action carry a solid fill at rest. In Plugin manager,
+  keep **Import plugin…** in the accent. Pair the other commands with themed
+  icons and keep their translated verbs. Set those push buttons flat before
+  layout; let the row wrap. Do not turn off keyboard focus or make them
+  tool buttons. A separate **Browse…** or **Close** keeps `ButtonBorder` on
+  the window surface, even when it has an icon.
+- `pushButtonFace` in `WorkbenchStyle.cpp` paints the feedback. Keep a flat
+  command transparent at rest and when disabled. High contrast retains the
+  target outline and uses `ButtonHoverBorder` under the pointer. Use
+  `QPushButton[flat="true"]` in `theme.qss` for padding: a state selector
+  can change the size hint of unrelated buttons. Check a standalone button
+  and a command side by side, not just the row in isolation.
+- A standalone button or field that cannot act keeps a faint plate under a
+  dimmed label (`ControlDisabled`, `ControlDisabledBorder`, `DisabledText`): the
   button gray at 40%, as Visual Studio Code's `.monaco-button.disabled` fades
   the whole button, with no edge in the dark theme and a 4% edge in the light
   one, whose plate alone lies within a twentieth of the window. The plate
@@ -635,11 +648,11 @@ rules below do, not from taste.
   for it ("Auditing every window" lists the windows that needed it).
 - A spin box's arrow dims where its range ends. Qt marks that arrow `:off`,
   from `stepEnabled`, not `:disabled`.
-- Make hover visible. `ToolBarHover` sat within two levels of the dark
-  `Button`, so buttons seemed not to respond; `ButtonHover` is Visual Studio
-  Code's `secondaryHoverBackground` (`#45494E` Dark+, `#CCCCCC` Light Modern).
-  A disabled control never shows hover: Qt's style sheet sets `:hover` only
-  for enabled widgets, and the `:disabled` rules follow the `:hover` ones.
+- Hover gives a secondary button a cool tint (`ButtonHover`); pressing it
+  or keeping it checked deepens that tint (`ButtonPressed`). A disabled
+  control never reacts to the pointer. In a render test, send a mouse move
+  over the button as well as setting `WA_UnderMouse`; see
+  `AppearanceTests::secondaryButtonsRestOnTheWindow`.
 - Frame keyboard focus around the whole control in the `Focus` color. Input
   fields change their own edge to `FieldFocus` instead of adding a frame.
   `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
@@ -713,8 +726,8 @@ what lies behind it, composited over each system's own surface (fetched
 | Visual Studio Code Dark Modern, secondary at 40% | - | 1.13 | 2.82 |
 | Fluent 2 web (a plate darker than the surface) | 1.27 | 1.45 | 2.76 |
 | NeverD until 2026-11-12 | - | 1.39 | 3.00 |
-| NeverD now | 1.14 | - | 2.64 |
-| NeverD's enabled button, for scale | 1.40 | 1.39 | 6.80 |
+| NeverD standalone, disabled | 1.14 | - | 2.64 |
+| Former filled button, for scale | 1.40 | 1.39 | 6.80 |
 
 | Light theme | Plate | Edge | Label |
 | --- | --- | --- | --- |
@@ -722,8 +735,8 @@ what lies behind it, composited over each system's own surface (fetched
 | Visual Studio Code Light Modern, secondary at 40% | 1.07 | 1.19 | 1.99 |
 | Fluent 2 web | 1.14 | 1.32 | 1.65 |
 | NeverD until 2026-11-12 | - | 1.14 | 2.36 |
-| NeverD now | 1.05 | 1.11 | 2.25 |
-| NeverD's enabled button, for scale | 1.11 | 1.14 | 9.06 |
+| NeverD standalone, disabled | 1.05 | 1.11 | 2.25 |
+| Former filled button, for scale | 1.11 | 1.14 | 9.06 |
 
 - Trace a verdict to its cause before changing a color. Measure the parts of
   what the user points at, and count how many of it the window shows. The
@@ -735,11 +748,9 @@ what lies behind it, composited over each system's own surface (fetched
   structure change. The user left the choice to comfort; the regrouped
   window was taken because it opened quietest while its buttons still looked
   like buttons.
-- Keep faces on text commands. A row of flat text commands, as Visual Studio
-  Code and Windows command bars draw them, was rendered and set aside: without
-  icons the commands read as labels. Revisit it once the commands have icons;
-  the icon set has `check`, `link`, `refresh` and `pathfinder`, and none for
-  unmatching a pair.
+- Text alone on the window read as a label. Keep a hairline around a
+  text-only command. Where the row now has icons, as in Binary comparison,
+  use the flat treatment in “Control states” instead of a row of boxes.
 - Let the accent say what the window is for. In Binary comparison it sits on
   Compare, faintly while Compare cannot act yet. Until a comparison exists
   Compare is also the default and Return starts it; afterwards it gives up

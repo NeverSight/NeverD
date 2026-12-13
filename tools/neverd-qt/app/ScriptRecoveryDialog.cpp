@@ -145,12 +145,15 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   Panes->setStretchFactor(1, 1);
   Layout->addWidget(Panes, 1);
   auto *Exports = new QHBoxLayout;
-  Copy = new QPushButton(tr("Copy source"), this);
+  Copy = new QPushButton(icon("copy"), tr("Copy source"), this);
   Copy->setObjectName(Prefix + QStringLiteral("Copy"));
-  Save = new QPushButton(tr("Export source…"), this);
-  SaveReport = new QPushButton(tr("Export report…"), this);
+  Save = new QPushButton(icon("save"), tr("Export source…"), this);
+  SaveReport =
+      new QPushButton(icon("file_produce"), tr("Export report…"), this);
   if (Python) {
-    Native = new QPushButton(tr("Open in native analysis…"), this);
+    Native = new QPushButton(icon("file_load"), tr("Open in native analysis…"),
+                             this);
+    Native->setFlat(true);
     Native->setObjectName("pythonNative");
     Native->setAutoDefault(false);
     Exports->addWidget(Native);
@@ -163,8 +166,10 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
     });
   }
   Exports->addStretch();
-  for (auto *Button : {Copy, Save, SaveReport})
+  for (auto *Button : {Copy, Save, SaveReport}) {
+    Button->setFlat(true);
     Exports->addWidget(Button);
+  }
   Layout->addLayout(Exports);
   for (auto *Button : {Browse, Cancel, Copy, Save, SaveReport})
     Button->setAutoDefault(false);

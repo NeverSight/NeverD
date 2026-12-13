@@ -307,13 +307,15 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   Split->setStretchFactor(1, 1);
   Layout->addWidget(Split, 1);
   auto *Actions = new QHBoxLayout;
-  Copy = new QPushButton(tr("Copy view"));
+  Copy = new QPushButton(icon("copy"), tr("Copy view"));
   Copy->setObjectName("jvmCopy");
-  Save = new QPushButton(tr("Export view…"));
-  Export = new QPushButton(tr("Export report…"));
+  Save = new QPushButton(icon("save"), tr("Export view…"));
+  Export = new QPushButton(icon("file_produce"), tr("Export report…"));
   Actions->addStretch();
-  for (auto *B : {Copy, Save, Export})
+  for (auto *B : {Copy, Save, Export}) {
+    B->setFlat(true);
     Actions->addWidget(B);
+  }
   Layout->addLayout(Actions);
   connect(Browse, &QPushButton::clicked, this, [this] {
     auto P = QFileDialog::getOpenFileName(this, tr("Open JVM artifact"));

@@ -423,6 +423,10 @@ raise SystemExit(run(handler))
     auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
     auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
     QVERIFY(filter && details && remove && location && toggle && retry);
+    for (auto *button : {toggle, retry, remove, location}) {
+      QVERIFY(button->isFlat());
+      QVERIFY(!button->icon().isNull());
+    }
     QVERIFY(!list->header()->stretchLastSection());
     const auto initial = details->toPlainText();
     QVERIFY(initial.contains(manifest));

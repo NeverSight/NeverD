@@ -1175,6 +1175,10 @@ it and Return does not press it from elsewhere. A dialog that states a
 correction (Change stack pointer, Stack variables, Set call type) applies it on
 Return; **Reset** always takes a click.
 
+In a command row, secondary actions such as **Open folder** in Plugin manager
+show an icon and a label. Point at one to highlight it, or use Tab to move the
+focus frame. Standalone buttons such as **Browse…** keep a thin outline.
+
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
 `tools/neverd-qt/app/IdaActions.def` pairs each command with IDA's, and the

@@ -72,18 +72,25 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   auto *Buttons = new FlowLayout(Commands);
   auto *Import = new QPushButton(tr("Import plugin…"), Commands);
   Import->setObjectName(QStringLiteral("pluginManagerImport"));
-  Toggle = new QPushButton(tr("Disable"), Commands);
+  Toggle = new QPushButton(icon(QStringLiteral("undefine")), tr("Disable"),
+                           Commands);
   Toggle->setObjectName(QStringLiteral("pluginManagerToggle"));
-  Retry = new QPushButton(tr("Retry activation"), Commands);
+  Retry = new QPushButton(icon(QStringLiteral("refresh")),
+                          tr("Retry activation"), Commands);
   Retry->setObjectName(QStringLiteral("pluginManagerRetry"));
-  Uninstall = new QPushButton(tr("Uninstall"), Commands);
+  Uninstall = new QPushButton(icon(QStringLiteral("function_delete")),
+                              tr("Uninstall"), Commands);
   Uninstall->setObjectName(QStringLiteral("pluginManagerUninstall"));
   Uninstall->setToolTip(tr("Remove the saved registration. Plugin files and "
                            "task artifacts are kept."));
-  Location = new QPushButton(tr("Open folder"), Commands);
+  Location = new QPushButton(icon(QStringLiteral("open")), tr("Open folder"),
+                             Commands);
   Location->setObjectName(QStringLiteral("pluginManagerLocation"));
-  for (auto *Button : {Import, Toggle, Retry, Uninstall, Location})
+  Buttons->addWidget(Import);
+  for (auto *Button : {Toggle, Retry, Uninstall, Location}) {
+    Button->setFlat(true);
     Buttons->addWidget(Button);
+  }
   Layout->addWidget(Commands);
 
   Filter = new QLineEdit(this);
@@ -252,6 +259,8 @@ void PluginManagerDialog::selectPlugin() {
     if (Installation.Bundled)
       Uninstall->setToolTip(
           tr("This plugin ships with NeverD. Use Disable to turn it off."));
+    Toggle->setIcon(icon(Installation.Enabled ? QStringLiteral("undefine")
+                                              : QStringLiteral("entry")));
     Toggle->setText(Installation.Enabled ? tr("Disable") : tr("Enable"));
     Toggle->setEnabled(Installation.Installed && !Stopping);
     Retry->setEnabled(Installation.Installed && Installation.Enabled &&

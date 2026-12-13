@@ -382,13 +382,10 @@ DeviceBox fieldFace(const QWidget &field) {
   return face;
 }
 
-/// A push button's face: a dialog's default in the accent, as is the main
-/// action of a window that has no default (showAsMainAction), any other in
-/// the button gray, each a shade darker under the pointer.  One that cannot
-/// act recedes to a faint plate (disabledFace); one in the accent keeps a
-/// faint accent instead, so the window's way forward stays recognizable.  A
-/// high contrast theme outlines a button under the pointer in place of the
-/// darker shade.
+/// Only the primary action has a solid face at rest. A standalone command
+/// (Browse, Close) keeps an edge. Icon commands on a strip need neither
+/// until interaction, except in high contrast where the edge identifies
+/// the target. Neither presentation changes Return or keyboard focus.
 DeviceBox pushButtonFace(const QPushButton &button) {
   const auto option = paintedOption<QPushButton, QStyleOptionButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -408,11 +405,17 @@ DeviceBox pushButtonFace(const QPushButton &button) {
               : chrome("ButtonPrimaryBorder");
     return face;
   }
+  const bool flat = button.isFlat() && !Theme::instance().highContrast();
   if (!enabled)
-    return disabledFace();
-  face.fill = chrome(hover ? "ButtonHover" : "Button");
-  face.border = hover ? chromeOr("ButtonHoverBorder", chrome("Border"))
-                      : chrome("Border");
+    return flat ? face : disabledFace();
+
+  const bool pressed = option.state & (QStyle::State_Sunken | QStyle::State_On);
+  if (!flat)
+    face.border = chrome("ButtonBorder");
+  if (hover || pressed) {
+    face.fill = chrome(pressed ? "ButtonPressed" : "ButtonHover");
+    face.border = chromeOr("ButtonHoverBorder", face.border);
+  }
   return face;
 }
 

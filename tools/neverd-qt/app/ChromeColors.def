@@ -225,9 +225,11 @@ NEVERD_CHROME_COLOR(ScrollbarSliderHover, "#9A9A9A", "#4F4F4F", "#CC0F4A85",
 NEVERD_CHROME_COLOR(ScrollbarSliderActive, "#787878", "#6A6A6A", "#0F4A85",
                     "#6FC3DF")
 NEVERD_CHROME_COLOR(Separator, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
-// A button under the pointer, after Visual Studio Code's secondary buttons:
-// the Light Modern and Dark+ secondaryHoverBackground.
-NEVERD_CHROME_COLOR(ButtonHover, "#CCCCCC", "#45494E", "#00000000", "#00000000")
+// A standalone secondary action has an edge, not a solid tile. Command
+// strips and standalone buttons share the same two steps of feedback.
+NEVERD_CHROME_COLOR(ButtonBorder, "#C8CED3", "#444B52", "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(ButtonHover, "#E0E9F1", "#303F4B", "#00000000", "#00000000")
+NEVERD_CHROME_COLOR(ButtonPressed, "#CBDDEB", "#394E60", "#DDEAF5", "#183347")
 NEVERD_CHROME_COLOR(ButtonHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
 NEVERD_CHROME_COLOR(ButtonPrimary, "#007ACC", "#0E639C", "#0F4A85", "#000000")
