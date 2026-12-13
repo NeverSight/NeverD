@@ -279,6 +279,10 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Keep icon accents out of violet and lavender. In a desktop tool styled after Visual Studio Code, a violet group (and a periwinkle tint beside indigo) reads as another product's style, as the generic look of AI products, rather than as the editor's; carry views and settings in the editor's blue.
 - Let everything that folds fold back where it opened. A text whose blocks show a triangle in the gutter gives the same triangle to every other region that folds (a header of declarations, a trailer of metadata), on the region's first line, folded or open. A summary that opens on a click but leaves no marker behind traps the person in the open state, with only a key or a menu to know about.
 
+**Leave room for the user's work.**
+- Judge an empty editor in the full window. When a separate startup dialog and the toolbar already offer Open, leave the canvas clear instead of repeating a logo, a primary button and help links. Check that keyboard and file drop still work.
+- Shorten repetitive missing values in the view, not in the data. A dash can stand for an unassigned key if the full term is still readable on hover, searchable and available to a screen reader.
+
 **Judge on the user's screen.**
 - Render the real UI with the user's font size, scale and window size before judging spacing or wrapping. A headless platform's default font can be two points smaller than the desktop's, and everything then looks roomier than it is.
 - Compare variants in place: same size, same position, switched back and forth. Side by side, the eye compares two layouts; switched in place, it sees the one thing that changed.
@@ -296,6 +300,7 @@ A polished main screen says little about the rest. Defects collect in the window
 - Capture each window as it first opens and again holding content. Complaints are about first sight as often as about a busy state, and some commands only appear with content.
 - Filter a command list down to no matches, press Return, then clear the filter. The empty message must not be a selectable command, and clearing the filter must restore usable results.
 - In a filtered master/detail view, check the current item as well as the visible row count. Hiding the current row need not deselect it. Verify that no button acts on a hidden item, and that clearing a query or backing out of a selection retires old previews, even if a delayed reply arrives.
+- In an opening or import dialog, try a long directory and a short file name, then the reverse. Distinguish values the file already supplies from choices the user must make. Switch both ways, check retained edits and the default action, and verify that expanding the dialog does not push the buttons below a small screen.
 - Run the commands from each kind of place they act on (a listing line, a source line that calls, a function with a frame), and record what a command said when it opened nothing, so "nothing to show here" stays apart from "missed".
 
 **Capture what the user sees.**

@@ -4842,8 +4842,8 @@ Ziel %1</translation>
         <translation>Neue Datei laden</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Datei %1 l&amp;aden als</translation>
+        <source>Load &amp;as</source>
+        <translation>L&amp;aden als</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

@@ -209,6 +209,7 @@ proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       State[kFramePointerRegister].ValueKind == RegisterValue::Kind::Unknown)
     State.Registers[kFramePointerRegister] =
         programEntryRegisterFacts(Program)[kFramePointerRegister];
+  const ScopedRouteScratchCells Cells(kCallXRouteModeledScratchCells);
   return replayPath(Program, Slots, State, true, AssumedCallbackStep);
 }
 } // namespace neverd::sbf

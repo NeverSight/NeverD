@@ -4849,8 +4849,8 @@ Target %1</source>
         <translation>Загрузить новый файл</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Загрузить файл %1 &amp;как</translation>
+        <source>Load &amp;as</source>
+        <translation>Загрузить &amp;как</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

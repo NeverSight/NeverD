@@ -2984,27 +2984,19 @@ private slots:
                  std::optional<Address>(Base + 0x163));
   }
 
-  void emptyListingOffersTheWorkbenchActionsUntilOpen() {
-    QTemporaryDir directory;
+  void emptyListingKeepsTheWorkbenchCommandsOutsideTheCanvas() {
     Workbench bench;
-    auto *start = bench.window->disassembly()
-                      ->listing()
-                      ->viewport()
-                      ->findChild<QWidget *>("workbenchStart");
-    QVERIFY(start);
-    QTRY_VERIFY(start->isVisible());
-    QToolButton *shortcuts = nullptr;
-    for (auto *button : start->findChildren<QToolButton *>())
-      if (button->defaultAction() == bench.action(ActionId::OptionsShortcuts))
-        shortcuts = button;
-    QVERIFY(shortcuts && shortcuts->isVisible());
-    QTest::mouseClick(shortcuts, Qt::LeftButton);
+    auto *viewport = bench.window->disassembly()->listing()->viewport();
+    QTRY_VERIFY(viewport->isVisible());
+    // After Quick Start, the listing itself should receive the next click.
+    QVERIFY(!viewport->childAt(viewport->rect().center()));
+    for (auto id : {ActionId::FileOpen, ActionId::FileQuickStart,
+                    ActionId::OptionsPalette, ActionId::OptionsShortcuts,
+                    ActionId::HelpContents})
+      QVERIFY(bench.action(id)->isEnabled());
+    bench.action(ActionId::OptionsShortcuts)->trigger();
     QTRY_VERIFY(visibleDialog("shortcutsDialog"));
     visibleDialog("shortcutsDialog")->reject();
-    LoadDialogAcceptor loads;
-    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
-    QVERIFY(start->isHidden());
   }
 
   void filterButtonAndKeysShareOneFilter() {
@@ -3587,6 +3579,7 @@ private slots:
       auto *filter = dialog->findChild<QLineEdit *>("shortcutsFilter");
       auto *tree = dialog->findChild<QTreeWidget *>("shortcutsList");
       QVERIFY(filter && tree);
+      QVERIFY(!tree->header()->stretchLastSection());
       QVERIFY(tree->topLevelItemCount() > int(ActionId::Count));
       const auto entryKey =
           QKeySequence(Qt::CTRL | Qt::Key_E).toString(QKeySequence::NativeText);
@@ -3618,8 +3611,10 @@ private slots:
       bool foundUnassigned = false;
       for (int row = 0; row < tree->topLevelItemCount(); ++row) {
         auto *item = tree->topLevelItem(row);
-        if (!item->isHidden() && item->text(0) == "Exports")
+        if (!item->isHidden() && item->text(0) == "Exports") {
+          QCOMPARE(item->toolTip(1), QStringLiteral("Unassigned"));
           foundUnassigned = item->text(1) == "Unassigned";
+        }
       }
       QVERIFY(foundUnassigned);
       auto *assigned = dialog->findChild<QCheckBox *>("shortcutsAssignedOnly");

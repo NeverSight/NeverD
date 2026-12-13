@@ -7,14 +7,14 @@
 #include "LoadQuestionDialog.h"
 
 #include "../Config.h"
+#include "ElidedLabel.h"
+#include "LoadHeading.h"
 
 #include <QCoreApplication>
 #include <QDialogButtonBox>
-#include <QFontMetrics>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
-#include <algorithm>
 
 namespace neverd::gui {
 namespace {
@@ -30,7 +30,7 @@ QLabel *line(QWidget *parent, const QString &name) {
 
 LoadQuestionDialog::LoadQuestionDialog(const QString &name, const Text &text,
                                        QWidget *parent)
-    : QDialog(parent), wholeDetail_(text.detail), elide_(text.elide) {
+    : QDialog(parent) {
   setObjectName(name);
   setWindowTitle(text.title);
   setFixedWidth(::neverd::limits::gui_config::kLoadQuestionDialogDialogWidth);
@@ -46,22 +46,26 @@ LoadQuestionDialog::LoadQuestionDialog(const QString &name, const Text &text,
   auto *question = line(this, QStringLiteral("question"));
   question->setWordWrap(true);
   question->setText(text.question);
-  layout->addWidget(question);
+  auto *lines = addLoadHeading(*layout, *question, text.glyph);
   if (!text.detail.isEmpty()) {
-    // The detail's ends that fit, and the whole of it in the tooltip.
-    detail_ = line(this, text.detailName);
-    detail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    detail_->setProperty("statusLine", true);
-    detail_->setToolTip(text.detailToolTip.isEmpty() ? text.detail
-                                                     : text.detailToolTip);
-    layout->addWidget(detail_);
+    auto *detail = new ElidedLabel(this, text.elide);
+    detail->setObjectName(text.detailName);
+    detail->setProperty("statusLine", true);
+    detail->setFullText(text.detail);
+    if (!text.detailToolTip.isEmpty()) {
+      detail->setToolTip(text.detailToolTip);
+      detail->setAccessibleName(text.detailToolTip);
+    }
+    lines->addWidget(detail);
   }
   if (!text.note.isEmpty()) {
     auto *note = line(this, text.noteName);
     note->setWordWrap(true);
     note->setText(text.note);
     note->setToolTip(text.noteToolTip);
-    layout->addWidget(note);
+    lines->addSpacing(
+        ::neverd::limits::gui_config::kLoadQuestionDialogLineSpacing);
+    lines->addWidget(note);
   }
   layout->addSpacing(
       ::neverd::limits::gui_config::kLoadQuestionDialogGroupSpacing);
@@ -81,8 +85,6 @@ LoadQuestionDialog::LoadQuestionDialog(const QString &name, const Text &text,
   layout->addWidget(buttons);
 
   fitHeight();
-  // The detail line shows from the first paint, before any resize.
-  elideDetail();
 }
 
 void LoadQuestionDialog::fitHeight() {
@@ -98,19 +100,6 @@ void LoadQuestionDialog::showEvent(QShowEvent *event) {
   // needed a pixel more than the dialog had.
   fitHeight();
   QDialog::showEvent(event);
-}
-
-void LoadQuestionDialog::resizeEvent(QResizeEvent *event) {
-  QDialog::resizeEvent(event);
-  elideDetail();
-}
-
-void LoadQuestionDialog::elideDetail() {
-  if (!detail_)
-    return;
-  const QFontMetrics metrics(detail_->font());
-  detail_->setText(metrics.elidedText(
-      wholeDetail_, elide_, std::max(0, detail_->contentsRect().width())));
 }
 
 } // namespace neverd::gui

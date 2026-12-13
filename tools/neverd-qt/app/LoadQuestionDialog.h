@@ -13,8 +13,6 @@
 
 #include <QDialog>
 
-class QLabel;
-
 namespace neverd::gui {
 
 class LoadQuestionDialog : public QDialog {
@@ -27,6 +25,7 @@ public:
   /// \p noteToolTip.  A \p cautious question makes No the default answer.
   struct Text {
     QString title;
+    QString glyph;
     QString question;
     QString detail;
     QString detailName;
@@ -43,18 +42,11 @@ public:
                      QWidget *parent = nullptr);
 
 protected:
-  void resizeEvent(QResizeEvent *event) override;
   void showEvent(QShowEvent *event) override;
 
 private:
   /// Fix the height to what the lines need at the dialog's width.
   void fitHeight();
-  /// Show the detail line elided to the room it has.
-  void elideDetail();
-
-  QLabel *detail_ = nullptr;
-  QString wholeDetail_;
-  Qt::TextElideMode elide_ = Qt::ElideMiddle;
 };
 
 } // namespace neverd::gui

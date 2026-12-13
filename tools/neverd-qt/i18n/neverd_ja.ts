@@ -4835,8 +4835,8 @@ Target %1</source>
         <translation>新しいファイルを読み込む</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>ファイル %1 の読み込み形式(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>読み込み形式(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

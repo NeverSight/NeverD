@@ -4842,8 +4842,8 @@ Cible %1</translation>
         <translation>Charger un nouveau fichier</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Charger le fichier %1 &amp;comme</translation>
+        <source>Load &amp;as</source>
+        <translation>Charger &amp;comme</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

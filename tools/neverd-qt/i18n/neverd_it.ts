@@ -4842,8 +4842,8 @@ Destinazione %1</translation>
         <translation>Carica un nuovo file</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Carica il file %1 &amp;come</translation>
+        <source>Load &amp;as</source>
+        <translation>Carica &amp;come</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

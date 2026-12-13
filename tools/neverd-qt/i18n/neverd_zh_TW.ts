@@ -4835,8 +4835,8 @@ Target %1</source>
         <translation>載入新檔案</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>將檔案 %1 載入為(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>載入格式(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

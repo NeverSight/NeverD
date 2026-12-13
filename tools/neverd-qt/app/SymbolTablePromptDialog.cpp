@@ -23,6 +23,7 @@ SymbolTablePromptDialog::SymbolTablePromptDialog(const QJsonObject &reference,
 LoadQuestionDialog::Text
 SymbolTablePromptDialog::textFor(const QJsonObject &reference) {
   Text text;
+  text.glyph = QStringLiteral("names");
   text.title = tr("Symbol table found");
   text.question = tr("Load the symbol table?");
   QStringList names;

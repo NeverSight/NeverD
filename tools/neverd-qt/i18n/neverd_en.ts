@@ -4842,8 +4842,8 @@ Target %1</translation>
         <translation>Load a new file</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Load file %1 &amp;as</translation>
+        <source>Load &amp;as</source>
+        <translation>Load &amp;as</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>

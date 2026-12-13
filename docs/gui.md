@@ -236,9 +236,9 @@ workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
-Before a file opens, the primary listing offers **Open**, **Quick start**,
-the command palette, **Shortcuts** and **Help**. These are the menu commands,
-not another startup dialog. They disappear when loading starts. The File
+
+Without an open file, **NeverD View-A** stays blank. Choose **File → Open**,
+use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → About NeverD** lists the product version, Qt runtime and build
@@ -1227,8 +1227,10 @@ includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
-Choose **Assigned only** to hide commands without shortcuts while keeping
-the search text. The footer shows how many entries match out of the total.
+A dash in the **Shortcut** column means **Unassigned**. Hover over it
+for the label, or type that label in the filter to find these commands.
+Choose **Assigned only** to hide them without clearing the filter. The
+footer shows how many entries match out of the total.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
@@ -1370,8 +1372,9 @@ The window therefore keeps a finite maximum size larger than any screen.
 
 Opening a binary NeverD keeps no project for (no `.nddb` beside it and no
 sidecar files) with **File → Open** or by dropping it on the window first shows
-**Load a new file**, as IDA does. The list names every way the engine can read
-the file, the way IDA writes it: `ELF64 for x86-64 (Shared object) [elf]`,
+**Load a new file**, as IDA does. The file name has its own line above the
+folder. Hover over the name to see the complete path. The **Load as** list
+names every way the engine can read the file, the way IDA writes it: `ELF64 for x86-64 (Shared object) [elf]`,
 `Portable executable for AMD64 (PE) [pe]` (listed first), `Mach-O file
 (EXECUTE). ARM64 [macho]`, a row per slice of a universal Mach-O file, `EVM
 bytecode [evm]`, and `Binary file` last. A row NeverD cannot load is shown greyed
@@ -1382,8 +1385,12 @@ the file's contents is chosen, so Enter opens the file as before. A row a loader
 took for the file's name alone (EVM bytecode for a `.bin` file whose bytes are
 not bytecode) is listed but never chosen by default: the engine reads such a
 file as EVM bytecode only when that row is chosen, and refuses to guess when
-nothing is. **Processor type** shows the processor the header states; it cannot
-be changed, since every loader takes it from the header.
+nothing is. For a format with a known processor, **Processor type** shows
+the name and short code from the header instead of an inactive tree. The
+processor cannot be changed. Choosing **Binary file** expands the processor
+list and placement fields. Switching back hides them without discarding
+values typed into the fields. The optional ARM/Thumb modes field still
+appears for a 32-bit ARM image.
 
 ARM64 and RISC-V Linux boot images with EFI stubs appear as
 `Linux ARM64 Image (EFI)` and `Linux RISC-V Image (EFI)` in the load dialog,

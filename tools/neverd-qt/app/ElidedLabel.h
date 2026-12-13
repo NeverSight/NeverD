@@ -23,7 +23,9 @@
 namespace neverd::gui {
 class ElidedLabel final : public QLabel {
 public:
-  explicit ElidedLabel(QWidget *Parent) : QLabel(Parent) {
+  explicit ElidedLabel(QWidget *Parent,
+                       Qt::TextElideMode Mode = Qt::ElideMiddle)
+      : QLabel(Parent), Mode(Mode) {
     setTextFormat(Qt::PlainText);
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     setMinimumWidth(0);
@@ -47,10 +49,11 @@ protected:
   }
 
 private:
+  const Qt::TextElideMode Mode;
   QString FullText;
   void updateText() {
-    setText(fontMetrics().elidedText(singleLineDisplayText(FullText),
-                                     Qt::ElideMiddle, contentsRect().width()));
+    setText(fontMetrics().elidedText(singleLineDisplayText(FullText), Mode,
+                                     contentsRect().width()));
   }
 };
 } // namespace neverd::gui
