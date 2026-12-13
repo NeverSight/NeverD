@@ -66,6 +66,39 @@ bool hasEntry(const std::vector<std::pair<va_t, std::string>> &Functions,
                      [&](const auto &F) { return F.first == Address; });
 }
 
+TEST(X64FunctionAddresses, TakingADeclaredDispatchAddressPreservesItsEntry) {
+  // A named function still has to decode. Taking its address in another
+  // function cannot turn its indirect exit into a failed candidate probe.
+  const auto Detect = [](bool Named, bool Referenced, bool Malformed) {
+    auto Img = peImage();
+    const va_t Target = Img.Base + 0x20;
+    if (Referenced)
+      addressInsn(Img, Img.Entry, Target);
+    else
+      Img.Segments.front().Data[Img.Entry - Img.Base] = 0xc3;
+    auto *Body = Img.Segments.front().Data.data() + (Target - Img.Base);
+    Body[0] = Malformed ? 0x0f : 0xff;
+    Body[1] = Malformed ? 0x04 : 0xe0; // jmp rax
+    Symbol Sym = Symbol::makeFunc(Target);
+    Sym.IsBoundaryGuess = true;
+    if (Named) {
+      Sym.Name = "forward";
+      Sym.Origin = NameOrigin::Stated;
+    }
+    Img.Symbols.push_back(std::move(Sym));
+    Decoder Dec;
+    if (!Dec.init(Img)) {
+      ADD_FAILURE() << "decoder initialization";
+      return false;
+    }
+    return hasEntry(FuncDetector().detect(Img, Dec), Target);
+  };
+  EXPECT_TRUE(Detect(true, false, false));
+  EXPECT_TRUE(Detect(true, true, false));
+  EXPECT_FALSE(Detect(false, true, false));
+  EXPECT_FALSE(Detect(true, true, true));
+}
+
 TEST(X64FunctionAddresses, RequiresPointerInstructionOwnershipAndCallableExit) {
   enum class Shape {
     Before,
