@@ -626,6 +626,11 @@ void insetSpinBoxText(QLineEdit &editor, const QAbstractSpinBox &box) {
 }
 } // namespace
 
+void styleCommandButton(QPushButton &button, const QString &iconName) {
+  button.setIcon(icon(iconName));
+  button.setFlat(true);
+}
+
 WorkbenchStyle::WorkbenchStyle()
     : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
 

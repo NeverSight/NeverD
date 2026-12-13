@@ -2,7 +2,13 @@
 
 #include <QProxyStyle>
 
+class QPushButton;
+
 namespace neverd::gui {
+
+/// An icon and a verb identify a secondary command in a strip. Keep the
+/// existing button, including its text, menu, shortcuts and Return behavior.
+void styleCommandButton(QPushButton &button, const QString &iconName);
 
 /// The workbench's widget style: Fusion, which renders the palette faithfully
 /// on every platform, with keyboard cues as on Windows and GNOME.  Menus,

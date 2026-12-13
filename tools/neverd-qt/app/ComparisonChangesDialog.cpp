@@ -16,6 +16,7 @@
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QComboBox>
 #include <QGridLayout>
@@ -87,6 +88,8 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   Refresh->setObjectName("changesRefresh");
   Cancel = new QPushButton(tr("Cancel"), this);
   Cancel->setObjectName("changesCancel");
+  styleCommandButton(*Refresh, "refresh");
+  styleCommandButton(*Cancel, "cancel");
   Options->addWidget(Context, 0, 0);
   Options->setColumnStretch(1, 1);
   Options->addWidget(Refresh, 0, 2);
@@ -144,6 +147,9 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   Backward->setObjectName("changesBackward");
   Forward = new QPushButton(tr("Trace uses"), this);
   Forward->setObjectName("changesForward");
+  styleCommandButton(*Calls, "graph");
+  styleCommandButton(*Backward, "xrefs_to");
+  styleCommandButton(*Forward, "xrefs_from");
   Actions->addWidget(SliceSide, 0, 0);
   Actions->addWidget(Inspect, 0, 1);
   Actions->addWidget(Calls, 0, 2);
