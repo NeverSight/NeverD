@@ -2588,6 +2588,8 @@ add_neverd_unittest(NeverDMedMutableSourceTests
   core/MedMutableSourceTests.cpp
   LINK_COMPONENTS Pipeline BackendLLVM BackendC IRMed
 )
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/core/MedMutableSourceTestExecution.cmake")
 if(NEVERD_TEST_CLANG_EXECUTABLE)
   target_compile_definitions(NeverDMedMutableSourceTests PRIVATE
     NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")

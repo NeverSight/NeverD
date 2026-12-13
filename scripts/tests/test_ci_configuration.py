@@ -242,6 +242,45 @@ find() { return 0; }
                     self.assertEqual(properties.get("RUN_SERIAL", False),
                                      test["name"] in serial)
 
+    def test_large_graph_and_sustained_gpu_test_scheduling(self):
+        large = "MedMutableSource.LargeNarrowGraphsKeepExactRuntimeValues"
+        gpu = "Backends/LinuxProcess.SustainedGPUCommandsPreserveTimeAndContextOwnership/"
+        for suffix in ("", "  # GetParam() = WhpX64"):
+            whp = gpu + "WhpX64" + suffix
+            plans = (
+                ("NeverDMedMutableSourceTests", "lift/core/MedMutableSourceTestExecution.cmake",
+                 [large, large + "Extra"]),
+                ("NeverDLinuxProcessTests", "emulation/LinuxProcessTestExecution.cmake",
+                 [whp, gpu + "WhpX64Extra", gpu + "UnicornX64", "Other/Process.Test/WhpX64"]),
+            )
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
+                source = []
+                for target, relative, names in plans:
+                    for name in names:
+                        source.append(f'add_test("{name}" "{Path(sys.executable).as_posix()}")')
+                        source.append(f'set_tests_properties("{name}" PROPERTIES TIMEOUT 17)')
+                    cases = " ".join(f'"{name}"' for name in names)
+                    source.append(f"set({target}_TESTS {cases})")
+                    source.append(f'include("{(ROOT / "unittests" / relative).as_posix()}")')
+                (Path(directory) / "CTestTestfile.cmake").write_text(
+                    "\n".join(source) + "\n", encoding="utf-8")
+                result = subprocess.run(
+                    ["ctest", "--test-dir", directory, "--show-only=json-v1"],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                tests = json.loads(result.stdout)["tests"]
+                self.assertEqual({t["name"] for t in tests},
+                                 {n for _, _, names in plans for n in names})
+                for test in tests:
+                    name = test["name"]
+                    props = {p["name"]: p["value"] for p in test["properties"]}
+                    self.assertEqual(props.get("RUN_SERIAL", False), name == whp)
+                    if name == large:
+                        self.assertGreater(props["TIMEOUT"], 4 * (180 + 10))
+                        self.assertLessEqual(props["TIMEOUT"], 800)
+                    else:
+                        self.assertEqual(props["TIMEOUT"], 75 if name.startswith(gpu) else 17)
+
     def test_driver_batch_timeouts_preserve_exact_method_and_backend_boundaries(self):
         execution = ROOT / "unittests" / "emulation" / "DriverBatchTestExecution.cmake"
         methods = (
