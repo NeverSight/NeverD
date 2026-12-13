@@ -3622,6 +3622,32 @@ private slots:
           foundUnassigned = item->text(1) == "Unassigned";
       }
       QVERIFY(foundUnassigned);
+      auto *assigned = dialog->findChild<QCheckBox *>("shortcutsAssignedOnly");
+      auto *count = dialog->findChild<QLabel *>("shortcutsCount");
+      QVERIFY(assigned && count && !assigned->isChecked());
+      const int total = tree->topLevelItemCount();
+      const auto visible = [tree] {
+        int n = 0;
+        for (int row = 0; row < tree->topLevelItemCount(); ++row)
+          n += !tree->topLevelItem(row)->isHidden();
+        return n;
+      };
+      filter->setText("Unassigned");
+      const int unassigned = visible();
+      QVERIFY(unassigned > 0 && unassigned < total);
+      assigned->click();
+      QCOMPARE(visible(), 0);
+      QCOMPARE(filter->text(), QStringLiteral("Unassigned"));
+      QCOMPARE(count->text(), QStringLiteral("0 / %1").arg(total));
+      filter->clear();
+      QCOMPARE(visible(), total - unassigned);
+      filter->setText("Functions Ctrl+E");
+      QCOMPARE(visible(), 1);
+      QCOMPARE(count->text(), QStringLiteral("1 / %1").arg(total));
+      assigned->click();
+      QCOMPARE(filter->text(), QStringLiteral("Functions Ctrl+E"));
+      filter->clear();
+      QCOMPARE(visible(), total);
       for (const auto &query : {QStringLiteral(";"), QStringLiteral("/")}) {
         filter->setText(query);
         int matches = 0;
@@ -20591,8 +20617,26 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
                               std::optional<Address>(Base + 0x50),
                               OpenTimeoutMs);
+    input->clear();
+    QVERIFY(!preview->currentItem());
+    // A prefix can match many names without being a destination itself.
+    input->setText(QStringLiteral("function_"));
+    QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 1, OpenTimeoutMs);
+    QTest::keyClick(input, Qt::Key_Down);
+    QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
+    QTest::keyClick(input, Qt::Key_Up);
+    QCOMPARE(matches->currentRow(), -1);
+    QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
+    QTest::keyClick(input, Qt::Key_Down);
+    QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
     input->setText(QStringLiteral("no_such_name_anywhere"));
     QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
+    // A valid address needs no matching name.
+    input->setText(displayAddress(Base + 0x140, 16));
+    QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
+                              std::optional<Address>(Base + 0x140),
+                              OpenTimeoutMs);
+    QVERIFY(input->isClearButtonEnabled());
   }
 
   void viewsFollowTheSessionAndNavigation() {

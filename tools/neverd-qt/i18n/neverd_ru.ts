@@ -2833,6 +2833,10 @@ Double-click to go to the declaration.</source>
         <translation>Перейти куда угодно</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Нажмите ↓ для предпросмотра результата</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Адрес, имя или выражение (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3808,6 +3812,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Фильтр по действию, сочетанию клавиш или области</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Только назначенные</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11696,6 +11704,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>Фильтр плагинов</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>Нет подходящих плагинов</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>Нет установленных плагинов</translation>
     </message>
     <message>
         <source>ID: %1</source>

@@ -2823,6 +2823,10 @@ Double-click to go to the declaration.</source>
         <translation>任意の場所へジャンプ</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>↓ で候補をプレビュー</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>アドレス、名前、または式（0x401000, main, sub_401000+10）</translation>
     </message>
@@ -3796,6 +3800,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>操作、ショートカット、適用範囲で絞り込み</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>割り当て済みのみ</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11622,6 +11630,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>プラグインを絞り込み</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>一致するプラグインはありません</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>プラグインがインストールされていません</translation>
     </message>
     <message>
         <source>ID: %1</source>

@@ -295,6 +295,7 @@ A polished main screen says little about the rest. Defects collect in the window
 - Keep one table of window against capture. An empty cell is a window nobody looked at; the report says so.
 - Capture each window as it first opens and again holding content. Complaints are about first sight as often as about a busy state, and some commands only appear with content.
 - Filter a command list down to no matches, press Return, then clear the filter. The empty message must not be a selectable command, and clearing the filter must restore usable results.
+- In a filtered master/detail view, check the current item as well as the visible row count. Hiding the current row need not deselect it. Verify that no button acts on a hidden item, and that clearing a query or backing out of a selection retires old previews, even if a delayed reply arrives.
 - Run the commands from each kind of place they act on (a listing line, a source line that calls, a function with a frame), and record what a command said when it opened nothing, so "nothing to show here" stays apart from "missed".
 
 **Capture what the user sees.**

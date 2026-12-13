@@ -34,6 +34,7 @@ protected:
 private:
   void showRecent();
   void search();
+  QString destination() const;
   /// Show where Enter goes: the chosen match, else the typed expression.
   void updatePreview();
   void accept() override;
@@ -42,6 +43,8 @@ private:
   QListWidget *matches_;
   QLabel *hint_;
   ListingView *preview_;
+  QLabel *previewHint_;
+  bool unresolved_ = false;
   std::optional<Address> here_;
   QTimer debounce_;
   QString result_;

@@ -151,6 +151,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   FL->addWidget(FunctionTitle);
   Search = new QLineEdit(FunctionPane);
   Search->setObjectName("lineageSearch");
+  Search->setClearButtonEnabled(true);
   Search->setPlaceholderText(tr("Find a function by name or address"));
   Search->setAccessibleName(tr("Function filter"));
   FL->addWidget(Search);

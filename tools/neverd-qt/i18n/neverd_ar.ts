@@ -2848,6 +2848,10 @@ Double-click to go to the declaration.</source>
         <translation>الانتقال إلى أي مكان</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>اضغط ↓ لمعاينة نتيجة</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>عنوان أو اسم أو تعبير (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3826,6 +3830,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>تصفية حسب الإجراء أو الاختصار أو النطاق</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>المعيّنة فقط</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11807,6 +11815,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>تصفية الإضافات</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>لا توجد إضافات مطابقة</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>لا توجد إضافات مثبّتة</translation>
     </message>
     <message>
         <source>ID: %1</source>

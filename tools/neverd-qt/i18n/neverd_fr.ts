@@ -2828,6 +2828,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Aller n&apos;importe où</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Appuyez sur ↓ pour prévisualiser un résultat</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Adresse, nom ou expression (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3802,6 +3806,10 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Filtrer par action, raccourci ou portée</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Attribués uniquement</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11659,6 +11667,14 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Filtrer les plugins</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>Aucune extension correspondante</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>Aucune extension installée</translation>
     </message>
     <message>
         <source>ID: %1</source>

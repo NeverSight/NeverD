@@ -2823,6 +2823,10 @@ Double-click to go to the declaration.</source>
         <translation>원하는 위치로 이동</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>↓ 키로 일치하는 항목 미리 보기</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>주소, 이름 또는 식 (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3796,6 +3800,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>동작, 단축키 또는 적용 범위로 필터링</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>할당된 항목만</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11622,6 +11630,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>플러그인 필터링</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>일치하는 플러그인이 없습니다</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>설치된 플러그인이 없습니다</translation>
     </message>
     <message>
         <source>ID: %1</source>

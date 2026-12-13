@@ -2828,6 +2828,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Zu beliebiger Stelle springen</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Mit ↓ einen Treffer anzeigen</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Adresse, Name oder Ausdruck (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3802,6 +3806,10 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Nach Aktion, Tastenkürzel oder Geltungsbereich filtern</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Nur zugewiesene</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11659,6 +11667,14 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Plugins filtern</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>Keine passenden Plugins</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>Keine Plugins installiert</translation>
     </message>
     <message>
         <source>ID: %1</source>

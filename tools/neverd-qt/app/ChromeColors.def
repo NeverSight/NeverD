@@ -134,7 +134,7 @@ NEVERD_CHROME_COLOR(StatusBarBorder, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
 // A window that draws its own frame, after Visual Studio Code's custom title
 // bar: the title bar carries the menus on the menu bar's surface, its text
 // dims while the window is inactive, its controls take a light wash under the
-// pointer and Close turns red, and the command center is a quiet field.
+// pointer, and the command center is a quiet field.
 NEVERD_CHROME_COLOR(TitleBar, "#F3F3F3", "#2D2D2D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TitleBarText, "#333333", "#CCCCCC", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TitleBarInactiveText, "#808080", "#8C8C8C", "#292929",
@@ -143,11 +143,13 @@ NEVERD_CHROME_COLOR(WindowControlHover, "#DBDBDB", "#424242", "#1A0F4A85",
                     "#1AFFFFFF")
 NEVERD_CHROME_COLOR(WindowControlPressed, "#C2C2C2", "#575757", "#330F4A85",
                     "#33FFFFFF")
-NEVERD_CHROME_COLOR(WindowCloseHover, "#E81123", "#E81123", "#E81123",
-                    "#E81123")
-NEVERD_CHROME_COLOR(WindowClosePressed, "#F1707A", "#F1707A", "#F1707A",
-                    "#F1707A")
-NEVERD_CHROME_COLOR(WindowCloseText, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF")
+// Close keeps the neutral title glyph at rest. A rose tint gives the cross
+// priority over the fill; high contrast themes also distinguish the whole key.
+NEVERD_CHROME_COLOR(WindowCloseHover, "#F1DFDF", "#50393E", "#902A3D",
+                    "#F5B6B9")
+NEVERD_CHROME_COLOR(WindowClosePressed, "#E9CBCD", "#684249", "#711E30",
+                    "#E99B9E")
+NEVERD_CHROME_COLOR(WindowCloseText, "#853544", "#FFC7C6", "#FFFFFF", "#2A0E13")
 NEVERD_CHROME_COLOR(CommandCenter, "#E7E7E7", "#383838", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(CommandCenterBorder, "#CDCDCD", "#4D4D4D", "#0F4A85",
                     "#6FC3DF")

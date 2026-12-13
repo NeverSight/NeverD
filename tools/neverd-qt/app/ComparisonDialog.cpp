@@ -518,6 +518,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   InventoryLayout->addLayout(Filters);
   Search = new QLineEdit(Inventory);
   Search->setObjectName("comparisonSearch");
+  Search->setClearButtonEnabled(true);
   Search->setPlaceholderText(tr("Filter by name or address"));
   Search->setAccessibleName(tr("Filter functions"));
   InventoryLayout->addWidget(Search);

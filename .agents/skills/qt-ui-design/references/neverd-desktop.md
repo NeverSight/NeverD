@@ -380,7 +380,15 @@ judge each change in the real window.
   title bar (`TitleBar`, `WindowFrame`): the menus sit in a 35-pixel title bar
   on the menu bar's surface, a command center names the open file and opens
   the command palette, and the 46-pixel window controls take a light wash on
-  hover with red behind Close. The bar dims while the window is inactive.
+  hover. Keep Close neutral at rest. Let a muted rose wash and a contrasting
+  cross signal hover; deepen the wash on press instead of flashing salmon.
+  Use WindowCloseHover, WindowClosePressed and WindowCloseText for the main
+  frame, dialogs and floating title bars. Do not recolor tab close glyphs.
+  In Light+ and Dark+ keep the fill below 2:1 against the title bar and the
+  cross at least 4.5:1 against either fill. In high contrast, distinguish the
+  full target and keep the cross at least 7:1. Verify pointer leave restores
+  the idle drawing at integer and fractional scales. Preserve the full
+  46 × 35 hit area. The bar dims while the window is inactive.
   Dialogs take a title bar of their own, with the title in the middle and only
   the buttons their window flags ask for (`WindowFrame::frameDialogs`). Draw
   the bar's glyphs and the Wayland shadow from `ChromeColors.def` roles
@@ -1154,6 +1162,28 @@ replacement and deletion with Cancel as the default.
   Return only when it accepts the comment. Keep the binding in the editor.
   Check minimum widths with long translations and RTL, including the
   entire shortcut displayed on the button.
+
+### Filtered lists and previews
+
+- Put noninteractive feedback on the viewport with `emptyStateLabel`, not
+  in a selectable result. Do not cover a header, move keyboard focus or
+  manufacture a default action. Give search fields a clear button, including
+  comparison, version history and model search. Do not apply it to every
+  form field. Clearing the model search must not start a scan.
+- In Plugin manager, the selected item must be visible. With zero results
+  forget the current item and hide its details, but remember the stable ID
+  for restoration. Disable item actions, not Import. Test filtering to zero,
+  refreshing the catalog and clearing the filter. Distinguish an empty
+  installation from a search that found nothing.
+- Jump anywhere must preview what Return would use: an explicit selection,
+  otherwise the text. A typed address need not match a name. Invalidate old
+  responses before the typing delay, including on clear. Check ↓ then ↑,
+  both arrival orders of name and preview replies, and a saved jump.
+  A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
+- Shortcuts keeps every command by default. Combine **Assigned only** with
+  the existing key and scope search; use key metadata, not localized words.
+  Keep the visible / total count beside Close and the same query when
+  switching. Check a narrow window, RTL and zero results.
 
 ## Hierarchy and proportion
 

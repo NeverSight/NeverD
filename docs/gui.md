@@ -1227,6 +1227,14 @@ includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
+Choose **Assigned only** to hide commands without shortcuts while keeping
+the search text. The footer shows how many entries match out of the total.
+
+In **Jump anywhere** (G), the preview follows the typed destination until
+you select a match. Press ↓ to preview a candidate or ↑ from the first one
+to return to the typed expression. Clearing the field removes the previous
+preview and restores the recent list. Select a recent item to enable **OK**
+when the field is empty.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
@@ -1299,7 +1307,9 @@ The workbench draws its own title bar. Drag the title bar's empty part to
 move the window, and double-click it to maximize or restore the window (on
 macOS, to do what the system setting for title bar double clicks asks). The
 title bar dims while the window is inactive, and full screen hides its icon
-and window buttons. Dialogs draw a title bar of their own: the dialog's title
+and window buttons. The Close button stays neutral until you move the
+pointer over it. It then takes a rose tint, distinct from the other controls.
+Dialogs draw a title bar of their own: the dialog's title
 in the middle, Close, and Maximize for a dialog that offers it, such as the
 quick start. A dialog, a message box included, is wide enough to show its whole
 title.
@@ -2314,6 +2324,10 @@ refuses an externally modified patch sidecar instead of overwriting it.
 
 Use **Plugins → Plugin manager…** to import a process manifest, change saved
 enablement, retry activation, inspect a diagnostic or uninstall a registration.
+Filter by name, ID or path. If nothing matches, the previous details
+disappear and commands for that plugin are unavailable. Import remains
+available. Clear the filter to return to the last visible plugin, if it
+is still installed.
 The manager keeps requested settings separate from NPH activation state.
 Commands and task history are grouped by plugin name and stable ID. Context
 menu settings choose direct actions with optional icons or a Plugins submenu.

@@ -2828,6 +2828,10 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Vai a</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Premi ↓ per vedere un risultato in anteprima</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Indirizzo, nome o espressione (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3802,6 +3806,10 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Filtra per azione, scorciatoia o ambito</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Solo assegnate</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11659,6 +11667,14 @@ Il grafo precedente è ancora disponibile.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Filtra plugin</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>Nessun plugin corrispondente</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>Nessun plugin installato</translation>
     </message>
     <message>
         <source>ID: %1</source>

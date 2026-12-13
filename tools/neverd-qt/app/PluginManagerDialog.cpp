@@ -11,6 +11,7 @@
 
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
+#include "EmptyState.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "PluginServices.h"
@@ -85,6 +86,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Filter->setObjectName(QStringLiteral("pluginManagerFilter"));
   Filter->setPlaceholderText(tr("Filter by plugin name, ID or path"));
   Filter->setAccessibleName(tr("Filter plugins"));
+  Filter->setClearButtonEnabled(true);
   Layout->addWidget(Filter);
   auto *Splitter = new QSplitter(Qt::Vertical, this);
   Plugins = new QTreeWidget(Splitter);
@@ -99,6 +101,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
     Plugins->header()->setSectionResizeMode(Column,
                                             QHeaderView::ResizeToContents);
+  Empty = emptyStateLabel(*Plugins, {});
   Details = new QPlainTextEdit(Splitter);
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));
   Details->setAccessibleName(tr("Selected plugin details"));
@@ -176,7 +179,6 @@ QString PluginManagerDialog::selectedId() const {
 }
 
 void PluginManagerDialog::refresh() {
-  const auto Selected = selectedId();
   const QSignalBlocker Blocker(Plugins);
   Plugins->clear();
   for (const auto &Installation : Services.pluginInstallations()) {
@@ -194,17 +196,14 @@ void PluginManagerDialog::refresh() {
     Item->setData(0, Qt::UserRole + 1, Installation.Path);
     Item->setToolTip(0,
                      Installation.Id + QLatin1Char('\n') + Installation.Path);
-    if (Installation.Id == Selected)
-      Plugins->setCurrentItem(Item);
   }
-  if (!Plugins->currentItem() && Plugins->topLevelItemCount())
-    Plugins->setCurrentItem(Plugins->topLevelItem(0));
   filterPlugins();
   selectPlugin();
 }
 
 void PluginManagerDialog::filterPlugins() {
   const auto Text = Filter->text().trimmed();
+  QTreeWidgetItem *Visible = nullptr;
   for (int Row = 0; Row < Plugins->topLevelItemCount(); ++Row) {
     auto *Item = Plugins->topLevelItem(Row);
     const auto Search = Item->text(0) + QLatin1Char('\n') +
@@ -212,7 +211,18 @@ void PluginManagerDialog::filterPlugins() {
                         QLatin1Char('\n') +
                         Item->data(0, Qt::UserRole + 1).toString();
     Item->setHidden(!Search.contains(Text, Qt::CaseInsensitive));
+    if (!Item->isHidden() &&
+        (!Visible || Item->data(0, Qt::UserRole).toString() == LastVisibleId))
+      Visible = Item;
   }
+  // Hiding a row leaves it current in Qt. Never let a command act on it.
+  // Keep the last visible ID across zero results, not a hidden selection.
+  if (Plugins->currentItem() != Visible)
+    Plugins->setCurrentItem(Visible);
+  if (!Visible)
+    Empty->setText(Text.isEmpty() ? tr("No plugins installed")
+                                  : tr("No matching plugins"));
+  Empty->setVisible(!Visible);
 }
 
 void PluginManagerDialog::selectPlugin() {
@@ -224,6 +234,10 @@ void PluginManagerDialog::selectPlugin() {
                            "task artifacts are kept."));
   Location->setEnabled(!Id.isEmpty());
   Details->clear();
+  Details->setVisible(!Id.isEmpty());
+  if (Id.isEmpty())
+    return;
+  LastVisibleId = Id;
   for (const auto &Installation : Services.pluginInstallations()) {
     if (Installation.Id != Id)
       continue;

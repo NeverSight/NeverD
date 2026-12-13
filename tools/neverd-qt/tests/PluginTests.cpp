@@ -415,6 +415,28 @@ raise SystemExit(run(handler))
     auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
     QVERIFY(list);
     QCOMPARE(list->topLevelItemCount(), 1);
+    auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
+    auto *details = manager.findChild<QPlainTextEdit *>("pluginManagerDetails");
+    auto *remove = manager.findChild<QPushButton *>("pluginManagerUninstall");
+    auto *location = manager.findChild<QPushButton *>("pluginManagerLocation");
+    auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
+    auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
+    QVERIFY(filter && details && remove && location && toggle && retry);
+    const auto initial = details->toPlainText();
+    QVERIFY(!initial.isEmpty());
+    QVERIFY(remove->isEnabled() && location->isEnabled() &&
+            toggle->isEnabled());
+    filter->setText("no_such_plugin_123");
+    QVERIFY(list->topLevelItem(0)->isHidden());
+    QVERIFY(details->toPlainText().isEmpty());
+    QVERIFY(!remove->isEnabled() && !location->isEnabled() &&
+            !toggle->isEnabled() && !retry->isEnabled());
+    filter->clear();
+    QVERIFY(!list->topLevelItem(0)->isHidden());
+    QCOMPARE(details->toPlainText(), initial);
+    QVERIFY(remove->isEnabled() && location->isEnabled() &&
+            toggle->isEnabled());
+    QVERIFY(filter->isClearButtonEnabled());
     const auto old = pane.jobs().actionBinding("workbench-explorer", "report");
     neverd::plugin::Diagnostic diagnostic;
     QVERIFY(pane.jobs().catalog().setEnabled("workbench-explorer", false,
@@ -425,8 +447,7 @@ raise SystemExit(run(handler))
     QVERIFY(!QSettings()
                  .value("guiPlugins/enabled/workbench-explorer", true)
                  .toBool());
-    auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
-    QVERIFY(toggle && toggle->isEnabled());
+    QVERIFY(toggle->isEnabled());
     toggle->click();
     QCOMPARE(list->topLevelItem(0)->text(2), QStringLiteral("Yes"));
     const auto replacement =

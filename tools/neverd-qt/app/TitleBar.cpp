@@ -99,7 +99,7 @@ protected:
   QWidget &window_;
 };
 
-/// A window control: a light wash under the pointer, red behind Close.
+/// A window control: a neutral wash under the pointer, rose behind Close.
 class WindowButton final : public HoverButton {
 public:
   using Kind = TitleBar::WindowControl;

@@ -2828,6 +2828,10 @@ Double-click to go to the declaration.</translation>
         <translation>Jump anywhere</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Press ↓ to preview a match</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Address, name or expression (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -3802,6 +3806,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Filter by action, shortcut or scope</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Assigned only</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11659,6 +11667,14 @@ Your previous graph is still available.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Filter plugins</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>No matching plugins</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>No plugins installed</translation>
     </message>
     <message>
         <source>ID: %1</source>

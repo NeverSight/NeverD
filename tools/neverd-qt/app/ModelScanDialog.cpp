@@ -93,6 +93,7 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   Form->addRow(tr("Advanced options (JSON)"), OptionsJSON);
   Search = new QLineEdit(this);
   Search->setObjectName("modelSearch");
+  Search->setClearButtonEnabled(true);
   Scope = new QLineEdit(this);
   Scope->setObjectName("modelGraphScope");
   Form->addRow(tr("Search tensors or operators"), Search);

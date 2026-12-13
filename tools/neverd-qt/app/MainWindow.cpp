@@ -14,6 +14,7 @@
 #include "Docking.h"
 #include "DwarfPromptDialog.h"
 #include "ElidedLabel.h"
+#include "EmptyState.h"
 #include "ExportDataDialog.h"
 #include "ExtensionsView.h"
 #include "FindInViewDialog.h"
@@ -518,19 +519,6 @@ std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
   if (dialog.exec() != QDialog::Accepted)
     return std::nullopt;
   return field->text();
-}
-
-/// Keep an empty filter's feedback outside the model: it is not a command
-/// that Return can activate. The viewport excludes headings and scroll bars.
-QLabel *noResultsLabel(QAbstractItemView &view) {
-  auto *label = new QLabel(ChooserView::tr("No results"), view.viewport());
-  label->setProperty("emptyState", true);
-  label->setAttribute(Qt::WA_TransparentForMouseEvents);
-  label->setAlignment(Qt::AlignCenter);
-  label->hide();
-  auto *layout = new QVBoxLayout(view.viewport());
-  layout->addWidget(label);
-  return label;
 }
 
 /// Browse references while keeping the originating analysis pane usable.
@@ -5367,8 +5355,14 @@ void MainWindow::showShortcuts() {
   auto *filter = new QLineEdit(dialog);
   filter->setObjectName(QStringLiteral("shortcutsFilter"));
   filter->setPlaceholderText(tr("Filter by action, shortcut or scope"));
+  filter->setAccessibleName(filter->placeholderText());
   filter->setClearButtonEnabled(true);
-  layout->addWidget(filter);
+  auto *assigned = new QCheckBox(tr("Assigned only"), dialog);
+  assigned->setObjectName(QStringLiteral("shortcutsAssignedOnly"));
+  auto *filters = new QHBoxLayout;
+  filters->addWidget(filter, 1);
+  filters->addWidget(assigned);
+  layout->addLayout(filters);
   auto *tree = new QTreeWidget(dialog);
   tree->setObjectName(QStringLiteral("shortcutsList"));
   tree->setHeaderLabels({tr("Action"), tr("Shortcut"), tr("Scope")});
@@ -5423,25 +5417,38 @@ void MainWindow::showShortcuts() {
   tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
   tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-  auto *empty = noResultsLabel(*tree);
-  connect(filter, &QLineEdit::textChanged, dialog,
-          [tree, empty](const QString &text) {
-            const auto words =
-                text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            bool any = false;
-            for (int row = 0; row < tree->topLevelItemCount(); ++row) {
-              auto *item = tree->topLevelItem(row);
-              const bool matches =
-                  matchesCommand(words, item->data(1, Qt::UserRole).toString());
-              item->setHidden(!matches);
-              any |= matches;
-            }
-            empty->setVisible(!any);
-          });
-  layout->addWidget(tree);
+  layout->addWidget(tree, 1);
+  auto *empty = emptyStateLabel(*tree, ChooserView::tr("No results"));
+  auto *count = new QLabel(dialog);
+  count->setObjectName(QStringLiteral("shortcutsCount"));
+  count->setProperty("statusLine", true);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  layout->addWidget(buttons);
+  auto *footer = new QHBoxLayout;
+  footer->addWidget(count, 1);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+
+  const auto applyFilter = [filter, assigned, tree, empty, count] {
+    const auto words =
+        filter->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const int total = tree->topLevelItemCount();
+    int visible = 0;
+    for (int row = 0; row < total; ++row) {
+      auto *item = tree->topLevelItem(row);
+      const bool matches =
+          (!assigned->isChecked() ||
+           !item->data(1, UnassignedKeyDelegate::UnassignedRole).toBool()) &&
+          matchesCommand(words, item->data(1, Qt::UserRole).toString());
+      item->setHidden(!matches);
+      visible += matches;
+    }
+    empty->setVisible(!visible);
+    count->setText(QStringLiteral("%1 / %2").arg(visible).arg(total));
+  };
+  connect(filter, &QLineEdit::textChanged, dialog, applyFilter);
+  connect(assigned, &QCheckBox::toggled, dialog, applyFilter);
+  applyFilter();
   // Close would otherwise be the default, and Return in the filter press it;
   // it keeps the accent, as the way on from a list that is only read.
   leaveWithoutDefaultButton(*dialog);
@@ -5496,7 +5503,7 @@ void MainWindow::showCommandPalette() {
                 item ? QStringLiteral("%1 / %2").arg(row + 1).arg(list->count())
                      : QString());
           });
-  auto *empty = noResultsLabel(*list);
+  auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"));
   const auto populate = [this, list, empty](const QString &text) {
     list->clear();
     const auto query = text.simplified();

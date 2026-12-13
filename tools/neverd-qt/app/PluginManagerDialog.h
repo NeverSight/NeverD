@@ -38,6 +38,8 @@ private:
   PluginServices &Services;
   QLineEdit *Filter;
   QTreeWidget *Plugins;
+  QLabel *Empty;
+  QString LastVisibleId;
   QPlainTextEdit *Details;
   QLabel *Status;
   QPushButton *Toggle, *Retry, *Uninstall, *Location;

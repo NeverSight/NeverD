@@ -172,6 +172,35 @@ private slots:
     configureDocking();
   }
 
+  void closeButtonKeepsTheGlyphClearWithoutAHotFill() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      theme.apply();
+      const auto bar = theme.chrome("TitleBar");
+      const auto hover = theme.chrome("WindowCloseHover");
+      const auto down = theme.chrome("WindowClosePressed");
+      const auto ink = theme.chrome("WindowCloseText");
+      const bool normal =
+          mode == Theme::Mode::Light || mode == Theme::Mode::Dark;
+      QVERIFY(hover != down);
+      for (const auto &fill : {hover, down}) {
+        QVERIFY(contrast(ink, fill) >= (normal ? 4.5 : 7.0));
+        if (normal) {
+          // The cross, not a solid red tile, should stand out.
+          QVERIFY(fill.red() > fill.green());
+          QVERIFY(contrast(fill, bar) < 2.0);
+        }
+      }
+      if (normal)
+        QVERIFY(contrast(down, bar) > contrast(hover, bar));
+    }
+  }
+
   void dialogsUseOwnedChrome_data() {
     QTest::addColumn<QString>("kind");
     QTest::addColumn<bool>("dark");

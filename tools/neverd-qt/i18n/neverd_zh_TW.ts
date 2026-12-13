@@ -2823,6 +2823,10 @@ Double-click to go to the declaration.</source>
         <translation>跳至任意位置</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>按 ↓ 預覽符合項目</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>位址、名稱或運算式（0x401000、main、sub_401000+10）</translation>
     </message>
@@ -3796,6 +3800,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>依操作、快捷鍵或作用範圍篩選</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>只看已指派</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -11622,6 +11630,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>篩選外掛</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>沒有符合的外掛程式</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>尚未安裝外掛程式</translation>
     </message>
     <message>
         <source>ID: %1</source>
