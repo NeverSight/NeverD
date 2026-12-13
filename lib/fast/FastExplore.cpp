@@ -14,6 +14,7 @@
 #include "FastKeys.h"
 #include "FastOperation.h"
 #include "PowerPC/FastPowerPCLinkage.h"
+#include "X86/FastX86Gaps.h"
 
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/Limits.h"
@@ -552,6 +553,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Function.Refusal = std::move(Why);
   };
 
+  const auto FollowTarget = [&](ExploredInstruction &Part,
+                                std::optional<InstructionMode> Mode) {
+    if (startsAnotherFunction(Part.Target))
+      Part.LeavesFunction = true;
+    else
+      Pending.push_back({Part.Target, Mode});
+  };
+  const auto DirectCall = [&](ExploredInstruction &Part, va_t Target) {
+    Part.Calls = true;
+    Part.Target = Target;
+    Part.CallNeverReturns = neverReturnsFrom(Target) ||
+                            std::binary_search(EndingCalls.begin(),
+                                               EndingCalls.end(), Part.Address);
+  };
+
   // A bounded foreground read should not pay for a whole worker's table.
   if (Image.Arch == Arch::X64 && !InstructionBudget && !Image.IsRelocatable &&
       !Templates.enabled())
@@ -568,6 +584,22 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // Whether the instruction before this one is a call that, as far as
     // the walk knows, comes back here.
     bool AfterCall = false;
+    // A diagnostic at an unknown boundary owns no bytes. In particular
+    // it must not consume a byte of a separately reached instruction.
+    const auto EndPath = [&](std::string Why) {
+      if (!Listing || Cur == Entry || Following || GuardsInstructions)
+        return false;
+      ExploredInstruction Stop;
+      Stop.Address = Cur;
+      Stop.StackIn = Stop.StackOut = StackTop;
+      Stop.Gap = true;
+      Stop.Leaves = Transfer::Stop;
+      Function.Gaps[Cur].Reason = std::move(Why);
+      ++Function.MissingInstructions;
+      Function.Ops.append(Stop, {});
+      Instructions.push_back(Stop);
+      return true;
+    };
     // What such a call comes back to cannot be read: the path stops, and
     // the reason is kept for whoever reads the function's values.
     const auto LeaveUnread = [&](std::string Why) {
@@ -628,19 +660,61 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse("more than " +
                       std::to_string(limits::kMaxFunctionInstructions) +
                       " instructions");
-      if (!enterCode(Cur))
-        return Refuse("the path reaches " + hex(Cur) + ", which is not code");
+      if (!enterCode(Cur)) {
+        std::string Why =
+            "the path reaches " + hex(Cur) + ", which is not code";
+        if (EndPath(Why))
+          break;
+        return Refuse(std::move(Why));
+      }
       // The decoder reads the instructions after some in their light, in
       // the order it is given them.
       if (Following != 0 && Cur != FollowedAt)
         return Refuse("the walk leaves the instructions that the one before " +
                       hex(FollowedAt) + " governs");
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
+      X64Templates::Control Control;
+      const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
+      if (Templates.enabled()) {
+        Control = Templates.control(BytesHere, Available, Cur);
+        if (Control.Ops && !Control.Ops->empty() &&
+            (Control.Size == 1 || isAddressKey(Control.Target)) &&
+            !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
+            !X64Templates::hasFields(Image, Cur, Control.Size)) {
+          auto &Insn = Instructions.emplace_back();
+          Insn.Address = Cur;
+          Insn.Size = Control.Size;
+          Insn.StackIn = Insn.StackOut = StackTop;
+          Function.Ops.appendTemplate(Insn, *Control.Ops);
+          WalkOp &Last = Function.Ops[Insn].back();
+          if (Last.Opcode == NdOp::RETURN) {
+            Insn.Leaves = Transfer::Return;
+            break;
+          }
+          Last.Inputs[0] = NdVar::cst(Control.Target, 8);
+          if (Last.Opcode == NdOp::CALL) {
+            DirectCall(Insn, Control.Target);
+            if (Insn.CallNeverReturns)
+              break;
+          } else {
+            Insn.Target = Control.Target;
+            Insn.Leaves = Last.Opcode == NdOp::BRANCH
+                              ? Transfer::Jump
+                              : Transfer::ConditionalJump;
+            FollowTarget(Insn, std::nullopt);
+            if (Insn.Leaves == Transfer::Jump)
+              break;
+          }
+          AfterCall = Insn.Calls;
+          Cur += Insn.Size;
+          continue;
+        }
+      }
       X64Templates::Entry *Slot = nullptr;
-      uint32_t Word = 0;
-      if (Templates.enabled() && CodeLimit - Cur >= sizeof(Word) &&
-          CodeEnd - Cur >= sizeof(Word) && Boundary - Cur >= sizeof(Word)) {
-        Word = llvm::support::endian::read32le(BytesHere);
+      uint64_t Word = 0;
+      if (Templates.enabled() && Available >= X64Templates::ScalarBytes) {
+        Word = llvm::support::endian::read32le(BytesHere) |
+               (uint64_t(BytesHere[4]) << 32);
         Slot = &Templates.slot(Word);
         if (Slot->Size && (Word & Slot->Mask) == Slot->Bytes &&
             !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
@@ -675,6 +749,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Instructions.push_back(Stop);
           break;
         }
+        if (EndPath("no instruction decodes at " + hex(Cur)))
+          break;
         if (AfterCall) {
           LeaveUnread("no instruction decodes at " + hex(Cur));
           break;
@@ -753,6 +829,32 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                   *Encoding == X86HypercallKind::Vmcall ? "vmcall" : "vmmcall",
                   Next};
             }
+          }
+        }
+        if (Listing && !Function.Assembly && !Straddles && !Unit.HasDelaySlot &&
+            !Following && !GuardsInstructions && Insn.StackIn == StackTop &&
+            Failure.getAddr() == Cur) {
+          ExploredFunction::Gap Gap;
+          Gap.Reason = Failure.what();
+          if ((Image.Arch == Arch::X64 || Image.Arch == Arch::X86) &&
+              !Dec.isFunctionTerminator(DI) && Relocations.Addresses.empty() &&
+              Relocations.Scalars.empty())
+            Gap.Writes = x86SkippedWrites(DI);
+          // The lifter may have emitted a prefix before failing. No part
+          // of those scratch operations belongs to the listing.
+          if (!Gap.Writes.empty() || Cur != Entry) {
+            Insn.Gap = true;
+            Insn.StackOut = StackTop;
+            if (Gap.Writes.empty())
+              Insn.Leaves = Transfer::Stop;
+            Function.Gaps.try_emplace(Cur, std::move(Gap));
+            Function.Ops.append(Insn, {});
+            Instructions.push_back(Insn);
+            if (Insn.Leaves == Transfer::Stop)
+              break;
+            AfterCall = false;
+            Cur = Next;
+            continue;
           }
         }
         if (AfterCall && Following == 0) {
@@ -906,14 +1008,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.Leaves = Transfer::IndirectJump;
             break;
           case NdOp::CALL:
-            Part.Calls = true;
-            if (Direct) {
-              Part.Target = Op.Inputs[0].Offset;
-              Part.CallNeverReturns =
-                  neverReturnsFrom(Part.Target) ||
-                  std::binary_search(EndingCalls.begin(), EndingCalls.end(),
-                                     Part.Address);
-            }
+            if (Direct)
+              DirectCall(Part, Op.Inputs[0].Offset);
+            else
+              Part.Calls = true;
             break;
           case NdOp::INDIR_CALL:
             Part.Calls = true;
@@ -1005,10 +1103,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.Target = Target->Address;
             Mode = Target->Mode;
           }
-          if (startsAnotherFunction(Part.Target))
-            Part.LeavesFunction = true;
-          else
-            Pending.push_back({Part.Target, Mode});
+          FollowTarget(Part, Mode);
           return Part.Leaves == Transfer::ConditionalJump;
         }
         case Transfer::IndirectJump:
@@ -1282,13 +1377,23 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Classify(Insn, /*Whole=*/true);
       if (Refused)
         return;
+      if (Straddles &&
+          (Insn.Leaves == Transfer::ConditionalJump ||
+           (Insn.Leaves == Transfer::None && !Insn.CallNeverReturns))) {
+        std::string Why = "the instruction at " + hex(Cur) +
+                          " runs into the function at " + hex(Boundary);
+        if (EndPath(Why))
+          break;
+        return Refuse(std::move(Why));
+      }
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
-      if (Straddles && Continues)
-        return Refuse("the instruction at " + hex(Cur) +
-                      " runs into the function at " + hex(Boundary));
       Function.Ops.append(Insn, Ops);
+      if (Control.Ops && Control.Ops->empty() && !Insn.Intrinsic &&
+          Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
+          !X64Templates::hasFields(Image, Cur, Insn.Size))
+        Control.remember(DI, Function.Ops[Insn]);
       if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty())
@@ -1320,8 +1425,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     if (Image.Arch == Arch::X64 && B.Address == A.Address + 1 &&
         End == B.Address + B.Size && I + 1 < Instructions.size() &&
         Instructions[I + 1].Address == End && !A.Calls && !B.Calls &&
-        !A.FallsIntoEntry && !B.FallsIntoEntry && A.Leaves == Transfer::None &&
-        B.Leaves == Transfer::None) {
+        !A.FallsIntoEntry && !B.FallsIntoEntry && !A.Gap && !B.Gap &&
+        A.Leaves == Transfer::None && B.Leaves == Transfer::None) {
       const auto Bytes = readImmutableCodeBytes(Image, A.Address, A.Size);
       if (Bytes && (Bytes->front() & 0xf0) == 0x40)
         continue;

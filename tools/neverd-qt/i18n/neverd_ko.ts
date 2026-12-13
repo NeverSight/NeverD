@@ -2246,6 +2246,10 @@
         <translation>항목 없음</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>아직 북마크가 없습니다</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>결과 없음</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>책갈피 추가</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>북마크 이름 바꾸기</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>설명:</translation>
     </message>
@@ -3044,6 +3052,34 @@ Double-click to go to the declaration.</source>
         <translation>식:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>계산</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>16진수</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>10진수</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>8진수</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>부호 있는 정수</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>%1 복사</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>복사됨: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3058,8 +3094,20 @@ Signed: %4</source>
         <translation>NeverD 정보</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;대화형 디스어셈블러 및 디컴파일러 작업 공간입니다.&lt;/p&gt;&lt;p&gt;GNU Affero General Public License v3에 따라 라이선스가 부여됩니다. 아이콘 대부분은 Microsoft의 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;이며 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;에 따라 사용합니다. 피연산자 형식은 JetBrains Mono NL 글리프 외곽선이고, 컨트롤 크롬·빠른 시작 글리프·로고는 NeverD의 것입니다.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>대화형 디스어셈블러 및 디컴파일러 작업 공간입니다.</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>GNU Affero General Public License v3에 따라 라이선스가 부여됩니다. 아이콘 대부분은 Microsoft의 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;이며 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;에 따라 사용합니다. 피연산자 형식은 JetBrains Mono NL 글리프 외곽선이고, 컨트롤 크롬·빠른 시작 글리프·로고는 NeverD의 것입니다.</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>버전 정보 복사</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>복사됨</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -3220,6 +3268,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>표시 열: 동아시아 전각 문자는 2열로 셉니다</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>표시 열 수: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>인코딩 또는 코드 페이지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>인코딩을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>인코딩: %1  ·  코드 페이지: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>인코딩: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -4459,6 +4527,10 @@ Target %1</source>
         <translation>여기에 파일을 놓으면 열립니다</translation>
     </message>
     <message>
+        <source>Choose file…</source>
+        <translation>파일 선택…</translation>
+    </message>
+    <message>
         <source>Missing</source>
         <translation>찾을 수 없음</translation>
     </message>
@@ -5242,6 +5314,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>일치 항목 없음</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>필터 지우기</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>검색어를 유지하고 대/소문자 구분과 단어 단위 검색을 끕니다</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>검색 중…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

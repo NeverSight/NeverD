@@ -1084,6 +1084,58 @@ replacement and deletion with Cancel as the default.
   filter result and RTL. Neither paging nor disclosure should move the first
   result down or change the selection just to show the statistics.
 
+### Bookmarks and calculator results
+
+- A genuinely empty bookmark list can offer **Mark position**. Use the
+  existing action, its icon and its current shortcut, not a second binding
+  or a fake table row. When room runs out, keep the message. Hide the
+  command as soon as rows arrive; a filter miss is not an empty project.
+- A bookmark's address is context, not part of its editable description.
+  Keep it visible while typing. On a second visit, select the saved name,
+  including literal ampersands or angle brackets. Check both Cancel and
+  updating the name without losing a note.
+- Keep the calculator expression visible and available in full on hover.
+  Align monospace digits, label each representation and name each copy
+  button for that representation. A copy takes only the displayed value;
+  feedback must not move the rows. Use plain text for the error, without
+  stale values. Test a negative signed result, long expressions, RTL, and
+  a detached owner. Run clipboard-writing checks on an isolated display.
+
+### Find and string settings
+
+- In Find in view, pair the scope with the originating tab's glyph, not
+  the active tab of another pane. Keep the result on a line of its own:
+  “End of search range” used to clip both the message and Previous. Compare
+  empty, typing, waiting, a match, both ends with wrapping off, and a miss.
+  The buttons and keyboard hints must stay put.
+- **Clear filters** belongs only to a completed miss with case or word
+  restrictions. Retry once, preserving the query, the pane and wrap setting.
+  Test Return on a focused button separately from Return in the field, and
+  switch languages while the search is open. F3 must appear only once.
+- Put the unit of Minimum length next to the value. Show the widths of
+  `A` and `中` as examples of columns, not promises of which strings match.
+  Count encodings and code pages separately; a preferred page already
+  selected in the common set is not another page. When no choice remains,
+  replace the summary with a reason for the disabled OK, not a second
+  dialog. Check the largest value at minimum width and in RTL.
+
+### Quick Start and About
+
+- A missing path is not a disabled row. Keep the filename and folder legible,
+  use the themed question-mark badge and a written **Missing** status, and
+  offer **Choose file…** only for that selection. Reserve its header space so
+  the list stays put. Count history entries, not files found on disk. Check
+  Return, picker cancellation, a path restored since startup and deleting
+  the last entry: **New** must take over as the default.
+- At minimum height, shrink the space around the logo before the action
+  rows touch the startup checkbox. Mirror the badge, key cap, separator
+  and text slots in RTL; keep paths readable left to right.
+- Keep the About build lines distinct from attribution and links. Copy only
+  the displayed public build facts, not the window title, current file or
+  user environment. Reserve space for translated feedback. Check a live
+  change to a taller language: the frame must fit the wrapped credits,
+  repository link and default OK without truncation.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should

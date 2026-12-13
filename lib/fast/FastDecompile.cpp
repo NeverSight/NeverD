@@ -461,6 +461,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   AssumptionRounds = 0;
   Evaluator.setAssumptions(nullptr);
   Explorer.setEndingCalls(EndingCalls);
+  Explorer.setListing(Use == Purpose::Listing);
   Explorer.explore(Entry, Function);
   WalkFailed = !Function.Refusal.empty();
   if (Function.Refusal.empty() && Function.UsesUnfollowed &&
@@ -563,6 +564,12 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
           Again = true;
           break;
         }
+        if (Use == Purpose::Listing && Jump.OpenTarget) {
+          // Keep the destination, with no guessed cases or call contract.
+          // Only the final round contributes diagnostics to the listing.
+          Jump.Kind = JumpKind::Runtime;
+          continue;
+        }
         Function.Refusal = "the computed jump at 0x" +
                            llvm::utohexstr(S.Address) + ": " + Jump.Why;
         break;
@@ -616,6 +623,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
       for (const ResolvedJump &Jump : Jumps) {
         Statement &S = Body.Statements[Jump.Statement];
         S.Jump = Jump.Kind;
+        if (Jump.OpenTarget)
+          Function.Gaps[S.Address].Reason = Jump.Why;
         if (Jump.Kind == JumpKind::Table || Jump.Kind == JumpKind::Runtime)
           S.B = Jump.Index;
       }
@@ -1928,6 +1937,8 @@ void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
   Page->Instructions.reserve(Function.Instructions.size());
   auto Into = ByAddress.begin();
   for (const ExploredInstruction &Insn : Function.Instructions) {
+    if (!Insn.Size)
+      continue;
     while (Into + 1 != ByAddress.end() && Into->first < Insn.Address)
       ++Into;
     Page->Instructions.emplace_back(Insn.Address, Into->second);
@@ -3828,7 +3839,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<FastFunctionText> Pages(Apart ? Count : 0);
   std::atomic<size_t> LeftOut{0};
   std::atomic<size_t> RuntimeJumps{0};
-  std::atomic<size_t> AssemblyLeaves{0};
+  std::atomic<size_t> AssemblyLeaves{0}, Partial{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0}, Evaluated{0};
   std::atomic<bool> Signing{false}, Checks{false};
   // What each function's own text reads as passed. The first pass counted
@@ -3893,7 +3904,10 @@ llvm::Error run(const BinaryImage &Image,
             }
             if (First && W.hasRuntimeJump())
               RuntimeJumps.fetch_add(1, std::memory_order_relaxed);
-            Insns += W.function().Instructions.size();
+            if (First && !W.function().Gaps.empty())
+              Partial.fetch_add(1, std::memory_order_relaxed);
+            Insns += W.function().Instructions.size() -
+                     W.function().MissingInstructions;
             Ops += W.function().Ops.size();
             Seen += W.seenOperations();
             if (W.leavesOutSigning())
@@ -4032,6 +4046,9 @@ llvm::Error run(const BinaryImage &Image,
       Head << "// " << RuntimeJumps.load()
            << " functions have runtime jumps. Targets beyond the shown cases "
               "are not followed.\n";
+    if (Partial.load())
+      Head << "// Partial listings: " << Partial.load()
+           << ". See the instruction and path notes inside each function.\n";
     if (AssemblyLeaves.load())
       Head << "// Assembly-only functions without lifted semantics: "
            << AssemblyLeaves.load() << ".\n";

@@ -161,9 +161,9 @@ ListingView::ListingView(Session &session, const AddressSpace &space,
   // (Session::shownRevisionChanged): the worker reads them while the views
   // take what is there already.  The word that follows asks no second time.
   const auto revised = [this] {
-    // Local pseudocode names do not change assembly. Adopt the new revision
+    // Source presentation does not change assembly. Adopt the new revision
     // only for settled rows; a pending semantic refresh must still complete.
-    if (session_.queries().localNamesOnly() && !pendingJump_ &&
+    if (session_.queries().sourceDisplayOnly() && !pendingJump_ &&
         contentSerial_ == serial_ && generation_ == session_.generation()) {
       revision_ = session_.revision();
     } else {

@@ -2246,6 +2246,10 @@
         <translation>項目なし</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>ブックマークはまだありません</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>結果なし</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>位置をマーク</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>ブックマークの名前を変更</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>説明：</translation>
     </message>
@@ -3044,6 +3052,34 @@ Double-click to go to the declaration.</source>
         <translation>式：</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>計算</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>16 進数</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>10 進数</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>8 進数</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>符号付き整数</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>%1をコピー</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>コピーしました: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3058,8 +3094,20 @@ Signed: %4</source>
         <translation>NeverD について</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;対話型の逆アセンブル・逆コンパイル用ワークベンチです。&lt;/p&gt;&lt;p&gt;GNU Affero General Public License v3 の下でライセンスされています。アイコンの大半は Microsoft の &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; で、&lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; のもとで使用しています。オペランド形式は JetBrains Mono NL の字形アウトライン、コントロールのクロム、クイックスタートの字形、ロゴは NeverD のものです。&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>対話型の逆アセンブル・逆コンパイル用ワークベンチです。</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>GNU Affero General Public License v3 の下でライセンスされています。アイコンの大半は Microsoft の &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; で、&lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; のもとで使用しています。オペランド形式は JetBrains Mono NL の字形アウトライン、コントロールのクロム、クイックスタートの字形、ロゴは NeverD のものです。</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>バージョン情報をコピー</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>コピーしました</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -3220,6 +3268,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>表示桁数：東アジアの全角文字は 2 桁と数えます</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>表示幅：%1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>エンコーディングかコードページを選択してください。</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>エンコーディングを選択してください。</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>エンコーディング：%1  ·  コードページ：%2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>エンコーディング：%1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -4459,6 +4527,10 @@ Target %1</source>
         <translation>ここにファイルをドロップすると開きます</translation>
     </message>
     <message>
+        <source>Choose file…</source>
+        <translation>ファイルを選択…</translation>
+    </message>
+    <message>
         <source>Missing</source>
         <translation>見つかりません</translation>
     </message>
@@ -5242,6 +5314,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>一致なし</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>フィルターを解除</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>入力したテキストを残し、大文字と小文字の区別と単語全体の一致をオフにします</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>検索中…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

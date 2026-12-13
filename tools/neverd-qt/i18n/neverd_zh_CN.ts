@@ -2246,6 +2246,10 @@
         <translation>无项目</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>暂无书签</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>无结果</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>标记位置</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>重命名书签</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>描述：</translation>
     </message>
@@ -3044,6 +3052,34 @@ Double-click to go to the declaration.</source>
         <translation>表达式：</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>计算</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>十六进制</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>十进制</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>八进制</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>有符号数</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>复制%1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>已复制：%1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3058,8 +3094,20 @@ Signed: %4</source>
         <translation>关于 NeverD</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;交互式反汇编与反编译工作台。&lt;/p&gt;&lt;p&gt;采用 GNU Affero General Public License v3 许可证。大部分图标为 Microsoft 的 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;，依据 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; 使用；操作数格式为 JetBrains Mono NL 字形描边；控件铬、快速开始字形和徽标为 NeverD 的。&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>交互式反汇编与反编译工作台。</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>采用 GNU Affero General Public License v3 许可证。大部分图标为 Microsoft 的 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;，依据 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; 使用；操作数格式为 JetBrains Mono NL 字形描边；控件外观、快速开始图标和徽标由 NeverD 设计。</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>复制版本信息</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>已复制</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -3220,6 +3268,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>显示列数：东亚宽字符计为两列</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>列宽：%1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>请选择一种编码或一个代码页。</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>请选择一种编码。</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>编码：%1  ·  代码页：%2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>编码：%1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -4459,6 +4527,10 @@ Target %1</source>
         <translation>将文件拖放到此处即可打开</translation>
     </message>
     <message>
+        <source>Choose file…</source>
+        <translation>选择文件…</translation>
+    </message>
+    <message>
         <source>Missing</source>
         <translation>文件不存在</translation>
     </message>
@@ -5242,6 +5314,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>无匹配项</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>清除筛选</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>关闭“区分大小写”和“整词匹配”，保留查找文本</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>正在查找…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

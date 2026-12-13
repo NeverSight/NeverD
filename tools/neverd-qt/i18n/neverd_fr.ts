@@ -2247,6 +2247,10 @@
         <translation>Aucun élément</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Aucun signet pour le moment</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Aucun résultat</translation>
     </message>
@@ -2970,6 +2974,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Marquer la position</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Renommer le signet</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Description :</translation>
     </message>
@@ -3050,6 +3058,34 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Expression :</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Calculer</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Hexadécimal</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Décimal</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Octal</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Signé</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Copier : %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Copié : %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3064,8 +3100,20 @@ Signé : %4</translation>
         <translation>À propos de NeverD</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Atelier interactif de désassemblage et de décompilation.&lt;/p&gt;&lt;p&gt;Distribué sous licence GNU Affero General Public License v3. La plupart des icônes sont des &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; de Microsoft, utilisées sous &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; ; les formats d’opérande sont des contours de JetBrains Mono NL ; le chrome des contrôles, les glyphes du démarrage rapide et le logo sont ceux de NeverD.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>Atelier interactif de désassemblage et de décompilation.</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Distribué sous licence GNU Affero General Public License v3. La plupart des icônes sont des &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; de Microsoft, utilisées sous &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; ; les formats d’opérande sont des contours de JetBrains Mono NL ; le chrome des contrôles, les glyphes du démarrage rapide et le logo sont ceux de NeverD.</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>Copier les informations de version</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Copié</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -3226,6 +3274,26 @@ Signé : %4</translation>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>Colonnes d&apos;affichage : un caractère large d&apos;Asie de l&apos;Est compte pour deux</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>Colonnes : %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Choisissez un encodage ou une page de codes.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Choisissez un encodage.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Encodages : %1  ·  Pages de codes : %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Encodages : %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -4465,6 +4533,10 @@ Cible %1</translation>
         <translation>Déposez un fichier ici pour l'ouvrir</translation>
     </message>
     <message>
+        <source>Choose file…</source>
+        <translation>Choisir un fichier…</translation>
+    </message>
+    <message>
         <source>Missing</source>
         <translation>Introuvable</translation>
     </message>
@@ -5249,6 +5321,18 @@ Cible %1</translation>
     <message>
         <source>No matches</source>
         <translation>Aucune correspondance</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Effacer les filtres</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Désactiver la recherche sensible à la casse et par mots entiers sans modifier le texte</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Recherche…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

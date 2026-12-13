@@ -23,8 +23,9 @@ extern "C" {
 /// recompilable, and no patch can be made from it. Linked images of the
 /// architectures and formats the route reads are read; any other input and
 /// a relocatable object fail with the session's error, which names what is
-/// read. A function the route cannot write is named in a note
-/// with the reason and left out. The text does not depend on the number of
+/// read. Partial listings mark skipped instructions and paths with unknown
+/// successors. A function without a usable listing keeps its name and the
+/// reason for refusal. The text does not depend on the number of
 /// worker threads. Returns an owned string for neverd_free_string(), or null
 /// with the session's error.
 NEVERD_API const char *neverd_fast_decompile(neverd_session_t Sess);

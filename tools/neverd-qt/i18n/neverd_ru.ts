@@ -2248,6 +2248,10 @@
         <translation>Нет элементов</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Закладок пока нет</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Нет результатов</translation>
     </message>
@@ -2976,6 +2980,10 @@ Double-click to go to the declaration.</source>
         <translation>Отметить позицию</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Переименовать закладку</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Описание:</translation>
     </message>
@@ -3056,6 +3064,34 @@ Double-click to go to the declaration.</source>
         <translation>Выражение:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Вычислить</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Шестнадцатеричное</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Десятичное</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Восьмеричное</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Со знаком</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Копировать: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Скопировано: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3070,8 +3106,20 @@ Signed: %4</source>
         <translation>О программе NeverD</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Интерактивная среда для дизассемблирования и декомпиляции.&lt;/p&gt;&lt;p&gt;Распространяется по лицензии GNU Affero General Public License v3. Большинство значков — &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; от Microsoft, используемые по лицензии &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; форматы операндов — контуры JetBrains Mono NL; хром элементов управления, глифы быстрого старта и логотип — NeverD.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>Интерактивная среда для дизассемблирования и декомпиляции.</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Распространяется по лицензии GNU Affero General Public License v3. Большинство значков — &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; от Microsoft, используемые по лицензии &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; форматы операндов — контуры JetBrains Mono NL; хром элементов управления, глифы быстрого старта и логотип — NeverD.</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>Скопировать сведения о версии</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Скопировано</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -3232,6 +3280,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>Длина в знакоместах: широкий восточноазиатский символ занимает два</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>Столбцы: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Выберите кодировку или кодовую страницу.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Выберите кодировку.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Кодировки: %1  ·  Кодовые страницы: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Кодировки: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -4471,6 +4539,10 @@ Target %1</source>
         <translation>Перетащите файл сюда, чтобы открыть его</translation>
     </message>
     <message>
+        <source>Choose file…</source>
+        <translation>Выбрать файл…</translation>
+    </message>
+    <message>
         <source>Missing</source>
         <translation>Отсутствует</translation>
     </message>
@@ -5256,6 +5328,18 @@ Target %1</source>
     <message>
         <source>No matches</source>
         <translation>Совпадений нет</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Сбросить фильтры</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Отключить учёт регистра и поиск слов целиком, не меняя текст</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Поиск…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

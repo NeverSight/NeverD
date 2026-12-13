@@ -255,6 +255,7 @@ public:
       else if (returnsFloat(S))
         Visit(Operands[2]);
       break;
+    case StatementKind::Gap:
     case StatementKind::Stop:
       break;
     }

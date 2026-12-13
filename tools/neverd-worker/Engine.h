@@ -261,7 +261,7 @@ private:
                  const std::map<std::uint64_t, std::string> &after);
   Json restoredSnapshot_;
   Json restoredDebugInputs_ = Json::array();
-  void localNamesChanged();
+  void sourceDisplayChanged(std::string_view viewPrefix = {});
   Json userState() const;
   Json loadedHistoryState(const ProjectHistory &store) const;
   Json codeEdits_ = Json::array();
@@ -765,9 +765,8 @@ private:
   std::uint64_t namedViewsRevision_ = 0, namedViewsListingGeneration_ = 0;
   /// The listing's whole generation documents were decorated under.
   std::uint64_t namedViewsGeneration_ = 0;
-  /// Revisions that changed local display names alone, which drop nothing the
-  /// engine prepared (localNamesChanged).
-  std::uint64_t localNameRevisions_ = 0;
+  /// Source display revisions leave the engine's prepared analysis intact.
+  std::uint64_t sourceDisplayRevisions_ = 0;
   /// Forgets the documents of another revision or listing generation.
   void syncNamedViews();
   std::string namedViewSourceKey(std::uint64_t address,
@@ -869,9 +868,9 @@ private:
   /// neverd_user_reads_renamed_json says it: rows of what each is called, or
   /// null where more than a spelling moves.
   Json userReadsRenamed(const std::string &reads);
-  /// Something no edit a document notes changed what decoration reads: each
-  /// document decorates again from its pages.
-  void decorateNamedViewsAgain();
+  /// Redecorate from retained pages, optionally just one function and
+  /// representation across its source options.
+  void decorateNamedViewsAgain(std::string_view viewPrefix = {});
   /// Publish the virtual-call evidence of an accepted source document.
   void keepVirtualCalls(const Json &view);
   /// Measures and indexes \p full as \p document's value and keeps it under

@@ -214,6 +214,8 @@ SymRef widenWindow(SymContext &Ctx, SymRef Source, uint64_t Offset,
   return Ctx.mkRor(Source, Ctx.mkConst(Width, Offset));
 }
 
+} // namespace
+
 // A narrow sum, product or bitwise expression is congruent to the same
 // operation on word-sized representatives modulo its original width. Pick
 // common representatives so different high lanes can share a polynomial.
@@ -284,6 +286,8 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
   }
   return Widened.lookup(Low.index());
 }
+
+namespace {
 
 // Lowering can mask both sides of a rotation to the bits used by a factor.
 // The logical right shift fills exactly the bottom Cut bits. The two halves

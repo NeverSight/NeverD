@@ -1851,14 +1851,18 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         if (const auto Owner = Symbols->textSymbolAtOrBefore(*Exit);
             Owner && Owner->Name == llvm::StringRef(Part.Name).drop_back(5))
           recordColdPart(Part, *Owner, Exit);
+    Metadata.LinkedTextBase = Symbols->LinkText;
     Symbols->forEachAddress(
         [&](va_t Begin, va_t End, linux_arm64::KernelAddressKind Kind) {
-          if (Kind == linux_arm64::KernelAddressKind::Text) {
+          const bool Local = Kind == linux_arm64::KernelAddressKind::LocalText;
+          if (Local || Kind == linux_arm64::KernelAddressKind::Text) {
             if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
               return;
             if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
-                !Metadata.isReplacementStorage(Begin))
+                !Metadata.isReplacementStorage(Begin)) {
               Metadata.EmbeddedTextStarts.push_back(Begin);
+              Metadata.LocalTextStarts.push_back(Local);
+            }
           } else if (Begin < End && !Image.imageBaseOffset(Begin)) {
             const Segment *Segment = Image.getSegmentFor(Begin);
             if (Segment && Segment->isReadable() && Segment->contains(End - 1))

@@ -125,6 +125,7 @@
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QSysInfo>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -147,6 +148,7 @@
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <kddockwidgets/qtwidgets/views/TabBar.h>
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
+#include <limits>
 #include <memory>
 
 using namespace neverd::gui;
@@ -2686,14 +2688,6 @@ private slots:
     QTimer inspect;
     connect(&inspect, &QTimer::timeout, this, [&] {
       QPointer<QDialog> dialog = visibleDialog();
-      // About can also be presented as a modeless panel.
-      if (!dialog && ActionId(command) == ActionId::HelpAbout)
-        for (auto *widget : QApplication::topLevelWidgets())
-          if (auto *about = qobject_cast<QMessageBox *>(widget);
-              about && about->isVisible()) {
-            dialog = about;
-            break;
-          }
       if (!dialog || !dialog->isVisible() || !dialog->windowHandle())
         return;
       const auto close = qScopeGuard([&] {
@@ -2712,9 +2706,9 @@ private slots:
       } else {
         inspect.stop();
         if (calculator) {
-          auto *result = qobject_cast<QMessageBox *>(dialog);
+          auto *result = dialog->findChild<QLabel *>("calculatorValueDecimal");
           QVERIFY(result);
-          QVERIFY(result->text().contains(QStringLiteral("Decimal: 16")));
+          QCOMPARE(result->text(), QStringLiteral("16"));
         }
       }
     });
@@ -3744,8 +3738,25 @@ private slots:
       for (const auto *box : boxes)
         QCOMPARE(box->mapTo(dialog, QPoint()).x(),
                  first->mapTo(dialog, QPoint()).x());
-      if (auto *codePages = dialog->findChild<QComboBox *>();
-          codePages && codePages->isVisible()) {
+      auto *summary = dialog->findChild<QLabel *>("stringEncodingSummary");
+      auto *units = dialog->findChild<QLabel *>("stringColumnExamples");
+      auto *length = dialog->findChild<QSpinBox *>("stringMinimumLength");
+      auto *detect = dialog->findChild<QCheckBox *>("stringCommonPages");
+      auto *codePages = dialog->findChild<QComboBox *>("stringPreferredPage");
+      auto *buttons = dialog->findChild<QDialogButtonBox *>();
+      QVERIFY(summary && units && length && detect && codePages && buttons);
+      auto *ok = buttons->button(QDialogButtonBox::Ok);
+      QVERIFY(ok && ok->isEnabled());
+      QVERIFY(units->isVisible());
+      QVERIFY(units->text().contains("A = 1"));
+      QVERIFY(units->text().contains(QStringLiteral("中 = 2")));
+      QVERIFY(!length->accessibleDescription().isEmpty());
+      length->setValue(length->maximum());
+      dialog->resize(dialog->minimumWidth(), dialog->height());
+      dialog->layout()->activate();
+      QVERIFY(units->width() >= units->minimumSizeHint().width());
+      QVERIFY(label->width() >= label->minimumSizeHint().width());
+      if (codePages->isVisible()) {
         codePages->showPopup();
         auto *choices = codePages->view();
         const int available = choices->viewport()->width();
@@ -3756,6 +3767,36 @@ private slots:
                                 .arg(needed)
                                 .arg(available)));
       }
+      for (auto *box : boxes)
+        box->setChecked(false);
+      detect->setChecked(false);
+      codePages->setCurrentIndex(0);
+      QVERIFY(!ok->isEnabled());
+      QVERIFY(summary->text().startsWith("Select an encoding"));
+      QVERIFY(summary->toolTip().isEmpty());
+      boxes.first()->setChecked(true);
+      QVERIFY(ok->isEnabled());
+      QVERIFY(summary->toolTip().contains(boxes.first()->text()));
+      if (!codePages->isVisible())
+        return;
+      boxes.first()->setChecked(false);
+      codePages->setCurrentIndex(1);
+      QVERIFY(ok->isEnabled());
+      QCOMPARE(summary->text(),
+               QStringLiteral("Encodings: 0  ·  Code pages: 1"));
+      QCOMPARE(summary->toolTip(), codePages->currentText());
+      if (!detect->isVisible())
+        return;
+      codePages->setCurrentIndex(0);
+      detect->setChecked(true);
+      QVERIFY(ok->isEnabled());
+      const auto pages = summary->toolTip().split(", ");
+      const auto commonCount = summary->text();
+      const int firstCommon = codePages->findText(pages.first());
+      QVERIFY(firstCommon > 0);
+      codePages->setCurrentIndex(firstCommon);
+      QCOMPARE(summary->text(), commonCount);
+      QCOMPARE(summary->toolTip().split(", ").count(pages.first()), 1);
     });
     answer.start(10);
     bench.action(ActionId::OptionsStrings)->trigger();
@@ -4191,6 +4232,14 @@ private slots:
     auto *caseSensitive = dialog->findChild<QCheckBox *>("findInViewCase");
     auto *words = dialog->findChild<QCheckBox *>("findInViewWords");
     auto *wrap = dialog->findChild<QCheckBox *>("findInViewWrap");
+    auto *relax = dialog->findChild<QToolButton *>("findInViewRelax");
+    auto *previous = dialog->findChild<QPushButton *>("findInViewPrevious");
+    auto *close = dialog->findChild<QPushButton *>("findInViewClose");
+    QVERIFY(relax && previous && close);
+    QVERIFY(!relax->isVisible());
+    dialog->resize(dialog->minimumWidth(), dialog->height());
+    dialog->layout()->activate();
+    const auto buttonRow = previous->geometry();
     input->setText("--v7");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->lineCount(), 19);
@@ -4199,6 +4248,10 @@ private slots:
     wrap->setChecked(false);
     QTest::keyClick(input, Qt::Key_Return);
     QCOMPARE(status->text(), QStringLiteral("End of search range"));
+    dialog->layout()->activate();
+    QCOMPARE(previous->geometry(), buttonRow);
+    QVERIFY(previous->width() >= previous->minimumSizeHint().width());
+    QVERIFY(status->width() >= status->minimumSizeHint().width());
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(status->text(), QStringLiteral("Start of search range"));
     wrap->setChecked(true);
@@ -4210,12 +4263,38 @@ private slots:
     QTRY_VERIFY(status->text().contains(" of "));
     words->setChecked(true);
     QCOMPARE(status->text(), QStringLiteral("No matches"));
+    // Broaden a failed search without clearing the query or changing wrap.
+    wrap->setChecked(false);
+    QVERIFY(relax->isVisible());
+    QVERIFY(!relax->icon().isNull());
+    dialog->layout()->activate();
+    QCOMPARE(previous->geometry(), buttonRow);
+    relax->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(relax, Qt::Key_Return);
+    QVERIFY(!caseSensitive->isChecked());
+    QVERIFY(!words->isChecked());
+    QVERIFY(!wrap->isChecked());
+    QCOMPARE(input->text(), QStringLiteral("int32"));
+    QVERIFY(input->hasFocus());
+    QVERIFY(!relax->isVisible());
+    QVERIFY(status->text() != QStringLiteral("No matches"));
+    wrap->setChecked(true);
+    input->setText("missing_term_exclusive_to_this_test");
+    QTRY_COMPARE(status->text(), QStringLiteral("No matches"));
+    QVERIFY(!relax->isVisible());
+    words->setChecked(true);
+    QVERIFY(relax->isVisible());
+    input->clear();
+    QVERIFY(!relax->isVisible());
+    QCOMPARE(status->text(), QStringLiteral("Enter text to find"));
     // Metacharacters are literals, not regular expressions.
     words->setChecked(false);
     input->setText("if (");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->selectedText(), QStringLiteral("if ("));
-    dialog->reject();
+    close->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(close, Qt::Key_Return);
+    QVERIFY(!dialog->isVisible());
   }
 
   void findInViewFollowsOnlyItsOwnSourceDocument() {
@@ -7584,6 +7663,17 @@ private slots:
     QCOMPARE(target->literal.Text, std::string("24"));
     QCOMPARE(target->chosen, neverd::LiteralRadix::Number);
 
+    auto *listing = bench.window->disassembly()->listing();
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing) &&
+                !bench.session.busy());
+    const auto requests = ListingViewTestAccess::requests(*listing);
+    const auto generation = bench.session.generation();
+    auto *functions = bench.functions();
+    QVERIFY(functions);
+    bool refreshedFunctions = false;
+    QObject observer;
+    connect(&bench.session, &Session::revisionChanged, &observer,
+            [&] { refreshedFunctions |= functions->model().loading(); });
     QVERIFY(bench.action(ActionId::EditOperandDecimal)->isEnabled());
     QVERIFY(!bench.action(ActionId::EditOperandOffset)->isEnabled());
     bench.action(ActionId::EditOperandDecimal)->trigger();
@@ -7640,6 +7730,10 @@ private slots:
             code->allText().contains(QStringLiteral("v1 & 4294967295U;")),
         OpenTimeoutMs);
     QVERIFY(code->allText().contains(QStringLiteral("v0 + 030; /* 8 */")));
+    QTRY_VERIFY(!bench.session.busy());
+    QCOMPARE(bench.session.generation(), generation);
+    QCOMPARE(ListingViewTestAccess::requests(*listing), requests);
+    QVERIFY(!refreshedFunctions);
   }
 
   void codeTextSelectsLikeAnEditor_data() {
@@ -14775,6 +14869,117 @@ private slots:
     QCOMPARE(dialog.file(), elf);
   }
 
+  void quickStartOffersAChoiceForMissingFiles() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("gone & back.bin"));
+    const QString replacement = directory.filePath(QStringLiteral("other.bin"));
+    QVERIFY(QFile(replacement).open(QIODevice::WriteOnly));
+    const QStringList files{replacement, path};
+    QSettings().setValue(settings::RecentFiles, files);
+    const auto restore = qScopeGuard([] {
+      QSettings().remove(settings::RecentFiles);
+      QSettings().remove(settings::QuickStartSize);
+    });
+
+    int requests = 0;
+    QString chosen;
+    const auto pick = [&](QWidget *) {
+      ++requests;
+      return chosen;
+    };
+    QuickStartDialog start(pick);
+    start.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&start));
+    auto *list = start.findChild<QListWidget *>();
+    auto *pickFile =
+        start.findChild<QToolButton *>(QStringLiteral("quickStartChooseFile"));
+    auto *count = start.findChild<QLabel *>(QStringLiteral("quickStartCount"));
+    QVERIFY(list && pickFile && count);
+    QVERIFY(!pickFile->isVisible());
+    const auto geometry = list->geometry();
+    list->setCurrentRow(1);
+    QTRY_VERIFY(pickFile->isVisible());
+    QCOMPARE(list->geometry(), geometry);
+    QVERIFY(!pickFile->accessibleName().isEmpty());
+    QVERIFY(list->currentItem()
+                ->data(Qt::AccessibleDescriptionRole)
+                .toString()
+                .contains(path));
+
+    // Cancelling the picker leaves both the history and the selection alone.
+    QTest::keyClick(list, Qt::Key_Return);
+    QCOMPARE(requests, 1);
+    QVERIFY(start.isVisible());
+    QCOMPARE(list->currentRow(), 1);
+    QCOMPARE(start.start(), QuickStartDialog::Start::None);
+    QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
+    chosen = replacement;
+    pickFile->click();
+    QCOMPARE(start.start(), QuickStartDialog::Start::New);
+    QCOMPARE(start.file(), replacement);
+    QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
+
+    // Previous checks again rather than trusting the startup snapshot.
+    QuickStartDialog restored(pick);
+    auto *recent = restored.findChild<QListWidget *>();
+    QVERIFY(recent);
+    recent->setCurrentRow(1);
+    QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+    auto *previous = buttonNamed(&restored, QStringLiteral("&Previous"));
+    QVERIFY(previous);
+    previous->click();
+    QCOMPARE(restored.start(), QuickStartDialog::Start::Previous);
+    QCOMPARE(restored.file(), path);
+    QCOMPARE(requests, 2);
+
+    QuickStartDialog empty(noFile);
+    auto *history = empty.findChild<QListWidget *>();
+    auto *newFile = buttonNamed(&empty, QStringLiteral("&New"));
+    auto *total = empty.findChild<QLabel *>(QStringLiteral("quickStartCount"));
+    QVERIFY(history && newFile && total);
+    QTest::keyClick(history, Qt::Key_Delete);
+    QCOMPARE(total->text(), empty.locale().toString(1));
+    QTest::keyClick(history, Qt::Key_Delete);
+    QVERIFY(total->text().isEmpty());
+    QVERIFY(newFile->isDefault());
+  }
+
+  void aboutShowsCreditsAndCopiesOnlyBuildInfo() {
+    Workbench bench;
+    bench.action(ActionId::HelpAbout)->trigger();
+    QTRY_VERIFY(visibleDialog(QStringLiteral("aboutDialog")));
+    auto *dialog = visibleDialog(QStringLiteral("aboutDialog"));
+    auto *buttons = dialog->findChild<QDialogButtonBox *>();
+    auto *copy =
+        dialog->findChild<QToolButton *>(QStringLiteral("aboutCopyVersion"));
+    QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
+    QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
+    QString links;
+    for (auto *label : dialog->findChildren<QLabel *>())
+      if (label->openExternalLinks())
+        links += label->text();
+    QVERIFY(links.contains(
+        QStringLiteral("https://github.com/microsoft/vscode-codicons")));
+    QVERIFY(links.contains(
+        QStringLiteral("https://creativecommons.org/licenses/by/4.0/")));
+    QVERIFY(
+        links.contains(QStringLiteral("https://github.com/NeverSight/NeverD")));
+
+    // Only write to the isolated test clipboard, never a desktop session.
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+      copy->setFocus();
+      QTest::keyClick(copy, Qt::Key_Space);
+      QCOMPARE(QApplication::clipboard()->text(),
+               QStringLiteral("NeverD %1\nQt %2 · %3")
+                   .arg(QCoreApplication::applicationVersion(),
+                        QString::fromLatin1(qVersion()),
+                        QSysInfo::buildCpuArchitecture()));
+      QVERIFY(dialog->isVisible());
+    }
+    dialog->reject();
+  }
+
   void quickStartKeysFollowTheTranslatedAccessKeys() {
     // A translation moves a button's access key, and the key that presses
     // it without Alt and its key cap move with it: French "&Continuer"
@@ -21173,9 +21378,13 @@ private slots:
     QTimer answer;
     bool accepted = false;
     connect(&answer, &QTimer::timeout, &answer, [&] {
-      if (auto *dialog =
-              qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
-        dialog->setTextValue(text);
+      if (auto *dialog = visibleDialog("bookmarkDialog")) {
+        auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
+        if (!field) {
+          dialog->reject();
+          return;
+        }
+        field->setText(text);
         accepted = true;
         dialog->accept();
       }
@@ -21201,6 +21410,112 @@ private slots:
     if (!QTest::qWaitFor([&] { return read; }, OpenTimeoutMs))
       return QStringLiteral("(no reply)");
     return comment;
+  }
+
+  void calculatorKeepsTheExpressionAndCopiesOneValue() {
+    Workbench bench;
+    const auto evaluate = [&](const QString &text) {
+      bench.action(ActionId::ViewCalculator)->trigger();
+      auto *input =
+          qobject_cast<QInputDialog *>(visibleDialog("calculatorDialog"));
+      QVERIFY(input);
+      auto *edit = input->findChild<QLineEdit *>("calculatorInput");
+      QVERIFY(edit && edit->isClearButtonEnabled());
+      edit->setText(text);
+      input->accept();
+    };
+    const auto expression = QStringLiteral("0xFFFFFFFFFFFFFFFF");
+    evaluate(expression);
+    QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
+    auto *dialog = visibleDialog("calculatorResultDialog");
+    QVERIFY(!dialog->isModal());
+    auto *formula = dialog->findChild<QLabel *>("calculatorExpression");
+    QVERIFY(formula);
+    QCOMPARE(formula->accessibleName(), expression);
+    auto *feedback = dialog->findChild<QLabel *>("calculatorFeedback");
+    QVERIFY(feedback && feedback->text().isEmpty());
+    const auto maximum = std::numeric_limits<quint64>::max();
+    int right = -1;
+    const auto check = [&](const QString &id, const QString &value) {
+      auto *label = dialog->findChild<QLabel *>("calculatorValue" + id);
+      auto *copy = dialog->findChild<QToolButton *>("calculatorCopy" + id);
+      QVERIFY(label && copy && !copy->accessibleName().isEmpty());
+      QCOMPARE(label->text(), value);
+      if (right < 0)
+        right = label->geometry().right();
+      QCOMPARE(label->geometry().right(), right);
+      QVERIFY(!copy->geometry().intersects(label->geometry()));
+      QTest::keyClick(copy, Qt::Key_Space);
+      QCOMPARE(clipboardText(), value);
+      QVERIFY(feedback->accessibleName().contains(value));
+      QVERIFY(dialog->isVisible());
+    };
+    check("Hex", "FFFFFFFFFFFFFFFFh");
+    check("Decimal", QString::number(maximum));
+    check("Octal", QString::number(maximum, 8));
+    check("Signed", "-1");
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output);
+    QTRY_VERIFY(output->findChild<QPlainTextEdit *>()->toPlainText().contains(
+        "Decimal: 18446744073709551615"));
+    dialog->reject();
+
+    evaluate("1 / 0");
+    QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
+    dialog = visibleDialog("calculatorResultDialog");
+    auto *error = dialog->findChild<QLabel *>("calculatorError");
+    QVERIFY(error && !error->text().isEmpty());
+    QCOMPARE(error->textFormat(), Qt::PlainText);
+    QVERIFY(!dialog->findChild<QToolButton *>("calculatorCopyHex"));
+    dialog->reject();
+  }
+
+  void emptyBookmarksOfferTheMarkCommandAndKeepTheName() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "bookmark.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *view = bench.window->disassembly();
+    QTRY_VERIFY(view->currentItem());
+    const auto here = displayAddress(*view->currentItem());
+    bench.action(ActionId::ViewBookmarks)->trigger();
+    QTRY_VERIFY(bench.window->findChild<QToolButton *>("bookmarkFirst"));
+    auto *button = bench.window->findChild<QToolButton *>("bookmarkFirst");
+    QTRY_VERIFY(button->isVisible() && button->isEnabled());
+    auto *mark = bench.action(ActionId::EditBookmark);
+    QCOMPARE(button->defaultAction(), mark);
+    QVERIFY(!button->accessibleName().isEmpty());
+    QVERIFY(button->text().contains(
+        mark->shortcut().toString(QKeySequence::NativeText)));
+    const QString description = QStringLiteral("Entry & <start>");
+    for (const bool rename : {false, true}) {
+      bool inspected = false;
+      QTimer lifetime;
+      QTimer::singleShot(0, &lifetime, [&] {
+        auto *dialog = visibleDialog("bookmarkDialog");
+        QVERIFY(dialog);
+        auto close = qScopeGuard([&] { dialog->reject(); });
+        auto *label = dialog->findChild<QLabel *>("bookmarkAddress");
+        auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
+        QVERIFY(label && field);
+        QCOMPARE(label->text(), here);
+        QCOMPARE(field->selectedText(), rename ? description : here);
+        field->setText(rename ? QStringLiteral("Discarded") : description);
+        inspected = true;
+        if (!rename) {
+          close.dismiss();
+          dialog->accept();
+        }
+      });
+      if (rename)
+        mark->trigger();
+      else
+        QTest::keyClick(button, Qt::Key_Space);
+      QVERIFY(inspected);
+      QVERIFY(!button->isVisible());
+      QCOMPARE(bookmarkTexts(bench), QStringList{description});
+    }
   }
 
   void projectFilesTravelWithTheBinary() {

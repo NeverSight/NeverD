@@ -558,6 +558,14 @@ CodeText::CodeText(Session &session, QWidget *parent)
     // with what was asked of it meanwhile.
     const auto ahead = std::exchange(ahead_, std::nullopt);
     shownAhead_ = ahead.has_value();
+    // Only the source that owns a number reads its new spelling. A pending
+    // load still needs a request in the new revision.
+    if (!ahead && function_ && complete() &&
+        !session_.queries().affectsCode(hexAddress(*function_),
+                                        representation_)) {
+      readAhead_ = true;
+      return;
+    }
     if (!function_ || !isVisible())
       return;
     readAhead_ = true;
@@ -786,11 +794,13 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
   const auto nextOptions = options.value_or(
       same ? sourceOptions_ : SourceDefaults::options(representation));
   // Pages that are here are those of the text as a whole, whatever changed.
-  const bool nameRefresh =
+  const bool displayRefresh =
       !here && !refresh && ((complete_ && !interrupted_) || refreshPages_) &&
       !lines_.isEmpty() && same && nextOptions == sourceOptions_ &&
-      session_.queries().localNamesOnly() && CodeView::isSource(representation);
-  pageLines_ = nameRefresh
+      session_.queries().sourceDisplayOnly() &&
+      CodeView::isSource(representation);
+  // Keep the page size for a number: the edit can carry those exact pages.
+  pageLines_ = displayRefresh && session_.queries().localNamesOnly()
                    ? ::neverd::limits::gui::kCodeViewNameRefreshPageLines
                    : ::neverd::limits::gui::kCodeViewPageLines;
   complete_ = false;
@@ -804,7 +814,7 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
     placeAfterLoad_ = currentPlace();
   cancel(true);
   selectedAddress_.reset();
-  if (nameRefresh)
+  if (displayRefresh)
     refreshPages_.emplace();
   function_ = function;
   representation_ = representation;
@@ -831,7 +841,7 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
   }
   inComment_ = false;
   loading_ = true;
-  if (!nameRefresh)
+  if (!displayRefresh)
     viewport()->setCursor(Qt::IBeamCursor);
   interrupted_ = false;
   // Folding state survives a refresh of the same function as "fold all";
@@ -846,7 +856,7 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
     library_.reset({}, {}, {});
   if (here)
     return serial;
-  if (!nameRefresh) {
+  if (!displayRefresh) {
     emit foldingChanged();
     status_ = sourceOptions_.contains("interpreter_recovery")
                   ? tr("Recovering interpreter control flow…")

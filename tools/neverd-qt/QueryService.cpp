@@ -298,6 +298,7 @@ struct QueryService::State {
   Id nextSubscription = 0;
   QString project, revision = "0";
   bool localNamesOnly = false;
+  QString numberAddress, numberRepresentation;
   qsizetype queuedBytes = 0;
   QHash<quint64, JobPtr> jobs;
   QHash<Id, Subscription> subscriptions;
@@ -446,6 +447,8 @@ struct QueryService::State {
   /// \p job's command carries in \p payload: the views that show them read
   /// them again after it.
   void follow(const JobPtr &job, QJsonObject &payload) {
+    const bool number =
+        job->spec.operation == "code_edit" && payload.value("kind") == "number";
     std::vector<std::pair<quint64, QByteArray>> shown;
     for (const auto &name : keptPages.keys())
       if (const auto *kept = keptPages.object(name);
@@ -464,6 +467,11 @@ struct QueryService::State {
       Job::Follow follow;
       follow.spec.operation = QStringLiteral("decompile");
       follow.spec.payload = parts[2].toObject();
+      if (number && (!sameAddress(follow.spec.payload.value("address"),
+                                  payload.value("address")) ||
+                     follow.spec.payload.value("representation") !=
+                         payload.value("representation")))
+        continue;
       follow.keptKey = name;
       follow.keptEtag = kept->etag;
       follow.keptResponse = kept->response;
@@ -481,7 +489,7 @@ struct QueryService::State {
     carriers.removeIf([](const Carrier &carrier) { return !carrier.owner; });
     int carried = 0;
     for (const auto &carrier : std::as_const(carriers)) {
-      if (carried >= ::neverd::limits::gui::kQueryServiceThenCarried)
+      if (number || carried >= ::neverd::limits::gui::kQueryServiceThenCarried)
         break;
       auto spec = carrier.read(job->spec.operation, job->spec.payload);
       bool valid = true;
@@ -1228,13 +1236,21 @@ struct QueryService::State {
         }
       }
       if (changed) {
+        const auto result = response.value("payload").toObject();
         localNamesOnly = !opening && status == "ok" &&
                          job->spec.operation == "code_edit" &&
                          job->spec.payload.value("kind") == "name" &&
-                         response.value("payload")
-                             .toObject()
-                             .value("local_names_only")
-                             .toBool();
+                         result.value("local_names_only").toBool();
+        numberRepresentation.clear();
+        if (status == "ok" &&
+            ((job->spec.operation == "code_edit" &&
+              job->spec.payload.value("kind") == "number") ||
+             job->spec.operation == "undo" || job->spec.operation == "redo")) {
+          numberAddress = result.value("address").toString();
+          if (!numberAddress.isEmpty())
+            numberRepresentation =
+                result.value("number_representation").toString();
+        }
         const QPointer<QueryService> guard(q);
         taking = job;
         sentAhead = false;
@@ -1484,6 +1500,7 @@ void QueryService::resetSession() {
   state_->project.clear();
   state_->revision = "0";
   state_->localNamesOnly = false;
+  state_->numberRepresentation.clear();
   state_->retire({}, "worker_stopped");
   const QPointer<QueryService> guard(this);
   emit contextChanged();
@@ -1514,6 +1531,15 @@ bool QueryService::available() const { return state_->available; }
 QString QueryService::projectId() const { return state_->project; }
 QString QueryService::revision() const { return state_->revision; }
 bool QueryService::localNamesOnly() const { return state_->localNamesOnly; }
+bool QueryService::sourceDisplayOnly() const {
+  return localNamesOnly() || !state_->numberRepresentation.isEmpty();
+}
+bool QueryService::affectsCode(const QString &address,
+                               const QString &representation) const {
+  return state_->numberRepresentation.isEmpty() ||
+         (state_->numberRepresentation == representation &&
+          sameAddress(state_->numberAddress, address));
+}
 quint64 QueryService::sessionEpoch() const { return state_->epoch; }
 bool QueryService::analysisComplete() const { return state_->analysisComplete; }
 bool QueryService::hasPending() const { return state_->pending(); }

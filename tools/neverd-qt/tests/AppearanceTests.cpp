@@ -1368,6 +1368,7 @@ private slots:
 #define NEVERD_RECENT_DATABASE(Label, Badge)                                   \
   NEVERD_RECENT_FORMAT(, Label, Badge)
 #define NEVERD_RECENT_BINARY(Label, Badge) NEVERD_RECENT_FORMAT(, Label, Badge)
+#define NEVERD_RECENT_MISSING(Label, Badge) NEVERD_RECENT_FORMAT(, Label, Badge)
 #include "RecentFormats.def"
     for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
       theme.setMode(mode);

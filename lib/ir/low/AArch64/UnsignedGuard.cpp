@@ -6,6 +6,7 @@
 
 #include "UnsignedGuard.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 
@@ -13,6 +14,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/bit.h"
 
 #include <optional>
 #include <utility>
@@ -268,7 +270,263 @@ bool countedLoop(const LowFunc &Func, const LowBlock &Block,
   return Closed;
 }
 
+// The argument proof follows only GPR copies and their actual last
+// definitions. Direct AAPCS64 calls preserve x19-x29, not an arbitrary
+// register that happened to contain an argument before the call.
+bool destroysInput(const LowOp &Op, NdVar Lane) {
+  if (Op.Opcode == NdOp::CALL && Op.Inputs[0].isConst() &&
+      Lane.Offset >= a64reg::X19 && Lane.Offset <= a64reg::X29)
+    return false;
+  if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
+    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (Id == Intrinsic::Dmb || Id == Intrinsic::Dsb || Id == Intrinsic::Isb ||
+        Id == Intrinsic::Pacia || Id == Intrinsic::Pacib ||
+        lowIntrinsicHasOnlyValueEffects(Op))
+      return false;
+  }
+  return clobbersRegisters(Op);
+}
+
+struct Source {
+  const LowBlock *Block;
+  const LowOp *Def; // null only for a live-in
+  NdVar Lane;
+};
+
+// Follow all predecessors, including loop latches. A backedge must not
+// bypass a definition, substitute another lane, or import a second root.
+std::optional<Source> source(const LowFunc &F, const LowBlock &Block,
+                             Operations Prefix, NdVar Lane, RootQuery IsRoot,
+                             size_t &Work) {
+  if (!Lane.isReg() || Lane.Offset > a64reg::X29)
+    return std::nullopt;
+  llvm::SmallVector<std::pair<const LowBlock *, NdVar>, 8> Todo{{&Block, Lane}};
+  llvm::SmallDenseSet<std::pair<int, uint64_t>, 8> Seen;
+  std::optional<Source> Result;
+  bool First = true;
+  while (!Todo.empty()) {
+    auto [B, R] = Todo.pop_back_val();
+    if (!First && !Seen.insert({B->Id, R.Offset}).second)
+      continue;
+    Operations Ops = First ? Prefix : Operations(B->Ops);
+    First = false;
+    if (!spend(Work, 1 + Ops.size() + B->Preds.size()))
+      return std::nullopt;
+    const LowOp *Def = nullptr;
+    for (const auto &Op : llvm::reverse(Ops)) {
+      if (destroysInput(Op, R))
+        return std::nullopt;
+      if (!writes(Op, R))
+        continue;
+      if (Op.Output.Offset != R.Offset || Op.Output.Size < R.Size)
+        return std::nullopt;
+      if (Op.Opcode == NdOp::INT_ZEXT && Op.Inputs[0] == R)
+        continue;
+      if (Op.Opcode == NdOp::COPY && Op.Inputs[0].isReg() &&
+          Op.Inputs[0].Offset <= a64reg::X29 && Op.Inputs[0].Size >= R.Size) {
+        R.Offset = Op.Inputs[0].Offset;
+        continue;
+      }
+      Def = &Op;
+      break;
+    }
+    if (!Def) {
+      if (!B->ExceptionalPreds.empty())
+        return std::nullopt;
+      if (B->StartAddr != F.Entry) {
+        if (IsRoot(B->StartAddr) || B->Preds.empty())
+          return std::nullopt;
+        for (int P : B->Preds)
+          Todo.emplace_back(&F.Blocks[P], R);
+        continue;
+      }
+      if (!B->Preds.empty() || R.Offset > a64reg::X7)
+        return std::nullopt;
+    }
+    if (Result && (Result->Def != Def || Result->Lane != R))
+      return std::nullopt;
+    Result = Source{B, Def, R};
+  }
+  return Result;
+}
+
+// ANDS bits, masked, other; B.EQ exit; RBIT tmp, bits; CLZ index, tmp.
+// On the nonzero edge CLZ(RBIT(bits)) is a set-bit position of the
+// reaching mask, never the input width. Retain holes in sparse masks.
+std::optional<uint64_t> bitPositions(const LowFunc &F, const Source &Index,
+                                     RootQuery IsRoot, size_t &Work) {
+  const LowBlock &B = *Index.Block;
+  if (B.Preds.size() != 1 || !B.ExceptionalPreds.empty() ||
+      B.StartAddr == F.Entry || IsRoot(B.StartAddr) || B.Ops.size() < 2 ||
+      Index.Def != &B.Ops[1] || Index.Def->Opcode != NdOp::LZCOUNT)
+    return std::nullopt;
+  const auto &Rev = B.Ops.front();
+  if (Rev.Opcode != NdOp::INTRINSIC || Rev.NumInputs != 2 ||
+      Rev.Inputs[0] !=
+          NdVar::cst(static_cast<uint64_t>(Intrinsic::A64_Rbit), 2) ||
+      Rev.Output != Index.Def->Inputs[0] || Rev.Output.Size != 8)
+    return std::nullopt;
+  const auto &P = F.Blocks[B.Preds.front()];
+  if (P.Succs.size() != 2 || P.EndAddr != B.StartAddr || P.Ops.size() < 7)
+    return std::nullopt;
+  const auto Test = Operations(P.Ops).take_back(7);
+  const auto &And = Test.front();
+  if (And.Opcode != NdOp::INT_AND || And.Output != Rev.Inputs[1] ||
+      And.Output.Size != 8 || Test[1].Opcode != NdOp::INT_EQUAL ||
+      Test[1].Inputs[0] != And.Output || !Test[1].Inputs[1].isConst() ||
+      Test[1].Inputs[1].Offset ||
+      Test[1].Output != NdVar::reg(a64reg::ZFLAG, 1) ||
+      Test[4].Addr != And.Addr || Test[5].Opcode != NdOp::COPY ||
+      Test[5].Inputs[0] != Test[1].Output || Test[6].Opcode != NdOp::COND_BR ||
+      Test[6].Addr != Test[5].Addr || Test[6].Inputs[1] != Test[5].Output)
+    return std::nullopt;
+  for (NdVar R : {And.Inputs[0], And.Inputs[1]}) {
+    const auto S =
+        source(F, P, Operations(P.Ops).drop_back(7), R, IsRoot, Work);
+    if (S && S->Def && S->Def->Opcode == NdOp::INT_AND &&
+        S->Def->Inputs[1].isConst() && S->Def->Inputs[1].Offset)
+      return S->Def->Inputs[1].Offset;
+  }
+  return std::nullopt;
+}
+
+using Values = llvm::SmallDenseSet<uint32_t, 8>;
+bool callInputs(const BinaryImage &Img, va_t Entry, NdVar Argument,
+                CallerLift Lift, RootQuery IsRoot, size_t &Work,
+                Values &Inputs) {
+  if (Argument.Size != 4 || Argument.Offset > a64reg::X7)
+    return false;
+  return visitKernelCalls(
+             Img, Entry, Lift,
+             [&](const LowFunc &F, const LowBlock &B, unsigned Call) {
+               const auto S = source(F, B, Operations(B.Ops).take_front(Call),
+                                     Argument, IsRoot, Work);
+               if (!S || !S->Def)
+                 return false;
+               if (S->Def->Opcode == NdOp::COPY && S->Def->Inputs[0].isConst())
+                 Inputs.insert(static_cast<uint32_t>(S->Def->Inputs[0].Offset));
+               else if (auto Bits = bitPositions(F, *S, IsRoot, Work)) {
+                 for (auto M = *Bits; M; M &= M - 1)
+                   Inputs.insert(llvm::countr_zero(M));
+               } else
+                 return false;
+               return Inputs.size() <= limits::kMaxScalarBranchFiniteValues;
+             }) &&
+         !Inputs.empty();
+}
+
+struct Equality {
+  NdVar Argument;
+  NdVar Mask;
+  uint32_t Value;
+  bool Taken;
+};
+
+// (argument - immediate) == mask, with the subtraction in the same W
+// lane as CMP. Either polarity may implement an early exit.
+std::optional<Equality> equality(const LowFunc &F, const LowBlock &B,
+                                 RootQuery IsRoot, size_t &Work) {
+  const Operations Ops(B.Ops);
+  if (Ops.size() < 9 || Ops.back().Opcode != NdOp::COND_BR ||
+      !Ops.back().Inputs[0].isConst() ||
+      Ops.back().Inputs[0].Offset == B.EndAddr)
+    return std::nullopt;
+  const auto &Test = Ops[Ops.size() - 2];
+  if ((Test.Opcode != NdOp::COPY && Test.Opcode != NdOp::BOOL_NOT) ||
+      Test.Output != Ops.back().Inputs[1] || Test.Addr != Ops.back().Addr ||
+      Test.Inputs[0] != NdVar::reg(a64reg::ZFLAG, 1))
+    return std::nullopt;
+  auto Cmp = comparison(Ops.drop_back(2));
+  if (!Cmp || Cmp->Left.Size != 4 || !Cmp->Right.isReg() ||
+      Cmp->Right.Size != 4)
+    return std::nullopt;
+  auto Prefix = Cmp->Prefix;
+  const auto *Sub = lastDefinition(Prefix, Cmp->Left);
+  if (!Sub || Sub->Opcode != NdOp::INT_SUB || Sub->Output != Cmp->Left ||
+      !Sub->Inputs[1].isConst() || Sub->Inputs[0].Size != 4)
+    return std::nullopt;
+  const auto Input = source(F, B, Prefix, Sub->Inputs[0], IsRoot, Work);
+  if (!Input || Input->Def)
+    return std::nullopt;
+  return Equality{Input->Lane, Cmp->Right,
+                  static_cast<uint32_t>(Sub->Inputs[1].Offset),
+                  Test.Opcode == NdOp::COPY};
+}
+
+// If reaching this comparison with a different difference would require
+// passing an earlier equality exit, that value cannot reach the branch.
+// Stop at the actual mask definition: a second execution of the SELECT
+// is an independent choice even when it has the same static address.
+bool excluded(const LowFunc &F, const LowBlock &Block, const Equality &Final,
+              uint32_t Difference, RootQuery IsRoot, size_t &Work) {
+  llvm::SmallVector<const LowBlock *, 8> Todo{&Block};
+  llvm::SmallDenseSet<int, 8> Seen;
+  while (!Todo.empty()) {
+    const auto *B = Todo.pop_back_val();
+    if (!Seen.insert(B->Id).second)
+      continue;
+    if (!spend(Work, 1 + B->Ops.size() + B->Preds.size()) || B->Preds.empty() ||
+        !B->ExceptionalPreds.empty() || IsRoot(B->StartAddr))
+      return false;
+    for (const auto &Op : B->Ops)
+      if (writes(Op, Final.Mask) || destroysInput(Op, Final.Mask))
+        return false;
+    for (int I : B->Preds) {
+      const auto &P = F.Blocks[I];
+      if (const auto Prior = equality(F, P, IsRoot, Work);
+          Prior && Prior->Argument == Final.Argument &&
+          Prior->Mask == Final.Mask && Prior->Value == Difference &&
+          (Prior->Taken ? P.EndAddr : P.Ops.back().Inputs[0].Offset) ==
+              B->StartAddr)
+        continue;
+      Todo.push_back(&P);
+    }
+  }
+  return true;
+}
+
 } // namespace
+
+std::optional<std::pair<va_t, va_t>>
+provenKernelCallGuard(const BinaryImage &Img, const LowFunc &F, CallerLift Lift,
+                      RootQuery IsRoot, size_t &Work) {
+  if (F.Blocks.empty() || !Work)
+    return std::nullopt;
+  const auto &Entry = F.Blocks.front();
+  if (Entry.StartAddr != F.Entry || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty())
+    return std::nullopt;
+  Values Inputs;
+  if (const auto G = upperGuard(Entry); G && G->Prefix.empty()) {
+    if (callInputs(Img, F.Entry, G->Index, Lift, IsRoot, Work, Inputs) &&
+        llvm::all_of(Inputs, [&](uint32_t V) { return V <= G->Maximum; }))
+      return std::pair(Entry.Ops.back().Addr,
+                       G->OnTakenEdge ? Entry.Ops.back().Inputs[0].Offset
+                                      : Entry.EndAddr);
+    return std::nullopt;
+  }
+  for (const auto &B : llvm::reverse(F.Blocks)) {
+    const auto Test = equality(F, B, IsRoot, Work);
+    if (!Test)
+      continue;
+    const auto Mask = source(F, B, B.Ops, Test->Mask, IsRoot, Work);
+    if (!Mask || !Mask->Def || Mask->Def->Opcode != NdOp::SELECT ||
+        Mask->Def->Output.Size != 4 || !Mask->Def->Inputs[1].isConst() ||
+        !Mask->Def->Inputs[2].isConst())
+      continue;
+    if (!callInputs(Img, F.Entry, Test->Argument, Lift, IsRoot, Work, Inputs))
+      return std::nullopt;
+    for (uint32_t V : Inputs)
+      for (const auto &Choice : {Mask->Def->Inputs[1], Mask->Def->Inputs[2]}) {
+        const uint32_t Diff = V - static_cast<uint32_t>(Choice.Offset);
+        if (Diff != Test->Value && !excluded(F, B, *Test, Diff, IsRoot, Work))
+          return std::nullopt;
+      }
+    return std::pair(B.Ops.back().Addr,
+                     Test->Taken ? B.Ops.back().Inputs[0].Offset : B.EndAddr);
+  }
+  return std::nullopt;
+}
 
 std::optional<va_t> provenGuardSuccessor(const LowFunc &Func,
                                          const LowBlock &Block,

@@ -224,8 +224,13 @@ thin neutral outline. The line icons distinguish **New** (green), **Go**
 outlined file icon, its name above the folder and last-opened time. The
 format stays readable by its label as well as its color, for example orange
 for ELF and blue for PE. Long names retain both ends; hovering shows the full path
-and time. Delete or its context menu forgets it. A file dragged over the dialog
-shows that a drop opens it. **Display at startup** decides whether the next
+and time. The count beside **Recent files** includes missing entries. Select a
+file marked **Missing** to reveal **Choose file…**. Activating a path that
+is still missing also opens the file picker. Cancel keeps the selection; choosing
+another file opens it as **New** without rewriting the old entry. Delete or
+**Remove from list** forgets a path without deleting the file. After the last
+removal, **New** is the default. A file dragged over the dialog shows that a
+drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
 workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
@@ -235,6 +240,10 @@ Before a file opens, the primary listing offers **Open**, **Quick start**,
 the command palette, **Shortcuts** and **Help**. These are the menu commands,
 not another startup dialog. They disappear when loading starts. The File
 menu shortens long recent paths from the left; hover for the full path.
+
+**Help → About NeverD** lists the product version, Qt runtime and build
+architecture above the license and credits. **Copy version info** copies just
+those two lines, without the open file, paths or machine name.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
@@ -539,6 +548,8 @@ only ASCII characters of an int (`'eliF'`); a base that would change the
 number is refused with a message. The base belongs to the number on its line,
 is a step of the history, and is kept with the project like a source comment;
 a line the decompiler writes differently afterwards drops it.
+Changing a number's base, undoing it or redoing it updates that function's
+source view without restarting analysis or refreshing the function list.
 
 Native HighC keeps ordinary cleanup but skips optional symbolic expression
 simplification by default. Choose **Optimization → Symbolic simplification**
@@ -878,8 +889,14 @@ UTF-16BE and UTF-32BE; whether the common code pages are detected; a preferred
 code page (GBK, Big5, Shift-JIS, EUC-KR, Windows-1250 to 1258, ISO-8859, KOI8
 or IBM866), which reads C strings first and wins where other code pages read
 them too; and the minimum length in display columns, a wide East Asian
-character counting two. Text mostly beyond ASCII also needs three characters,
-since two random code points read as text too often. The Strings window shows
+character counting two. The examples beside **Minimum length** show that
+`A` takes one column and `中` takes two. The summary counts checked encodings
+and distinct code pages separately. Hover over it for the names. A preferred
+page already in the common set counts once. If nothing is selected, the
+summary explains what to choose before you can press **OK**.
+
+Text mostly beyond ASCII also needs three characters, since two random code
+points read as text too often. The Strings window shows
 each string's encoding in its Type column. Code pages decode by the WHATWG
 Encoding Standard, and a string reads as text only when its characters keep to
 one script. Settings from versions that searched one code page keep it as the
@@ -923,6 +940,12 @@ in IDA; text that names nothing yet leaves the preview empty, and the typing
 stays in the field. Cross references (X, Ctrl+X, Ctrl+J) list call
 (`p`), jump (`j`), read (`r`), write (`w`) and offset (`o`) references from the
 worker's reference index.
+
+In **Bookmarks**, the empty list offers **Mark position** with its current
+shortcut (Alt+M by default). The address stays beside the description as
+you type. Mark the same address again to edit the existing description.
+Cancel keeps it; confirming updates the same bookmark without replacing
+its note.
 
 Quick filters show waiting, loading/searching, sorting, elapsed time, result
 count, no-results and error states beside the filter. The progress strip shows
@@ -1156,6 +1179,15 @@ segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
 
+**Search → Find in view** shows the pane it searches and its scope. In
+disassembly it searches the loaded lines, including visible addresses. In a
+code pane it searches the current function, including folded text. The result
+line shows your position among the matches. In the search field, Return or
+F3 steps forward; add Shift to step back. If a search with **Match case** or
+**Whole words** finds nothing, **Clear filters** retries without those two
+restrictions. It keeps the text and **Wrap around** setting. Esc closes Find
+and returns focus to the pane.
+
 For Linux kernels, **From BTF** selects types read from the loaded arm64
 Image or the linked arm64 or x86 kernel ELF. **From system headers** shows
 the common kernel declarations. Without BTF or matching DWARF, do not
@@ -1230,6 +1262,13 @@ disassembly line's `segment:address` prefix, with either button, selects that
 word: the segment name or the address. A prefix word copies only once a click
 selects it. A drag still selects characters, and a right click inside a
 selection keeps it.
+
+**View → Calculator** (`?`) keeps your expression above its results.
+Copy hexadecimal, decimal, octal or signed decimal separately with the
+button next to the number. The copy contains only the displayed value,
+including the trailing `h` for hexadecimal. The result stays open and
+Output keeps all four representations. If evaluation fails, the expression
+and the reason appear together instead of a set of values.
 
 Export previews, Find, shortcut help, calculator results, connection and tool
 schema information, and the Pathfinder, type-library and comparison counterpart

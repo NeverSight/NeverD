@@ -2247,6 +2247,10 @@
         <translation>Keine Einträge</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Noch keine Lesezeichen</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Keine Ergebnisse</translation>
     </message>
@@ -2970,6 +2974,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Position markieren</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Lesezeichen umbenennen</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Beschreibung:</translation>
     </message>
@@ -3050,6 +3058,34 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Ausdruck:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Berechnen</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Hexadezimal</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Dezimal</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Oktal</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Mit Vorzeichen</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Kopieren: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Kopiert: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3064,8 +3100,20 @@ Mit Vorzeichen: %4</translation>
         <translation>Über NeverD</translation>
     </message>
     <message>
-        <source>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interactive disassembler and decompiler workbench.&lt;/p&gt;&lt;p&gt;Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</source>
-        <translation>&lt;h3&gt;NeverD %1&lt;/h3&gt;&lt;p&gt;Interaktive Arbeitsumgebung für Disassemblierung und Dekompilierung.&lt;/p&gt;&lt;p&gt;Lizenziert unter der GNU Affero General Public License v3. Die meisten Symbole sind &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; von Microsoft, verwendet unter &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; Operandformate sind Umrisse von JetBrains Mono NL; das Steuer-Chrome, die Quick-Start-Glyphen und das Logo sind von NeverD.&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;https://github.com/NeverSight/NeverD&quot;&gt;github.com/NeverSight/NeverD&lt;/a&gt;&lt;/p&gt;</translation>
+        <source>Interactive disassembler and decompiler workbench.</source>
+        <translation>Interaktive Arbeitsumgebung für Disassemblierung und Dekompilierung.</translation>
+    </message>
+    <message>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Lizenziert unter der GNU Affero General Public License v3. Die meisten Symbole sind &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; von Microsoft, verwendet unter &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; Operandformate sind Umrisse von JetBrains Mono NL; das Steuer-Chrome, die Quick-Start-Glyphen und das Logo sind von NeverD.</translation>
+    </message>
+    <message>
+        <source>Copy version info</source>
+        <translation>Versionsinfos kopieren</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Kopiert</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -3226,6 +3274,26 @@ Mit Vorzeichen: %4</translation>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>Anzeigespalten: ein breites ostasiatisches Zeichen zählt doppelt</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>Spalten: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Eine Kodierung oder eine Codepage auswählen.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Eine Kodierung auswählen.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Kodierungen: %1  ·  Codepages: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Kodierungen: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -4430,7 +4498,7 @@ Ziel %1</translation>
     </message>
     <message>
         <source>Recent files</source>
-        <translation>Zuletzt verwendete Dateien</translation>
+        <translation>Zuletzt geöffnet</translation>
     </message>
     <message>
         <source>&amp;New</source>
@@ -4463,6 +4531,10 @@ Ziel %1</translation>
     <message>
         <source>Drop a file here to open it</source>
         <translation>Datei hierher ziehen, um sie zu öffnen</translation>
+    </message>
+    <message>
+        <source>Choose file…</source>
+        <translation>Datei wählen…</translation>
     </message>
     <message>
         <source>Missing</source>
@@ -5249,6 +5321,18 @@ Ziel %1</translation>
     <message>
         <source>No matches</source>
         <translation>Keine Treffer</translation>
+    </message>
+    <message>
+        <source>Clear filters</source>
+        <translation>Filter löschen</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Groß-/Kleinschreibung und ganze Wörter ignorieren, ohne den Suchtext zu ändern</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Suche läuft…</translation>
     </message>
     <message>
         <source>%1 of %2</source>

@@ -55,8 +55,8 @@ enum class ValueKind : uint8_t {
   Load,
   /// The result of statement A; B numbers it among that statement's results.
   Result,
-  /// What register cell B holds after the call that is statement A, which
-  /// its convention leaves undefined.
+  /// What register cell B holds after A when a call leaves it
+  /// undefined or a listing could not lift the instruction that wrote it.
   Clobbered,
   /// LowIR operation Opcode applied to A, B and C, in the order of its
   /// inputs.

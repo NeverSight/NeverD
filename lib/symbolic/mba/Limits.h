@@ -48,6 +48,8 @@ inline constexpr unsigned kMinDelayedPolynomialOperands = 2;
 // A repeated polynomial starts saving full convolutions at four copies.
 inline constexpr std::size_t kMinArithmeticPowerCopies = 4;
 
+// Bound the depth of the signed slice expansion. Each factor can branch.
+inline constexpr std::size_t kMaxSliceProductFactors = 8;
 inline constexpr std::size_t kMaxPolynomialCofactorTerms = 128;
 inline constexpr std::size_t kMaxPolynomialCofactorEdges = 4096;
 inline constexpr unsigned kMaxCofactorSearchDegree = 3;

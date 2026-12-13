@@ -23,6 +23,7 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QToolButton;
 
 namespace neverd::gui {
 
@@ -43,6 +44,7 @@ protected:
 private:
   QWidget *target() const;
   void releaseTarget();
+  void updateScope();
   void refreshDocument();
   void rebuildMatches(bool select);
   void step(bool forward, bool skipSelected = true);
@@ -53,7 +55,8 @@ private:
   QVector<QMetaObject::Connection> Connections;
   QLineEdit *Input;
   QCheckBox *MatchCase, *WholeWords, *Wrap;
-  QLabel *Scope, *Status;
+  QLabel *ScopeIcon, *Scope, *Status;
+  QToolButton *Relax;
   QPushButton *Previous, *Next;
   QTimer Delay;
   QString Document;

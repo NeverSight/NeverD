@@ -9,11 +9,14 @@
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
+#include "Language.h"
 #include "ModelessDialog.h"
 #include "Session.h"
+#include "ShortcutHint.h"
 #include "ShrinkableRow.h"
 #include "Theme.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>
@@ -169,8 +172,8 @@ ChooserModel::ChooserModel(Session &session, const AddressSpace &space,
           [this, epoch = session_.epoch()]() mutable {
             const bool sameProject = epoch == session_.epoch();
             epoch = session_.epoch();
-            // A local display name changes neither rows nor their order.
-            if (session_.queries().localNamesOnly())
+            // Source presentation changes neither rows nor their order.
+            if (session_.queries().sourceDisplayOnly())
               return;
             // Edits invalidate engine answers, not the visible inventory.
             // Stage fresh pages and publish only actual changes, just as for
@@ -1549,13 +1552,38 @@ void ChooserView::updateStatus() {
                                   : tr("%n items", "", total));
 }
 
+void ChooserView::offerFirstBookmark(QAction *mark) {
+  firstBookmark_ = new QToolButton(table_->viewport());
+  firstBookmark_->setObjectName(QStringLiteral("bookmarkFirst"));
+  firstBookmark_->setDefaultAction(mark);
+  firstBookmark_->setAutoRaise(true);
+  firstBookmark_->setIconSize(table_->iconSize());
+  firstBookmark_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  firstBookmark_->setCursor(Qt::PointingHandCursor);
+  firstBookmark_->setFocusPolicy(Qt::StrongFocus);
+  const auto refresh = [this, mark] {
+    const auto title = commandTitle(mark->text());
+    const auto keys = shortcutHint(mark->shortcuts());
+    firstBookmark_->setAccessibleName(title);
+    firstBookmark_->setText(keys.isEmpty() ? title
+                                           : title + QStringLiteral("   ") +
+                                                 leftToRight(keys));
+    updateEmptyState(busy_);
+  };
+  connect(mark, &QAction::changed, this, refresh);
+  refresh();
+}
+
 void ChooserView::updateEmptyState(bool busy) {
   const bool settled = !busy && !model_->cancelled() && error_.isEmpty();
   const bool empty = settled && model_->total() == 0;
   if (empty) {
-    empty_->setText(model_->filter().isEmpty() ? tr("No items")
-                                               : tr("No results"));
+    empty_->setText(!model_->filter().isEmpty() ? tr("No results")
+                    : firstBookmark_            ? tr("No bookmarks yet")
+                                                : tr("No items"));
     placeEmptyState();
+  } else if (firstBookmark_) {
+    firstBookmark_->hide();
   }
   empty_->setVisible(empty);
 }
@@ -1566,8 +1594,26 @@ void ChooserView::placeEmptyState() {
   const int margin = ::neverd::limits::gui_config::kChooserViewEmptyMargin;
   const int width = std::max(0, area.width() - 2 * margin);
   const int height = empty_->heightForWidth(width);
-  empty_->setGeometry(margin, std::max(0, (area.height() - height) * 2 / 5),
-                      width, height);
+  // The action belongs to the empty viewport, never to the model. Keep
+  // the message alone when a filter is active or the pane is too small.
+  int blockHeight = height;
+  if (firstBookmark_) {
+    const QSize button = firstBookmark_->sizeHint();
+    const int gap = ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+    const bool fits = model_->filter().isEmpty() && button.width() <= width &&
+                      height + gap + button.height() <= area.height();
+    if (fits) {
+      blockHeight += gap + button.height();
+      firstBookmark_->setGeometry((area.width() - button.width()) / 2,
+                                  (area.height() - blockHeight) * 2 / 5 +
+                                      height + gap,
+                                  button.width(), button.height());
+    }
+    firstBookmark_->setVisible(fits);
+  }
+  empty_->setGeometry(margin,
+                      std::max(0, (area.height() - blockHeight) * 2 / 5), width,
+                      height);
 }
 
 void ChooserView::enableCommand(ChooserCommand command, bool enabled) {

@@ -31,6 +31,7 @@
 #include "ItemViewActivation.h"
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
+#include "KeepTranslated.h"
 #include "Language.h"
 #include "LineageDialog.h"
 #include "LinkDispatch.h"
@@ -132,10 +133,12 @@
 #include <QStorageInfo>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QSysInfo>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTextDocument>
 #include <QTextStream>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
@@ -145,6 +148,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <initializer_list>
 #include <iterator>
 #include <kddockwidgets/Config.h>
@@ -322,6 +326,52 @@ protected:
     return QDialog::event(event);
   }
 };
+
+std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
+                                           bool rename,
+                                           const QString &initial) {
+  QDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("bookmarkDialog"));
+  dialog.setWindowTitle(rename ? MainWindow::tr("Rename bookmark")
+                               : MainWindow::tr("Mark position"));
+  auto *layout = new QVBoxLayout(&dialog);
+  auto *heading = new QHBoxLayout;
+  auto *label = new QLabel(MainWindow::tr("Description:"), &dialog);
+  heading->addWidget(label);
+  heading->addStretch();
+  auto *glyph = new QLabel(&dialog);
+  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+  glyph->setPixmap(icon(QStringLiteral("bookmark")).pixmap(side, side));
+  heading->addWidget(glyph);
+  auto *location = new QLabel(displayAddress(address), &dialog);
+  location->setObjectName(QStringLiteral("bookmarkAddress"));
+  location->setProperty("statusLine", true);
+  location->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  location->setLayoutDirection(Qt::LeftToRight);
+  location->setFont(Theme::defaultCodeFont());
+  heading->addWidget(location);
+  layout->addLayout(heading);
+  auto *field = new QLineEdit(initial, &dialog);
+  field->setObjectName(QStringLiteral("bookmarkDescription"));
+  field->setClearButtonEnabled(true);
+  label->setBuddy(field);
+  field->setAccessibleName(label->text());
+  layout->addWidget(field);
+  auto *buttons = new QDialogButtonBox(
+      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  layout->addWidget(buttons);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
+                   &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
+                   &QDialog::reject);
+  dialog.resize(::neverd::limits::gui_config::kMainWindowInputDialogWidth,
+                dialog.sizeHint().height());
+  field->setFocus();
+  field->selectAll();
+  if (dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  return field->text();
+}
 
 /// Keep an empty filter's feedback outside the model: it is not a command
 /// that Return can activate. The viewport excludes headings and scroll bars.
@@ -1300,6 +1350,8 @@ MainWindow::Dock *MainWindow::chooserDock(ChooserKind kind) {
   choosers_.insert(int(kind), view);
   if (kind == ChooserKind::PatchedBytes)
     connectPatchedBytes(view);
+  if (kind == ChooserKind::Bookmarks)
+    view->offerFirstBookmark(actions_.action(ActionId::EditBookmark));
   connect(view, &ChooserView::activated, this,
           [this](Address address) { navigate(address); });
   auto *dock = makeDock(id, nullptr, view->model().iconName(), view);
@@ -2508,25 +2560,32 @@ void MainWindow::connectActions() {
     const auto address = currentAddress();
     if (!address)
       return;
-    bool ok = false;
-    const auto text = QInputDialog::getText(
-        commandWindow(), tr("Mark position"), tr("Description:"),
-        QLineEdit::Normal, displayAddress(*address), &ok);
-    if (!ok)
+    const auto key = hexAddress(*address);
+    const auto current = std::find_if(
+        bookmarks_.cbegin(), bookmarks_.cend(),
+        [&key](const QJsonValue &value) {
+          return value.toObject().value("address").toString() == key;
+        });
+    const bool rename = current != bookmarks_.cend();
+    const auto initial = rename ? (*current).toObject().value("text").toString()
+                                : displayAddress(*address);
+    const auto epoch = session_.epoch();
+    const auto text =
+        bookmarkDescription(commandWindow(), *address, rename, initial);
+    if (!text || session_.epoch() != epoch)
       return;
-    // Marking a marked address again renames its bookmark.
+    // Use the latest rows: a shared project's bookmarks may have changed
+    // while the dialog was open. Keep any note on the existing bookmark.
     auto rows = bookmarks();
     bool renamed = false;
     for (auto &&value : rows)
-      if (auto row = value.toObject();
-          row.value("address").toString() == hexAddress(*address)) {
-        row.insert(QStringLiteral("text"), text);
+      if (auto row = value.toObject(); row.value("address").toString() == key) {
+        row.insert(QStringLiteral("text"), *text);
         value = row;
         renamed = true;
       }
     if (!renamed)
-      rows.append(
-          QJsonObject{{"address", hexAddress(*address)}, {"text", text}});
+      rows.append(QJsonObject{{"address", key}, {"text", *text}});
     setBookmarks(rows);
   });
 
@@ -4710,68 +4769,114 @@ void MainWindow::stepFunction(bool forward) {
       });
 }
 
-void MainWindow::showCalculator() {
-  const QPointer<QWidget> owner = commandView();
-  const auto epoch = session_.epoch();
-  const auto base = currentAddress();
-  auto *input = new QInputDialog(owner);
-  input->setObjectName(QStringLiteral("calculatorDialog"));
-  input->setWindowTitle(tr("Evaluate expression"));
-  input->setLabelText(tr("Expression:"));
-  input->setInputMode(QInputDialog::TextInput);
-  connect(input, &QDialog::accepted, this, [this, input, owner, epoch, base] {
-    const auto text = input->textValue();
-    if (text.trimmed().isEmpty() || !owner || session_.epoch() != epoch)
-      return;
-    resolveExpression(
-        session_, this, text, base,
-        [this, owner, epoch](std::optional<Address> value,
-                             const QString &error) {
-          if (!owner || session_.epoch() != epoch)
-            return;
-          const QString result =
-              value ? tr("Hex: %1h\nDecimal: %2\nOctal: %3\nSigned: %4")
-                          .arg(displayAddress(*value))
-                          .arg(*value)
-                          .arg(QString::number(*value, 8))
-                          .arg(qint64(*value))
-                    : error;
-          auto *dialog = new QMessageBox(
-              value ? QMessageBox::Information : QMessageBox::Warning,
-              tr("Evaluate expression"), result, QMessageBox::Ok, owner);
-          dialog->setObjectName(QStringLiteral("calculatorResultDialog"));
-          showModelessDialog(dialog, owner, &session_);
-          if (value)
-            output_->append(
-                result.split(QLatin1Char('\n')).join(QStringLiteral("  ")), 0);
-        });
-  });
-  showModelessDialog(input, owner, &session_);
-}
-
 void MainWindow::showAbout() {
-  const QString title = tr("About NeverD");
-  auto *dialog = new QMessageBox(
-      QMessageBox::NoIcon, title,
-      tr("<h3>NeverD %1</h3><p>Interactive disassembler and decompiler "
-         "workbench.</p><p>Licensed under the GNU Affero General Public "
-         "License v3. Most icons are <a "
-         "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
-         "by Microsoft, used under <a "
-         "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
-         "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
-         "the control chrome, quick start glyphs and the logo are "
-         "NeverD's.</p>"
-         "<p><a href=\"https://github.com/NeverSight/NeverD\">"
-         "github.com/NeverSight/NeverD</a></p>")
-          .arg(QCoreApplication::applicationVersion()),
-      QMessageBox::Ok, commandView());
+  auto *dialog = new QDialog(commandView());
   dialog->setObjectName(QStringLiteral("aboutDialog"));
-  // QMessageBox suppresses its native title on macOS. Our title bar reads
-  // the QWidget caption instead.
-  dialog->QWidget::setWindowTitle(title);
-  dialog->setIconPixmap(
+  auto *layout = new QVBoxLayout(dialog);
+  layout->setSpacing(12);
+  auto *header = new QHBoxLayout;
+  header->setSpacing(12);
+  auto *logo = new QLabel(dialog);
+  logo->setPixmap(
       windowIcon().pixmap(style()->pixelMetric(QStyle::PM_MessageBoxIconSize)));
+  header->addWidget(logo);
+  const QString version =
+      QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
+  const QString runtime = QStringLiteral("Qt %1 · %2")
+                              .arg(QString::fromLatin1(qVersion()),
+                                   QSysInfo::buildCpuArchitecture());
+  auto *build = new QVBoxLayout;
+  build->setSpacing(2);
+  auto *title = new QLabel(leftToRight(version), dialog);
+  title->setTextFormat(Qt::PlainText);
+  QFont font = dialog->font();
+  font.setPixelSize(dialog->fontMetrics().height());
+  font.setWeight(QFont::DemiBold);
+  title->setFont(font);
+  auto *detail = new QLabel(leftToRight(runtime), dialog);
+  detail->setProperty("statusLine", true);
+  build->addWidget(title);
+  build->addWidget(detail);
+  header->addLayout(build);
+  header->addStretch();
+
+  auto *copied = new QLabel(dialog);
+  copied->setProperty("statusLine", true);
+  auto policy = copied->sizePolicy();
+  policy.setRetainSizeWhenHidden(true);
+  copied->setSizePolicy(policy);
+  copied->hide();
+  auto *copy = new QToolButton(dialog);
+  copy->setObjectName(QStringLiteral("aboutCopyVersion"));
+  copy->setIcon(icon(QStringLiteral("copy")));
+  copy->setAutoRaise(true);
+  copy->setFocusPolicy(Qt::StrongFocus);
+  auto *reset = new QTimer(dialog);
+  reset->setSingleShot(true);
+  connect(reset, &QTimer::timeout, copied, &QWidget::hide);
+  connect(copy, &QToolButton::clicked, dialog,
+          [version, runtime, copied, reset] {
+            QApplication::clipboard()->setText(version + u'\n' + runtime);
+            copied->show();
+            reset->start(std::chrono::seconds(2));
+          });
+  header->addWidget(copied);
+  header->addWidget(copy);
+  layout->addLayout(header);
+
+  auto *description = new QLabel(dialog);
+  description->setWordWrap(true);
+  layout->addWidget(description);
+  auto *credits = new QLabel(dialog);
+  credits->setProperty("statusLine", true);
+  credits->setTextFormat(Qt::RichText);
+  credits->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  credits->setOpenExternalLinks(true);
+  credits->setWordWrap(true);
+  credits->setMinimumWidth(
+      ::neverd::limits::gui_config::kMainWindowInputDialogWidth);
+  layout->addWidget(credits);
+  auto *footer = new QHBoxLayout;
+  auto *repository = new QLabel(
+      QStringLiteral("<a href=\"https://github.com/NeverSight/NeverD\">"
+                     "github.com/NeverSight/NeverD</a>"),
+      dialog);
+  repository->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  repository->setOpenExternalLinks(true);
+  footer->addWidget(repository);
+  footer->addStretch();
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, dialog);
+  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+
+  keepTranslated(*dialog, [dialog, layout, copy, copied, description, credits] {
+    dialog->setWindowTitle(tr("About NeverD"));
+    copy->setToolTip(tr("Copy version info"));
+    copy->setAccessibleName(copy->toolTip());
+    copied->setText(tr("Copied"));
+    description->setText(
+        tr("Interactive disassembler and decompiler workbench."));
+    credits->setText(
+        tr("Licensed under the GNU Affero General Public "
+           "License v3. Most icons are <a "
+           "href=\"https://github.com/microsoft/vscode-codicons\">Codicons</a> "
+           "by Microsoft, used under <a "
+           "href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY "
+           "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
+           "the control chrome, quick start glyphs and the logo are "
+           "NeverD's."));
+    // The custom frame takes space inside the window. Measure at the actual
+    // text width after polish, including when a translation adds a line.
+    dialog->ensurePolished();
+    layout->activate();
+    const int width = layout->totalMinimumSize().width();
+    dialog->setFixedSize(width, layout->totalHeightForWidth(width));
+  });
+  auto *ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setDefault(true);
+  ok->setFocus();
+
   showModelessDialog(dialog, dialog->parentWidget());
 }
 
@@ -4802,8 +4907,10 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
                                      const QJsonObject &current,
                                      QWidget *owner) {
   QDialog dialog(owner);
+  dialog.setObjectName(QStringLiteral("stringOptionsDialog"));
   dialog.setWindowTitle(tr("String literals"));
   auto *form = new QFormLayout(&dialog);
+  form->setSizeConstraint(QLayout::SetMinimumSize);
   QStringList chosen;
   for (const auto &name : current.value("encodings").toArray())
     chosen.append(name.toString());
@@ -4811,6 +4918,7 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
   // Code pages: those searched by default together, and the one preferred.
   QStringList common, commonSpellings;
   auto *preferred = new QComboBox(&dialog);
+  preferred->setObjectName(QStringLiteral("stringPreferredPage"));
   preferred->addItem(tr("None"), QString());
   for (const auto &value : encodings) {
     const auto encoding = value.toObject();
@@ -4840,6 +4948,7 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
     boxes.append({name, box});
   }
   auto *detect = new QCheckBox(tr("Detect common code pages"), &dialog);
+  detect->setObjectName(QStringLiteral("stringCommonPages"));
   detect->setChecked(
       !common.isEmpty() &&
       std::all_of(common.begin(), common.end(),
@@ -4876,22 +4985,70 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
           .toInt(::neverd::limits::gui::kMainWindowDefaultStringMinLength));
   length->setToolTip(
       tr("Display columns: a wide East Asian character counts two"));
-  form->addRow(tr("Minimum length:"), length);
+  length->setObjectName(QStringLiteral("stringMinimumLength"));
+  auto *units = new QLabel(&dialog);
+  units->setObjectName(QStringLiteral("stringColumnExamples"));
+  units->setProperty("statusLine", true);
+  units->setTextFormat(Qt::PlainText);
+  units->setText(
+      tr("Columns: %1").arg(leftToRight(QStringLiteral("A = 1  ·  中 = 2"))));
+  length->setAccessibleDescription(length->toolTip());
+  auto *minimum = new QHBoxLayout;
+  minimum->addWidget(length, 1);
+  minimum->addWidget(units);
+  auto *caption = new QLabel(tr("Minimum length:"), &dialog);
+  caption->setBuddy(length);
+  form->addRow(caption, minimum);
+
+  auto *summary = new QHBoxLayout;
+  auto *glyph = new QLabel(&dialog);
+  auto *status = new QLabel(&dialog);
+  status->setTextFormat(Qt::PlainText);
+  status->setObjectName(QStringLiteral("stringEncodingSummary"));
+  status->setProperty("statusLine", true);
+  summary->addWidget(glyph);
+  summary->addWidget(status, 1);
+  form->addRow(summary);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   form->addRow(buttons);
-  // At least one encoding stays selected.
   const auto update = [&] {
-    buttons->button(QDialogButtonBox::Ok)
-        ->setEnabled(preferred->currentIndex() > 0 || detect->isChecked() ||
-                     std::any_of(boxes.begin(), boxes.end(), [](auto &box) {
-                       return box.second->isChecked();
-                     }));
+    QStringList labels;
+    for (const auto &[name, box] : boxes)
+      if (box->isChecked())
+        labels.append(box->text());
+    const auto count = labels.size();
+    if (detect->isChecked())
+      labels.append(commonSpellings);
+    // Giving a common page priority changes the order, not how many
+    // distinct pages are enabled.
+    if (preferred->currentIndex() > 0 &&
+        !(detect->isChecked() &&
+          common.contains(preferred->currentData().toString())))
+      labels.append(preferred->currentText());
+    const bool valid = !labels.isEmpty();
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
+    const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+    glyph->setPixmap(icon(valid ? QStringLiteral("strings")
+                                : QStringLiteral("message_warning"))
+                         .pixmap(side, side));
+    status->setToolTip(labels.join(QStringLiteral(", ")));
+    if (!valid)
+      status->setText(preferred->count() > 1
+                          ? tr("Select an encoding or a code page.")
+                          : tr("Select an encoding."));
+    else if (preferred->count() > 1)
+      status->setText(tr("Encodings: %1  ·  Code pages: %2")
+                          .arg(count)
+                          .arg(labels.size() - count));
+    else
+      status->setText(tr("Encodings: %1").arg(count));
   };
   for (auto &box : boxes)
     connect(box.second, &QCheckBox::toggled, &dialog, update);
   connect(detect, &QCheckBox::toggled, &dialog, update);
   connect(preferred, &QComboBox::currentIndexChanged, &dialog, update);
+  connect(&Theme::instance(), &Theme::changed, &dialog, update);
   update();
   connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);

@@ -16785,8 +16785,9 @@ IT instruction in its light and keeps that state between calls: the walk
 decodes those instructions right after it and in order, refuses a function
 whose paths would not, and starts the decoder afresh after a walk that
 stopped among them. An instruction whose bytes reach past the next listed
-function's start leaves the function out where control goes on after it,
-and is read where it does not, as after a jump or a return: MSVC ends a
+function's start ends that path where control goes on after it. The listing
+can keep an earlier prefix of the function. A jump or return with no
+fallthrough can still be read across that boundary. MSVC ends a
 function with a tail jump through the import table, `rex.W jmp [rip+X]`,
 whose last six bytes discovery lists as a thunk of their own. One that runs
 under a condition, under another instruction or in a delay slot is refused
@@ -17175,8 +17176,8 @@ like those of any other function. Where the walk cannot read what a call comes
 back to, it stops that path and keeps the reason: the values of the function
 may show the call to go to something that never returns, through a register
 or through linkage code that reads one, which the walk itself cannot see.
-The function is then walked again with that said; otherwise it is left out
-for the reason kept. Every path the walk ended at a call by values has to be
+The function is then walked again with that said. Otherwise the summary
+retains the refusal and the listing may show a partial path. Every path the walk ended at a call by values has to be
 confirmed by the values the function has once nothing about it is new.
 
 A computed jump whose destination has none of the forms a jump table has,
@@ -17328,10 +17329,19 @@ LowIR operations for the emulator.
 An unbudgeted x64 walk can reuse an integer fallthrough already decoded
 and lifted by the same worker on the same image. `X64Templates` requires
 a full byte match. An IP-relative operand would take these opcodes past
-four bytes. A hit uses the new instruction address
+five bytes. The index accounts for frequent stack displacements and short
+immediates. A hit uses the new instruction address
 on every operation. Relocations, instructions that need out-of-line inputs,
 and reads near the end of a function or code range use the decoder.
 The table size and maximum operations per entry live in `fast/Limits.h`.
+
+The same worker retains one successful lift for each unprefixed x64 near
+return, relative call, direct jump and conditional jump encoding. Only the
+last operation takes a destination. Rebind it from the new instruction end
+and signed displacement, and decide function ownership and nonreturning
+calls again at that address. A call to the next instruction, a relocation
+field or an incomplete encoding always goes through the ordinary decoder.
+A budgeted foreground walk uses neither table.
 
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all
@@ -17340,8 +17350,25 @@ arguments also account for calls and the module save slot. These sets depend
 on the operations and edges, so a retry with different value assumptions
 reuses them. A new graph gets a fresh pass.
 
-The route reports malformed instructions, inconsistent x87 stacks and
-unsupported transfers by function and leaves the affected bodies out.
+Only the reading pass may retain a partial function. The heading counts
+partial listings, and the body marks each gap with its reason. A decoded
+x86 integer operation from the families in `FastX86Gaps.h` can continue
+at its exact successor if it has a known fallthrough and the only writes
+are to known registers. Discard any operations emitted before the lifter
+failed. Keep the assembly in a comment and give each affected cell a fresh
+unknown value tied to that instruction. An ordinary write replaces it.
+A missing boundary, an unproven fallthrough or an unreadable successor
+ends the affected path without claiming a trap. A diagnostic without
+instruction bytes consumes no address range or instruction count.
+
+After exhausting its guard and spill proofs, the listing may retain the
+expression of an open computed jump with its reason. It supplies no new
+cases, successors or callee signature. Runtime-transfer and partial counts
+can overlap. Summaries, the walk checker and the independent value checker
+continue to require lifted operations and closed control flow. Unresolved
+relocations, contradictory boundaries, inconsistent x87 stacks and exhausted
+budgets still cause explicit refusals.
+
 For an immutable x64 leaf consisting of a canonical VMCALL or VMMCALL and
 an immediate near return, the reader can show the two instructions in a
 `__attribute__((naked))` assembly body. Each instruction has its own line
@@ -22181,6 +22208,22 @@ retain a named intermediate when expanding it would cost more in source.
 The built-in candidate verifier can prove masked differences and modular
 distribution by comparing full-word coefficients before encoding an inequality.
 
+The shared symbolic simplifier can reassemble a sum of partial products
+before walking its operands. Write `H(x,i)` for x with its low i bits
+cleared. In the original bit positions, an unsigned digit [i,j) equals
+`H(x,i) - H(x,j)`; a signed digit equals `H(x,i) + H(x,j) - 2*H(x,j-1)`.
+A product's scale must compensate all right shifts. A wrapped product or
+grouped sum can be lifted only if its retained bits cover the precision
+left by the outer shift. For one term T that needs d extra shift bits,
+the aligned part is `2^d * T` and the exact correction `(1 - 2^d) * T`
+keeps the original truncation and sign. Sorted products of these suffixes
+preserve repeated factors and combine across different digit boundaries.
+Their guaranteed trailing zeroes eliminate dead high terms and bound the
+precision needed to retain real coefficient differences. Expansion is
+limited to eight factors per product and uses the existing work and
+storage budgets.
+Both the CLI and workbench use this path through symbolic simplification.
+
 The LLVM translator admits `nuw`/`nsw` additions only when independent operand
 bounds prove every requested no-overflow condition. For subtraction, the
 unsigned lower bound on the minuend must cover the subtrahend's upper bound.
@@ -23553,6 +23596,23 @@ the markers and tokens, its three-byte indices must form a permutation
 of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
+
+A failed guard in a kernel-local function can require caller evidence.
+The loader records which embedded text starts have exactly one local symbol
+and keeps the linked text base separate from the mapped base. For a linked
+ELF the stated definition and global/weak exports supply the binding instead.
+Neither local binding nor the end of a function proves an argument range.
+
+LowIR checks the live image for competing entries and address references,
+including patch transfers and relative pointers. Only a decoded FDE's exact
+initial-location field counts as unwind evidence rather than an escape.
+Nested caller builds cannot borrow the result being proved. An input to a
+leading conditional transfer that changes only NZCV contributes the full
+caller domain of that forwarding entry. The proof uses either immediate
+values or bit positions from a masked, nonzero RBIT/CLZ input. For a chain
+of equality exits it rules out each remaining difference on every path,
+without turning a delay call into a terminal. This decision precedes both
+C pipelines and does not require an LLVM optimization pass.
 
 For a one-word direct branch, a callback record naming the exact executable
 entry of `alt_cb_patch_nops` with zero replacement length supplies the NOP

@@ -967,7 +967,10 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   case ValueKind::Result:
     return true;
   case ValueKind::Clobbered:
-    // A volatile register following a call cannot prove a tail call.
+    // The listing also uses fresh unknowns for skipped writes. These
+    // provide no evidence of a call or a callee address.
+    if (Body.Statements[N.A].Kind == StatementKind::Gap)
+      return false;
     FromCallClobber = true;
     return true;
   case ValueKind::Constant:
@@ -1175,6 +1178,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   if (S.A == NoValue) {
     // Through a slot at a constant address.
     if (!FrameGivenBack) {
+      Jump.OpenTarget = true;
       Jump.Why = "it jumps through a slot with its frame still in place";
       return;
     }
@@ -1260,6 +1264,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       }
     }
     if (!Bound) {
+      Jump.OpenTarget = true;
       Jump.Why = "no guard bounds the index of its jump table";
       return;
     }
@@ -1392,6 +1397,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     Jump.Why = "it is not a jump table this route reads and its frame is "
                "still in place";
     Jump.Unmatched = true;
+    Jump.OpenTarget = !Values.isConstant(Destination);
     return;
   }
   if (!isCalleePointer(Destination, S.Block, 0)) {
@@ -1422,11 +1428,13 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         return;
       }
     }
+    Jump.OpenTarget = !Values.isConstant(Destination);
     Jump.Why = "its destination is not known to be another function";
     return;
   }
   if (FromCallClobber) {
     Jump.Kind = Win64 ? JumpKind::Runtime : JumpKind::Unresolved;
+    Jump.OpenTarget = !Win64;
     Jump.Why = "its destination depends on a register left by a call";
     return;
   }
