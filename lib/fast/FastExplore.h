@@ -191,6 +191,10 @@ public:
   }
   size_t size() const { return SharedSize + storedSize(); }
   void clear() {
+    // Release surplus chunks between functions. Reuse a small prefix
+    // across the common short walks on each worker.
+    if (Chunks.size() > limits::kRetainedWalkChunks)
+      Chunks.resize(limits::kRetainedWalkChunks);
     SharedSize = 0;
     Extra.Reset();
     Current = 0;

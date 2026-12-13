@@ -29,6 +29,10 @@ inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;
 
+/// Chunks kept for the next function on each worker. The active walk
+/// can still grow to the full instruction limit.
+inline constexpr size_t kRetainedWalkChunks = 4;
+
 /// One table of short x64 integer lifts per reading. A second slot keeps
 /// a hash collision from excluding a common encoding for the entire read.
 inline constexpr unsigned kX64TemplateIndexBits = 14;

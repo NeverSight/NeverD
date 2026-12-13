@@ -3040,6 +3040,24 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   Ops.replaceLast(First, LowOp());
   EXPECT_EQ(Ops[First].back().expand(), LowOp());
 
+  // Grow beyond the reuse limit twice. No live chunk may be recycled
+  // during a walk, including an extension after reusing the first chunks.
+  Lifted.assign(fast::limits::kWalkChunkOperations, Atomic);
+  for (unsigned Pass = 0; Pass != 2; ++Pass) {
+    Ops.clear();
+    fast::ExploredInstruction Head;
+    Head.Count = 1;
+    Ops.append(Head, llvm::ArrayRef(Wide));
+    for (size_t I = 0; I != fast::limits::kRetainedWalkChunks; ++I) {
+      fast::ExploredInstruction Part;
+      Part.Count = static_cast<uint32_t>(Lifted.size());
+      Ops.append(Part, Lifted);
+      EXPECT_EQ(Ops.offset(Part), 1 + I * Lifted.size());
+      EXPECT_EQ(Ops[Part].back().expand(), Atomic);
+    }
+    EXPECT_EQ(Ops[Head].front().expand(), Wide);
+  }
+
   Ops.clear();
   fast::ExploredInstruction Reused;
   Reused.Count = 1;
