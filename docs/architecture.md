@@ -13029,6 +13029,12 @@ across the retries, and only a completed stage can drop it. Otherwise one
 expensive candidate early in the inventory would let the ones after it fall
 back to tail calls.
 
+In a relative table dispatch, a narrow register write can clear the upper
+bytes of the same register before the low part is sign extended. LowIR
+tracks the reaching write through that clear to the original table load.
+An intervening write to the selected bytes breaks this proof. A distinct
+zero extension still conflicts with a signed interpretation.
+
 The AArch64 compact table (`tryAArch64CompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,

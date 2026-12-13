@@ -383,7 +383,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   JumpTableFrameAddressUse FrameRuntimeBase;
   auto RecordLoadedEntryExtensions = [&](const std::vector<LowOp> &Ops,
                                          int ExactLoadIdx) {
-    auto ReachesExactLoad = [&](NdVar Value, int Before) {
+    auto ReachesExactLoad = [&](NdVar Value, int Before, int &LowWrite) {
       for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
         if (!Value.isReg() && !Value.isTemp())
           return false;
@@ -393,6 +393,18 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
         const LowOp &Def = Ops[DefIdx];
         if (DefIdx == ExactLoadIdx)
           return Def.Opcode == NdOp::LOAD && Def.Output == Value;
+        // A narrow register write can also clear the high lane (EAX writes
+        // RAX). A later sign extension of that same low register still
+        // consumes the loaded word. The clear is not a second interpretation
+        // of the entry. Keep the exact reaching write, not just its address.
+        if (Depth == 0 && Value.isReg() &&
+            Value.Size == Ops[ExactLoadIdx].Output.Size &&
+            Def.Opcode == NdOp::INT_ZEXT && Def.NumInputs == 1 &&
+            Def.Inputs[0] == Value && Def.Output.Size > Value.Size) {
+          LowWrite = DefIdx;
+          Before = DefIdx - 1;
+          continue;
+        }
         if (Def.Opcode == NdOp::COPY && Def.NumInputs >= 1) {
           Value = Def.Inputs[0];
           Before = DefIdx - 1;
@@ -408,11 +420,16 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
       }
       return false;
     };
-    for (int K = ExactLoadIdx + 1; K < static_cast<int>(Ops.size()); ++K) {
+    int Reextended = -1;
+    for (int K = static_cast<int>(Ops.size()) - 1; K > ExactLoadIdx; --K) {
       const LowOp &Op = Ops[K];
-      if ((Op.Opcode != NdOp::INT_SEXT && Op.Opcode != NdOp::INT_ZEXT) ||
-          Op.NumInputs < 1 || !ReachesExactLoad(Op.Inputs[0], K - 1))
+      int LowWrite = -1;
+      if (K == Reextended ||
+          (Op.Opcode != NdOp::INT_SEXT && Op.Opcode != NdOp::INT_ZEXT) ||
+          Op.NumInputs < 1 || !ReachesExactLoad(Op.Inputs[0], K - 1, LowWrite))
         continue;
+      if (LowWrite >= 0 && Op.Opcode == NdOp::INT_SEXT)
+        Reextended = LowWrite;
       SawSext |= Op.Opcode == NdOp::INT_SEXT;
       SawZext |= Op.Opcode == NdOp::INT_ZEXT;
     }

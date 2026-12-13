@@ -115,6 +115,16 @@ protected:
       else
         S << "ldr x9,[x10,w0,uxtw #3]\n";
       S << "br x9\n";
+    } else if (X64 && (Variant == "split" || Variant == "overwrite" ||
+                       Variant == "other-reg")) {
+      S << "movl %edi,%edi\ncmpl $5,%edi\nja Ldefault\n"
+           "movl (%r10,%rdi,4),%eax\n";
+      if (Variant == "overwrite")
+        S << "movb %sil,%al\n";
+      if (Variant == "other-reg")
+        S << "movslq %eax,%rcx\naddq %r10,%rcx\njmp *%rcx\n";
+      else
+        S << "cltq\naddq %r10,%rax\njmp *%rax\n";
     } else if (X)
       S << (X64 ? "movl %edi,%edi\ncmpl $5,%edi\nja Ldefault\n"
                   "movslq (%r10,%rdi,4),%rax\naddq %r10,%rax\njmp *%rax\n"
@@ -226,6 +236,14 @@ protected:
 };
 
 TEST_P(JumpTableAddress, ObjectsIgnoreUnrelatedBlockDistanceAndDecoys) {
+  if (GetParam().Architecture == Arch::X64) {
+    // The 32-bit load clears RAX's upper half. Only the signed view of
+    // the loaded word feeds the target. A changed low byte breaks that fact.
+    for (const std::string Variant : {"split", "other-reg", "overwrite"}) {
+      SCOPED_TRACE(Variant);
+      check(object(0, Variant), Variant != "overwrite");
+    }
+  }
   for (unsigned Count : {0u, 32u, 160u})
     for (const std::string Variant : {"valid", "decoy"}) {
       SCOPED_TRACE(Variant + ":" + std::to_string(Count));
