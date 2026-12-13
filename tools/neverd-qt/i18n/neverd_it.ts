@@ -3176,6 +3176,18 @@ Con segno: %4</translation>
         <translation>Anteprima aspetto</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>Aspetto</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>Pseudocodice</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>Apertura dei file</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>Opzioni generali</translation>
     </message>

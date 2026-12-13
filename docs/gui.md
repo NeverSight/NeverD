@@ -2137,7 +2137,10 @@ The UI starts in English and bundles all 11 project languages; **Options →
 Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
 
-**Options → General → Theme** chooses Visual Studio Code's Dark+, Light+, Dark
+**Options → General** groups the theme and listing columns under **Appearance**.
+**Pseudocode** and **Opening files** group the defaults for those tasks.
+
+**Theme** chooses Visual Studio Code's Dark+, Light+, Dark
 High Contrast or Light High Contrast colors, or **System**, which follows the
 desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
@@ -2148,8 +2151,9 @@ selected or hovered item where the others fill it.
 **Options → Colors** and **Options → General** preview the chosen palette
 on a short example listing, even with no file open. General also previews
 the address prefixes and up to the three bytes in the longest example
-instruction. **Options → Font** shows the same example at the selected
-typeface and size. Only **OK** applies the changes to the workbench;
+instruction. In **Options → Font**, **Appearance preview** shows the same
+listing at the selected typeface and size below the writing-system sample.
+Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
