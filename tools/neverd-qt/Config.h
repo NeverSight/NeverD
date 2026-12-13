@@ -225,8 +225,8 @@ inline constexpr int kMainWindowOutputHeight = 190;
 inline constexpr int kMainWindowOverviewHeight = 170;
 // Input dialogs leave room for a full name, comment or expression.
 inline constexpr int kMainWindowInputDialogWidth = 420;
-/// Keep the File menu compact even with deeply nested recent projects.
-inline constexpr int kRecentMenuPathWidth = 360;
+/// Bound user-supplied labels (recent projects and named layouts) in menus.
+inline constexpr int kMenuLabelWidth = 360;
 inline constexpr QSize kLocationChooserDialogSize{720, 480};
 /// The command palette; dropped from the command center, it is at least as
 /// wide as the field.

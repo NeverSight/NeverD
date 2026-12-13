@@ -334,10 +334,33 @@ already open pane keeps its current placement.
 Docked windows are one hairline apart; drag the line to resize its neighbors, or double-click
 it to share their space evenly. A window narrows to about the width of its tab:
 a status line or a row of buttons that no longer fits is cut at the window's
-edge. **Windows → Save desktop** remembers an
-arrangement and **Reset desktop** returns to the default. **Graph overview**
-appears under the function list in graph view, and the pseudocode and IR windows
-open beside the disassembly.
+edge. **Graph overview** appears under the function list in graph view, and the
+pseudocode and IR windows open beside the disassembly.
+
+### Workspace layouts
+
+Use **Windows → Workspace layouts** to change the panes without moving or
+resizing the main window:
+
+- **Reading** puts Functions beside the listing and hides Output.
+- **Type editing** groups Local Types, Type Libraries and the listing as tabs,
+  with focus in the type filter.
+- **Side by side** pairs the listing with the last code view that has a
+  document, or with Hex View if there is none. It does not generate code.
+- **Previous layout** swaps the current and previous arrangements. Opening
+  another file, loading a desktop or resetting it clears this history.
+
+Use **Save layout as…** to keep a named arrangement across launches. Select
+its name to apply it. The check marks the last choice or save; dragging a pane
+does not update that saved copy. Save under the same name to replace it after
+confirmation. Renaming keeps the saved arrangement; deleting it leaves the
+visible panes alone. Layouts do not store a file, cursor or generated text.
+In focus mode, saving captures the panes from before focus mode. Switching
+layouts leaves focus mode.
+
+**Windows → Save desktop** and **Load desktop** still use the single desktop
+that is saved on exit. **Reset desktop** restores the default panes. None of
+these commands replaces your named layouts.
 
 ## Views
 

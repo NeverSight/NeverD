@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>القراءة</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>عرض التفكيك بجوار قائمة الدوال</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>تحرير الأنواع</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>جمع الأنواع المحلية ومكتبات الأنواع في مجموعة ألسنة واحدة</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>جنبًا إلى جنب</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>مقارنة التفكيك بآخر عرض للكود أو بالعرض الست عشري</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>التخطيط السابق</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>العودة إلى الترتيب السابق للوحات</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>حفظ التخطيط باسم…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>تسمية الترتيب الحالي للوحات وحفظه</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>فحص التعليمة…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>تخطيطات مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>إعادة تسمية تخطيط</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>حذف تخطيط</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>ملف(&amp;F)</translation>
     </message>
@@ -2813,6 +2865,38 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>حفظ التخطيط</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>اسم التخطيط:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>هل تريد استبدال التخطيط «%1»؟</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>هل تريد حذف التخطيط «%1»؟</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>يوجد تخطيط بهذا الاسم بالفعل.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>تعذرت قراءة التخطيطات المحفوظة.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>تعذر حفظ التخطيطات.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>تعذرت استعادة التخطيط.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>تعذرت استعادة التخطيط السابق لوضع التركيز.</translation>

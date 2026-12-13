@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>Lesen</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>Das Listing neben der Funktionsliste lesen</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>Typbearbeitung</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>Lokale Typen und Typbibliotheken gruppieren</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>Nebeneinander</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>Das Listing mit der letzten Codeansicht oder der Hex-Ansicht vergleichen</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>Vorheriges Layout</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>Zur vorherigen Fensteranordnung zurückkehren</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>Layout speichern unter…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>Die aktuelle Fensteranordnung unter einem Namen speichern</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>Befehl untersuchen…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>Arbeitsbereichslayouts</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>Layout umbenennen</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>Layout löschen</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>&amp;Datei</translation>
     </message>
@@ -2789,6 +2841,38 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>Layout speichern</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>Layoutname:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>Layout „%1“ ersetzen?</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>Layout „%1“ löschen?</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>Ein Layout mit diesem Namen ist bereits vorhanden.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>Gespeicherte Layouts können nicht gelesen werden.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>Layouts konnten nicht gespeichert werden.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>Das Layout konnte nicht wiederhergestellt werden.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>Das Layout vor dem Fokusmodus konnte nicht wiederhergestellt werden.</translation>

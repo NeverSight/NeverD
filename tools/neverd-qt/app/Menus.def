@@ -264,6 +264,23 @@ NEVERD_MENU_ITEM(Analysis, OptionsCancel)
 NEVERD_MENU_ITEM(Analysis, OptionsRestartWorker)
 
 NEVERD_MENU(Windows, None, QT_TRANSLATE_NOOP("Menus", "&Windows"))
+NEVERD_MENU(WorkspaceLayouts, Windows,
+            QT_TRANSLATE_NOOP("Menus", "Workspace layouts"))
+NEVERD_MENU_ICON(WorkspaceLayouts, "tile")
+NEVERD_MENU_ITEM(WorkspaceLayouts, WindowsLayoutReading)
+NEVERD_MENU_ITEM(WorkspaceLayouts, WindowsLayoutTypes)
+NEVERD_MENU_ITEM(WorkspaceLayouts, WindowsLayoutCompare)
+NEVERD_MENU_SEPARATOR(WorkspaceLayouts)
+NEVERD_MENU_PLACEHOLDER(WorkspaceLayouts, NamedLayouts)
+NEVERD_MENU_ITEM(WorkspaceLayouts, WindowsLayoutPrevious)
+NEVERD_MENU_ITEM(WorkspaceLayouts, WindowsLayoutSave)
+NEVERD_MENU(LayoutRename, WorkspaceLayouts,
+            QT_TRANSLATE_NOOP("Menus", "Rename layout"))
+NEVERD_MENU_ICON(LayoutRename, "rename")
+NEVERD_MENU(LayoutDelete, WorkspaceLayouts,
+            QT_TRANSLATE_NOOP("Menus", "Delete layout"))
+NEVERD_MENU_ICON(LayoutDelete, "local_types_delete")
+NEVERD_MENU_SEPARATOR(Windows)
 NEVERD_MENU_ITEM(Windows, WindowsSaveDesktop)
 NEVERD_MENU_ITEM(Windows, WindowsLoadDesktop)
 NEVERD_MENU_ITEM(Windows, WindowsResetDesktop)

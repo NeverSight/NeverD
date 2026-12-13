@@ -1029,9 +1029,23 @@ strings in eleven languages:
 - Region hypotheses' two tables start 6 pixels apart, and Type Libraries'
   last column ends at the last heading.
 
-The Windows menu now follows creation order. Check the Alt+digit targets
-when comparing layouts; disk space and recent-file times can legitimately
-change between captures.
+The Windows menu follows creation order. Check the Alt+digit targets when
+comparing layouts; disk space and recent-file times can legitimately change
+between captures.
+
+Keep named pane arrangements in **Windows → Workspace layouts**, separate
+from the auto-saved desktop. Leave the main window geometry, maximized state
+and existing documents alone. Reading should give space to the listing,
+Type editing should focus the filter and Side by side should reuse an
+existing code view or show Hex View without starting a new job. Check
+Previous layout in both directions, including a pane first created after
+the snapshot. Test saving during focus mode and reopening after a restart.
+
+Show the last choice with the menu's trailing check, not a recolored glyph.
+Hide rename and delete when there are no saved names. Test long, non-Latin
+names with ampersands and slashes: keep the original name for lookup, elide
+only the visible label and never turn a name into a file path. Confirm
+replacement and deletion with Cancel as the default.
 
 ## Hierarchy and proportion
 

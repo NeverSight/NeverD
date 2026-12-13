@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>閲覧</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>関数一覧の横に逆アセンブルを表示</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>型の編集</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>ローカル型と型ライブラリを同じタブグループにまとめる</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>並べて比較</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>逆アセンブルを直前のコードビューまたは 16 進ビューと並べて比較</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>前のレイアウト</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>前のパネル配置に戻す</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>名前を付けてレイアウトを保存…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>現在のパネル配置に名前を付けて保存</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>命令を調べる…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>ワークスペースのレイアウト</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>レイアウト名の変更</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>レイアウトを削除</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>ファイル(&amp;F)</translation>
     </message>
@@ -2783,6 +2835,38 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>レイアウトを保存</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>レイアウト名:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>レイアウト「%1」を置き換えますか？</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>レイアウト「%1」を削除しますか？</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>この名前のレイアウトは既に存在します。</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>保存したレイアウトを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>レイアウトを保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>レイアウトを復元できませんでした。</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>集中モードに入る前のレイアウトを復元できませんでした。</translation>
