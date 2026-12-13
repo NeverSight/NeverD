@@ -1317,6 +1317,117 @@ chain chain_local, __aeabi_ui2d
   }
 }
 
+TEST_F(ELFARM32ModeTest, ARMGuardedStackForwardingAndRepeatedLoadGuards) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  // The store of r3 in dispatch passes the fifth argument. In fetch
+  // every access to r2 is guarded, while fetch_live stores even on the
+  // path skipping both loads. Neither IT sequence needs a SELECT.
+  // fetch_saved uses r6 as scratch behind the same condition as the
+  // post-indexed load; a skipped move supplies no address.
+  auto Image = loadStrippedSharedAssembly("guarded_args", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl dispatch
+.type dispatch,%function
+.thumb_func
+dispatch:
+  push {r7, lr}
+  sub sp, #8
+  cmp r0, #0
+  beq 1f
+  str r3, [sp]
+  movs r3, #17
+  bl five
+  add sp,#8
+  pop {r7,pc}
+1:movs r0,#1
+  add sp,#8
+  pop {r7,pc}
+.size dispatch,.-dispatch
+.globl five
+.protected five
+.type five,%function
+.thumb_func
+five:
+  ldr r12,[sp]
+  add r0,r1
+  add r0,r2
+  add r0,r3
+  add r0,r12
+  bx lr
+.size five,.-five
+.globl fetch
+.type fetch,%function
+.thumb_func
+fetch:
+  cmp r1,#0
+  ittt ne
+  ldrne r2,[r0,#16]
+  ldrne r2,[r2,#4]
+  strne r2,[r1]
+  ldr r0,[r0,#16]
+  ldr r0,[r0]
+  bx lr
+.size fetch,.-fetch
+
+.globl fetch_live
+.type fetch_live,%function
+.thumb_func
+fetch_live:
+  cmp r1, #0
+  itt ne
+  ldrne r2, [r0, #16]
+  ldrne r2, [r2, #4]
+  str r2, [r0]
+  bx lr
+.size fetch_live, .-fetch_live
+.globl fetch_saved
+.type fetch_saved,%function
+.thumb_func
+fetch_saved:
+  push {r6, lr}
+  cmp r2, #0
+  ittt eq
+  moveq r6, r1
+  ldreq r0, [r6], #4
+  cmpeq r0, #1
+  bne 1f
+  ldr r0, [r6]
+1:pop {r6, pc}
+.size fetch_saved, .-fetch_saved
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto Output = tmpFile("guarded-output.c");
+    std::vector<std::string> Args{"decompile", "-o", Output.string(),
+                                  tmpFile("guarded_args.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    std::ifstream Input(Output);
+    const std::string Code(std::istreambuf_iterator<char>(Input), {});
+    EXPECT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
+    EXPECT_EQ(Code.find("neverd.not-decompiled"), std::string::npos) << Code;
+    EXPECT_NE(Code.find("five(arg0, arg1, arg2, 0x11, arg3)"),
+              std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("fetch(void* arg0, void* arg1) {"), std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("fetch_saved("), std::string::npos) << Code;
+    EXPECT_NE(
+        Code.find(LLVM
+                      ? "fetch_live(void* arg0, uint32_t arg1, uint32_t arg2) {"
+                      : "fetch_live(void* arg0, int32_t arg1, int32_t arg2) {"),
+        std::string::npos)
+        << Code;
+  }
+}
+
 // Use both result words, including mantissa bits that an integer conversion
 // would lose. The base PCS passes ldexp's exponent after a pair of words.
 // AAPCS-VFP gives the exponent r0 and takes the double from d0.

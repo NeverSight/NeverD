@@ -724,10 +724,33 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   const auto Layout = TRI.integerArgumentLayout(Format);
   for (const MedBlock &Block : Func.Blocks) {
     const MedVar *SP = nullptr;
+    const MedOp *Address = nullptr;
+    std::optional<int64_t> Outgoing;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == TRI.StackPointer)
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer) {
         SP = &Op.Output;
+        Outgoing.reset();
+        Address = nullptr;
+      }
+      // A caller can forward an incoming argument to [sp] after branching
+      // away from the prologue. The lift snapshots sp for that store. When
+      // the call has no stack summary yet, its first stack word may still
+      // read the store, even if this block never wrote sp.
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0].Kind == MedVar::Reg &&
+          TRI.isStackPointer(Op.Inputs[0].RegOff))
+        Address = &Op;
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && Address &&
+          Address->Addr == Op.Addr && Address->Output == Op.Inputs[0])
+        Outgoing = FrameOffset(Op.Inputs[0]);
+      if (isCall(Op) && Outgoing && Op.CalleeStackArgs < 0 &&
+          !Op.IntegerCallSignature && !Op.ScalarCallSignature &&
+          !RunsOwnHandler(Op)) {
+        LoadIndex[&Op] = Loads.size();
+        Loads.push_back({*Outgoing, *Outgoing + Layout.SlotBytes, false});
+      }
       // A fixed call reads its outgoing stack slots before call recovery
       // has attached the operands. Storing r2/r3 there can forward both
       // words to fma, even when the caller never loads the slots itself.
