@@ -17,7 +17,9 @@
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/backend/llvm/X86/X86VirtualizationAsm.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
@@ -273,7 +275,10 @@ TEST(X86AsmFlags, CompileOwnedFlagWritingContractsForMachineEffectAudit) {
     unsigned Count = 0;
     auto Add = [&](llvm::StringRef Text, llvm::StringRef Constraints,
                    const std::vector<uint16_t> &Inputs,
-                   const std::vector<uint16_t> &Outputs) {
+                   const std::vector<uint16_t> &Outputs,
+                   llvm::ArrayRef<std::string> OperandConstraints = {}) {
+      ASSERT_TRUE(OperandConstraints.empty() ||
+                  OperandConstraints.size() == Inputs.size());
       llvm::SmallVector<llvm::Type *, 4> InputTypes, OutputTypes;
       for (unsigned Bytes : Inputs)
         InputTypes.push_back(B.getIntNTy(8 * Bytes));
@@ -288,8 +293,15 @@ TEST(X86AsmFlags, CompileOwnedFlagWritingContractsForMachineEffectAudit) {
           "effect_" + std::to_string(Count++), M);
       B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
       llvm::SmallVector<llvm::Value *, 4> Arguments;
-      for (auto &Arg : F->args())
-        Arguments.push_back(&Arg);
+      for (auto &Arg : F->args()) {
+        // Immediate operands must be IR constants, even for an inventory
+        // probe that never executes the generated object.
+        if (!OperandConstraints.empty() &&
+            OperandConstraints[Arg.getArgNo()] == "i")
+          Arguments.push_back(llvm::ConstantInt::get(Arg.getType(), 1));
+        else
+          Arguments.push_back(&Arg);
+      }
       B.CreateCall(llvm::InlineAsm::get(
                        llvm::FunctionType::get(Result, InputTypes, false), Text,
                        Constraints, true),
@@ -324,14 +336,16 @@ TEST(X86AsmFlags, CompileOwnedFlagWritingContractsForMachineEffectAudit) {
               NdMemoryAddressSpace::X86GS}) {
           const auto P = x86SystemStateAsm(Id, A, Width, Space);
           if (P && P->ChangesFlags)
-            Add(P->Text, P->Constraints, P->InputBytes, P->OutputBytes);
+            Add(P->Text, P->Constraints, P->InputBytes, P->OutputBytes,
+                P->InputConstraints);
         }
     for (uint16_t Selector = 0; Selector < X86SegmentedBlockSelectorLimit;
          ++Selector) {
       const auto P = x86SystemStateAsm(Intrinsic::X86SegmentedBlockMemory, A, 0,
                                        NdMemoryAddressSpace::Default, Selector);
       if (P && P->ChangesFlags)
-        Add(P->Text, P->Constraints, P->InputBytes, P->OutputBytes);
+        Add(P->Text, P->Constraints, P->InputBytes, P->OutputBytes,
+            P->InputConstraints);
     }
     for (auto Id : {Intrinsic::Verr, Intrinsic::Verw})
       for (bool Memory : {false, true}) {

@@ -1165,7 +1165,7 @@ TEST(X86LegacyAtomic,
                   static_cast<int>(Bytes.size()));
         std::vector<LowOp> Ops(1);
         Ops[0].Opcode = NdOp::COPY;
-        if (Target == Arch::X64 && Bytes == Changed) {
+        if (Bytes == Changed) {
           ASSERT_NO_THROW(Decode.liftToLow(Instruction, Ops));
           const auto Id = Group == 1   ? Intrinsic::X86LockedOr
                           : Group == 4 ? Intrinsic::X86LockedAnd
@@ -1205,8 +1205,7 @@ TEST(X86LegacyAtomic, LockedArithmeticRequiresAnOwnedTransaction) {
                   static_cast<int>(Bytes.size()));
         std::vector<LowOp> Ops(1);
         Ops[0].Opcode = NdOp::COPY;
-        if (Target == Arch::X64 &&
-            (Bytes[1] == 0x21 || Bytes[1] == 0x09 || Bytes[1] == 0x31)) {
+        if (Bytes[1] == 0x21 || Bytes[1] == 0x09 || Bytes[1] == 0x31) {
           ASSERT_NO_THROW(Decode.liftToLow(Instruction, Ops));
           const auto Id = Bytes[1] == 0x21   ? Intrinsic::X86LockedAnd
                           : Bytes[1] == 0x09 ? Intrinsic::X86LockedOr
