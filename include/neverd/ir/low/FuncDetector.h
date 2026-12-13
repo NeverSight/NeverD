@@ -36,7 +36,7 @@ class NoReturnTargetIndex;
 namespace func_detect_detail {
 struct Cancellation;
 struct AArch64EntryProofs;
-}
+} // namespace func_detect_detail
 
 class FuncDetector {
 public:
