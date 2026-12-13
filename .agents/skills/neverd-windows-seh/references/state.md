@@ -3,6 +3,40 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows ARM32 dispatch and conditional reads (2026-12-13)
+
+The original MSVC programs ran under Windows 10 ARM64 19045.2006 in
+two offline QEMU system guests. Use AAVMF, TCG, a cortex-a72 CPU and
+the virt machine with virtualization=true. Boot the installed Windows
+system from NVMe. The Windows API reported native machine 0xAA64 and
+guest support for 0x01C4. This tests Windows dispatch for ARM32 processes
+under WOW64 on an emulated CPU. Physical ARM hardware and a 32-bit
+Windows kernel were outside the run.
+
+Run the direct check with ARM64 Python in the guest. With a local CRT,
+supply runtime/arm/vcruntime140.dll and runtime/aarch64/vcruntime140.dll.
+The checker verifies each machine type and records the staged hashes.
+
+```text
+python scripts/check_windows_arm_seh.py msvc --require-arm32 --runtime-root runtime --output report.json
+```
+
+Both profiles passed all 24 programs each, including cross-DLL catches
+and resumes. Each profile passed 720 checks and skipped xcpt4 cases 58,
+61 and 62 in each of eight builds, as specified by the source. The
+second guest ran the ARM32 capture kit. Its fixture hashes, transcripts
+and exit codes matched the direct run for all 24 programs. Keep strict
+mode on a compatible image. A runner that rejects ARM32 cannot attest
+to this result.
+
+In the same 68-image sample, tracking the selected value and the
+condition at its use removed 111 HighC and 52 LLVM C guards. For each
+of the four Lua images in both views, the emitted C compiled to the same
+ARMv7 LLVM IR as the previous output with only the individually proven
+guards replaced by their payloads. The 48 xcpt4 failure-report guards
+remain, six per image and view across four images. Recheck their failure
+paths and writable format controls before changing that boundary.
+
 ## ARM32 guard review and isolated execution (2026-12-13)
 
 In the next pass over 68 images, 80 of the 291 reads came from a false
@@ -46,7 +80,7 @@ runs with Debian armhf, Wine 11 and Microsoft ARM32 vcruntime140.dll
 matched all 24 transcripts, with 720 checks passed and 24 source-defined
 skips. Wine's own runtime produced 16 failed case lines despite zero exit
 codes. Check the entire output. These runs exercise original PE programs
-under Wine. Windows ARM32 kernel dispatch still needs a compatible host.
+under Wine. The later Windows guest results above cover ARM32 dispatch.
 
 ## ARM32 path checks and native ARM exceptions (2026-12-13)
 
@@ -76,7 +110,7 @@ DLL, in eight MSVC configurations. The Windows ARM64 runs in NeverD
 24 processes. Each xcpt4 run passed 87 cases and skipped 58, 61 and
 62 as the source specifies. On Windows 10.0.26200 the hosted system
 reported ARM32 unavailable and refused to start the ARM32 probe with
-WinError 216. Native ARM32 dispatch remains open. Run
+WinError 216. That runner cannot verify ARM32 dispatch. Run
 scripts/check_windows_arm_seh.py with --require-arm32 on a capable host.
 
 Across 384 Windows images with and without optimization, all 336

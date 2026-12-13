@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from scripts.check_windows_arm_seh import (BANNERS, check_result, collect_arm32,
-                                            export_arm32, fixtures, profiles)
+                                            export_arm32, fixtures, profiles, stage)
 
 
 class WindowsArmSehTests(unittest.TestCase):
@@ -40,6 +40,26 @@ class WindowsArmSehTests(unittest.TestCase):
         self.assertEqual(profiles(0x1c4, False), ["arm"])
         with self.assertRaises(ValueError):
             profiles(0x8664, True)
+
+    def test_runtime_is_local_and_matches_the_selected_machine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "run"
+            target.mkdir()
+            name, files = next(fixtures(root, "arm"))
+            files[0].parent.mkdir(parents=True)
+            pe = b"MZ" + bytes(58) + struct.pack("<I4s", 64, b"PE\0\0")
+            files[0].write_bytes(pe + struct.pack("<H", 0x1c4))
+            runtime = root / "runtime" / "arm" / "vcruntime140.dll"
+            runtime.parent.mkdir(parents=True)
+            runtime.write_bytes(pe + struct.pack("<H", 0xaa64))
+            with self.assertRaisesRegex(ValueError, "wrong machine"):
+                stage(root, "arm", name, files, target, runtime_root=root / "runtime")
+            self.assertFalse((target / runtime.name).exists())
+            runtime.write_bytes(pe + struct.pack("<H", 0x1c4))
+            record = stage(root, "arm", name, files, target, runtime_root=root / "runtime")
+            self.assertEqual((target / runtime.name).read_bytes(), runtime.read_bytes())
+            self.assertIn("vcruntime140.dll", record["sha256"])
 
     def test_portable_capture_is_complete_pinned_and_never_native_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
