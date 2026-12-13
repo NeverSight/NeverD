@@ -214,7 +214,7 @@ bool readsHighAtARMEntry(const LowBlock &Next,
   return false;
 }
 
-// A check between two reads can branch away to an error path. Only the
+// A check before either read can branch away to an error path. Only the
 // physical fallthrough with a unique predecessor inherits the unread r1.
 bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
                                const LowInstructionBoundary &Branch,
@@ -227,17 +227,28 @@ bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
       !Branch.Immediate || Block.Succs.size() != 2 ||
       !Block.ExceptionalSuccs.empty() || !F.hasCompleteInstructionLift())
     return false;
+  const va_t Address = Branch.Address + Branch.Size;
+  if (Address <= Branch.Address || Address == *Branch.Immediate)
+    return false;
   const auto Ops = checkedInstructionOperations(Block, Branch);
-  if (!Ops || Ops->size() < 2 || Ops->back().Opcode != NdOp::BRANCH ||
-      (*Ops)[Ops->size() - 2].Opcode != NdOp::COND_BR)
+  if (!Ops || Ops->empty())
+    return false;
+  // CBZ and CBNZ branch to the encoded target and fall through implicitly.
+  // A predicated B instead skips the explicit branch on the opposite test.
+  const bool Explicit = Ops->back().Opcode == NdOp::BRANCH;
+  if (Explicit && (Ops->size() < 2 || Ops->back().NumInputs != 1 ||
+                   !Ops->back().Inputs[0].isConst() ||
+                   Ops->back().Inputs[0].Offset != *Branch.Immediate))
+    return false;
+  const LowOp &Test = (*Ops)[Ops->size() - (Explicit ? 2 : 1)];
+  if (Test.Opcode != NdOp::COND_BR || Test.NumInputs != 2 ||
+      !Test.Inputs[0].isConst() ||
+      Test.Inputs[0].Offset != (Explicit ? Address : *Branch.Immediate))
     return false;
   for (const LowOp &Op : *Ops)
     if (Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg2)
       return false;
   const LowBlock *Next = nullptr;
-  va_t Address = Branch.Address + Branch.Size;
-  if (Address <= Branch.Address || Address == *Branch.Immediate)
-    return false;
   for (int Id : Block.Succs) {
     if (Id < 0 || static_cast<size_t>(Id) >= F.Blocks.size() ||
         F.Blocks[Id].Id != Id || Id == Block.Id)
@@ -254,7 +265,7 @@ bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
   return readsHighAtARMEntry(*Next, Branch, TRI);
 }
 
-// Require physical reads of both original words. After reading r0, a
+// Require physical reads of both original words to infer a pair. A
 // conditional branch can leave r1 live on its unique fallthrough edge.
 void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
                              const std::set<va_t> &Candidates,
@@ -284,11 +295,15 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
       }
       if (!Site)
         continue;
-      if (Low && !High && Insn.Address == Next &&
+      if (!High && Insn.Address == Next &&
           readsHighOnARMFallthrough(F, Block, Insn, TRI)) {
         Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
                                             Site->Inputs[0].Offset);
-        Observed.Pairs.insert(Site->Inputs[0].Offset);
+        // A status check can precede both reads. This site still needs
+        // r1 when another caller proves the pair, but seeing only r1 at
+        // the fallthrough cannot establish a second result word.
+        if (Low)
+          Observed.Pairs.insert(Site->Inputs[0].Offset);
         Site = nullptr;
         continue;
       }

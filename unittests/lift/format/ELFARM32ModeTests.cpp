@@ -2081,6 +2081,30 @@ use_branch:
   pop {r4,pc}
 .size use_branch, .-use_branch
 
+.macro guarded_read name, target
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+  push {r4,lr}
+  mov r4, r1
+  bl \target
+  cbz r4, 2f
+  cmp r1, #6
+  bls 1f
+  adds r0, r1
+  pop {r4,pc}
+1:
+  subs r0, r1
+  pop {r4,pc}
+2:
+  movs r0, #13
+  pop {r4,pc}
+.size \name, .-\name
+.endm
+guarded_read use_checked, pair_value
+guarded_read use_missing, scalar_result
+
 .globl use_split
 .type use_split,%function
 .thumb_func
@@ -2238,6 +2262,19 @@ discard_loop:
       EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
     }
 
+    // The status check precedes both reads. Only the separate direct
+    // caller can establish the pair, and only pair_value defines r1.
+    for (std::string_view Name : {"use_checked", "use_missing"}) {
+      const auto Start = neverd::test::cDefinitionAt(Source, Name);
+      ASSERT_NE(Start, std::string::npos) << Source;
+      const auto End = Source.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << Source;
+      const auto Body = Source.substr(Start, End - Start);
+      EXPECT_EQ(Body.find("__builtin_trap") == std::string::npos,
+                Name == "use_checked")
+          << Body;
+    }
+
     // The high word of a pair forwarded through a conditional epilogue
     // must reach both the wrapper's caller and the caller's XOR.
     const auto Harness = tmpFile("observed-pair-run.c");
@@ -2257,6 +2294,10 @@ int main(void) {
     return 5;
   if (use_restored(0x71234567, 7) != (0x71234568 ^ 7))
     return 6;
+  if (use_checked(0x71234567, 1) != 0x71234568 + 7 ||
+      use_checked(0x51234567, 1) != 0x51234568 - 5 ||
+      use_checked(0x71234567, 0) != 13)
+    return 7;
   return select_pair(0x71234567, 0) != (0x71234568 ^ 7) ||
          select_pair(0x71234567, 7) != (0x71234568 ^ 7);
 }
