@@ -3262,6 +3262,14 @@ Use this PDB for analysis? Its symbols, types, function signatures and address r
         <translation>全选(&amp;A)</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>变量与调用</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>数字格式</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>跳转到反汇编</translation>
     </message>

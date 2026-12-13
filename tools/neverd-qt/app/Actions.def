@@ -208,7 +208,8 @@ NEVERD_VIEW_ACTION(EditCopy, QT_TRANSLATE_NOOP("Actions", "&Copy"), "Ctrl+C",
                                      "Copy the selection or the highlighted "
                                      "word"))
 NEVERD_VIEW_ACTION(EditCopyAddress,
-                   QT_TRANSLATE_NOOP("Actions", "Copy &address"), "", "copy",
+                   QT_TRANSLATE_NOOP("Actions", "Copy &address"), "",
+                   "operand_hex",
                    QT_TRANSLATE_NOOP("Actions", "Copy the current address"))
 NEVERD_ACTION(EditCopyLink, QT_TRANSLATE_NOOP("Actions", "Copy &link"), "",
               "link",

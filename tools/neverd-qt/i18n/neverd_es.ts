@@ -3268,6 +3268,14 @@ Use this PDB for analysis? Its symbols, types, function signatures and address r
         <translation>Seleccionar &amp;todo</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>Variables y llamadas</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>Formato numérico</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>Saltar al desensamblado</translation>
     </message>

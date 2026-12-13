@@ -15,8 +15,8 @@ It does not move any machine instruction or change the loaded bytes.
 
 The disassembly's context menu also offers **Stack variables** anywhere in a
 function and **Change stack pointer** on an instruction. A code window's
-context menu offers **Stack variables** of the function it shows, even when
-the disassembly is elsewhere.
+context menu offers **Functions → Stack variables** for the function it
+shows, even when the disassembly is elsewhere.
 
 Stack offsets, widths and SP corrections use decimal by default, including
 leading zeros. A `0x` or `0X` prefix selects hexadecimal: `-016` and `-0x10`

@@ -329,8 +329,8 @@ private:
   /// toggle between hexadecimal and decimal, as in Hex-Rays.
   void formatCodeNumber(CodeView *code, std::optional<LiteralRadix> radix);
   /// The bases of the number under \p code's cursor, each with what it
-  /// would read, at the top of its context menu.
-  void addNumberActions(QMenu &menu, CodeView *code);
+  /// would read, in the Number format submenu.
+  void addNumberActions(QMenu &parent, CodeView *code);
   /// The Functions window's context menu for the row at \p position.
   void functionsMenu(ChooserView *view, const QPoint &position);
   void comment();
@@ -395,6 +395,8 @@ private:
   void cycleWindows(bool forward);
   void fillPlaceholder(QMenu *menu, const QString &name);
   void contextMenu(const QPoint &globalPosition);
+  void addCodeTools(QMenu &menu);
+  void addDisassemblyEdits(QMenu &menu);
   QString layoutPath() const;
   // Project state packed into the database.
   QHash<QString, QByteArray> projectState() const;

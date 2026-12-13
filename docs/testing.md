@@ -8957,8 +8957,10 @@ same PE/PDB and environment variables described below. Unmapped declarations
 exercise the explicit entry fallback. `assemblyAndCodeCursorsFollowEachOther`
 moves the assembly within the shown function, to an unmapped instruction and
 into another function that must not decompile, then turns synchronization off
-and on from the context menu. `pseudocodeNumbersTakeTheBaseTheUserPicks` covers
-H's toggle, the context menu's bases and their previews, `#`, undo, and a
+and on from the context menu. `codeMenusKeepFrequentActionsOneClickAway`
+checks direct actions and context-specific submenus in Pseudocode and LowIR.
+`pseudocodeNumbersTakeTheBaseTheUserPicks` covers H's toggle, the **Number
+format** submenu and its previews, `#`, undo, and a
 refused character constant; `codeEditKeepsThePlaceInALongFunction` checks that
 the reload after an edit puts the cursor and the view back on a third-page row;
 `codeTextSelectsLikeAnEditor` presses Ctrl+A while pages still arrive and

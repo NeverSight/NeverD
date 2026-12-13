@@ -99,6 +99,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QJsonArray>
@@ -107,6 +108,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
@@ -144,6 +146,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <iterator>
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/LayoutSaver.h>
@@ -5510,11 +5513,27 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   QMenu menu(commandWindow());
   plugins_->populateContextMenu(menu);
   menu.setObjectName(QStringLiteral("analysisContextMenu"));
-  if (auto *code = focusedCodeView())
+  auto *code = focusedCodeView();
+  if (code)
     addNumberActions(menu, code);
-  for (const auto id : {ActionId::JumpOperand, ActionId::JumpXrefOperand,
-                        ActionId::JumpXrefsTo, ActionId::JumpXrefsFrom})
-    menu.addAction(actions_.action(id));
+  menu.addAction(actions_.action(ActionId::JumpOperand));
+  QMenu *references = &menu;
+  if (code) {
+    // Tab goes to the row's instruction and takes the focus there.
+    auto *jump = actions_.action(ActionId::JumpPseudocode);
+    auto *cross =
+        menu.addAction(icon(QStringLiteral("jump_disassembly")),
+                       tr("Jump to disassembly") + QLatin1Char('\t') +
+                           jump->shortcut().toString(QKeySequence::NativeText));
+    cross->setObjectName(QStringLiteral("codeJumpDisassembly"));
+    connect(cross, &QAction::triggered, jump, &QAction::trigger);
+    const auto *action = actions_.action(ActionId::ViewCrossReferences);
+    references = menu.addMenu(action->icon(), commandTitle(action->text()));
+    references->setObjectName(QStringLiteral("codeReferences"));
+  }
+  for (const auto id : {ActionId::JumpXrefOperand, ActionId::JumpXrefsTo,
+                        ActionId::JumpXrefsFrom})
+    references->addAction(actions_.action(id));
   // One entry for what is known of the instruction: what it does and the
   // LowIR and MedIR operations it becomes.
   if (auto *inspect = actions_.action(ActionId::ViewInstructionIR);
@@ -5525,19 +5544,50 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   if (auto *explain = actions_.action(ActionId::ViewExplainOperation);
       explain->isEnabled())
     menu.addAction(explain);
-  // IDA offers the function's own dialog after its cross references.
-  if (auto *edit = actions_.action(ActionId::EditFunction); edit->isEnabled())
-    menu.addAction(edit);
-  // The function also opens its stack variables, whose names the code
-  // windows show too, and the disassembly an instruction's SP, where a wrong
-  // SP shows.
-  if (auto *frame = actions_.action(ActionId::EditStackFrame);
-      frame->isEnabled())
-    menu.addAction(frame);
-  if (auto *pointer = actions_.action(ActionId::EditStackPointer);
-      pointer->isEnabled() && !focusedCodeView() &&
-      disassembly_->onInstruction())
-    menu.addAction(pointer);
+
+  // A code window puts the common edits and clipboard commands before
+  // the tools. The disassembly keeps its groups of instruction and data edits.
+  const auto addEdits = [&] {
+    menu.addAction(actions_.action(ActionId::EditRename));
+    if (!code)
+      menu.addAction(actions_.action(ActionId::EditExportData));
+    if (auto *type = actions_.action(ActionId::EditSetType); type->isEnabled())
+      menu.addAction(type);
+    if (auto *convert = actions_.action(ActionId::EditConvertToStruct);
+        code && convert->isEnabled()) {
+      const auto target = code->text()->renameTarget();
+      if (target && target->contains(QStringLiteral("parameter")))
+        menu.addAction(convert);
+    }
+    menu.addAction(actions_.action(ActionId::EditRepeatableComment));
+    menu.addAction(actions_.action(ActionId::EditBookmark));
+  };
+  const auto addCopy = [&] {
+    menu.addAction(actions_.action(ActionId::EditCopy));
+    menu.addAction(actions_.action(ActionId::EditCopyAddress));
+    menu.addAction(actions_.action(ActionId::EditCopyLink));
+  };
+  if (code) {
+    menu.addSeparator();
+    addEdits();
+    menu.addSeparator();
+    addCopy();
+    auto *all = menu.addAction(icon(QStringLiteral("select_all")),
+                               tr("Select &all") + QLatin1Char('\t') +
+                                   QKeySequence(QKeySequence::SelectAll)
+                                       .toString(QKeySequence::NativeText));
+    all->setObjectName(QStringLiteral("codeSelectAll"));
+    connect(all, &QAction::triggered, code->text(), &CodeText::selectAll);
+    menu.addSeparator();
+    addCodeTools(menu);
+  } else {
+    for (const auto id : {ActionId::EditFunction, ActionId::EditStackFrame})
+      if (auto *action = actions_.action(id); action->isEnabled())
+        menu.addAction(action);
+    if (auto *pointer = actions_.action(ActionId::EditStackPointer);
+        pointer->isEnabled() && disassembly_->onInstruction())
+      menu.addAction(pointer);
+  }
   // IDA's Pathfinding: the function under the cursor joins the call path,
   // or starts a new one.
   if (auto *add = actions_.action(ActionId::PathfinderAddWaypoint);
@@ -5548,43 +5598,117 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
     pathfinding->addAction(add);
     pathfinding->addAction(actions_.action(ActionId::PathfinderNewPath));
   }
-  menu.addSeparator();
+  if (!code)
+    menu.addSeparator();
   if (session_.keepsBytePatches()) {
     auto *patch = menu.addMenu(icon(QStringLiteral("patch")), tr("Patch"));
     preparePatchMenu(patch);
   }
-  menu.addAction(actions_.action(ActionId::EditRename));
-  menu.addAction(actions_.action(ActionId::EditExportData));
-  // Hex-Rays offers a variable's type, and a parameter's pointer to a
-  // record, after its rename.
-  if (auto *type = actions_.action(ActionId::EditSetType); type->isEnabled())
-    menu.addAction(type);
-  for (const auto id :
-       {ActionId::EditSplitVariable, ActionId::EditMapVariable,
-        ActionId::EditUnmapVariable, ActionId::EditUnsplitVariable,
-        ActionId::EditResetVariables})
-    if (auto *action = actions_.action(id); action->isEnabled())
-      menu.addAction(action);
-  for (const auto id : {ActionId::EditCallType, ActionId::EditResetCallTypes})
-    if (auto *action = actions_.action(id); action->isEnabled())
-      menu.addAction(action);
-  if (auto *convert = actions_.action(ActionId::EditConvertToStruct);
-      convert->isEnabled()) {
-    const auto target = focusedCodeView()->text()->renameTarget();
-    if (target && target->contains(QStringLiteral("parameter")))
-      menu.addAction(convert);
+
+  if (!code) {
+    addEdits();
+    addDisassemblyEdits(menu);
   }
-  for (const auto id :
-       {ActionId::EditRepeatableComment, ActionId::EditBookmark})
-    menu.addAction(actions_.action(id));
+
+  QMenu *display = &menu;
+  if (code) {
+    code->addOptimizationMenu(menu);
+    display = menu.addMenu(icon(QStringLiteral("text_view")),
+                           actions_.menu(QStringLiteral("View"))->title());
+    display->setObjectName(QStringLiteral("codeViewMenu"));
+    CodeText *text = code->text();
+    // Hex-Rays' Synchronize with: the code and the disassembly follow each
+    // other's cursor, or browse apart with Tab to cross over.
+    auto *follow = display->addAction(icon(QStringLiteral("sync")),
+                                      tr("Synchronize with disassembly"));
+    follow->setObjectName(QStringLiteral("codeSynchronize"));
+    follow->setCheckable(true);
+    follow->setChecked(synchronizeCode_);
+    connect(follow, &QAction::toggled, this, [this](bool enabled) {
+      synchronizeCode_ = enabled;
+      QSettings().setValue(SynchronizeCodeKey, enabled);
+    });
+    if (text->hasPrelude()) {
+      const bool folded = text->preludeFolded();
+      auto *declarations = display->addAction(
+          icon(folded ? QStringLiteral("expand") : QStringLiteral("collapse")),
+          folded ? tr("Expand declarations") : tr("Collapse declarations"));
+      declarations->setStatusTip(
+          tr("Show or hide the includes and declarations before the function "
+             "(Keypad + / Keypad -)"));
+      connect(declarations, &QAction::triggered, text,
+              [text, folded] { text->setPreludeFolded(!folded); });
+    }
+    if (text->foldableCount() > 0) {
+      const bool folded = text->libraryFolded();
+      auto *library =
+          display->addAction(icon(QStringLiteral("function_library")),
+                             folded ? tr("Expand library operations")
+                                    : tr("Collapse library operations"));
+      connect(library, &QAction::triggered, text,
+              [text, folded] { text->setFolded(!folded); });
+    }
+  }
+  display->addSeparator();
+  display->addAction(actions_.action(ActionId::ViewToggleGraph));
+  if (!code)
+    display->addAction(actions_.action(ActionId::JumpPseudocode));
+  for (const auto id : {ActionId::ViewPseudocode, ActionId::ViewMedIR})
+    display->addAction(actions_.action(id));
+  if (!code) {
+    menu.addSeparator();
+    addCopy();
+  }
+  display->addSeparator();
+  display->addAction(actions_.action(ActionId::OptionsFont));
+  menu.exec(globalPosition);
+}
+
+// Keep deletion and function-wide resets below the ordinary edits. A
+// read-only view or a representation without these edits gets no empty group.
+void MainWindow::addCodeTools(QMenu &menu) {
+  const auto enabled = [this](std::initializer_list<ActionId> ids) {
+    QList<QAction *> result;
+    for (const auto id : ids)
+      if (auto *action = actions_.action(id); action->isEnabled())
+        result.append(action);
+    return result;
+  };
+  const auto addGroup = [&](const QString &name, const QIcon &image,
+                            const QString &title, const QList<QAction *> &edits,
+                            const QList<QAction *> &resets) {
+    if (edits.isEmpty() && resets.isEmpty())
+      return;
+    auto *group = menu.addMenu(image, title);
+    group->setObjectName(name);
+    group->addActions(edits);
+    if (!edits.isEmpty() && !resets.isEmpty())
+      group->addSeparator();
+    group->addActions(resets);
+  };
+  const auto *functions = actions_.menu(QStringLiteral("EditFunctions"));
+  addGroup(QStringLiteral("codeFunctions"), functions->icon(),
+           functions->title(),
+           enabled({ActionId::EditFunction, ActionId::EditStackFrame}),
+           enabled({ActionId::EditDeleteFunction}));
+  addGroup(
+      QStringLiteral("codeVariables"), icon(QStringLiteral("local_types")),
+      tr("Variables and calls"),
+      enabled({ActionId::EditSplitVariable, ActionId::EditMapVariable,
+               ActionId::EditUnmapVariable, ActionId::EditUnsplitVariable,
+               ActionId::EditCallType}),
+      enabled({ActionId::EditResetVariables, ActionId::EditResetCallTypes}));
+}
+
+void MainWindow::addDisassemblyEdits(QMenu &menu) {
   // IDA offers the operand's structure offset after its rename.
   if (auto *structure = actions_.action(ActionId::EditOperandStruct);
-      structure->isEnabled() && !focusedCodeView())
+      structure->isEnabled())
     menu.addAction(structure);
   // An instruction's other operand forms, as the Edit menu's Operand type
   // lists them.
   if (const auto *forms = actions_.menu(QStringLiteral("EditOperandType"));
-      forms && !focusedCodeView() && disassembly_->onInstruction()) {
+      forms && disassembly_->onInstruction()) {
     QMenu *operand = nullptr;
     for (auto *action : forms->actions()) {
       if (action->isSeparator()) {
@@ -5599,92 +5723,16 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
       }
     }
   }
-  // Item definitions are the disassembly's: a code window's handlers ignore
-  // them, and a new function would start at the disassembly's cursor. A
-  // code window deletes the function it shows.
   for (const auto id :
        {ActionId::EditCreateFunction, ActionId::EditDeleteFunction,
         ActionId::EditDefineCode, ActionId::EditDefineData,
         ActionId::EditDefineString, ActionId::EditUndefine})
-    if (auto *action = actions_.action(id);
-        action->isEnabled() &&
-        (!focusedCodeView() || id == ActionId::EditDeleteFunction))
+    if (auto *action = actions_.action(id); action->isEnabled())
       menu.addAction(action);
-  // A data item also takes an array or an alignment.
-  if (!focusedCodeView() && disassembly_->onData())
+  if (disassembly_->onData())
     for (const auto id : {ActionId::EditMakeArray, ActionId::EditMakeAlignment})
       if (auto *action = actions_.action(id); action->isEnabled())
         menu.addAction(action);
-  menu.addSeparator();
-  menu.addAction(actions_.action(ActionId::ViewToggleGraph));
-  // Tab, the switch to the other pane's row, with its key; a code window
-  // names it by where it goes.
-  if (!focusedCodeView())
-    menu.addAction(actions_.action(ActionId::JumpPseudocode));
-  for (const auto id : {ActionId::ViewPseudocode, ActionId::ViewMedIR})
-    menu.addAction(actions_.action(id));
-  menu.addSeparator();
-  menu.addAction(actions_.action(ActionId::EditCopy));
-  menu.addAction(actions_.action(ActionId::EditCopyAddress));
-  menu.addAction(actions_.action(ActionId::EditCopyLink));
-  // A code window selects its whole text for Copy, as an editor does.
-  if (auto *code = focusedCodeView()) {
-    auto *all = menu.addAction(icon(QStringLiteral("select_all")),
-                               tr("Select &all") + QLatin1Char('\t') +
-                                   QKeySequence(QKeySequence::SelectAll)
-                                       .toString(QKeySequence::NativeText));
-    all->setObjectName(QStringLiteral("codeSelectAll"));
-    connect(all, &QAction::triggered, code->text(), &CodeText::selectAll);
-  }
-  // A code window's folds: the declarations before the function and the
-  // recognized library operations.
-  if (auto *code = focusedCodeView()) {
-    CodeText *text = code->text();
-    menu.addSeparator();
-    // Tab goes to the row's instruction and takes the focus there.
-    auto *jump = actions_.action(ActionId::JumpPseudocode);
-    auto *cross =
-        menu.addAction(icon(QStringLiteral("jump_disassembly")),
-                       tr("Jump to disassembly") + QLatin1Char('\t') +
-                           jump->shortcut().toString(QKeySequence::NativeText));
-    cross->setObjectName(QStringLiteral("codeJumpDisassembly"));
-    connect(cross, &QAction::triggered, jump, &QAction::trigger);
-    // Hex-Rays' Synchronize with: the code and the disassembly follow each
-    // other's cursor, or browse apart with Tab to cross over.
-    auto *follow = menu.addAction(icon(QStringLiteral("sync")),
-                                  tr("Synchronize with disassembly"));
-    follow->setObjectName(QStringLiteral("codeSynchronize"));
-    follow->setCheckable(true);
-    follow->setChecked(synchronizeCode_);
-    connect(follow, &QAction::toggled, this, [this](bool enabled) {
-      synchronizeCode_ = enabled;
-      QSettings().setValue(SynchronizeCodeKey, enabled);
-    });
-    code->addSourceActions(menu);
-    if (text->hasPrelude()) {
-      const bool folded = text->preludeFolded();
-      auto *declarations = menu.addAction(
-          icon(folded ? QStringLiteral("expand") : QStringLiteral("collapse")),
-          folded ? tr("Expand declarations") : tr("Collapse declarations"));
-      declarations->setStatusTip(
-          tr("Show or hide the includes and declarations before the function "
-             "(Keypad + / Keypad -)"));
-      connect(declarations, &QAction::triggered, text,
-              [text, folded] { text->setPreludeFolded(!folded); });
-    }
-    if (text->foldableCount() > 0) {
-      const bool folded = text->libraryFolded();
-      auto *library =
-          menu.addAction(icon(QStringLiteral("function_library")),
-                         folded ? tr("Expand library operations")
-                                : tr("Collapse library operations"));
-      connect(library, &QAction::triggered, text,
-              [text, folded] { text->setFolded(!folded); });
-    }
-  }
-  menu.addSeparator();
-  menu.addAction(actions_.action(ActionId::OptionsFont));
-  menu.exec(globalPosition);
 }
 
 void MainWindow::functionsMenu(ChooserView *view, const QPoint &position) {
@@ -6460,13 +6508,16 @@ void MainWindow::formatCodeNumber(CodeView *code,
       session_.epoch());
 }
 
-void MainWindow::addNumberActions(QMenu &menu, CodeView *code) {
+void MainWindow::addNumberActions(QMenu &parent, CodeView *code) {
   const auto target = code->text()->numberTarget();
   if (!target || session_.readOnly())
     return;
   // Each base shows what the number would read in it, the decompiler's own
   // choice first; the one the user gave it is checked.
-  auto *group = new QActionGroup(&menu);
+  auto *menu = parent.addMenu(icon(QStringLiteral("operand_number")),
+                              tr("Number format"));
+  menu->setObjectName(QStringLiteral("codeNumberFormat"));
+  auto *group = new QActionGroup(menu);
   const QPointer<CodeView> view = code;
   const auto add = [&](LiteralRadix radix, const QIcon &image,
                        const QString &title) {
@@ -6475,9 +6526,9 @@ void MainWindow::addNumberActions(QMenu &menu, CodeView *code) {
             ? std::optional(target->literal.Text)
             : spellIntegerLiteral(target->literal, radix, target->syntax);
     auto *action =
-        menu.addAction(image, spelled ? title + QLatin1Char('\t') +
-                                            QString::fromStdString(*spelled)
-                                      : title);
+        menu->addAction(image, spelled ? title + QLatin1Char('\t') +
+                                             QString::fromStdString(*spelled)
+                                       : title);
     action->setObjectName(QStringLiteral("codeNumber_") +
                           QString::fromLatin1(literalRadixName(radix).data()));
     action->setCheckable(true);
@@ -6507,7 +6558,7 @@ void MainWindow::addNumberActions(QMenu &menu, CodeView *code) {
     const auto [image, title] = like(id);
     add(radix, image, title);
   }
-  menu.addSeparator();
+  parent.addSeparator();
 }
 
 void MainWindow::editFunction(Address entry) {

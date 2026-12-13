@@ -3262,6 +3262,14 @@ Use this PDB for analysis? Its symbols, types, function signatures and address r
         <translation>모두 선택(&amp;A)</translation>
     </message>
     <message>
+        <source>Variables and calls</source>
+        <translation>변수 및 호출</translation>
+    </message>
+    <message>
+        <source>Number format</source>
+        <translation>숫자 형식</translation>
+    </message>
+    <message>
         <source>Jump to disassembly</source>
         <translation>디스어셈블리로 이동</translation>
     </message>
