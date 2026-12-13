@@ -1285,6 +1285,68 @@ TEST(MedStackAlignment, RejectsAnAmbiguousEntryStackDefinition) {
   EXPECT_EQ(Ops[2].Opcode, NdOp::INT_AND);
 }
 
+TEST(MedStackAlignment, AllocationNeedsARepresentableWideQuotient) {
+  constexpr Arch A = Arch::X64;
+  for (int Case : {0, 1, 2}) {
+    SCOPED_TRACE(Case);
+    auto Func = frameWithEntrySP(A);
+    Func.FrameSize = 32;
+    auto &Ops = Func.Blocks.front().Ops;
+    auto High = temp(10, A), Dividend = temp(11, A), Quotient = temp(12, A);
+    High.Size = Dividend.Size = Quotient.Size = 16;
+    auto Size = temp(13, A);
+    Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), MedVar::makeConst(32, 8)));
+    Ops.push_back(op(NdOp::INT_LEFT, High,
+                     MedVar::makeConst(Case == 2 ? 8 : 0, 16),
+                     MedVar::makeConst(64, 16)));
+    Ops.push_back(op(NdOp::INT_OR, Dividend, High, MedVar::makeConst(768, 16)));
+    Ops.push_back(op(NdOp::INT_DIV, Quotient, Dividend,
+                     MedVar::makeConst(Case == 1 ? 0 : 8, 16)));
+    Ops.push_back(op(NdOp::SUBBYTES, Size, Quotient, MedVar::makeConst(0, 4)));
+    Ops.push_back(op(NdOp::INT_SUB, reg(2, A), reg(1, A), Size));
+    simplifyProvenStackAlignment(Func, A, BinaryFormat::ELF);
+    EXPECT_EQ(Ops[4].Opcode, NdOp::INT_DIV);
+    EXPECT_EQ(Func.FrameSize, Case ? 32 : 128);
+    if (Case)
+      EXPECT_EQ(Ops.back().Inputs[1], Size);
+    else {
+      ASSERT_TRUE(Ops.back().Inputs[1].isConst());
+      EXPECT_EQ(Ops.back().Inputs[1].ConstVal, 96u);
+    }
+  }
+}
+
+TEST(MedStackAlignment, AllocationReloadRequiresTheSamePrivateStore) {
+  constexpr Arch A = Arch::X64;
+  for (int Case : {0, 1, 2, 3}) {
+    SCOPED_TRACE(Case);
+    auto Func = frameWithEntrySP(A);
+    Func.FrameSize = 32;
+    auto &Ops = Func.Blocks.front().Ops;
+    const auto Size = temp(12, A);
+    Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), MedVar::makeConst(32, 8)));
+    Ops.push_back(op(NdOp::STORE, {}, reg(1, A), MedVar::makeConst(80, 8)));
+    if (Case == 1)
+      Ops.push_back(op(NdOp::STORE, {}, temp(14, A), MedVar::makeConst(8, 4)));
+    if (Case == 2)
+      Ops.push_back(op(NdOp::CALL, {}, MedVar::makeConst(0x2000, 8)));
+    Ops.push_back(op(NdOp::LOAD, Size, reg(Case == 3 ? 0 : 1, A)));
+    Ops.push_back(op(NdOp::INT_SUB, reg(2, A), reg(1, A), Size));
+    simplifyProvenStackAlignment(Func, A, BinaryFormat::COFF);
+    EXPECT_EQ(Ops[2].Opcode, NdOp::STORE);
+    EXPECT_EQ(Ops[Ops.size() - 2].Opcode, NdOp::LOAD);
+    EXPECT_EQ(Func.FrameSize, Case ? 32 : 112);
+    if (Case)
+      EXPECT_EQ(Ops.back().Inputs[1], Size);
+    else {
+      ASSERT_TRUE(Ops.back().Inputs[1].isConst());
+      EXPECT_EQ(Ops.back().Inputs[1].ConstVal, 80u);
+    }
+  }
+}
+
 TEST(MedStackAlignment, RealignmentRootsDoNotInventAnEntryDisplacement) {
   for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :
