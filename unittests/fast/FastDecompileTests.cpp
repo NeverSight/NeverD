@@ -244,6 +244,56 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
+  // The first two loads share a prefix and differ in the displacement.
+  // A third repeats the first bytes at another address, and the last
+  // has an unresolved relocation on its displacement.
+  // The final two additions exercise temporary values and flag outputs.
+  constexpr uint8_t Code[] = {0x48, 0x8b, 0x41, 0x18, 0xc3, 0x48, 0x8b, 0x41,
+                              0x28, 0xc3, 0x48, 0x8b, 0x41, 0x18, 0xc3, 0x48,
+                              0x8b, 0x41, 0x18, 0xc3, 0x48, 0x83, 0xc1, 7,
+                              0xc3, 0x48, 0x83, 0xc1, 7,    0xc3};
+  constexpr va_t Entry = 0x401000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x400000;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  Image.UnappliedCodeRelocations.emplace(Entry + 18, 1);
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Entry,      Entry + 5,  Entry + 10,
+                          Entry + 15, Entry + 20, Entry + 25};
+  fast::FunctionExplorer Reused(Image, Entries, Owners, NoReturn);
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = std::size(Code);
+  Plain.setReadBudget(&Budget, nullptr);
+  for (unsigned K : {0, 2, 1, 0, 3, 2, 1, 2, 0, 4, 5, 4}) {
+    fast::ExploredFunction A, B;
+    Reused.explore(Entries[K], A);
+    Plain.explore(Entries[K], B);
+    EXPECT_EQ(A.Refusal, B.Refusal);
+    if (K == 3) {
+      EXPECT_NE(A.Refusal.find("unresolved relocation"), std::string::npos);
+      continue;
+    }
+    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+    ASSERT_EQ(A.Instructions.size(), 2u);
+    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+    const auto Actual = A.Ops[A.Instructions.front()];
+    const auto Expected = B.Ops[B.Instructions.front()];
+    ASSERT_EQ(Actual.size(), Expected.size());
+    for (size_t I = 0; I < Actual.size(); ++I) {
+      EXPECT_EQ(Actual[I].Addr, Entries[K]);
+      EXPECT_EQ(Actual[I].expand(), Expected[I].expand());
+    }
+  }
+}
+
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
   constexpr va_t Entry = 0x401000;
   constexpr va_t Far = Entry + fast::limits::kWalkBitmapBytes;
@@ -4121,6 +4171,101 @@ TEST(FastDecompile, PE64TwoEntriesAroundARexPrefixShareTheirSuccessor) {
   EXPECT_NE(Text.find("+ 1"), std::string::npos) << Text;
   Code[4] = 0x66; // A non-REX overlap still has no supported listing.
   EXPECT_NE(Render().find("overlap"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64BoundsARoundedUnsignedQuotient) {
+  // cmp rcx,9; jae default; lea rax,[rcx+3]; and rax,-4; shr rax,2
+  // The possible quotients are 0, 1 and 2.
+  uint8_t Code[] = {0x48, 0x83, 0xf9, 9,    0x73, 0x31, 0x48, 0x8d, 0x41, 3,
+                    0x48, 0x83, 0xe0, 0xfc, 0x48, 0xc1, 0xe8, 2,    0x48, 0x8d,
+                    0x15, 0xe7, 0xef, 0xff, 0xff, 0x8b, 0x8c, 0x82, 0,    0x20,
+                    0,    0,    0x48, 0x01, 0xd1, 0xff, 0xe1, 0xb8, 3,    0,
+                    0,    0,    0xc3, 0xb8, 5,    0,    0,    0,    0xc3, 0xb8,
+                    7,    0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  const auto Render = [&](llvm::ArrayRef<uint8_t> Body) {
+    auto Image = win64Caller(Body, 1, "unused.dll", "unused");
+    uint8_t Slots[12];
+    const size_t Prefix = Body.size() - std::size(Code);
+    for (unsigned I = 0; I != 3; ++I)
+      writeLE<uint32_t>(Slots + 4 * I, 0x1025 + Prefix + 6 * I);
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "rounded"}});
+  };
+  const std::string Text = Render(Code);
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 2:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 3:"), std::string::npos) << Text;
+  // Subtract before the test. Pulling the quotient back across that
+  // edge folds the subtraction and the rounding bias into one offset.
+  std::vector<uint8_t> Folded = {0x48, 0x83, 0xe9, 0x10};
+  Folded.insert(Folded.end(), std::begin(Code), std::end(Code));
+  Folded[25] -= 4; // Keep the image base fixed.
+  const std::string Adjusted = Render(Folded);
+  EXPECT_NE(Adjusted.find("case 2:"), std::string::npos) << Adjusted;
+  Code[3] = 10; // Nine rounds up to a fourth entry, which is absent.
+  EXPECT_NE(Render(Code).find("is left out:"), std::string::npos);
+  Code[2] = 0xfa; // A bound on rdx proves nothing about rcx.
+  EXPECT_NE(Render(Code).find("no guard bounds"), std::string::npos);
+  Code[2] = 0xf9;
+  Code[9] = 0xff; // Rounding starts with an addition that can wrap.
+  EXPECT_NE(Render(Code).find("no guard bounds"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64BoundsTheLowWordOfASignExtendedIndex) {
+  // movsx rax,dl; cmp eax,1; ja default; lea rdx,[image]
+  // mov ecx,[rdx+rax*4+0x2000]; add rcx,rdx; jmp rcx
+  uint8_t Code[] = {0x48, 0x0f, 0xbe, 0xc2, 0x83, 0xf8, 1,    0x77, 0x1f,
+                    0x48, 0x8d, 0x15, 0xf0, 0xef, 0xff, 0xff, 0x8b, 0x8c,
+                    0x82, 0,    0x20, 0,    0,    0x48, 0x01, 0xd1, 0xff,
+                    0xe1, 0xb8, 7,    0,    0,    0,    0xc3, 0xb8, 9,
+                    0,    0,    0,    0xc3, 0x31, 0xc0, 0xc3};
+  constexpr uint8_t Slots[] = {0x1c, 0x10, 0, 0, 0x22, 0x10, 0, 0};
+  const auto Render = [&] {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                       SegmentFlags::Readable, std::begin(Slots),
+                       std::end(Slots));
+    return fasttest::decompile(Image, {{Image.Entry, "pick"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 2:"), std::string::npos) << Text;
+  Code[3] = 0xc1; // movsx rax,cl; the guard still tests eax.
+  EXPECT_NE(Render().find("case 1:"), std::string::npos);
+  Code[5] = 0xfa; // cmp edx,1 checks another value.
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+  Code[5] = 0xf8;
+  Code[1] = 0x89; // mov rax,rdx; nop leaves arbitrary high bits.
+  Code[2] = 0xd0;
+  Code[3] = 0x90;
+  EXPECT_NE(Render().find("no guard bounds"), std::string::npos);
+}
+
+TEST(FastDecompile, PE64ShowsIndexedDispatchWithoutAPrototype) {
+  // mov r8,[rcx+rdx*8]; jmp qword ptr [r8+16]
+  constexpr uint8_t Dispatch[] = {0x4c, 0x8b, 0x04, 0xd1,
+                                  0x41, 0xff, 0x60, 0x10};
+  const auto Render = [](llvm::ArrayRef<uint8_t> Code) {
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    return fasttest::decompile(Image, {{Image.Entry, "dispatch"}});
+  };
+  const std::string Text = Render(Dispatch);
+  EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("runtime target, not followed"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+
+  // A scaled final slot is still an unbounded jump table. Neither a
+  // guessed tail call nor an open dispatch can replace its missing guard.
+  constexpr uint8_t Table[] = {0x4c, 0x8b, 0x01, 0x41, 0xff, 0x24, 0xd0};
+  EXPECT_NE(Render(Table).find("is left out:"), std::string::npos);
+  constexpr uint8_t WithFrame[] = {0x50, 0x4c, 0x8b, 0x04, 0xd1,
+                                   0x41, 0xff, 0x60, 0x10};
+  EXPECT_NE(Render(WithFrame).find("frame is still in place"),
+            std::string::npos);
 }
 
 TEST(FastDecompile, PE64HonorsLoaderOwnedDispatchSlots) {

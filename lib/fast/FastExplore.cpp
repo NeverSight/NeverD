@@ -31,6 +31,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <memory>
@@ -500,16 +501,15 @@ NdVar *WalkOperations::extraInputs(const LowOp &Op) {
   return More;
 }
 
-void WalkOperations::append(ExploredInstruction &Insn,
-                            llvm::ArrayRef<LowOp> Lifted) {
-  const auto Part = Lifted.slice(Insn.First, Insn.Count);
+std::vector<WalkOp> &WalkOperations::start(ExploredInstruction &Insn,
+                                           size_t Count) {
   if (Chunks.empty())
     Chunks.emplace_back();
   // The count is known now. Keep the whole instruction together, even
   // when a single vector instruction needs a chunk of its own.
   const auto &Previous = Chunks[Current].Ops;
   if (!Previous.empty() &&
-      Previous.size() + Part.size() >
+      Previous.size() + Count >
           std::max(limits::kWalkChunkOperations, Previous.capacity())) {
     const size_t Base = size();
     if (++Current == Chunks.size())
@@ -517,13 +517,29 @@ void WalkOperations::append(ExploredInstruction &Insn,
     Chunk &Next = Chunks[Current];
     Next.Base = Base;
     Next.Ops.clear();
-    Next.Ops.reserve(std::max(limits::kWalkChunkOperations, Part.size()));
+    Next.Ops.reserve(std::max(limits::kWalkChunkOperations, Count));
   }
   auto &Stored = Chunks[Current].Ops;
   Insn.Chunk = Current;
   Insn.First = static_cast<uint32_t>(Stored.size());
+  return Stored;
+}
+
+void WalkOperations::append(ExploredInstruction &Insn,
+                            llvm::ArrayRef<LowOp> Lifted) {
+  const auto Part = Lifted.slice(Insn.First, Insn.Count);
+  auto &Stored = start(Insn, Part.size());
   for (const LowOp &Op : Part)
     Stored.emplace_back(Op, extraInputs(Op));
+}
+
+void WalkOperations::appendTemplate(ExploredInstruction &Insn,
+                                    llvm::ArrayRef<WalkOp> Ops) {
+  Insn.Count = static_cast<uint32_t>(Ops.size());
+  auto &Stored = start(Insn, Ops.size());
+  Stored.insert(Stored.end(), Ops.begin(), Ops.end());
+  for (WalkOp &Op : llvm::MutableArrayRef(Stored).take_back(Ops.size()))
+    Op.Addr = Insn.Address;
 }
 
 void FunctionExplorer::walk(ExploredFunction &Function) {
@@ -536,6 +552,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Function.Refusal = std::move(Why);
   };
 
+  // A bounded foreground read should not pay for a whole worker's table.
+  if (Image.Arch == Arch::X64 && !InstructionBudget && !Image.IsRelocatable &&
+      !Templates.enabled())
+    Templates.enable();
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     Run.Open = false;
@@ -615,6 +635,26 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Following != 0 && Cur != FollowedAt)
         return Refuse("the walk leaves the instructions that the one before " +
                       hex(FollowedAt) + " governs");
+      const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
+      X64Templates::Entry *Slot = nullptr;
+      uint32_t Word = 0;
+      if (Templates.enabled() && CodeLimit - Cur >= sizeof(Word) &&
+          CodeEnd - Cur >= sizeof(Word) && Boundary - Cur >= sizeof(Word)) {
+        Word = llvm::support::endian::read32le(BytesHere);
+        Slot = &Templates.slot(Word);
+        if (Slot->Size && (Word & Slot->Mask) == Slot->Bytes &&
+            !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
+            !X64Templates::hasFields(Image, Cur, Slot->Size)) {
+          auto &Insn = Instructions.emplace_back();
+          Insn.Address = Cur;
+          Insn.Size = Slot->Size;
+          Insn.StackIn = Insn.StackOut = StackTop;
+          Function.Ops.appendTemplate(Insn, Slot->Ops);
+          AfterCall = false;
+          Cur += Insn.Size;
+          continue;
+        }
+      }
       DecodedExecutionUnit Unit;
       const int Size = Dec.decodeUnitForLift(
           CodeBytes + (Cur - CodeBase), static_cast<size_t>(CodeLimit - Cur),
@@ -1249,6 +1289,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse("the instruction at " + hex(Cur) +
                       " runs into the function at " + hex(Boundary));
       Function.Ops.append(Insn, Ops);
+      if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
+          !Insn.Intrinsic && Relocations.Addresses.empty() &&
+          Relocations.Scalars.empty())
+        X64Templates::remember(*Slot, Word, DI, Function.Ops[Insn]);
       Instructions.push_back(Insn);
       if (!Continues)
         break;
