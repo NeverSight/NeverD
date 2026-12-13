@@ -17531,6 +17531,13 @@ read the result of anything it calls. Each return of a function that returns
 nothing is written `return;`, and a jump from it to another function is
 written as a call of that function followed by `return;`.
 
+A call that cannot return contributes no registers to its caller's
+transitive write set. This matters for a check that preserves a result
+on success and calls a failure routine on the other path. Once the write
+sets are known, the second pass checks for call results that survived an
+intervening call. A newly observed use causes the producer to be read
+again with its result live. This can expose an earlier producer in turn.
+
 x86's `setcc` writes a register's low byte and keeps the others, which the
 lifter gives as the whole register read, masked and merged
 (`rax & 0xffffffffffffff00 | c`), as a narrower move is a piece of the

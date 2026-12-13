@@ -2741,6 +2741,66 @@ TEST(FastDecompile, WritesAJumpToAnotherFunctionWithItsArguments) {
       << Function;
 }
 
+TEST(FastDecompile, PE64KeepsTheResultAcrossANonReturningFailurePath) {
+  // The check returns without changing rax, or leaves for a helper that
+  // writes rax. Only the version whose helper can return may lose 42.
+  uint8_t Code[] = {
+      0xb8, 42,   0,    0,    0, 0xe8, 1,
+      0,    0,    0,    0xc3,                 // mov eax,42; call check; ret
+      0x48, 0x85, 0xc9, 0x75, 1, 0xc3,        // test rcx,rcx; jne bad; ret
+      0xe9, 0,    0,    0,    0,              // bad: jmp failure
+      0xb8, 9,    0,    0,    0, 0x0f, 0x0b}; // mov eax,9; ud2
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    return functionText(
+        fasttest::decompile(Image, {{Image.Entry, "make_value"},
+                                    {Image.Entry + 11, "check"},
+                                    {Image.Entry + 22, "failure"}}),
+        "make_value");
+  };
+  const std::string Fatal = Render();
+  EXPECT_NE(Fatal.find("check("), std::string::npos) << Fatal;
+  EXPECT_NE(Fatal.find("return 0x2a;"), std::string::npos) << Fatal;
+  Code[27] = 0xc3; // The failure helper now returns.
+  const std::string Returning = Render();
+  EXPECT_EQ(Returning.find("return 0x2a;"), std::string::npos) << Returning;
+  EXPECT_NE(Returning.find("check("), std::string::npos) << Returning;
+}
+
+TEST(FastDecompile, PE64KeepsTheProducerOfAReturnedValueAcrossACheck) {
+  // One path through produce leaves eax untouched. Its caller's use is
+  // what makes the write on the other path a result. The call in between
+  // either preserves eax or overwrites it.
+  for (uint8_t Gap : {0, 1}) {
+    uint8_t Code[] = {
+        0xe8, 8,    0,    0, 0,    0xeb, 0, // call produce; jmp next
+        0xe8, 11,   0,    0, 0,    0xc3,    // next: call check; ret
+        0x85, 0xc9, 0x74, 5, 0xb8, 42,   0, 0, 0, 0xc3, // produce
+        0xc3, 9,    0,    0, 0,    0xc3}; // check: ret or mov eax,9; ret
+    if (!Gap)
+      Code[5] = Code[6] = 0x90;
+    const auto Render = [&] {
+      const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+      return fasttest::decompile(Image, {{Image.Entry, "consumer"},
+                                         {Image.Entry + 13, "produce"},
+                                         {Image.Entry + 23, "check"}});
+    };
+    const std::string Kept = Render();
+    EXPECT_NE(functionText(Kept, "consumer").find(" = produce("),
+              std::string::npos)
+        << Kept;
+    EXPECT_NE(functionText(Kept, "produce").find("0x2a"), std::string::npos)
+        << Kept;
+    Code[23] = 0xb8;
+    const std::string Lost = Render();
+    EXPECT_EQ(functionText(Lost, "consumer").find(" = produce("),
+              std::string::npos)
+        << Lost;
+    EXPECT_EQ(functionText(Lost, "produce").find("0x2a"), std::string::npos)
+        << Lost;
+  }
+}
+
 TEST(FastDecompile, KeepsARegisterTheCalleeDoesNotWrite) {
   const std::string Function = functionText(decompile(fixtureImage()), "keeps");
   // add_one writes only rax and the flags: rsi still holds what it held.

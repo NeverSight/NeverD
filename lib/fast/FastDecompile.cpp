@@ -340,6 +340,10 @@ public:
   /// Fills what \p Out says of whether the function returns anything, for
   /// a function summarize() read.
   void resultEvidence(Summary &Out) const;
+  /// The first pass treated calls as clobbering the result register. Check
+  /// for newly live results once the actual write sets are available.
+  void usedResults(const CallFacts &Facts,
+                   llvm::SmallVectorImpl<va_t> &Needed) const;
   /// Fills what \p Out says of what the function returns in its integer
   /// result cell, for a function summarize() read.
   void resultSources(Summary &Out);
@@ -1481,6 +1485,39 @@ void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
       const auto Found = IndexOf.find(Callee);
       if (Found == IndexOf.end() || !Visit(Found->second))
         Pending.pop_back();
+    }
+  }
+}
+
+void Worker::usedResults(const CallFacts &Facts,
+                         llvm::SmallVectorImpl<va_t> &Needed) const {
+  const uint32_t Cell = Registers.IntegerResult;
+  if (Cell == UINT32_MAX)
+    return;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    const auto Statements = Body.statements(B);
+    for (const Statement &S : Statements) {
+      if (S.Kind == StatementKind::Call) {
+        // A value can be read by an instruction here, carried to a later
+        // block, or returned directly without a further instruction read.
+        if (!S.ResultRead) {
+          const auto Index = static_cast<uint32_t>(&S - Body.Statements.data());
+          if (B.ResultOf[0] != Index)
+            continue;
+          const Statement &Last = Statements.back();
+          if (!Flow.liveOut(Id, Cell) && !(Last.Kind == StatementKind::Return &&
+                                           Flow.returnsInteger(Last)))
+            continue;
+        }
+      } else if ((S.Kind != StatementKind::TailCall &&
+                  S.Kind != StatementKind::RunsInto) ||
+                 Flow.returnsNothing()) {
+        continue;
+      }
+      if (!S.ThroughSlot && S.A == NoValue &&
+          Facts.VoidResults.contains(S.Target))
+        Needed.push_back(S.Target);
     }
   }
 }
@@ -3356,8 +3393,9 @@ llvm::Error run(const BinaryImage &Image,
   // Drop the propagation edges before adding to the maps they refer to.
   std::vector<ResolvedForward>().swap(Forwards);
   std::vector<ResolvedLater>().swap(Laters);
-  // What a function writes includes what its callees write; a callee that
-  // was not read, or is not known, may write anything.
+  // A callee that never returns cannot change the registers the caller
+  // sees on return. Keep the edge for argument and reachability analysis
+  // but exclude it from the transitive write set.
   std::vector<uint64_t> Writes(Count);
   for (size_t I = 0; I < Count; ++I)
     Writes[I] = Summaries[I].Read && !Summaries[I].CallsUnknown &&
@@ -3369,6 +3407,8 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
   for (size_t I = 0; I < Count; ++I) {
     for (va_t Callee : Summaries[I].Callees) {
+      if (NeverReturns.contains(Callee))
+        continue;
       const auto Index = IndexOf.find(Callee);
       if (Index == IndexOf.end())
         Writes[I] = ~uint64_t(0);
@@ -3747,6 +3787,7 @@ llvm::Error run(const BinaryImage &Image,
     bool Read;
     bool CanRefine;
     bool CheckVoid;
+    bool CheckResults;
   };
   std::vector<PrintCalls> Calls;
   Calls.reserve(Count);
@@ -3756,8 +3797,13 @@ llvm::Error run(const BinaryImage &Image,
         S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
     const bool CheckVoid =
         CalledFunctions && CanRefine && !CannotInferVoid(Entries[I], S);
+    const bool CheckResults =
+        !Facts.VoidResults.empty() &&
+        (!S.Read || llvm::any_of(S.Callees, [&](va_t Target) {
+          return Facts.VoidResults.contains(Target);
+        }));
     Calls.push_back({std::move(S.Callees), std::move(S.SlotCallees),
-                     S.ThunkSlot, S.Read, CanRefine, CheckVoid});
+                     S.ThunkSlot, S.Read, CanRefine, CheckVoid, CheckResults});
   }
   std::vector<Summary>().swap(Summaries);
 
@@ -3783,6 +3829,8 @@ llvm::Error run(const BinaryImage &Image,
     Todo[I] = I;
   TodoWeight = Weight;
   for (bool First = true; !Todo.empty(); First = false) {
+    llvm::DenseSet<va_t> Needed;
+    std::mutex NeededLock;
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
@@ -3791,6 +3839,7 @@ llvm::Error run(const BinaryImage &Image,
           // Grow one buffer per worker. Each finished text keeps just its
           // contents while the next function uses the same spare room.
           std::string Rendered;
+          llvm::SmallVector<va_t, 8> Used;
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -3848,6 +3897,8 @@ llvm::Error run(const BinaryImage &Image,
                 W.analyzeReturns(Facts, false);
               }
               Taken[I] = W.takes();
+              if (Calls[I].CheckResults)
+                W.usedResults(Facts, Used);
               if (!Emit && Calls[I].CheckVoid) {
                 // Outside callers may decide whether this body returns void.
                 // Its callers only observe the argument refinement. Prove
@@ -3865,6 +3916,10 @@ llvm::Error run(const BinaryImage &Image,
                 W.analyzeReturns(Facts, false);
               }
             }
+          }
+          if (!Used.empty()) {
+            std::lock_guard Guard(NeededLock);
+            Needed.insert(Used.begin(), Used.end());
           }
           if (First) {
             LeftOut += Left;
@@ -3910,13 +3965,28 @@ llvm::Error run(const BinaryImage &Image,
     }
     Todo.clear();
     TodoWeight.clear();
-    if (Grown.empty())
+    if (Grown.empty() && Needed.empty())
       break;
+    // A result can only become live. Revisit its producer, whose own
+    // return may in turn expose an earlier call's result.
+    for (va_t Entry : Needed)
+      Facts.VoidResults.erase(Entry);
+    if (Grown.empty()) {
+      // A chain of forwarded results need not rescan the whole image
+      // at every step. These entries came from VoidResults itself.
+      for (va_t Entry : Needed)
+        Todo.push_back(IndexOf.find(Entry)->second);
+      llvm::sort(Todo);
+      for (size_t I : Todo)
+        TodoWeight.push_back(Weight[I]);
+      continue;
+    }
     llvm::sort(Grown);
     llvm::sort(GrownSlots);
     for (size_t I = 0; I < Count; ++I)
       if (Calls[I].Read &&
-          (llvm::any_of(Calls[I].Callees,
+          (Needed.contains(Entries[I]) ||
+           llvm::any_of(Calls[I].Callees,
                         [&](va_t Callee) {
                           return std::binary_search(Grown.begin(), Grown.end(),
                                                     Callee);
