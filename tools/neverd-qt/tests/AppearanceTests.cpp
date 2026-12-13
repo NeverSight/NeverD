@@ -63,6 +63,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
@@ -80,6 +81,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
@@ -473,6 +475,69 @@ private slots:
       QVERIFY(!action->icon().pixmap(16, 16).isNull());
       QVERIFY(action->isIconVisibleInMenu());
     }
+  }
+
+  void outputMarkersFollowTheLog_data() {
+    QTest::addColumn<int>("mode");
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight})
+      QTest::newRow(qPrintable(QString::number(int(mode)))) << int(mode);
+  }
+
+  void outputMarkersFollowTheLog() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.mode();
+    const auto restore = qScopeGuard([&] { theme.setMode(previous); });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+    for (const auto *role : {"RowIconNavigation", "IconWarning", "IconError"})
+      QVERIFY2(contrast(theme.chrome(role), theme.chrome("Base")) >= 4.5, role);
+
+    Session session(QStringLiteral("unused-worker"));
+    OutputWindow output(session);
+    output.resize(520, 220);
+    output.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&output));
+    auto *log = output.findChild<QPlainTextEdit *>();
+    auto *gutter = output.findChild<QWidget *>("outputMarkers");
+    QVERIFY(log && gutter);
+    output.append(QStringLiteral("note"));
+    output.append(QStringLiteral("warning\ncontinued"), 1);
+    output.append(QString(300, 'x'), 2);
+    QTRY_VERIFY(log->horizontalScrollBar()->isVisible());
+    const auto markers = gutter->grab().toImage();
+    // Two separate bands of ink: no marks beside notes or continuations.
+    int bands = 0;
+    bool inside = false;
+    for (int y = 0; y < markers.height(); ++y) {
+      bool ink = false;
+      for (int x = 0; x < markers.width(); ++x)
+        if (contrast(markers.pixelColor(x, y), markers.pixelColor(0, 0)) >= 1.5)
+          ink = true;
+      if (ink && !inside)
+        ++bands;
+      inside = ink;
+    }
+    QCOMPARE(bands, 2);
+    log->horizontalScrollBar()->setValue(log->horizontalScrollBar()->maximum());
+    QCOMPARE(gutter->grab().toImage(), markers);
+
+    log->clear();
+    output.append(QStringLiteral("warning"), 1);
+    output.setLayoutDirection(Qt::RightToLeft);
+    QTRY_VERIFY(gutter->geometry().left() >
+                log->viewport()->geometry().right());
+    QVERIFY(log->rect().contains(gutter->geometry()));
+    // Keep even a left-to-right diagnostic beside its marker in an RTL UI.
+    const auto start = [&] {
+      return log->cursorRect(QTextCursor(log->document())).left();
+    };
+    QTRY_VERIFY(start() > log->viewport()->width() / 2);
+    output.setLayoutDirection(Qt::LeftToRight);
+    QTRY_VERIFY(start() < log->viewport()->width() / 2);
+    QCOMPARE(log->toPlainText(), QStringLiteral("warning"));
   }
 
   void menuColumnsStayTogether_data() {

@@ -4338,8 +4338,12 @@ Target %1</translation>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>Command line language: NeverD expressions and commands. Type help for a list.</translation>
+        <source>Show command help</source>
+        <translation>Show command help</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>Clear output</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

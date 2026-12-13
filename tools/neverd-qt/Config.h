@@ -222,6 +222,13 @@ inline constexpr int kLoadQuestionDialogGroupSpacing = 8;
 // tools/neverd-qt/app/MainWindow.cpp
 inline constexpr int kMainWindowFunctionsWidth = 380;
 inline constexpr int kMainWindowOutputHeight = 190;
+/// The leading glyph and its caption share the status bar's text baseline.
+inline constexpr int kStatusGlyphGap = 4;
+/// Output keeps the command field clear of the dock edges without taking a
+/// second toolbar's worth of space from the log.
+inline constexpr QMargins kOutputCommandMargins{6, 2, 6, 2};
+inline constexpr int kOutputCommandSpacing = 4;
+inline constexpr int kOutputMarkerInset = 4;
 inline constexpr int kMainWindowOverviewHeight = 170;
 // Input dialogs leave room for a full name, comment or expression.
 inline constexpr int kMainWindowInputDialogWidth = 420;

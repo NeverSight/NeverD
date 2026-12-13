@@ -1,5 +1,6 @@
 #include "OutputWindow.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
@@ -12,11 +13,15 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -44,21 +49,144 @@ constexpr CommandWord Commands[] = {
     {"t", "types"},         {"types", "types"},
 };
 
-/// The color the log writes a line of the given level in.
-QColor levelColor(int level) {
+namespace config = ::neverd::limits::gui_config;
+
+enum class Tone { Text, Command, Warning, Error };
+
+QColor lineColor(Tone tone) {
   const auto &theme = Theme::instance();
-  return level >= 2   ? theme.color(ColorRole::ListingError)
-         : level == 1 ? theme.color(ColorRole::CodePreprocessor)
-                      : theme.color(ColorRole::CodeDefault);
+  switch (tone) {
+  case Tone::Command:
+    return theme.chrome(QStringLiteral("RowIconNavigation"));
+  case Tone::Warning:
+    return theme.chrome(QStringLiteral("IconWarning"));
+  case Tone::Error:
+    return theme.chrome(QStringLiteral("IconError"));
+  case Tone::Text:
+    return theme.color(ColorRole::CodeDefault);
+  }
+  Q_UNREACHABLE();
+}
+
+// Only a command or a diagnostic needs metadata. A multi-line message keeps
+// its color across theme changes but carries just one warning or error glyph.
+struct LogLine final : QTextBlockUserData {
+  LogLine(Tone tone, bool first) : tone(tone), first(first) {}
+  Tone tone;
+  bool first;
+};
+
+const LogLine *lineInfo(const QTextBlock &block) {
+  return static_cast<const LogLine *>(block.userData());
+}
+
+// Paint severity in the margin, not in the document. Addresses and commands
+// copied from Output stay verbatim; long lines scroll past a fixed marker.
+class OutputLog final : public QPlainTextEdit {
+public:
+  explicit OutputLog(QWidget *parent) : QPlainTextEdit(parent) {
+    gutter_->setObjectName(QStringLiteral("outputMarkers"));
+    gutter_->installEventFilter(this);
+    updateGutter();
+    connect(this, &QPlainTextEdit::updateRequest, gutter_,
+            [this] { gutter_->update(); });
+  }
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    QPlainTextEdit::resizeEvent(event);
+    positionGutter();
+  }
+
+  void changeEvent(QEvent *event) override {
+    QPlainTextEdit::changeEvent(event);
+    if (event->type() == QEvent::LayoutDirectionChange)
+      updateGutter();
+  }
+
+  bool eventFilter(QObject *object, QEvent *event) override {
+    if (object != gutter_ || event->type() != QEvent::Paint)
+      return QPlainTextEdit::eventFilter(object, event);
+    QPainter painter(gutter_);
+    painter.fillRect(gutter_->rect(), palette().base());
+    for (auto block = firstVisibleBlock(); block.isValid();
+         block = block.next()) {
+      const int y = qRound(
+          blockBoundingGeometry(block).translated(contentOffset()).top());
+      if (y >= gutter_->height())
+        break;
+      const auto *info = lineInfo(block);
+      if (!info || !info->first || info->tone == Tone::Command)
+        continue;
+      const auto glyph = icon(info->tone == Tone::Warning
+                                  ? QStringLiteral("message_warning")
+                                  : QStringLiteral("message_critical"));
+      // A fallback face (for example CJK) can make this line taller than
+      // the base code font. Center on the actual line, not the font metrics.
+      const auto line = block.layout()->lineAt(0);
+      const int size =
+          std::min(config::kWorkbenchStyleSmallIconSize, qRound(line.height()));
+      glyph.paint(&painter,
+                  QRect((Gutter - size) / 2,
+                        y + qRound(line.y() + (line.height() - size) / 2), size,
+                        size));
+    }
+    return true;
+  }
+
+private:
+  void updateGutter() {
+    // Keep even Latin messages next to the markers in a mirrored layout.
+    // Align the lines without changing the reading order of their contents.
+    auto options = document()->defaultTextOption();
+    options.setAlignment(isRightToLeft() ? Qt::AlignRight : Qt::AlignLeft);
+    document()->setDefaultTextOption(options);
+    // Viewport margins are physical sides. Mirroring the layout may move
+    // the viewport without changing its size.
+    setViewportMargins(isRightToLeft() ? 0 : Gutter, 0,
+                       isRightToLeft() ? Gutter : 0, 0);
+    positionGutter();
+  }
+
+  void positionGutter() {
+    const auto area = viewport()->geometry();
+    gutter_->setGeometry(isRightToLeft() ? area.right() + 1
+                                         : area.left() - Gutter,
+                         area.top(), Gutter, area.height());
+  }
+
+  static constexpr int Gutter =
+      config::kWorkbenchStyleSmallIconSize + 2 * config::kOutputMarkerInset;
+  QWidget *gutter_ = new QWidget(this);
+};
+
+void appendLine(QPlainTextEdit &log, const QString &text, Tone tone) {
+  QTextCharFormat format;
+  format.setForeground(lineColor(tone));
+  auto *bar = log.verticalScrollBar();
+  const bool atBottom = bar->value() >= bar->maximum() - 4;
+  QTextCursor cursor(log.document());
+  cursor.movePosition(QTextCursor::End);
+  if (!log.document()->isEmpty())
+    cursor.insertBlock();
+  auto first = cursor;
+  first.setKeepPositionOnInsert(true);
+  cursor.insertText(text, format);
+  if (tone != Tone::Text)
+    for (auto block = first.block(); block.isValid(); block = block.next())
+      block.setUserData(new LogLine(tone, block == first.block()));
+  if (atBottom)
+    bar->setValue(bar->maximum());
 }
 } // namespace
 
 OutputWindow::OutputWindow(Session &session, QWidget *parent)
-    : QWidget(parent), session_(session), log_(new QPlainTextEdit(this)),
+    : QWidget(parent), session_(session), log_(new OutputLog(this)),
       command_(new QLineEdit(this)), language_(new QToolButton(this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
+  log_->setObjectName(QStringLiteral("outputLog"));
   log_->setReadOnly(true);
   log_->setMaximumBlockCount(
       ::neverd::limits::gui::kOutputWindowMaximumLogLines);
@@ -71,18 +199,34 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
   });
   layout->addWidget(log_, 1);
   auto *row = new QHBoxLayout;
-  row->setContentsMargins(0, 0, 0, 0);
-  row->setSpacing(0);
+  row->setContentsMargins(config::kOutputCommandMargins);
+  row->setSpacing(config::kOutputCommandSpacing);
+  language_->setObjectName(QStringLiteral("outputHelp"));
+  language_->setIcon(icon(QStringLiteral("palette")));
+  language_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   language_->setText(QStringLiteral("NeverD"));
   language_->setAutoRaise(true);
+  connect(language_, &QToolButton::clicked, this, &OutputWindow::printHelp);
   row->addWidget(language_);
+  command_->setObjectName(QStringLiteral("outputCommand"));
   command_->installEventFilter(this);
-  keepTranslated(*this, [this] {
-    language_->setToolTip(tr("Command line language: NeverD expressions and "
-                             "commands. Type help for a list."));
-    command_->setPlaceholderText(tr("Expression or command (help)"));
-  });
   row->addWidget(command_, 1);
+  auto *clear = new QToolButton(this);
+  clear->setObjectName(QStringLiteral("outputClearButton"));
+  clear->setIcon(rowIcon(QStringLiteral("output_clear")));
+  clear->setAutoRaise(true);
+  clear->setEnabled(false);
+  connect(clear, &QToolButton::clicked, log_, &QPlainTextEdit::clear);
+  connect(log_, &QPlainTextEdit::textChanged, clear,
+          [this, clear] { clear->setEnabled(!log_->document()->isEmpty()); });
+  row->addWidget(clear);
+  keepTranslated(*this, [this, clear] {
+    language_->setToolTip(tr("Show command help"));
+    language_->setAccessibleName(language_->toolTip());
+    command_->setPlaceholderText(tr("Expression or command (help)"));
+    clear->setToolTip(tr("Clear output"));
+    clear->setAccessibleName(clear->toolTip());
+  });
   layout->addLayout(row);
   history_ = QSettings().value(HistoryKey).toStringList();
   historyIndex_ = int(history_.size());
@@ -108,8 +252,7 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
       history_.removeFirst();
     historyIndex_ = int(history_.size());
     QSettings().setValue(HistoryKey, history_);
-    append(QStringLiteral("> ") + line, 0);
-    execute(line);
+    run(line);
   });
 }
 
@@ -138,19 +281,10 @@ QMenu *OutputWindow::createLogMenu() {
 }
 
 void OutputWindow::append(const QString &text, int level) {
-  QTextCharFormat format;
-  format.setForeground(levelColor(level));
-  auto *bar = log_->verticalScrollBar();
-  const bool atBottom = bar->value() >= bar->maximum() - 4;
-  QTextCursor cursor(log_->document());
-  cursor.movePosition(QTextCursor::End);
-  if (!log_->document()->isEmpty())
-    cursor.insertBlock();
-  // The line keeps its level, so that another theme can color it again.
-  cursor.block().setUserState(level);
-  cursor.insertText(text, format);
-  if (atBottom)
-    bar->setValue(bar->maximum());
+  appendLine(*log_, text,
+             level >= 2   ? Tone::Error
+             : level == 1 ? Tone::Warning
+                          : Tone::Text);
 }
 
 void OutputWindow::recolor() {
@@ -160,7 +294,8 @@ void OutputWindow::recolor() {
   for (auto block = log_->document()->begin(); block.isValid();
        block = block.next()) {
     QTextCharFormat format;
-    format.setForeground(levelColor(std::max(0, block.userState())));
+    const auto *info = lineInfo(block);
+    format.setForeground(lineColor(info ? info->tone : Tone::Text));
     cursor.setPosition(block.position());
     cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.mergeCharFormat(format);
@@ -172,7 +307,7 @@ void OutputWindow::run(const QString &line) {
   const QString trimmed = line.trimmed();
   if (trimmed.isEmpty())
     return;
-  append(QStringLiteral("> ") + trimmed, 0);
+  appendLine(*log_, QStringLiteral("> ") + trimmed, Tone::Command);
   execute(trimmed);
 }
 

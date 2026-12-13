@@ -4332,8 +4332,12 @@ Target %1</source>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>命令列語言：NeverD 運算式與命令。輸入 help 以檢視命令清單。</translation>
+        <source>Show command help</source>
+        <translation>顯示命令說明</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>清除輸出</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

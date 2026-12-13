@@ -4338,8 +4338,12 @@ Ziel %1</translation>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>Befehlszeilensprache: NeverD-Ausdrücke und -Befehle. Geben Sie help ein, um eine Liste anzuzeigen.</translation>
+        <source>Show command help</source>
+        <translation>Befehlshilfe anzeigen</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>Ausgabe leeren</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

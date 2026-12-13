@@ -58,6 +58,9 @@ QToolButton:disabled, QToolButton[glyphToggle="true"]:disabled { color: ${Disabl
 QStatusBar { color: ${StatusBarText}; min-height: 22px; border-top: 1px native; }
 QStatusBar QLabel { color: ${StatusBarText}; padding: 0 8px; }
 QStatusBar::item { border: none; }
+QFrame#analysisIdle { background: ${RowIconList}; min-width: 6px; max-width: 6px; min-height: 6px; max-height: 6px; border: none; border-radius: 3px; }
+QToolButton#outputHelp { color: ${SecondaryText}; }
+QToolButton#outputHelp:hover, QToolButton#outputHelp:focus { color: ${WindowText}; }
 /* While a file opens into the empty workbench, a card over its main view
    reports the step, on the surface of menus and the command palette. */
 QFrame#loadProgressCard { background: transparent; border: 1px solid transparent; }
@@ -86,6 +89,8 @@ QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); w
    text edit that only shows text keeps the rule's fill and its corners. */
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }
+/* Leave the command row breathing room without reducing the visible log. */
+QPlainTextEdit#outputLog { padding: 1px 4px; border-radius: 0; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled, QPlainTextEdit[readOnly="false"]:disabled, QTextEdit[readOnly="false"]:disabled { color: ${DisabledText}; placeholder-text-color: ${DisabledText}; }
 QPlainTextEdit[readOnly="true"]:disabled, QTextEdit[readOnly="true"]:disabled { color: ${DisabledText}; }
