@@ -7,6 +7,7 @@
 /// Bounded offline network contracts and their semantic checks.
 
 #include "gtest/gtest.h"
+#include "os/linux/android/AndroidInternal.h"
 
 #include "neverd/emulation/ExecutionConfiguration.h"
 #include "neverd/emulation/ProcessSession.h"
@@ -16,8 +17,10 @@
 
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <tuple>
 #include <utility>
+#include <vector>
 namespace neverd::emulation {
 namespace {
 constexpr uint64_t Buffer = 0x20000000;
@@ -466,6 +469,56 @@ TEST_P(AndroidNetwork, RefusalAndUnknownPeerStaySeparate) {
   EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService);
   EXPECT_NE(R.Diagnostic.find("matching offline connection"),
             std::string::npos);
+}
+TEST_P(AndroidNetwork, ConnectRetryOnlyReplacesErrnoOnFailure) {
+  Options.Android->ObserveMemoryOnFailure = true;
+  Options.Android->ReadMemory = {{android_model::ErrnoAddress, 4}};
+  LinuxStreamConnection Refused;
+  Refused.Peer = IPv4;
+  Refused.ConnectErrno = 111;
+  auto Timeout = Refused;
+  Timeout.ConnectErrno = 110;
+  auto OtherPeer = Timeout;
+  OtherPeer.Peer = IPv6;
+  auto Success = Refused;
+  Success.ConnectErrno = 0;
+
+  // The caller checks the first refusal, closes the socket and retries on a
+  // fresh description without clearing errno. A successful retry leads to
+  // another connect after dup and close.
+  auto check = [&](std::vector<LinuxStreamConnection> Attempts,
+                   std::vector<std::optional<uint64_t>> Expected,
+                   uint32_t ExpectedErrno) {
+    Options.LinuxNetwork->Connections = std::move(Attempts);
+    const auto R = run("network_stream_identity");
+    SCOPED_TRACE(R.Diagnostic);
+    std::vector<std::optional<uint64_t>> Results;
+    std::optional<uint64_t> FD;
+    for (const auto &Call : R.NativeCalls) {
+      if (Call.Name != "connect")
+        continue;
+      if (!FD)
+        FD = Call.Arguments[0];
+      EXPECT_EQ(Call.Arguments[0], *FD);
+      Results.push_back(Call.Result);
+    }
+    EXPECT_EQ(Results, Expected);
+    if (Expected.back().has_value()) {
+      EXPECT_EQ(R.Stop, ProcessStopReason::Returned);
+      EXPECT_EQ(R.ReturnValue, 2u);
+    } else {
+      EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService);
+      EXPECT_FALSE(R.ReturnValue);
+    }
+    ASSERT_EQ(R.MemorySnapshots.size(), 1u);
+    const auto &Bytes = R.MemorySnapshots.front().Bytes;
+    ASSERT_EQ(Bytes.size(), 4u);
+    EXPECT_EQ(llvm::support::endian::read32le(Bytes.data()), ExpectedErrno);
+  };
+  check({Refused}, {UINT64_MAX, std::nullopt}, 111);
+  check({Refused, OtherPeer}, {UINT64_MAX, std::nullopt}, 111);
+  check({Refused, Timeout}, {UINT64_MAX, UINT64_MAX}, 110);
+  check({Refused, Success}, {UINT64_MAX, 0, std::nullopt}, 111);
 }
 TEST_P(AndroidNetwork, ConnectAddressErrorsReachNamedAndRawBionicCallers) {
   const uint64_t Expected[] = {22, 97, 0,  9,  22, 14, 88,

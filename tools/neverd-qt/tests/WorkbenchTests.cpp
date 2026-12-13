@@ -437,6 +437,32 @@ void withAssemblyMenu(DisassemblyView *assembly,
   }
 }
 
+// Drive the real naming dialog and, for replacement or deletion, its
+// confirmation. Count the prompts so a missing confirmation fails the test.
+int answerLayoutPrompts(
+    QAction *action, const QString &name,
+    QMessageBox::StandardButton reply = QMessageBox::Cancel) {
+  int prompts = 0;
+  QTimer timer;
+  QObject::connect(&timer, &QTimer::timeout, [&] {
+    auto *modal = QApplication::activeModalWidget();
+    if (auto *input = qobject_cast<QInputDialog *>(modal)) {
+      ++prompts;
+      input->setTextValue(name);
+      input->accept();
+    } else if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+      ++prompts;
+      if (auto *button = box->button(reply))
+        button->click();
+      else
+        box->reject();
+    }
+  });
+  timer.start(10);
+  action->trigger();
+  return prompts;
+}
+
 class LoadDialogAcceptor {
 public:
   LoadDialogAcceptor() {
@@ -13377,6 +13403,197 @@ private slots:
     QApplication::sendEvent(bench.window.get(), &plainText);
     QVERIFY(!plainText.isAccepted());
     QVERIFY(bench.session.filePath().isEmpty());
+  }
+
+  void workspacePresetsReuseViewsAndToggleBack() {
+    QTemporaryDir directory;
+    Workbench bench;
+    auto *compare = bench.action(ActionId::WindowsLayoutCompare);
+    auto *types = bench.action(ActionId::WindowsLayoutTypes);
+    auto *previous = bench.action(ActionId::WindowsLayoutPrevious);
+    QVERIFY(!compare->isEnabled() && !types->isEnabled() &&
+            !previous->isEnabled());
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "panes.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly();
+    listing->navigate(Base + 0x140);
+    QTRY_COMPARE(listing->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing->listing()));
+    auto *functions = bench.functions();
+    auto *hex = bench.window->findChild<HexView *>();
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(functions && hex && output);
+    const auto geometry = bench.window->geometry();
+    const auto address = listing->currentItem();
+    const auto dirty = bench.session.dirty();
+    bench.action(ActionId::WindowsLayoutReading)->trigger();
+    QTRY_VERIFY(listing->isVisible() && functions->isVisible());
+    QVERIFY(!output->isVisible() && !hex->isVisible());
+    QVERIFY(previous->isEnabled());
+    compare->trigger();
+    QTRY_VERIFY(hex->isVisible() && listing->isVisible());
+    QVERIFY(!functions->isVisible());
+    QVERIFY(!bench.codeView(QStringLiteral("source")));
+    types->trigger();
+    auto *local = bench.window->findChild<LocalTypesView *>();
+    auto *libraries = bench.window->findChild<TypeLibrariesView *>();
+    QVERIFY(local && libraries);
+    QTRY_VERIFY(local->isVisible());
+    QVERIFY(bench.dockFor(libraries)->isOpen());
+    previous->trigger();
+    QTRY_VERIFY(hex->isVisible() && listing->isVisible());
+    QVERIFY(!local->isVisible() && !libraries->isVisible());
+    previous->trigger();
+    QTRY_VERIFY(local->isVisible() && !hex->isVisible());
+    previous->trigger();
+    listing->focusContent();
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    auto *code = bench.codeView(QStringLiteral("source"));
+    QVERIFY(code);
+    QTRY_VERIFY(settled(code->text()) && code->text()->lineCount() > 3);
+    code->text()->setFocus();
+    QTRY_VERIFY(code->text()->hasFocus());
+    const auto function = code->text()->function();
+    bench.action(ActionId::WindowsLayoutReading)->trigger();
+    QVERIFY(!code->isVisible());
+    compare->trigger();
+    QTRY_VERIFY(listing->isVisible() && code->isVisible() && !hex->isVisible());
+    QCOMPARE(code->text()->function(), function);
+    QCOMPARE(listing->currentItem(), address);
+    QCOMPARE(bench.session.dirty(), dirty);
+    QCOMPARE(bench.window->geometry(), geometry);
+    bench.action(ActionId::WindowsResetDesktop)->trigger();
+    QTRY_VERIFY(output->isVisible() && functions->isVisible());
+    QVERIFY(!previous->isEnabled());
+  }
+
+  void namedWorkspacesSurviveRestartWithoutReplacingTheDesktop() {
+    QTemporaryDir directory;
+    const auto desktop = directory.filePath("desktop.json");
+    const QString name = QStringLiteral("整理 & 阅读/1");
+    {
+      Workbench first;
+      first.window->setLayoutPath(desktop);
+      first.action(ActionId::WindowsLayoutReading)->trigger();
+      auto *save = first.action(ActionId::WindowsLayoutSave);
+      QCOMPARE(answerLayoutPrompts(save, "  " + name + "  "), 1);
+      QVERIFY(!QFile::exists(desktop));
+      first.action(ActionId::WindowsResetDesktop)->trigger();
+      QCOMPARE(answerLayoutPrompts(save, name), 2); // Cancel replacement.
+      first.action(ActionId::WindowsSaveDesktop)->trigger();
+      QVERIFY(QFile::exists(desktop));
+    }
+    Workbench bench;
+    bench.window->setLayoutPath(desktop);
+    auto *menu = bench.window->actions().menu("WorkspaceLayouts");
+    auto *rename = bench.window->actions().menu("LayoutRename");
+    auto *remove = bench.window->actions().menu("LayoutDelete");
+    QVERIFY(menu && rename && remove);
+    const auto find = [](QMenu *parent, const QString &name) -> QAction * {
+      for (auto *item : parent->actions())
+        if (item->data().toString() == name)
+          return item;
+      return nullptr;
+    };
+    emit menu->aboutToShow();
+    auto *entry = find(menu, name);
+    QVERIFY(entry && entry->text().contains("&&") && !entry->isChecked());
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output && output->isVisible());
+    bench.window->resize(1240, 780);
+    const auto frame = bench.window->geometry();
+    entry->trigger();
+    QTRY_VERIFY(!output->isVisible());
+    QCOMPARE(bench.window->geometry(), frame);
+    emit menu->aboutToShow();
+    QVERIFY(find(menu, name) && find(menu, name)->isChecked());
+    auto *previous = bench.action(ActionId::WindowsLayoutPrevious);
+    previous->trigger();
+    QTRY_VERIFY(output->isVisible());
+    emit menu->aboutToShow();
+    QVERIFY(find(rename, name));
+    QCOMPARE(answerLayoutPrompts(find(rename, name), "Reading 2"), 1);
+    previous->trigger();
+    QTRY_VERIFY(!output->isVisible());
+    emit menu->aboutToShow();
+    QVERIFY(!find(menu, name));
+    auto *renamed = find(menu, "Reading 2");
+    QVERIFY(renamed && renamed->isChecked());
+    bench.action(ActionId::WindowsLoadDesktop)->trigger();
+    QTRY_VERIFY(output->isVisible());
+    QVERIFY(!previous->isEnabled());
+    renamed->trigger();
+    QTRY_VERIFY(!output->isVisible()); // Rename must not save current changes.
+    emit menu->aboutToShow();
+    QVERIFY(find(remove, "Reading 2"));
+    QCOMPARE(answerLayoutPrompts(find(remove, "Reading 2"), {}), 1);
+    emit menu->aboutToShow();
+    QVERIFY(find(remove, "Reading 2"));
+    QCOMPARE(
+        answerLayoutPrompts(find(remove, "Reading 2"), {}, QMessageBox::Yes),
+        1);
+    emit menu->aboutToShow();
+    QVERIFY(!find(menu, "Reading 2"));
+    QVERIFY(!rename->menuAction()->isVisible() &&
+            !remove->menuAction()->isVisible());
+    QVERIFY(!output->isVisible());
+  }
+
+  void namedWorkspaceDoesNotPersistTheFocusWindow() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "focus-panes.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly();
+    listing->navigate(Base + 0x140);
+    QTRY_COMPARE(listing->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing->listing()));
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output);
+    bench.action(ActionId::WindowsLayoutReading)->trigger();
+    auto *focus = bench.action(ActionId::ViewFocusMode);
+    focus->trigger();
+    QTRY_VERIFY(focus->isChecked() && listing->window() != bench.window.get());
+    QCOMPARE(answerLayoutPrompts(bench.action(ActionId::WindowsLayoutSave),
+                                 "Before focus"),
+             1);
+    QVERIFY(focus->isChecked());
+    bench.action(ActionId::WindowsLayoutTypes)->trigger();
+    QTRY_VERIFY(!focus->isChecked());
+    auto *menu = bench.window->actions().menu("WorkspaceLayouts");
+    QVERIFY(menu);
+    emit menu->aboutToShow();
+    QAction *saved = nullptr;
+    for (auto *item : menu->actions())
+      if (item->data().toString() == "Before focus")
+        saved = item;
+    QVERIFY(saved);
+    saved->trigger();
+    QTRY_VERIFY(listing->isVisible() && bench.functions()->isVisible());
+    QCOMPARE(listing->window(), bench.window.get());
+    QVERIFY(!output->isVisible());
+    bench.window->openFile(writeFixture(directory, "new-panes.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !bench.action(ActionId::WindowsLayoutPrevious)->isEnabled(),
+        OpenTimeoutMs);
+  }
+
+  void unreadableWorkspaceCatalogIsNotOverwritten() {
+    Workbench bench;
+    QFile catalog(bench.layout.filePath("workspaces.json"));
+    QVERIFY(catalog.open(QIODevice::WriteOnly));
+    const QByteArray broken = R"({"incomplete":)";
+    QCOMPARE(catalog.write(broken), broken.size());
+    catalog.close();
+    QCOMPARE(answerLayoutPrompts(bench.action(ActionId::WindowsLayoutSave),
+                                 "Reading", QMessageBox::Ok),
+             2);
+    QVERIFY(catalog.open(QIODevice::ReadOnly));
+    QCOMPARE(catalog.readAll(), broken);
   }
 
   void automaticLayoutsPreserveMainWindow_data() {

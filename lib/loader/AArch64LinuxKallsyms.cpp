@@ -807,8 +807,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'r':
           if (!matches("rust_begin_unwind") && !matches("rust_panic") &&
-              !matches("ret_") && !matches("rcu_irq_") &&
-              !matches("rcu_idle_") && !matches("rcu_prepare_for_idle") &&
+              !matches("rust_helper_BUG") && !matches("ret_") &&
+              !matches("rcu_irq_") && !matches("rcu_idle_") &&
+              !matches("rcu_prepare_for_idle") &&
               !matches("rcu_eqs_enter_common") &&
               !matches("rcu_nocb_flush_deferred_wakeup") &&
               !matches("rcu_note_context_switch") &&
@@ -831,10 +832,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'k':
           if (!matches("kthread_exit") && !matches("kretprobe_trampoline") &&
-              !matches("kallsyms_names") && !matches("ktime_get") &&
-              !matches("kvm_skip_instr32") && !matches("kvm_vgic_") &&
-              !matches("kvm_timer_vcpu_") && !matches("kvm_arm_init_debug") &&
-              !matches("kvm_arm_timer_"))
+              !matches("kunit_try_catch_throw") && !matches("kallsyms_names") &&
+              !matches("ktime_get") && !matches("kvm_skip_instr32") &&
+              !matches("kvm_vgic_") && !matches("kvm_timer_vcpu_") &&
+              !matches("kvm_arm_init_debug") && !matches("kvm_arm_timer_"))
             continue;
           break;
         case 'v':
@@ -852,11 +853,11 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 's':
           if (!matches("sync_icache_aliases") && !matches("spectre_") &&
-              !matches("switch_to_vhe") && !matches("secondary_") &&
-              !matches("shmem_read_header") && !matches("schedule") &&
-              !matches("sched_ttwu_pending") && !matches("smccc_soc_init") &&
-              !matches("swapper_pg_dir") && !matches("stext") &&
-              !matches("start_kernel"))
+              !matches("skb_") && !matches("switch_to_vhe") &&
+              !matches("secondary_") && !matches("shmem_read_header") &&
+              !matches("schedule") && !matches("sched_ttwu_pending") &&
+              !matches("smccc_soc_init") && !matches("swapper_pg_dir") &&
+              !matches("stext") && !matches("start_kernel"))
             continue;
           break;
         case 'm':
@@ -891,8 +892,13 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
               !matches("walt_ktime_clock") && !matches("wq_worker_waking_up"))
             continue;
           break;
+        case 'n':
+          if (!matches("nmi_panic_self_stop"))
+            continue;
+          break;
         case 'l':
-          if (!matches("linux_banner") && !matches("lock_release"))
+          if (!matches("linux_banner") && !matches("lock_release") &&
+              !matches("local_cpu_stop"))
             continue;
           break;
         default:
@@ -936,7 +942,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         HostHandlers.emplace_back(I, Symbol.str());
       if (auto ABI = routineABI(Symbol))
         Routines.push_back({Symbol.str(), I, *ABI});
-      else if ((Type == 'T' && libc::isLinuxKernelNoReturnName(Symbol)) ||
+      else if (libc::isLinuxKernelNoReturnName(Symbol, Type == 'T') ||
                ((Symbol.starts_with("_R") || Symbol.starts_with("_ZN") ||
                  Symbol == "rust_begin_unwind" || Symbol == "rust_panic") &&
                 libc::isNoReturnFunction(Symbol)))

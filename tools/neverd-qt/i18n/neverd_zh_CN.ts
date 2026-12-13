@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>阅读</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>并排查看函数列表和反汇编</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>类型整理</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>将本地类型和类型库放在同一组标签页中</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>并排对照</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>将反汇编与上次查看的代码或十六进制视图并排显示</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>上一布局</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>切回上一次的面板排列</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>布局另存为…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>为当前面板布局命名并保存</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>检视指令…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>工作区布局</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>重命名布局</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>删除布局</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>文件(&amp;F)</translation>
     </message>
@@ -2783,6 +2835,38 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>保存布局</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>布局名称：</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>替换布局“%1”？</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>删除布局“%1”？</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>已有同名布局。</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>无法读取已保存的布局。</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>无法保存布局。</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>无法恢复布局。</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>无法恢复进入专注模式前的布局。</translation>

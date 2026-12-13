@@ -5,8 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Classification of computed jumps: tables with a proven bound, and jumps
-/// that leave the function with its frame given back.
+/// Classification of computed jumps and the evidence for their successors.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -74,11 +73,11 @@ class Resolver {
 public:
   Resolver(const BinaryImage &Image, const RegisterModel &Registers,
            const ImageNames &Names, const FunctionGraph &Graph,
-           const FunctionBody &Body, ValueGraph &Values, va_t FunctionEntry,
-           const CallFacts *Facts)
+           const FunctionBody &Body, ValueGraph &Values,
+           const ExploredFunction &Function, const CallFacts *Facts)
       : Image(Image), Registers(Registers), Names(Names), Graph(Graph),
-        Body(Body), Values(Values), FunctionEntry(FunctionEntry), Facts(Facts) {
-  }
+        Body(Body), Values(Values), FunctionEntry(Function.Entry),
+        Function(Function), Facts(Facts) {}
 
   void resolve(uint32_t Index, ResolvedJump &Jump);
 
@@ -86,6 +85,30 @@ private:
   /// What register cell \p Cell holds where \p Block ends, in the values of
   /// that block.
   Value atEnd(uint32_t Block, uint32_t Cell);
+  /// An entry cell's one reaching definition, or the cell itself if
+  /// there are several or not all predecessors can be read.
+  Value definition(Value V);
+  llvm::DenseMap<Value, Value> Definitions;
+  unsigned ProofSteps = 0;
+  /// The low Bytes of the value equal Root + Offset modulo their width.
+  struct LowPart {
+    Value Root;
+    unsigned Bytes;
+    uint64_t Offset;
+  };
+  LowPart lowPart(Value V, bool AcrossBlocks = true);
+  /// A guard testing an unsigned difference can bound the unadjusted
+  /// index, including when the index was widened before the guard.
+  std::optional<uint64_t> guardedRange(Value Index, uint32_t Block,
+                                       uint64_t &First,
+                                       uint32_t Incoming = NoBlock);
+  /// Does every path into the jump rule out this case?
+  bool excluded(Value Index, uint64_t Case, uint32_t Block);
+  llvm::SmallVector<std::pair<uint32_t, Value>, 4> Selectors;
+  /// Enumerate the values of a masked offset, carrying each through the
+  /// arithmetic that turns it into a byte offset into a run of code.
+  bool offsets(Value V, llvm::SmallVectorImpl<uint64_t> &Out, unsigned Depth);
+  bool codeOffsets(Value Destination, ResolvedJump &Jump);
   /// \p V, a value of block \p Of, in the values of its one predecessor
   /// \p Pred; NoValue when it has no such form.
   Value pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth);
@@ -107,6 +130,8 @@ private:
   std::optional<uint64_t> boundBySources(Value Index);
   /// The blocks and registers isCalleePointer has gone back through.
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> CalleePath;
+  unsigned CalleeSteps = 0;
+  bool FromCallClobber = false;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
   /// A branch on the way to a jump table, and whether its condition holds
@@ -167,6 +192,7 @@ private:
   const FunctionBody &Body;
   ValueGraph &Values;
   va_t FunctionEntry;
+  const ExploredFunction &Function;
   const CallFacts *Facts;
   llvm::DenseMap<Value, Value> Memo;
 };
@@ -241,13 +267,18 @@ Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
     Result = V;
     break;
   case ValueKind::Entry:
-    if (N.B == Of)
+    if (Of == NoBlock) {
+      // Substitute only constants. An index printed at the jump must
+      // still refer to values available in that block.
+      const Value Source = definition(V);
+      Result = Values.isConstant(Source) ? Source : V;
+    } else if (N.B == Of)
       Result = atEnd(Pred, N.A);
     break;
   case ValueKind::Load:
     if (const Value Address = pullBack(N.A, Of, Pred, Depth + 1)) {
       // A frame slot the predecessor stored to holds what it stored there.
-      if (N.Aux == 0 && Values.isStack(Address))
+      if (Pred != NoBlock && N.Aux == 0 && Values.isStack(Address))
         if (const Value Stored =
                 storedBy(Pred, Values.stackOffset(Address), N.Size, N.B)) {
           Result = Stored;
@@ -280,6 +311,195 @@ Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
   return Result;
 }
 
+Value Resolver::definition(Value V) {
+  if (Values.node(V).Kind != ValueKind::Entry)
+    return V;
+  if (const auto It = Definitions.find(V); It != Definitions.end())
+    return It->second;
+  llvm::SmallVector<Value, 16> Work{V};
+  Value Found = NoValue;
+  for (size_t I = 0; I < Work.size(); ++I) {
+    const ValueNode Cell = Values.node(Work[I]);
+    const Block &G = Graph.Blocks[Cell.B];
+    if (Cell.B == Graph.Entry || G.ExceptionEntry || !G.PredCount) {
+      if (Found && Found != Work[I])
+        return V;
+      Found = Work[I];
+      continue;
+    }
+    for (uint32_t Pred : Graph.preds(G)) {
+      if (++ProofSteps > fast::limits::kMaxCaseProofSteps ||
+          !Body.Blocks[Pred].Evaluated)
+        return V;
+      const Value Before = atEnd(Pred, Cell.A);
+      const ValueNode &N = Values.node(Before);
+      if (N.Kind == ValueKind::Entry && N.A == Cell.A) {
+        if (!llvm::is_contained(Work, Before))
+          Work.push_back(Before);
+        continue;
+      }
+      if (Found && Found != Before)
+        return V;
+      Found = Before;
+    }
+  }
+  if (!Found)
+    return V;
+  Definitions[V] = Found;
+  return Found;
+}
+
+Resolver::LowPart Resolver::lowPart(Value V, bool AcrossBlocks) {
+  unsigned Bytes = Values.node(V).Size;
+  uint64_t Offset = 0;
+  for (unsigned Depth = 0; Depth < fast::limits::kMaxGuardExpressionDepth;
+       ++Depth) {
+    if (AcrossBlocks)
+      V = definition(V);
+    const ValueNode N = Values.node(V);
+    Bytes = std::min<unsigned>(Bytes, N.Size);
+    if (N.Kind != ValueKind::Operation)
+      break;
+    if (N.Opcode == NdOp::INT_SEXT || N.Opcode == NdOp::INT_ZEXT ||
+        (N.Opcode == NdOp::SUBBYTES && Values.asConstant(N.B) == 0)) {
+      V = N.A;
+      continue;
+    }
+    if ((N.Opcode != NdOp::INT_ADD && N.Opcode != NdOp::INT_SUB) ||
+        !Values.isConstant(N.B) || Values.node(N.B).Aux)
+      break;
+    const uint64_t By = Values.constantBits(N.B);
+    Offset += N.Opcode == NdOp::INT_ADD ? By : -By;
+    V = N.A;
+  }
+  return {V, Bytes, Offset};
+}
+
+std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
+                                               uint64_t &First,
+                                               uint32_t Incoming) {
+  for (unsigned Depth = 0; Depth < fast::limits::kMaxGuardChain; ++Depth) {
+    const auto &G = Graph.Blocks[Block];
+    if (Block == Graph.Entry || G.ExceptionEntry ||
+        (G.PredCount != 1 && Incoming == NoBlock))
+      break;
+    const uint32_t Pred =
+        Incoming != NoBlock ? Incoming : Graph.Preds[G.FirstPred];
+    Incoming = NoBlock;
+    const auto &P = Graph.Blocks[Pred];
+    if (!Body.Blocks[Pred].Evaluated || P.OrderIndex >= G.OrderIndex)
+      break;
+    const bool Holds = P.Taken == Block;
+    Memo.clear();
+    Index = pullBack(Index, Block, Pred, 0);
+    if (!Index)
+      break;
+    Block = Pred;
+    const auto Statements = Body.statements(Body.Blocks[Pred]);
+    if (P.Next == P.Taken || Statements.empty() ||
+        Statements.back().Kind != StatementKind::Branch)
+      continue;
+    const ValueNode C = Values.node(Statements.back().A);
+    if (C.Kind != ValueKind::Operation ||
+        (C.Opcode != NdOp::INT_LESS && C.Opcode != NdOp::INT_LESSEQUAL))
+      continue;
+    Value Narrow = definition(Index);
+    const bool Across = Index != Narrow;
+    const bool Signed = Values.isOperation(Narrow, NdOp::INT_SEXT);
+    if (Signed || Values.isOperation(Narrow, NdOp::INT_ZEXT))
+      Narrow = Values.node(Narrow).A;
+    const unsigned Bytes = Values.node(Narrow).Size;
+    if (!Bytes || Bytes > sizeof(uint64_t))
+      continue;
+    const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
+    const LowPart Wanted = lowPart(Narrow, Across);
+    if (Wanted.Bytes != Bytes)
+      continue;
+    const Value Compared = Holds ? C.A : C.B;
+    const Value Limit = Holds ? C.B : C.A;
+    const auto K = Values.asConstant(Limit);
+    if (!K || Values.node(Limit).Aux || Values.node(Compared).Size != Bytes)
+      continue;
+    const LowPart Test = lowPart(Compared, Across);
+    if (Test.Root != Wanted.Root || Test.Bytes != Bytes)
+      continue;
+    const uint64_t Start = (Wanted.Offset - Test.Offset) & Mask;
+    const uint64_t Width = *K - (Holds == (C.Opcode == NdOp::INT_LESS));
+    const uint64_t Max = Signed ? Mask >> 1 : Mask;
+    if (Start > Max || Width > Max - Start ||
+        Start + Width >= fast::limits::kMaxJumpTableEntries)
+      continue;
+    First = Start;
+    return Start + Width;
+  }
+  return std::nullopt;
+}
+
+bool Resolver::excluded(Value Index, uint64_t Case, uint32_t Block) {
+  const LowPart Wanted = lowPart(Index);
+  // Follow paths back to a branch that contradicts the candidate, or
+  // to a switch that sends it down a different edge. If any path gets
+  // through to an entry, a loop or the work limit, keep the refusal.
+  llvm::SmallVector<uint32_t, 16> Work{Block};
+  for (size_t I = 0; I < Work.size(); ++I) {
+    const uint32_t At = Work[I];
+    const auto &G = Graph.Blocks[At];
+    if (At == Graph.Entry || G.ExceptionEntry || !G.PredCount)
+      return false;
+    for (uint32_t Pred : Graph.preds(G)) {
+      const auto &P = Graph.Blocks[Pred];
+      if (++ProofSteps > fast::limits::kMaxCaseProofSteps ||
+          !Body.Blocks[Pred].Evaluated || P.OrderIndex >= G.OrderIndex)
+        return false;
+      const auto Statements = Body.statements(Body.Blocks[Pred]);
+      if (!Statements.empty() && P.Next != P.Taken &&
+          Statements.back().Kind == StatementKind::Branch) {
+        const ValueNode C = Values.node(Statements.back().A);
+        if (C.Kind == ValueKind::Operation &&
+            (C.Opcode == NdOp::INT_EQUAL || C.Opcode == NdOp::INT_NOTEQUAL) &&
+            Values.isConstant(C.B) && !Values.node(C.B).Aux) {
+          const LowPart Side = lowPart(C.A);
+          const unsigned Bytes = Values.node(C.A).Size;
+          if (Side.Root == Wanted.Root && Bytes && Bytes <= sizeof(uint64_t) &&
+              Side.Bytes == Bytes && Wanted.Bytes >= Bytes) {
+            const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
+            const uint64_t Bits = (Case - Wanted.Offset + Side.Offset) & Mask;
+            if ((Bits == Values.constantBits(C.B)) !=
+                ((P.Taken == At) == (C.Opcode == NdOp::INT_EQUAL)))
+              continue;
+          }
+        }
+      }
+      if (P.CaseCount) {
+        const auto It = llvm::find_if(
+            Selectors, [Pred](const auto &Item) { return Item.first == Pred; });
+        if (It != Selectors.end()) {
+          const LowPart Other = lowPart(It->second);
+          if (Other.Root == Wanted.Root) {
+            const unsigned Bytes = std::min(Wanted.Bytes, Other.Bytes);
+            const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
+            const uint64_t Pick = (Case - Wanted.Offset + Other.Offset) & Mask;
+            bool Possible = false;
+            for (uint32_t J = 0; J < P.CaseCount; ++J) {
+              const uint32_t K = P.FirstCase + J;
+              if (Graph.Cases[K] == At &&
+                  (Graph.CaseIndices[K] & Mask) == Pick) {
+                Possible = true;
+                break;
+              }
+            }
+            if (!Possible)
+              continue;
+          }
+        }
+      }
+      if (!llvm::is_contained(Work, Pred))
+        Work.push_back(Pred);
+    }
+  }
+  return true;
+}
+
 std::optional<uint64_t> Resolver::boundByForm(Value V, unsigned Depth) {
   if (Depth > 4)
     return std::nullopt;
@@ -293,6 +513,12 @@ std::optional<uint64_t> Resolver::boundByForm(Value V, unsigned Depth) {
       return Mask;
   if (N.Opcode == NdOp::INT_ZEXT)
     return boundByForm(N.A, Depth + 1);
+  if (N.Opcode == NdOp::INT_SEXT) {
+    const unsigned Bits = Values.node(N.A).Size * 8;
+    if (const auto Bound = boundByForm(N.A, Depth + 1);
+        Bound && Bits && Bits <= 64 && *Bound < (uint64_t(1) << (Bits - 1)))
+      return Bound;
+  }
   // A choice is no larger than the larger value it chooses from, each as
   // it is where it is chosen: a clamp to the last case makes it so.
   if (N.Opcode == NdOp::SELECT && N.B != NoValue && N.C != NoValue) {
@@ -698,11 +924,16 @@ std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
 }
 
 bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
-  if (Depth > fast::limits::kMaxCalleePointerChain)
+  if (Depth > fast::limits::kMaxCalleePointerChain ||
+      ++CalleeSteps > fast::limits::kMaxCalleePointerSteps)
     return false;
   const ValueNode N = Values.node(V);
   switch (N.Kind) {
   case ValueKind::Result:
+    return true;
+  case ValueKind::Clobbered:
+    // A volatile register following a call cannot prove a tail call.
+    FromCallClobber = true;
     return true;
   case ValueKind::Constant:
     // The address of another function.
@@ -759,10 +990,141 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   }
 }
 
+bool Resolver::offsets(Value V, llvm::SmallVectorImpl<uint64_t> &Out,
+                       unsigned Depth) {
+  if (Depth >= fast::limits::kMaxGuardExpressionDepth)
+    return false;
+  const ValueNode N = Values.node(definition(V));
+  if (N.Kind != ValueKind::Operation || N.Size > sizeof(uint64_t))
+    return false;
+  switch (N.Opcode) {
+  case NdOp::INT_AND: {
+    const auto Mask = Values.asConstant(N.B);
+    if (!Mask || Values.node(N.B).Aux ||
+        *Mask >= fast::limits::kMaxJumpTableEntries)
+      return false;
+    for (uint64_t I = 0; I <= *Mask; ++I)
+      if ((I & *Mask) == I)
+        Out.push_back(I);
+    return true;
+  }
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+  case NdOp::INT_MULT:
+  case NdOp::INT_LEFT:
+  case NdOp::SUBBYTES:
+    if (!Values.isConstant(N.B) || Values.node(N.B).Aux)
+      return false;
+    break;
+  case NdOp::INT_ZEXT:
+  case NdOp::INT_SEXT:
+  case NdOp::INT_NEG2:
+    break;
+  default:
+    return false;
+  }
+  if (!offsets(N.A, Out, Depth + 1))
+    return false;
+  const unsigned Size = Values.node(N.A).Size;
+  for (uint64_t &I : Out) {
+    const auto Result = Values.asConstant(
+        Values.operation(N.Opcode, N.Size, Values.constant(I, Size), N.B));
+    if (!Result)
+      return false;
+    I = *Result;
+  }
+  return true;
+}
+
+bool Resolver::codeOffsets(Value Destination, ResolvedJump &Jump) {
+  const Value Source = definition(Destination);
+  const ValueNode N = Values.node(Source);
+  if (N.Kind != ValueKind::Operation ||
+      (N.Opcode != NdOp::INT_ADD && N.Opcode != NdOp::INT_SUB))
+    return false;
+  const bool Subtract = N.Opcode == NdOp::INT_SUB;
+  const Value Base = Subtract ? N.A : N.B;
+  const Value By = Subtract ? N.B : N.A;
+  if (!Values.isConstant(Base) ||
+      Values.node(Base).Aux != ValueGraph::IsAddress ||
+      !Image.isCodeRange(Values.constantBits(Base), 1))
+    return false;
+  llvm::SmallVector<uint64_t, 16> Bytes;
+  const bool Closed = offsets(By, Bytes, 0);
+  if (!Closed) {
+    // With no upper bound, retain the computed transfer for all offsets
+    // outside the forward code between the jump and a known branch join.
+    // Do not search for a plausible end in the bytes that happen to follow.
+    const ValueNode Shift = Values.node(By);
+    if (Image.Format != BinaryFormat::COFF || Source != Destination ||
+        Shift.Kind != ValueKind::Operation || Shift.Opcode != NdOp::INT_LEFT ||
+        Shift.Size != Registers.AddressBytes || Shift.C)
+      return false;
+    const auto Count = Values.asConstant(Shift.B);
+    if (!Count || !*Count || *Count >= Registers.AddressBytes * 8)
+      return false;
+    const uint64_t Stride = uint64_t(1) << *Count;
+    const va_t Start = Values.constantBits(Base);
+    const va_t At = Body.Statements[Jump.Statement].Address;
+    if (Start <= At)
+      return false;
+    va_t End = InvalidVA, Next = InvalidVA;
+    for (const ExploredInstruction &I : Function.Instructions) {
+      if (I.Address == At) {
+        Next = At + I.Size;
+        break;
+      }
+      if ((I.Leaves == Transfer::Jump ||
+           I.Leaves == Transfer::ConditionalJump) &&
+          !I.LeavesFunction && I.Target >= Start)
+        End = std::min(End, I.Target);
+    }
+    if (End == InvalidVA || Next > Start || (Subtract && End != Start))
+      return false;
+    const uint64_t Span = Subtract ? Start - Next : End - Start;
+    if (Span < Stride || Span > UINT32_MAX ||
+        Span / Stride >= fast::limits::kMaxJumpTableEntries)
+      return false;
+    for (uint64_t I = 0; I <= Span; I += Stride)
+      Bytes.push_back(I);
+  }
+  llvm::sort(Bytes);
+  Bytes.erase(std::unique(Bytes.begin(), Bytes.end()), Bytes.end());
+  for (uint64_t I : Bytes) {
+    const va_t At = Values.constantBits(Base) + (Subtract ? -I : I);
+    if (I > UINT32_MAX || !Image.isCodeRange(At, 1) || Names.functionAt(At)) {
+      Jump.Targets.clear();
+      return false;
+    }
+    Jump.Targets.push_back({At, static_cast<uint32_t>(I)});
+  }
+  Jump.Kind = Closed ? JumpKind::Table : JumpKind::Runtime;
+  if (!Closed)
+    Jump.Why = "its code offset has no proven upper bound";
+  // A loop can carry the computed address back to the jump without
+  // carrying the register from which its displacement was formed.
+  Jump.Index = Source == Destination
+                   ? By
+                   : Values.operation(NdOp::INT_SUB, N.Size,
+                                      Subtract ? Base : Destination,
+                                      Subtract ? Destination : Base);
+  return true;
+}
+
 void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   const Statement &S = Body.Statements[Index];
   Jump.Statement = Index;
   Jump.Kind = JumpKind::Unresolved;
+  CalleeSteps = 0;
+  FromCallClobber = false;
+  ProofSteps = 0;
+  // The evaluator already treats a known function entry as a tail call.
+  // An image address inside code instead continues the current walk, with
+  // the current frame and registers, just like a direct branch.
+  const auto ContinueAt = [&](va_t Target) {
+    Jump.Kind = JumpKind::Table;
+    Jump.Targets.push_back({Target, 0});
+  };
   const llvm::ArrayRef<Value> Operands = Body.operands(S);
   // The jump leaves the function only with the stack pointer where the
   // caller's call left it: the return address on top. The words it passes
@@ -781,6 +1143,19 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Jump.Why = "it jumps through a slot with its frame still in place";
       return;
     }
+    // A PE dispatch slot belongs to the runtime. The image's initial
+    // pointer is not necessarily the callee when the jump executes.
+    const bool Dispatcher =
+        Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64 &&
+        (Image.hasRuntimeCallablePointerSlotAt(
+             S.Target, RuntimeCallablePointerSlotKind::GuardCFDispatch) ||
+         Image.hasRuntimeCallablePointerSlotAt(
+             S.Target, RuntimeCallablePointerSlotKind::GuardXFGDispatch));
+    if (Dispatcher) {
+      Jump.Kind = JumpKind::Runtime;
+      Jump.Why = "the runtime supplies the dispatch target";
+      return;
+    }
     if (!Names.importAt(S.Target) &&
         Image.readOnlyAfterRelocations(S.Target, Registers.AddressBytes)) {
       const std::optional<va_t> Fixed =
@@ -797,12 +1172,35 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
 
   // The address it goes to, without a mask the machine applies anyway.
   const Value Destination = jumpTarget(Values, Registers, S.A);
+  if (Values.isConstant(Destination) &&
+      Values.node(Destination).Aux == ValueGraph::IsAddress &&
+      Image.isCodeRange(Values.constantBits(Destination), 1)) {
+    ContinueAt(Values.constantBits(Destination));
+    return;
+  }
   JumpTableShape Shape;
-  if (Registers.MatchJumpTable &&
-      Registers.MatchJumpTable(Values, Registers.AddressBytes, Destination,
-                               Shape)) {
+  const auto Match = [&](Value V) {
+    return Registers.MatchJumpTable &&
+           Registers.MatchJumpTable(Values, Registers.AddressBytes, V, Shape);
+  };
+  bool Matched = Match(Destination);
+  // Keep the register and spill assumptions of position-independent
+  // code. PE64 may instead materialize its image base on each loop edge.
+  if (!Matched && Image.Format == BinaryFormat::COFF &&
+      Image.Arch == Arch::X64 &&
+      Values.isOperation(Destination, NdOp::INT_ADD) &&
+      !Values.isConstant(Values.node(Destination).B)) {
+    Memo.clear();
+    const Value Fixed = pullBack(Destination, NoBlock, NoBlock, 0);
+    if (Fixed && Fixed != Destination)
+      Matched = Match(Fixed);
+  }
+  if (Matched) {
 
     std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
+    uint64_t First = 0;
+    if (!Bound && Image.Arch == Arch::X64)
+      Bound = guardedRange(Shape.Index, S.Block, First);
     // An entry of a table of indices that no guard bounds is what the
     // value that picks it makes it: each value the guard on that one lets
     // through has its case, through both tables.
@@ -810,6 +1208,22 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     if (!Bound &&
         matchIndexTable(Values, Registers.AddressBytes, Shape.Index, Indices))
       Bound = boundOf(Indices.Index, S.Block);
+    // Partial coverage is useful only where a guard actually bounds a
+    // path into this table. Read precisely the union of those intervals;
+    // the original computed destination remains explicit on all others.
+    llvm::SmallVector<std::pair<uint64_t, uint64_t>, 4> Intervals;
+    const auto &G = Graph.Blocks[S.Block];
+    if (!Bound && Image.Format == BinaryFormat::COFF &&
+        Image.Arch == Arch::X64 && !Indices.Index && G.PredCount > 1 &&
+        G.PredCount <= fast::limits::kMaxGuardChain) {
+      for (uint32_t Pred : Graph.preds(G)) {
+        uint64_t Begin = 0;
+        if (const auto End = guardedRange(Shape.Index, S.Block, Begin, Pred)) {
+          Intervals.emplace_back(Begin, *End);
+          Bound = std::max(Bound.value_or(0), *End);
+        }
+      }
+    }
     if (!Bound) {
       Jump.Why = "no guard bounds the index of its jump table";
       return;
@@ -820,8 +1234,15 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                  " entries";
       return;
     }
-    Jump.Targets.reserve(*Bound + 1);
-    for (uint64_t I = 0; I <= *Bound; ++I) {
+    const Value Selector =
+        Indices.Index != NoValue ? Indices.Index : Shape.Index;
+    Jump.Targets.reserve(*Bound - First + 1);
+    for (uint64_t I = First; I <= *Bound; ++I) {
+      if (!Intervals.empty() &&
+          llvm::none_of(Intervals, [I](const auto &Range) {
+            return Range.first <= I && I <= Range.second;
+          }))
+        continue;
       uint64_t Entry = I;
       if (Indices.Index != NoValue) {
         const va_t From = Indices.Table + I * Indices.EntryBytes;
@@ -882,13 +1303,56 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         return;
       }
 
-      Jump.Targets.push_back(*Target);
+      if (!Image.isCodeRange(*Target, 1) && excluded(Selector, I, S.Block))
+        continue;
+      Jump.Targets.push_back({*Target, static_cast<uint32_t>(I)});
     }
-    Jump.Kind = JumpKind::Table;
-    Jump.Index = Indices.Index != NoValue ? Indices.Index : Shape.Index;
+    if (Jump.Targets.empty()) {
+      Jump.Why = "no reachable entry of its jump table";
+      return;
+    }
+    Jump.Index = Selector;
+    if (Intervals.empty()) {
+      Jump.Kind = JumpKind::Table;
+      Selectors.emplace_back(S.Block, Selector);
+    } else {
+      Jump.Kind = JumpKind::Runtime;
+      Jump.Why = "only some paths bound the index of its jump table";
+    }
     return;
   }
 
+  if (Image.Arch == Arch::X64 && codeOffsets(Destination, Jump))
+    return;
+  const bool Win64 =
+      Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64;
+  const auto Target = Values.node(Destination);
+  if (Win64 && Target.Size == Registers.AddressBytes) {
+    // Resuming with a replacement stack and a PC loaded from memory
+    // transfers machine state, not arguments to another function.
+    if (StackPointer != NoValue &&
+        (Values.node(StackPointer).Kind == ValueKind::Load ||
+         Values.node(StackPointer).Kind == ValueKind::Operation) &&
+        Target.Kind == ValueKind::Load && !Target.Aux &&
+        !Values.isConstant(Target.A) && !scalesIndex(Target.A, 0)) {
+      Jump.Kind = JumpKind::Runtime;
+      Jump.Why = "its continuation and stack are supplied at runtime";
+      return;
+    }
+    // A store into the destination itself precludes reading the target
+    // from the original image. Keep both the store and the transfer.
+    const auto Statements = Body.statements(Body.Blocks[S.Block]);
+    if (FrameGivenBack && Target.Kind == ValueKind::Operation &&
+        Statements.size() >= 2) {
+      const auto &Before = Statements[Statements.size() - 2];
+      if (Before.Kind == StatementKind::Store && !Before.Space &&
+          Before.A == Destination) {
+        Jump.Kind = JumpKind::Runtime;
+        Jump.Why = "it writes the destination before jumping there";
+        return;
+      }
+    }
+  }
   if (!FrameGivenBack) {
     Jump.Why = "it is not a jump table this route reads and its frame is "
                "still in place";
@@ -896,7 +1360,22 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     return;
   }
   if (!isCalleePointer(Destination, S.Block, 0)) {
+    // A dispatcher may forward an incoming register through many paths.
+    // This proves the transfer expression but no callee signature.
+    if (Win64 && Target.Kind == ValueKind::Entry) {
+      const auto Source = Values.node(definition(Destination));
+      if (Source.Kind == ValueKind::Entry && Source.B == Graph.Entry) {
+        Jump.Kind = JumpKind::Runtime;
+        Jump.Why = "it forwards the incoming register at runtime";
+        return;
+      }
+    }
     Jump.Why = "its destination is not known to be another function";
+    return;
+  }
+  if (FromCallClobber) {
+    Jump.Kind = Win64 ? JumpKind::Runtime : JumpKind::Unresolved;
+    Jump.Why = "its destination depends on a register left by a call";
     return;
   }
   Jump.Kind = JumpKind::Tail;
@@ -1005,11 +1484,11 @@ bool neverd::fast::matchGeneralJumpTable(const ValueGraph &Values,
 void neverd::fast::resolveComputedJumps(
     const BinaryImage &Image, const RegisterModel &Registers,
     const ImageNames &Names, const FunctionGraph &Graph,
-    const FunctionBody &Body, ValueGraph &Values, va_t FunctionEntry,
-    std::vector<ResolvedJump> &Jumps, const CallFacts *Facts) {
+    const FunctionBody &Body, ValueGraph &Values,
+    const ExploredFunction &Function, std::vector<ResolvedJump> &Jumps,
+    const CallFacts *Facts) {
   Jumps.clear();
-  Resolver R(Image, Registers, Names, Graph, Body, Values, FunctionEntry,
-             Facts);
+  Resolver R(Image, Registers, Names, Graph, Body, Values, Function, Facts);
   for (uint32_t I = 0; I < Body.Statements.size(); ++I)
     if (Body.Statements[I].Kind == StatementKind::ComputedJump) {
       Jumps.emplace_back();

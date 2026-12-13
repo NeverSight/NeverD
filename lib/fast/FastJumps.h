@@ -5,11 +5,9 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Says what each computed jump of an evaluated function is: a jump table
-/// whose index a guard on the only path to it bounds, a jump to another
-/// function made with the frame given back, or neither. Nothing is assumed
-/// from bytes that merely look like code: a table's entries are read from
-/// memory that is read-only once loaded, as many as the guard allows.
+/// Classifies computed transfers as fixed or indexed successors, tail
+/// calls, runtime transfers with explicit destinations, or refusals.
+/// Entries of memory tables must be immutable once loaded.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -39,10 +37,10 @@ struct ResolvedJump {
   /// The computed jump, as an index into FunctionBody::Statements.
   uint32_t Statement = NoStatement;
   JumpKind Kind = JumpKind::Unresolved;
-  /// Table: the value that selects the case, and where each case starts,
-  /// by that value.
+  /// A fixed successor has no index. A runtime transfer with cases keeps
+  /// the original destination for all other values of the index.
   Value Index = NoValue;
-  std::vector<va_t> Targets;
+  std::vector<JumpCase> Targets;
   /// Unresolved: why, and whether it is that the destination has none of
   /// the forms a jump table has while the frame is still in place.
   std::string Why;
@@ -111,15 +109,16 @@ bool sourcesOf(const RegisterModel &Registers, const FunctionGraph &Graph,
 /// Whether \p Largest, the largest of the values sourcesOf found, passes
 /// through what it found them to pass through unchanged.
 bool sourcesFit(uint64_t Largest, unsigned Narrowest, unsigned NarrowestSigned);
-/// Classifies the computed jumps of \p Body, the function at
-/// \p FunctionEntry, into \p Jumps, one entry for each. \p Facts, where
+/// Classifies the computed jumps of \p Body, evaluated from
+/// \p Function, into \p Jumps, one entry for each. \p Facts, where
 /// given, says what the functions it calls return. May add values to
 /// \p Values.
 void resolveComputedJumps(const BinaryImage &Image,
                           const RegisterModel &Registers,
                           const ImageNames &Names, const FunctionGraph &Graph,
                           const FunctionBody &Body, ValueGraph &Values,
-                          va_t FunctionEntry, std::vector<ResolvedJump> &Jumps,
+                          const ExploredFunction &Function,
+                          std::vector<ResolvedJump> &Jumps,
                           const CallFacts *Facts = nullptr);
 
 } // namespace fast

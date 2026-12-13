@@ -797,6 +797,28 @@ NEVERD_VIEW_ACTION(
     QT_TRANSLATE_NOOP("Actions",
                       "Show an immediate as enumeration members or flags"))
 // Windows.
+NEVERD_ACTION(WindowsLayoutReading, QT_TRANSLATE_NOOP("Actions", "Reading"), "",
+              "text_view",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Read the listing beside the function list"))
+NEVERD_ACTION(WindowsLayoutTypes, QT_TRANSLATE_NOOP("Actions", "Type editing"),
+              "", "local_types",
+              QT_TRANSLATE_NOOP(
+                  "Actions", "Bring Local Types and Type Libraries together"))
+NEVERD_ACTION(WindowsLayoutCompare,
+              QT_TRANSLATE_NOOP("Actions", "Side by side"), "", "subviews",
+              QT_TRANSLATE_NOOP(
+                  "Actions",
+                  "Compare the listing with the last code view or Hex View"))
+NEVERD_ACTION(
+    WindowsLayoutPrevious, QT_TRANSLATE_NOOP("Actions", "Previous layout"), "",
+    "back",
+    QT_TRANSLATE_NOOP("Actions",
+                      "Switch back to the previous arrangement of panes"))
+NEVERD_ACTION(WindowsLayoutSave,
+              QT_TRANSLATE_NOOP("Actions", "Save layout as…"), "", "save",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Save the current arrangement under a name"))
 NEVERD_ACTION(WindowsSaveDesktop, QT_TRANSLATE_NOOP("Actions", "&Save desktop"),
               "", "save",
               QT_TRANSLATE_NOOP("Actions", "Save the window layout"))

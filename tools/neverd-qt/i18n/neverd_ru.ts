@@ -4,6 +4,46 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Reading</source>
+        <translation>Чтение</translation>
+    </message>
+    <message>
+        <source>Read the listing beside the function list</source>
+        <translation>Показать листинг рядом со списком функций</translation>
+    </message>
+    <message>
+        <source>Type editing</source>
+        <translation>Редактирование типов</translation>
+    </message>
+    <message>
+        <source>Bring Local Types and Type Libraries together</source>
+        <translation>Сгруппировать локальные типы и библиотеки типов</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>Рядом</translation>
+    </message>
+    <message>
+        <source>Compare the listing with the last code view or Hex View</source>
+        <translation>Сравнить листинг с последним представлением кода или шестнадцатеричным представлением</translation>
+    </message>
+    <message>
+        <source>Previous layout</source>
+        <translation>Предыдущий макет</translation>
+    </message>
+    <message>
+        <source>Switch back to the previous arrangement of panes</source>
+        <translation>Вернуться к предыдущему расположению панелей</translation>
+    </message>
+    <message>
+        <source>Save layout as…</source>
+        <translation>Сохранить макет как…</translation>
+    </message>
+    <message>
+        <source>Save the current arrangement under a name</source>
+        <translation>Сохранить текущее расположение панелей под заданным именем</translation>
+    </message>
+    <message>
         <source>Inspect instruction…</source>
         <translation>Исследовать инструкцию…</translation>
     </message>
@@ -1768,6 +1808,18 @@
 <context>
     <name>Menus</name>
     <message>
+        <source>Workspace layouts</source>
+        <translation>Макеты рабочего пространства</translation>
+    </message>
+    <message>
+        <source>Rename layout</source>
+        <translation>Переименовать макет</translation>
+    </message>
+    <message>
+        <source>Delete layout</source>
+        <translation>Удалить макет</translation>
+    </message>
+    <message>
         <source>&amp;File</source>
         <translation>&amp;Файл</translation>
     </message>
@@ -2795,6 +2847,38 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::MainWindow</name>
+    <message>
+        <source>Save layout</source>
+        <translation>Сохранить макет</translation>
+    </message>
+    <message>
+        <source>Layout name:</source>
+        <translation>Имя макета:</translation>
+    </message>
+    <message>
+        <source>Replace layout “%1”?</source>
+        <translation>Заменить макет «%1»?</translation>
+    </message>
+    <message>
+        <source>Delete layout “%1”?</source>
+        <translation>Удалить макет «%1»?</translation>
+    </message>
+    <message>
+        <source>A layout with this name already exists.</source>
+        <translation>Макет с таким именем уже существует.</translation>
+    </message>
+    <message>
+        <source>Cannot read saved layouts.</source>
+        <translation>Не удаётся прочитать сохранённые макеты.</translation>
+    </message>
+    <message>
+        <source>Could not save layouts.</source>
+        <translation>Не удалось сохранить макеты.</translation>
+    </message>
+    <message>
+        <source>Could not restore the layout.</source>
+        <translation>Не удалось восстановить макет.</translation>
+    </message>
     <message>
         <source>Could not restore the layout before focus mode.</source>
         <translation>Не удалось восстановить расположение до режима фокусировки.</translation>

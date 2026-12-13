@@ -21,10 +21,12 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/lift/X86/X86HypercallEncoding.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -694,6 +696,25 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Insn.StackOut = StackTop;
       } catch (const UnliftedInstruction &Failure) {
         StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
+        // A hypercall opcode names no ABI. Keep the lifting refusal, but
+        // show the complete instruction pair of a leaf stub when the
+        // fallthrough is an immutable near return in the same function.
+        if (Image.Arch == Arch::X64 && Cur == Entry && Next < Boundary &&
+            Next < CodeEnd && Function.ExceptionEntries.empty() &&
+            (!InstructionBudget || *InstructionBudget)) {
+          const auto Bytes = readImmutableCodeBytes(Image, Cur, Size + 1);
+          if (Bytes && Bytes->back() == 0xc3) {
+            const auto Encoding =
+                x86HypercallEncoding(llvm::ArrayRef(*Bytes).drop_back());
+            if (Encoding) {
+              if (InstructionBudget)
+                --*InstructionBudget;
+              Function.Assembly = ExploredFunction::AssemblyLeaf{
+                  *Encoding == X86HypercallKind::Vmcall ? "vmcall" : "vmmcall",
+                  Next};
+            }
+          }
+        }
         if (AfterCall && Following == 0) {
           LeaveUnread(Failure.what());
           break;
@@ -1236,15 +1257,32 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
-  std::sort(Instructions.begin(), Instructions.end(),
-            [](const ExploredInstruction &A, const ExploredInstruction &B) {
-              return A.Address < B.Address;
-            });
-  // Two paths that read the same bytes as different instructions have no
-  // single listing.
-  for (size_t I = 1; I < Instructions.size(); ++I)
-    if (Instructions[I - 1].Address + Instructions[I - 1].Size >
-        Instructions[I].Address)
-      return Refuse("the instructions at " + hex(Instructions[I - 1].Address) +
-                    " and " + hex(Instructions[I].Address) + " overlap");
+  // A walk that stayed in address order needs only the overlap check.
+  const auto ByAddress = [](const ExploredInstruction &A,
+                            const ExploredInstruction &B) {
+    return A.Address < B.Address;
+  };
+  if (!std::is_sorted(Instructions.begin(), Instructions.end(), ByAddress))
+    std::sort(Instructions.begin(), Instructions.end(), ByAddress);
+  for (size_t I = 1; I < Instructions.size(); ++I) {
+    const auto &A = Instructions[I - 1];
+    const auto &B = Instructions[I];
+    const va_t End = A.Address + A.Size;
+    if (End <= B.Address)
+      continue;
+    // An x64 branch may enter immediately after a REX prefix. Both
+    // instructions must have decoded and lifted independently and must
+    // fall through to the very same instruction, not into each other.
+    if (Image.Arch == Arch::X64 && B.Address == A.Address + 1 &&
+        End == B.Address + B.Size && I + 1 < Instructions.size() &&
+        Instructions[I + 1].Address == End && !A.Calls && !B.Calls &&
+        !A.FallsIntoEntry && !B.FallsIntoEntry && A.Leaves == Transfer::None &&
+        B.Leaves == Transfer::None) {
+      const auto Bytes = readImmutableCodeBytes(Image, A.Address, A.Size);
+      if (Bytes && (Bytes->front() & 0xf0) == 0x40)
+        continue;
+    }
+    return Refuse("the instructions at " + hex(A.Address) + " and " +
+                  hex(B.Address) + " overlap");
+  }
 }

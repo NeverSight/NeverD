@@ -388,6 +388,20 @@ private:
   /// confirmed a MAP of another build; nothing when the session changed.
   void confirmMap(const QJsonObject &facts, quint64 epoch, QWidget *owner);
   void runCommand(const QString &command, const QString &argument);
+  struct Workspace {
+    QByteArray panes;
+    QString key;
+    QPointer<QWidget> focus;
+  };
+  Dock *dockForView(QWidget *view) const;
+  void closeDesktopPanes();
+  Workspace currentWorkspace() const;
+  void applyWorkspacePreset(ActionId command);
+  void restoreWorkspace(Workspace target);
+  void resetWorkspaceHistory();
+  void populateWorkspaceMenu(QMenu *menu, QAction *before);
+  void saveWorkspaceAs(const QString &rename = {});
+  void deleteWorkspace(const QString &name);
   void saveDesktop();
   void restoreDesktop();
   void resetDesktop();
@@ -494,6 +508,8 @@ private:
   QMenu *recentMenu_ = nullptr;
   QMenu *windowsMenu_ = nullptr;
   QString layoutPath_;
+  Workspace previousWorkspace_;
+  QString workspaceKey_;
   QString workbenchProgram_;
   QByteArray focusLayout_;
   QPointer<QWidget> focusReturn_;

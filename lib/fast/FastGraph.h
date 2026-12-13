@@ -25,6 +25,15 @@ namespace neverd::fast {
 
 inline constexpr uint32_t NoBlock = UINT32_MAX;
 
+/// The index is explicit because a guard may exclude interior cases.
+struct JumpCase {
+  va_t Target;
+  uint32_t Index;
+  bool operator==(const JumpCase &) const = default;
+};
+
+using JumpCases = std::pair<va_t, std::vector<JumpCase>>;
+
 struct Block {
   /// Its instructions: Count of them from First in the explored function's
   /// address-ordered list.
@@ -60,6 +69,7 @@ struct FunctionGraph {
   std::vector<Block> Blocks;
   std::vector<uint32_t> Preds;
   std::vector<uint32_t> Cases;
+  std::vector<uint32_t> CaseIndices;
   /// The reachable blocks in reverse post-order from the entry, then from
   /// each exception entry no earlier block reaches.
   std::vector<uint32_t> Order;
@@ -76,7 +86,7 @@ struct FunctionGraph {
   /// jump that has cases, its instruction address and the addresses its
   /// cases start at.
   void build(const ExploredFunction &Function,
-             llvm::ArrayRef<std::pair<va_t, std::vector<va_t>>> CaseTargets);
+             llvm::ArrayRef<JumpCases> CaseTargets);
 
   /// The order an evaluation reads the blocks in, each after its
   /// predecessors but for those whose edges close loops.

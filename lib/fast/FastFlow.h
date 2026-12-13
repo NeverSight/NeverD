@@ -217,9 +217,11 @@ public:
       Visit(S.A);
       break;
     case StatementKind::ComputedJump:
-      if (S.Jump == JumpKind::Table) {
-        Visit(S.B);
-        break;
+      if (S.Jump == JumpKind::Table || S.Jump == JumpKind::Runtime) {
+        if (S.B != NoValue)
+          Visit(S.B);
+        if (S.Jump == JumpKind::Table)
+          break;
       }
       if (S.A != NoValue)
         Visit(S.A);

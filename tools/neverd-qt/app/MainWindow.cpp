@@ -914,8 +914,7 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
         const auto path = singleLineDisplayText(QDir::toNativeSeparators(file))
                               .replace(QLatin1Char('\t'), QLatin1Char(' '));
         auto label = menu->fontMetrics().elidedText(
-            path, Qt::ElideLeft,
-            ::neverd::limits::gui_config::kRecentMenuPathWidth);
+            path, Qt::ElideLeft, ::neverd::limits::gui_config::kMenuLabelWidth);
         label.replace(QLatin1Char('&'), QStringLiteral("&&"));
         auto *action = new QAction(
             icon(QStringLiteral("file")),
@@ -953,6 +952,10 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
       for (auto *toolbar : findChildren<QToolBar *>())
         menu->addAction(toolbar->toggleViewAction());
     });
+  } else if (name == QLatin1String("NamedLayouts")) {
+    auto *before = menu->addSeparator();
+    connect(menu, &QMenu::aboutToShow, this,
+            [this, menu, before] { populateWorkspaceMenu(menu, before); });
   } else if (name == QLatin1String("OpenWindows")) {
     windowsMenu_ = menu;
     connect(menu, &QMenu::aboutToShow, this, [this, menu] {
@@ -2789,6 +2792,12 @@ void MainWindow::connectActions() {
   on(ActionId::OptionsCancel, [this] { session_.cancelReads(); });
   on(ActionId::OptionsRestartWorker, [this] { session_.restart(); });
 
+  for (auto id : {ActionId::WindowsLayoutReading, ActionId::WindowsLayoutTypes,
+                  ActionId::WindowsLayoutCompare})
+    on(id, [this, id] { applyWorkspacePreset(id); });
+  on(ActionId::WindowsLayoutPrevious,
+     [this] { restoreWorkspace(previousWorkspace_); });
+  on(ActionId::WindowsLayoutSave, [this] { saveWorkspaceAs(); });
   on(ActionId::WindowsSaveDesktop, [this] { saveDesktop(); });
   on(ActionId::WindowsLoadDesktop, [this] { restoreDesktop(); });
   on(ActionId::WindowsResetDesktop, [this] { resetDesktop(); });
@@ -3031,6 +3040,9 @@ void MainWindow::updateActions() {
                         name == QLatin1String("ViewConnections");
     states[index] = always || loaded;
   }
+  enable(ActionId::WindowsLayoutTypes, loaded);
+  enable(ActionId::WindowsLayoutCompare, loaded);
+  enable(ActionId::WindowsLayoutPrevious, !previousWorkspace_.panes.isEmpty());
   enable(ActionId::ViewFocusMode, !focusLayout_.isEmpty() || loaded);
   enable(ActionId::ViewUnwindInfo,
          location && !focusedCodeView() && session_.reportsUnwindFrames());
@@ -6613,10 +6625,7 @@ void MainWindow::toggleFocusMode() {
     action->setChecked(false);
     return;
   }
-  Dock *assembly = nullptr;
-  for (auto *dock : std::as_const(docks_))
-    if (dock->widget() == disassembly_)
-      assembly = dock;
+  auto *assembly = dockForView(disassembly_);
   if (!assembly) {
     action->setChecked(false);
     return;
@@ -6736,6 +6745,99 @@ void MainWindow::leaveFocusMode() {
   }
 }
 
+MainWindow::Dock *MainWindow::dockForView(QWidget *view) const {
+  for (auto *dock : docks_)
+    if (dock->widget() == view)
+      return dock;
+  return nullptr;
+}
+
+MainWindow::Workspace MainWindow::currentWorkspace() const {
+  // Focus mode is temporary, including when saving from its floating toolbar.
+  if (!focusLayout_.isEmpty())
+    return {focusLayout_, workspaceKey_, focusReturn_};
+  return {KDDockWidgets::LayoutSaver().serializeLayout(), workspaceKey_,
+          commandFocusWidget()};
+}
+
+void MainWindow::resetWorkspaceHistory() {
+  previousWorkspace_ = {};
+  workspaceKey_.clear();
+  actions_.action(ActionId::WindowsLayoutPrevious)->setEnabled(false);
+}
+
+void MainWindow::closeDesktopPanes() {
+  defaultSizesPending_ = false;
+  // Keep the views (and their documents) alive. A pane made after the target
+  // snapshot would otherwise be left in a floating window on restore.
+  for (auto *dock : std::as_const(docks_))
+    dock->forceClose();
+}
+
+void MainWindow::applyWorkspacePreset(ActionId command) {
+  leaveFocusMode();
+  auto *listing = disassembly_;
+  auto *assembly = dockForView(listing);
+  if (!assembly)
+    return;
+  auto *partner = tabCodeView_ && tabCodeView_->text()->function()
+                      ? dockForView(tabCodeView_)
+                      : docks_.value(HexDock);
+  previousWorkspace_ = currentWorkspace();
+  closeDesktopPanes();
+  addDockWidget(assembly, KDDockWidgets::Location_OnTop);
+  if (command == ActionId::WindowsLayoutCompare) {
+    addDockWidget(partner, KDDockWidgets::Location_OnRight, assembly,
+                  InitialOption(QSize(width() / 2, 0)));
+  } else if (command == ActionId::WindowsLayoutReading) {
+    addDockWidget(docks_.value(FunctionsDock), KDDockWidgets::Location_OnLeft);
+    applyDefaultSizes();
+  } else {
+    assembly->addDockWidgetAsTab(
+        dockNamed(QString::fromLatin1(TypeLibrariesDock)));
+    auto *types = dockNamed(QString::fromLatin1(LocalTypesDock));
+    assembly->addDockWidgetAsTab(types);
+    types->setAsCurrentTab();
+  }
+  // Closing an extra listing transfers the active view to View-A.
+  disassembly_ = listing;
+  overview_->setGraph(listing->graph());
+  if (command == ActionId::WindowsLayoutTypes)
+    localTypes_->focusFilter();
+  else
+    listing->focusContent();
+  workspaceKey_ = actions_.action(command)->objectName();
+  updateActions();
+}
+
+void MainWindow::restoreWorkspace(Workspace target) {
+  leaveFocusMode();
+  const auto current = currentWorkspace();
+  closeDesktopPanes();
+  if (KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
+          .restoreLayout(target.panes)) {
+    previousWorkspace_ = current;
+    workspaceKey_ = target.key;
+  } else {
+    closeDesktopPanes();
+    KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
+        .restoreLayout(current.panes);
+    target = current;
+    QMessageBox::warning(
+        this, actions_.menu(QStringLiteral("WorkspaceLayouts"))->title(),
+        tr("Could not restore the layout."));
+  }
+  closeTransientDocks(false);
+  if (target.focus && target.focus->isVisible()) {
+    target.focus->window()->raise();
+    target.focus->window()->activateWindow();
+    target.focus->setFocus();
+  } else if (disassembly_->isVisible()) {
+    disassembly_->focusContent();
+  }
+  updateActions();
+}
+
 void MainWindow::saveDesktop() {
   KDDockWidgets::LayoutSaver().saveToFile(layoutPath());
   output_->append(tr("Desktop saved"), 0);
@@ -6743,6 +6845,7 @@ void MainWindow::saveDesktop() {
 
 void MainWindow::restoreDesktop() {
   leaveFocusMode();
+  resetWorkspaceHistory();
   if (!KDDockWidgets::LayoutSaver().restoreFromFile(layoutPath()))
     output_->append(tr("No saved desktop"), 1);
   closeTransientDocks(false);
@@ -6750,16 +6853,18 @@ void MainWindow::restoreDesktop() {
 
 void MainWindow::resetDesktop() {
   leaveFocusMode();
-  for (auto *dock : std::as_const(docks_))
-    dock->forceClose();
+  resetWorkspaceHistory();
+  closeDesktopPanes();
   applyDefaultLayout();
 }
 
 void MainWindow::closeTransientDocks(bool discardContents) {
   if (discardContents || plugins_->jobs().jobs().isEmpty())
     docks_.value(QStringLiteral("analysisPlugins"))->forceClose();
-  if (discardContents)
+  if (discardContents) {
     leaveFocusMode();
+    resetWorkspaceHistory();
+  }
   for (auto *dock : std::as_const(codeDocks_)) {
     auto *text = static_cast<CodeView *>(dock->widget())->text();
     if (discardContents || !text->function()) {
@@ -6900,9 +7005,7 @@ QHash<QString, QByteArray> MainWindow::projectState() const {
   state.insert(QString::fromLatin1(ProjectDatabase::BookmarksState),
                QJsonDocument(bookmarks_).toJson(QJsonDocument::Compact));
   state.insert(QString::fromLatin1(ProjectDatabase::DesktopState),
-               focusLayout_.isEmpty()
-                   ? KDDockWidgets::LayoutSaver().serializeLayout()
-                   : focusLayout_);
+               currentWorkspace().panes);
   state.insert(
       QString::fromLatin1(ProjectDatabase::PathfinderState),
       QJsonDocument(pathfinder_ ? pathfinder_->state() : pathfinderState_)

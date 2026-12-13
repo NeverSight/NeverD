@@ -3154,12 +3154,24 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
 bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
   const Block &G = Graph->Blocks[X];
   const llvm::ArrayRef<uint32_t> Cases = Graph->cases(G);
+  if (End.B == NoValue && Cases.size() == 1) {
+    const uint32_t To = Cases.front();
+    return arm(armOf(X, To, Next), X, To, Next);
+  }
   if (!Dry) {
     mark(End.Address);
     indent();
     Out->append("switch (");
     operand(End.B, PrecLowest, Need::Number);
     Out->append(") {\n");
+    if (End.Jump == JumpKind::Runtime) {
+      indent();
+      Out->append("default:\n");
+      indent();
+      Out->append("    goto *");
+      value(End.A, PrecUnary);
+      Out->append("; // runtime target, not followed\n");
+    }
     UseAssigned = false;
     Assigned.clear();
   }
@@ -3179,7 +3191,7 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
         if (Cases[J] == To) {
           indent();
           Out->append("case ");
-          decimal(J);
+          decimal(Graph->CaseIndices[G.FirstCase + J]);
           Out->append(":\n");
         }
     ++Level;
@@ -3242,7 +3254,8 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     }
     if (End && End->Kind == StatementKind::Branch)
       return branch(X, *End, Next);
-    if (End && End->Jump == JumpKind::Table)
+    if (End && (End->Jump == JumpKind::Table ||
+                (End->Jump == JumpKind::Runtime && G.CaseCount)))
       return table(X, *End, Next);
     if (!Dry) {
       UseAssigned = false;
@@ -3270,7 +3283,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append("g_");
             hex(End->Target);
           }
-          Out->append("; // computed jump\n");
+          Out->append("; // runtime target, not followed\n");
         }
       }
       return false;
@@ -4457,6 +4470,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // does.
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
+  bool Unprototyped = false;
   if (const CalleeFacts *Known =
           Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
     Variadic = Known->Variadic;
@@ -4471,6 +4485,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     // A prototype says all it takes, whatever else its body reads.
     if (Known->Declared)
       Takes = Known->Arguments;
+  } else if (Fl.facts()) {
+    // A listing without a closed summary can show register reads, but
+    // callers were given no fixed prototype for this entry.
+    Unprototyped = true;
+    Takes = {};
   }
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
@@ -4513,6 +4532,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();
+  if (Unprototyped)
+    Text.append(
+        "    // Prototype unknown. Incoming registers are shown directly.\n");
   if (Protected)
     Text.append("    // Its stack protector is left out: the guard kept in "
                 "the frame and the\n    // check of it before returning.\n");
