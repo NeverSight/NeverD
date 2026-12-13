@@ -37,6 +37,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QGraphicsView>
+#include <QHeaderView>
 #include <QImage>
 #include <QJsonDocument>
 #include <QLabel>
@@ -415,6 +416,36 @@ raise SystemExit(run(handler))
     auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
     QVERIFY(list);
     QCOMPARE(list->topLevelItemCount(), 1);
+    auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
+    auto *details = manager.findChild<QPlainTextEdit *>("pluginManagerDetails");
+    auto *remove = manager.findChild<QPushButton *>("pluginManagerUninstall");
+    auto *location = manager.findChild<QPushButton *>("pluginManagerLocation");
+    auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
+    auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
+    QVERIFY(filter && details && remove && location && toggle && retry);
+    for (auto *button : {toggle, retry, remove, location}) {
+      QVERIFY(button->isFlat());
+      QVERIFY(!button->icon().isNull());
+    }
+    QVERIFY(!list->header()->stretchLastSection());
+    const auto initial = details->toPlainText();
+    QVERIFY(initial.contains(manifest));
+    QVERIFY(initial.contains("workbench-explorer"));
+    QVERIFY(initial.contains("Enabled on startup: Yes"));
+    QVERIFY(initial.contains("Activation: Active"));
+    QVERIFY(remove->isEnabled() && location->isEnabled() &&
+            toggle->isEnabled());
+    filter->setText("no_such_plugin_123");
+    QVERIFY(list->topLevelItem(0)->isHidden());
+    QVERIFY(details->toPlainText().isEmpty());
+    QVERIFY(!remove->isEnabled() && !location->isEnabled() &&
+            !toggle->isEnabled() && !retry->isEnabled());
+    filter->clear();
+    QVERIFY(!list->topLevelItem(0)->isHidden());
+    QCOMPARE(details->toPlainText(), initial);
+    QVERIFY(remove->isEnabled() && location->isEnabled() &&
+            toggle->isEnabled());
+    QVERIFY(filter->isClearButtonEnabled());
     const auto old = pane.jobs().actionBinding("workbench-explorer", "report");
     neverd::plugin::Diagnostic diagnostic;
     QVERIFY(pane.jobs().catalog().setEnabled("workbench-explorer", false,
@@ -422,11 +453,12 @@ raise SystemExit(run(handler))
     QTRY_VERIFY(!pane.jobs().retiring("workbench-explorer"));
     QCOMPARE(list->topLevelItem(0)->text(2), QStringLiteral("No"));
     QCOMPARE(list->topLevelItem(0)->text(3), QStringLiteral("Inactive"));
+    QVERIFY(details->toPlainText().contains("Enabled on startup: No"));
+    QVERIFY(details->toPlainText().contains("Activation: Inactive"));
     QVERIFY(!QSettings()
                  .value("guiPlugins/enabled/workbench-explorer", true)
                  .toBool());
-    auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
-    QVERIFY(toggle && toggle->isEnabled());
+    QVERIFY(toggle->isEnabled());
     toggle->click();
     QCOMPARE(list->topLevelItem(0)->text(2), QStringLiteral("Yes"));
     const auto replacement =

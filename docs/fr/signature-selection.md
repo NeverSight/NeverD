@@ -8,6 +8,8 @@
 
 `neverd sigs INPUT --auto --sig-base signatures` choisit les fichiers de motifs avant d’ouvrir, d’analyser ou de mapper leurs entrées de cache. Le SDK et la GUI utilisent la même sélection `SignatureDB`. Les chargements explicites avec `--sig-file` et `--sig-dir` conservent le contenu choisi par l’appelant. La sélection d’un répertoire couvre les motifs `.pat` ordinaires et les motifs NeverD `.npat`, qui partagent les mêmes noms de bibliothèque et les mêmes parties numérotées. Les fichiers `.npat` portent des contraintes de contexte explicites que les anciens lecteurs ignorent ; ils conservent donc les paquets ordinaires.
 
+L’option de chargement automatique de l’interface utilise uniquement `signature/` à côté de l’exécutable. En ligne de commande, `--auto` privilégie ce dossier et accepte encore `signatures/`. `--sig-base` est prioritaire. Les noyaux Linux reconnus utilisent `linux-kernel`. Décompressez d’abord les images de démarrage x86 compressées.
+
 ## Étapes de sélection
 
 1. Le format de l’image, l’architecture et la largeur des pointeurs désignent le répertoire d’arborescence existant `pe`, `elf` ou `macho`.

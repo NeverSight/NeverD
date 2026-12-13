@@ -361,35 +361,55 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     // One member of a call's result is part of the bit pattern the call
     // returned. As for a scalar result, the arguments need their own proof.
     if (llvm::isa<llvm::ExtractValueInst, llvm::ExtractElementInst>(Inst)) {
-      const auto *Call = llvm::dyn_cast<llvm::CallInst>(Inst->getOperand(0));
-      if (!Call || Call->hasOperandBundles() ||
-          Call->getCallingConv() != llvm::CallingConv::C)
-        return false;
       if (const auto *Index = llvm::dyn_cast<llvm::ExtractElementInst>(Inst);
           Index && !llvm::isa<llvm::ConstantInt>(Index->getIndexOperand()))
         return false;
-      if (const auto *Callee = Call->getCalledFunction();
-          Callee && Callee->isIntrinsic())
-        switch (Callee->getIntrinsicID()) {
-        case llvm::Intrinsic::sadd_with_overflow:
-        case llvm::Intrinsic::uadd_with_overflow:
-        case llvm::Intrinsic::ssub_with_overflow:
-        case llvm::Intrinsic::usub_with_overflow:
-        case llvm::Intrinsic::smul_with_overflow:
-        case llvm::Intrinsic::umul_with_overflow:
-          break;
-        default:
+      const auto AddResult = [&](const llvm::Value *Producer) {
+        const auto *Call = llvm::dyn_cast<llvm::CallInst>(Producer);
+        if (!Call || Call->hasOperandBundles() ||
+            Call->getCallingConv() != llvm::CallingConv::C ||
+            Work.size() > Budget || Call->arg_size() > Budget - Work.size())
           return false;
+        if (const auto *Callee = Call->getCalledFunction();
+            Callee && Callee->isIntrinsic())
+          switch (Callee->getIntrinsicID()) {
+          case llvm::Intrinsic::sadd_with_overflow:
+          case llvm::Intrinsic::uadd_with_overflow:
+          case llvm::Intrinsic::ssub_with_overflow:
+          case llvm::Intrinsic::usub_with_overflow:
+          case llvm::Intrinsic::smul_with_overflow:
+          case llvm::Intrinsic::umul_with_overflow:
+            break;
+          default:
+            return false;
+          }
+        for (const auto &Argument : Call->args()) {
+          Users[Argument].push_back(Value);
+          Work.push_back(Argument);
         }
+        if (!Call->getCalledFunction() && !Call->isInlineAsm()) {
+          Users[Call->getCalledOperand()].push_back(Value);
+          Work.push_back(Call->getCalledOperand());
+        }
+        return true;
+      };
+      // A scalar extract can sink below a merge of aggregate calls. Check
+      // each reaching producer and its operands under the same work budget;
+      // the PHI copies a result, it never executes the call again.
+      const auto *Source = Inst->getOperand(0);
+      if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(Source)) {
+        if (!llvm::isa<llvm::ExtractValueInst>(Inst) ||
+            !Phi->getNumIncomingValues() ||
+            Phi->getNumIncomingValues() > Budget)
+          return false;
+        Budget -= Phi->getNumIncomingValues();
+        for (const auto &Incoming : Phi->incoming_values())
+          if (!AddResult(Incoming.get()))
+            return false;
+      } else if (!AddResult(Source)) {
+        return false;
+      }
       Anchors.push_back(Value);
-      for (const auto &Argument : Call->args()) {
-        Users[Argument].push_back(Value);
-        Work.push_back(Argument);
-      }
-      if (!Call->getCalledFunction() && !Call->isInlineAsm()) {
-        Users[Call->getCalledOperand()].push_back(Value);
-        Work.push_back(Call->getCalledOperand());
-      }
       continue;
     }
     if (Inst->getOpcode() == llvm::Instruction::SDiv ||
@@ -4666,27 +4686,46 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
 
   auto IID = Callee->getIntrinsicID();
-  if (IID == llvm::Intrinsic::x86_fxsave ||
+  // LLVM carries the requested state bitmap as (EDX, EAX), in that
+  // order. Keep it on the single hardware snapshot, not a second access.
+  const bool MaskedSnapshot = IID == llvm::Intrinsic::x86_xsave ||
+                              IID == llvm::Intrinsic::x86_xsave64 ||
+                              IID == llvm::Intrinsic::x86_xsavec ||
+                              IID == llvm::Intrinsic::x86_xsavec64 ||
+                              IID == llvm::Intrinsic::x86_xsaveopt ||
+                              IID == llvm::Intrinsic::x86_xsaveopt64 ||
+                              IID == llvm::Intrinsic::x86_xsaves ||
+                              IID == llvm::Intrinsic::x86_xsaves64 ||
+                              IID == llvm::Intrinsic::x86_xrstor ||
+                              IID == llvm::Intrinsic::x86_xrstor64 ||
+                              IID == llvm::Intrinsic::x86_xrstors ||
+                              IID == llvm::Intrinsic::x86_xrstors64;
+  if (MaskedSnapshot || IID == llvm::Intrinsic::x86_fxsave ||
       IID == llvm::Intrinsic::x86_fxsave64 ||
       IID == llvm::Intrinsic::x86_fxrstor ||
       IID == llvm::Intrinsic::x86_fxrstor64) {
+    // Only the closed set of non-overloaded intrinsic IDs above has a
+    // suffix equal to the assembler mnemonic.
+    const auto Mnemonic = llvm::Intrinsic::getName(IID).drop_front(
+        llvm::StringRef("llvm.x86.").size());
     if ((Opts.TheArch != Arch::X86 && Opts.TheArch != Arch::X64) ||
-        Call.arg_size() != 1 || !Call.getType()->isVoidTy() ||
+        Call.arg_size() != (MaskedSnapshot ? 3u : 1u) ||
+        !Call.getType()->isVoidTy() ||
         !Call.getArgOperand(0)->getType()->isPointerTy() ||
         Call.getArgOperand(0)->getType()->getPointerAddressSpace() != 0 ||
-        ((IID == llvm::Intrinsic::x86_fxsave64 ||
-          IID == llvm::Intrinsic::x86_fxrstor64) &&
-         Opts.TheArch != Arch::X64))
+        (MaskedSnapshot &&
+         (!Call.getArgOperand(1)->getType()->isIntegerTy(32) ||
+          !Call.getArgOperand(2)->getType()->isIntegerTy(32))) ||
+        (Mnemonic.ends_with("64") && Opts.TheArch != Arch::X64))
       throw std::runtime_error("invalid x86 FP snapshot C contract");
-    const bool Restore = IID == llvm::Intrinsic::x86_fxrstor ||
-                         IID == llvm::Intrinsic::x86_fxrstor64;
-    const char *Mnemonic = IID == llvm::Intrinsic::x86_fxsave     ? "fxsave"
-                           : IID == llvm::Intrinsic::x86_fxsave64 ? "fxsave64"
-                           : IID == llvm::Intrinsic::x86_fxrstor  ? "fxrstor"
-                                                                  : "fxrstor64";
+    const bool Restore = Mnemonic.contains("rstor");
     emitIndent(Indent);
-    OS << "__asm__ volatile(\"" << Mnemonic << " (%0)\" :: \"r\"("
-       << valueStr(Call.getArgOperand(0)) << ") : \"memory\"";
+    OS << "__asm__ volatile(\"" << Mnemonic << " (%0)\" :: \"r\"((uintptr_t)("
+       << valueStr(Call.getArgOperand(0)) << "))";
+    if (MaskedSnapshot)
+      OS << ", \"a\"((uint32_t)(" << valueStr(Call.getArgOperand(2))
+         << ")), \"d\"((uint32_t)(" << valueStr(Call.getArgOperand(1)) << "))";
+    OS << " : \"memory\"";
     if (Restore) {
       OS << ", \"st\", \"st(1)\", \"st(2)\", \"st(3)\", \"st(4)\", \"st(5)\", "
             "\"st(6)\", \"st(7)\"";
@@ -9327,6 +9366,7 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
     std::string Temp;
   };
   std::vector<PhiCopy> Copies;
+  std::vector<PhiCopy> QueryCopies;
   std::map<const llvm::Value *, std::string> EdgeImmediates;
   const bool SinglePredecessor = To->getSinglePredecessor() != nullptr;
   const bool MaterializeEdge =
@@ -9348,6 +9388,17 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
         EdgeImmediates.emplace(Phi, *Imm);
     if (phiIncomingIsPrinted(Phi, Incoming, MaterializeEdge)) {
       const std::string Destination = getName(Phi);
+      if (Analysis.IntrinsicStructVals.count(Phi)) {
+        // Only checked direct queries can feed these arrays. Publish
+        // them after scalar RHSs, which can read the old array on a loop.
+        QueryCopies.push_back({Phi,
+                               Incoming,
+                               Phi->getType(),
+                               getName(Incoming),
+                               Destination,
+                               {}});
+        continue;
+      }
       if (auto Flag = DeferredUnknownFlags.find(Phi);
           Flag != DeferredUnknownFlags.end()) {
         const auto [RHS, Available] = deferredIncomingText(*Phi, Incoming);
@@ -9371,6 +9422,9 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
     KnownImmediates.erase(&Phi);
   for (const auto &[Phi, Immediate] : EdgeImmediates)
     KnownImmediates[Phi] = Immediate;
+  if (!QueryCopies.empty())
+    Copies.insert(Copies.end(), std::make_move_iterator(QueryCopies.begin()),
+                  std::make_move_iterator(QueryCopies.end()));
   if (Copies.empty())
     return;
 
@@ -9418,6 +9472,11 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
   const int CopyIndent = Indent + (HasTemps ? 1 : 0);
   const auto WriteCopy = [&](const PhiCopy &Copy) {
     emitIndent(CopyIndent);
+    if (Copy.Phi && Analysis.IntrinsicStructVals.count(Copy.Phi)) {
+      OS << "__builtin_memcpy(" << Copy.Destination << ", " << Copy.RHS
+         << ", sizeof(" << Copy.Destination << "));\n";
+      return;
+    }
     if (Copy.Phi && Copy.Phi == Declare && !HasTemps && Indent == 1) {
       ScopedScalarNames.insert(Copy.Destination);
       OS << typeToCLLVM(Copy.Phi->getType()) << " " << Copy.Destination << " = "

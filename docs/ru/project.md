@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center">
 
@@ -149,7 +149,7 @@ cmake --build build
 | `build/bin/libneverd.*` | Разделяемая библиотека движка |
 | `build/bin/sdk/` | Каноничный корневой каталог заголовков C SDK; сохраняйте иерархию `neverd/sdk/`, как в `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Типизированный пакет плагинов Python и примеры |
-| `build/bin/signatures/` | Входящие в комплект библиотеки сигнатур |
+| `build/bin/signature/` | Входящие в комплект библиотеки сигнатур |
 | `build/bin/neverd-bench` | Стенд для бенчмарков (замеры в JSON) |
 | `build/bin/neverd-sigmaker` | Генератор `.pat` из статических библиотек |
 

@@ -3,6 +3,77 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM32 path checks and native ARM exceptions (2026-12-13)
+
+The 394 guarded reads in the 68-input comparison now number 175 in
+HighC and 116 in LLVM C. The same functions and signatures remain.
+Check the data store, validity byte, branch and payload read separately.
+Of 226 original ELF sites, a Boolean CFG walk excluded 189 invalid arms
+and a signed-subtraction or short-circuit proof excluded nine more.
+In two pairs of reads the earlier invalid read stopped execution before
+the later one. At 26 sites the old C took the invalid arm under controlled
+external results. Replaying each case and its control against the original
+ARM instructions matched the new source on all 52 observed paths.
+
+The 168 PE sites comprised 80 CRT continuations past a terminating UDF,
+48 failure reports bypassed by the expected xcpt4 counts, and 40 xframe
+callback arguments. A callback following a normal return could see a
+clobbered R1. One following a handler could see a defined R1. Neither
+establishes an extra parameter on every incoming edge. All 40 excess
+reads disappeared. The Thumb checks execute original instructions with
+modeled callback and exception outcomes. The remaining 128 PE guards
+still protect paths outside the checked contracts.
+
+Use the observe-arm-seh job of windows-alignment-oracle.yml for native
+execution. It checks the pinned original programs, including the companion
+DLL, in eight MSVC configurations. The Windows ARM64 runs in NeverD
+49108610635 and gmh5225/test_mac_intel 49111258167 each passed all
+24 processes. Each xcpt4 run passed 87 cases and skipped 58, 61 and
+62 as the source specifies. On Windows 10.0.26200 the hosted system
+reported ARM32 unavailable and refused to start the ARM32 probe with
+WinError 216. Native ARM32 dispatch remains open. Run
+scripts/check_windows_arm_seh.py with --require-arm32 on a capable host.
+
+Across 384 Windows images with and without optimization, all 336
+non-ARM32 images kept byte-identical C in both views. The existing
+non-ARM32 LLVM C diagnostics and omissions remain outside this change.
+
+## ARM32 source values and guarded reads (2026-12-12)
+
+The 68 ARM inputs at the previous checkpoint had 330 unconditional
+diagnostics and 565 guarded reads in the two C views. Across the series
+ending at `0d798cb9b8`, 142 HighC values, 16 HighC results after a throw
+and 172 LLVM C values no longer require unconditional diagnostics. All
+11,191 HighC and 9,370 LLVM C definitions in this comparison remain.
+
+Check the frame from the original parent prologue. The GS helper may
+allocate one word even when the body also calls `__jump_unwind`. The
+unwind convention already counts that word in the distance from the body
+SP to the establisher frame. Omitting the allocation shifted four xcpt4
+frames by four bytes. Eight nested callbacks now match Thumb execution
+on their ordinary paths in both views at O0 and O2, including aliased
+pointers. Native Windows exception dispatch remains untested.
+
+A saved argument can be padding only after checking the local loads,
+forwarded arguments, handler accesses and any code borrowing the slot.
+Keep an explicit argument. A masked index needs a reload after the
+store of the mask. On a split edge to a join, follow the exact low result
+SSA name. A register match alone does not identify the high word.
+
+For each guarded use, check that the flag is initialized and that a true
+flag has a corresponding write since invalidation. Check the branch to
+the trap as well. This exposed three Lua auxsort exits that always took
+the invalid arm. Of the original guards, 171 disappeared and 214 HighC
+and 180 LLVM C guards remain. These checks establish the read protocol
+in the emitted CFG. They do not prove native reachability of every
+exceptional edge. Keep fault instructions and dispatch defaults separate.
+
+Against `ef525fc286` on the 384 Windows fixtures, both with and without
+optimization, neither C route lost a definition or added an omission.
+The 48 ARM32 fixtures have 64 guarded reads in HighC and 104 in LLVM C.
+The LLVM C outputs of the other 336 files were byte-identical. The
+existing 66 omission notes in those files are outside this ARM32 fix.
+
 ## Windows ARM32 handler inputs and nested scopes (2026-12-12)
 
 In source views a unique parent and a proved offset from its frame can

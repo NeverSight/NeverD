@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center">
 
@@ -149,7 +149,7 @@ La première configuration compile le fork LLVM en local, ce qui prend souvent 3
 | `build/bin/libneverd.*` | Bibliothèque partagée du moteur |
 | `build/bin/sdk/` | Racine d’inclusion canonique du SDK C ; conservez la hiérarchie `neverd/sdk/`, comme dans `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Paquet de plugins Python typé et exemples |
-| `build/bin/signatures/` | Bibliothèques de signatures fournies |
+| `build/bin/signature/` | Bibliothèques de signatures fournies |
 | `build/bin/neverd-bench` | Banc d’essai de performances (mesures au format JSON) |
 | `build/bin/neverd-sigmaker` | Générateur de `.pat` à partir de bibliothèques statiques |
 

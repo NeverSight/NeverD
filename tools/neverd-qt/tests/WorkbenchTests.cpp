@@ -123,6 +123,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QSysInfo>
@@ -150,6 +151,7 @@
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
 #include <limits>
 #include <memory>
+#include <utility>
 
 using namespace neverd::gui;
 
@@ -2984,27 +2986,19 @@ private slots:
                  std::optional<Address>(Base + 0x163));
   }
 
-  void emptyListingOffersTheWorkbenchActionsUntilOpen() {
-    QTemporaryDir directory;
+  void emptyListingKeepsTheWorkbenchCommandsOutsideTheCanvas() {
     Workbench bench;
-    auto *start = bench.window->disassembly()
-                      ->listing()
-                      ->viewport()
-                      ->findChild<QWidget *>("workbenchStart");
-    QVERIFY(start);
-    QTRY_VERIFY(start->isVisible());
-    QToolButton *shortcuts = nullptr;
-    for (auto *button : start->findChildren<QToolButton *>())
-      if (button->defaultAction() == bench.action(ActionId::OptionsShortcuts))
-        shortcuts = button;
-    QVERIFY(shortcuts && shortcuts->isVisible());
-    QTest::mouseClick(shortcuts, Qt::LeftButton);
+    auto *viewport = bench.window->disassembly()->listing()->viewport();
+    QTRY_VERIFY(viewport->isVisible());
+    // After Quick Start, the listing itself should receive the next click.
+    QVERIFY(!viewport->childAt(viewport->rect().center()));
+    for (auto id : {ActionId::FileOpen, ActionId::FileQuickStart,
+                    ActionId::OptionsPalette, ActionId::OptionsShortcuts,
+                    ActionId::HelpContents})
+      QVERIFY(bench.action(id)->isEnabled());
+    bench.action(ActionId::OptionsShortcuts)->trigger();
     QTRY_VERIFY(visibleDialog("shortcutsDialog"));
     visibleDialog("shortcutsDialog")->reject();
-    LoadDialogAcceptor loads;
-    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
-    QVERIFY(start->isHidden());
   }
 
   void filterButtonAndKeysShareOneFilter() {
@@ -3587,6 +3581,7 @@ private slots:
       auto *filter = dialog->findChild<QLineEdit *>("shortcutsFilter");
       auto *tree = dialog->findChild<QTreeWidget *>("shortcutsList");
       QVERIFY(filter && tree);
+      QVERIFY(!tree->header()->stretchLastSection());
       QVERIFY(tree->topLevelItemCount() > int(ActionId::Count));
       const auto entryKey =
           QKeySequence(Qt::CTRL | Qt::Key_E).toString(QKeySequence::NativeText);
@@ -3618,10 +3613,38 @@ private slots:
       bool foundUnassigned = false;
       for (int row = 0; row < tree->topLevelItemCount(); ++row) {
         auto *item = tree->topLevelItem(row);
-        if (!item->isHidden() && item->text(0) == "Exports")
+        if (!item->isHidden() && item->text(0) == "Exports") {
+          QCOMPARE(item->toolTip(1), QStringLiteral("Unassigned"));
           foundUnassigned = item->text(1) == "Unassigned";
+        }
       }
       QVERIFY(foundUnassigned);
+      auto *assigned = dialog->findChild<QCheckBox *>("shortcutsAssignedOnly");
+      auto *count = dialog->findChild<QLabel *>("shortcutsCount");
+      QVERIFY(assigned && count && !assigned->isChecked());
+      const int total = tree->topLevelItemCount();
+      const auto visible = [tree] {
+        int n = 0;
+        for (int row = 0; row < tree->topLevelItemCount(); ++row)
+          n += !tree->topLevelItem(row)->isHidden();
+        return n;
+      };
+      filter->setText("Unassigned");
+      const int unassigned = visible();
+      QVERIFY(unassigned > 0 && unassigned < total);
+      assigned->click();
+      QCOMPARE(visible(), 0);
+      QCOMPARE(filter->text(), QStringLiteral("Unassigned"));
+      QCOMPARE(count->text(), QStringLiteral("0 / %1").arg(total));
+      filter->clear();
+      QCOMPARE(visible(), total - unassigned);
+      filter->setText("Functions Ctrl+E");
+      QCOMPARE(visible(), 1);
+      QCOMPARE(count->text(), QStringLiteral("1 / %1").arg(total));
+      assigned->click();
+      QCOMPARE(filter->text(), QStringLiteral("Functions Ctrl+E"));
+      filter->clear();
+      QCOMPARE(visible(), total);
       for (const auto &query : {QStringLiteral(";"), QStringLiteral("/")}) {
         filter->setText(query);
         int matches = 0;
@@ -6056,6 +6079,57 @@ private slots:
   }
 #endif
 
+  void bundledSignaturesAreOptIn() {
+    const QScopeGuard forget(
+        [] { QSettings().remove(settings::AutoSignatures); });
+    Workbench bench;
+    const auto choose = [&](bool enabled, bool save) {
+      bool found = false;
+      bool checked = false;
+      QObject scope;
+      QTimer::singleShot(0, &scope, [&] {
+        auto *dialog =
+            qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+          return;
+        if (auto *box =
+                dialog->findChild<QCheckBox *>("optionsAutoSignatures")) {
+          found = true;
+          checked = box->isChecked();
+          box->setChecked(enabled);
+        }
+        dialog->done(save ? QDialog::Accepted : QDialog::Rejected);
+      });
+      bench.action(ActionId::OptionsGeneral)->trigger();
+      return std::make_pair(found, checked);
+    };
+    const auto input =
+        writeFixture(bench.layout, QStringLiteral("signatures.bin"));
+    bench.session.open(input);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QVERIFY(!bench.session.metadata().contains("signature_matches"));
+    QCOMPARE(choose(true, true), std::make_pair(true, false));
+    QVERIFY(QSettings().value(settings::AutoSignatures).toBool());
+    QCOMPARE(choose(false, false), std::make_pair(true, true));
+    QVERIFY(QSettings().value(settings::AutoSignatures).toBool());
+    QSignalSpy opened(&bench.session, &Session::opened);
+    bench.session.open(input);
+    QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, OpenTimeoutMs);
+    const auto data = bench.session.metadata();
+    const auto directory =
+        QCoreApplication::applicationDirPath() + "/signature";
+    if (QFileInfo(directory).isDir())
+      QVERIFY(data.contains("signature_matches"));
+    else {
+      const auto warnings = data.value("warnings").toArray();
+      QVERIFY(std::any_of(warnings.begin(), warnings.end(), [&](const auto &w) {
+        return w.toString().contains(directory);
+      }));
+    }
+    QCOMPARE(choose(false, true), std::make_pair(true, true));
+    QVERIFY(!QSettings().value(settings::AutoSignatures).toBool());
+  }
+
   void optionsSayWhetherEachStartIsFast() {
     // Each start begins as Options > General says, with the full
     // decompilation unless it says otherwise; a window's toggle changes the
@@ -8344,6 +8418,79 @@ private slots:
     QTRY_COMPARE(assembly->currentAddress(), std::optional<Address>(other + 9));
   }
 
+  void annotationEditorsKeepTheTargetWhileTyping() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("code-edits.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *view = bench.window->disassembly();
+    const auto address = Base + 0x140;
+    view->navigate(address);
+    QTRY_COMPARE(view->currentAddress(), std::optional<Address>(address));
+
+    for (const auto action :
+         {ActionId::EditRename, ActionId::EditRepeatableComment}) {
+      QVERIFY(activateTestWindow(bench.window.get()));
+      view->focusContent();
+      QTRY_VERIFY(view->listing()->hasFocus());
+      bool seen = false;
+      QTimer inspect;
+      connect(&inspect, &QTimer::timeout, this, [&] {
+        auto *dialog =
+            qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+          return;
+        inspect.stop();
+        const auto cancel = qScopeGuard([&] { dialog->reject(); });
+        seen = true;
+        QVERIFY(activateTestWindow(dialog));
+        auto *target =
+            dialog->findChild<QLabel *>(QStringLiteral("annotationTarget"));
+        QVERIFY(target);
+        QCOMPARE(target->text(), displayAddress(address));
+        if (action == ActionId::EditRename) {
+          auto *original =
+              dialog->findChild<QLabel *>(QStringLiteral("renameOriginal"));
+          auto *restore =
+              dialog->findChild<QToolButton *>(QStringLiteral("renameRestore"));
+          auto *field = dialog->findChild<QLineEdit *>();
+          QVERIFY(original && restore && field);
+          const QString name = field->text();
+          QVERIFY(!name.isEmpty());
+          QCOMPARE(field->selectedText(), name);
+          QVERIFY(!restore->isEnabled());
+          field->setText(QStringLiteral("different_name"));
+          QCOMPARE(original->accessibleName(), name);
+          QVERIFY(restore->isEnabled());
+          restore->setFocus();
+          QTest::keyClick(restore, Qt::Key_Space);
+          QCOMPARE(field->selectedText(), name);
+          QVERIFY(!restore->isEnabled());
+          QVERIFY(dialog->isVisible());
+        } else {
+          auto *field = dialog->findChild<QPlainTextEdit *>();
+          auto *lines =
+              dialog->findChild<QLabel *>(QStringLiteral("commentLines"));
+          QVERIFY(field && lines);
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 0"));
+          field->setPlainText(QString(350, QLatin1Char('x')));
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 1"));
+          QTest::keyClick(field, Qt::Key_Return);
+          QVERIFY(dialog->isVisible());
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 2"));
+          field->clear();
+          QCOMPARE(lines->text(), QStringLiteral("Lines: 0"));
+        }
+        QCOMPARE(target->text(), displayAddress(address));
+      });
+      inspect.start(20);
+      bench.action(action)->trigger();
+      QTRY_VERIFY_WITH_TIMEOUT(seen, OpenTimeoutMs);
+      QVERIFY(!bench.session.dirty());
+    }
+  }
+
   void pseudocodeNamesAndCommentsEditTheirSource_data() {
     QTest::addColumn<QString>("representation");
     QTest::addColumn<bool>("native");
@@ -8494,9 +8641,31 @@ private slots:
       connect(&filler, &QTimer::timeout, &filler, [&] {
         if (auto *dialog = qobject_cast<QInputDialog *>(
                 QApplication::activeModalWidget())) {
+          filler.stop();
+          const auto close = qScopeGuard([&] {
+            if (dialog->isVisible())
+              dialog->reject();
+          });
           dialog->setTextValue(value);
-          accepted = true;
-          dialog->accept();
+          if (comment && !native) {
+            // An asynchronous address lookup can finish after the timer is
+            // due but before the dialog receives keyboard focus.
+            QVERIFY(activateTestWindow(dialog));
+            auto *target =
+                dialog->findChild<QLabel *>(QStringLiteral("annotationTarget"));
+            auto *field = dialog->findChild<QPlainTextEdit *>();
+            QVERIFY(target && field);
+            QCOMPARE(
+                target->text(),
+                mapped ? displayAddress(function + 2)
+                       : QStringLiteral("Source line %1").arg(commentLine + 1));
+            field->setFocus();
+            QVERIFY(field->hasFocus());
+            QTest::keyClick(field, Qt::Key_Return, Qt::ControlModifier);
+          } else {
+            dialog->accept();
+          }
+          accepted = dialog->result() == QDialog::Accepted;
         }
       });
       filler.start(10);
@@ -20496,8 +20665,26 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
                               std::optional<Address>(Base + 0x50),
                               OpenTimeoutMs);
+    input->clear();
+    QVERIFY(!preview->currentItem());
+    // A prefix can match many names without being a destination itself.
+    input->setText(QStringLiteral("function_"));
+    QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 1, OpenTimeoutMs);
+    QTest::keyClick(input, Qt::Key_Down);
+    QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
+    QTest::keyClick(input, Qt::Key_Up);
+    QCOMPARE(matches->currentRow(), -1);
+    QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
+    QTest::keyClick(input, Qt::Key_Down);
+    QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
     input->setText(QStringLiteral("no_such_name_anywhere"));
     QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
+    // A valid address needs no matching name.
+    input->setText(displayAddress(Base + 0x140, 16));
+    QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
+                              std::optional<Address>(Base + 0x140),
+                              OpenTimeoutMs);
+    QVERIFY(input->isClearButtonEnabled());
   }
 
   void viewsFollowTheSessionAndNavigation() {
@@ -22166,6 +22353,27 @@ private slots:
     }
   }
 
+  void queryCommandsFitThePane() {
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    ExtensionsView view(session);
+    auto *splitter = view.findChild<QSplitter *>();
+    auto *bar = view.findChild<QToolBar *>("queryCommands");
+    QVERIFY(splitter && bar);
+    view.resize(960, 180);
+    view.show();
+    QCOMPARE(bar->actions().size(), 3);
+    splitter->setSizes({160, 800});
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    for (auto *action : bar->actions()) {
+      QVERIFY(!action->icon().isNull());
+      QVERIFY(!action->toolTip().isEmpty());
+      auto *button = bar->widgetForAction(action);
+      QVERIFY(button && (button->focusPolicy() & Qt::TabFocus));
+    }
+    splitter->setSizes({640, 320});
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+  }
+
   void contributionsRegisterRunAndUnload() {
     QTemporaryDir directory;
     const auto path = writeFixture(directory, QStringLiteral("contrib.bin"));
@@ -22184,8 +22392,34 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
     QTRY_VERIFY_WITH_TIMEOUT(!session.contributions().isEmpty(), OpenTimeoutMs);
     const auto builtIn = session.contributions().size();
+    ExtensionsView view(session);
+    auto *list = view.findChild<QListWidget *>();
+    auto *remove = view.findChild<QAction *>("removeQueryGroup");
+    QVERIFY(list && remove);
+    QCOMPARE(list->count(), builtIn);
+    for (int row = 0; row < list->count(); ++row) {
+      const auto *item = list->item(row);
+      QVERIFY(!item->text().contains(QLatin1Char('\n')));
+      QVERIFY(!item->icon().isNull());
+    }
+    list->setCurrentRow(0);
+    QVERIFY(!remove->isEnabled());
+    const auto selected = list->currentItem()->text();
     session.registerContributions(manifest);
     QTRY_COMPARE(session.contributions().size(), builtIn + 1);
+    QVERIFY(list->currentItem());
+    QCOMPARE(list->currentItem()->text(), selected);
+    const auto imported = list->findItems(
+        QStringLiteral("Selected instructions"), Qt::MatchExactly);
+    QCOMPARE(imported.size(), 1);
+    auto *item = imported.front();
+    list->setCurrentItem(item);
+    QVERIFY(remove->isEnabled());
+    QVERIFY(!item->icon().isNull());
+    QCOMPARE(item->data(Qt::AccessibleDescriptionRole).toString(),
+             QStringLiteral("sample · panel"));
+    QVERIFY(item->toolTip().contains(item->text()));
+    QVERIFY(item->toolTip().contains("sample · panel"));
     QSignalSpy results(&session, &Session::contributionResult);
     session.executeContribution(QStringLiteral("sample:selected-code"), Base);
     QTRY_COMPARE_WITH_TIMEOUT(results.size(), 1, OpenTimeoutMs);
@@ -22194,8 +22428,9 @@ private slots:
              QStringLiteral("sample:selected-code"));
     QCOMPARE(result.value("result").toObject().value("items").toArray().size(),
              3);
-    session.unregisterContributions(QStringLiteral("sample"));
+    remove->trigger();
     QTRY_COMPARE(session.contributions().size(), builtIn);
+    QVERIFY(!remove->isEnabled());
   }
 };
 

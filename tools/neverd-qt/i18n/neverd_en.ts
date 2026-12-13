@@ -2828,6 +2828,10 @@ Double-click to go to the declaration.</translation>
         <translation>Jump anywhere</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Press ↓ to preview a match</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Address, name or expression (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -2926,6 +2930,14 @@ Double-click to go to the declaration.</translation>
         <translation>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Automatically apply bundled signatures when opening a file</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Match signatures from the signature folder beside the executable.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Open other files in a new instance</translation>
     </message>
@@ -3006,16 +3018,28 @@ Double-click to go to the declaration.</translation>
         <translation>Rename address</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Name of %1:</translation>
+        <source>Edit comment</source>
+        <translation>Edit comment</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Please enter text</translation>
+        <source>Comment:</source>
+        <translation>Comment:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Comment at %1:</translation>
+        <source>Lines: %1</source>
+        <translation>Lines: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Source line %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Local variable</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Restore original name</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3318,10 +3342,6 @@ Signed: %4</translation>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Cannot determine how to load %1: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Comment this source line:</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3794,6 +3814,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Filter by action, shortcut or scope</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Assigned only</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4826,8 +4850,8 @@ Target %1</translation>
         <translation>Load a new file</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Load file %1 &amp;as</translation>
+        <source>Load &amp;as</source>
+        <translation>Load &amp;as</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11651,6 +11675,14 @@ Your previous graph is still available.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Filter plugins</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>No matching plugins</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>No plugins installed</translation>
     </message>
     <message>
         <source>ID: %1</source>

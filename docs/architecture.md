@@ -799,8 +799,10 @@ has no new arbitrary bits; existing flag producers pass through unchanged.
 PDEP/PEXT retain the shared scalar intrinsic contract and native BMI2 lowering.
 `X86LiftADX` owns ADCX/ADOX admission and their independent unsigned CF/OF
 carry chains. It admits legacy map-2 and APX/NDD forms; ADX has no REX2 or NF
-form. It checks raw bytes, all public operands and implicit flags before a
-memory access. The decoder's opcode detail of a legacy three-byte-map
+form. A legacy x64 register ADCX can start with two consecutive 66 bytes.
+Both count toward the opcode offset and select the same CF chain. Memory
+forms retain the single selector rule. The lifter checks raw bytes, all
+public operands and implicit flags before a memory access. The decoder's opcode detail of a legacy three-byte-map
 instruction is the whole `0F 38 xx` or `0F 3A xx` sequence, and `0F 0F xx` for
 3DNow!, whose selector follows the operands; the ADX, floating-point
 (`parseFPEncoding`) and 3DNow! validators compare every byte of it, so a
@@ -4705,6 +4707,16 @@ typedefs. Named recursion stays a reference, anonymous definitions stay
 inline. Sizes and member bit offsets come from BTF, not from the host ABI.
 Keep distinct layouts with colliding names separate and report conflicts.
 The API's `btf` origin distinguishes these records from header defaults.
+The x86-64 kernel call solver also uses this table index, without building
+the local type library. Only a unique BTF definition with one unambiguous
+ELF function binding can supply a fixed, register-only scalar signature.
+Legacy producers may mark every definition static. Reject external
+declarations, aggregates, variadic tails, patched images and conflicting
+names. An empty parameter list can be an assembly placeholder, not a
+zero-arity proof. A BTF ellipsis is not an imported variadic header.
+A kernel log call needs a complete constant format to bound its operands.
+For mixed-permission read-only data, the terminating byte must precede
+the linker-proved start of the boot-writable interval.
 Kernel headers follow the target's data model and never imply user-space
 libc prototypes. A kernel without native type data still has common list,
 tree, time and reference-count types. Do not fill configuration-dependent
@@ -9364,7 +9376,12 @@ demand across all uses before shortening either operand. At wide widths a
 signed literal with a short significand only multiplies its significant limbs.
 Smaller multi-limb products use the native bitvector multiplication. Constant
 folding, evaluation and polynomial normalization use the same word arithmetic to
-restore its sign and zero suffix. A fixed shift or rotation
+restore its sign and zero suffix. For wide flat products, the evaluation
+plan alternates two buffers and computes only the surviving low columns.
+With native 128-bit arithmetic it sums each diagonal of 64-bit limb
+products and carries accumulator wraps into the next column. Other builds
+use the LLVM low-word product. This changes neither the verification
+assignments nor the width observed by any consumer. A fixed shift or rotation
 can supply a low word from its source when every observed bit precedes the
 first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
@@ -9722,16 +9739,15 @@ slots promoted to SSA only. It preserves the lifted control flow without the
 LLVMC optimization pipeline; the module cache distinguishes these inspection
 modules from optimized source modules. Native CFG, ABI and exception recovery
 still precede emission. EVM and SBF keep their own LLVM emission paths.
-Native LowIR, MedIR and LLVM views postpone HighIR construction after the
+Native MedIR and LLVM views postpone HighIR construction after the
 shared source MedIR call/return recovery. A later HighIR or HighC request resumes
 only that projection through the ordinary HighIR completion boundary; it does
-not relift instructions or mutate the MedIR retained by LLVM emission. The CFG
-(`neverd_cfg_json`, the `cfg` function view and the worker's graphs) reads the
-selected function's LowIR alone, so its run also postpones MedIR and the source
-analysis (`Pipeline::resumeMedIR`). Any other view of the same selection
-resumes that run from its LowIR, through the stages and options a straight run
-takes; a graph therefore neither builds discarded pseudocode nor the callee
-signatures only source recovery reads.
+not relift instructions or mutate the MedIR retained by LLVM emission. Native
+CFG, LowIR text and pages, and original call sites read the finalized LowIR
+alone. A deeper view of the same selection resumes the run from that point
+(`Pipeline::resumeMedIR`). A later refusal of source recovery leaves these
+lower views readable and retains the refusal for requests for the failed
+stage. A partially built LowIR inventory is never published this way.
 Call-register summaries are postponed with MedIR as well. The pending work
 owns the exact image-analysis inputs independently of the optional run cache;
 the image and debug context stay alive and unchanged until resumption. If
@@ -13029,6 +13045,12 @@ across the retries, and only a completed stage can drop it. Otherwise one
 expensive candidate early in the inventory would let the ones after it fall
 back to tail calls.
 
+In a relative table dispatch, a narrow register write can clear the upper
+bytes of the same register before the low part is sign extended. LowIR
+tracks the reaching write through that clear to the original table load.
+An intervening write to the selected bytes breaks this proof. A distinct
+zero extension still conflicts with a signed interpretation.
+
 The AArch64 compact table (`tryAArch64CompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,
@@ -14498,11 +14520,24 @@ within the synthetic frame. LLVMC preserves a host pointer through a mask
 that is an identity at the target pointer width, so generated C does not
 truncate valid host address bits.
 
+MedIR can resolve an entry-block stack allocation when its size has one
+proved machine-width value. A widened unsigned quotient must fit the selected
+low bytes and its divisor must exclude zero. A private reload must match
+the entire preceding constant store, with only copies and address arithmetic
+between them. Both C writers use the resulting frame extent. This proof
+leaves memory effects and division fault checks in place.
+
 Before either source route, MedIR can replace a stack-alignment mask with an
 exact offset only when an authenticated entry-SP definition and the target
 ABI's guaranteed alignment prove every discarded bit. Binary lift and patch
 keep the original operation. The LLVM-to-C route explicitly requests this
 source projection even though it otherwise uses the direct LLVM pipeline.
+
+When an x64 entry realigns the stack more strictly than the ABI requires,
+`MedPrologueSaves` checks every possible incoming stack residue within
+the existing work budget. Only a save proved private and free of body
+reads in every layout can be marked this way. Conditional offsets stay
+local to that proof.
 
 The same source projection marks prologue saves: a store of a callee-saved
 register's entry value (`push rbx`, an AArch64 `stp`, MSVC's `mov [rsp+8],
@@ -15289,6 +15324,13 @@ came (`and edi, 0xf`) keeps the width its own definition types, so a caller
 still passes the 0x1234 it set rather than the 0x34 the function looks at. The
 function's own definition loses the parameter with its callers' bindings, and
 its body keeps no trace of the masked bytes on either route.
+
+On x64 the same local-write rule follows the required bytes through an
+in-place complement or zero extension. Before source parameter discovery,
+MedIR byte demand can discard synthetic upper slices of partial register
+writes when no observer needs them. Calls and block exits retain their
+implicit physical register uses.
+
 FS/GS and ordered stores keep their register observations. Returning an
 incoming-area address also retains its possible readers; it cannot establish
 a variadic forwarding contract. The variadic save-area rule still requires
@@ -17318,6 +17360,15 @@ Each instruction records its chunk and range. The chunk's base plus the local
 index gives the operation's position even after the walk sorts instructions
 by address.
 
+When the walk visits code out of order, a dense span of instruction
+starts can serve both the sort and the graph. Each byte offset holds
+the current index of its instruction or a hole. The walk places the
+instructions in address order and updates the index as it goes. Branch
+and case targets then use exact lookups. The index fits within the byte
+size of the instruction records and the existing walk bitmap span.
+Sparse walks use comparison sort. Ordered walks skip sorting. Every
+extension discards the previous index before ordering the new list.
+
 A `WalkOp` stores the first two inputs inline and takes space for any further
 inputs from the walk's arena. All active operands keep their width, provenance
 and owning address. The register stack pass can rename registers in either
@@ -17326,16 +17377,33 @@ Extending the walk keeps earlier operands valid. Starting a new function
 resets the arena and reuses the chunks. The checker rebuilds ordinary
 LowIR operations for the emulator.
 
-An unbudgeted x64 walk can reuse an integer fallthrough already decoded
-and lifted by the same worker on the same image. `X64Templates` requires
-a full byte match. An IP-relative operand would take these opcodes past
-five bytes. The index accounts for frequent stack displacements and short
-immediates. A hit uses the new instruction address
-on every operation. Relocations, instructions that need out-of-line inputs,
-and reads near the end of a function or code range use the decoder.
+An unbudgeted x64 read shares one table of integer fallthroughs between
+workers and passes on that image. Each bucket offers two slots. A worker
+can claim an empty slot after validating its lift, then publishes the
+completed copy. Published slots stay immutable until all workers join.
+A concurrent reader of a slot still being filled can try the next slot
+or decode locally. A standalone explorer keeps its own table. Bounded
+foreground requests do not allocate one.
+
+`X64Templates` compares
+up to eight bytes, including immediates. A complete encoding of six bytes
+or more can refer to the instruction pointer, so the worker checks decoded
+memory operands before keeping an exact match.
+
+Moves, extending loads, LEA, comparisons and register arithmetic can
+share a lift across different nonzero displacements. All bytes before
+the displacement must match, including any REX prefix and SIB byte.
+Arithmetic that updates memory can form its address twice and needs
+an exact match. The original lift must add
+the signed displacement to the address temporary. For RIP-relative forms
+it must also copy the end address of the instruction. A hit updates those
+operands and the address on every operation in the new copy. A zero
+displacement can omit the addition and needs its own lift. The decoder
+also handles EIP-relative operands, relocations, operations with out-of-line
+inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
-The same worker retains one successful lift for each unprefixed x64 near
+Each worker retains one successful lift for each unprefixed x64 near
 return, relative call, direct jump and conditional jump encoding. Only the
 last operation takes a destination. Rebind it from the new instruction end
 and signed displacement, and decide function ownership and nonreturning
@@ -17399,12 +17467,44 @@ shows incoming registers directly. Its outgoing calls still follow any
 later refinement of the target's arguments. On Win64, an index can
 select an object whose pointer supplies a fixed dispatch slot. With
 the frame restored, the listing preserves both loads and the runtime
-jump. An index on the final slot still needs its own table bound.
+jump. A writable array of records can supply the final slot if signed
+checks on the same row prove that the selected field stays in the
+section. Its initial contents give no permanent destination.
+
+On x64 PE images a runtime jump can also use the saved return address
+as both the base of an offset table and the anchor of its signed offsets,
+select between two listed entries or reconstruct one intact pointer lane
+of a vector load. The note at the jump identifies the source. A pointer
+that survives several joins must come from one unchanged load to qualify
+for the same tail transfer as that load. A constant image-relative slot
+can lead to local code only when its four bytes are immutable.
+
+The listing preserves a decoded unprefixed x64 far memory jump as inline
+assembly at the original instruction. The heading counts these functions
+separately. The selector and offset remain runtime inputs. No flat address,
+calling convention or fallthrough is assumed. The strict walk still
+rejects this instruction. On x64 PE, an entry strictly inside a store
+immediate can be listed separately when a conditional branch already
+targets code past the store before the next entry. The containing path
+continues from the end of the complete instruction.
 
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
 relocation. A comparison of an unsigned difference can bound an interval
-starting above zero. A non-code entry can be excluded only when every
+starting above zero. On x64 an unsigned test may be wider than the
+index source when the low bytes agree and the entire interval fits.
+A narrower test on x64 PE requires every reaching definition to clear
+the upper bits, with no offset adjustment. An unsigned comparison can
+exclude an invalid row only if no incoming edge permits it. A later
+switch may reuse the exact incoming labels of an earlier closed switch
+when every path carries the same selector through the intervening joins.
+All of these backward walks share the case proof budget.
+The interval can also select bytes or words
+in a table of indices. Each byte or word picks a target from a second
+table. Case labels retain the index into the first table. When only some
+incoming paths give bounds on Win64, the reader follows just their union
+and keeps the computed jump as the default.
+A non-code entry can be excluded only when every
 incoming path rules it out, including through an earlier switch on the
 same index. Case labels keep their original values across such holes.
 When an index and a guard sign-extend the same source to different
@@ -17747,7 +17847,7 @@ operand roles. LowIR, MedIR verification, LLVM and both C routes consume its
 checked shape. The supported set is VMREAD/VMWRITE (register and memory),
 VMXON/OFF, VMCLEAR, VMPTRLD/ST, INVEPT, INVVPID, VMLAUNCH/RESUME, VMFUNC,
 VMLOAD/SAVE, STGI/CLGI and INVLPGA. Canonical VMCALL/VMMCALL bytes do not select
-a hypervisor ABI. Ordinary lifting refuses them; the optional
+a hypervisor ABI. Unbound user-space lifting refuses them; the optional
 `NativeKvmHypercalls` continuation binding authenticates the raw receipt and
 owns the KVM RAX/RBX/RCX/RDX/RSI input and RAX output contract. Its distinct
 intrinsic IDs share five-value shape validation across HighC, LLVM C and native
@@ -17757,6 +17857,149 @@ native intrinsic owns a real call to the registered page.
 Legacy typed hypercall spellings do not establish full machine-state
 support. See [the KVM domain](x86-kvm-hypercalls.md). This inventory does not
 imply coverage of every newer SEV/SNP instruction.
+
+A linked x86 Linux kernel ELF uses a separate native instruction projection.
+VMCALL/VMMCALL retain the six in/out integer registers AX, BX, CX, DX, SI,
+DI at machine width, plus R8 and R10 in long mode. Neither the instruction
+nor the kernel fingerprint selects a KVM or Hyper-V ABI. This projection
+does not model arbitrary monitor state or authorize a continuation binding.
+For a long-mode exchange the C routes capture a missing input at entry only
+when that exact SSA seed still reaches its designated register (including
+the R10:R8 pair). A published C parameter wins. A version after a clobber
+is not a seed, and no additional argument is appended to a known prototype.
+VMGEXIT keeps the SEV exit contract. PVALIDATE publishes EAX and CF from
+one instruction; RMPADJUST publishes EAX. Native EMMS is retained only
+when the kernel uses the physical bank; an owned x87 context still takes
+precedence. The scalar emulator does not fabricate success for these events.
+
+A kernel linker can place file-backed executable sections inside a writable
+non-executable load. A section must agree with the load in both file offset
+and VA, fit entirely in its file-backed bytes and own the whole instruction.
+This does not change segment permissions. Conversely, a pointer-width
+indexed displacement into a non-code section of an RX load is data, absent
+an explicit relocation to the contrary. LLVM source storage preserves
+distances within each canonical x86-64 ELF address half; the low per-CPU
+template cannot force a C array across the noncanonical hole.
+
+The reverse permission mismatch matters too. In an x86 kernel, writable
+allocated sections can share an RX load with text. Boot can change the
+bytes of a value that becomes read-only only after initialization. Neither
+immutable reads nor the HighC scalar folder or LLVM global materializer
+may turn that mapping's file bytes into a constant over such a range.
+
+The Xen physical entry note on ELF64 selects a 32-bit prefix only when a
+unique executable mapping and straight-line decoding prove a far transfer
+to the physical next PC. Decode resumes there in long mode. Flat kernel
+CS reloads preserve the selector effect and the direct branch edge. Indirect
+far transfers retain the selector-bearing memory operand rather than becoming
+near calls or jumps; returning i386 BIOS calls publish carry as well as their
+GPR results. The i386 physical text alias comes from the same note and
+load mapping, including backward transfers. A segment push/pop uses the
+stack operand size for the increment, not the selector width. LSS reads
+the offset and SS selector together. INVPCID retains the full descriptor
+with a target-width address. Unprefixed SERIALIZE is an ordered event on
+both architectures, not a fence alias or padding.
+
+The instruction mode and register bank are separate at a PVH transition.
+The code32 prefix can perform REP with 32-bit count and indices while its
+completion belongs to the same 64-bit bank as the successor. Control and
+debug register moves use explicit low-word extraction or extension at that
+boundary. A mixed-mode address override the bank cannot express refuses.
+The Xen entry note and proven selector reload also identify the incoming
+EBX start-info pointer. The source routes preserve a physical boot jump,
+not a C call, only when the final target equals the ELF entry, the note
+maps it to this executable section's start and the long-mode block supplies
+a full RSI boot pointer. Otherwise the indirect-target diagnostic remains.
+IRET and RETF consume just the 16 selector bits of each CS or SS slot. The
+slot stride is unchanged; padding left by a selector push is not a read
+of an earlier call's return address.
+
+On linked i386 Linux, keep the positions of EAX, EDX and ECX when a
+register argument is unused. Saves and partial-write scratch are not
+evidence of an argument. A recovered call operand that is an entry
+self-copy still names its original parameter, even when EDX:EAX has
+moved to ECX:EDX, a low lane was extended or the operand was pushed.
+For an inherited frame this includes saved registers forwarded to calls
+or stored into objects. These uses supplement the usual address reads: a
+push of a loaded word consumes its address even if the call has not yet
+claimed that stack slot. Stack argument joins start at the proven register
+prefix, even if a wide argument leaves ECX unused. After a loop, equal
+pushes on two arms can establish their shared ESP base relative to the
+call, never an absolute frame offset. A PUSHF joining computed and
+call-clobbered flags selects the respective bit at that read only. Arithmetic
+and branches do not gain a value from that status observation.
+Without a callee summary, distinguish an explicit reload from the entry
+self-copy. A pushed input needs a complete register setup and a store
+to the first outgoing slot after another value took that register. The
+opposite order can be a save around a call. Count promoted registers
+in addition to any stack words already numbered during the first pass.
+A mixed register/stack prefix takes precedence over an incidental
+register read when the next wide argument starts on the stack.
+
+A locked memory operation can preserve a local register assignment,
+not an outgoing stack slot. REP MOVS/STOS preserve EDX. After a fresh
+accumulator assignment, continue the setup scan across the transfer
+for EDX only. Neither the old count nor the count writeback of the REP
+itself establishes a third parameter on an unsummarized call.
+
+A direct x86 or x86-64 entry call whose mapped
+target is a bare RET or one direct near jump to a bare RET keeps its
+arguments intact and remains in the source as a call.
+Neither a name alone nor a patched body grants that preservation. When
+the entry block cannot be re-entered, a call before its first private
+spill does not overwrite that later save. An actual read of the pushed PC,
+a loop back to the call, or a pre-existing spill still needs the ordinary
+return-slot proof.
+
+In a realigned i386 frame, prove private pushes relative to the single
+authenticated alignment definition. Never add those offsets to entry
+SP: the discarded bits are not known. A read of the saved bytes in the
+body, an escaping address into the slot, or a conflicting route from
+unaligned SP prevents that proof. PUSHF can take a call-clobbered bit
+from its native status image when every reaching value is machine-held.
+A computed flag on even one incoming edge prevents that substitution.
+
+A split i386 kernel continuation can use its parent's frame. A load at
+a proven negative offset from incoming EBP identifies a machine input,
+not a platform C parameter. Keep the reaching frame definition across
+direct tail transfers. A loop header can take the value from its entry
+preheader. Neither an ordinary push of EBP, a pop after resetting ESP,
+nor a load relative to a new frame establishes such a read. A restore
+from the incoming frame still distinguishes a continuation's sparse
+register set from an ordinary positional regparm prefix.
+
+A mapped direct callee outside the selection still uses the register
+layout of the kernel, not the stack-only layout of an imported routine
+with the same spelling. A retained ELF relocation can establish the local
+name only when its defined function symbol agrees with the code target.
+A known variadic call retains its stack contract.
+For an untyped i386 kernel call modeled with an EDX:EAX result, a caller
+reading EAX alone and one reading both halves must agree on one integer
+declaration. The emitter collects the call widths and fixed argument
+prefix once per unit, before splitting the LLVM bodies across shards.
+Explicit result fields, source signatures and floating results remain
+separate. A CPU query itself only writes one native accumulator, not a
+pair just because the operation also writes EDX.
+
+LLVM may sink a register extract past a join of CPUID or XGETBV results.
+LLVMC copies the checked query arrays on their incoming edges, without
+executing either query again. Mixed producers or aggregate escapes still
+fail. For a frozen field extracted after a join of aggregate calls, the
+definedness check visits every producer and its inputs under one budget.
+A plain word declaration takes a string's address through uintptr_t,
+including an address inside a pooled string or at its terminator.
+For a call in a loop, a negative immediate added to SP can establish
+the fixed frame above the call only through an exact native-width offset
+proof. This does not assume a negative allocation for a variable operand
+or allow a cycle that raises SP.
+
+Single-function and multi-function source views use the linked kernel's
+storage coordinates, including zero-fill and per-CPU data. The serial and
+sharded paths share that decision; it does not apply to rewriting. Extended
+state snapshots distinguish the 32- and 64-bit instruction forms. Reassemble
+the requested component mask from EDX:EAX, not the other way round: LLVM
+takes the high half first. The snapshot denotes hardware state, not a save
+or restore of lifted C locals.
 
 `backend/llvm/X86/X86VirtualizationNative.h` owns native LLVM names and
 compiler source spellings together. NeverC's x86 source targets are x64;
@@ -22214,9 +22457,32 @@ cleared. In the original bit positions, an unsigned digit [i,j) equals
 `H(x,i) - H(x,j)`; a signed digit equals `H(x,i) + H(x,j) - 2*H(x,j-1)`.
 A product's scale must compensate all right shifts. A wrapped product or
 grouped sum can be lifted only if its retained bits cover the precision
-left by the outer shift. For one term T that needs d extra shift bits,
-the aligned part is `2^d * T` and the exact correction `(1 - 2^d) * T`
-keeps the original truncation and sign. Sorted products of these suffixes
+left by the outer shift. Each term T missing d shift bits contributes
+`2^d * T` to the aligned sum and retains the exact correction
+`(1 - 2^d) * T` at its original precision. No modular division by an
+even number is needed. When several weights have already combined on
+one product, the simplifier can move a remaining coefficient back to
+that product. It subtracts the entire corresponding suffix expansion,
+including sign contributions, processing lower columns first. A shift
+and truncation become a direct extract only when the requested bits
+contain neither padding nor sign fill.
+
+A wrapped product of three or more factors can participate even with
+no outer shift or with an odd coefficient. For instance, a clipped
+term T that needs alignment by d bits contributes both `2^d * T`
+and the correction `(1 - 2^d) * T`. Only the aligned part enters the
+suffix expansion. The correction keeps the original signed or unsigned
+wrap. Products can share the minimum common power of a factor without
+expanding a digit. When a scale leaves just two observable bits, a
+square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
+
+If the remaining work cannot cover a second traversal, the simplifier
+can instead factor the original terms or project individual shifted
+windows inside their existing wraps. A local result must still improve
+the reading score. A small budget can yield a longer answer than a
+full expansion, but it does not change the required equivalence.
+
+Sorted products of these suffixes
 preserve repeated factors and combine across different digit boundaries.
 Their guaranteed trailing zeroes eliminate dead high terms and bound the
 precision needed to retain real coefficient differences. Expansion is
@@ -27548,7 +27814,7 @@ below a proved mask window; no runtime input value is assumed. A root rewrite
 keeps its retained words verbatim, so the deep simplifier walks them under the
 same work allowance before returning.
 
-`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the memory operation; `INC/DEC` preserve CF. FS/GS address spaces remain attached. On x64, `LOCK AND/OR/XOR` use the shared system-state intrinsic owner and emit one native locked transaction. Its result packs PF/ZF/SF from that transaction; CF/OF are cleared and AF remains an explicit arbitrary effect. Widths and FS/GS address spaces remain part of the intrinsic contract. The i386 non-neutral logical forms and other unowned locked core arithmetic still refuse. This is a LowIR lifting contract; emitted native alignment and fault behavior need their own qualification.
+`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the memory operation; `INC/DEC` preserve CF. FS/GS address spaces remain attached. On i386 and x64, `LOCK AND/OR/XOR` use the shared system-state intrinsic owner and emit one native locked transaction. Its result packs PF/ZF/SF from that transaction; CF/OF are cleared and AF remains an explicit arbitrary effect. Widths and FS/GS address spaces remain part of the intrinsic contract. Other unowned locked core arithmetic still refuses. This is a LowIR lifting contract; emitted native alignment and fault behavior need their own qualification.
 
 ### Explicit x64 continuation export
 
@@ -27875,7 +28141,7 @@ appended UIRET identity and terminating classification; ordinary strict and
 permissive lifting still require a complete return-state owner. Monitor ranges
 and pending interrupts remain environment-owned, with no host state changes.
 
-`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the transaction; `INC/DEC` preserve CF and FS/GS address spaces remain attached. Neutral immediate `LOCK OR/XOR 0` and `LOCK AND -1` use that same transaction with a zero addend. Their logical flags use the old value, clear CF/OF and leave AF undefined. On i386, other logical values and register sources remain refused; x64 uses the audited native locked intrinsic for those cases. HLE remains refused. HighC retains the type of an explicit atomic-result declaration so signed comparisons use its actual C carrier. This does not establish missing frame inputs, MMIO behavior or concurrent execution equivalence.
+`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the transaction; `INC/DEC` preserve CF and FS/GS address spaces remain attached. Neutral immediate `LOCK OR/XOR 0` and `LOCK AND -1` use that same transaction with a zero addend. Their logical flags use the old value, clear CF/OF and leave AF undefined. Both i386 and x64 use the native locked intrinsic for other logical values and register sources. HLE remains refused. HighC retains the type of an explicit atomic-result declaration so signed comparisons use its actual C carrier. This does not establish missing frame inputs, MMIO behavior or concurrent execution equivalence.
 
 LLVM C owns one cached pointer-type projection per emitted definition. Its
 parameter-location binding selects the same object/function pointer declarations

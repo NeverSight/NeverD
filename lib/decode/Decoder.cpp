@@ -32,6 +32,8 @@
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -124,6 +126,8 @@ void Decoder::reset() {
   ThumbState.resetHandle();
   ThumbIT = false;
   X86.reset();
+  X86Code32.reset();
+  X86Code32Start = X86Code64Start = InvalidVA;
   ARM.reset();
   AArch64.reset();
   MIPS.reset();
@@ -279,6 +283,8 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   if (Handle)
     closeHandle(Handle, TargetArch);
 
+  X86Code32.reset();
+  X86Code32Start = X86Code64Start = InvalidVA;
   Handle = NewHandle;
   InsnBuf = NewInsnBuf;
   TargetArch = TheArch;
@@ -397,6 +403,8 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
 
 void Decoder::setStrict(bool S) {
   Strict = S;
+  if (X86Code32)
+    X86Code32->setStrict(S);
   if (X86)
     X86->setStrict(S);
   else if (AArch64)
@@ -456,9 +464,34 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   const uint8_t *Code = Bytes;
   size_t Remaining = Len;
   uint64_t PC = Addr;
+  if (Addr >= X86Code32Start && Addr < X86Code64Start) {
+    Remaining = std::min<uint64_t>(Remaining, X86Code64Start - Addr);
+    return cs_disasm_iter(X86Code32->Handle, &Code, &Remaining, &PC, InsnBuf);
+  }
   const bool Decoded =
       X86 && Text ? X86_disasmIterText(Handle, &Code, &Remaining, &PC, InsnBuf)
                   : cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
+  if (!Decoded && X86 && Len >= 3 && Bytes[0] == 0x0f && Bytes[1] == 0x01 &&
+      Bytes[2] == 0xe8) {
+    // SERIALIZE, not LFENCE/MFENCE. Clear stale operands of the last decode.
+    InsnBuf->id = X86Lifter::SerializeId;
+    InsnBuf->address = Addr;
+    InsnBuf->size = 3;
+    InsnBuf->illegal = false;
+    std::copy_n(Bytes, 3, InsnBuf->bytes);
+    std::memcpy(InsnBuf->mnemonic, "serialize", sizeof("serialize"));
+    InsnBuf->op_str[0] = 0;
+    if (Detail && InsnBuf->detail) {
+      *InsnBuf->detail = {};
+      auto &X = InsnBuf->detail->x86;
+      X.opcode[0] = 0x0f;
+      X.opcode[1] = 0x01;
+      X.modrm = 0xe8;
+      X.encoding.modrm_offset = 2;
+      X.addr_size = TargetArch == Arch::X64 ? 8 : 4;
+    }
+    return true;
+  }
   return Decoded ||
          (X86 && (decodePrefixedX86Fence(Bytes, Len, Addr) ||
                   decodeX86MpxFallback(Bytes, Len, Addr))) ||
@@ -613,6 +646,8 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
 void Decoder::setDetail(bool On) {
   if (On == Detail || Handle == 0)
     return;
+  if (X86Code32)
+    X86Code32->setDetail(On);
   cs_option(Handle, CS_OPT_DETAIL, On ? CS_OPT_ON : CS_OPT_OFF);
   if (MicroASEHandle)
     cs_option(MicroASEHandle, CS_OPT_DETAIL, On ? CS_OPT_ON : CS_OPT_OFF);
@@ -622,6 +657,8 @@ void Decoder::setDetail(bool On) {
 void Decoder::setText(bool On) {
   if (On == Text || Handle == 0)
     return;
+  if (X86Code32)
+    X86Code32->setText(On);
   cs_option(Handle, CS_OPT_TEXT, On ? CS_OPT_ON : CS_OPT_OFF);
   if (MicroASEHandle)
     cs_option(MicroASEHandle, CS_OPT_TEXT, On ? CS_OPT_ON : CS_OPT_OFF);
@@ -645,8 +682,11 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     throw UnliftedInstruction(Insn.Addr, aarch64_decode::kInvalidOccurrence,
                               nullptr);
   if (X86) {
-    X86->lift(Insn.Raw, Ops, Relocs, ScalarRelocs, UndefinedEffects,
-              PreservedState, Insn.UD0Tail);
+    const auto &L = Insn.Addr >= X86Code32Start && Insn.Addr < X86Code64Start
+                        ? X86Code32->X86
+                        : X86;
+    L->lift(Insn.Raw, Ops, Relocs, ScalarRelocs, UndefinedEffects,
+            PreservedState, Insn.UD0Tail);
   } else if (AArch64) {
     liftAArch64ToLow(Insn, Ops, ScalarRelocs);
   } else if (ARM) {
@@ -670,8 +710,11 @@ void Decoder::liftWithUndefinedTransfer(
     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
     LowUndefinedTransfer &Transfer) {
   if (X86 && !Insn.AArch64Occurrence) {
-    X86->liftWithUndefinedTransfer(Insn.Raw, Ops, Relocs, ScalarRelocs,
-                                   Transfer, Insn.UD0Tail);
+    const auto &L = Insn.Addr >= X86Code32Start && Insn.Addr < X86Code64Start
+                        ? X86Code32->X86
+                        : X86;
+    L->liftWithUndefinedTransfer(Insn.Raw, Ops, Relocs, ScalarRelocs, Transfer,
+                                 Insn.UD0Tail);
     return;
   }
   Transfer = {};

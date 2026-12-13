@@ -25,6 +25,7 @@
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
+#include "ScriptRecoveryDialog.h"
 #include "Session.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
@@ -170,6 +171,51 @@ private slots:
     gnome::detachModalDialogs(*qApp);
     Theme::instance().apply();
     configureDocking();
+  }
+
+  void closeButtonKeepsTheGlyphClearWithoutAHotFill() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      theme.apply();
+      const auto bar = theme.chrome("TitleBar");
+      const auto hover = theme.chrome("WindowCloseHover");
+      const auto down = theme.chrome("WindowClosePressed");
+      const auto ink = theme.chrome("WindowCloseText");
+      const bool normal =
+          mode == Theme::Mode::Light || mode == Theme::Mode::Dark;
+      QVERIFY(hover != down);
+      for (const auto &fill : {hover, down}) {
+        QVERIFY(contrast(ink, fill) >= (normal ? 4.5 : 7.0));
+        if (normal) {
+          // The cross, not a solid red tile, should stand out.
+          QVERIFY(fill.red() > fill.green());
+          QVERIFY(contrast(fill, bar) < 2.0);
+        }
+      }
+      if (normal)
+        QVERIFY(contrast(down, bar) > contrast(hover, bar));
+    }
+  }
+
+  void scriptArtifactMnemonicTargetsThePath() {
+    for (auto language : {ScriptLanguage::Lua, ScriptLanguage::Python}) {
+      ScriptRecoveryDialog dialog(QString{}, nullptr, language);
+      auto *path = dialog.findChild<QLineEdit *>(
+          language == ScriptLanguage::Lua ? "luaPath" : "pythonPath");
+      QVERIFY(path);
+      const auto labels = dialog.findChildren<QLabel *>();
+      const auto artifact =
+          std::find_if(labels.cbegin(), labels.cend(), [](const QLabel *label) {
+            return label->text() == ScriptRecoveryDialog::tr("&Artifact");
+          });
+      QVERIFY(artifact != labels.cend());
+      QCOMPARE((*artifact)->buddy(), path);
+    }
   }
 
   void dialogsUseOwnedChrome_data() {
@@ -992,6 +1038,58 @@ private slots:
              Theme::Choice::Dark);
   }
 
+  void secondaryButtonsRestOnTheWindow() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      theme.apply();
+      const QColor surface = theme.chrome("Window");
+      QWidget window;
+      QPushButton button(&window);
+      button.resize(100, 32);
+      button.ensurePolished();
+      // Sample a blank face, not the label or the rounded corners.
+      const auto face = [&] {
+        QImage image(button.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(surface);
+        button.render(&image, {}, {}, QWidget::RenderFlags());
+        return image;
+      };
+      const QPoint center = button.rect().center();
+      const QPoint edge(0, center.y());
+      const auto plain = face();
+      QCOMPARE(plain.pixelColor(center), surface);
+      QVERIFY(plain.pixelColor(edge) != surface);
+      button.setFlat(true);
+      const auto command = face();
+      QCOMPARE(command.pixelColor(center), surface);
+      QCOMPARE(command.pixelColor(edge) == surface, !theme.highContrast());
+      button.setAttribute(Qt::WA_UnderMouse);
+      QMouseEvent move(QEvent::MouseMove, center, button.mapToGlobal(center),
+                       Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+      QCoreApplication::sendEvent(&button, &move);
+      const auto hover = face();
+      QVERIFY(hover != command);
+      button.setDown(true);
+      const auto pressed = face();
+      QVERIFY(pressed != hover);
+      button.setDown(false);
+      button.setCheckable(true);
+      button.setChecked(true);
+      QCOMPARE(face(), pressed);
+      button.setEnabled(false);
+      const auto disabled = face();
+      QCOMPARE(disabled.pixelColor(center), surface);
+      QCOMPARE(disabled.pixelColor(edge) == surface, !theme.highContrast());
+      button.setAttribute(Qt::WA_UnderMouse, false);
+      QCOMPARE(face(), disabled);
+    }
+  }
+
   void aToolButtonThatIsOnTakesAQuietGray_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -1754,8 +1852,8 @@ private slots:
       auto *button = new QPushButton(&window);
       button->setDefault(kind == QLatin1String("default"));
       control = button;
-      allowed << theme.chrome(button->isDefault() ? "ButtonPrimary" : "Border")
-              << theme.chrome(button->isDefault() ? "ButtonPrimary" : "Button");
+      allowed << theme.chrome(button->isDefault() ? "ButtonPrimary"
+                                                  : "ButtonBorder");
     } else if (kind == QLatin1String("check")) {
       control = new QCheckBox(&window);
       allowed << theme.chrome("CheckboxBorder")
@@ -1930,16 +2028,14 @@ private slots:
       QVERIFY(contrast(edge, surface) >= 3.0);
       return;
     }
-    // A plate that is there, with nothing about the box a quarter louder than
-    // the surface, and quieter than the face of a button that can act.  An
-    // outline alone, as loud as that face, read as an empty frame.
+    // The disabled plate stays quieter than an enabled button's edge.
     QVERIFY2(contrast(plate, surface) >= 1.04,
              qPrintable(QString::number(contrast(plate, surface))));
     for (const QColor &part : {plate, edge})
       QVERIFY2(contrast(part, surface) <= 1.25,
                qPrintable(QString::number(contrast(part, surface))));
     QVERIFY(contrast(plate, surface) <
-            contrast(theme.chrome("Button"), surface));
+            contrast(theme.chrome("ButtonBorder"), surface));
   }
 
   void editFunctionStartsItsFieldsAndItsFlagsLevel() {

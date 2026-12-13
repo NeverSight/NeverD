@@ -271,15 +271,15 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Actions->setHorizontalSpacing(limits::kComparisonCommandGroupSpacing);
   Start = new QPushButton(icon("compare"), tr("Compare"), this);
   Start->setObjectName("comparisonStart");
-  Cancel = new QPushButton(tr("Cancel"), this);
+  Cancel = new QPushButton(icon("cancel"), tr("Cancel"), this);
   Cancel->setObjectName("comparisonCancel");
-  Reopen = new QPushButton(tr("Reopen…"), this);
+  Reopen = new QPushButton(icon("open"), tr("Reopen…"), this);
   Reopen->setObjectName("comparisonReopen");
   Reopen->setToolTip(
       tr("Select both inputs and their original settings, then reopen a saved "
          "comparison. Input hashes and analysis revisions are checked."));
   Save = new QPushButton(icon("save"), tr("Save / export…"), this);
-  Regions = new QPushButton(tr("Regions…"), this);
+  Regions = new QPushButton(icon("subviews"), tr("Regions…"), this);
   Regions->setObjectName("comparisonRegionReview");
   Regions->setToolTip(
       tr("Inspect overlapping region and transformation hypotheses. Enable "
@@ -307,7 +307,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
               View->raise();
               View->activateWindow();
             });
-  DataFlow = new QPushButton(tr("Dependencies…"), this);
+  DataFlow = new QPushButton(icon("graph"), tr("Dependencies…"), this);
   DataFlow->setObjectName("comparisonFlowReview");
   connect(DataFlow, &QPushButton::clicked, this, [this] {
     if (!FlowView) {
@@ -349,6 +349,8 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   // the window is narrow.
   Start->setDefault(true);
   showAsMainAction(*Start);
+  for (auto *Command : {Cancel, Reopen, Save, Regions, DataFlow})
+    Command->setFlat(true);
   Actions->addWidget(group(this, {Start, Cancel}));
   Actions->addWidget(group(this, {Reopen, Save, Regions, DataFlow}));
   Actions->addWidget(SettingsButton);
@@ -518,6 +520,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   InventoryLayout->addLayout(Filters);
   Search = new QLineEdit(Inventory);
   Search->setObjectName("comparisonSearch");
+  Search->setClearButtonEnabled(true);
   Search->setPlaceholderText(tr("Filter by name or address"));
   Search->setAccessibleName(tr("Filter functions"));
   InventoryLayout->addWidget(Search);

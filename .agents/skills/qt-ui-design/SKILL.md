@@ -260,7 +260,8 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Keyboard order follows the visual order.
 - A row of commands at the top of a view, such as a docked list, is that view's toolbar. Inset it as the view's other rows are inset. Put the main action first, in the accent, with what it reports beside it as a status line in the quieter text color, and put the commands that act on the selection at the row's end, faint until something is chosen. A button whose task has finished names that task again, faint; it does not offer to continue what has ended.
 - Give such a row a widget and a layout of its own, with margins and spacing set explicitly. A layout added inside another inherits that layout's spacing and has no margins: in a view that stacks its parts with no spacing, the row's buttons meet face to face, its text touches them, and they touch the tabs above and the headings below. Two plates of nearly one gray that meet read as one two-toned block, and the user calls the colors ugly.
-- Flat (borderless) commands suit a row that has icons or stands on a band of its own. Text-only flat commands read as labels; keep their faces until they have icons.
+- In a command row, give each secondary action an icon and a verb, not a gray tile. In NeverD use `QPushButton::setFlat(true)` for these commands. At rest they sit directly on the window; a disabled one dims in place. Keep a thin edge on standalone or text-only buttons such as Browse and Close so they cannot be mistaken for labels.
+- Check the row at rest, under the pointer, pressed, checked and with keyboard focus. Keep the focus frame and high-contrast outlines. Verify wrapping at a narrow width with a long translation; do not shorten the hit height or change the Return key to get the look.
 
 **Read a tab and the toolbar below it together.**
 - In a split view, each pane has a current page but only one pane has focus. Join the current tab to its page and give the focused pane's title the strongest contrast. Avoid stacking a tab underline over a field border. Keep keyboard focus visible independently, and give selection a distinct edge when high contrast makes the surfaces identical.
@@ -279,6 +280,11 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Keep icon accents out of violet and lavender. In a desktop tool styled after Visual Studio Code, a violet group (and a periwinkle tint beside indigo) reads as another product's style, as the generic look of AI products, rather than as the editor's; carry views and settings in the editor's blue.
 - Let everything that folds fold back where it opened. A text whose blocks show a triangle in the gutter gives the same triangle to every other region that folds (a header of declarations, a trailer of metadata), on the region's first line, folded or open. A summary that opens on a click but leaves no marker behind traps the person in the open state, with only a key or a menu to know about.
 
+**Leave room for the user's work.**
+- Judge an empty editor in the full window. When a separate startup dialog and the toolbar already offer Open, leave the canvas clear instead of repeating a logo, a primary button and help links. Check that keyboard and file drop still work.
+- In a shallow dock, try one row per item before adding a scrollbar. Let a descriptive hint yield to the name in a narrow pane. Keep the full text available on hover and to screen readers, and put commands that do not fit into an overflow menu.
+- Shorten repetitive missing values in the view, not in the data. A dash can stand for an unassigned key if the full term is still readable on hover, searchable and available to a screen reader.
+
 **Judge on the user's screen.**
 - Render the real UI with the user's font size, scale and window size before judging spacing or wrapping. A headless platform's default font can be two points smaller than the desktop's, and everything then looks roomier than it is.
 - Compare variants in place: same size, same position, switched back and forth. Side by side, the eye compares two layouts; switched in place, it sees the one thing that changed.
@@ -295,6 +301,8 @@ A polished main screen says little about the rest. Defects collect in the window
 - Keep one table of window against capture. An empty cell is a window nobody looked at; the report says so.
 - Capture each window as it first opens and again holding content. Complaints are about first sight as often as about a busy state, and some commands only appear with content.
 - Filter a command list down to no matches, press Return, then clear the filter. The empty message must not be a selectable command, and clearing the filter must restore usable results.
+- In a filtered master/detail view, check the current item as well as the visible row count. Hiding the current row need not deselect it. Verify that no button acts on a hidden item, and that clearing a query or backing out of a selection retires old previews, even if a delayed reply arrives.
+- In an opening or import dialog, try a long directory and a short file name, then the reverse. Distinguish values the file already supplies from choices the user must make. Switch both ways, check retained edits and the default action, and verify that expanding the dialog does not push the buttons below a small screen.
 - Run the commands from each kind of place they act on (a listing line, a source line that calls, a function with a frame), and record what a command said when it opened nothing, so "nothing to show here" stays apart from "missed".
 
 **Capture what the user sees.**

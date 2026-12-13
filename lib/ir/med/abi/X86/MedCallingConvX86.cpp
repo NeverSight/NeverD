@@ -1443,7 +1443,12 @@ void dropReservingPushes(MedFunc &Func) {
   llvm::SmallVector<uint64_t, 2> Registers;
   for (size_t I = 0; I < Entry.Ops.size(); ++I) {
     const MedOp &Op = Entry.Ops[I];
-    if (Op.Opcode == NdOp::COPY ||
+    // An authenticated returning entry probe precedes the prologue.
+    // Only walk past it when looking for a reservation, never when
+    // proving that the reserved bytes are unobserved after the push.
+    if ((Op.Addr == Func.Entry && Op.Opcode == NdOp::CALL &&
+         Op.PreservesCallerSaved && !Op.Output.Size) ||
+        Op.Opcode == NdOp::COPY ||
         (Op.Opcode == NdOp::INT_SUB && Op.Output.Kind == MedVar::Reg &&
          Op.Output.RegOff == TRI.StackPointer))
       continue;
@@ -1477,7 +1482,8 @@ void dropReservingPushes(MedFunc &Func) {
   }
 }
 
-std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func) {
+std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,
+                                                       bool InheritedFrame) {
   std::vector<uint64_t> Registers;
   if (Func.Blocks.empty())
     return Registers;
@@ -1485,13 +1491,17 @@ std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func) {
     // Compilers can give private callees inputs in normally preserved
     // registers. Keep that exact machine carrier in the recovered order;
     // this does not declare an external platform calling convention.
-    if (llvm::none_of(
-            Func.Blocks.front().Ops,
-            [&](const MedOp &Op) { return isEntryLiveInCopy(Op, Register); }) ||
-        !liveInReachesUse(Func, Register, true, true) ||
-        liveInOnlyFeedsScratchImpl(Func, Register, true))
+    if (llvm::none_of(Func.Blocks.front().Ops, [&](const MedOp &Op) {
+          return isEntryLiveInCopy(Op, Register);
+        }))
       continue;
-    Registers.push_back(Register);
+    // An inherited frame adds live forwarded and stored inputs. It does
+    // not replace ordinary uses: a push of [reg] reads the address even
+    // before call recovery has bound the pushed value to an argument.
+    if ((liveInReachesUse(Func, Register, true, true) &&
+         !liveInOnlyFeedsScratchImpl(Func, Register, true)) ||
+        (InheritedFrame && liveInReachesLiveUse(Func, Register)))
+      Registers.push_back(Register);
   }
   return Registers;
 }

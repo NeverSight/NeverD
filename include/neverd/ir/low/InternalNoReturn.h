@@ -30,6 +30,10 @@
 
 namespace neverd {
 
+/// Resolve an exact image-local call veneer for no-return analysis.
+/// Returns the original target for an unbound, patched or overridden stub.
+va_t localNoReturnCallee(const BinaryImage &Img, va_t Target);
+
 /// Memoized no-return proofs for the internal functions of one unchanged
 /// image, shared by the CFG builds of one pipeline run.  A proof lifts the
 /// callee with the given CFG settings and this prover, so the callee's own

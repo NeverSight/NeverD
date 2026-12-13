@@ -27,12 +27,14 @@
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -146,6 +148,16 @@ bool forwardsThroughArgument(const MedFunc &Func,
 }
 } // namespace
 
+bool i386RepPreservesDataRegister(const MedOp &Op) {
+  if (Op.Opcode != NdOp::INTRINSIC || Op.Output.Kind != MedVar::Temp ||
+      !hasValidMedIntrinsicId(Op) || Op.Inputs[0].ConstVal > UINT16_MAX)
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  return (Id == Intrinsic::X86RepMovsState ||
+          Id == Intrinsic::X86RepStosState) &&
+         x86RepShapeIsValid(Id, x86RepMedShape(Op, Arch::X86));
+}
+
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
@@ -178,7 +190,11 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
         return false;
       const auto &Op = B->Ops[I];
       if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
-          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)))
+          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
+          !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
+            (x86LockedMemoryPreservesRegisters(Op, C.TheArch) ||
+             (ArgIndex == C.Layout.registerIndex(x86reg::RDX) &&
+              i386RepPreservesDataRegister(Op)))))
         return false;
       if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
           C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
@@ -1686,6 +1702,51 @@ static SpOffsetKey spOffsetKey(const MedVar &V) {
   return {V.Id, V.SSAVer, V.RegOff};
 }
 
+// A common suffix of pushes can follow a split argument setup. The absolute
+// ESP before the split may itself be loop-carried. Walk both arms in lockstep
+// and publish only their shared SSA base, never a path-specific SP. The
+// ordinary address walk can then position stores on either arm from that base.
+static void mapEqualPushBases(const MedFunc &Func, const MedDefSite &Join,
+                              const TargetRegInfo &TRI, int64_t Off,
+                              std::map<SpOffsetKey, int64_t> &Map, int Depth,
+                              MedDefSiteIndex *Defs) {
+  const auto &Phi = *Join.Phi;
+  if (Phi.Args.size() != 2 || Phi.ExceptionalEntry || !Join.Block ||
+      !Join.Block->ExceptionalPreds.empty() || Join.Block->Preds.size() != 2 ||
+      Phi.Args[0].first == Phi.Args[1].first ||
+      !llvm::is_contained(Join.Block->Preds, Phi.Args[0].first) ||
+      !llvm::is_contained(Join.Block->Preds, Phi.Args[1].first))
+    return;
+  auto IsSP = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer &&
+           V.Size == TRI.PointerSize;
+  };
+  const MedVar *Left = &Phi.Args[0].second, *Right = &Phi.Args[1].second;
+  auto BeforePush = [&](const MedVar &SP) -> const MedVar * {
+    const auto Site = Defs ? Defs->find(SP) : findFuncDef(Func, SP);
+    const MedOp *Op = Site.Op;
+    if (Site.Ambiguous || !Op || Op->Dead || Op->Opcode != NdOp::INT_SUB ||
+        Op->NumInputs != 2 || !IsSP(Op->Output) || !Op->Inputs[1].isConst() ||
+        Op->Inputs[1].ConstVal != TRI.PointerSize)
+      return nullptr;
+    return &Op->Inputs[0];
+  };
+  while (++Depth <=
+             limits::ir::kMedABIPassSupportBuildCallSpOffsetsDepthLimit &&
+         Left && Right && IsSP(*Left) && IsSP(*Right)) {
+    if (*Left == *Right) {
+      Map.emplace(spOffsetKey(*Left), Off);
+      return;
+    }
+    Left = BeforePush(*Left);
+    Right = BeforePush(*Right);
+    auto Next = safety::detail::checkedStackOffset(Off, TRI.PointerSize, false);
+    if (!Next)
+      return;
+    Off = *Next;
+  }
+}
+
 // Records, for each stack-pointer value on the call-site SP's definition chain,
 // its byte offset *above* the call SP (call SP = 0, each earlier `push`'s SP
 // one slot higher). Copies, width casts and byte-zero SUBBYTES keep the
@@ -1707,12 +1768,13 @@ void buildCallSpOffsets(const MedFunc &Func, const TargetRegInfo &TRI,
   const MedDefSite Site = Defs ? Defs->find(V) : findFuncDef(Func, V);
   if (Site.Ambiguous)
     return;
-  // A PHI can merge different concrete stack deltas.  The relative fallback
-  // deliberately stops at that boundary: values already mapped on the
-  // call-side chain remain usable, while path-specific predecessors cannot be
-  // assigned the same offset without an equality proof.
-  if (Site.Phi)
+  // A PHI may merge different deltas. Only cross it on proof of equality.
+  if (Site.Phi) {
+    if (TRI.TheArch == Arch::X86 && V.Kind == MedVar::Reg &&
+        V.RegOff == TRI.StackPointer && V.Size == TRI.PointerSize)
+      mapEqualPushBases(Func, Site, TRI, Off, Map, Depth, Defs);
     return;
+  }
   const MedOp *Def = Site.Op;
   if (!Def)
     return;
@@ -1767,6 +1829,34 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
   return safety::detail::checkedStackOffset(*Base, Step->Delta, Step->Subtract);
 }
 
+std::pair<va_t, va_t> RelocationSymbolIndex::kernelLogData() const {
+  if (LogData)
+    return *LogData;
+  LogData.emplace(0, 0);
+  va_t Start = 0, Mutable = 0, MutableEnd = 0, End = 0;
+  for (const auto &S : Img.Symbols) {
+    if (S.IsFunc || S.IsSection || S.Origin != NameOrigin::Stated)
+      continue;
+    va_t *Bound = nullptr;
+    if (S.Name == "__start_rodata")
+      Bound = &Start;
+    else if (S.Name == "__start_ro_after_init")
+      Bound = &Mutable;
+    else if (S.Name == "__end_ro_after_init")
+      Bound = &MutableEnd;
+    else if (S.Name == "__end_rodata")
+      Bound = &End;
+    if (Bound) {
+      if (*Bound || !S.Addr)
+        return *LogData;
+      *Bound = S.Addr;
+    }
+  }
+  if (Start && Start < Mutable && Mutable <= MutableEnd && MutableEnd <= End)
+    *LogData = {Start, Mutable};
+  return *LogData;
+}
+
 const RelocationEntry *RelocationSymbolIndex::at(va_t Address) const {
   if (!Named) {
     Named.emplace();
@@ -1805,7 +1895,8 @@ bool leftOnlyByCallsOnSomeWay(const MedVar &V, uint64_t Reg,
 }
 
 std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
-                            const RelocationSymbolIndex *Index) {
+                            const RelocationSymbolIndex *Index,
+                            const RelocationEntry **Matched) {
   // The branch relocation sits at the instruction's displacement field: at
   // the instruction address itself for AArch64/ARM `bl` (the imm is in the
   // opcode word), but one byte in for x86 `call rel32` (the 0xE8 opcode
@@ -1828,6 +1919,8 @@ std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
         break;
       }
   }
+  if (Matched)
+    *Matched = Rel;
   if (!Rel)
     return {};
   llvm::StringRef Name = stripLeadingUnderscores(Rel->SymbolName);

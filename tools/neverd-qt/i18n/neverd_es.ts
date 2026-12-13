@@ -2828,6 +2828,10 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Saltar a cualquier lugar</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Pulsa ↓ para previsualizar un resultado</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Dirección, nombre o expresión (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -2926,6 +2930,14 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>%1 cambió después de que esta área de trabajo lo abriera, quizá en otro NeverD. ¿Reemplazar su contenido actual por el proyecto de esta área de trabajo?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Aplicar las firmas incluidas al abrir un archivo</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Buscar firmas en la carpeta signature junto al ejecutable.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Abrir otros archivos en una nueva instancia</translation>
     </message>
@@ -3006,16 +3018,28 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Renombrar dirección</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Nombre de %1:</translation>
+        <source>Edit comment</source>
+        <translation>Editar comentario</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Introduzca un texto</translation>
+        <source>Comment:</source>
+        <translation>Comentario:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Comentario en %1:</translation>
+        <source>Lines: %1</source>
+        <translation>Líneas: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Línea de código %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Variable local</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Restaurar el nombre original</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3318,10 +3342,6 @@ Con signo: %4</translation>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Se desconoce cómo cargar %1: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Comentario de esta línea de código fuente:</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3794,6 +3814,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Filtrar por acción, atajo o ámbito</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Solo asignados</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4826,8 +4850,8 @@ Destino %1</translation>
         <translation>Cargar un archivo nuevo</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Cargar el archivo %1 &amp;como</translation>
+        <source>Load &amp;as</source>
+        <translation>Cargar &amp;como</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11651,6 +11675,14 @@ Su grafo anterior sigue disponible.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Filtrar plugins</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>No hay complementos coincidentes</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>No hay complementos instalados</translation>
     </message>
     <message>
         <source>ID: %1</source>

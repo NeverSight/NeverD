@@ -10,7 +10,9 @@
 #include "PluginManagerDialog.h"
 
 #include "../ResourceLimits.h"
+#include "BidiText.h"
 #include "DialogReturnKey.h"
+#include "EmptyState.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "PluginServices.h"
@@ -20,6 +22,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -27,6 +30,8 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -67,24 +72,32 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   auto *Buttons = new FlowLayout(Commands);
   auto *Import = new QPushButton(tr("Import plugin…"), Commands);
   Import->setObjectName(QStringLiteral("pluginManagerImport"));
-  Toggle = new QPushButton(tr("Disable"), Commands);
+  Toggle = new QPushButton(icon(QStringLiteral("undefine")), tr("Disable"),
+                           Commands);
   Toggle->setObjectName(QStringLiteral("pluginManagerToggle"));
-  Retry = new QPushButton(tr("Retry activation"), Commands);
+  Retry = new QPushButton(icon(QStringLiteral("refresh")),
+                          tr("Retry activation"), Commands);
   Retry->setObjectName(QStringLiteral("pluginManagerRetry"));
-  Uninstall = new QPushButton(tr("Uninstall"), Commands);
+  Uninstall = new QPushButton(icon(QStringLiteral("function_delete")),
+                              tr("Uninstall"), Commands);
   Uninstall->setObjectName(QStringLiteral("pluginManagerUninstall"));
   Uninstall->setToolTip(tr("Remove the saved registration. Plugin files and "
                            "task artifacts are kept."));
-  Location = new QPushButton(tr("Open folder"), Commands);
+  Location = new QPushButton(icon(QStringLiteral("open")), tr("Open folder"),
+                             Commands);
   Location->setObjectName(QStringLiteral("pluginManagerLocation"));
-  for (auto *Button : {Import, Toggle, Retry, Uninstall, Location})
+  Buttons->addWidget(Import);
+  for (auto *Button : {Toggle, Retry, Uninstall, Location}) {
+    Button->setFlat(true);
     Buttons->addWidget(Button);
+  }
   Layout->addWidget(Commands);
 
   Filter = new QLineEdit(this);
   Filter->setObjectName(QStringLiteral("pluginManagerFilter"));
   Filter->setPlaceholderText(tr("Filter by plugin name, ID or path"));
   Filter->setAccessibleName(tr("Filter plugins"));
+  Filter->setClearButtonEnabled(true);
   Layout->addWidget(Filter);
   auto *Splitter = new QSplitter(Qt::Vertical, this);
   Plugins = new QTreeWidget(Splitter);
@@ -95,17 +108,19 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Plugins->setRootIsDecorated(false);
   Plugins->setSelectionMode(QAbstractItemView::SingleSelection);
   Plugins->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  Plugins->header()->setStretchLastSection(false);
   Plugins->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
     Plugins->header()->setSectionResizeMode(Column,
                                             QHeaderView::ResizeToContents);
+  Empty = emptyStateLabel(*Plugins, {});
   Details = new QPlainTextEdit(Splitter);
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));
   Details->setAccessibleName(tr("Selected plugin details"));
   Details->setReadOnly(true);
   Details->setPlaceholderText(tr("Select a plugin to see its manifest, "
                                  "activation and diagnostics."));
-  Splitter->setStretchFactor(0, 2);
+  Splitter->setStretchFactor(0, 1);
   Splitter->setStretchFactor(1, 1);
   Layout->addWidget(Splitter, 1);
   Status = new QLabel(this);
@@ -176,7 +191,6 @@ QString PluginManagerDialog::selectedId() const {
 }
 
 void PluginManagerDialog::refresh() {
-  const auto Selected = selectedId();
   const QSignalBlocker Blocker(Plugins);
   Plugins->clear();
   for (const auto &Installation : Services.pluginInstallations()) {
@@ -194,17 +208,14 @@ void PluginManagerDialog::refresh() {
     Item->setData(0, Qt::UserRole + 1, Installation.Path);
     Item->setToolTip(0,
                      Installation.Id + QLatin1Char('\n') + Installation.Path);
-    if (Installation.Id == Selected)
-      Plugins->setCurrentItem(Item);
   }
-  if (!Plugins->currentItem() && Plugins->topLevelItemCount())
-    Plugins->setCurrentItem(Plugins->topLevelItem(0));
   filterPlugins();
   selectPlugin();
 }
 
 void PluginManagerDialog::filterPlugins() {
   const auto Text = Filter->text().trimmed();
+  QTreeWidgetItem *Visible = nullptr;
   for (int Row = 0; Row < Plugins->topLevelItemCount(); ++Row) {
     auto *Item = Plugins->topLevelItem(Row);
     const auto Search = Item->text(0) + QLatin1Char('\n') +
@@ -212,7 +223,18 @@ void PluginManagerDialog::filterPlugins() {
                         QLatin1Char('\n') +
                         Item->data(0, Qt::UserRole + 1).toString();
     Item->setHidden(!Search.contains(Text, Qt::CaseInsensitive));
+    if (!Item->isHidden() &&
+        (!Visible || Item->data(0, Qt::UserRole).toString() == LastVisibleId))
+      Visible = Item;
   }
+  // Hiding a row leaves it current in Qt. Never let a command act on it.
+  // Keep the last visible ID across zero results, not a hidden selection.
+  if (Plugins->currentItem() != Visible)
+    Plugins->setCurrentItem(Visible);
+  if (!Visible)
+    Empty->setText(Text.isEmpty() ? tr("No plugins installed")
+                                  : tr("No matching plugins"));
+  Empty->setVisible(!Visible);
 }
 
 void PluginManagerDialog::selectPlugin() {
@@ -224,6 +246,10 @@ void PluginManagerDialog::selectPlugin() {
                            "task artifacts are kept."));
   Location->setEnabled(!Id.isEmpty());
   Details->clear();
+  Details->setVisible(!Id.isEmpty());
+  if (Id.isEmpty())
+    return;
+  LastVisibleId = Id;
   for (const auto &Installation : Services.pluginInstallations()) {
     if (Installation.Id != Id)
       continue;
@@ -233,6 +259,8 @@ void PluginManagerDialog::selectPlugin() {
     if (Installation.Bundled)
       Uninstall->setToolTip(
           tr("This plugin ships with NeverD. Use Disable to turn it off."));
+    Toggle->setIcon(icon(Installation.Enabled ? QStringLiteral("undefine")
+                                              : QStringLiteral("entry")));
     Toggle->setText(Installation.Enabled ? tr("Disable") : tr("Enable"));
     Toggle->setEnabled(Installation.Installed && !Stopping);
     Retry->setEnabled(Installation.Installed && Installation.Enabled &&
@@ -242,32 +270,41 @@ void PluginManagerDialog::selectPlugin() {
     if (State && State->Declaration)
       Type = State->Declaration->GuiLibrary.empty() ? tr("External process")
                                                     : tr("Native GUI");
-    QStringList Lines{tr("Plugin: %1").arg(Installation.Name),
-                      tr("ID: %1").arg(Id),
-                      tr("Version: %1").arg(Installation.Version),
-                      tr("Type: %1").arg(Type),
-                      tr("Manifest: %1").arg(Installation.Path),
-                      tr("Enabled on startup: %1")
-                          .arg(Installation.Enabled ? tr("Yes") : tr("No")),
-                      tr("Activation: %1").arg(activationText(Jobs, Id))};
-    if (Installation.Bundled)
-      Lines.append(tr("Source: Bundled with NeverD"));
-    if (const auto Owner = Jobs.componentOwner(Id))
-      if (const auto Snapshot = Jobs.host().snapshot(*Owner)) {
-        Lines.append(tr("Component generation: %1").arg(Snapshot->Id));
-        Lines.append(tr("Registrations: %1; active invocations: %2")
-                         .arg(Snapshot->Registrations)
-                         .arg(Snapshot->Invocations));
-      }
+    // Keep the details selectable as plain text. Group short fields so
+    // diagnostics and the full manifest path do not fall below the fold.
+    const auto Sep = QStringLiteral("  ·  ");
+    QTextCursor Cursor(Details->document());
+    QTextCharFormat Heading;
+    Heading.setFontWeight(QFont::DemiBold);
+    Cursor.insertText(tr("Plugin: %1").arg(Installation.Name), Heading);
+    QStringList Lines{
+        Sep + tr("Version: %1").arg(leftToRight(Installation.Version)) + Sep +
+            tr("ID: %1").arg(leftToRight(Id)),
+        tr("Enabled on startup: %1")
+                .arg(Installation.Enabled ? tr("Yes") : tr("No")) +
+            Sep + tr("Activation: %1").arg(Plugins->currentItem()->text(3))};
     if (!Installation.Diagnostic.isEmpty())
       Lines.append(tr("Diagnostic: %1").arg(Installation.Diagnostic));
     if (Stopping)
       Lines.append(
           tr("Waiting for task exit and accepted publication cleanup."));
+    Lines.append(tr("Type: %1").arg(Type));
+    if (Installation.Bundled)
+      Lines.last() += Sep + tr("Source: Bundled with NeverD");
+    Lines.append(tr("Manifest: %1").arg(leftToRight(Installation.Path)));
+    if (const auto Owner = Jobs.componentOwner(Id))
+      if (const auto Snapshot = Jobs.host().snapshot(*Owner))
+        Lines.append(tr("Component generation: %1").arg(Snapshot->Id) + Sep +
+                     tr("Registrations: %1; active invocations: %2")
+                         .arg(Snapshot->Registrations)
+                         .arg(Snapshot->Invocations));
     if (const auto Descriptor = Jobs.plugin(Id))
-      Lines.append(
-          tr("Declared read services: %1").arg(Descriptor->queries.join(", ")));
-    Details->setPlainText(Lines.join(QLatin1Char('\n')));
+      Lines.append(tr("Declared read services: %1")
+                       .arg(Descriptor->queries.isEmpty()
+                                ? QStringLiteral("—")
+                                : Descriptor->queries.join(", ")));
+    Cursor.insertText(Lines.join(QLatin1Char('\n')), QTextCharFormat{});
+    Details->moveCursor(QTextCursor::Start);
     break;
   }
 }

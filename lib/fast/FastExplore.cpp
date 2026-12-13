@@ -476,8 +476,7 @@ void FunctionExplorer::extend(ExploredFunction &Function,
     return;
   for (va_t Target : Targets) {
     if (startsAnotherFunction(Target)) {
-      Function.Instructions.clear();
-      Function.Ops.clear();
+      Function.clearInstructions();
       Pending.clear();
       Function.Refusal = "a jump table names " + hex(Target) +
                          ", where another function starts";
@@ -543,12 +542,67 @@ void WalkOperations::appendTemplate(ExploredInstruction &Insn,
     Op.Addr = Insn.Address;
 }
 
+void ExploredFunction::orderInstructions(size_t Span) {
+  Starts.clear();
+  const auto ByAddress = [](const ExploredInstruction &A,
+                            const ExploredInstruction &B) {
+    return A.Address < B.Address;
+  };
+  if (std::is_sorted(Instructions.begin(), Instructions.end(), ByAddress))
+    return;
+
+  // Limit the auxiliary index to the storage of the instructions it
+  // orders. Sparse walks and paths outside the bitmap use comparison sort.
+  const size_t RecordBytes = Instructions.size() * sizeof(ExploredInstruction);
+  if (Span && Span <= RecordBytes / sizeof(uint32_t)) {
+    Starts.assign(Span, UINT32_MAX);
+    for (uint32_t I = 0; I < Instructions.size(); ++I) {
+      const va_t Offset = Instructions[I].Address - Entry;
+      if (Offset >= Span || Starts[Offset] != UINT32_MAX) {
+        Starts.clear();
+        break;
+      }
+      Starts[Offset] = I;
+    }
+  }
+  if (Starts.empty()) {
+    std::sort(Instructions.begin(), Instructions.end(), ByAddress);
+    return;
+  }
+
+  // Place each instruction at its final index. Only the displaced
+  // instruction can need a new index later in the sweep.
+  uint32_t Next = 0;
+  for (uint32_t &I : Starts) {
+    if (I == UINT32_MAX)
+      continue;
+    if (I != Next) {
+      Starts[Instructions[Next].Address - Entry] = I;
+      std::swap(Instructions[Next], Instructions[I]);
+      I = Next;
+    }
+    ++Next;
+  }
+}
+
+uint32_t ExploredFunction::indexOf(va_t Address) const {
+  if (!Starts.empty()) {
+    const va_t Offset = Address - Entry;
+    return Offset < Starts.size() ? Starts[Offset] : UINT32_MAX;
+  }
+  const auto It = std::lower_bound(
+      Instructions.begin(), Instructions.end(), Address,
+      [](const ExploredInstruction &I, va_t A) { return I.Address < A; });
+  if (It == Instructions.end() || It->Address != Address)
+    return UINT32_MAX;
+  return static_cast<uint32_t>(It - Instructions.begin());
+}
+
 void FunctionExplorer::walk(ExploredFunction &Function) {
   const va_t Entry = Function.Entry;
   std::vector<ExploredInstruction> &Instructions = Function.Instructions;
   auto Refuse = [&](std::string Why) {
-    Instructions.clear();
-    Function.Ops.clear();
+    Function.clearInstructions();
     Pending.clear();
     Function.Refusal = std::move(Why);
   };
@@ -568,19 +622,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                                                EndingCalls.end(), Part.Address);
   };
 
-  // A bounded foreground read should not pay for a whole worker's table.
-  if (Image.Arch == Arch::X64 && !InstructionBudget && !Image.IsRelocatable &&
-      !Templates.enabled())
-    Templates.enable();
+  if (!Templates.enabled())
+    Templates.enable(Image, InstructionBudget);
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
+    const size_t PendingAtStart = Pending.size();
     Run.Open = false;
     // The first start of another function above this path's start: reaching
     // it by falling through leaves the function.
-    const va_t Boundary = Cur >= Entry && Cur < EntryBoundary
-                              ? EntryBoundary
-                              : boundaryFrom(std::upper_bound(
-                                    Entries.begin(), Entries.end(), Cur));
+    va_t Boundary = Cur >= Entry && Cur < EntryBoundary
+                        ? EntryBoundary
+                        : boundaryFrom(std::upper_bound(Entries.begin(),
+                                                        Entries.end(), Cur));
     // Whether the instruction before this one is a call that, as far as
     // the walk knows, comes back here.
     bool AfterCall = false;
@@ -710,20 +763,22 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           continue;
         }
       }
-      X64Templates::Entry *Slot = nullptr;
+      X64Templates::Entry *Vacant = nullptr;
       uint64_t Word = 0;
-      if (Templates.enabled() && Available >= X64Templates::ScalarBytes) {
-        Word = llvm::support::endian::read32le(BytesHere) |
-               (uint64_t(BytesHere[4]) << 32);
-        Slot = &Templates.slot(Word);
-        if (Slot->Size && (Word & Slot->Mask) == Slot->Bytes &&
-            !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
+      if (Templates.enabled() && Available >= X64Templates::ShortBytes) {
+        Word = X64Templates::word(BytesHere, Available);
+        int64_t Delta = 0;
+        const auto *Slot =
+            Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
+        if (Slot && !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
             !X64Templates::hasFields(Image, Cur, Slot->Size)) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           Function.Ops.appendTemplate(Insn, Slot->Ops);
+          if (Slot->Field.Bytes)
+            Slot->rebind(Function.Ops[Insn], Cur + Insn.Size, Delta);
           AfterCall = false;
           Cur += Insn.Size;
           continue;
@@ -834,6 +889,26 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         if (Listing && !Function.Assembly && !Straddles && !Unit.HasDelaySlot &&
             !Following && !GuardsInstructions && Insn.StackIn == StackTop &&
             Failure.getAddr() == Cur) {
+          if (Image.Arch == Arch::X64 && Relocations.Addresses.empty() &&
+              Relocations.Scalars.empty() && x64FarMemoryJump(DI)) {
+            // Preserve the original bytes and the terminal edge. A far
+            // pointer includes a selector the image cannot resolve.
+            std::string &Text = Function.RuntimeNotes[Cur];
+            Text = "__asm__(\".byte ";
+            for (unsigned I = 0; I < DI.Size; ++I) {
+              if (I)
+                Text += ", ";
+              Text += hex(BytesHere[I]);
+            }
+            Text += "\"); // far jump at " + hex(Cur) +
+                    ", not lifted. Runtime selector and offset, not followed.";
+            Function.AssemblyExit = true;
+            Insn.Gap = true;
+            Insn.Leaves = Transfer::Stop;
+            Function.Ops.append(Insn, {});
+            Instructions.push_back(Insn);
+            break;
+          }
           ExploredFunction::Gap Gap;
           Gap.Reason = Failure.what();
           if ((Image.Arch == Arch::X64 || Image.Arch == Arch::X86) &&
@@ -1377,7 +1452,26 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Classify(Insn, /*Whole=*/true);
       if (Refused)
         return;
-      if (Straddles &&
+      // An x64 entry may start in the literal of a store on one arm
+      // of a branch. Follow the store's own instruction stream only
+      // when the other arm already enters the code beyond it and no
+      // further entry intervenes. On this architecture only a conditional
+      // branch can queue a target and continue down this same path.
+      if (Straddles && Listing && !Function.OverlappingEntry &&
+          Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64 &&
+          Insn.Leaves == Transfer::None && !Insn.Calls &&
+          Pending.size() > PendingAtStart &&
+          x64StoreLiteral(DI, Boundary - Cur)) {
+        const va_t Join = Pending.back().Address;
+        const auto After =
+            std::upper_bound(Entries.begin(), Entries.end(), Boundary);
+        if (Join >= Next && Join < CodeEnd &&
+            (After == Entries.end() || Join < *After)) {
+          Function.OverlappingEntry = true;
+          Boundary = boundaryFrom(After);
+        }
+      }
+      if (Straddles && Next > Boundary &&
           (Insn.Leaves == Transfer::ConditionalJump ||
            (Insn.Leaves == Transfer::None && !Insn.CallNeverReturns))) {
         std::string Why = "the instruction at " + hex(Cur) +
@@ -1394,10 +1488,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           !X64Templates::hasFields(Image, Cur, Insn.Size))
         Control.remember(DI, Function.Ops[Insn]);
-      if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
+      if (Vacant && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty())
-        X64Templates::remember(*Slot, Word, DI, Function.Ops[Insn]);
+        X64Templates::remember(*Vacant, Word, DI, Function.Ops[Insn]);
       Instructions.push_back(Insn);
       if (!Continues)
         break;
@@ -1406,13 +1500,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
-  // A walk that stayed in address order needs only the overlap check.
-  const auto ByAddress = [](const ExploredInstruction &A,
-                            const ExploredInstruction &B) {
-    return A.Address < B.Address;
-  };
-  if (!std::is_sorted(Instructions.begin(), Instructions.end(), ByAddress))
-    std::sort(Instructions.begin(), Instructions.end(), ByAddress);
+  Function.orderInstructions(Seen.empty() ? SeenWords.size() * 64 : 0);
   for (size_t I = 1; I < Instructions.size(); ++I) {
     const auto &A = Instructions[I - 1];
     const auto &B = Instructions[I];

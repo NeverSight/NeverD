@@ -2228,7 +2228,8 @@ struct BinaryImage {
     const Segment *Seg = getSegmentFor(Start);
     if (!Seg || getSegmentFor(Last) != Seg)
       return false;
-    if ((Seg->isExecutable() || Format == BinaryFormat::COFF) &&
+    if ((Seg->isExecutable() || Format == BinaryFormat::COFF ||
+         (isELF() && hasExecutableCodeOwnerAt(Start))) &&
         isCodeRange(Start, Size))
       return true;
     if (!Seg->isExecutable())

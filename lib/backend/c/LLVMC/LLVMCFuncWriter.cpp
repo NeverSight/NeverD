@@ -860,9 +860,8 @@ void LLVMCWriter::markSinglePrintedUseCalls(llvm::Function &Fn) {
     return;
   auto CanSinkCall = [&](const llvm::CallInst &Call,
                          const llvm::Instruction &Sink) {
-    // Clang 18 and Apple Clang cannot select a field directly from the
-    // aggregate bit-cast of a scalar call result. Keep the pair in its
-    // original local even when the caller reads only one register.
+    // Clang 17 cannot select a field directly from a record-valued
+    // __builtin_bit_cast. Materialize the register pair before extraction.
     if (llvm::isa<llvm::ExtractValueInst>(Sink) &&
         returnsIntegerRegisterPair(Call))
       return false;

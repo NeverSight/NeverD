@@ -1208,7 +1208,24 @@ x86SystemStateMedShape(const MedOp &Op, Arch TargetArch = Arch::Unknown) {
       !isAddressProvenance(Op.Inputs[1].Provenance) &&
       Op.Inputs[1].ConstVal <= UINT8_MAX)
     Shape.TransactionAbortCode = static_cast<uint8_t>(Op.Inputs[1].ConstVal);
+  if (Shape.ValidId && Op.NumInputs > 1 && Op.Inputs[1].isConst() &&
+      !isAddressProvenance(Op.Inputs[1].Provenance))
+    Shape.FarImmediate = Op.Inputs[1].ConstVal;
   return Shape;
+}
+
+/// A validated locked memory update writes flags, not a GPR. It
+/// preserves an explicit register assignment, but is not evidence of
+/// argument setup across a join or for an outgoing memory slot.
+inline bool x86LockedMemoryPreservesRegisters(const MedOp &Op, Arch A) {
+  if (Op.Opcode != NdOp::INTRINSIC || Op.Output.Kind != MedVar::Temp ||
+      !hasValidMedIntrinsicId(Op) || Op.Inputs[0].ConstVal > UINT16_MAX)
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  const auto Kind = x86SystemStateContract(Id).Kind;
+  return (Kind == X86SystemStateKind::LockedLogic ||
+          Kind == X86SystemStateKind::LockedBit) &&
+         x86SystemStateShapeIsValid(Id, x86SystemStateMedShape(Op, A));
 }
 
 inline X86InvalidateIntrinsicShape x86InvalidateMedShape(const MedOp &Op) {

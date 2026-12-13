@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -80,6 +81,48 @@ std::optional<int64_t> deltaOf(const MedFunc &F, const MedVar &V,
   MedDefSiteIndex Defs(F);
   return stackPtrDelta(F, getTargetRegInfo(Arch::X64), V, 0,
                        Indexed ? &Defs : nullptr);
+}
+
+TEST(MedStackDelta, RelativePushJoinRequiresSameBaseAndCompleteEdges) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  auto ESP = [](int Version) {
+    auto V = rsp(Version);
+    V.TheArch = Arch::X86;
+    V.Size = 4;
+    return V;
+  };
+  for (bool Indexed : {false, true}) {
+    MedFunc F;
+    joinChain(F, 1, {4, 4});
+    auto &Phi = F.Blocks.back().Phis.front();
+    Phi.Output = ESP(1);
+    for (auto &[Pred, Arg] : Phi.Args) {
+      auto &Step = F.Blocks[Pred].Ops.front();
+      Arg = Step.Output = ESP(Arg.SSAVer);
+      Step.Inputs[0] = ESP(0);
+      Step.Inputs[1] = MedVar::makeConst(4, 4);
+    }
+    auto Relative = [&] {
+      MedDefSiteIndex Index(F);
+      auto *Defs = Indexed ? &Index : nullptr;
+      std::map<SpOffsetKey, int64_t> Offsets;
+      buildCallSpOffsets(F, TRI, Phi.Output, 12, Offsets, 0, Defs);
+      return relStackOff(F, TRI, ESP(0), Offsets, 0, Defs);
+    };
+    EXPECT_EQ(Relative(), 16);
+    Phi.ExceptionalEntry = ESP(4);
+    EXPECT_FALSE(Relative());
+    Phi.ExceptionalEntry.reset();
+    auto &Right = F.Blocks[2].Ops.front();
+    Right.Inputs[0] = ESP(5);
+    EXPECT_FALSE(Relative());
+    Right.Inputs[0] = ESP(0);
+    Right.Inputs[1] = MedVar::makeConst(8, 4);
+    EXPECT_FALSE(Relative());
+    Right.Inputs[1] = MedVar::makeConst(4, 4);
+    F.Blocks.back().Preds.push_back(4);
+    EXPECT_FALSE(Relative());
+  }
 }
 
 // Every path through 64 joins reaches the live-in stack pointer at the

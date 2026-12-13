@@ -110,6 +110,20 @@ void LowToMedConverter::modelKnownWideCallReturns(MedFunc &Func) {
   }
 }
 
+std::set<va_t> integerHighWordReads(const LowFunc &F,
+                                    const TargetRegInfo &TRI) {
+  std::set<va_t> Reads;
+  const uint64_t High = TRI.IntReturnReg2;
+  for (const LowBlock &Block : F.Blocks)
+    for (const LowOp &Op : Block.Ops)
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I].isReg() &&
+            Op.Inputs[I].Offset < High + TRI.PointerSize &&
+            High < Op.Inputs[I].Offset + Op.Inputs[I].Size)
+          Reads.insert(Op.Addr);
+  return Reads;
+}
+
 std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func) {
   return armUnreadHighResultSites(Func, [](const LowOp &) { return false; });
 }
@@ -169,6 +183,16 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           break;
         }
 
+  // After propagation a saved argument can be named R1 again. Only a
+  // physical read at the consuming instruction proves a new high half.
+  std::optional<std::set<va_t>> HighReads;
+  const auto readsHigh = [&](va_t At) {
+    if (TheArch != Arch::ARM || !ForceI64Callees || !SourceLow)
+      return true;
+    if (!HighReads)
+      HighReads.emplace(integerHighWordReads(*SourceLow, TRI));
+    return HighReads->contains(At);
+  };
   std::optional<std::set<va_t>> UnreadHighResults;
   int HiId = -1;
   uint16_t HiBest = 0;
@@ -330,7 +354,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
             continue;
           if (!RedefLo && In.RegOff == LoReg)
             ReadLo = true;
-          if (!RedefHi && In.RegOff == HiReg)
+          if (!RedefHi && In.RegOff == HiReg && readsHigh(Nx.Addr))
             ReadHi = true;
         }
         if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == LoReg)
@@ -605,11 +629,12 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           if (!State.Lo && !State.Hi)
             break;
         }
-        // The block the call's straight-line code goes on in ends where the
-        // call's own block would have: its joins take the halves, as those
-        // of the call's block do below.
-        if (SB == Continuation)
-          UpdateEdgePhis(*SB, State.Lo, State.Hi);
+        // Edge splitting may put an empty single-predecessor block
+        // between this result and its join. The original low word has
+        // an exact SSA identity on every such edge. The high word has
+        // only a register match, restricted to the direct continuation.
+        if (State.Lo || (SB == Continuation && State.Hi))
+          UpdateEdgePhis(*SB, State.Lo, SB == Continuation && State.Hi);
         if (State.Lo || State.Hi)
           for (int Succ : SB->Succs)
             Work.push_back({Succ, State.Lo, State.Hi});

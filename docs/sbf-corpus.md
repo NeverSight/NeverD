@@ -95,6 +95,13 @@ When the target register resolves to an in-range raw PC, the result includes
 can enter the final block through another predecessor with a different target.
 Entry reachability and observed execution require their own evidence.
 
+Both path and route replay can bind an unknown register to a known constant
+on the taken edge of a 64-bit JEQ or the fallthrough edge of a 64-bit JNE.
+The constant can come from either register or the normalized immediate. A
+32-bit comparison leaves the high bits unknown. If both edges have the same
+destination, the listed slots do not establish equality. Later register
+writes and call clobbers still apply.
+
 Use `--kind=callx-route` for a sequence that crosses a call boundary. The next
 slot can be the resolved guest entry, or the caller fallthrough after a normal
 return. These two interpretations must have distinct slots when both targets
@@ -102,7 +109,12 @@ are known. Each guest descent checks the destination and advances the frame
 using the selected VM configuration. An explicit guest exit must return to its
 matching caller. A summarized normal return applies the call's
 register and memory effects. The route can recover a word initialized in
-scratch memory when every byte needed by the load survives. A result has scope
+scratch memory when every byte needed by the load survives. Because a route
+replays one listed sequence rather than solving a CFG, it keeps up to 65,536
+typed scratch cells instead of the fixed-point limit of 128. A word stored
+before a long run of unrelated stack writes can therefore still be reloaded.
+A full table only forgets facts, and an overlapping or possibly aliasing
+write still invalidates the word. A result has scope
 `conditional_on_call_route`. Unknown guards remain conditions of the result.
 A measured target still requires a register trace.
 

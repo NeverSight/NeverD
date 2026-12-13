@@ -24,6 +24,7 @@
 #include "neverd/ir/med/AArch64/AArch64ReturnProtection.h"
 #include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/X86/X64LinuxBoot.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -681,6 +682,9 @@ struct HighFunc {
   /// Proven entry-SP PAC/AUT return policy, projected by MedToHigh without
   /// changing machine IR. C emits a branch-protection target attribute.
   std::optional<AArch64ReturnProtection> ReturnProtection;
+  /// The physical jump out of an authenticated PVH bootstrap. Its source
+  /// site owns this transfer; it is neither a label nor a C tail call.
+  std::optional<X64LinuxBootJump> LinuxBootJump;
   /// Same original-machine byte observations carried by MedFunc.
   std::vector<SourceFrameBytes> FrameBytes;
   SourceImageByteObservations ImageBytes;

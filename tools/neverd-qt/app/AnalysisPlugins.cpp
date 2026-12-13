@@ -132,14 +132,17 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   auto *management = new QWidget(this);
   management->setObjectName(QStringLiteral("pluginManagement"));
   auto *buttons = new FlowLayout(management);
-  auto *import = new QPushButton(management);
-  auto *manage = new QPushButton(management);
+  const auto command = [](FlowLayout *row, const QString &glyph) {
+    auto *button = new QPushButton(icon(glyph), {}, row->parentWidget());
+    button->setFlat(true);
+    row->addWidget(button);
+    return button;
+  };
+  auto *import = command(buttons, QStringLiteral("extensions_import"));
+  auto *manage = command(buttons, QStringLiteral("extensions"));
   manage->setObjectName(QStringLiteral("pluginOpenManager"));
-  auto *menus = new QPushButton(management);
+  auto *menus = command(buttons, QStringLiteral("extensions_menus"));
   menus->setObjectName(QStringLiteral("pluginMenuSettings"));
-  buttons->addWidget(import);
-  buttons->addWidget(manage);
-  buttons->addWidget(menus);
   connect(menus, &QPushButton::clicked, this, &AnalysisPlugins::configureMenus);
   layout->addWidget(management);
 
@@ -181,19 +184,15 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   resultActions_->setObjectName(QStringLiteral("pluginTaskActions"));
   auto *resultButtons = new FlowLayout(resultActions_);
   resultLayout->addWidget(resultActions_);
-  cancel_ = new QPushButton(resultActions_);
-  export_ = new QPushButton(resultActions_);
-  importImage_ = new QPushButton(resultActions_);
+  cancel_ = command(resultButtons, QStringLiteral("cancel"));
+  export_ = command(resultButtons, QStringLiteral("file_produce"));
+  importImage_ = command(resultButtons, QStringLiteral("file_load"));
   importImage_->setObjectName(QStringLiteral("pluginImportImage"));
   connect(importImage_, &QPushButton::clicked, this,
           &AnalysisPlugins::importImageAddition);
-  showLog_ = new QPushButton(resultActions_);
+  showLog_ = command(resultButtons, QStringLiteral("output"));
   showLog_->setObjectName(QStringLiteral("pluginShowLog"));
   showLog_->setCheckable(true);
-  resultButtons->addWidget(cancel_);
-  resultButtons->addWidget(export_);
-  resultButtons->addWidget(importImage_);
-  resultButtons->addWidget(showLog_);
   status_ = new QLabel(tr("Import a process plugin to add commands."), results);
   status_->setWordWrap(true);
   status_->setTextFormat(Qt::PlainText);

@@ -2828,6 +2828,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Aller n&apos;importe où</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Appuyez sur ↓ pour prévisualiser un résultat</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Adresse, nom ou expression (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -2926,6 +2930,14 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>%1 a changé après son ouverture dans cet espace de travail, peut-être dans un autre NeverD. Remplacer son contenu actuel par le projet de cet espace de travail ?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Appliquer automatiquement les signatures fournies à l’ouverture</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Rechercher les signatures dans le dossier signature à côté de l’exécutable.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Ouvrir les autres fichiers dans une nouvelle instance</translation>
     </message>
@@ -3006,16 +3018,28 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Renommer l&apos;adresse</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Nom de %1 :</translation>
+        <source>Edit comment</source>
+        <translation>Modifier le commentaire</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Veuillez saisir du texte</translation>
+        <source>Comment:</source>
+        <translation>Commentaire :</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Commentaire à %1 :</translation>
+        <source>Lines: %1</source>
+        <translation>Lignes : %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Ligne source %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Variable locale</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Rétablir le nom d’origine</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3318,10 +3342,6 @@ Signé : %4</translation>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Impossible de déterminer comment charger %1 : %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Commentaire de cette ligne source :</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3794,6 +3814,10 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Filtrer par action, raccourci ou portée</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Attribués uniquement</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4826,8 +4850,8 @@ Cible %1</translation>
         <translation>Charger un nouveau fichier</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Charger le fichier %1 &amp;comme</translation>
+        <source>Load &amp;as</source>
+        <translation>Charger &amp;comme</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11651,6 +11675,14 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>Filter plugins</source>
         <translation>Filtrer les plugins</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>Aucune extension correspondante</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>Aucune extension installée</translation>
     </message>
     <message>
         <source>ID: %1</source>

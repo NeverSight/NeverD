@@ -119,6 +119,43 @@ neverd::coff_loader::readTypeDescriptorName(const BinaryImage &Img,
   return Type;
 }
 
+std::optional<uint64_t>
+neverd::coff_loader::armWordThrowType(const BinaryImage &Img,
+                                      uint64_t Address) {
+  if (!Img.isCOFF() || Img.Arch != Arch::ARM || Img.is64Bit() ||
+      Img.Base > UINT32_MAX || Address < Img.Base || Address > UINT32_MAX)
+    return std::nullopt;
+  constexpr size_t Word = sizeof(uint32_t);
+  const auto Record = [&](uint64_t At, size_t Size) -> const uint8_t * {
+    if (At < Img.Base || At > UINT32_MAX - Size + 1 || At % Word ||
+        Img.hasBytePatchIn(At, Size))
+      return nullptr;
+    return readData(Img, At, Size);
+  };
+  const auto *Throw = Record(Address, 4 * Word);
+  if (!Throw || readLE<uint32_t>(Throw) || readLE<uint32_t>(Throw + Word) ||
+      readLE<uint32_t>(Throw + 2 * Word))
+    return std::nullopt;
+  const auto Table = readLE<uint32_t>(Throw + 3 * Word);
+  const auto *Array = Table ? Record(Img.Base + Table, 2 * Word) : nullptr;
+  if (!Array || readLE<uint32_t>(Array) != 1)
+    return std::nullopt;
+  const auto At = readLE<uint32_t>(Array + Word);
+  const auto *Type = At ? Record(Img.Base + At, 7 * Word) : nullptr;
+  if (!Type || readLE<uint32_t>(Type) || readLE<uint32_t>(Type + 2 * Word) ||
+      readLE<uint32_t>(Type + 3 * Word) != UINT32_MAX ||
+      readLE<uint32_t>(Type + 4 * Word) ||
+      readLE<uint32_t>(Type + 5 * Word) != Word ||
+      readLE<uint32_t>(Type + 6 * Word))
+    return std::nullopt;
+  const auto RVA = readLE<uint32_t>(Type + Word);
+  const uint64_t Descriptor = Img.Base + RVA;
+  if (!RVA || Descriptor > UINT32_MAX - 2 * Word || Descriptor % Word ||
+      !readData(Img, Descriptor, 2 * Word + 1, false))
+    return std::nullopt;
+  return Descriptor;
+}
+
 std::optional<coff_loader::X64ThrowInfo>
 neverd::coff_loader::readX64ThrowInfo(const BinaryImage &Img,
                                       uint64_t Address) {

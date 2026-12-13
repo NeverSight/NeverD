@@ -10,8 +10,10 @@
 
 #include "X86SystemState.h"
 
+#include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
@@ -22,6 +24,25 @@
 #include <stdexcept>
 
 namespace neverd {
+
+std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
+  return "__asm__ volatile(\"jmp {*%0|%0}\" : : \"a\"((uint64_t)0x" +
+         llvm::utohexstr(Target) + "), \"S\"((uint64_t)0x" +
+         llvm::utohexstr(BootParams) + ") : \"memory\");\n";
+}
+
+std::string renderX64GuestEntry(uint64_t Register, uint16_t Bytes) {
+  if (!llvm::is_contained(X86GuestRegisters, Register) ||
+      (Bytes != 8 && !(Register == x86reg::RBX && Bytes == 4)))
+    throw std::invalid_argument("invalid x86 guest entry register");
+  // A memory destination cannot overwrite another input still to be saved.
+  const auto Name = x64GuestEntryName(Register, Bytes);
+  const std::string Prefix = Bytes == 8 ? "({ uint64_t" : "({ uint32_t";
+  return Prefix + " __entry; __asm__ volatile(\"mov{" +
+         (Bytes == 8 ? "q" : "l") + " %%" + Name + ", %0| %0, " + Name +
+         "}\" : \"=m\"(__entry) : : \"memory\"); __entry; })";
+}
+
 namespace {
 
 const char *compilerDispatch(const X86SystemStateNative &Plan,
@@ -69,6 +90,8 @@ bool hasSecureLaunchEffects(const llvm::CallBase &Call) {
 }
 
 std::string unsignedType(uint16_t Bytes) {
+  if (Bytes > 16)
+    return "unsigned _BitInt(" + std::to_string(8 * Bytes) + ")";
   return Bytes == 16 ? "__uint128_t"
                      : "uint" + std::to_string(8 * Bytes) + "_t";
 }
@@ -80,6 +103,14 @@ std::string gnuConstraint(const std::string &Text) {
     return "b";
   if (Text == "={ax}")
     return "=a";
+  if (Text == "={bx}")
+    return "=b";
+  if (Text == "={dx}")
+    return "=d";
+  if (Text == "={si}")
+    return "=S";
+  if (Text == "={di}")
+    return "=D";
   if (Text == "{cx}")
     return "c";
   if (Text == "={cx}")
@@ -138,25 +169,68 @@ std::string renderAsm(const X86SystemStateAsm &P,
   if (Outputs.size() != P.OutputBytes.size() ||
       Inputs.size() != P.InputBytes.size())
     throw std::invalid_argument("invalid system assembly operand count");
-  std::string Text = "__asm__ volatile(\"" + gnuText(P.Text) + "\" : ";
+  const auto Kind = x86SystemStateContract(P.Id).Kind;
+  const bool LongGuest =
+      Kind == X86SystemStateKind::GuestCall && P.OutputBytes.size() == 8;
+  const bool Far = Kind == X86SystemStateKind::FarCall;
+  const bool MemoryCall = Far && P.Id != Intrinsic::X86FarCallImmediate32;
+  std::string Text;
+  if (Far)
+    Text = "{ uint8_t __neverd_carry; ";
+  if (LongGuest)
+    Text = "{ register uint64_t __neverd_r8 __asm__(\"r8\"); "
+           "register uint64_t __neverd_r10 __asm__(\"r10\"); ";
+  std::string Template = gnuText(P.Text);
+  // Model the far pointer as one m16:16 or m16:32 memory operand. Do
+  // not reserve a register just to address a static BIOS call table.
+  if (MemoryCall) {
+    const std::string Operand = "%" + std::to_string(Outputs.size());
+    Template.replace(Template.size() - Operand.size() - 2, Operand.size() + 2,
+                     Operand);
+  }
+  Text += "__asm__ volatile(\"" + Template;
+  // Six GPRs already carry BIOS results. A scalar stack slot for carry
+  // avoids allocating yet another register for an aggregate field at -O0.
+  if (Far)
+    Text += "\\n\\tsetc %" + std::to_string(Outputs.size() - 1);
+  Text += "\" : ";
   for (size_t I = 0; I < Outputs.size(); ++I) {
     if (I)
       Text += ", ";
-    Text +=
-        "\"" + gnuConstraint(P.OutputConstraints[I]) + "\"(" + Outputs[I] + ")";
+    if (Far && I + 1 == Outputs.size())
+      Text += "\"=m\"(__neverd_carry)";
+    else if (LongGuest && I >= 6)
+      Text += I == 6 ? "\"=r\"(__neverd_r8)" : "\"=r\"(__neverd_r10)";
+    else
+      Text += "\"" + gnuConstraint(P.OutputConstraints[I]) + "\"(" +
+              Outputs[I] + ")";
   }
   Text += " : ";
   for (size_t I = 0; I < Inputs.size(); ++I) {
     if (I)
       Text += ", ";
+    if (MemoryCall && I == 0) {
+      const unsigned Bytes = x86SystemStateMemoryBytes(P.Id, 0);
+      Text += "\"m\"(*(const unsigned char (*)[" + std::to_string(Bytes) +
+              "])(uintptr_t)(" + Inputs[0] + "))";
+      continue;
+    }
     Text += "\"" + gnuConstraint(P.InputConstraints[I]) + "\"((" +
             unsignedType(P.InputBytes[I]) + ")(" + Inputs[I] + "))";
   }
   Text += " : ";
   if (P.ChangesFlags)
     Text += "\"cc\", ";
+  if (Kind == X86SystemStateKind::LoadCS && P.Text.starts_with("# ljmp"))
+    Text += "\"rax\", ";
   Text += "\"memory\");";
-  if (x86SystemStateContract(P.Id).Kind == X86SystemStateKind::SecureLaunch)
+  if (Far)
+    Text += " " + Outputs.back() + " = __neverd_carry; }";
+  if (LongGuest)
+    Text += " " + Outputs[6] + " = __neverd_r8; " + Outputs[7] +
+            " = __neverd_r10; }";
+  if (Kind == X86SystemStateKind::SecureLaunch ||
+      Kind == X86SystemStateKind::FarJump)
     Text += " __builtin_unreachable();";
   return Text;
 }
@@ -219,9 +293,13 @@ bool matchesReturn(const llvm::CallBase &Call, const X86SystemStateAsm &P) {
   if (P.OutputBytes.size() == 1)
     return T->isIntegerTy(8 * P.OutputBytes[0]);
   const auto *S = llvm::dyn_cast<llvm::StructType>(T);
-  return S && S->isLiteral() && !S->isPacked() && S->getNumElements() == 2 &&
-         S->getElementType(0)->isIntegerTy(8 * P.OutputBytes[0]) &&
-         S->getElementType(1)->isIntegerTy(8);
+  if (!S || !S->isLiteral() || S->isPacked() ||
+      S->getNumElements() != P.OutputBytes.size())
+    return false;
+  for (unsigned I = 0; I < P.OutputBytes.size(); ++I)
+    if (!S->getElementType(I)->isIntegerTy(8 * P.OutputBytes[I]))
+      return false;
+  return true;
 }
 
 std::string locals(const X86SystemStateAsm &P,
@@ -328,6 +406,31 @@ std::string renderMsrCall(Arch TargetArch, const llvm::CallInst &Call,
 
 } // namespace
 
+std::string renderX86MonitorWait(Intrinsic Id, Arch TargetArch,
+                                 const std::vector<std::string> &Arguments) {
+  const bool Monitor = Id == Intrinsic::Monitor || Id == Intrinsic::Monitorx;
+  if ((!Monitor && Id != Intrinsic::Mwait && Id != Intrinsic::Mwaitx) ||
+      Arguments.size() != (Id == Intrinsic::Mwait ? 2u : 3u))
+    throw std::invalid_argument("invalid x86 monitor or wait arguments");
+  const char *Type =
+      Monitor && TargetArch == Arch::X64 ? "uint64_t" : "uint32_t";
+  std::string Text = std::string("__asm__ volatile(\"") +
+                     intrinsicAsmMnemonic(Id) + "\" :: \"a\"((" + Type + ")(" +
+                     Arguments[0] + ")), \"c\"((uint32_t)(" + Arguments[1] +
+                     "))";
+  if (Arguments.size() == 3)
+    Text += std::string(Monitor ? ", \"d\"" : ", \"b\"") + "((uint32_t)(" +
+            Arguments[2] + "))";
+  return Text + " : \"memory\");\n";
+}
+
+std::string renderX86Xsetbv(const std::string &Selector, const std::string &Low,
+                            const std::string &High) {
+  return "__asm__ volatile(\"xsetbv\" :: \"c\"((uint32_t)(" + Selector +
+         ")), \"a\"((uint32_t)(" + Low + ")), \"d\"((uint32_t)(" + High +
+         ")) : \"memory\");\n";
+}
+
 std::string
 renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
                                const std::vector<std::string> &Arguments,
@@ -343,7 +446,8 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
                   !Expression.IsIndirectCall && !Expression.IndirectTarget &&
                   !Expression.SourceCallHint &&
                   (!Expression.DoesNotReturn ||
-                   C.Kind == X86SystemStateKind::SecureLaunch) &&
+                   C.Kind == X86SystemStateKind::SecureLaunch ||
+                   C.Kind == X86SystemStateKind::FarJump) &&
                   Expression.Operands.size() == Arguments.size();
   Shape.WritableOutput = true;
   Shape.OutputSize = Expression.Type ? Expression.Type->Size : 0;
@@ -368,6 +472,10 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
         Selector->ConstVal <= UINT16_MAX)
       Shape.SegmentedBlockSelector = static_cast<uint16_t>(Selector->ConstVal);
   }
+  if ((Id == Intrinsic::X86LoadCS || Id == Intrinsic::X86FarCallImmediate32) &&
+      !Expression.Operands.empty() && Expression.Operands.front() &&
+      Expression.Operands.front()->Kind == ExprKind::Const)
+    Shape.FarImmediate = Expression.Operands.front()->ConstVal;
   if (Id == Intrinsic::Xabort && Expression.Operands.size() == 1) {
     const auto *Code = Expression.Operands[0].get();
     if (Code && Code->Kind == ExprKind::Const && Code->Type &&
@@ -399,10 +507,20 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
     throw std::invalid_argument("unsupported x86 system assembly contract");
   std::vector<std::string> Outputs;
   std::string Text = "({ " + locals(*P, Outputs);
-  const std::vector<std::string> NativeArguments =
+  std::vector<std::string> NativeArguments =
       C.Kind == X86SystemStateKind::SegmentedBlock
           ? std::vector<std::string>(Arguments.begin() + 1, Arguments.end())
           : Arguments;
+  if (Id == Intrinsic::X86FarCallImmediate32) {
+    const uint64_t Far = *Shape.FarImmediate;
+    NativeArguments.front() = std::to_string(static_cast<uint32_t>(Far));
+    NativeArguments.insert(NativeArguments.begin(), std::to_string(Far >> 32));
+  }
+  if (C.Kind == X86SystemStateKind::GuestCall && TargetArch == Arch::X64) {
+    Text += "__uint128_t __neverd_pair = " + Arguments.back() + "; ";
+    NativeArguments.back() = "__neverd_pair";
+    NativeArguments.push_back("__neverd_pair >> 64");
+  }
   Text += renderInstruction(*P, TargetArch, x86SystemStateWidth(Id, Shape),
                             Shape.MemoryAddressSpace, Outputs, NativeArguments);
   if (Outputs.size() == 1)
@@ -414,6 +532,15 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
     const auto Wide = unsignedType(Shape.OutputSize);
     Text += " (" + Wide + ")" + Value + " | ((" + Wide + ")" + Outputs[1] +
             " << " + std::to_string(8 * P->OutputBytes[0]) + ");";
+  } else if (Outputs.size() > 2) {
+    const auto Wide = unsignedType(Shape.OutputSize);
+    unsigned Shift = 0;
+    for (size_t I = 0; I < Outputs.size(); ++I) {
+      Text += (I ? " | ((" : " ((") + Wide + ")" + Outputs[I] + " << " +
+              std::to_string(Shift) + ")";
+      Shift += 8 * P->OutputBytes[I];
+    }
+    Text += ";";
   }
   return Text + " })";
 }
@@ -423,10 +550,77 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
                          const std::string &Result, bool ResultLive,
                          const std::vector<std::string> &Arguments) {
   const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (Asm && Asm->getAsmString() == X64LinuxBootAsm &&
+      Asm->getConstraintString() == X64LinuxBootConstraints) {
+    if (TargetArch == Arch::X64 && Asm->hasSideEffects() && !Asm->canThrow() &&
+        !Asm->isAlignStack() && Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
+        !Call.getNumOperandBundles() && Call.doesNotReturn() &&
+        Call.arg_size() == 2 && Call.getType()->isVoidTy() &&
+        llvm::isa_and_nonnull<llvm::UnreachableInst>(Call.getNextNode())) {
+      auto *Target = llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0));
+      auto *Params = llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(1));
+      if (Target && Params && Target->getBitWidth() == 64 &&
+          Params->getBitWidth() == 64 && Target->getZExtValue() <= UINT32_MAX &&
+          Params->getZExtValue() <= UINT32_MAX)
+        return renderX64LinuxBootJump(Target->getZExtValue(),
+                                      Params->getZExtValue());
+    }
+    throw std::invalid_argument("invalid x86 physical boot jump");
+  }
+  if (Asm && Asm->getAsmString() == X64GuestEntryAsm) {
+    if (TargetArch == Arch::X64 && Asm->hasSideEffects() && !Asm->canThrow() &&
+        !Asm->isAlignStack() && Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
+        Call.arg_empty() &&
+        (Call.getType()->isIntegerTy(64) || Call.getType()->isIntegerTy(32)) &&
+        !Call.getNumOperandBundles() && !Call.doesNotReturn()) {
+      const auto Bytes = Call.getType()->getIntegerBitWidth() / 8;
+      for (uint64_t Register : X86GuestRegisters)
+        if (Asm->getConstraintString() ==
+            x64GuestEntryConstraint(Register, Bytes))
+          return (ResultLive ? Result + " = " : "") +
+                 renderX64GuestEntry(Register, Bytes) + ";\n";
+    }
+    throw std::invalid_argument("invalid x86 guest entry capture");
+  }
   if (Asm && llvm::StringRef(Asm->getAsmString()).starts_with("# x86 MSR: "))
     return renderMsrCall(TargetArch, Call, *Asm, Result, ResultLive, Arguments);
   if (!Asm || (TargetArch != Arch::X86 && TargetArch != Arch::X64))
     return {};
+  for (auto Id : {Intrinsic::Monitor, Intrinsic::Monitorx, Intrinsic::Mwait,
+                  Intrinsic::Mwaitx}) {
+    if (Asm->getAsmString() != intrinsicAsmMnemonic(Id))
+      continue;
+    const bool Monitor = Id == Intrinsic::Monitor || Id == Intrinsic::Monitorx;
+    const auto *Constraints = Monitor ? "{rax},{ecx},{edx},~{memory}"
+                              : Id == Intrinsic::Mwait
+                                  ? "{eax},{ecx},~{memory}"
+                                  : "{eax},{ecx},{ebx},~{memory}";
+    if (Asm->getConstraintString() != Constraints || !Asm->hasSideEffects() ||
+        Asm->isAlignStack() || Asm->canThrow() ||
+        Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
+        !Call.getType()->isVoidTy() || !hasOrderedSystemEffects(Call) ||
+        Call.getNumOperandBundles() || Call.doesNotReturn() ||
+        Call.arg_size() != Arguments.size())
+      throw std::invalid_argument("invalid x86 monitor or wait contract");
+    for (unsigned I = 0; I < Arguments.size(); ++I)
+      if (!Call.getArgOperand(I)->getType()->isIntegerTy(
+              I == 0 && Monitor && TargetArch == Arch::X64 ? 64 : 32))
+        throw std::invalid_argument("invalid x86 monitor or wait operand");
+    return renderX86MonitorWait(Id, TargetArch, Arguments);
+  }
+  if (Asm->getAsmString() == "xsetbv") {
+    if (Asm->getConstraintString() != "{ecx},{eax},{edx},~{memory}" ||
+        !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+        Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
+        !Call.getType()->isVoidTy() || !hasOrderedSystemEffects(Call) ||
+        Call.getNumOperandBundles() || Call.doesNotReturn() ||
+        Call.arg_size() != 3 || Arguments.size() != 3 ||
+        !llvm::all_of(Call.args(), [](const llvm::Use &U) {
+          return U->getType()->isIntegerTy(32);
+        }))
+      throw std::invalid_argument("invalid x86 XSETBV completion contract");
+    return renderX86Xsetbv(Arguments[0], Arguments[1], Arguments[2]);
+  }
   const Intrinsic Inventory[] = {
 #define NEVERD_X86_SYSTEM_STATE(Id, ...) Intrinsic::Id,
 #define NEVERD_X86_EXISTING_SYSTEM_STATE NEVERD_X86_SYSTEM_STATE
@@ -451,7 +645,10 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
     const bool Save =
         C.Kind == X86SystemStateKind::ShadowSave &&
         llvm::StringRef(Asm->getAsmString()).starts_with("# saveprevssp\n");
-    if (!Save &&
+    const bool ReloadCS =
+        C.Kind == X86SystemStateKind::LoadCS &&
+        llvm::StringRef(Asm->getAsmString()).starts_with("# ljmp\n");
+    if (!Save && !ReloadCS &&
         !(Segmented &&
           llvm::StringRef(Asm->getAsmString()).starts_with(C.Mnemonic)) &&
         !(Locked &&
@@ -464,6 +661,8 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
       continue;
     Known = true;
     std::vector<uint16_t> Widths = {0, 1, 2, 4, 8, 16};
+    if (C.Kind == X86SystemStateKind::GuestCall)
+      Widths = {uint16_t(TargetArch == Arch::X64 ? 64 : 32)};
     if (Segmented) {
       Widths.clear();
       for (uint16_t S = 0; S < X86SegmentedBlockSelectorLimit; ++S)
@@ -483,7 +682,8 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
             Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
             Call.getNumOperandBundles() || Call.onlyReadsMemory() ||
             Call.onlyWritesMemory() ||
-            (C.Kind == X86SystemStateKind::SecureLaunch
+            ((C.Kind == X86SystemStateKind::SecureLaunch ||
+              C.Kind == X86SystemStateKind::FarJump)
                  ? !hasSecureLaunchEffects(Call)
                  : Call.doesNotReturn()) ||
             Call.getFunctionType()->isVarArg() ||
@@ -515,13 +715,13 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
         if (ResultLive) {
           if (Result.empty())
             throw std::invalid_argument("system result has no C identity");
-          return renderInstruction(
-                     *P, TargetArch, Width, Space,
-                     P->OutputBytes.size() == 1
-                         ? std::vector<std::string>{Result}
-                         : std::vector<std::string>{Result + ".field_0",
-                                                    Result + ".field_1"},
-                     Arguments) +
+          std::vector<std::string> Outputs;
+          for (size_t I = 0; I < P->OutputBytes.size(); ++I)
+            Outputs.push_back(P->OutputBytes.size() == 1
+                                  ? Result
+                                  : Result + ".field_" + std::to_string(I));
+          return renderInstruction(*P, TargetArch, Width, Space, Outputs,
+                                   Arguments) +
                  '\n';
         }
         std::vector<std::string> Outputs;

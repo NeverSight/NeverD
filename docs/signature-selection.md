@@ -10,10 +10,17 @@ Directory selection includes ordinary `.pat` and NeverD `.npat` patterns.
 Both use the same library stems and numbered parts. The latter carries explicit
 context constraints; older readers ignore those files and retain ordinary packs.
 
+The workbench does not apply bundled signatures on open unless enabled in
+**Options → General**. It uses only the executable-relative `signature/`
+directory. The CLI's `--auto` also prefers that directory; `--sig-base`
+overrides it. The CLI still falls back to the legacy `signatures/` directory.
+
 Selection proceeds through three independent dimensions:
 
 1. The image format, architecture and pointer width choose the existing
-   `pe`, `elf` or `macho` tree directory.
+   `pe`, `elf` or `macho` tree directory. Recognized Linux kernel images
+   use the separate `linux-kernel` tree (linked arm64, amd64 and i386);
+   compressed x86 boot payloads need unpacking first.
 2. `loader/ImageProfile` classifies the declared operating system, execution
    domain and C runtime using metadata already retained by the loader.
    `sigs/SignatureScopes.def` describes reviewed bundled libraries. A file is

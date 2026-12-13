@@ -2823,6 +2823,10 @@ Double-click to go to the declaration.</source>
         <translation>원하는 위치로 이동</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>↓ 키로 일치하는 항목 미리 보기</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>주소, 이름 또는 식 (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -2920,6 +2924,14 @@ Double-click to go to the declaration.</source>
         <translation>%1은(는) 이 작업 공간에서 연 뒤에 변경되었습니다. 다른 NeverD에서 변경되었을 수 있습니다. 현재 내용을 이 작업 공간의 프로젝트로 바꾸시겠습니까?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>파일을 열 때 기본 제공 시그니처 자동 적용</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>실행 파일 옆의 signature 폴더에서 시그니처를 찾습니다.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>다른 파일을 새 인스턴스에서 열기</translation>
     </message>
@@ -3000,16 +3012,28 @@ Double-click to go to the declaration.</source>
         <translation>주소 이름 바꾸기</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>%1의 이름:</translation>
+        <source>Edit comment</source>
+        <translation>주석 편집</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>텍스트를 입력하세요</translation>
+        <source>Comment:</source>
+        <translation>주석:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>%1의 주석:</translation>
+        <source>Lines: %1</source>
+        <translation>줄 수: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>소스 %1행</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>지역 변수</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>원래 이름 복원</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3312,10 +3336,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>%1을(를) 불러오는 방법을 알 수 없습니다: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>이 소스 줄의 주석:</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3788,6 +3808,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>동작, 단축키 또는 적용 범위로 필터링</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>할당된 항목만</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4819,8 +4843,8 @@ Target %1</source>
         <translation>새 파일 불러오기</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>%1 파일을 다음 형식으로 불러오기(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>불러올 형식(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11614,6 +11638,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>플러그인 필터링</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>일치하는 플러그인이 없습니다</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>설치된 플러그인이 없습니다</translation>
     </message>
     <message>
         <source>ID: %1</source>

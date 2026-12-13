@@ -114,6 +114,13 @@ MedLLVMEmitter::originalImageStorage(uint64_t OwnerVA) {
   // the same coordinate system, without allocating or inspecting its bytes.
   uint64_t Begin = InvalidVA, End = 0;
   for (const Segment &Seg : Img->Segments) {
+    // The two canonical x86-64 halves cannot form one C object. Linux
+    // places its per-CPU template in the low half and the linked kernel in
+    // the high half. Preserve every offset within the owner's half, without
+    // sizing an array across the noncanonical hole.
+    if (TargetArch == Arch::X64 && Img->isELF() &&
+        ((Seg.VA ^ OwnerVA) >> 63) != 0)
+      continue;
     const uint64_t Size = Seg.Size ? Seg.Size : Seg.Data.size();
     // A region the program cannot touch holds nothing it reads, as Mach-O's
     // __PAGEZERO, whose four gigabytes below the image would start it at 0.
@@ -326,7 +333,9 @@ MedLLVMEmitter::embedExecSegmentRun(const Segment *Seg) {
   auto *Init =
       llvm::ConstantDataArray::get(*Ctx, llvm::ArrayRef<uint8_t>(Seg->Data));
   auto *GV = new llvm::GlobalVariable(
-      *Mod, ArrTy, /*isConstant=*/true, dataLinkage(), Init,
+      *Mod, ArrTy,
+      !Img || Img->readOnlyAfterRelocations(RunStart, Seg->Data.size()),
+      dataLinkage(), Init,
       (kNdDataPrefix + llvm::utohexstr(RunStart)).str() +
           section_names::elf::Rodata);
   GV->setAlignment(llvm::Align(16));
@@ -359,7 +368,8 @@ MedLLVMEmitter::embedExecDataRun(const Segment *Seg, uint64_t Addr) {
       *Ctx, llvm::ArrayRef<uint8_t>(Seg->Data.data() + (Begin - Seg->VA),
                                     End - Begin));
   auto *GV = new llvm::GlobalVariable(
-      *Mod, ArrTy, /*isConstant=*/true, dataLinkage(), Init,
+      *Mod, ArrTy, Img->readOnlyAfterRelocations(Begin, End - Begin),
+      dataLinkage(), Init,
       (kNdDataPrefix + llvm::utohexstr(Begin)).str() +
           section_names::elf::Rodata);
   // Aligned as its first section is, an aligned access to it stays aligned.
@@ -542,7 +552,9 @@ llvm::Constant *MedLLVMEmitter::tryResolveDirectDataBytes(uint64_t Addr,
   if (GV && It->second.Size != End - Begin)
     GV = nullptr;
   if (!GV) {
-    const bool IsConstant = !Seg->isWritable() || isReadOnlyAfterReloc(Seg);
+    const bool IsConstant =
+        Img ? Img->readOnlyAfterRelocations(Begin, End - Begin)
+            : !Seg->isWritable() || isReadOnlyAfterReloc(Seg);
     const auto Bytes = llvm::ArrayRef<uint8_t>(
         Seg->Data.data() + (Begin - Seg->VA), End - Begin);
     // Padding has no image identity and cannot be observed by finite accesses.

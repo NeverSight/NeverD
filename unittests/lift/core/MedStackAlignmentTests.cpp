@@ -643,6 +643,34 @@ TEST(MedStackAlignment, LinearChainsKeepTheirOffsetPastTheDepthLimit) {
     }
 }
 
+TEST(MedStackAlignment, NegativeFrameAddSeedsAStackJoinButNotAWrappingCycle) {
+  const Arch A = Arch::X86;
+  auto F = frameWithEntrySP(A);
+  const MedVar Frame = temp(1, A), Head = temp(2, A), Back = temp(3, A);
+  F.Blocks[0].Ops.push_back(op(NdOp::INT_ADD, Frame, reg(0, A),
+                               MedVar::makeConst(uint64_t(-128), 4)));
+  MedBlock Loop;
+  Loop.Id = 1;
+  Loop.Preds = {0, 1};
+  Loop.Succs = {1};
+  PhiNode Join;
+  Join.Output = Head;
+  Join.Args = {{0, Frame}, {1, Back}};
+  Loop.Phis.push_back(Join);
+  Loop.Ops.push_back(op(NdOp::INT_SUB, Back, Head, MedVar::makeConst(4, 4)));
+  F.Blocks[0].Succs = {1};
+  F.Blocks.push_back(std::move(Loop));
+  const auto Bound = [&] {
+    return entryStackOffsetUpperBounds(F, {Head}, A, BinaryFormat::ELF).front();
+  };
+  EXPECT_EQ(Bound(), -128);
+  F.Blocks[1].Ops.front().Opcode = NdOp::INT_ADD;
+  EXPECT_FALSE(Bound());
+  F.Blocks[1].Ops.front().Opcode = NdOp::INT_SUB;
+  F.Blocks[0].Ops.back().Inputs[1] = MedVar::makeUnspecified(4, A);
+  EXPECT_FALSE(Bound());
+}
+
 TEST(MedStackAlignment, UpperBoundsHoldBelowLoopedDynamicAllocations) {
   // A loop that allocates an unsigned amount on each turn lowers the stack
   // pointer without a lower bound; it still never rises above the frame.
@@ -1283,6 +1311,68 @@ TEST(MedStackAlignment, RejectsAnAmbiguousEntryStackDefinition) {
   simplifyProvenStackAlignment(Func, Arch::ARM, BinaryFormat::MachO);
 
   EXPECT_EQ(Ops[2].Opcode, NdOp::INT_AND);
+}
+
+TEST(MedStackAlignment, AllocationNeedsARepresentableWideQuotient) {
+  constexpr Arch A = Arch::X64;
+  for (int Case : {0, 1, 2}) {
+    SCOPED_TRACE(Case);
+    auto Func = frameWithEntrySP(A);
+    Func.FrameSize = 32;
+    auto &Ops = Func.Blocks.front().Ops;
+    auto High = temp(10, A), Dividend = temp(11, A), Quotient = temp(12, A);
+    High.Size = Dividend.Size = Quotient.Size = 16;
+    auto Size = temp(13, A);
+    Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), MedVar::makeConst(32, 8)));
+    Ops.push_back(op(NdOp::INT_LEFT, High,
+                     MedVar::makeConst(Case == 2 ? 8 : 0, 16),
+                     MedVar::makeConst(64, 16)));
+    Ops.push_back(op(NdOp::INT_OR, Dividend, High, MedVar::makeConst(768, 16)));
+    Ops.push_back(op(NdOp::INT_DIV, Quotient, Dividend,
+                     MedVar::makeConst(Case == 1 ? 0 : 8, 16)));
+    Ops.push_back(op(NdOp::SUBBYTES, Size, Quotient, MedVar::makeConst(0, 4)));
+    Ops.push_back(op(NdOp::INT_SUB, reg(2, A), reg(1, A), Size));
+    simplifyProvenStackAlignment(Func, A, BinaryFormat::ELF);
+    EXPECT_EQ(Ops[4].Opcode, NdOp::INT_DIV);
+    EXPECT_EQ(Func.FrameSize, Case ? 32 : 128);
+    if (Case)
+      EXPECT_EQ(Ops.back().Inputs[1], Size);
+    else {
+      ASSERT_TRUE(Ops.back().Inputs[1].isConst());
+      EXPECT_EQ(Ops.back().Inputs[1].ConstVal, 96u);
+    }
+  }
+}
+
+TEST(MedStackAlignment, AllocationReloadRequiresTheSamePrivateStore) {
+  constexpr Arch A = Arch::X64;
+  for (int Case : {0, 1, 2, 3}) {
+    SCOPED_TRACE(Case);
+    auto Func = frameWithEntrySP(A);
+    Func.FrameSize = 32;
+    auto &Ops = Func.Blocks.front().Ops;
+    const auto Size = temp(12, A);
+    Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), MedVar::makeConst(32, 8)));
+    Ops.push_back(op(NdOp::STORE, {}, reg(1, A), MedVar::makeConst(80, 8)));
+    if (Case == 1)
+      Ops.push_back(op(NdOp::STORE, {}, temp(14, A), MedVar::makeConst(8, 4)));
+    if (Case == 2)
+      Ops.push_back(op(NdOp::CALL, {}, MedVar::makeConst(0x2000, 8)));
+    Ops.push_back(op(NdOp::LOAD, Size, reg(Case == 3 ? 0 : 1, A)));
+    Ops.push_back(op(NdOp::INT_SUB, reg(2, A), reg(1, A), Size));
+    simplifyProvenStackAlignment(Func, A, BinaryFormat::COFF);
+    EXPECT_EQ(Ops[2].Opcode, NdOp::STORE);
+    EXPECT_EQ(Ops[Ops.size() - 2].Opcode, NdOp::LOAD);
+    EXPECT_EQ(Func.FrameSize, Case ? 32 : 112);
+    if (Case)
+      EXPECT_EQ(Ops.back().Inputs[1], Size);
+    else {
+      ASSERT_TRUE(Ops.back().Inputs[1].isConst());
+      EXPECT_EQ(Ops.back().Inputs[1].ConstVal, 80u);
+    }
+  }
 }
 
 TEST(MedStackAlignment, RealignmentRootsDoNotInventAnEntryDisplacement) {

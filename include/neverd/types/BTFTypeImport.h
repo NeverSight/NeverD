@@ -8,6 +8,8 @@
 #define NEVERD_TYPES_BTFTYPEIMPORT_H
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
@@ -32,6 +34,17 @@ struct BTFTypeImportStats {
 llvm::Expected<BTFTypeImportStats> importBTFTypes(llvm::ArrayRef<uint8_t> Bytes,
                                                   TypeLibrary &Into,
                                                   bool FlatImage);
+
+using BTFIntegerFunctionVisitor = llvm::function_ref<void(
+    llvm::StringRef Name, llvm::ArrayRef<uint16_t> Widths, bool Variadic)>;
+
+/// Visit the scalar parameter prefixes of uniquely named definitions
+/// in a linked .BTF section. A width is the byte size of an integer, enum or
+/// pointer, not its ABI slot width. No callback precedes table validation.
+/// The callback borrows both views for this invocation only.
+llvm::Error visitBTFIntegerFunctions(llvm::ArrayRef<uint8_t> Bytes,
+                                     unsigned PointerBytes,
+                                     BTFIntegerFunctionVisitor Visit);
 
 } // namespace neverd::types
 

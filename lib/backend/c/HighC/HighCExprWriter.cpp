@@ -3150,7 +3150,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   size_t PrintedArgs =
       Defined && !Defined->SourceTypeHint ? ArgCount : debugCallArgLimit(E);
   // So does a known external function's declaration.
-  if (const auto Declared = plainDeclarationArity(E))
+  const auto Declared = plainDeclarationArity(E);
+  if (Declared)
     PrintedArgs = std::max(PrintedArgs, *Declared);
   const bool SourceRecord =
       Callee && sourceRecordCallee(Name, *Callee, Defined);
@@ -3716,6 +3717,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       Arg = llvm::StringRef(Arg).starts_with("(uintptr_t)")
                 ? "(void *)" + castOperand(Arg)
                 : "(void *)(uintptr_t)" + castOperand(Arg);
+    // A known arity without a source or library prototype declares plain
+    // machine words. A folded string still passes its address in that word.
+    if (Declared && I < *Declared && !Prototype && HeaderCallee.empty() &&
+        !E.FloatingCallSignature &&
+        (isStringLiteralText(Arg) || printsPointer(Imm ? *Imm : *Op, Arg)))
+      Arg = uintptrOperand(Arg);
     // A callee printed in this file has a prototype: convert between pointer
     // and integer arguments the way the machine passed them, in a register.
     if (Defined && I < Defined->Params.size() && DefinedParam && Op->Type) {
@@ -9048,6 +9055,12 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
                          c_stack::kNativeEntrySPName)
         .str();
   case ExprKind::EntryRegister:
+    if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF &&
+        CurrentFunc && E.EntryVA == CurrentFunc->Entry &&
+        E.EntryFunctionVA == E.EntryVA && E.Var.Kind == MedVar::Reg &&
+        E.Var.SSAVer == 0 && E.Operands.empty() && E.Type &&
+        E.Type->Size == E.Var.Size)
+      return renderX64GuestEntry(E.Var.RegOff, E.Var.Size);
     return registrationEntryExpression(E);
   case ExprKind::Var:
   case ExprKind::Phi: {
@@ -10240,9 +10253,10 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
       !Img.hasObjectDataProvenance(Addr) && !isCodeSectionData(&Img, Addr) &&
       !armLiteralPoolAt(Img, Addr))
     return false;
-  // An import's slot or stub is no data object either.  Asked last: a code
-  // address asks whether a function starts there, which reads the symbols.
-  return !Img.findImportAt(Addr);
+  // A slot or veneer can only name an existing import. On a linked
+  // kernel, probing every read-only symbol for an import thunk would scan
+  // the entire function table once per symbol in a mixed RX load.
+  return Img.Imports.empty() || !Img.findImportAt(Addr);
 }
 
 bool HighCWriter::isImageDataAddress(va_t Addr) const {
@@ -10259,8 +10273,7 @@ std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
     return std::nullopt;
   const Segment *Seg = Opts.Image->getSegmentFor(Addr);
   if (!Seg || Seg->isWritable() ||
-      (Opts.Image->AArch64LinuxKernel &&
-       !Opts.Image->readOnlyAfterRelocations(Addr, Size)))
+      !Opts.Image->readOnlyAfterRelocations(Addr, Size))
     return std::nullopt;
   if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
     return std::nullopt;

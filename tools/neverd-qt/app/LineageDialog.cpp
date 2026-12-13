@@ -104,10 +104,15 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Save = button(tr("&Save graph…"), "lineageSave", this);
   OptionsButton = button(tr("Resource settings…"), "lineageOptions", this);
   Cancel = button(tr("Cancel"), "lineageCancel", this);
-  for (auto *B : {Add, Open, Save})
+  Open->setIcon(icon("lineage"));
+  Save->setIcon(icon("save"));
+  OptionsButton->setIcon(icon("options"));
+  Cancel->setIcon(icon("cancel"));
+  Actions->addWidget(Add);
+  for (auto *B : {Open, Save, OptionsButton, Cancel}) {
+    B->setFlat(true);
     Actions->addWidget(B);
-  Actions->addWidget(OptionsButton);
-  Actions->addWidget(Cancel);
+  }
   Root->addLayout(Actions);
   Summary =
       label(tr("Add saved comparisons between releases to trace functions, "
@@ -151,6 +156,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   FL->addWidget(FunctionTitle);
   Search = new QLineEdit(FunctionPane);
   Search->setObjectName("lineageSearch");
+  Search->setClearButtonEnabled(true);
   Search->setPlaceholderText(tr("Find a function by name or address"));
   Search->setAccessibleName(tr("Function filter"));
   FL->addWidget(Search);

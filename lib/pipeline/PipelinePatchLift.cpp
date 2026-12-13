@@ -28,6 +28,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -334,6 +335,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // now recovered call sites, append the trailing stack parameters, and pad
   // every call to that arity.  The emitter spills these into the frame headroom
   // so the unchanged va_arg walk reads the caller's overflow arguments.
+  if (medStackProjection(Opts) == MedStackProjection::Source)
+    med_calling_conv_detail::boundARMSourcePrintCalls(Img, Result.MedFuncs);
   finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
                           Img.Exports, &Img, &Result.callArgumentSources());
   if (Img.Arch == Arch::ARM)
@@ -490,8 +493,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
                                               Opts.allowsAnalysisRecovery());
       MedEmitter.setOriginalImageStorageForSource(
           Opts.SourceProjection && Opts.allowsAnalysisRecovery() &&
-          llvm::any_of(Result.MedFuncs,
-                       [](const MedFunc &F) { return F.AnalysisOnly; }));
+          pipeline_detail::needsOriginalImageStorage(Img, Result.MedFuncs));
       MedEmitter.setSourceCalleeDeclarations(Result.OmittedCalleeDeclarations);
       MedEmitter.setDebugContext(Dbg);
       MedEmitter.setPrototypeArgumentCallees(

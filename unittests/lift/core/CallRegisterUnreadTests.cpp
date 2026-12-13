@@ -308,6 +308,47 @@ TEST(CallRegisterUnread, CpuidVendorLeafKeepsThePhysicalSubleafObservation) {
   }
 }
 
+TEST(CallRegisterUnread, AComplementTransportsOnlyTheDemandedLocalBytes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  constexpr unsigned Family = x86reg::RDI / 8;
+  constexpr auto Bit = GPRFamilyMask{1} << Family;
+  for (bool Local : {false, true})
+    for (unsigned Mask : {1u, 257u}) {
+      SCOPED_TRACE(Local);
+      SCOPED_TRACE(Mask);
+      LowFunc Function;
+      Function.Entry = 0x1000;
+      auto &Block = Function.Blocks.emplace_back();
+      Block.Id = 0;
+      Block.StartAddr = Function.Entry;
+      const auto Reg = NdVar::reg(x86reg::RDI, 4);
+      if (Local) {
+        auto &Write = Block.Ops.emplace_back();
+        Write.Opcode = NdOp::COPY;
+        Write.Output = NdVar::reg(x86reg::RDI, 1);
+        Write.addInput(NdVar::scalar(7, 1));
+      }
+      auto &Invert = Block.Ops.emplace_back();
+      Invert.Opcode = NdOp::INT_NOT;
+      Invert.Output = Reg;
+      Invert.addInput(Reg);
+      auto &And = Block.Ops.emplace_back();
+      And.Opcode = NdOp::INT_AND;
+      And.Output = Reg;
+      And.addInput(Reg);
+      And.addInput(NdVar::scalar(Mask, 4));
+      Block.Ops.emplace_back().Opcode = NdOp::RETURN;
+      const auto Summary = solveCallRegisterEffects(
+          {{Function.Entry, localRegisterEffect(Image, Function)}}, Bit, Bit);
+      ASSERT_TRUE(Summary.EntryReads.count(Function.Entry));
+      EXPECT_EQ(Summary.EntryReads.at(Function.Entry)[Family],
+                Local && Mask == 1 ? 0u : 4u);
+    }
+}
+
 TEST(CallRegisterUnread, ReadsBeforeWritesAndIncompleteBodiesStayObserved) {
   RegisterStep Write, Read;
   Write.Kills = ScratchBit;

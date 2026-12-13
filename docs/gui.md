@@ -110,6 +110,13 @@ over the workbench replaces the program here, asking first about unsaved changes
 as IDA's does. **Open other files in a new instance** in **Options → General** turns
 this off, and these then replace the program here too.
 
+**Options → General → Automatically apply bundled signatures when opening a file**
+is off by default. When enabled, each open uses [automatic selection](signature-selection.md)
+from `signature/` beside the workbench executable, not beside the input or in
+the working directory. Output reports byte matches or a warning if the tree
+could not be loaded. This does not change the current image or disable manual
+signature loading.
+
 When a PE capture omits its trailing TLS or certificate data, the loader
 reports the unavailable metadata. The original header bytes remain available
 in the hex view. TLS uses an image RVA and the certificate uses a file offset.
@@ -236,9 +243,9 @@ workbench, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
-Before a file opens, the primary listing offers **Open**, **Quick start**,
-the command palette, **Shortcuts** and **Help**. These are the menu commands,
-not another startup dialog. They disappear when loading starts. The File
+
+Without an open file, **NeverD View-A** stays blank. Choose **File → Open**,
+use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → About NeverD** lists the product version, Qt runtime and build
@@ -1142,6 +1149,12 @@ open the same editor and edit the same saved comment; `:` has no binding.
 Menus show only the primary key `;` to keep the shortcut column compact.
 Tooltips, shortcut help and the command palette list both bindings.
 
+**Edit comment** shows the address the note belongs to, or the source line
+number when the note belongs to the source alone. The count below the editor
+is for the comment itself: wrapping a long line does not increase it. Return
+inserts a line break. Ctrl+Return (Command+Return on macOS) confirms the edit
+from the text field. Escape discards the draft.
+
 Single-key shortcuts apply only while an analysis view has the keyboard focus,
 so typing in a field or dialog keeps normal text editing. **Options →
 Shortcuts** lists every command with its key. Menus, buttons and labels
@@ -1168,6 +1181,10 @@ default button is a dialog's (**Import plugin…**, **Connect**, **Trace**,
 it and Return does not press it from elsewhere. A dialog that states a
 correction (Change stack pointer, Stack variables, Set call type) applies it on
 Return; **Reset** always takes a click.
+
+In a command row, secondary actions such as **Open folder** in Plugin manager
+show an icon and a label. Point at one to highlight it, or use Tab to move the
+focus frame. Standalone buttons such as **Browse…** keep a thin outline.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
@@ -1221,6 +1238,16 @@ includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
+A dash in the **Shortcut** column means **Unassigned**. Hover over it
+for the label, or type that label in the filter to find these commands.
+Choose **Assigned only** to hide them without clearing the filter. The
+footer shows how many entries match out of the total.
+
+In **Jump anywhere** (G), the preview follows the typed destination until
+you select a match. Press ↓ to preview a candidate or ↑ from the first one
+to return to the typed expression. Clearing the field removes the previous
+preview and restores the recent list. Select a recent item to enable **OK**
+when the field is empty.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
@@ -1293,7 +1320,9 @@ The workbench draws its own title bar. Drag the title bar's empty part to
 move the window, and double-click it to maximize or restore the window (on
 macOS, to do what the system setting for title bar double clicks asks). The
 title bar dims while the window is inactive, and full screen hides its icon
-and window buttons. Dialogs draw a title bar of their own: the dialog's title
+and window buttons. The Close button stays neutral until you move the
+pointer over it. It then takes a rose tint, distinct from the other controls.
+Dialogs draw a title bar of their own: the dialog's title
 in the middle, Close, and Maximize for a dialog that offers it, such as the
 quick start. A dialog, a message box included, is wide enough to show its whole
 title.
@@ -1354,8 +1383,9 @@ The window therefore keeps a finite maximum size larger than any screen.
 
 Opening a binary NeverD keeps no project for (no `.nddb` beside it and no
 sidecar files) with **File → Open** or by dropping it on the window first shows
-**Load a new file**, as IDA does. The list names every way the engine can read
-the file, the way IDA writes it: `ELF64 for x86-64 (Shared object) [elf]`,
+**Load a new file**, as IDA does. The file name has its own line above the
+folder. Hover over the name to see the complete path. The **Load as** list
+names every way the engine can read the file, the way IDA writes it: `ELF64 for x86-64 (Shared object) [elf]`,
 `Portable executable for AMD64 (PE) [pe]` (listed first), `Mach-O file
 (EXECUTE). ARM64 [macho]`, a row per slice of a universal Mach-O file, `EVM
 bytecode [evm]`, and `Binary file` last. A row NeverD cannot load is shown greyed
@@ -1366,8 +1396,12 @@ the file's contents is chosen, so Enter opens the file as before. A row a loader
 took for the file's name alone (EVM bytecode for a `.bin` file whose bytes are
 not bytecode) is listed but never chosen by default: the engine reads such a
 file as EVM bytecode only when that row is chosen, and refuses to guess when
-nothing is. **Processor type** shows the processor the header states; it cannot
-be changed, since every loader takes it from the header.
+nothing is. For a format with a known processor, **Processor type** shows
+the name and short code from the header instead of an inactive tree. The
+processor cannot be changed. Choosing **Binary file** expands the processor
+list and placement fields. Switching back hides them without discarding
+values typed into the fields. The optional ARM/Thumb modes field still
+appears for a 32-bit ARM image.
 
 ARM64 and RISC-V Linux boot images with EFI stubs appear as
 `Linux ARM64 Image (EFI)` and `Linux RISC-V Image (EFI)` in the load dialog,
@@ -1798,7 +1832,12 @@ noreturn=true`, `--set color=#RRGGBB`, `--set library=default`).
 
 **Edit → Rename** (N) names any address, as the listing and the pseudocode
 show it: a name under the cursor renames what it denotes, otherwise the item
-the cursor is on. A data name replaces `qword_A410` in its label, every operand
+the cursor is on. The dialog shows the target address or identifies a local
+variable. When a name already exists, it stays visible beside the reset arrow
+below the field. **Restore original name** puts it back into the field and
+selects it without applying an edit.
+
+A data name replaces `qword_A410` in its label, every operand
 (`mov rdx, cs:pname`) and the C (`fprintf(stderr, "%s: %s\n", pname, msg)`). A
 name has no spaces, leads to one address and is never an automatic name such
 as `sub_1234`; the engine keeps these rules for every front end
@@ -2112,9 +2151,13 @@ typeface and size. Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
-functions and strings queries. **Import queries…** adds query definitions from
-a versioned JSON file, and **Remove group** removes all queries belonging to
-the selected imported group. Address-based queries use the current address.
+functions and strings queries. Each row shows the query name, with its group
+and kind at the other end when space permits. Hover for the full details.
+As the pane narrows, the toolbar shows just the icons, then moves commands
+that no longer fit into its overflow menu. **Import queries…** adds query
+definitions from a versioned JSON file.
+**Remove group** applies only to imported groups and removes all queries in
+the selected group. Address-based queries use the current address.
 These definitions describe read-only analysis operations; they cannot run
 scripts or register arbitrary engine operations. See the manifest schema in the
 [worker protocol](../tools/neverd-worker/PROTOCOL.md#declarative-contribution-manifests).
@@ -2179,7 +2222,12 @@ writer, and ends when sharing or the GUI closes or the project changes. See
 
 `cmake --install build-gui --prefix dist` invokes Qt's deployment script for
 the Widgets, Svg and Sql plugins. The matching engine and its dependencies must
-be included in a distributable package. macOS can create an ad-hoc signed
+be included in a distributable package. Initialize the signature submodule
+with `git submodule update --init signatures` before packaging. The desktop
+installer ships the runtime packs under `bin/signature/`; on macOS the data
+lives in `NeverD.app/Contents/Resources/signature` with relative links from
+`bin` and the app's `Contents/MacOS` directory so the signed app can move
+independently. macOS can create an ad-hoc signed
 development bundle with:
 
 ```sh
@@ -2303,7 +2351,15 @@ refuses an externally modified patch sidecar instead of overwriting it.
 
 Use **Plugins → Plugin manager…** to import a process manifest, change saved
 enablement, retry activation, inspect a diagnostic or uninstall a registration.
-The manager keeps requested settings separate from NPH activation state.
+Filter by name, ID or path. If nothing matches, the previous details
+disappear and commands for that plugin are unavailable. Import remains
+available. Clear the filter to return to the last visible plugin, if it
+is still installed.
+
+The details pane shows the version and ID beside the plugin name. Compare
+**Enabled on startup** with **Activation** to see whether the requested
+setting matches the current state. Any diagnostic follows these fields.
+The full manifest path remains selectable, even when it wraps.
 Commands and task history are grouped by plugin name and stable ID. Context
 menu settings choose direct actions with optional icons or a Plugins submenu.
 The task pane starts hidden and opens on invocation. Providers run outside the

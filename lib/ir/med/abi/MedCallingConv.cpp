@@ -30,10 +30,12 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -729,7 +731,7 @@ void detectRegisterParams(
     llvm::ArrayRef<uint64_t> IntegerRegs, std::set<uint64_t> UsedParamRegs,
     Arch TargetArch, const CallArgumentConvention *Convention,
     const GPRReadWidths *EntryReadSummary, bool GoRegisterArguments,
-    std::optional<size_t> ProtoArgs, bool FixedOperands = false) {
+    std::optional<size_t> ProtoArgs, bool FixedOperands, bool KernelRegparm) {
   // A routine with a platform prototype (a documented WDK routine) takes
   // exactly its declared parameters, however its body forwards registers to
   // other calls.
@@ -827,7 +829,8 @@ void detectRegisterParams(
   // argument; requiring an unbroken run from arg0 rejects that false positive
   // — an unused ECX proves a live EDX is not a regparm argument, so the
   // function is plain cdecl.
-  if (Convention && Convention->RegisterArgumentsFillInOrder) {
+  if (Convention && Convention->RegisterArgumentsFillInOrder &&
+      !KernelRegparm) {
     size_t Consec = 0;
     while (Consec < ParamRegs.size() &&
            UsedParamRegs.count(ParamRegs[Consec]) &&
@@ -1504,6 +1507,55 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
 } // namespace med_calling_conv_detail
 
 namespace {
+// A split continuation can enter with its parent's EBP, unlike an
+// ordinary prologue which first copies ESP into EBP. A push of the old
+// frame pointer does not prove an input. Require a load from below the
+// *incoming* value; never identify that address with an entry ESP slot.
+enum class FrameUse { None, Restore, Data };
+FrameUse inheritedFrameUse(const MedFunc &Func) {
+  if (Func.SkippedSSA || Func.Blocks.empty() || Func.StackArgumentsOnly ||
+      Func.ExactRegisterParameters || Func.SourceParametersBound)
+    return FrameUse::None;
+  const MedBlock &Entry = Func.Blocks.front();
+  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty())
+    return FrameUse::None;
+  const auto It = llvm::find_if(Entry.Ops, [](const MedOp &Op) {
+    return isEntryLiveInCopy(Op, x86reg::RBP) && Op.Output.Size == 4;
+  });
+  if (It == Entry.Ops.end())
+    return FrameUse::None;
+  // The common case is an ordinary save, followed by a definition.
+  // Only collect load addresses if the incoming value forms an address.
+  if (llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
+        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+          return Op.Output.Kind == MedVar::Temp && Op.NumInputs &&
+                 Op.Inputs[0] == It->Output;
+        });
+      }))
+    return FrameUse::None;
+  llvm::SmallVector<MedVar, 16> Addresses;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (!Op.Dead && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1)
+        Addresses.push_back(Op.Inputs[0]);
+  if (Addresses.empty())
+    return FrameUse::None;
+  const auto Offsets = stackOffsetsRelativeToDefinition(
+      Func, Addresses, *It, Arch::X86, BinaryFormat::ELF);
+  FrameUse Use = FrameUse::None;
+  for (size_t I = 0; I < Offsets.size(); ++I) {
+    if (!Offsets[I] || *Offsets[I] >= 0)
+      continue;
+    // Pops after restoring ESP prove a continuation of the parent's
+    // frame, but not a data operand passed in EBP.
+    if (Addresses[I].Kind != MedVar::Reg || Addresses[I].RegOff != x86reg::RSP)
+      return FrameUse::Data;
+    Use = FrameUse::Restore;
+  }
+  return Use;
+}
+
 // Recover the hidden indirect-result (sret) pointer parameter: a function that
 // returns a by-value aggregate too large for the return registers receives the
 // caller-allocated result buffer in the indirect-result register (AArch64 x8)
@@ -1643,13 +1695,17 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // in that order (GCC's i386 regparm EAX, EDX, ECX).  A push that only
   // reserves a stack slot (clang's `push eax`) stores the register without
   // reading it.
+  // In a linked i386 kernel the register slots are positional. A function
+  // may read EDX without using EAX; never slide that value into slot zero.
+  const bool KernelRegparm = TheArch == Arch::X86 && Fmt == BinaryFormat::ELF &&
+                             Image && isLinuxKernelTypeImage(*Image);
   if (Convention && !Convention->AlternateRegisterOrder.empty() &&
       !Func.Blocks.empty()) {
     const llvm::ArrayRef<uint64_t> Alternate =
         Convention->AlternateRegisterOrder;
     const std::set<uint64_t> Reads =
         findLiveInParamRegs(Func.Blocks.front(), Alternate);
-    if (llvm::any_of(Reads, [&](uint64_t Register) {
+    if (KernelRegparm || llvm::any_of(Reads, [&](uint64_t Register) {
           return !llvm::is_contained(IntegerRegs, Register) &&
                  !med_calling_conv_detail::liveInOnlyFeedsScratch(Func,
                                                                   Register) &&
@@ -1758,10 +1814,16 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.IntegerArgumentRegisters.clear();
     IntegerRegs = {};
   }
+  const auto Frame =
+      KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;
   if (TheArch == Arch::X86) {
-    const auto Additional =
-        med_calling_conv_detail::additionalI386ParameterRegisters(Func);
-    if (!Additional.empty()) {
+    auto Additional = med_calling_conv_detail::additionalI386ParameterRegisters(
+        Func, Frame == FrameUse::Data);
+    if (Frame == FrameUse::Data)
+      Additional.push_back(x86reg::RBP);
+    // A split continuation consumes its physical register set, not
+    // a positional C prefix. Do not fill gaps with unrelated clobbers.
+    if (!Additional.empty() || Frame == FrameUse::Restore) {
       const auto Reads = findLiveInParamRegs(Func.Blocks.front(), IntegerRegs);
       std::vector<uint64_t> Registers;
       for (uint64_t Register : IntegerRegs)
@@ -1812,6 +1874,16 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   if (!Func.Blocks.empty()) {
     const auto &Entry = Func.Blocks[0];
     auto UsedRegs = findLiveInParamRegs(Entry, ParamRegs);
+    if (KernelRegparm)
+      std::erase_if(UsedRegs, [&](uint64_t Reg) {
+        if (Frame == FrameUse::Data &&
+            llvm::is_contained(
+                med_calling_conv_detail::i386NonstandardArgumentRegisters(),
+                Reg))
+          return false;
+        return med_calling_conv_detail::liveInOnlyFeedsScratch(Func, Reg) ||
+               !med_calling_conv_detail::liveInReachesNonPushUse(Func, Reg);
+      });
     // A register an ARM function only saves takes no argument.
     if (TargetArch == Arch::ARM)
       for (const uint64_t Register :
@@ -1943,7 +2015,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                          GoRegisterArguments || BufferBarrier ||
                              BoundsRoutine || GrowthRoutine ||
                              Func.StackArgumentsOnly || GoFixedOperands,
-                         BoundRegisters, GoFixedOperands);
+                         BoundRegisters, GoFixedOperands, KernelRegparm);
 
     // Detect a variadic prologue (register save area + va_start) so the FP save
     // area is not mistaken for FP parameters and the overflow area is recovered

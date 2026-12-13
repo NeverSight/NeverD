@@ -28,6 +28,10 @@ struct MedFunc;
 /// anywhere: `or rax, 1; bsr r8, rax`, as Rust's sort computes a logarithm.
 /// Requires SSA; returns whether any selection was folded.
 bool foldDominatedSelects(MedFunc &Func);
+/// At a settled scalar ARM source call, whether every path discards the
+/// second argument. Requires a complete body with a single-word result.
+bool armSourceSecondArgumentUnread(MedFunc &Func);
+
 /// Replace with zero each PHI arm of \p Func that no read sees: the PHI's
 /// one use is a selection later in its block that writes the PHI's own
 /// register, after nothing that reads registers it does not name (a call, a

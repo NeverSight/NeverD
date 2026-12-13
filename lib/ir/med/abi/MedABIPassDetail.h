@@ -50,8 +50,14 @@
 namespace neverd {
 
 struct BinaryImage;
+struct RelocationEntry;
 class MedEntryStackOffsets;
 class ValuesLeftByCalls;
+
+/// Local ARM printf wrappers whose register save area feeds a verified
+/// UCRT vfprintf call through a local va_list forwarder.
+std::set<va_t> armPrintfForwarders(llvm::ArrayRef<MedFunc> Funcs,
+                                   const BinaryImage &Image);
 
 /// Whether an operation prevents recovering an earlier ABI value: where it
 /// ends a later call's argument setup (endsCallArgumentSetup), as call
@@ -163,6 +169,10 @@ struct AbiCallContext {
   const MedBlockIdIndex *Blocks = nullptr;
 };
 
+/// The common call SP where one path stores a doubleword and others
+/// store the corresponding pair of words. The value must be read at the call.
+std::optional<MedVar> armJoinedVariadicDoubleword(const AbiCallContext &C);
+
 /// An original scalar or an index into CallSetupStackJoins::Nodes. Plans use
 /// no SSA identity until a required argument actually consumes them.
 using CallSetupStackValue = std::variant<MedVar, size_t>;
@@ -203,6 +213,9 @@ std::map<int64_t, MedVar> callSetupStackStores(
     const AbiCallContext &C, CallSetupStackJoins *Joins = nullptr,
     size_t *SharedWork = nullptr, bool *Incomplete = nullptr,
     std::map<int64_t, CallSetupStackLane> *WideSlots = nullptr);
+
+/// Checked i386 REP memory copies and fills preserve EDX, not ECX.
+bool i386RepPreservesDataRegister(const MedOp &Op);
 
 /// Every reaching path leaves this incoming argument register untouched.
 /// Unless \p CallsKeep is false, a call whose callee provably never writes
@@ -459,9 +472,11 @@ bool leftOnlyByCallsOnSomeWay(const MedVar &V, uint64_t Reg,
 /// Name of the callee reached by the branch relocation at \p InsnAddr (for a
 /// relocatable object whose direct-call target operand is a placeholder), or an
 /// empty string when no such relocation exists.  \p Index, when given, indexes
-/// \p Img's relocations.
+/// \p Img's relocations. \p Matched receives the record that supplied
+/// the name, so a linked image can verify the symbol against the branch.
 std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
-                            const RelocationSymbolIndex *Index = nullptr);
+                            const RelocationSymbolIndex *Index = nullptr,
+                            const RelocationEntry **Matched = nullptr);
 
 /// Select the authoritative PHI for integer argument slot \p ArgIdx in
 /// \p Block.  A PHI with a value on every function-entry edge wins over an

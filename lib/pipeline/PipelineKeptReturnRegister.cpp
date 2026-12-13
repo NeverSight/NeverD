@@ -15,79 +15,131 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <optional>
-#include <set>
 #include <utility>
 #include <vector>
 
 namespace neverd {
 
 namespace {
-/// A straight-line ARM leaf can set up a frame for its caller and still
-/// return with R0 intact. Inspect the complete lift before dead writes can
-/// disappear. A void signature alone says nothing about the bytes kept.
-bool armLeafKeepsR0(const LowFunc &Func, const TargetRegInfo &TRI) {
-  if (Func.AnalysisOnly || !Func.hasCompleteLiftCoverage() ||
-      Func.Blocks.size() != 1 || !Func.UnsafeIndirectBranchAddresses.empty())
-    return false;
-  const auto &Block = Func.Blocks.front();
-  if (Block.StartAddr != Func.Entry || !Block.Succs.empty() ||
-      !Block.ExceptionalSuccs.empty() || Block.Ops.empty())
-    return false;
-  const auto &Ret = Block.Ops.back();
-  if (Ret.Opcode != NdOp::RETURN || Ret.NumInputs != 1 ||
-      Ret.Inputs[0] != NdVar::reg(TRI.LinkRegister, TRI.FullRegWidth))
-    return false;
-  for (const LowOp &Op : llvm::ArrayRef(Block.Ops).drop_back()) {
-    // Only effects explicit in the one output or in memory. A call or
-    // intrinsic may write registers even when it has no scalar output.
-    switch (Op.Opcode) {
-    case NdOp::COPY:
-    case NdOp::INT_ADD:
-    case NdOp::INT_SUB:
-    case NdOp::INT_AND:
-    case NdOp::INT_OR:
-    case NdOp::INT_LEFT:
-    case NdOp::LOAD:
-    case NdOp::STORE:
-      break;
-    default:
-      return false;
-    }
-    const auto &Out = Op.Output;
-    if (!Out.isReg())
-      continue;
-    // Admit only whole register writes. LR must still name this caller.
-    if (Out.Size != TRI.FullRegWidth || Out.Offset % TRI.FullRegWidth ||
-        Out.Offset == TRI.IntReturnReg || Out.Offset == TRI.LinkRegister)
-      return false;
-    if (Out.Offset == TRI.ProgramCounter &&
-        (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
-         !Op.Inputs[0].isConst()))
-      return false;
-  }
-  return true;
+using ARMLeaves = llvm::DenseMap<va_t, unsigned>;
+
+unsigned argumentBit(uint64_t Offset) {
+  return 1U << (Offset / (armreg::R1 - armreg::R0));
 }
 
-/// The value the return register holds at a point, where one definition
+/// Inspect every block before dead writes disappear. A leaf may test a
+/// flag, raise a resumable UDF or return with POP {..., pc}. None of these
+/// writes the caller's argument registers. A single possible write on
+/// either branch rules out preservation of that word.
+unsigned armLeafKeeps(const LowFunc &Func, const TargetRegInfo &TRI) {
+  if (Func.AnalysisOnly || !Func.hasCompleteLiftCoverage() ||
+      Func.Blocks.empty() || Func.Blocks.front().StartAddr != Func.Entry ||
+      !Func.UnsafeIndirectBranchAddresses.empty())
+    return 0;
+  unsigned Kept = argumentBit(armreg::R0) | argumentBit(armreg::R1) |
+                  argumentBit(armreg::R2) | argumentBit(armreg::R3);
+  bool Returns = false;
+  for (const auto &Block : Func.Blocks) {
+    if (!Block.ExceptionalSuccs.empty() || Block.Ops.empty())
+      return 0;
+    const auto &Last = Block.Ops.back();
+    if (Block.Succs.empty() != (Last.Opcode == NdOp::RETURN))
+      return 0;
+    bool PoppedPC = false;
+    for (const LowOp &Op : Block.Ops) {
+      switch (Op.Opcode) {
+      case NdOp::RETURN:
+        if (&Op != &Last || Op.NumInputs != 1 ||
+            Op.Inputs[0] !=
+                NdVar::reg(PoppedPC ? TRI.ProgramCounter : TRI.LinkRegister,
+                           TRI.FullRegWidth))
+          return 0;
+        Returns = true;
+        break;
+      case NdOp::BRANCH:
+      case NdOp::COND_BR:
+        if (&Op != &Last || !Op.NumInputs || !Op.Inputs[0].isConst())
+          return 0;
+        break;
+      case NdOp::INTRINSIC:
+        if (!Op.NumInputs || !Op.Inputs[0].isConst() ||
+            Op.Inputs[0].Offset != unsigned(Intrinsic::ArmUdf) ||
+            Op.Output.Size)
+          return 0;
+        break;
+      case NdOp::COPY:
+      case NdOp::INT_ADD:
+      case NdOp::INT_SUB:
+      case NdOp::INT_MULT:
+      case NdOp::INT_AND:
+      case NdOp::INT_OR:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_EQUAL:
+      case NdOp::INT_LESS:
+      case NdOp::BOOL_NOT:
+      case NdOp::INT_SBOR:
+      case NdOp::INT_SLESS:
+      case NdOp::INT_ZEXT:
+      case NdOp::SUBBYTES:
+      case NdOp::LOAD:
+      case NdOp::STORE:
+        break;
+      default:
+        return 0;
+      }
+      const auto &Out = Op.Output;
+      if (!Out.isReg() || TRI.isFlag(Out.Offset, Out.Size))
+        continue;
+      if (Out.Size != TRI.FullRegWidth || Out.Offset % TRI.FullRegWidth ||
+          Out.Offset == TRI.LinkRegister)
+        return 0;
+      if (Out.Offset <= armreg::R3)
+        Kept &= ~argumentBit(Out.Offset);
+      if (Out.Offset != TRI.ProgramCounter)
+        continue;
+      if (PoppedPC || Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
+        return 0;
+      if (!Op.Inputs[0].isConst()) {
+        if (&Op == &Block.Ops.front() || Op.Addr != Last.Addr ||
+            Last.Opcode != NdOp::RETURN || !Op.Inputs[0].isTemp())
+          return 0;
+        const LowOp &Load = *std::prev(&Op);
+        if (Load.Addr != Op.Addr || Load.Opcode != NdOp::LOAD ||
+            Load.Output != Op.Inputs[0])
+          return 0;
+        PoppedPC = true;
+      }
+    }
+  }
+  return Returns ? Kept : 0;
+}
+
+/// The value one register holds at a point, where one definition
 /// reaches that point on every path.
-class ValueOfReturnRegister {
+class ValueOfRegister {
 public:
-  ValueOfReturnRegister(const MedFunc &Func, const TargetRegInfo &TRI,
-                        const std::set<va_t> &PreservingLeaves)
-      : Func(Func), TRI(TRI), PreservingLeaves(PreservingLeaves) {}
+  ValueOfRegister(const MedFunc &Func, const TargetRegInfo &TRI,
+                  const ARMLeaves &PreservingLeaves)
+      : Func(Func), TRI(TRI), PreservingLeaves(PreservingLeaves),
+        Register(TRI.IntReturnReg) {}
+
+  void track(uint64_t Offset) { Register = Offset; }
 
   /// Whether \p Op is a call the register keeps its value across: one
-  /// whose ARM leaf keeps R0, or whose x64 summary shows it
+  /// whose ARM leaf keeps this word, or whose x64 summary shows it
   /// never writes RAX. On x64 this applies to calls made by platform
   /// code or by Go code of the register ABI, whose first argument RAX
   /// holds.  A Go write barrier returns its buffer space in a register of
@@ -99,7 +151,8 @@ public:
       return Op.Opcode == NdOp::CALL && !Op.IsTailCall && !Op.SourceCallHint &&
              !Op.DoesNotReturn && Op.NumInputs && Op.Inputs[0].isConst() &&
              Op.RegisterContract == CallRegisterContract::Platform &&
-             PreservingLeaves.contains(Op.Inputs[0].ConstVal);
+             (PreservingLeaves.lookup(Op.Inputs[0].ConstVal) &
+              argumentBit(Register));
     return (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
            !Op.SourceCallHint &&
            (Op.RegisterContract == CallRegisterContract::Platform ||
@@ -111,12 +164,22 @@ public:
   /// What such a call gives the register by the lift's default: its output,
   /// or the leftover that replaced it when the result moved to the vector
   /// register (keepReplacedCallOutput).  Nullopt where it gives none.
-  std::optional<MedVar> givenBy(const MedOp &Call) const {
+  std::optional<MedVar> givenBy(const MedOp &Call) {
     if (holds(Call.Output))
       return Call.Output;
-    for (const MedCallClobber &Clobber : Func.CallClobbers)
-      if (Clobber.CallSiteId == Call.CallSiteId && holds(Clobber.Value))
-        return Clobber.Value;
+    if (Func.CallClobbers.empty())
+      return std::nullopt;
+    if (!Indexed) {
+      for (const MedCallClobber &Clobber : Func.CallClobbers)
+        if (Clobber.Value.Kind == MedVar::Reg &&
+            Clobber.Value.Size == TRI.FullRegWidth)
+          Clobbers.try_emplace(
+              std::make_pair(Clobber.CallSiteId, Clobber.Value.RegOff),
+              &Clobber.Value);
+      Indexed = true;
+    }
+    if (const auto *Value = Clobbers.lookup({Call.CallSiteId, Register}))
+      return *Value;
     return std::nullopt;
   }
 
@@ -141,7 +204,7 @@ private:
   };
 
   bool holds(const MedVar &Value) const {
-    return Value.Kind == MedVar::Reg && Value.RegOff == TRI.IntReturnReg &&
+    return Value.Kind == MedVar::Reg && Value.RegOff == Register &&
            Value.Size == TRI.FullRegWidth;
   }
 
@@ -153,12 +216,12 @@ private:
         continue;
       if (holds(Op.Output))
         return Op.Output;
-      if (const auto Other =
-              llvm::find_if(Op.IntrinsicOutputs,
-                            [&](const MedVar &Output) {
-                              return Output.Kind == MedVar::Reg &&
-                                     Output.RegOff == TRI.IntReturnReg;
-                            });
+      if (const auto Other = llvm::find_if(Op.IntrinsicOutputs,
+                                           [&](const MedVar &Output) {
+                                             return Output.Kind ==
+                                                        MedVar::Reg &&
+                                                    Output.RegOff == Register;
+                                           });
           Other != Op.IntrinsicOutputs.end())
         return holds(*Other) ? std::optional<MedVar>(*Other) : std::nullopt;
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
@@ -202,7 +265,10 @@ private:
 
   const MedFunc &Func;
   const TargetRegInfo &TRI;
-  const std::set<va_t> &PreservingLeaves;
+  const ARMLeaves &PreservingLeaves;
+  uint64_t Register;
+  bool Indexed = false;
+  llvm::DenseMap<std::pair<uint32_t, uint64_t>, const MedVar *> Clobbers;
   std::map<int, size_t> IndexOf;
   std::vector<BlockState> State;
   size_t Visits = 0;
@@ -218,12 +284,13 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
   if (Img.Arch != Arch::X64 && Img.Arch != Arch::ARM)
     return;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  std::set<va_t> PreservingLeaves;
+  ARMLeaves PreservingLeaves;
   if (Img.Arch == Arch::ARM) {
     for (const auto &Body : Result.LowFuncs)
-      if (armLeafKeepsR0(Body, TRI) && !Img.functionHasBytePatch(Body.Entry) &&
+      if (unsigned Kept = armLeafKeeps(Body, TRI);
+          Kept && !Img.functionHasBytePatch(Body.Entry) &&
           !Img.findImportStubAt(Body.Entry))
-        PreservingLeaves.insert(Body.Entry);
+        PreservingLeaves.try_emplace(Body.Entry, Kept);
     if (PreservingLeaves.empty())
       return;
   }
@@ -233,19 +300,32 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
       MedVar Given;
     };
     std::vector<Site> Sites;
-    ValueOfReturnRegister Values(MF, TRI, PreservingLeaves);
+    ValueOfRegister Values(MF, TRI, PreservingLeaves);
     for (size_t B = 0; B < MF.Blocks.size(); ++B)
-      for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I)
-        if (const MedOp &Op = MF.Blocks[B].Ops[I]; Values.keptAcross(Op))
-          if (const std::optional<MedVar> Given = Values.givenBy(Op))
-            Sites.push_back({B, I, *Given});
+      for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I) {
+        const MedOp &Op = MF.Blocks[B].Ops[I];
+        if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+          continue;
+        auto Collect = [&](uint64_t Register) {
+          Values.track(Register);
+          if (Values.keptAcross(Op))
+            if (const std::optional<MedVar> Given = Values.givenBy(Op))
+              Sites.push_back({B, I, *Given});
+        };
+        Collect(TRI.IntReturnReg);
+        if (Img.Arch == Arch::ARM && !MF.CallClobbers.empty())
+          for (auto Reg : {armreg::R1, armreg::R2, armreg::R3})
+            Collect(Reg);
+      }
     if (Sites.empty())
       continue;
     // What each such call gave is the value the register held before it.
     MedValueMap<MedVar> Kept;
-    for (const Site &S : Sites)
+    for (const Site &S : Sites) {
+      Values.track(S.Given.RegOff);
       if (const std::optional<MedVar> Before = Values.before(S.Block, S.Index))
         Kept.try_emplace(medValueKey(S.Given), *Before);
+    }
     if (Kept.empty())
       continue;
     // The value before one such call may be what an earlier one gave.
@@ -284,11 +364,10 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
         Call.Output.Id = -1;
         Call.Output.Size = 0;
       }
-      llvm::erase_if(MF.CallClobbers, [&](const MedCallClobber &Clobber) {
-        return Clobber.CallSiteId == Call.CallSiteId &&
-               medValueKey(Clobber.Value) == medValueKey(S.Given);
-      });
     }
+    llvm::erase_if(MF.CallClobbers, [&](const MedCallClobber &Clobber) {
+      return Kept.count(medValueKey(Clobber.Value));
+    });
   }
 }
 

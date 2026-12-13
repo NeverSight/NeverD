@@ -65,6 +65,7 @@
 #include "neverd/ir/med/MIPS/MIPSSourceAccumulators.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
 #include "neverd/ir/med/MedBoundCallStackArguments.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
@@ -84,13 +85,18 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/MachO/SourceRegisterCopy.h"
 #include "neverd/loader/ObjC/ObjCClassGetterCalls.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/SymbolDecoration.h"
 
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
@@ -109,6 +115,72 @@
 #define DEBUG_TYPE "neverd-low-to-med"
 
 namespace neverd {
+
+// A partial register write merges the new low bytes with the old high
+// bytes. If the latter reach no observer, the synthetic slice is not an
+// entry-register use. Establish this before calling-convention discovery.
+static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
+                                        BinaryFormat Format) {
+  const auto Registers = TRI.integerArgumentLayout(Format).Registers;
+  llvm::SmallVector<MedOp *, 8> Slices;
+  size_t Count = 0;
+  for (auto &Block : Func.Blocks) {
+    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+      return false;
+    Count += Block.Ops.size() + Block.Phis.size();
+    for (auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::SUBBYTES || Op.OriginSeq >= 0 ||
+          Op.NumInputs != 2 || Op.Output.Kind != MedVar::Temp ||
+          Op.Inputs[0].Kind != MedVar::Reg || !Op.Inputs[1].isConst() ||
+          !Op.Inputs[1].ConstVal || Op.Inputs[0].Size > TRI.PointerSize ||
+          !llvm::is_contained(Registers, Op.Inputs[0].RegOff) ||
+          medReadsInputsWhole(Op))
+        continue;
+      Slices.push_back(&Op);
+    }
+  }
+  if (Slices.empty())
+    return false;
+  MedByteDemand Demand(TRI, false);
+  Demand.reserve(Count);
+  for (const auto &Block : Func.Blocks) {
+    // Implicit register consumers need every physical value still live
+    // across the boundary. A partial write does not kill its wider view.
+    llvm::SmallDenseSet<uint64_t, 16> Killed;
+    const auto Observe = [&](const MedVar &Value) {
+      if (Value.Kind != MedVar::Reg || !Value.Size)
+        return;
+      const auto [Reg, Width] = TRI.findWideReg(Value.RegOff, Value.Size);
+      if (!Killed.contains(Reg))
+        Demand.need(Value, medBytesOf(Value));
+      if (Value.RegOff == Reg && Value.Size == Width)
+        Killed.insert(Reg);
+    };
+    for (const auto &Op : llvm::reverse(Block.Ops)) {
+      Demand.define(Op);
+      Observe(Op.Output);
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC)
+        Killed.clear();
+    }
+    for (const auto &Phi : Block.Phis) {
+      Demand.define(Phi);
+      Observe(Phi.Output);
+    }
+  }
+  Demand.settle();
+  bool Changed = false;
+  for (MedOp *Slice : Slices) {
+    if (Demand.reads(Slice->Output))
+      continue;
+    Slice->Opcode = NdOp::COPY;
+    Slice->NumInputs = 1;
+    Slice->Inputs[0] = MedVar::makeConst(0, Slice->Output.Size,
+                                         ConstantAddressProvenance::Scalar);
+    Changed = true;
+  }
+  return Changed;
+}
 
 //===----------------------------------------------------------------------===//
 // Runtime routines one intrinsic models
@@ -395,6 +467,43 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
 }
 
 namespace {
+/// Linux x86 entry profiling can call a bare RET or a JMP to a RET. Prove
+/// the effect from the mapped target, not its name: a patched hook or
+/// even a RET with stack adjustment has a different contract. The call
+/// itself, including its source identity, stays in both routes.
+bool isReturningEntryProbe(const BinaryImage &Image, const LowOp &Low,
+                           const MedOp &Med) {
+  if (Low.Opcode != NdOp::CALL || Low.NumInputs != 1 ||
+      !Low.Inputs[0].isConst() || Med.Opcode != NdOp::CALL ||
+      Med.NumInputs != 1 || !Med.Inputs[0].isConst() ||
+      Med.Inputs[0].ConstVal != Low.Inputs[0].Offset)
+    return false;
+  const va_t Target = Low.Inputs[0].Offset;
+  const auto *Code = Image.readVA(Target, 1);
+  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
+      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
+    return false;
+  if (*Code == 0xc3)
+    return Image.isCodeAddress(Target);
+  // A return thunk is reached by one direct jump. Follow neither a call
+  // (which writes another return PC) nor a relocation without linked bytes.
+  const size_t Length = getDirectBranchLength(Image.Arch);
+  const auto *Bytes = Image.readVA(Target, Length);
+  if (!Bytes || !Image.isCodeRange(Target, Length) ||
+      Image.hasBytePatchIn(Target, Length))
+    return false;
+  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
+                                       Target, {.Jumps = true});
+  if (!Jump)
+    return false;
+  const auto Destination = Jump->target();
+  if (!Destination || !Image.isCodeAddress(*Destination) ||
+      Image.hasBytePatchIn(*Destination, 1))
+    return false;
+  const auto *Thunk = Image.readVA(*Destination, 1);
+  return Thunk && *Thunk == 0xc3;
+}
+
 /// A function whose first instruction is also a loop header enters a block
 /// that has predecessors.  SSA can place no PHI for the machine-entry edge,
 /// so the loop-carried value would be lost (`for (p = arg; ...; p = p->next)`
@@ -2251,7 +2360,11 @@ MedFunc LowToMedConverter::convertFunction(
             std::binary_search(Image->DynInfo.SecurityCookieCheckVAs.begin(),
                                Image->DynInfo.SecurityCookieCheckVAs.end(),
                                LOp.Inputs[0].Offset)));
-      if (CookieCall) {
+      const bool EntryProbe = (TheArch == Arch::X86 || TheArch == Arch::X64) &&
+                              Fmt == BinaryFormat::ELF && Image &&
+                              LOp.Addr == Low.Entry && !TailCall &&
+                              isReturningEntryProbe(*Image, LOp, MOp);
+      if (CookieCall || EntryProbe) {
         MOp.Output = MedVar{};
         MOp.Output.Id = -1;
         // The family-mask summary is x64-only. The checked leaf preserves
@@ -2840,7 +2953,7 @@ MedFunc LowToMedConverter::convertFunction(
     }
 
     // The x86 lifter's PUSHF and the ARM lifter's MRS of APSR.
-    foldMachineFlagsIntoStatusImages(Func);
+    foldMachineFlagsIntoStatusImages(Func, NextVarId);
     debugVerifyMedFunc(Func, "foldMachineFlagsIntoStatusImages");
 
     // Model a call's floating-point/vector return (x86-64 returns it in XMM0, a
@@ -3065,6 +3178,11 @@ MedFunc LowToMedConverter::convertFunction(
           if (const auto Bound = CallEntryIntegerArguments->find(Low.Entry);
               Bound != CallEntryIntegerArguments->end())
             GoFixedArguments = Bound->second;
+    }
+    if (SourceReturnProjectionEnabled && TheArch == Arch::X64 && !BoundEntry &&
+        discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "discardUnreadRegisterSlices");
     }
     if (SourceReturnProjectionEnabled &&
         return_contract::foldUnusedShiftCarriers(

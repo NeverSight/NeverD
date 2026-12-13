@@ -110,6 +110,60 @@ x86SystemStateAsm(Intrinsic Id, Arch TargetArch, uint16_t Width,
   case K::Void:
   case K::Void64:
     break;
+  case K::GuestPage:
+    P.OutputConstraints[0] = "={ax}";
+    P.InputConstraints = {"{ax}", "{cx}", "{dx}"};
+    if (L->HasFlag)
+      P.Text += "\n\tsetc $1";
+    break;
+  case K::LoadCS:
+    // A local landing label replaces the old link address. The CFG owns
+    // the branch to the next lifted block. In long mode use a far return
+    // to reload CS without an illegal immediate far jump.
+    P.InputConstraints = {"i"};
+    if (TargetArch == Arch::X64)
+      P.Text = "# ljmp\n\tpushq $0\n\tleaq 1f(%rip), %rax\n\tpushq %rax"
+               "\n\tlretq\n1:";
+    else
+      P.Text = "ljmp $0, $$1f\n1:";
+    break;
+  case K::LoadSS:
+    P.Text += " " + Memory(0) + ", $0";
+    break;
+  case K::FarJump:
+    P.Text += " *" + Memory(0);
+    break;
+  case K::GuestCall:
+  case K::FarCall: {
+    const bool Far = C.Kind == K::FarCall;
+    const bool Long = TargetArch == Arch::X64;
+    P.ChangesFlags = true;
+    P.OutputConstraints = {"={ax}", "={bx}", "={cx}",
+                           "={dx}", "={si}", "={di}"};
+    P.OutputBytes.assign(6, Long ? 8 : 4);
+    P.InputConstraints = {"0", "1", "2", "3", "4", "5"};
+    if (Long) {
+      // Split the transport pair into independently tied machine operands.
+      P.OutputConstraints.insert(P.OutputConstraints.end(),
+                                 {"={r8}", "={r10}"});
+      P.OutputBytes.insert(P.OutputBytes.end(), {8, 8});
+      P.InputConstraints.insert(P.InputConstraints.end(), {"6", "7"});
+      P.InputBytes.assign(8, 8);
+    } else if (Far) {
+      P.OutputConstraints.push_back("={@ccc}");
+      P.OutputBytes.push_back(1);
+      if (Id == Intrinsic::X86FarCallImmediate32) {
+        P.InputBytes.front() = 4;
+        P.InputBytes.insert(P.InputBytes.begin(), 2);
+        P.InputConstraints.insert(P.InputConstraints.begin(), {"i", "i"});
+        P.Text += " " + Input(0) + ", " + Input(1);
+      } else {
+        P.InputConstraints.insert(P.InputConstraints.begin(), "r");
+        P.Text += " *" + Memory(0);
+      }
+    }
+    break;
+  }
   case K::TransactionAbort:
     P.Text += " " + Input(0);
     P.InputConstraints = {"i"};
@@ -222,6 +276,8 @@ x86SystemStateAsm(Intrinsic Id, Arch TargetArch, uint16_t Width,
     Constraint(O);
   for (const auto &I : P.InputConstraints)
     Constraint(I);
+  if (C.Kind == K::LoadCS && TargetArch == Arch::X64)
+    Constraint("~{ax}");
   if (P.ChangesFlags)
     Constraint("~{flags}");
   Constraint("~{memory}");

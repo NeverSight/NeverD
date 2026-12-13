@@ -1061,6 +1061,10 @@ bool MedLLVMEmitter::emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
           "x86 invalidation intrinsic has an invalid operand contract");
     // INVPCID, as the source's _invpcid(type, descriptor) compiles to.
     llvm::Value *Descriptor = getVar(Op.Inputs[1], Builder);
+    // LowIR's address carrier is always 64 bits. Native i386 memory
+    // operands use just one 32-bit register after effective-address wrap.
+    if (TargetArch == Arch::X86 && Descriptor->getType()->isIntegerTy())
+      Descriptor = Builder.CreateZExtOrTrunc(Descriptor, Builder.getInt32Ty());
     llvm::Value *Type = getVar(Op.Inputs[3], Builder);
     auto *FnTy = llvm::FunctionType::get(
         llvm::Type::getVoidTy(*Ctx), {Type->getType(), Descriptor->getType()},

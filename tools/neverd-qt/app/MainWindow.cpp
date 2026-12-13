@@ -14,6 +14,7 @@
 #include "Docking.h"
 #include "DwarfPromptDialog.h"
 #include "ElidedLabel.h"
+#include "EmptyState.h"
 #include "ExportDataDialog.h"
 #include "ExtensionsView.h"
 #include "FindInViewDialog.h"
@@ -96,7 +97,6 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -127,6 +127,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -226,68 +227,6 @@ bool isMissingPseudocodeSymbol(const QString &representation,
          CodeView::isSource(representation);
 }
 
-/// The primary listing has no rows to show before a file opens. Offer the
-/// existing commands here, without adding a dock or another set of bindings.
-void addStartActions(QWidget *viewport, Session &session,
-                     const ActionRegistry &actions) {
-  auto *start = new QWidget(viewport);
-  start->setObjectName(QStringLiteral("workbenchStart"));
-  start->setCursor(Qt::ArrowCursor);
-  start->setFont(QApplication::font());
-  auto *center = new QVBoxLayout(viewport);
-  center->setSizeConstraint(QLayout::SetNoConstraint);
-  center->addWidget(start, 0, Qt::AlignCenter);
-  auto *rows = new QGridLayout(start);
-  rows->setHorizontalSpacing(24);
-  rows->setVerticalSpacing(4);
-  auto *brand = new QHBoxLayout;
-  brand->setSpacing(8);
-  auto *logo = new QLabel(start);
-  auto *title = new QLabel(QStringLiteral("NeverD"), start);
-  QFont font = start->font();
-  font.setPixelSize(start->fontMetrics().height() + 4);
-  font.setWeight(QFont::DemiBold);
-  title->setFont(font);
-  const int side = title->fontMetrics().height();
-  logo->setPixmap(icon(QStringLiteral("app")).pixmap(side, side));
-  brand->addWidget(logo);
-  brand->addWidget(title);
-  brand->addStretch();
-  brand->setContentsMargins(0, 0, 0, 12);
-  rows->addLayout(brand, 0, 0, 1, 2);
-  int row = 1;
-  for (const auto id :
-       {ActionId::FileOpen, ActionId::FileQuickStart, ActionId::OptionsPalette,
-        ActionId::OptionsShortcuts, ActionId::HelpContents}) {
-    auto *action = actions.action(id);
-    auto *button = new QToolButton(start);
-    button->setDefaultAction(action);
-    // The default icon text leaves "(O)" on a translated "Open (&O)".
-    // Menu access keys are not shortcuts for the start panel.
-    const auto updateTitle = [button, action] {
-      button->setText(commandTitle(action->text()));
-    };
-    QObject::connect(action, &QAction::changed, button, updateTitle);
-    updateTitle();
-    button->setAutoRaise(true);
-    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    button->setCursor(Qt::PointingHandCursor);
-    button->setFocusPolicy(Qt::StrongFocus);
-    rows->addWidget(button, row, 0, Qt::AlignLeading);
-    if (!action->shortcuts().isEmpty()) {
-      auto *hint = new QLabel(shortcutHint(action->shortcuts()), start);
-      hint->setProperty("statusLine", true);
-      rows->addWidget(hint, row, 1, Qt::AlignTrailing);
-    }
-    ++row;
-  }
-  const auto refresh = [start, &session] {
-    start->setVisible(!session.loaded() && !session.opening());
-  };
-  QObject::connect(&session, &Session::stateChanged, start, refresh);
-  refresh();
-}
-
 /// Each word may match a different field, in any order.
 bool matchesCommand(const QStringList &words, const QString &fields) {
   return std::all_of(words.begin(), words.end(), [&](const QString &word) {
@@ -326,6 +265,152 @@ protected:
     return QDialog::event(event);
   }
 };
+
+// Keep Qt's text editor, label buddy, default buttons and input handling.
+// Put the target beside the label and the secondary controls beside the
+// buttons rather than taking another line from the editor.
+QHBoxLayout *annotationRows(QInputDialog &dialog, const QString &caption,
+                            const QString &glyph, const QString &target,
+                            bool isAddress) {
+  dialog.setLabelText(caption);
+  auto *layout = qobject_cast<QBoxLayout *>(dialog.layout());
+  auto *label =
+      dialog.findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
+  auto *buttons = dialog.findChild<QDialogButtonBox *>();
+  if (!layout || !label || !buttons || layout->indexOf(label) < 0 ||
+      layout->indexOf(buttons) < 0) {
+    dialog.setLabelText(caption + QLatin1Char(' ') + target);
+    return nullptr;
+  }
+
+  layout->removeWidget(label);
+  auto *heading = new QHBoxLayout;
+  auto *symbol = new QLabel(&dialog);
+  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+  symbol->setPixmap(icon(glyph).pixmap(side, side));
+  heading->addWidget(symbol);
+  heading->addWidget(label);
+  heading->addStretch();
+  auto *location = new QLabel(target, &dialog);
+  location->setObjectName(QStringLiteral("annotationTarget"));
+  location->setTextFormat(Qt::PlainText);
+  location->setProperty("statusLine", true);
+  if (isAddress) {
+    location->setLayoutDirection(Qt::LeftToRight);
+    location->setFont(Theme::defaultCodeFont());
+    location->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  }
+  heading->addWidget(location);
+  layout->insertLayout(0, heading);
+
+  layout->removeWidget(buttons);
+  // The translated action and its keyboard hint must still fit at minimum
+  // width.
+  buttons->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+  auto *footer = new QHBoxLayout;
+  auto *details = new QHBoxLayout;
+  footer->addLayout(details, 1);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+  layout->setSizeConstraint(QLayout::SetMinimumSize);
+  return details;
+}
+
+std::optional<QString> editName(QWidget *parent, const QString &title,
+                                std::optional<Address> address,
+                                const QString &current) {
+  QInputDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("renameDialog"));
+  dialog.setWindowTitle(title);
+  dialog.setTextValue(current);
+  dialog.setOkButtonText(MainWindow::tr("Rename"));
+  const QString target =
+      address ? displayAddress(*address) : MainWindow::tr("Local variable");
+  auto *details =
+      annotationRows(dialog, MainWindow::tr("New name:"),
+                     QStringLiteral("jump_name"), target, address.has_value());
+  if (auto *field = dialog.findChild<QLineEdit *>(); field && details) {
+    field->setAccessibleDescription(target);
+    field->setClearButtonEnabled(true);
+    if (!current.isEmpty()) {
+      auto *restore = new QToolButton(&dialog);
+      restore->setObjectName(QStringLiteral("renameRestore"));
+      restore->setToolTip(MainWindow::tr("Restore original name"));
+      restore->setAccessibleName(restore->toolTip());
+      restore->setAccessibleDescription(current);
+      restore->setIcon(icon(QStringLiteral("undo")));
+      restore->setAutoRaise(true);
+      restore->setFocusPolicy(Qt::StrongFocus);
+      restore->setEnabled(false);
+      details->addWidget(restore);
+      auto *original = new ElidedLabel(&dialog);
+      original->setObjectName(QStringLiteral("renameOriginal"));
+      original->setProperty("statusLine", true);
+      original->setFullText(current);
+      original->setMinimumWidth(
+          std::min(original->fontMetrics().horizontalAdvance(current),
+                   original->fontMetrics().horizontalAdvance(
+                       QStringLiteral("name…01"))));
+      original->setToolTip(Qt::convertFromPlainText(current));
+      details->addWidget(original, 1);
+      QObject::connect(field, &QLineEdit::textChanged, restore,
+                       [restore, current](const QString &text) {
+                         restore->setEnabled(text != current);
+                       });
+      QObject::connect(restore, &QToolButton::clicked, field, [field, current] {
+        field->setText(current);
+        field->setFocus();
+        field->selectAll();
+      });
+    }
+  }
+  if (dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  return dialog.textValue().trimmed();
+}
+
+std::optional<QString> editComment(QWidget *parent, const QString &current,
+                                   std::optional<Address> address,
+                                   int sourceLine) {
+  QInputDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("commentDialog"));
+  dialog.setWindowTitle(MainWindow::tr("Edit comment"));
+  dialog.setOption(QInputDialog::UsePlainTextEditForTextInput);
+  dialog.setTextValue(current);
+  const QString target =
+      address ? displayAddress(*address)
+              : MainWindow::tr("Source line %1").arg(sourceLine + 1);
+  auto *details = annotationRows(dialog, MainWindow::tr("Comment:"),
+                                 QStringLiteral("comment_repeatable"), target,
+                                 address.has_value());
+  if (auto *field = dialog.findChild<QPlainTextEdit *>(); field && details) {
+    field->setAccessibleDescription(target);
+    auto *lines = new QLabel(&dialog);
+    lines->setObjectName(QStringLiteral("commentLines"));
+    lines->setProperty("statusLine", true);
+    details->addWidget(lines);
+    const auto refresh = [lines, field] {
+      // A soft wrap is not another line in the saved comment.
+      const int count = field->document()->isEmpty() ? 0 : field->blockCount();
+      lines->setText(MainWindow::tr("Lines: %1").arg(count));
+    };
+    QObject::connect(field, &QPlainTextEdit::textChanged, lines, refresh);
+    refresh();
+
+    const QKeySequence apply(Qt::CTRL | Qt::Key_Return);
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    setShortcutHint(*buttons->button(QDialogButtonBox::Ok), apply);
+    for (const auto &key : {apply, QKeySequence(Qt::CTRL | Qt::Key_Enter)}) {
+      auto *shortcut = new QShortcut(key, field);
+      shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+      QObject::connect(shortcut, &QShortcut::activated, &dialog,
+                       &QDialog::accept);
+    }
+  }
+  if (dialog.exec() != QDialog::Accepted)
+    return std::nullopt;
+  return dialog.textValue();
+}
 
 std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
                                            bool rename,
@@ -371,19 +456,6 @@ std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
   if (dialog.exec() != QDialog::Accepted)
     return std::nullopt;
   return field->text();
-}
-
-/// Keep an empty filter's feedback outside the model: it is not a command
-/// that Return can activate. The viewport excludes headings and scroll bars.
-QLabel *noResultsLabel(QAbstractItemView &view) {
-  auto *label = new QLabel(ChooserView::tr("No results"), view.viewport());
-  label->setProperty("emptyState", true);
-  label->setAttribute(Qt::WA_TransparentForMouseEvents);
-  label->setAlignment(Qt::AlignCenter);
-  label->hide();
-  auto *layout = new QVBoxLayout(view.viewport());
-  layout->addWidget(label);
-  return label;
 }
 
 /// Browse references while keeping the originating analysis pane usable.
@@ -503,8 +575,8 @@ private:
   QStringList headers_;
 };
 
-/// The Shortcuts list prints a command's missing key in the placeholder
-/// color, so the keys that are assigned stand out.
+/// Keep "Unassigned" in the model for search and accessibility, without
+/// repeating the same word down the shortcut column.
 class UnassignedKeyDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
@@ -514,9 +586,11 @@ protected:
   void initStyleOption(QStyleOptionViewItem *option,
                        const QModelIndex &index) const override {
     QStyledItemDelegate::initStyleOption(option, index);
-    if (index.data(UnassignedRole).toBool())
+    if (index.data(UnassignedRole).toBool()) {
+      option->text = QStringLiteral("—");
       option->palette.setColor(
           QPalette::Text, option->palette.color(QPalette::PlaceholderText));
+    }
   }
 };
 } // namespace
@@ -1146,7 +1220,6 @@ void MainWindow::openDock(Dock *dock, bool tabbed,
 void MainWindow::buildDocks() {
   disassembly_ = new DisassemblyView(session_, space_);
   primaryDisassembly_ = disassembly_;
-  addStartActions(disassembly_->listing()->viewport(), session_, actions_);
   disassembly_->setSyncName(tr("Hex View-1"));
   actions_.attachViewShortcuts(disassembly_);
   makeDock(DisassemblyDock, QT_TR_NOOP("NeverD View-A"),
@@ -3953,7 +4026,6 @@ void MainWindow::rename() {
                        valid](std::optional<Address> address) {
       if (!valid())
         return;
-      bool ok = false;
       const auto current = target.value("name").toString();
       if (!address)
         session_.prepareCodeName({{"address", hexAddress(function)},
@@ -3965,17 +4037,15 @@ void MainWindow::rename() {
                                   {"identity", target.value("identity")}},
                                  epoch);
       const auto name =
-          QInputDialog::getText(view->window(), tr("Rename"), tr("New name:"),
-                                QLineEdit::Normal, current, &ok)
-              .trimmed();
+          editName(view->window(), tr("Rename"), address, current);
       if (view) {
         view->window()->activateWindow();
         view->text()->setFocus();
       }
-      if (!ok || !valid() || name == current)
+      if (!name || !valid() || *name == current)
         return;
       if (address)
-        session_.rename(*address, name, epoch);
+        session_.rename(*address, *name, epoch);
       else {
         const auto original = target.value("original").toString();
         session_.editCode({{"address", hexAddress(function)},
@@ -3983,7 +4053,7 @@ void MainWindow::rename() {
                            {"source_options", sourceOptions},
                            {"kind", "name"},
                            {"original", original},
-                           {"name", name},
+                           {"name", *name},
                            {"identity", target.value("identity")}},
                           epoch);
       }
@@ -4023,13 +4093,10 @@ void MainWindow::rename() {
         if (!owner || session_.epoch() != epoch)
           return;
         const QString current = payload.value("address_name").toString();
-        bool ok = false;
-        const auto name = QInputDialog::getText(
-            owner, tr("Rename address"),
-            tr("Name of %1:").arg(displayAddress(address)), QLineEdit::Normal,
-            current, &ok);
-        if (ok && !name.trimmed().isEmpty() && name.trimmed() != current)
-          session_.rename(address, name.trimmed(), epoch);
+        const auto name =
+            editName(owner, tr("Rename address"), address, current);
+        if (name && !name->isEmpty() && *name != current)
+          session_.rename(address, *name, epoch);
       });
 }
 
@@ -4056,28 +4123,27 @@ void MainWindow::comment() {
           view->shownRepresentation() != representation ||
           view->text()->sourceOptions() != sourceOptions)
         return;
-      bool ok = false;
-      const auto text = QInputDialog::getMultiLineText(
-          view->window(), tr("Please enter text"),
-          tr("Comment this source line:"), current, &ok);
+      const auto address = addressValue(target.value("mapped_address"));
+      const auto text = editComment(view->window(), current, address,
+                                    target.value("line").toInt());
       if (view) {
         view->window()->activateWindow();
         view->text()->setFocus();
       }
-      if (!ok || !view || session_.epoch() != epoch ||
+      if (!text || !view || session_.epoch() != epoch ||
           view->text()->function() != function ||
           view->shownRepresentation() != representation ||
           view->text()->sourceOptions() != sourceOptions)
         return;
-      if (const auto address = addressValue(target.value("mapped_address")))
-        session_.setComment(*address, text, epoch);
+      if (address)
+        session_.setComment(*address, *text, epoch);
       else {
         auto payload = target;
         payload["address"] = hexAddress(function);
         payload["representation"] = representation;
         payload["source_options"] = sourceOptions;
         payload["kind"] = "comment";
-        payload["text"] = text;
+        payload["text"] = *text;
         session_.editCode(payload, epoch);
       }
       view->text()->setFocus();
@@ -4102,13 +4168,10 @@ void MainWindow::comment() {
                 [this, address, epoch, owner](const QJsonObject &payload) {
                   if (!owner || session_.epoch() != epoch)
                     return;
-                  bool ok = false;
-                  const auto text = QInputDialog::getMultiLineText(
-                      owner, tr("Please enter text"),
-                      tr("Comment at %1:").arg(displayAddress(*address)),
-                      payload.value("comment").toString(), &ok);
-                  if (ok)
-                    session_.setComment(*address, text, epoch);
+                  const auto text = editComment(
+                      owner, payload.value("comment").toString(), address, 0);
+                  if (text)
+                    session_.setComment(*address, *text, epoch);
                 });
 }
 
@@ -5230,8 +5293,14 @@ void MainWindow::showShortcuts() {
   auto *filter = new QLineEdit(dialog);
   filter->setObjectName(QStringLiteral("shortcutsFilter"));
   filter->setPlaceholderText(tr("Filter by action, shortcut or scope"));
+  filter->setAccessibleName(filter->placeholderText());
   filter->setClearButtonEnabled(true);
-  layout->addWidget(filter);
+  auto *assigned = new QCheckBox(tr("Assigned only"), dialog);
+  assigned->setObjectName(QStringLiteral("shortcutsAssignedOnly"));
+  auto *filters = new QHBoxLayout;
+  filters->addWidget(filter, 1);
+  filters->addWidget(assigned);
+  layout->addLayout(filters);
   auto *tree = new QTreeWidget(dialog);
   tree->setObjectName(QStringLiteral("shortcutsList"));
   tree->setHeaderLabels({tr("Action"), tr("Shortcut"), tr("Scope")});
@@ -5252,7 +5321,10 @@ void MainWindow::showShortcuts() {
     item->setText(0, withoutMnemonic(text));
     const auto hint = shortcutHint(keys);
     item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
-    item->setData(1, UnassignedKeyDelegate::UnassignedRole, hint.isEmpty());
+    if (hint.isEmpty()) {
+      item->setToolTip(1, item->text(1));
+      item->setData(1, UnassignedKeyDelegate::UnassignedRole, true);
+    }
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
                   QStringList{item->text(0), sourceTitle, item->text(1),
@@ -5283,28 +5355,46 @@ void MainWindow::showShortcuts() {
   add(tr("Delete types…"), {LocalTypesView::commandKey(TypesCommand::Delete)},
       tr("Local Types"), icon(QStringLiteral("local_types_delete")));
   tree->sortItems(0, Qt::AscendingOrder);
-  tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-  tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-  auto *empty = noResultsLabel(*tree);
-  connect(filter, &QLineEdit::textChanged, dialog,
-          [tree, empty](const QString &text) {
-            const auto words =
-                text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            bool any = false;
-            for (int row = 0; row < tree->topLevelItemCount(); ++row) {
-              auto *item = tree->topLevelItem(row);
-              const bool matches =
-                  matchesCommand(words, item->data(1, Qt::UserRole).toString());
-              item->setHidden(!matches);
-              any |= matches;
-            }
-            empty->setVisible(!any);
-          });
-  layout->addWidget(tree);
+  // Keep short keys and scopes apart as filtering changes the visible rows.
+  // Give the remaining space to the command name.
+  auto *header = tree->header();
+  header->setStretchLastSection(false);
+  header->setMinimumSectionSize(header->defaultSectionSize());
+  header->setSectionResizeMode(0, QHeaderView::Stretch);
+  header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+  header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  layout->addWidget(tree, 1);
+  auto *empty = emptyStateLabel(*tree, ChooserView::tr("No results"));
+  auto *count = new QLabel(dialog);
+  count->setObjectName(QStringLiteral("shortcutsCount"));
+  count->setProperty("statusLine", true);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  layout->addWidget(buttons);
+  auto *footer = new QHBoxLayout;
+  footer->addWidget(count, 1);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+
+  const auto applyFilter = [filter, assigned, tree, empty, count] {
+    const auto words =
+        filter->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const int total = tree->topLevelItemCount();
+    int visible = 0;
+    for (int row = 0; row < total; ++row) {
+      auto *item = tree->topLevelItem(row);
+      const bool matches =
+          (!assigned->isChecked() ||
+           !item->data(1, UnassignedKeyDelegate::UnassignedRole).toBool()) &&
+          matchesCommand(words, item->data(1, Qt::UserRole).toString());
+      item->setHidden(!matches);
+      visible += matches;
+    }
+    empty->setVisible(!visible);
+    count->setText(QStringLiteral("%1 / %2").arg(visible).arg(total));
+  };
+  connect(filter, &QLineEdit::textChanged, dialog, applyFilter);
+  connect(assigned, &QCheckBox::toggled, dialog, applyFilter);
+  applyFilter();
   // Close would otherwise be the default, and Return in the filter press it;
   // it keeps the accent, as the way on from a list that is only read.
   leaveWithoutDefaultButton(*dialog);
@@ -5359,7 +5449,7 @@ void MainWindow::showCommandPalette() {
                 item ? QStringLiteral("%1 / %2").arg(row + 1).arg(list->count())
                      : QString());
           });
-  auto *empty = noResultsLabel(*list);
+  auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"));
   const auto populate = [this, list, empty](const QString &text) {
     list->clear();
     const auto query = text.simplified();

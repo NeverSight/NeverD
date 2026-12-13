@@ -26,6 +26,7 @@
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHParentExit.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -307,7 +308,10 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     Covered.clear();
     for (int J = Before; J >= 0; --J) {
       uint8_t &Facts = OpFacts[opIndex(Block, J)];
-      if ((Facts & Walked) || endsSetup(Block, J))
+      if ((Facts & Walked) ||
+          (endsSetup(Block, J) &&
+           !(DirectCall && TargetArch == Arch::X86 &&
+             x86LockedMemoryPreservesRegisters(Block.Ops[J], TargetArch))))
         break;
       Facts |= ParamWritesWalked | (DirectCall ? DirectParamWritesWalked : 0);
       const MedOp &Prev = Block.Ops[static_cast<size_t>(J)];
@@ -523,6 +527,14 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           Call.Opcode == NdOp::CALL && Call.NumInputs >= 1 &&
           Call.Inputs[0].isConst() &&
           !(Image && Image->findImportAt(Call.Inputs[0].ConstVal));
+      // A direct jump into a split kernel continuation can pass this
+      // frame as an implicit input. Its load proof is not available until
+      // ABI recovery. Keep the actual reaching EBP definition, not a
+      // fabricated live-in for the caller.
+      if (DirectCall && Call.IsTailCall && TargetArch == Arch::X86 &&
+          TargetFormat == BinaryFormat::ELF && Image &&
+          isLinuxKernelTypeImage(*Image))
+        seedReachingDef(Blk, static_cast<int>(I) - 1, TRI.FramePointer);
       if (DirectCall && !NonstandardArgumentRegisters.empty()) {
         const auto Reads =
             CallEntryReadGPRs ? CallEntryReadGPRs->find(Call.Inputs[0].ConstVal)

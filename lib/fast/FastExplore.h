@@ -174,6 +174,9 @@ struct ExploredFunction {
   va_t Entry = 0;
   /// The instructions, by address.
   std::vector<ExploredInstruction> Instructions;
+  /// The permutation used to order a dense walk also maps branch targets
+  /// to instruction indices. Empty on ordered and sparse walks.
+  std::vector<uint32_t> Starts;
   /// Their operations, in the order the walk lifted them.
   WalkOperations Ops;
   /// Only populated for a partial listing. A skipped scalar invalidates
@@ -183,6 +186,12 @@ struct ExploredFunction {
     llvm::SmallVector<uint64_t, 2> Writes;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
+  /// Proven runtime exits with a source worth recording at the transfer.
+  llvm::DenseMap<va_t, std::string> RuntimeNotes;
+  /// A listing can preserve an exact far transfer in assembly. Neither
+  /// this nor overlapping instruction streams are used in summaries.
+  bool AssemblyExit = false;
+  bool OverlappingEntry = false;
   size_t MissingInstructions = 0;
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
@@ -237,11 +246,23 @@ struct ExploredFunction {
   va_t Unread = InvalidVA;
   std::string UnreadWhy;
 
+  /// Sort by address, using the byte span of the start bitmap when dense.
+  void orderInstructions(size_t Span);
+  /// Look up an exact instruction start, or return UINT32_MAX.
+  uint32_t indexOf(va_t Address) const;
+  void clearInstructions() {
+    Instructions.clear();
+    Starts.clear();
+    Ops.clear();
+  }
+
   void clear() {
     Entry = 0;
-    Instructions.clear();
-    Ops.clear();
+    clearInstructions();
     Gaps.clear();
+    RuntimeNotes.clear();
+    AssemblyExit = false;
+    OverlappingEntry = false;
     MissingInstructions = 0;
     ExceptionEntries.clear();
     FrameEntries.clear();
@@ -361,6 +382,11 @@ public:
   void setReadBudget(size_t *Budget, llvm::DenseSet<va_t> *Reads) {
     InstructionBudget = Budget;
     NoReturnReads = Reads;
+  }
+
+  /// Called under the reading's storage lock after setting the budget.
+  void shareTemplates(X64Templates::Table &Table) {
+    Templates.enable(Image, InstructionBudget, &Table);
   }
 
   /// Only a listing can contain gaps. Summaries and independent checks

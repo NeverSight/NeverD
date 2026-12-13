@@ -405,9 +405,12 @@ static bool neverCompletes(const HighStmt &S, bool InTry = false) {
                         S.Kind == StmtKind::Assign ||
                         S.Kind == StmtKind::ExprStmt;
   const ExprPtr &Call = S.Kind == StmtKind::Call ? S.CallExpr : S.Val;
+  // The last call may still be an assignment when trailing returns
+  // are added. Its exception clauses are structured later. A transfer
+  // to a handler never supplies a normal result at the call site.
   if (CallStmt &&
       (isTerminatingHighCall(Call) ||
-       (InTry && Call && Call->Kind == ExprKind::Call && Call->DoesNotReturn)))
+       (Call && Call->Kind == ExprKind::Call && Call->DoesNotReturn)))
     return true;
   return (S.Kind == StmtKind::CxxTry || (InTry && S.Kind == StmtKind::Block)) &&
          !S.Body.empty() && neverCompletes(S.Body.back(), true);

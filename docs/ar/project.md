@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: ac75cc94d473fcf0fcd8a62b90bcab507e09b913288f05fbf4a13750d34b0077 -->
+<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
 
 <div align="center" dir="rtl">
 
@@ -149,7 +149,7 @@ cmake --build build
 | `build/bin/libneverd.*` | المكتبة المشتركة للمحرك |
 | `build/bin/sdk/` | جذر ملفات C SDK الرأسية المعتمد؛ أبقِ التسلسل الهرمي `neverd/sdk/` كما في `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | حزمة إضافات Python المنمّطة وأمثلتها |
-| `build/bin/signatures/` | مكتبات التواقيع المرفقة |
+| `build/bin/signature/` | مكتبات التواقيع المرفقة |
 | `build/bin/neverd-bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
 | `build/bin/neverd-sigmaker` | مولّد `.pat` من المكتبات الثابتة |
 

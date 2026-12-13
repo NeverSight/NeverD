@@ -1268,8 +1268,7 @@ struct Session {
   }
 
   /// What a selected function's pipeline must have prepared for a view:
-  /// its control-flow graphs alone, the analysis every IR and source view
-  /// shares, or that with the HighIR source emission reads.
+  /// the lifted graphs, shared analysis, or the HighIR source emission reads.
   enum class PipelineDepth { LowIR, Analysis, HighIR };
 
   bool ensurePipeline(bool NeedHighIR = true) {
@@ -1304,6 +1303,10 @@ struct Session {
       PipelineFeatureGeneration = SigDB.featureGeneration();
       PipeRan = true;
     }
+    // Keep the error on the failed run for requests that need that stage.
+    // LowIR clients can still read the published native selection.
+    if (Depth == PipelineDepth::LowIR && PipeResult.LowIRReady)
+      return true;
     if (Depth != PipelineDepth::LowIR && PipeResult.Success &&
         PipeResult.MedIRDeferred)
       Pipeline().resumeMedIR(Img, runOptions(), PipeResult, decompileDebug());

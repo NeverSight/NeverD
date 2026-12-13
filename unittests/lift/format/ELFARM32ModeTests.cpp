@@ -13,7 +13,9 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -1336,6 +1338,21 @@ TEST_F(ELFARM32ModeTest, ARMDoubleThroughCheckedPLTCalls) {
 .thumb_func
 \name:
 .endm
+begin store_result
+  vstr d0, [r0]
+  bx lr
+.size store_result, .-store_result
+begin store_if_nonnull
+  push {r4, lr}
+  mov r4, r0
+  bl ceil
+  cbz r4, 1f
+  mov r0, r4
+  bl store_result
+1:
+  movs r0, #1
+  pop {r4, pc}
+.size store_if_nonnull, .-store_if_nonnull
 begin convert
   vmov s0, r0
   vcvt.f64.s32 d0, s0
@@ -1396,6 +1413,13 @@ begin conflict
     EXPECT_NE(C.out.find("double through("), std::string::npos) << C.out;
     EXPECT_EQ(C.out.find("double overwritten("), std::string::npos) << C.out;
     EXPECT_EQ(C.out.find("double disputed("), std::string::npos) << C.out;
+    const auto Caller = neverd::test::cDefinitionAt(C.out, "store_if_nonnull");
+    ASSERT_NE(Caller, std::string::npos) << C.out;
+    const auto StoreBody =
+        C.out.substr(Caller, C.out.find("\n}", Caller) - Caller);
+    EXPECT_NE(StoreBody.find("ceil("), std::string::npos) << StoreBody;
+    EXPECT_NE(StoreBody.find("store_result("), std::string::npos) << StoreBody;
+    EXPECT_EQ(StoreBody.find("__builtin_trap"), std::string::npos) << StoreBody;
     for (std::string_view Name :
          {"through", "consume", "independent", "ambiguous"}) {
       SCOPED_TRACE(Name);
@@ -3819,6 +3843,41 @@ throw_helper:
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->Mode, InstructionMode::MixedARMThumb);
+  std::set<va_t> Stubs;
+  for (const auto &[Stub, Index] : Image->ImportStubIndices)
+    if (Image->Imports[Index].Name == "throw_helper")
+      Stubs.insert(Stub);
+  ASSERT_FALSE(Stubs.empty());
+  const va_t Stub = *Stubs.begin();
+  const auto *Imp = Image->findImportStubAt(Stub);
+  ASSERT_NE(Imp, nullptr);
+  const auto Local = ownRoutineOfImport(*Image, *Imp);
+  ASSERT_TRUE(Local);
+  std::vector<MedFunc> Funcs(2);
+  Funcs[0].Entry = *Local + 0x100;
+  Funcs[1].Entry = *Local;
+  Funcs[0].CompleteLiftCoverage = Funcs[1].CompleteLiftCoverage = true;
+  auto &Caller = Funcs[0].Blocks.emplace_back();
+  Caller.Id = 0;
+  auto &Call = Caller.Ops.emplace_back();
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(MedVar::makeConst(Stub, 4));
+  Caller.Ops.emplace_back().Opcode = NdOp::RETURN;
+  auto &Stop = Funcs[1].Blocks.emplace_back().Ops.emplace_back();
+  Funcs[1].Blocks.front().Id = 0;
+  Stop.Opcode = NdOp::INTRINSIC;
+  Stop.addInput(MedVar::makeConst(static_cast<uint64_t>(Intrinsic::Brk), 2));
+  propagateInternalNoReturn(Funcs, Arch::ARM, {}, Stubs, &*Image);
+  EXPECT_TRUE(Funcs[0].DoesNotReturn);
+  EXPECT_TRUE(Caller.Ops.front().DoesNotReturn);
+  EXPECT_EQ(Caller.Ops.front().Inputs[0].ConstVal, Stub);
+  propagateInternalNoReturn(Funcs, Arch::ARM, {{*Local, false}}, Stubs,
+                            &*Image);
+  EXPECT_FALSE(Funcs[0].DoesNotReturn);
+  EXPECT_FALSE(Caller.Ops.front().DoesNotReturn);
+  Image->UserNoReturn[Stub] = false;
+  propagateInternalNoReturn(Funcs, Arch::ARM, {}, Stubs, &*Image);
+  EXPECT_FALSE(Funcs[0].DoesNotReturn);
 }
 
 TEST_F(ELFARM32ModeTest, UsesAddressSpecificModesInMixedImages) {

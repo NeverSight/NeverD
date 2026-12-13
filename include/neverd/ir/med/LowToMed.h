@@ -665,7 +665,7 @@ std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func);
 /// modelled flag no instruction defined since its root was entered, or since
 /// an unmodelled effect left it, from the machine word the instruction read.
 /// Runs on SSA MedIR.
-void foldMachineFlagsIntoStatusImages(MedFunc &Func);
+void foldMachineFlagsIntoStatusImages(MedFunc &Func, int &NextVarId);
 
 /// Verify MedFunc structural invariants.  Returns true if OK in every build
 /// mode so pipeline completeness reports cannot silently skip malformed IR.

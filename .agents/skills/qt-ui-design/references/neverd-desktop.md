@@ -23,9 +23,10 @@ themes; the System theme follows the desktop's light or dark mode, and its
 high contrast setting on Windows and macOS. It is a calm, precise analysis
 tool: a few solid surfaces a step apart, parted by hairlines, with no
 gradients, halos or shadows inside the window. Color is kept for meaning: the
-solid-color icons of toolbars and menus, a blue that marks state, and one blue
-button in each window. Asked for more polish, the user wanted this style
-unchanged, so refine within it ("Visual direction", "Workbench chrome").
+solid-color icons of toolbars and menus, a blue that marks state, and at most
+one blue button for a window's primary action. Asked for more polish, the user
+wanted this style unchanged, so refine within it ("Visual direction",
+"Workbench chrome").
 
 ### Colors
 
@@ -38,7 +39,7 @@ states").
 | `Window` | `#252526` | `#F3F3F3` | Dialogs and panes; the status bar and headings take the same value |
 | `Base` | `#1E1E1E` | `#FFFFFF` | Lists and read-only text; code views and listings fill with the same value from `CodeBackground` and `ListingBackground` in `ThemeColors.def` |
 | `TitleBar`, `MenuBar`, `ToolBar` | `#2D2D2D` | `#F3F3F3` | The one band above the windows |
-| `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions; the edge of a push button |
+| `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions |
 | `Text`, `SecondaryText`, `DisabledText` | `#CCCCCC`, `#A1A7AE`, `#6E6E6E` | `#3B3B3B`, `#656C73`, `#A0A0A0` | Text that acts, text that describes, text that cannot act |
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state |
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
@@ -50,11 +51,12 @@ states").
 | `MenuSelectionText` | `#FFFFFF` | `#292929` | Highlighted text in menus and combo box popups |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window |
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
-| `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
+| `ButtonBorder` | `#444B52` | `#C8CED3` | Hairline around a standalone secondary button; no fill at rest |
+| `ButtonHover`, `ButtonPressed` | `#303F4B`, `#394E60` | `#E0E9F1`, `#CBDDEB` | Feedback on a secondary button; a checked command keeps the pressed fill |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
 | `Input`, `InputBorder`, `FieldFocus` | `#2D2F32`, `#4B4F54`, `#729FC3` | `#FFFFFF`, `#C4C9CE`, `#426F94` | A field, its edge and the edge with focus |
 | `PlaceholderText` | `#A0A6AC` | `#697078` | A hint in an empty field |
-| `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Controls that cannot act ("Control states") |
+| `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
 The accent, the main button, keyboard focus and selection are four roles;
 keep them apart. A new color is a new role with values for all four themes,
@@ -90,7 +92,7 @@ In logical pixels, which Qt scales for the screen.
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
 | Corners | 3 for fields, push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
-| Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
+| Push button | Padding 4 by 14, or 4 by 9 on flat commands; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
@@ -108,10 +110,10 @@ In logical pixels, which Qt scales for the screen.
   chosen from evidence. Its look (`showAsMainAction`) is decided apart from
   the key (the default button and Return); a window of tools calls
   `leaveWithoutDefaultButton()` ("Auditing every window", `SKILL.md` 1.7).
-- Quiet states: a control that cannot act is the same control turned down, a
-  faint plate under a dimmed label with nothing standing out more than about
-  1.25:1, and a main button keeps a faint accent. Commands that cannot apply
-  in the window's mode stay away as a group; single commands disable in place
+- Quiet states: a disabled command in a strip dims its icon and label without
+  adding a face. Standalone buttons and fields keep a faint plate; a main
+  button keeps a faint accent. Commands that cannot apply in the window's
+  mode stay away as a group; single commands disable in place
   ("Control states", "Judging a look").
 - Every state reads: hover shows on every enabled control and never on a
   disabled one; keyboard focus draws a frame in `Focus` around the whole
@@ -225,6 +227,11 @@ judge each change in the real window.
   `withoutMnemonic` to hide access keys, including suffixes such as `(&F)`,
   while keeping literal ampersands and the menu's ellipsis. Use
   `commandTitle` for a window title or tooltip without the ellipsis.
+- For a form row with an access key and several controls, pass a `QLabel`
+  to `QFormLayout::addRow` and call `setBuddy` on the label with the input,
+  not the Browse button. Qt can infer the buddy for a widget but not for a
+  layout. Check both `&Artifact` and `输入文件(&A)` in the rendered form;
+  `QLabel::text()` keeps the marker even when it is drawn correctly.
 - In the command palette and shortcut help, show “No results” over the
   empty list, not in a dummy row. Clear the filter and check that the
   message disappears and the palette has a current command again.
@@ -380,7 +387,15 @@ judge each change in the real window.
   title bar (`TitleBar`, `WindowFrame`): the menus sit in a 35-pixel title bar
   on the menu bar's surface, a command center names the open file and opens
   the command palette, and the 46-pixel window controls take a light wash on
-  hover with red behind Close. The bar dims while the window is inactive.
+  hover. Keep Close neutral at rest. Let a muted rose wash and a contrasting
+  cross signal hover; deepen the wash on press instead of flashing salmon.
+  Use WindowCloseHover, WindowClosePressed and WindowCloseText for the main
+  frame, dialogs and floating title bars. Do not recolor tab close glyphs.
+  In Light+ and Dark+ keep the fill below 2:1 against the title bar and the
+  cross at least 4.5:1 against either fill. In high contrast, distinguish the
+  full target and keep the cross at least 7:1. Verify pointer leave restores
+  the idle drawing at integer and fractional scales. Preserve the full
+  46 × 35 hit area. The bar dims while the window is inactive.
   Dialogs take a title bar of their own, with the title in the middle and only
   the buttons their window flags ask for (`WindowFrame::frameDialogs`). Draw
   the bar's glyphs and the Wayland shadow from `ChromeColors.def` roles
@@ -549,8 +564,20 @@ once: the user called the disabled buttons "lifeless", and found a disabled
 combo box that looked enabled. Take each value from a primary source, as the
 rules below do, not from taste.
 
-- A button or field that cannot act recedes to a faint plate under a dimmed
-  label (`ControlDisabled`, `ControlDisabledBorder`, `DisabledText`): the
+- Let only the main action carry a solid fill at rest. In Plugin manager,
+  keep **Import plugin…** in the accent. Pair the other commands with themed
+  icons and keep their translated verbs. Set those push buttons flat before
+  layout; let the row wrap. Do not turn off keyboard focus or make them
+  tool buttons. A separate **Browse…** or **Close** keeps `ButtonBorder` on
+  the window surface, even when it has an icon.
+- `pushButtonFace` in `WorkbenchStyle.cpp` paints the feedback. Keep a flat
+  command transparent at rest and when disabled. High contrast retains the
+  target outline and uses `ButtonHoverBorder` under the pointer. Use
+  `QPushButton[flat="true"]` in `theme.qss` for padding: a state selector
+  can change the size hint of unrelated buttons. Check a standalone button
+  and a command side by side, not just the row in isolation.
+- A standalone button or field that cannot act keeps a faint plate under a
+  dimmed label (`ControlDisabled`, `ControlDisabledBorder`, `DisabledText`): the
   button gray at 40%, as Visual Studio Code's `.monaco-button.disabled` fades
   the whole button, with no edge in the dark theme and a 4% edge in the light
   one, whose plate alone lies within a twentieth of the window. The plate
@@ -621,11 +648,11 @@ rules below do, not from taste.
   for it ("Auditing every window" lists the windows that needed it).
 - A spin box's arrow dims where its range ends. Qt marks that arrow `:off`,
   from `stepEnabled`, not `:disabled`.
-- Make hover visible. `ToolBarHover` sat within two levels of the dark
-  `Button`, so buttons seemed not to respond; `ButtonHover` is Visual Studio
-  Code's `secondaryHoverBackground` (`#45494E` Dark+, `#CCCCCC` Light Modern).
-  A disabled control never shows hover: Qt's style sheet sets `:hover` only
-  for enabled widgets, and the `:disabled` rules follow the `:hover` ones.
+- Hover gives a secondary button a cool tint (`ButtonHover`); pressing it
+  or keeping it checked deepens that tint (`ButtonPressed`). A disabled
+  control never reacts to the pointer. In a render test, send a mouse move
+  over the button as well as setting `WA_UnderMouse`; see
+  `AppearanceTests::secondaryButtonsRestOnTheWindow`.
 - Frame keyboard focus around the whole control in the `Focus` color. Input
   fields change their own edge to `FieldFocus` instead of adding a frame.
   `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
@@ -699,8 +726,8 @@ what lies behind it, composited over each system's own surface (fetched
 | Visual Studio Code Dark Modern, secondary at 40% | - | 1.13 | 2.82 |
 | Fluent 2 web (a plate darker than the surface) | 1.27 | 1.45 | 2.76 |
 | NeverD until 2026-11-12 | - | 1.39 | 3.00 |
-| NeverD now | 1.14 | - | 2.64 |
-| NeverD's enabled button, for scale | 1.40 | 1.39 | 6.80 |
+| NeverD standalone, disabled | 1.14 | - | 2.64 |
+| Former filled button, for scale | 1.40 | 1.39 | 6.80 |
 
 | Light theme | Plate | Edge | Label |
 | --- | --- | --- | --- |
@@ -708,8 +735,8 @@ what lies behind it, composited over each system's own surface (fetched
 | Visual Studio Code Light Modern, secondary at 40% | 1.07 | 1.19 | 1.99 |
 | Fluent 2 web | 1.14 | 1.32 | 1.65 |
 | NeverD until 2026-11-12 | - | 1.14 | 2.36 |
-| NeverD now | 1.05 | 1.11 | 2.25 |
-| NeverD's enabled button, for scale | 1.11 | 1.14 | 9.06 |
+| NeverD standalone, disabled | 1.05 | 1.11 | 2.25 |
+| Former filled button, for scale | 1.11 | 1.14 | 9.06 |
 
 - Trace a verdict to its cause before changing a color. Measure the parts of
   what the user points at, and count how many of it the window shows. The
@@ -721,11 +748,9 @@ what lies behind it, composited over each system's own surface (fetched
   structure change. The user left the choice to comfort; the regrouped
   window was taken because it opened quietest while its buttons still looked
   like buttons.
-- Keep faces on text commands. A row of flat text commands, as Visual Studio
-  Code and Windows command bars draw them, was rendered and set aside: without
-  icons the commands read as labels. Revisit it once the commands have icons;
-  the icon set has `check`, `link`, `refresh` and `pathfinder`, and none for
-  unmatching a pair.
+- Text alone on the window read as a label. Keep a hairline around a
+  text-only command. Where the row now has icons, as in Binary comparison,
+  use the flat treatment in “Control states” instead of a row of boxes.
 - Let the accent say what the window is for. In Binary comparison it sits on
   Compare, faintly while Compare cannot act yet. Until a comparison exists
   Compare is also the default and Return starts it; afterwards it gives up
@@ -990,11 +1015,12 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
 
 ### Make existing actions discoverable (2026-12-13)
 
-- A listing without a project is a useful place for **Open**, **Quick
-  start**, the palette, shortcuts and help. Reuse the registry actions and
-  native key hints. Keep the group in the primary listing's viewport, with
-  no minimum size imposed on its dock, and hide it before loading begins.
-  A list with no **matches** is different: keep the query editable and show
+- Keep Quick Start in its own window at startup and on **File → Quick
+  start**. After **Go** or closing a file, leave **NeverD View-A** blank.
+  No logo, Open button, drop caption or links in the listing. The toolbar
+  and menus already offer the commands. Check the full window at normal
+  and narrow widths, then open a file by dropping it onto the listing.
+- A list with no **matches** is different: keep the query editable and show
   the empty message outside the model. Return must not activate it.
 - A quick filter belongs in a **filterable** chooser's existing status line.
   Its funnel and keyboard path operate on the same field. Leave the trailing
@@ -1135,6 +1161,80 @@ replacement and deletion with Cancel as the default.
   user environment. Reserve space for translated feedback. Check a live
   change to a taller language: the frame must fit the wrapped credits,
   repository link and default OK without truncation.
+
+### Rename and comment editors
+
+- Put the editing target beside the field label and keep it visible as the
+  draft changes. Use the name tag for Rename and the discussion glyph for
+  Edit comment. Show the address actually being edited, not the cursor of
+  another pane. A local variable needs no invented address. A source-only
+  comment uses the same one-based line number as the source gutter.
+- Keep the original name as plain text beside a restore arrow. Elide the
+  middle, expose the full name, and reserve the same space in both states.
+  Restore changes the field, not the document or its undo history; return
+  focus and select the restored name. Test with the keyboard and with a
+  floating owner. No name means no restore control.
+- Put logical line count and confirmation on opposite ends of the same
+  row. Compare a long single line at two widths, a multiline note and an
+  empty draft. Return inserts a newline; advertise the platform's modified
+  Return only when it accepts the comment. Keep the binding in the editor.
+  Check minimum widths with long translations and RTL, including the
+  entire shortcut displayed on the button.
+
+### Filtered lists and previews
+
+- Put noninteractive feedback on the viewport with `emptyStateLabel`, not
+  in a selectable result. Do not cover a header, move keyboard focus or
+  manufacture a default action. Give search fields a clear button, including
+  comparison, version history and model search. Do not apply it to every
+  form field. Clearing the model search must not start a scan.
+- In Plugin manager, the selected item must be visible. With zero results
+  forget the current item and hide its details, but remember the stable ID
+  for restoration. Disable item actions, not Import. Test filtering to zero,
+  refreshing the catalog and clearing the filter. Distinguish an empty
+  installation from a search that found nothing. Give spare column width
+  to the plugin name. In the details, keep saved intent and the current
+  activation side by side, then any diagnostic, before a long path or
+  registration counts. Keep paths selectable as plain text.
+- Check **Analysis queries** at the height of a bottom dock, not just as a
+  full window. Give each query one row. Keep its name ahead of the group
+  and kind, with both available on hover and to assistive technology. Drop
+  toolbar labels as a group before moving commands into the overflow menu.
+  Widen it again to check the translated labels return.
+  Check an imported group, the built-in rows, a long title, Return and RTL.
+  Jump addresses and shortcut hints keep their space. Use `SecondaryText`
+  for descriptions, not a fixed opacity on the foreground: 60% text on
+  white falls to 3.5:1 in Light+ and 4:1 in Light High Contrast.
+- Jump anywhere must preview what Return would use: an explicit selection,
+  otherwise the text. A typed address need not match a name. Invalidate old
+  responses before the typing delay, including on clear. Check ↓ then ↑,
+  both arrival orders of name and preview replies, and a saved jump.
+  A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
+- Shortcuts keeps every command by default. Combine **Assigned only** with
+  the existing key and scope search; use key metadata, not localized words.
+  Keep the visible / total count beside Close and the same query when
+  switching. Let the action name take the extra width, not the scope.
+  Paint a quiet dash for a missing key but keep the localized word
+  **Unassigned** in the model, filter and tooltip. Check a narrow window,
+  RTL and zero results.
+
+### Opening a file and answering load questions
+
+- Put the file name above its quieter parent folder. Elide the lines
+  independently, keep the full path on the name, and put the access key on
+  **Load as**, never on a string assembled from the path. Check long names,
+  a bare file name, a literal ampersand, and right-to-left text.
+- A processor stated by a header is a fact, not a choice. Use its translated
+  tree label and short code in a single summary. Show the full processor list
+  and the placement form for **Binary file**. Keep existing values on a round
+  trip. Leave the ARM/Thumb field available where it applies. Check a row that
+  cannot load, and switch formats by mouse and keyboard on a small screen.
+- Use one small leading glyph and a medium-weight question, not a colored
+  banner. Align supporting text with the question. Use the symbols, DWARF,
+  MAP and PDB glyphs; reserve the warning triangle for a mismatch and keep
+  **No** as its default. Paths elide in the middle, sample names at the end.
+  Keep full details accessible. Never leave an empty path line in a PDB
+  question when only the file name is available.
 
 ## Hierarchy and proportion
 

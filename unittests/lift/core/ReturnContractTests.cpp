@@ -22,13 +22,16 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -41,6 +44,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -2413,6 +2417,148 @@ TEST(ReturnContracts, ARMBareReturnKeepsTheCallersWord) {
   }
 }
 
+TEST(ReturnContracts, ARMLeafKeepsOnlyUnwrittenWordsAcrossEveryExit) {
+  // The constructor in a protected range leaves its caller's selector in
+  // R2. A filter helper returns through a stack pop with R0 unchanged.
+  for (const uint64_t Register : {armreg::R0, armreg::R2})
+    for (bool Write : {false, true}) {
+      SCOPED_TRACE(Register);
+      SCOPED_TRACE(Write);
+      BinaryImage Image;
+      Image.Arch = Arch::ARM;
+      Image.Format = BinaryFormat::COFF;
+      Image.Bits = Bitness::Bits32;
+      PipelineResult Result;
+      auto &Body = Result.LowFuncs.emplace_back();
+      Body.Entry = CalleeEntry;
+      Body.Blocks.resize(3);
+      auto &Entry = Body.Blocks.front();
+      Entry.StartAddr = Body.Entry;
+      Entry.Succs = {1, 2};
+      auto &Branch = Entry.Ops.emplace_back();
+      Branch.Opcode = NdOp::COND_BR;
+      Branch.addInput(NdVar::cst(CalleeEntry + 4, 4));
+      Branch.addInput(NdVar::reg(armreg::ZFLAG, 1));
+      for (int I : {1, 2}) {
+        auto &Exit = Body.Blocks[I];
+        Exit.StartAddr = CalleeEntry + 2 * I;
+        Exit.Preds = {0};
+        auto &Set = Exit.Ops.emplace_back();
+        Set.Opcode = NdOp::COPY;
+        Set.Output = NdVar::reg(Write && I == 2 ? Register : armreg::R1, 4);
+        Set.addInput(NdVar::cst(0, 4));
+        auto &Ret = Exit.Ops.emplace_back();
+        Ret.Opcode = NdOp::RETURN;
+        Ret.addInput(NdVar::reg(armreg::LR, 4));
+      }
+
+      MedVar Before = inRegister(Register, 4, 1, 1);
+      Before.TheArch = Arch::ARM;
+      MedVar After = Before;
+      ++After.SSAVer;
+      auto Call =
+          operation(NdOp::CALL, Register == armreg::R0 ? After : MedVar{},
+                    {MedVar::makeConst(CalleeEntry, 4)});
+      Call.CallSiteId = 1;
+      auto &Caller = Result.MedFuncs.emplace_back(function(
+          CallerEntry,
+          {block({operation(NdOp::COPY, Before, {MedVar::makeConst(7, 4)}),
+                  Call, returning(After)})}));
+      if (Register != armreg::R0)
+        Caller.CallClobbers.push_back({After, Call.CallSiteId});
+      keepCallersValueInReturnRegister(Image, Result);
+      EXPECT_EQ(Caller.Blocks.front().Ops.back().Inputs[0],
+                Write ? After : Before);
+      EXPECT_EQ(Caller.CallClobbers.empty(), Register == armreg::R0 || !Write);
+    }
+}
+
+TEST(ReturnContracts, AnAssignedThrowDoesNotNeedAFallthroughResult) {
+  // Exception continuations can return even though this call never does.
+  // The surrounding C++ scopes are installed after trailing return recovery.
+  for (bool NoReturn : {false, true}) {
+    MedVar Word = inRegister(armreg::R0, 4, 1, 1);
+    Word.TheArch = Arch::ARM;
+    auto Call =
+        operation(NdOp::CALL, Word, {MedVar::makeConst(CalleeEntry, 4)});
+    Call.Addr = CallerEntry;
+    Call.DoesNotReturn = NoReturn;
+    auto Caller = function(CallerEntry, {block({Call})});
+    Caller.ReturnType = NdType::makeInt(4);
+    Caller.Blocks.front().StartAddr = CallerEntry;
+    auto High = MedToHighConverter().convert(Caller, Arch::ARM);
+    ASSERT_FALSE(High.Body.empty());
+    EXPECT_EQ(High.Body.back().Kind == StmtKind::Return, !NoReturn);
+  }
+}
+
+TEST(ReturnContracts, AResultLowWordReachesAJoinThroughASplitEdge) {
+  // The low word is live on one arm only. The SSA edge block contains
+  // no uses of its own and the join names the old call result.
+  const std::set<va_t> Wide{CalleeEntry};
+  for (bool Replace : {false, true}) {
+    SCOPED_TRACE(Replace);
+    auto Low = inRegister(armreg::R0, 4, 1, 1);
+    Low.TheArch = Arch::ARM;
+    auto Later = Low;
+    Later.SSAVer = 2;
+    auto Joined = Low;
+    Joined.SSAVer = 3;
+    auto Word = [](uint32_t N) { return MedVar::makeConst(N, 4); };
+    auto Call = operation(NdOp::CALL, Low, {Word(CalleeEntry)});
+    Call.Addr = CallerEntry;
+    auto F = function(
+        CallerEntry,
+        {block({Call, operation(NdOp::COND_BR, {}, {Word(1), temporary(4)})},
+               {}, {1, 2}),
+         block({operation(NdOp::BRANCH, {}, {Word(3)})}, {0}, {3}),
+         block({operation(NdOp::BRANCH, {}, {Word(3)})}, {0}, {3}),
+         block({returning(Joined)}, {1, 2})});
+    auto &Ops = F.Blocks[1].Ops;
+    if (Replace)
+      Ops.insert(Ops.begin(), operation(NdOp::COPY, Later, {Word(9)}));
+    auto &Phi = F.Blocks[3].Phis.emplace_back();
+    Phi.Output = Joined;
+    Phi.Args = {{1, Replace ? Later : Low}, {2, Word(3)}};
+    modelCallWideIntReturn(F, Arch::ARM, &Wide);
+    const auto &Entry = F.Blocks.front().Ops;
+    ASSERT_EQ(Entry.front().Output.Size, 8u);
+    ASSERT_EQ(Entry[1].Opcode, NdOp::SUBBYTES);
+    const auto &Incoming = F.Blocks[3].Phis.front().Args;
+    EXPECT_EQ(Incoming[0].second, Replace ? Later : Entry[1].Output);
+    EXPECT_EQ(Incoming[1].second, Word(3));
+  }
+}
+
+TEST(ReturnContracts, ARMIndirectResultNeedsPhysicalPairReads) {
+  // Saved incoming arguments may be copied back onto their entry SSA
+  // names after a call. Reading r5 and r6 then supplies no result evidence.
+  const std::set<va_t> Known;
+  for (bool Physical : {false, true}) {
+    auto Low = inRegister(armreg::R0, 4, 1, 1);
+    auto High = inRegister(armreg::R1, 4, 2, 0);
+    Low.TheArch = High.TheArch = Arch::ARM;
+    auto Call = operation(NdOp::INDIR_CALL, Low, {temporary(5)});
+    Call.Addr = CallerEntry;
+    auto Add = operation(NdOp::INT_ADD, temporary(6), {Low, High});
+    Add.Addr = CallerEntry + 2;
+    auto Caller = function(CallerEntry, {block({Call, Add})});
+    LowFunc Original;
+    Original.Entry = CallerEntry;
+    auto &Body = Original.Blocks.emplace_back();
+    Body.StartAddr = CallerEntry;
+    auto &Read = Body.Ops.emplace_back();
+    Read.Addr = Add.Addr;
+    Read.Opcode = NdOp::INT_ADD;
+    Read.addInput(NdVar::reg(Physical ? armreg::R0 : armreg::R5, 4));
+    Read.addInput(NdVar::reg(Physical ? armreg::R1 : armreg::R6, 4));
+    modelCallWideIntReturn(Caller, Arch::ARM, &Known, &Original);
+    EXPECT_EQ(Caller.Blocks.front().Ops.front().Output.Size, Physical ? 8 : 4);
+    if (!Physical)
+      EXPECT_EQ(Caller.Blocks.front().Ops.back().Inputs[1], High);
+  }
+}
+
 TEST(ReturnContracts, ARMPLTStubUsesItsRegisteredImportReturnContract) {
   // The final load through ip in an ARM PLT stub need not be a constant
   // slot in SSA. The loader has already matched the executable entry.
@@ -3915,4 +4061,38 @@ TEST(ReturnContract, ANarrowWriteThatReachesAReturnKeepsTheResultNarrow) {
            "a ? (uint16_t)((uint16_t)b << 8 | (uint16_t)b >> 8) : (uint16_t)b"},
       },
       4, "uint32_t");
+}
+
+TEST(ReturnContracts, AGuardOnlySelectsInItsOwnUnmodifiedArm) {
+  for (bool Redefined : {false, true}) {
+    HighFunc F;
+    auto V = inRegister(armreg::R2, 4, 2, 1);
+    V.TheArch = Arch::ARM;
+    auto Guard = HighExpr::makeVar(V, NdType::makeInt(4));
+    auto Selected =
+        HighExpr::makeBinop(NdOp::SELECT, Guard, HighExpr::makeConst(23, 4));
+    Selected->Operands.push_back(HighExpr::makeUndef(4));
+    Selected->Type = Selected->Operands[1]->Type;
+    HighStmt Branch;
+    Branch.Kind = StmtKind::If;
+    Branch.Cond = Guard;
+    if (Redefined) {
+      auto &Reassign = Branch.Body.emplace_back();
+      Reassign.Kind = StmtKind::Assign;
+      Reassign.Dst = Guard;
+      Reassign.Val = HighExpr::makeConst(0, 4);
+    }
+    auto &Return = Branch.Body.emplace_back();
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = Selected;
+    F.Body.push_back(std::move(Branch));
+    auto &Other = F.Body.emplace_back();
+    Other.Kind = StmtKind::Return;
+    Other.RetVal = Selected;
+    nameRepeatedValues(F);
+    EXPECT_EQ(F.Body.front().Body.back().RetVal->Kind,
+              Redefined ? ExprKind::BinOp : ExprKind::Const);
+    EXPECT_EQ(F.Body.back().RetVal->Kind, ExprKind::BinOp);
+    EXPECT_EQ(Selected->Operands.back()->Kind, ExprKind::Undef);
+  }
 }

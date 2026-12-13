@@ -184,6 +184,12 @@ private:
   /// received it, or one of these carried here from every predecessor.
   /// Arithmetic that makes an address is what a jump table does.
   bool isCalleePointer(Value V, uint32_t Block, unsigned Depth);
+  bool returnRelative(Value Destination, Value StackPointer) const;
+  bool packedPointer(Value V);
+  bool zeroUpper(Value V, unsigned Bytes);
+  bool mutableRecord(Value Index, uint32_t Block, uint64_t Table);
+  bool earlierCases(Value Index, uint32_t Block,
+                    llvm::SmallVectorImpl<uint32_t> &Cases);
   bool scalesIndex(Value V, unsigned Depth);
 
   const BinaryImage &Image;
@@ -376,6 +382,39 @@ Resolver::LowPart Resolver::lowPart(Value V, bool AcrossBlocks) {
   return {V, Bytes, Offset};
 }
 
+// A narrow comparison can also bound a full register after a join if
+// every incoming definition clears the untested high bytes. Follow
+// unchanged cells only. An incoming register is not such a definition.
+bool Resolver::zeroUpper(Value V, unsigned Bytes) {
+  llvm::SmallVector<Value, 8> Work{V};
+  bool Defined = false;
+  for (size_t I = 0; I < Work.size(); ++I) {
+    const ValueNode N = Values.node(Work[I]);
+    if ((N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+         Values.node(N.A).Size <= Bytes) ||
+        (N.Kind == ValueKind::Constant && !N.Aux &&
+         Values.constantBits(Work[I]) <=
+             llvm::maskTrailingOnes<uint64_t>(8 * Bytes))) {
+      Defined = true;
+      continue;
+    }
+    if (N.Kind != ValueKind::Entry || N.B == Graph.Entry)
+      return false;
+    const Block &G = Graph.Blocks[N.B];
+    if (G.ExceptionEntry || !G.PredCount)
+      return false;
+    for (uint32_t Pred : Graph.preds(G)) {
+      if (++ProofSteps > fast::limits::kMaxCaseProofSteps ||
+          !Body.Blocks[Pred].Evaluated)
+        return false;
+      const Value Before = atEnd(Pred, N.A);
+      if (!llvm::is_contained(Work, Before))
+        Work.push_back(Before);
+    }
+  }
+  return Defined;
+}
+
 std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
                                                uint64_t &First,
                                                uint32_t Incoming) {
@@ -419,10 +458,18 @@ std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
     const Value Compared = Holds ? C.A : C.B;
     const Value Limit = Holds ? C.B : C.A;
     const auto K = Values.asConstant(Limit);
-    if (!K || Values.node(Limit).Aux || Values.node(Compared).Size != Bytes)
+    // A wider unsigned test bounds the same low bytes when the whole
+    // interval fits their width. A narrower test needs a separate proof
+    // about the high bits and cannot silently wrap an addition.
+    if (!K || Values.node(Limit).Aux)
       continue;
     const LowPart Test = lowPart(Compared, Across);
-    if (Test.Root != Wanted.Root || Test.Bytes != Bytes)
+    if (Test.Root != Wanted.Root)
+      continue;
+    if (Test.Bytes != Bytes &&
+        (Image.Format != BinaryFormat::COFF || Image.Arch != Arch::X64 ||
+         !Test.Bytes || Test.Bytes > Bytes || Wanted.Offset || Test.Offset ||
+         !zeroUpper(Wanted.Root, Test.Bytes)))
       continue;
     const uint64_t Start = (Wanted.Offset - Test.Offset) & Mask;
     const uint64_t Width = *K - (Holds == (C.Opcode == NdOp::INT_LESS));
@@ -434,6 +481,118 @@ std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
     return Start + Width;
   }
   return std::nullopt;
+}
+
+// A later switch can have the very same selector as an earlier one,
+// even after several joins. Use the labels of the incoming edges,
+// not the interval between them. Every path must reach a closed switch.
+bool Resolver::earlierCases(Value Index, uint32_t Block,
+                            llvm::SmallVectorImpl<uint32_t> &Cases) {
+  if (Selectors.empty())
+    return false;
+  llvm::SmallVector<Passed, 8> Work{{Block, Index}};
+  for (size_t I = 0; I < Work.size(); ++I) {
+    const auto [At, Here] = Work[I];
+    const auto &G = Graph.Blocks[At];
+    if (At == Graph.Entry || G.ExceptionEntry || !G.PredCount)
+      return false;
+    uint32_t Previous = NoBlock;
+    for (uint32_t Pred : Graph.preds(G)) {
+      // All labels from one predecessor are contiguous.
+      if (Pred == Previous)
+        continue;
+      Previous = Pred;
+      const auto &P = Graph.Blocks[Pred];
+      if (++ProofSteps > fast::limits::kMaxCaseProofSteps ||
+          !Body.Blocks[Pred].Evaluated || P.OrderIndex >= G.OrderIndex)
+        return false;
+      Memo.clear();
+      const Value Back = pullBack(Here, At, Pred, 0);
+      if (!Back)
+        return false;
+      if (P.CaseCount &&
+          llvm::is_contained(Selectors, std::make_pair(Pred, Back))) {
+        if (P.CaseCount > fast::limits::kMaxCaseProofSteps - ProofSteps)
+          return false;
+        ProofSteps += P.CaseCount;
+        for (uint32_t J = 0; J < P.CaseCount; ++J) {
+          const uint32_t K = P.FirstCase + J;
+          if (Graph.Cases[K] == At)
+            Cases.push_back(Graph.CaseIndices[K]);
+        }
+        continue;
+      }
+      const Passed Step{Pred, Back};
+      if (!llvm::is_contained(Work, Step))
+        Work.push_back(Step);
+    }
+  }
+  if (Cases.empty())
+    return false;
+  llvm::sort(Cases);
+  Cases.erase(std::unique(Cases.begin(), Cases.end()), Cases.end());
+  return true;
+}
+
+// A pointer read from a writable array of records is a runtime target.
+// Require both signed bounds on the same row, and the entire selected
+// field range to lie in one writable section. Never read the initial
+// contents as permanent branch targets.
+bool Resolver::mutableRecord(Value Index, uint32_t Block, uint64_t Table) {
+  const ValueNode Row = Values.node(Index);
+  if (Row.Kind != ValueKind::Operation || Row.Opcode != NdOp::INT_ADD ||
+      !Values.isOperation(Row.B, NdOp::INT_MULT) ||
+      !Values.isOperation(Row.A, NdOp::INT_SEXT))
+    return false;
+  const ValueNode Scale = Values.node(Row.B);
+  const auto Factor = Values.asConstant(Scale.B);
+  if (!Factor || !*Factor || *Factor >= fast::limits::kMaxJumpTableEntries ||
+      Scale.A != Row.A || Values.node(Scale.B).Aux)
+    return false;
+  const Section *Sec = Image.getSectionFor(Table);
+  if (!Sec || !Sec->isWritable() || !Sec->isReadable())
+    return false;
+  Value Key = Values.node(Row.A).A;
+  const unsigned Bytes = Values.node(Key).Size;
+  if (!Bytes || Bytes >= Registers.AddressBytes)
+    return false;
+  bool Nonnegative = false;
+  std::optional<uint64_t> Limit;
+  for (unsigned D = 0; D < fast::limits::kMaxGuardChain; ++D) {
+    const auto &G = Graph.Blocks[Block];
+    if (Block == Graph.Entry || G.ExceptionEntry || G.PredCount != 1)
+      break;
+    const uint32_t Pred = Graph.Preds[G.FirstPred];
+    const auto &P = Graph.Blocks[Pred];
+    if (!Body.Blocks[Pred].Evaluated || P.OrderIndex >= G.OrderIndex)
+      break;
+    Memo.clear();
+    Key = pullBack(Key, Block, Pred, 0);
+    if (!Key)
+      break;
+    const bool Holds = P.Taken == Block;
+    Block = Pred;
+    const auto Statements = Body.statements(Body.Blocks[Pred]);
+    if (P.Next == P.Taken || Statements.empty() ||
+        Statements.back().Kind != StatementKind::Branch)
+      continue;
+    const ValueNode C = Values.node(Statements.back().A);
+    if (C.Kind != ValueKind::Operation || C.Opcode != NdOp::INT_SLESSEQUAL ||
+        C.B != Key || !Values.isConstant(C.A) || Values.node(C.A).Aux)
+      continue;
+    const uint64_t K = Values.constantBits(C.A);
+    if (Holds && K == 0)
+      Nonnegative = true;
+    if (!Holds && K && K <= fast::limits::kMaxJumpTableEntries &&
+        K < (uint64_t{1} << (8 * Bytes - 1)))
+      Limit = K;
+    if (Nonnegative && Limit) {
+      const uint64_t Last = (*Limit - 1) * (*Factor + 1);
+      const uint64_t Available = Sec->Size - (Table - Sec->VA);
+      return Last < Available / Registers.AddressBytes;
+    }
+  }
+  return false;
 }
 
 bool Resolver::excluded(Value Index, uint64_t Case, uint32_t Block) {
@@ -457,17 +616,30 @@ bool Resolver::excluded(Value Index, uint64_t Case, uint32_t Block) {
           Statements.back().Kind == StatementKind::Branch) {
         const ValueNode C = Values.node(Statements.back().A);
         if (C.Kind == ValueKind::Operation &&
-            (C.Opcode == NdOp::INT_EQUAL || C.Opcode == NdOp::INT_NOTEQUAL) &&
-            Values.isConstant(C.B) && !Values.node(C.B).Aux) {
-          const LowPart Side = lowPart(C.A);
-          const unsigned Bytes = Values.node(C.A).Size;
-          if (Side.Root == Wanted.Root && Bytes && Bytes <= sizeof(uint64_t) &&
-              Side.Bytes == Bytes && Wanted.Bytes >= Bytes) {
-            const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
-            const uint64_t Bits = (Case - Wanted.Offset + Side.Offset) & Mask;
-            if ((Bits == Values.constantBits(C.B)) !=
-                ((P.Taken == At) == (C.Opcode == NdOp::INT_EQUAL)))
-              continue;
+            (C.Opcode == NdOp::INT_EQUAL || C.Opcode == NdOp::INT_NOTEQUAL ||
+             (Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64 &&
+              (C.Opcode == NdOp::INT_LESS ||
+               C.Opcode == NdOp::INT_LESSEQUAL)))) {
+          const bool Left = Values.isConstant(C.A);
+          const Value Limit = Left ? C.A : C.B;
+          const Value Tested = Left ? C.B : C.A;
+          if (Values.isConstant(Limit) && !Values.node(Limit).Aux) {
+            const LowPart Side = lowPart(Tested);
+            const unsigned Bytes = Values.node(Tested).Size;
+            if (Side.Root == Wanted.Root && Bytes &&
+                Bytes <= sizeof(uint64_t) && Side.Bytes == Bytes &&
+                Wanted.Bytes >= Bytes) {
+              const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(8 * Bytes);
+              const uint64_t Bits = (Case - Wanted.Offset + Side.Offset) & Mask;
+              const uint64_t A = Left ? Values.constantBits(Limit) : Bits;
+              const uint64_t B = Left ? Bits : Values.constantBits(Limit);
+              const bool Taken = C.Opcode == NdOp::INT_EQUAL      ? A == B
+                                 : C.Opcode == NdOp::INT_NOTEQUAL ? A != B
+                                 : C.Opcode == NdOp::INT_LESS     ? A < B
+                                                                  : A <= B;
+              if (Taken != (P.Taken == At))
+                continue;
+            }
           }
         }
       }
@@ -958,6 +1130,77 @@ std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
   return unrelocatedBytes(Image, Names.RelocatedAt, At, Bytes);
 }
 
+// A return dispatcher pops the saved PC, then adds a signed offset
+// from a table relative to that very PC. The caller supplies the base.
+// Retain the expression and both reads without inferring a call signature.
+bool Resolver::returnRelative(Value Destination, Value StackPointer) const {
+  const unsigned Word = Registers.AddressBytes;
+  if (!StackPointer || !Values.isStack(StackPointer) ||
+      Values.stackAfter(StackPointer) ||
+      Values.stackOffset(StackPointer) != Word ||
+      !Values.isOperation(Destination, NdOp::INT_ADD))
+    return false;
+  const ValueNode D = Values.node(Destination);
+  const ValueNode PC = Values.node(D.A);
+  if (PC.Kind != ValueKind::Load || PC.Aux || PC.Size != Word ||
+      !Values.isStack(PC.A) || Values.stackOffset(PC.A) ||
+      Values.stackAfter(PC.A) || !Values.isOperation(D.B, NdOp::INT_SEXT))
+    return false;
+  const ValueNode Offset = Values.node(Values.node(D.B).A);
+  if (Offset.Kind != ValueKind::Load || Offset.Aux || Offset.Size != 4 ||
+      !Values.isOperation(Offset.A, NdOp::INT_ADD))
+    return false;
+  // A displacement may be added to the saved PC first, or after
+  // combining it with the scaled index.
+  ValueNode Address = Values.node(Offset.A);
+  if (Values.isConstant(Address.B) &&
+      Values.isOperation(Address.A, NdOp::INT_ADD))
+    Address = Values.node(Address.A);
+  const ValueNode Base = Values.node(Address.A);
+  const ValueNode Scaled = Values.node(Address.B);
+  return (Address.A == D.A ||
+          (Base.Kind == ValueKind::Operation && Base.Opcode == NdOp::INT_ADD &&
+           Base.A == D.A && Values.isConstant(Base.B))) &&
+         Scaled.Kind == ValueKind::Operation &&
+         Scaled.Opcode == NdOp::INT_MULT &&
+         Values.asConstant(Scaled.B) == Offset.Size;
+}
+
+// A vector move can leave a scalar pointer assembled byte by byte.
+// Require a complete lane of a single load in its original byte order.
+bool Resolver::packedPointer(Value V) {
+  if (!Values.isOperation(V, NdOp::CONCAT))
+    return false;
+  Value Lane = NoValue;
+  const auto SameLane = [&](auto &&Self, Value Part, unsigned At,
+                            unsigned Size) -> bool {
+    const ValueNode N = Values.node(Part);
+    if (N.Size != Size || N.Kind != ValueKind::Operation)
+      return false;
+    if (N.Opcode == NdOp::CONCAT) {
+      const unsigned Low = Values.node(N.B).Size;
+      return Low && Low < Size && Self(Self, N.B, At, Low) &&
+             Self(Self, N.A, At + Low, Size - Low);
+    }
+    if (N.Opcode != NdOp::SUBBYTES || Values.asConstant(N.B) != At)
+      return false;
+    if (!Lane)
+      Lane = N.A;
+    return N.A == Lane;
+  };
+  const unsigned Word = Registers.AddressBytes;
+  if (!SameLane(SameLane, V, 0, Word) || Values.node(Lane).Size != Word)
+    return false;
+  const ValueNode Extract = Values.node(definition(Lane));
+  if (Extract.Kind != ValueKind::Operation || Extract.Opcode != NdOp::SUBBYTES)
+    return false;
+  const auto Offset = Values.asConstant(Extract.B);
+  const ValueNode Load = Values.node(Extract.A);
+  return Offset && (*Offset == 0 || *Offset == Word) &&
+         Load.Kind == ValueKind::Load && !Load.Aux && Load.Size == 2 * Word &&
+         !Values.isConstant(Load.A) && !scalesIndex(Load.A, 0);
+}
+
 bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   if (Depth > fast::limits::kMaxCalleePointerChain ||
       ++CalleeSteps > fast::limits::kMaxCalleePointerSteps)
@@ -1235,29 +1478,51 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Matched = Match(Fixed);
   }
   if (Matched) {
-
-    std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
     uint64_t First = 0;
-    if (!Bound && Image.Arch == Arch::X64)
-      Bound = guardedRange(Shape.Index, S.Block, First);
-    // An entry of a table of indices that no guard bounds is what the
-    // value that picks it makes it: each value the guard on that one lets
-    // through has its case, through both tables.
+    const auto FindBound = [&](Value Index) {
+      auto Bound = boundOf(Index, S.Block);
+      if (!Bound && Image.Arch == Arch::X64)
+        Bound = guardedRange(Index, S.Block, First);
+      return Bound;
+    };
+    Value Selector = Shape.Index;
+    auto Bound = FindBound(Selector);
+    // For a table of indices the guard can constrain the value selecting
+    // a byte or word. Keep both the ranges and case labels in that domain.
     IndexTable Indices;
     if (!Bound &&
-        matchIndexTable(Values, Registers.AddressBytes, Shape.Index, Indices))
-      Bound = boundOf(Indices.Index, S.Block);
+        matchIndexTable(Values, Registers.AddressBytes, Shape.Index, Indices)) {
+      Selector = Indices.Index;
+      Bound = FindBound(Selector);
+    }
+    llvm::SmallVector<uint32_t, 8> Cases;
+    if (!Bound && Image.Format == BinaryFormat::COFF &&
+        Image.Arch == Arch::X64) {
+      if (earlierCases(Selector, S.Block, Cases)) {
+        First = Cases.front();
+        Bound = Cases.back();
+      } else {
+        Cases.clear();
+        if (FrameGivenBack && Shape.Entries == JumpTableShape::Entry::Address &&
+            mutableRecord(Shape.Index, S.Block, Shape.Table)) {
+          Jump.Kind = JumpKind::Runtime;
+          Jump.Why = "a writable record supplies its target at runtime";
+          Jump.Describe = true;
+          return;
+        }
+      }
+    }
     // Partial coverage is useful only where a guard actually bounds a
     // path into this table. Read precisely the union of those intervals;
     // the original computed destination remains explicit on all others.
     llvm::SmallVector<std::pair<uint64_t, uint64_t>, 4> Intervals;
     const auto &G = Graph.Blocks[S.Block];
     if (!Bound && Image.Format == BinaryFormat::COFF &&
-        Image.Arch == Arch::X64 && !Indices.Index && G.PredCount > 1 &&
+        Image.Arch == Arch::X64 && G.PredCount > 1 &&
         G.PredCount <= fast::limits::kMaxGuardChain) {
       for (uint32_t Pred : Graph.preds(G)) {
         uint64_t Begin = 0;
-        if (const auto End = guardedRange(Shape.Index, S.Block, Begin, Pred)) {
+        if (const auto End = guardedRange(Selector, S.Block, Begin, Pred)) {
           Intervals.emplace_back(Begin, *End);
           Bound = std::max(Bound.value_or(0), *End);
         }
@@ -1274,10 +1539,10 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                  " entries";
       return;
     }
-    const Value Selector =
-        Indices.Index != NoValue ? Indices.Index : Shape.Index;
-    Jump.Targets.reserve(*Bound - First + 1);
-    for (uint64_t I = First; I <= *Bound; ++I) {
+    const uint64_t Count = Cases.empty() ? *Bound - First + 1 : Cases.size();
+    Jump.Targets.reserve(Count);
+    for (uint64_t J = 0; J < Count; ++J) {
+      const uint64_t I = Cases.empty() ? First + J : Cases[J];
       if (!Intervals.empty() &&
           llvm::none_of(Intervals, [I](const auto &Range) {
             return Range.first <= I && I <= Range.second;
@@ -1368,6 +1633,24 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64;
   const auto Target = Values.node(Destination);
   if (Win64 && Target.Size == Registers.AddressBytes) {
+    // After a constant selector folds away, an image-relative entry
+    // still denotes a single destination if the slot is immutable.
+    if (Values.isOperation(Destination, NdOp::INT_ADD) &&
+        Values.asConstant(Target.B) == Image.Base &&
+        Values.isOperation(Target.A, NdOp::INT_ZEXT)) {
+      const ValueNode Slot = Values.node(Values.node(Target.A).A);
+      if (Slot.Kind == ValueKind::Load && Slot.Size == 4 && !Slot.Aux &&
+          Values.isConstant(Slot.A))
+        if (const auto Offset =
+                offsetEntry(Values.constantBits(Slot.A), Slot.Size)) {
+          const va_t To = Image.Base + *Offset;
+          if (To >= Image.Base && Image.isCodeRange(To, 1) &&
+              !Names.functionAt(To)) {
+            ContinueAt(To);
+            return;
+          }
+        }
+    }
     // Resuming with a replacement stack and a PC loaded from memory
     // transfers machine state, not arguments to another function.
     if (StackPointer != NoValue &&
@@ -1393,6 +1676,12 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       }
     }
   }
+  if (Win64 && returnRelative(Destination, StackPointer)) {
+    Jump.Kind = JumpKind::Runtime;
+    Jump.Why = "the caller supplies the base of the continuation table";
+    Jump.Describe = true;
+    return;
+  }
   if (!FrameGivenBack) {
     Jump.Why = "it is not a jump table this route reads and its frame is "
                "still in place";
@@ -1401,6 +1690,34 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     return;
   }
   if (!isCalleePointer(Destination, S.Block, 0)) {
+    if (Win64 && Target.Size == Registers.AddressBytes) {
+      // A register can survive a series of joins. Resolve a single
+      // reaching load without enumerating the paths through those joins.
+      const Value Origin = definition(Destination);
+      const auto Source = Values.node(Origin);
+      if (Origin != Destination && Source.Kind == ValueKind::Load &&
+          Source.Size == Registers.AddressBytes && !Source.Aux &&
+          !Values.isConstant(Source.A) && !scalesIndex(Source.A, 0)) {
+        Jump.Kind = JumpKind::Tail;
+        return;
+      }
+      if (Source.Kind == ValueKind::Operation &&
+          Source.Opcode == NdOp::SELECT && Values.isConstant(Source.B) &&
+          Values.isConstant(Source.C) &&
+          isCalleePointer(Source.B, S.Block, 0) &&
+          isCalleePointer(Source.C, S.Block, 0)) {
+        Jump.Kind = JumpKind::Runtime;
+        Jump.Why = "a runtime condition selects between function entries";
+        Jump.Describe = true;
+        return;
+      }
+      if (packedPointer(Origin)) {
+        Jump.Kind = JumpKind::Runtime;
+        Jump.Why = "a vector load supplies the destination at runtime";
+        Jump.Describe = true;
+        return;
+      }
+    }
     // An index can select an object whose pointer then supplies a fixed
     // dispatch slot. Retain both loads. There is no proof of a signature
     // or a closed set of targets. A scaled final slot still needs a guard.

@@ -2441,7 +2441,8 @@ cl::opt<bool>
 cl::opt<std::string>
     SigBase("sig-base",
             cl::desc("Signature tree to select from as --auto does (default: "
-                     "signatures/ beside neverd, then ./signatures)"),
+                     "signature/ beside neverd, then legacy signatures/ "
+                     "beside neverd or in the current directory)"),
             cl::init(""), cl::sub(SigsCmd), cl::sub(ScanCmd),
             cl::sub(DecompileCmd), cl::sub(FuncsCmd));
 

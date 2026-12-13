@@ -10,6 +10,7 @@
 
 #include "X86LiftDetail.h"
 
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 
 #include "llvm/Support/ErrorHandling.h"
@@ -23,7 +24,8 @@ void liftRepState(X86Lifter &L, X86Lifter::LiftState &S, const cs_x86 &X86,
   const auto C = x86RepContract(Id);
   if (!C)
     llvm::report_fatal_error("invalid x86 REP family");
-  const uint16_t Word = L.targetArch() == Arch::X64 ? 8 : 4;
+  const Arch Bank = L.registerStateArch();
+  const uint16_t Word = Bank == Arch::X64 ? 8 : 4;
   unsigned Segment = 0;
   if (C->Source)
     for (const auto Prefix : X86.prefix)
@@ -34,6 +36,11 @@ void liftRepState(X86Lifter &L, X86Lifter::LiftState &S, const cs_x86 &X86,
                                            S.AddressSize, Segment, NotEqual);
   if (!Descriptor)
     llvm::report_fatal_error("invalid x86 REP encoding controls");
+  // REP MOVS at a 32-bit boot entry uses ECX, ESI and EDI. Keep addr32
+  // but bind all completion results to the same bank as the long-mode
+  // successor. A 16-bit address override cannot be executed in that bank.
+  if (Bank != L.targetArch() && !x86RepControl(Id, Bank, *Descriptor))
+    throw UnliftedInstruction(S.Addr, "unsupported mixed-mode REP", nullptr);
 
   const std::array<uint64_t, 6> FlagRegisters = {
       x86reg::CF, x86reg::PF, x86reg::AF, x86reg::ZF, x86reg::SF, x86reg::OF};

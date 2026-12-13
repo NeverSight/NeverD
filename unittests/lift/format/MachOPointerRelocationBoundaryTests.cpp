@@ -335,7 +335,7 @@ public:
       // discard both owner and content, not merely the edge-class cache.
       const auto ArgKey = MedLLVMEmitter::addressProvenanceVarKey(Arg);
       Emitter.PhiRecurrenceCacheFor = Emitter.CurMedFunc;
-      Emitter.PhiRecurrenceCache[std::make_tuple(&Phi, PredId, ArgKey)] = false;
+      Emitter.PhiRecurrenceCache[std::make_pair(&Phi, ArgKey)] = false;
       Emitter.SelfRecurrenceCacheFor = Emitter.CurMedFunc;
       Emitter.SelfRecurrenceCache[&Phi] = false;
       Emitter.StableOffsetCacheFor = Emitter.CurMedFunc;
@@ -8774,16 +8774,15 @@ TEST(MachOChainedPointerBoundary, RebaseRunFollowedByBindKeepsPointerRoles) {
     EXPECT_EQ(Image.CodePtrRelocSlots.count(DataVA + 16), 0u);
     ASSERT_EQ(Image.DyldBindSlots.count(DataVA + 16), 1u);
     EXPECT_EQ(Image.DyldBindSlots.at(DataVA + 16).Addend, 16);
-    auto Imported = std::find_if(Image.Imports.begin(), Image.Imports.end(),
-                                 [](const Import &I) {
-                                   return I.Name == "___stdoutp";
-                                 });
+    auto Imported =
+        std::find_if(Image.Imports.begin(), Image.Imports.end(),
+                     [](const Import &I) { return I.Name == "___stdoutp"; });
     ASSERT_NE(Imported, Image.Imports.end());
     EXPECT_EQ(Imported->IATAddr, DataVA + 16);
     EXPECT_EQ(Image.DataPtrRelocSlots.count(DataVA + 24), 1u);
-    for (const auto &[Slot, Target] : {
-             std::pair{DataVA, CStringVA}, std::pair{DataVA + 8, CodeVA},
-             std::pair{DataVA + 24, WritableVA + 8}}) {
+    for (const auto &[Slot, Target] :
+         {std::pair{DataVA, CStringVA}, std::pair{DataVA + 8, CodeVA},
+          std::pair{DataVA + 24, WritableVA + 8}}) {
       ASSERT_NE(Image.readVA(Slot, 8), nullptr);
       EXPECT_EQ(readPtr(Image.readVA(Slot, 8), true), Target);
       EXPECT_EQ(Image.MachOResolvedChainedPointerSlots.count(Slot), 1u);
@@ -9687,8 +9686,8 @@ TEST(MachOClassicRebaseBoundary, RepeatedPointersKeepExactCodeOwnerRanges) {
   const std::vector<uint8_t> Stream = {
       static_cast<uint8_t>(REBASE_OPCODE_SET_TYPE_IMM) |
           static_cast<uint8_t>(REBASE_TYPE_POINTER),
-      static_cast<uint8_t>(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | 1),
-      8, static_cast<uint8_t>(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 4),
+      static_cast<uint8_t>(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | 1), 8,
+      static_cast<uint8_t>(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 4),
       static_cast<uint8_t>(REBASE_OPCODE_DONE)};
   std::memcpy(Binary.data() + RebaseOff, Stream.data(), Stream.size());
 
@@ -14435,6 +14434,45 @@ TEST(MachOLLVMDataPointerBoundary, ReusesCompletedPhiRecurrenceProof) {
   const auto Work = MedLLVMProvenanceTestPeer::addressProvenanceWork(Emitter);
   EXPECT_LE(std::get<1>(Work), 1U)
       << "a completed recurrence proof must be reused";
+}
+
+TEST(MachOLLVMDataPointerBoundary,
+     ReusesRecurrenceForTheSameValueOnlyOnProvenEdges) {
+  BinaryImage Image = makeSpilledConstTableImage(Arch::AArch64);
+  MedFunc Func = makeRecurrentConstTableLookup(Arch::AArch64);
+  auto &Phi = Func.Blocks[1].Phis.front();
+  // Two latches carry the same SSA value back to the loop header.
+  Func.Blocks[2].Succs.push_back(3);
+  MedBlock Latch;
+  Latch.Id = 3;
+  Latch.StartAddr = Func.Blocks[2].EndAddr;
+  Latch.EndAddr = Latch.StartAddr + 4;
+  Latch.Preds = {2};
+  Latch.Succs = {1};
+  auto &Back = Func.Blocks[2].Ops.back();
+  Latch.Ops.push_back(Back);
+  Back.Opcode = NdOp::COND_BR;
+  Back.Addr = Latch.StartAddr - 4;
+  Back.addInput(Func.Params.front());
+  Func.Blocks[1].Preds.push_back(3);
+  Phi.Args.emplace_back(3, Phi.Args[1].second);
+  Func.Blocks.push_back(std::move(Latch));
+
+  const auto &Loop = Func.Blocks[1].Phis.front();
+  const auto &Carried = Loop.Args[1].second;
+  MedLLVMEmitter Emitter;
+  MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+      Emitter, Func, Image, Arch::AArch64, BinaryFormat::MachO);
+  for (int Pred : {2, 3})
+    ASSERT_TRUE(MedLLVMProvenanceTestPeer::edgeIsProven(Emitter, Loop, Pred));
+  MedLLVMProvenanceTestPeer::resetAddressProvenanceWork(Emitter);
+  for (int Pred : {2, 3})
+    EXPECT_TRUE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(Emitter, Loop,
+                                                               Pred, Carried));
+  EXPECT_FALSE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(Emitter, Loop, 9,
+                                                              Carried));
+  const auto Work = MedLLVMProvenanceTestPeer::addressProvenanceWork(Emitter);
+  EXPECT_EQ(std::get<1>(Work), 1u);
 }
 
 TEST(MachOLLVMDataPointerBoundary, RecurrenceQueriesVisitSharedDagsOnce) {

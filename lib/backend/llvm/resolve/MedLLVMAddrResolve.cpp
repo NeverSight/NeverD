@@ -4629,30 +4629,27 @@ MedLLVMEmitter::pureReadOnlyBaseIdentity(
 
 bool MedLLVMEmitter::phiIncomingIsRecurrent(const PhiNode &Phi, int PredId,
                                             const MedVar &Arg) const {
-  if (!CurMedFunc) {
-    ++AddressProvenanceWork.RecurrenceProofs;
-    return phiIncomingIsRecurrentImpl(Phi, PredId, Arg);
-  }
+  // Different latches can carry the same SSA value. Prove each edge
+  // before sharing the value walk, which depends on the root and argument.
+  if (classifyPhiIncomingEdge(Phi, PredId) !=
+      PhiEdgeFeasibility::ProvenFeasible)
+    return false;
   if (PhiRecurrenceCacheFor != CurMedFunc) {
     PhiRecurrenceCacheFor = CurMedFunc;
     PhiRecurrenceCache.clear();
   }
-  const auto Key = std::make_tuple(&Phi, PredId, addressProvenanceVarKey(Arg));
+  const auto Key = std::make_pair(&Phi, addressProvenanceVarKey(Arg));
   if (auto It = PhiRecurrenceCache.find(Key); It != PhiRecurrenceCache.end())
     return It->second;
 
   ++AddressProvenanceWork.RecurrenceProofs;
-  const bool Result = phiIncomingIsRecurrentImpl(Phi, PredId, Arg);
+  const bool Result = phiIncomingIsRecurrentImpl(Phi, Arg);
   PhiRecurrenceCache.emplace(Key, Result);
   return Result;
 }
 
-bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
+bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
                                                 const MedVar &Arg) const {
-  if (classifyPhiIncomingEdge(Phi, PredId) !=
-      PhiEdgeFeasibility::ProvenFeasible)
-    return false;
-
   auto sameVar = [](const MedVar &A, const MedVar &B) {
     return !A.isConst() && !B.isConst() && A.Kind == B.Kind && A.Id == B.Id &&
            A.SSAVer == B.SSAVer;
@@ -4836,6 +4833,12 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
     EdgeBuffer.swap(PointerEdges);
   });
   std::unordered_set<PointerNode, ProofKeyHash> PointerAnchors;
+  // After the reachability check long walks often revisit the same loop
+  // headers at many depths. Cache edge classes in argument order, growing
+  // only as far as the walk actually gets. The root edge was proved against
+  // the published graph. Each value still pays its original proof cost.
+  std::unordered_map<const PhiNode *, std::vector<PhiEdgeFeasibility>>
+      NestedEdges;
   uint64_t CycleVisits = 0;
   // Backtrack one active path. Copying a tree of all ancestors for every
   // recursive edge makes a bounded proof spend most of its time allocating
@@ -4903,9 +4906,14 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
         bool SawFeasible = false;
         bool AllPreserve = true;
         bool ReachesTarget = false;
+        auto *Edges = ReachChecked ? &NestedEdges[Nested] : nullptr;
+        size_t Index = 0;
         for (const auto &[NestedPred, NestedArg] : Nested->Args) {
-          PhiEdgeFeasibility Edge =
-              classifyPhiIncomingEdge(*Nested, NestedPred);
+          if (Edges && Index == Edges->size())
+            Edges->push_back(classifyPhiIncomingEdge(*Nested, NestedPred));
+          const auto Edge = Edges
+                                ? (*Edges)[Index++]
+                                : classifyPhiIncomingEdge(*Nested, NestedPred);
           if (Edge == PhiEdgeFeasibility::Infeasible)
             continue;
           if (Edge != PhiEdgeFeasibility::ProvenFeasible) {
@@ -4917,6 +4925,10 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
           RecurrencePathProof Arm =
               proveRecurrence(NestedArg, Target, ExpectedBase, Depth + 1,
                               /*DirectPhiConstant=*/NestedArg.isConst());
+          // Exhaustion is final for the whole proof. Do not visit the
+          // remaining predecessors of every enclosing loop header.
+          if (Exhausted)
+            return {};
           AllPreserve &= Arm.PreservesPointer;
           ReachesTarget |= Arm.ReachesExactTarget;
         }
@@ -5082,8 +5094,9 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
   RecurrencePathProof ExactProof =
       proveRecurrence(Arg, Phi.Output, NoExpectedBase, /*Depth=*/0,
                       /*DirectPhiConstant=*/Arg.isConst());
-  if (!Exhausted && ExactProof.PreservesPointer &&
-      ExactProof.ReachesExactTarget)
+  if (Exhausted)
+    return false;
+  if (ExactProof.PreservesPointer && ExactProof.ReachesExactTarget)
     return true;
 
   // A reset arm cannot nominate the identity that excuses itself. Derive one
@@ -5106,6 +5119,8 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi, int PredId,
       RecurrencePathProof Shape =
           proveRecurrence(InitArg, Phi.Output, NoExpectedBase, /*Depth=*/0,
                           /*DirectPhiConstant=*/InitArg.isConst());
+      if (Exhausted)
+        return false;
       if (Shape.ReachesExactTarget)
         continue;
       auto Identity = pureReadOnlyBaseIdentity(InitArg, InitArg.isConst());

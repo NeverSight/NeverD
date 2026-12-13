@@ -15,6 +15,7 @@
 #include "neverd/backend/llvm/X86/LLVMX86StackEffects.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 
@@ -135,6 +136,13 @@ void analyzeIntrinsicStructs(LLVMCAnalysisState &State, llvm::Function &Fn) {
   State.IntrinsicStructVals.clear();
   State.IntrinsicStructNames.clear();
 
+  const auto RequireExtract = [](const llvm::User *U, unsigned Words) {
+    const auto *Extract = llvm::dyn_cast<llvm::ExtractValueInst>(U);
+    if (!Extract || Extract->getNumIndices() != 1 ||
+        Extract->getIndices()[0] >= Words)
+      throw std::runtime_error("unsupported x86 CPU query aggregate use");
+  };
+  llvm::SmallPtrSet<const llvm::PHINode *, 4> Joins;
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
       auto *CI = llvm::dyn_cast<llvm::CallInst>(&Inst);
@@ -146,14 +154,30 @@ void analyzeIntrinsicStructs(LLVMCAnalysisState &State, llvm::Function &Fn) {
       // The dedicated array projection represents register extracts, not an
       // arbitrary LLVM aggregate ABI. Refuse unrepresented aggregate uses.
       for (const auto *User : CI->users()) {
-        const auto *Extract = llvm::dyn_cast<llvm::ExtractValueInst>(User);
-        if (!Extract || Extract->getNumIndices() != 1 ||
-            Extract->getIndices()[0] >= Words)
-          throw std::runtime_error("unsupported x86 CPU query aggregate use");
+        if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(User))
+          Joins.insert(Phi);
+        else
+          RequireExtract(User, Words);
       }
       State.IntrinsicStructVals.insert(CI);
       State.IntrinsicStructNames[CI] = Words == 4 ? "cpuInfo" : "xcr";
     }
+  }
+  // LLVM can sink an extract through a join of identical query types.
+  // Check all producers after visiting the whole function (block order
+  // need not be dominance order). Mixed, nested or escaping aggregates
+  // have no query-array representation.
+  for (const auto *Phi : Joins) {
+    for (const auto &Incoming : Phi->incoming_values())
+      if (!State.IntrinsicStructVals.count(Incoming.get()) ||
+          !llvm::isa<llvm::CallInst>(Incoming.get()))
+        throw std::runtime_error("unsupported x86 CPU query aggregate input");
+    const auto Words =
+        llvm::cast<llvm::StructType>(Phi->getType())->getNumElements();
+    for (const auto *User : Phi->users())
+      RequireExtract(User, Words);
+    State.IntrinsicStructVals.insert(Phi);
+    State.IntrinsicStructNames[Phi] = Words == 4 ? "cpuInfo" : "xcr";
   }
 }
 

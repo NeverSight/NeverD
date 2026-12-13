@@ -12,7 +12,10 @@
 #include "X86LiftDetail.h"
 
 #include "neverd/ir/intrinsics/X86/X86Virtualization.h"
+#include "neverd/lift/X86/X86GuestExchange.h"
+#include "neverd/lift/X86/X86HypercallEncoding.h"
 #include "neverd/lift/X86/X86Lifter.h"
+#include "neverd/lift/X86/X86SnpEncoding.h"
 
 #include <vector>
 
@@ -35,12 +38,81 @@ void writeVmxFlags(X86Lifter::LiftState &S, const NdVar &Flags) {
 
 } // namespace
 
+void liftX86GuestExchange(X86Lifter::LiftState &S, Intrinsic Id, Arch Target,
+                          const cs_x86_op *FarPointer) {
+  const uint16_t Word = Target == Arch::X64 ? 8 : 4;
+  const auto &Registers = X86GuestRegisters;
+  auto R = [&](unsigned I) { return NdVar::reg(Registers[I], Word); };
+  const auto Result = S.makeTemp(8 * Word);
+  if (Id == Intrinsic::X86FarCallImmediate32) {
+    // Pack the encoded selector and offset, never an inferred linear VA.
+    const uint64_t CS = static_cast<uint16_t>(FarPointer[0].imm);
+    const uint32_t IP = static_cast<uint32_t>(FarPointer[1].imm);
+    S.emitIntrinsic(Id, Result,
+                    {NdVar::scalar((CS << 32) | IP, 8), R(0), R(1), R(2), R(3),
+                     R(4), R(5)});
+  } else if (FarPointer) {
+    S.emitMemoryIntrinsic(Id, *FarPointer, {R(0), R(1), R(2), R(3), R(4), R(5)},
+                          Result);
+  } else if (Word == 8) {
+    const auto Pair = S.makeTemp(16);
+    S.emit(NdOp::CONCAT, Pair, {R(7), R(6)});
+    S.emitIntrinsic(Id, Result, {R(0), R(1), R(2), R(3), R(4), R(5), Pair});
+  } else {
+    S.emitIntrinsic(Id, Result, {R(0), R(1), R(2), R(3), R(4), R(5)});
+  }
+  for (unsigned I = 0; I < (Word == 8 ? 8u : 6u); ++I)
+    S.emit(NdOp::SUBBYTES, R(I), {Result, NdVar::scalar(I * Word, 8)});
+  if (FarPointer)
+    S.emit(NdOp::SUBBYTES, NdVar::reg(x86reg::CF, 1),
+           {Result, NdVar::scalar(6 * Word, 8)});
+}
+
 bool liftVirtualization(X86Lifter &L, X86Lifter::LiftState &S,
                         const cs_insn *Insn, const cs_x86 &X86) {
   const auto TargetArch = L.targetArch();
   if (TargetArch != Arch::X86 && TargetArch != Arch::X64)
     return false;
   const uint16_t Word = TargetArch == Arch::X64 ? 8 : 4;
+  if (L.isLinuxKernel() && Insn->size >= 3 && Insn->size <= 4) {
+    const llvm::ArrayRef<uint8_t> Bytes(Insn->bytes, Insn->size);
+    // No hypervisor is inferred. Linux uses both of these encodings
+    // with different register protocols; keep the native exchange intact.
+    if (auto Call = x86HypercallEncoding(Bytes)) {
+      liftX86GuestExchange(S,
+                           *Call == X86HypercallKind::Vmcall
+                               ? Intrinsic::X86GuestVmcall
+                               : Intrinsic::X86GuestVmmcall,
+                           TargetArch);
+      return true;
+    }
+    if (TargetArch == Arch::X64) {
+      if (auto Page = x86SnpEncoding(Bytes)) {
+        const auto AX = NdVar::reg(x86reg::RAX, 8);
+        const auto CX = NdVar::reg(x86reg::RCX, 4);
+        if (Page->Id == Intrinsic::X86SevVmgexit) {
+          S.emitVoidIntrinsic(Page->Id, {AX});
+          return true;
+        }
+        if (Page->Id == Intrinsic::X86SnpPvalidate) {
+          const auto Result = S.makeTemp(8);
+          S.emitIntrinsic(Intrinsic::X86GuestPvalidate, Result,
+                          {AX, CX, NdVar::reg(x86reg::RDX, 4)});
+          S.emit(NdOp::SUBBYTES, NdVar::reg(x86reg::RAX, 4),
+                 {Result, NdVar::scalar(0, 8)});
+          S.emit(NdOp::SUBBYTES, NdVar::reg(x86reg::CF, 1),
+                 {Result, NdVar::scalar(4, 8)});
+          return true;
+        }
+        if (Page->Id == Intrinsic::X86SnpRmpadjust) {
+          S.emitIntrinsic(Intrinsic::X86GuestRmpadjust,
+                          NdVar::reg(x86reg::RAX, 4),
+                          {AX, CX, NdVar::reg(x86reg::RDX, 8)});
+          return true;
+        }
+      }
+    }
+  }
   Intrinsic Id = Intrinsic::None;
   std::vector<NdVar> Inputs;
   NdMemoryAddressSpace Space = NdMemoryAddressSpace::Default;

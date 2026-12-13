@@ -183,12 +183,18 @@ if(NEVERD_TRANSLATIONS)
 endif()
 # The MCP server ships beside the workbench, whose sessions it can attach to.
 add_dependencies(neverd-qt neverd-worker neverd-mcp)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDBuildSignatures.cmake")
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # The development bundle starts the matching worker built beside the app.
   add_custom_command(TARGET neverd-qt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E create_symlink
       "$<PATH:RELATIVE_PATH,$<TARGET_FILE:neverd-worker>,$<TARGET_FILE_DIR:neverd-qt>>"
       "$<TARGET_FILE_DIR:neverd-qt>/$<TARGET_FILE_NAME:neverd-worker>"
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "$<PATH:RELATIVE_PATH,$<TARGET_FILE_DIR:neverd-worker>/signature,$<TARGET_FILE_DIR:neverd-qt>>"
+      "$<TARGET_FILE_DIR:neverd-qt>/signature"
     VERBATIM)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

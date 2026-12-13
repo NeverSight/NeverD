@@ -9,6 +9,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -41,9 +42,6 @@ public:
   /// they were chosen rather than read from the bytes.
   void setOptions(const QJsonObject &load, bool analysis, bool debugInfo);
 
-protected:
-  void resizeEvent(QResizeEvent *event) override;
-
 private:
   void select(int row);
   /// Whether the chosen row reads the file as a binary file.
@@ -59,16 +57,12 @@ private:
   QString identification() const;
   /// Enable OK and explain what keeps it disabled.
   void update();
-  /// Fit the file's path into the heading, keeping its name.
-  void elidePath();
-  QString path_;
-  QLabel *heading_;
   QJsonArray rows_;
   QListWidget *loaders_;
-  QLabel *processorHeading_;
+  QLabel *processorHeading_, *processorSummary_;
+  QFormLayout *placement_;
   QTreeWidget *processors_;
   QLineEdit *base_, *offset_, *size_, *entry_, *armModes_;
-  QLabel *armModesLabel_;
   QComboBox *platform_;
   QLabel *note_;
   QCheckBox *analysis_, *indicator_, *debugInfo_;

@@ -3283,9 +3283,15 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
           mark(End->Address);
         indent();
         if (End->Kind == StatementKind::Gap) {
-          Out->append("// Incomplete path, ");
-          Out->append(Function->Gaps.find(End->Address)->second.Reason);
-          Out->append(". Further path not followed.\n");
+          if (const auto Raw = Function->RuntimeNotes.find(End->Address);
+              Raw != Function->RuntimeNotes.end()) {
+            Out->append(Raw->second);
+            Out->push_back('\n');
+          } else {
+            Out->append("// Incomplete path, ");
+            Out->append(Function->Gaps.find(End->Address)->second.Reason);
+            Out->append(". Further path not followed.\n");
+          }
         } else if (End->Jump == JumpKind::Tail) {
           if (!Flow->returnsNothing())
             Out->append("return ");
@@ -3305,6 +3311,12 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             hex(End->Target);
           }
           Out->append("; // runtime target, not followed");
+          if (const auto Note = Function->RuntimeNotes.find(End->Address);
+              Note != Function->RuntimeNotes.end()) {
+            Out->append(" (");
+            Out->append(Note->second);
+            Out->push_back(')');
+          }
           if (const auto It = Function->Gaps.find(End->Address);
               It != Function->Gaps.end()) {
             Out->append(" at 0x");
@@ -4562,6 +4574,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();
+  if (F.OverlappingEntry)
+    Text.append("    // Another listed entry starts inside a store immediate. "
+                "Both instruction streams are shown separately.\n");
   if (!F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");

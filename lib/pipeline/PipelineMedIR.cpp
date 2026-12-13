@@ -42,6 +42,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -50,6 +51,7 @@
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
@@ -750,6 +752,12 @@ std::set<unsigned> unreadArgumentPositions(const MedFunc &Func,
         Defined.insert(sourceValueKey(Aux));
     }
   }
+  // A call's implicit clobber is a definition too. A later PHI may
+  // transport that word, but it cannot read the function's incoming
+  // register through it. Partial preserves still carry the low prefix.
+  for (const auto &Clobber : Func.CallClobbers)
+    if (!Clobber.PreservedPrefixSize)
+      Defined.insert(sourceValueKey(Clobber.Value));
   const auto entryRegister = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.Size && !Defined.count(sourceValueKey(V));
   };
@@ -1081,7 +1089,8 @@ void collectUnobservedArguments(
     MedFunc &Func, const std::map<va_t, const MedFunc *> &Callees,
     const BinaryImage &Image, const std::map<va_t, va_t> &ArgumentSources,
     std::map<va_t, std::set<unsigned>> &Unread,
-    std::vector<std::pair<MedCallInfo *, size_t>> &Unobserved) {
+    std::vector<std::pair<MedCallInfo *, size_t>> &Unobserved,
+    std::map<const MedFunc *, std::vector<MedCallInfo *>> &ScalarTails) {
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const size_t Registers =
       TRI.integerArgumentLayout(Image.abiFormat()).Registers.size();
@@ -1149,6 +1158,21 @@ void collectUnobservedArguments(
       if (!Undetermined->contains(Argument, Work)) {
         LastDetermined = P;
         continue;
+      }
+      // A skipped ARM load can carry the old second parameter straight
+      // through a scalar return. Check both sides of the physical tail
+      // transfer before asking whether the callee ever consumes that word.
+      if (P == 1 && Image.Arch == Arch::ARM && Image.isELF() &&
+          Call.Args.size() == 2 && Argument.Kind == MedVar::Reg &&
+          Argument.Size == sizeof(uint32_t) &&
+          Argument.RegOff == TRI.IntReturnReg2 && Func.MultiReturn.empty() &&
+          Func.ReturnType && Func.ReturnType->Size == sizeof(uint32_t) &&
+          Call.TargetAddr == Entry && !Image.functionHasBytePatch(Entry) &&
+          bound()) {
+        const auto &Op = Blocks->at(Call.BlockId)->Ops[Call.OpIdx];
+        if (Op.IsTailCall && Op.NumInputs == 1 &&
+            Op.Output.Size <= sizeof(uint32_t))
+          ScalarTails[&Body].push_back(&Call);
       }
       // A register the callee's own recovery found a read of is no
       // candidate.
@@ -1261,14 +1285,23 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       Convention->ArgumentsFromCallSetup) {
     std::map<va_t, std::set<unsigned>> Unread;
     std::vector<std::pair<MedCallInfo *, size_t>> Unobserved;
+    std::map<const MedFunc *, std::vector<MedCallInfo *>> ScalarTails;
     for (MedFunc &Func : Result.MedFuncs)
       collectUnobservedArguments(Func, Callees, Image,
                                  Result.callArgumentSources(), Unread,
-                                 Unobserved);
+                                 Unobserved, ScalarTails);
+    if (!ScalarTails.empty())
+      for (MedFunc &Body : Result.MedFuncs)
+        if (auto It = ScalarTails.find(&Body);
+            It != ScalarTails.end() && armSourceSecondArgumentUnread(Body))
+          for (auto *Call : It->second)
+            Unobserved.emplace_back(Call, 1);
     for (const auto &[Call, Position] : Unobserved)
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);
   }
+  med_calling_conv_detail::settleARMSourceSpills(Image, Result.MedFuncs,
+                                                 Callees, Originals);
   med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
   if (!HasCallerBatch)
     return;
@@ -1935,6 +1968,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   }
 
   ELFIndexedData IndexedData(Img);
+  // The immutable table evaluator asks about individual words. Visiting
+  // all vmlinux fixups for each such read dominates conversion. Share one
+  // lazy range index across workers and reconversions; the byte reader
+  // still validates every overlap, including partial and duplicate records.
+  const ReadOnlyBytesIndex Fixups(Img);
   auto Configure = [&](LowToMedConverter &Local) {
     Local.setBinaryImage(&Img, &IndexedData);
     Local.setRuntimeRoutineCalls(RuntimeRoutines);
@@ -2244,6 +2282,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     CallReturns = sourceCallReturnRanges(Img, Result);
     CalleeFactsReady = true;
     parallelForEachWeighted(PendingWeight, [&](auto Claim, size_t N) {
+      ReadOnlyBytesScope Reads(Fixups);
       for (size_t J; (J = Claim()) < N;) {
         const size_t I = Pending[J];
         ConversionErrors[I].reset();
@@ -2254,6 +2293,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     });
   };
   parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
+    ReadOnlyBytesScope Reads(Fixups);
     LowToMedConverter Local;
     Configure(Local);
     for (size_t I; (I = Claim()) < N;) {
@@ -2375,6 +2415,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       ReconvertWeights.push_back(Weight[I]);
     CallReturns.clear();
     parallelForEachWeighted(ReconvertWeights, [&](auto Claim, size_t N) {
+      ReadOnlyBytesScope Reads(Fixups);
       LowToMedConverter Local;
       Configure(Local);
       for (size_t J; (J = Claim()) < N;) {

@@ -7,7 +7,9 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
 #include <vector>
@@ -24,6 +26,71 @@ int decodeRoute(Decoder &Decode, unsigned Route, const uint8_t *Bytes,
   return Decode.decodeOneForLift(Bytes, Size, 0x1000, Out);
 }
 } // namespace
+
+TEST(X86EncodingAccuracy, SerializeDecodesExactlyAndSurvivesAllRoutes) {
+  const uint8_t Bytes[] = {0x0f, 0x01, 0xe8, 0xc3};
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    Decoder D;
+    ASSERT_TRUE(D.init(A));
+    for (unsigned Route = 0; Route != 3; ++Route) {
+      DecodedInsn I;
+      EXPECT_EQ(decodeRoute(D, Route, Bytes, 2, I), 0);
+      ASSERT_EQ(decodeRoute(D, Route, Bytes, sizeof(Bytes), I), 3);
+      ASSERT_NE(I.Raw, nullptr);
+      EXPECT_STREQ(I.Raw->mnemonic, "serialize");
+      std::vector<LowOp> Ops;
+      D.liftToLow(I, Ops);
+      ASSERT_EQ(Ops.size(), 1u);
+      EXPECT_EQ(Ops[0].Opcode, NdOp::INTRINSIC);
+      EXPECT_EQ(Ops[0].NumInputs, 1);
+      EXPECT_EQ(Ops[0].Inputs[0].Offset, uint64_t(Intrinsic::X86Serialize));
+      EXPECT_EQ(Ops[0].Output.Size, 0);
+    }
+  }
+}
+
+TEST(X86EncodingAccuracy, IndexedDataInTextLoadKeepsSectionProvenance) {
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    BinaryImage I;
+    I.Arch = A;
+    I.Bits = A == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
+    I.Format = BinaryFormat::ELF;
+    I.LoadsAtLinkAddress = true;
+    const va_t Base = A == Arch::X64 ? 0xffffffff93800000 : 0xc3800000;
+    Segment M;
+    M.VA = Base;
+    M.Size = M.FileSz = 0x3000;
+    M.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    I.Segments.push_back(std::move(M));
+    Section S;
+    S.VA = Base + 0x1000;
+    S.Size = S.FileSz = 0x1000;
+    S.Flags = SegmentFlags::Readable;
+    I.Sections.push_back(S);
+    Decoder D;
+    ASSERT_TRUE(D.init(I));
+    std::vector<uint8_t> Bytes;
+    if (A == Arch::X64)
+      Bytes.push_back(0x48);
+    Bytes.insert(Bytes.end(), {0x8b, 0x04, 0x85});
+    const va_t Table = S.VA + 0x80;
+    for (unsigned B = 0; B < 4; ++B)
+      Bytes.push_back(uint8_t(Table >> (8 * B)));
+    DecodedInsn Insn;
+    ASSERT_EQ(D.decodeOneForLift(Bytes.data(), Bytes.size(), Base, Insn),
+              Bytes.size());
+    for (bool Code : {false, true}) {
+      if (Code)
+        I.Sections[0].Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      const auto Fields = instructionRelocations(I, Insn);
+      ASSERT_EQ(Fields.Addresses.size(), 1u);
+      EXPECT_EQ(Fields.Addresses[0].TargetVA, Table);
+      EXPECT_EQ(Fields.Addresses[0].Provenance,
+                Code ? ConstantAddressProvenance::CodeAddress
+                     : ConstantAddressProvenance::DataAddress);
+    }
+  }
+}
 
 TEST(X86EncodingAccuracy, InvalidLockAndMovCsRejectedByEveryDecodeRoute) {
   const std::vector<std::vector<uint8_t>> Invalid = {
@@ -138,9 +205,8 @@ TEST(X86EncodingAccuracy, LegalMemoryLockAndSegmentMovesStillLift) {
   }
 }
 
-// These are legal encodings the decoder accepts. The ordinary lift still
-// refuses them instead of printing a plain read-modify-write.
-TEST(X86EncodingAccuracy, LockedLogicWithoutAnOrderedModelIsRefused) {
+// A locked logical transaction must never become an ordinary load/store.
+TEST(X86EncodingAccuracy, LockedLogicIsOrderedOnBothWidthsAndRefusesHLE) {
   const std::vector<uint8_t> Logic = {0xf0, 0x31, 0x02};
   const std::vector<std::vector<uint8_t>> Elided = {{0xf2, 0xf0, 0x31, 0x02},
                                                     {0xf0, 0xf2, 0x31, 0x02}};
@@ -157,11 +223,24 @@ TEST(X86EncodingAccuracy, LockedLogicWithoutAnOrderedModelIsRefused) {
       EXPECT_TRUE(Ops.empty());
       return false;
     }
-    EXPECT_FALSE(Ops.empty());
+    EXPECT_EQ(std::count_if(
+                  Ops.begin(), Ops.end(),
+                  [](const LowOp &O) {
+                    return O.Opcode == NdOp::INTRINSIC && O.NumInputs == 3 &&
+                           O.Inputs[0].Offset ==
+                               uint64_t(Intrinsic::X86LockedXor) &&
+                           O.Inputs[1].Size == 8 && O.Inputs[2].Size == 4 &&
+                           O.MemoryOrdering ==
+                               NdMemoryOrdering::SequentiallyConsistent;
+                  }),
+              1);
+    EXPECT_FALSE(std::any_of(Ops.begin(), Ops.end(), [](const LowOp &O) {
+      return O.Opcode == NdOp::LOAD || O.Opcode == NdOp::STORE;
+    }));
     return true;
   };
   EXPECT_TRUE(Lifts(Arch::X64, Logic));
-  EXPECT_FALSE(Lifts(Arch::X86, Logic));
+  EXPECT_TRUE(Lifts(Arch::X86, Logic));
   for (const auto &Bytes : Elided) {
     SCOPED_TRACE(testing::PrintToString(Bytes));
     EXPECT_FALSE(Lifts(Arch::X86, Bytes));

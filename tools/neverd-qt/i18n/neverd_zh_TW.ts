@@ -2823,6 +2823,10 @@ Double-click to go to the declaration.</source>
         <translation>跳至任意位置</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>按 ↓ 預覽符合項目</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>位址、名稱或運算式（0x401000、main、sub_401000+10）</translation>
     </message>
@@ -2920,6 +2924,14 @@ Double-click to go to the declaration.</source>
         <translation>%1 在此工作區開啟後已被變更，可能來自另一個 NeverD。要以此工作區的專案取代其目前內容嗎？</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>開啟檔案時自動套用內建簽章</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>從執行檔旁的 signature 資料夾比對簽章。</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>在新的執行個體中開啟其他檔案</translation>
     </message>
@@ -3000,16 +3012,28 @@ Double-click to go to the declaration.</source>
         <translation>重新命名位址</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>%1 的名稱：</translation>
+        <source>Edit comment</source>
+        <translation>編輯註解</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>請輸入文字</translation>
+        <source>Comment:</source>
+        <translation>註解：</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>%1 處的註解：</translation>
+        <source>Lines: %1</source>
+        <translation>行數：%1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>原始碼第 %1 行</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>區域變數</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>還原原始名稱</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3312,10 +3336,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>無法確定 %1 的載入方式：%2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>此原始碼行的註解：</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3788,6 +3808,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>依操作、快捷鍵或作用範圍篩選</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>只看已指派</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4819,8 +4843,8 @@ Target %1</source>
         <translation>載入新檔案</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>將檔案 %1 載入為(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>載入格式(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11614,6 +11638,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>篩選外掛</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>沒有符合的外掛程式</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>尚未安裝外掛程式</translation>
     </message>
     <message>
         <source>ID: %1</source>

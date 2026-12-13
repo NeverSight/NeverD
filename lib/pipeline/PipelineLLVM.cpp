@@ -16,6 +16,7 @@
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/StackSizeMain.h"
 
@@ -123,6 +124,15 @@ bool isFatalOptimizationStop(OptimizationStopReason Stop) {
 // Parallel LLVM emission + optimization
 //===----------------------------------------------------------------------===//
 
+bool pipeline_detail::needsOriginalImageStorage(
+    const BinaryImage &Img, const std::vector<MedFunc> &Funcs) {
+  // Like the single-entry source view, a kernel unit references the linked
+  // image, including per-CPU and zero-fill storage, not a process copy.
+  return ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Img.isELF() &&
+          isLinuxKernelTypeImage(Img)) ||
+         llvm::any_of(Funcs, [](const MedFunc &F) { return F.AnalysisOnly; });
+}
+
 Pipeline::LLVMEmissionResult Pipeline::emitLLVMSharded(
     const std::vector<MedFunc> &Funcs, llvm::LLVMContext &Ctx, Arch TheArch,
     const std::vector<std::pair<va_t, std::string>> &Imports,
@@ -136,7 +146,7 @@ Pipeline::LLVMEmissionResult Pipeline::emitLLVMSharded(
   const size_t N = Funcs.size();
   const bool OriginalAnalysisImage =
       AnalysisRecoveryForSource &&
-      llvm::any_of(Funcs, [](const MedFunc &F) { return F.AnalysisOnly; });
+      pipeline_detail::needsOriginalImageStorage(Img, Funcs);
   NumThreads = std::max(
       1u, std::min<unsigned>(NumThreads, static_cast<unsigned>(N ? N : 1)));
   const pipeline_detail::LLVMShardPlan ShardPlan =

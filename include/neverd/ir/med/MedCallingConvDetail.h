@@ -141,6 +141,18 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     llvm::ArrayRef<uint64_t> Regs, const BinaryImage *Image,
     const std::map<va_t, const LowFunc *> *Bodies);
 
+/// Bound recovered source arguments before sizing variadic overflow.
+void boundARMSourcePrintCalls(const BinaryImage &Image,
+                              std::vector<MedFunc> &Funcs);
+
+/// Supply an absent ARM word only when the settled source body has no
+/// observer for the register it pushed. Keep explicit arguments and every
+/// input of incomplete or externally described code.
+void settleARMSourceSpills(const BinaryImage &Image,
+                           std::vector<MedFunc> &Funcs,
+                           const std::map<va_t, const MedFunc *> &Callees,
+                           llvm::ArrayRef<LowFunc> Originals);
+
 /// Express proven ARM32 SEH callback register inputs through the runtime's
 /// EstablisherFrame parameter, only in source projections.
 void bindARMSourceHandlerFrames(const BinaryImage &Image,
@@ -158,8 +170,10 @@ void dropReservingPushes(MedFunc &Func);
 
 /// Additional i386 integer inputs read through EBX, ESI or EDI. A saved
 /// register alone supplies no evidence: its incoming bits must reach a value
-/// use, rather than only storage, restoration or discarded scratch lanes.
-std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func);
+/// use. In an inherited frame forwarding to another register or storing
+/// into the parent's object also counts, but a push alone never does.
+std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,
+                                                       bool InheritedFrame);
 
 /// The candidate carriers shared by i386 parameter detection and retention of
 /// call setup before the callee's recovered signature is available.

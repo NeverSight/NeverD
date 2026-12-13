@@ -393,8 +393,21 @@ public:
       if (Delta.Size != AddressBytes)
         return std::nullopt;
       const auto Displacement = scalarRange(Delta, 1);
-      if (Steps > kMaxProofSteps || Displacement.getUnsignedMax().isNegative())
+      if (Steps > kMaxProofSteps)
         return std::nullopt;
+      if (Displacement.getUnsignedMax().isNegative()) {
+        // A fixed frame allocation may be ADD SP, -N rather than SUB SP, N.
+        // Reuse the checked native-width offset as a root. Do not reinterpret
+        // a dynamic displacement or a backedge as a negative allocation.
+        if (Subtract || !stableScalarConstant(Delta))
+          return std::nullopt;
+        const auto Exact = resolve(Current, 0);
+        if (!Exact || Steps > kMaxProofSteps)
+          return std::nullopt;
+        N.Bound = *Exact;
+        N.Exact = true;
+        continue;
+      }
       const int64_t Raise =
           Subtract ? -int64_t(Displacement.getUnsignedMin().getZExtValue())
                    : int64_t(Displacement.getUnsignedMax().getZExtValue());
@@ -440,7 +453,73 @@ public:
                                   : Range;
   }
 
+  // Fold only the displacement of a proved entry-frame allocation. The
+  // original load and any divide fault guard retain their own effects.
+  void simplifyAllocation(MedOp &Op, llvm::ArrayRef<MedOp> Prefix,
+                          int64_t &FrameSize) {
+    if (Op.Opcode != NdOp::INT_SUB || Op.NumInputs != 2 || Op.Dead ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !Op.IntrinsicOutputs.empty() || Op.Output.Kind != MedVar::Reg ||
+        Op.Output.RegOff != TRI.StackPointer ||
+        Op.Output.Size != AddressBytes || Op.Inputs[0].Size != AddressBytes ||
+        Op.Inputs[1].Size != AddressBytes || Op.Inputs[1].isConst() ||
+        Func.AnalystStackFrame || Func.SkippedSSA)
+      return;
+    const auto Base = offset(Op.Inputs[0]);
+    if (!Base || *Base > 0 || *Base < -limits::ir::kSourceStackFrameMaxFrame)
+      return;
+    llvm::SaveAndRestore Active(AllocationPrefix, Prefix);
+    const auto Size = scalar(Op.Inputs[1]);
+    const auto *Exact = Size.getSingleElement();
+    if (Exact && Exact->ule(limits::ir::kSourceStackFrameMaxFrame + *Base)) {
+      Op.Inputs[1] = MedVar::makeConst(Exact->getZExtValue(), AddressBytes,
+                                       ConstantAddressProvenance::Scalar);
+      // Both C routes allocate storage from this extent, including outgoing
+      // pointers into the allocation whose only consumer is another call.
+      FrameSize = std::max(FrameSize, Exact->getSExtValue() - *Base);
+    }
+  }
+
 private:
+  llvm::ArrayRef<MedOp> AllocationPrefix;
+
+  // The first preceding write must define precisely these bytes. Only
+  // address arithmetic may separate it from the load. Do not project this
+  // local memory fact through calls, aliases or control-flow joins.
+  std::optional<MedVar> allocationReload(const MedOp &Load, unsigned Depth) {
+    if (AllocationPrefix.empty() || Func.FrameSize <= 0 ||
+        Load.NumInputs != 1 || Load.Output.Size > AddressBytes)
+      return std::nullopt;
+    const auto Address = resolve(Load.Inputs[0], Depth + 1);
+    if (!Address || *Address >= 0 || *Address < -Func.FrameSize ||
+        *Address > -static_cast<int64_t>(Load.Output.Size))
+      return std::nullopt;
+    bool Before = false;
+    for (const MedOp &Prev : llvm::reverse(AllocationPrefix)) {
+      if (++Steps > kMaxProofSteps)
+        break;
+      if (!Before) {
+        Before = &Prev == &Load;
+        continue;
+      }
+      if (Prev.Dead || Prev.MemoryOrdering != NdMemoryOrdering::None ||
+          Prev.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !Prev.IntrinsicOutputs.empty())
+        break;
+      if (Prev.Opcode == NdOp::COPY || Prev.Opcode == NdOp::INT_ADD ||
+          Prev.Opcode == NdOp::INT_SUB)
+        continue;
+      if (Prev.Opcode == NdOp::STORE && Prev.NumInputs == 2 &&
+          Prev.Inputs[1].Size == Load.Output.Size &&
+          stableScalarConstant(Prev.Inputs[1]) &&
+          resolve(Prev.Inputs[0], Depth + 1) == Address)
+        return Prev.Inputs[1];
+      break;
+    }
+    return std::nullopt;
+  }
+
   const std::optional<CountedStackRecurrence> &recurrence(const PhiNode &Phi) {
     const auto K = key(Phi.Output);
     const auto [It, New] = Recurrences.emplace(K, std::nullopt);
@@ -731,6 +810,9 @@ private:
         Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         !Op->IntrinsicOutputs.empty())
       return Full;
+    if (Op->Opcode == NdOp::LOAD && !AllocationPrefix.empty())
+      if (const auto Stored = allocationReload(*Op, Depth))
+        return scalarRange(*Stored, Depth + 1);
     if (CallReturns && Op->Opcode == NdOp::CALL && Op->NumInputs &&
         Op->Inputs[0].isConst() && !Op->DoesNotReturn && !Op->SourceCallHint &&
         !Op->ScalarCallSignature && !Op->IntegerCallSignature &&
@@ -746,6 +828,19 @@ private:
               llvm::APInt(Bits, Range.Min), llvm::APInt(Bits, Range.Max) + 1);
       }
     }
+    // A native unsigned division widens its dividend and extracts the low
+    // quotient. Only use the quotient if no upper bit can be discarded.
+    if (!AllocationPrefix.empty() && Op->Opcode == NdOp::SUBBYTES &&
+        Op->NumInputs == 2 && stableScalarConstant(Op->Inputs[1]) &&
+        !Op->Inputs[1].ConstVal && Op->Inputs[0].Size == Value.Size * 2 &&
+        Value.Size <= AddressBytes) {
+      const auto Def = scalarDefinition(Op->Inputs[0]);
+      if (Def && *Def && (*Def)->Opcode == NdOp::INT_DIV) {
+        const auto Quotient = scalarRange(Op->Inputs[0], Depth + 1);
+        if (Quotient.getUnsignedMax().getActiveBits() <= Bits)
+          return Quotient.truncate(Bits);
+      }
+    }
     if (Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
         Op->Inputs[0].Size >= Value.Size && Op->Inputs[0].Size <= 8 &&
         Op->Inputs[1].isConst() &&
@@ -754,7 +849,8 @@ private:
       return scalarSlice(Op->Inputs[0], Op->Inputs[1].ConstVal, Value.Size,
                          Depth + 1);
     }
-    if (Op->Opcode == NdOp::INT_OR || Op->Opcode == NdOp::SELECT) {
+    if (Value.Size <= 8 &&
+        (Op->Opcode == NdOp::INT_OR || Op->Opcode == NdOp::SELECT)) {
       detail::ScalarSelectRange Proof(
           [&](const MedVar &V) { return scalarDefinition(V); }, sameOccurrence,
           [&](const MedVar &V) { return stableScalarConstant(V); }, Steps);
@@ -801,6 +897,12 @@ private:
         return Left.sub(Right);
       case NdOp::INT_MULT:
         return Left.multiply(Right);
+      case NdOp::INT_DIV:
+        return !AllocationPrefix.empty() && !Right.getUnsignedMin().isZero()
+                   ? Left.udiv(Right)
+                   : Full;
+      case NdOp::INT_OR:
+        return !AllocationPrefix.empty() ? Left.binaryOr(Right) : Full;
       case NdOp::INT_AND:
         return Left.binaryAnd(Right);
       case NdOp::INT_LEFT:
@@ -1807,6 +1909,14 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
   if ((TRI.PointerSize != 4 && TRI.PointerSize != 8) || Func.Blocks.empty())
     return;
   StackOffsetProof Proof(Func, Architecture, Format, Entry);
+  MedBlock &First = Func.Blocks.front();
+  if (First.isFunctionEntry(Func.Entry) && First.Preds.empty() &&
+      First.ExceptionalPreds.empty() && First.ExceptionalSuccs.empty())
+    for (size_t I = 0; I < First.Ops.size(); ++I)
+      if (First.Ops[I].Opcode == NdOp::INT_SUB)
+        Proof.simplifyAllocation(First.Ops[I],
+                                 llvm::ArrayRef(First.Ops).take_front(I),
+                                 Func.FrameSize);
   for (MedBlock &Block : Func.Blocks)
     for (MedOp &Op : Block.Ops)
       if (const auto Aligned = Proof.alignment(Op)) {

@@ -2833,6 +2833,10 @@ Double-click to go to the declaration.</source>
         <translation>Перейти куда угодно</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>Нажмите ↓ для предпросмотра результата</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>Адрес, имя или выражение (0x401000, main, sub_401000+10)</translation>
     </message>
@@ -2932,6 +2936,14 @@ Double-click to go to the declaration.</source>
         <translation>%1 изменился после открытия в этой рабочей области, возможно, в другом экземпляре NeverD. Заменить его текущее содержимое проектом этой рабочей области?</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>Автоматически применять встроенные сигнатуры при открытии файла</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>Искать сигнатуры в папке signature рядом с исполняемым файлом.</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>Открывать другие файлы в новом экземпляре</translation>
     </message>
@@ -3012,16 +3024,28 @@ Double-click to go to the declaration.</source>
         <translation>Переименовать адрес</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>Имя для %1:</translation>
+        <source>Edit comment</source>
+        <translation>Изменить комментарий</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>Введите текст</translation>
+        <source>Comment:</source>
+        <translation>Комментарий:</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>Комментарий по адресу %1:</translation>
+        <source>Lines: %1</source>
+        <translation>Строк: %1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>Строка кода %1</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>Локальная переменная</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>Восстановить исходное имя</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3324,10 +3348,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>Не удалось определить, как загрузить %1: %2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>Комментарий к этой строке исходного кода:</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3800,6 +3820,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>Фильтр по действию, сочетанию клавиш или области</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>Только назначенные</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4833,8 +4857,8 @@ Target %1</source>
         <translation>Загрузить новый файл</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>Загрузить файл %1 &amp;как</translation>
+        <source>Load &amp;as</source>
+        <translation>Загрузить &amp;как</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11688,6 +11712,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>Фильтр плагинов</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>Нет подходящих плагинов</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>Нет установленных плагинов</translation>
     </message>
     <message>
         <source>ID: %1</source>

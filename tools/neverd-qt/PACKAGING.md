@@ -8,6 +8,14 @@ the Windows/Linux executables together in `<prefix>/bin`, sharing the selected
 Qt runtime and plugins. Agent stays a separate executable and does not link the
 GUI or analysis engine.
 
+Before packaging, initialize the pinned packs with `git submodule update --init
+signatures` in the repository root. The desktop install and standalone macOS
+packager require the runtime trees, including `linux-kernel` and `features`,
+but exclude the checkout metadata, generators and test corpus. Verify
+`bin/signature/` in the staged product; the macOS copy lives in the signed
+bundle's resources and uses relative links from `Contents/MacOS` and `bin`.
+Automatic application on open is opt-in under **Options → General**.
+
 Agent-enabled installs include `bin/neverd-agent`, which serves both the
 standalone Agent window and the native chat plugin. On Windows and Linux the
 plugin module and `plugin.json` are in `bin/plugins/neverd-agent-ui/`. The

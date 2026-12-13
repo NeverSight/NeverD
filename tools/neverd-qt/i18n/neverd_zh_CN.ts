@@ -2823,6 +2823,10 @@ Double-click to go to the declaration.</source>
         <translation>跳转到任意位置</translation>
     </message>
     <message>
+        <source>Press ↓ to preview a match</source>
+        <translation>按 ↓ 预览匹配项</translation>
+    </message>
+    <message>
         <source>Address, name or expression (0x401000, main, sub_401000+10)</source>
         <translation>地址、名称或表达式（0x401000、main、sub_401000+10）</translation>
     </message>
@@ -2920,6 +2924,14 @@ Double-click to go to the declaration.</source>
         <translation>%1 在此工作台打开后已被更改，可能是另一个 NeverD 所为。要用此工作台的项目替换其当前内容吗？</translation>
     </message>
     <message>
+        <source>Automatically apply bundled signatures when opening a file</source>
+        <translation>打开文件时自动应用内置签名</translation>
+    </message>
+    <message>
+        <source>Match signatures from the signature folder beside the executable.</source>
+        <translation>从可执行文件旁的 signature 文件夹中匹配签名。</translation>
+    </message>
+    <message>
         <source>Open other files in a new instance</source>
         <translation>在新实例中打开其他文件</translation>
     </message>
@@ -3000,16 +3012,28 @@ Double-click to go to the declaration.</source>
         <translation>重命名地址</translation>
     </message>
     <message>
-        <source>Name of %1:</source>
-        <translation>%1 的名称：</translation>
+        <source>Edit comment</source>
+        <translation>编辑注释</translation>
     </message>
     <message>
-        <source>Please enter text</source>
-        <translation>请输入文本</translation>
+        <source>Comment:</source>
+        <translation>注释：</translation>
     </message>
     <message>
-        <source>Comment at %1:</source>
-        <translation>%1 处的注释：</translation>
+        <source>Lines: %1</source>
+        <translation>行数：%1</translation>
+    </message>
+    <message>
+        <source>Source line %1</source>
+        <translation>源码第 %1 行</translation>
+    </message>
+    <message>
+        <source>Local variable</source>
+        <translation>局部变量</translation>
+    </message>
+    <message>
+        <source>Restore original name</source>
+        <translation>恢复原名称</translation>
     </message>
     <message>
         <source>xrefs to %1</source>
@@ -3312,10 +3336,6 @@ Signed: %4</source>
     <message>
         <source>Cannot determine how to load %1: %2</source>
         <translation>无法确定 %1 的加载方式：%2</translation>
-    </message>
-    <message>
-        <source>Comment this source line:</source>
-        <translation>此源代码行的注释：</translation>
     </message>
     <message>
         <source>New name:</source>
@@ -3788,6 +3808,10 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
     <message>
         <source>Filter by action, shortcut or scope</source>
         <translation>按操作、快捷键或作用范围筛选</translation>
+    </message>
+    <message>
+        <source>Assigned only</source>
+        <translation>只看已分配</translation>
     </message>
     <message>
         <source>Scope</source>
@@ -4819,8 +4843,8 @@ Target %1</source>
         <translation>加载新文件</translation>
     </message>
     <message>
-        <source>Load file %1 &amp;as</source>
-        <translation>将文件 %1 加载为(&amp;A)</translation>
+        <source>Load &amp;as</source>
+        <translation>加载格式(&amp;A)</translation>
     </message>
     <message>
         <source>The input file possibly has the listed formats</source>
@@ -11614,6 +11638,14 @@ Your previous graph is still available.</source>
     <message>
         <source>Filter plugins</source>
         <translation>筛选插件</translation>
+    </message>
+    <message>
+        <source>No matching plugins</source>
+        <translation>没有匹配的插件</translation>
+    </message>
+    <message>
+        <source>No plugins installed</source>
+        <translation>尚未安装插件</translation>
     </message>
     <message>
         <source>ID: %1</source>

@@ -542,9 +542,9 @@ PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
             PipelineFunctionDisposition::Accepted;
   }
 
-  // A native view of the control-flow graphs alone reads nothing after
-  // LowIR.  A deeper view of the same run takes the stages below then
-  // (resumeMedIR), which keep this order.
+  // Publish the same LowIR boundary for eager and deferred runs. A nonempty
+  // LowFuncs alone cannot prove this: lifting may have stopped partway.
+  Result.LowIRReady = true;
   if (Opts.DeferMedIR && !Opts.DumpLow && !Opts.DumpMed && !Opts.DumpHigh &&
       !Opts.PatchMode && !Opts.LiftMode && !Opts.InterpreterSpecialization) {
     Result.MedIRDeferred = true;

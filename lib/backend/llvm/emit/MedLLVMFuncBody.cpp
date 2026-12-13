@@ -35,12 +35,15 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
+#include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/backend/llvm/X86/X86RegistrationFrame.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedMutableSource.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
+#include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/loader/X86/X86GetPcThunk.h"
 
@@ -787,6 +790,24 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     }
   }
 
+  // Use the exact SSA identity, not the parameter fallback by register
+  // number: a later clobber must never see this entry value.
+  if (PreserveUnknownSourceValues && TargetArch == Arch::X64 && Img &&
+      TargetFormat == BinaryFormat::ELF) {
+    for (const MedVar &V : x64GuestEntryRegisters(*Img, Func)) {
+      auto &Entry = CurFunc->getEntryBlock();
+      llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
+      auto *Word = B.getIntNTy(V.Size * 8);
+      auto *Type = llvm::FunctionType::get(Word, false);
+      auto *Read = llvm::InlineAsm::get(
+          Type, X64GuestEntryAsm, x64GuestEntryConstraint(V.RegOff, V.Size),
+          /*hasSideEffects=*/true);
+      auto *Slot = B.CreateAlloca(Word, nullptr, V.display());
+      B.CreateStore(B.CreateCall(Read), Slot);
+      VarAllocs[{V.Id, V.SSAVer}] = Slot;
+    }
+  }
+
   // Pre-pass: create allocas for ALL phi outputs *and* all op outputs across
   // ALL blocks *before* emitting any ops.  A block that appears earlier in
   // Func.Blocks order (e.g. a loop latch) can use a value defined in a later
@@ -1088,6 +1109,25 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         if (!emitValueDispatch(Blk, Op, BBMap, Builder) &&
             !emitJumpTableSwitch(Blk, Op, BBMap, Builder) &&
             !emitAnalysisDispatch(Blk, Op, BBMap, Builder)) {
+          if (PreserveUnknownSourceValues && TargetArch == Arch::X64 && Img) {
+            if (auto Jump = x64LinuxBootJump(*Img, Func, Blk, Op)) {
+              auto *Word = Builder.getInt64Ty();
+              auto *Type = llvm::FunctionType::get(Builder.getVoidTy(),
+                                                   {Word, Word}, false);
+              auto *Asm = llvm::InlineAsm::get(Type, X64LinuxBootAsm,
+                                               X64LinuxBootConstraints,
+                                               /*hasSideEffects=*/true);
+              auto *Transfer =
+                  Builder.CreateCall(Asm, {Builder.getInt64(Jump->Target),
+                                           Builder.getInt64(Jump->BootParams)});
+              Transfer->setDoesNotReturn();
+              if (SourceMap && Op.OriginSeq >= 0)
+                SourceMap->Observations.push_back(
+                    {Func.Entry, {Op.Addr, Op.OriginSeq}, Transfer});
+              Builder.CreateUnreachable();
+              break;
+            }
+          }
           // Every INDIR_BR that survives tail-call conversion must have a
           // proved finite destination set.  This includes the selected half of
           // a predicated PC write: it may legitimately have zero recovered

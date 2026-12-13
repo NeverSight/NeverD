@@ -100,6 +100,8 @@ MapPromptDialog::textFor(const QJsonObject &reference) {
   Text text;
   text.title = tr("MAP file found");
   const bool other = mismatched(reference);
+  text.glyph =
+      other ? QStringLiteral("message_warning") : QStringLiteral("map_file");
   text.question =
       other ? tr("Load the MAP file anyway?") : tr("Load the MAP file?");
   // The file, its middle elided to fit and the whole of it in the tooltip.

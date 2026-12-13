@@ -30,6 +30,7 @@ DwarfPromptDialog::DwarfPromptDialog(const QJsonObject &reference,
 LoadQuestionDialog::Text
 DwarfPromptDialog::textFor(const QJsonObject &reference) {
   Text text;
+  text.glyph = QStringLiteral("dwarf_file");
   text.title = tr("DWARF info found");
   text.question = tr("Load DWARF debug information?");
   if (reference.value("location").toString() != QLatin1String(InputLocation)) {

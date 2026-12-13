@@ -2725,14 +2725,21 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // indexed.
   const auto &TRI2 = getTargetRegInfo(Img.Arch);
   auto secondPassArities = [&](const MedFunc &MF) {
-    int MaxRI = -1, MaxI = -1;
+    int MaxRI = -1, MaxI = -1, IntegerWords = 0;
     const IntegerArgumentLayout Layout = integerArgumentLayoutOf(MF, TRI2);
     for (const auto &P : MF.Params) {
       const int Index = integerParameterIndex(P, Layout);
       if (P.RegOff != kNoParamReg)
         MaxRI = std::max(MaxRI, Index);
       MaxI = std::max(MaxI, Index);
+      if (Index >= 0)
+        ++IntegerWords;
     }
+    // i386 stack slots receive their IDs before register forwarding is
+    // known. Promoting a register inserts a new word before those slots,
+    // without renaming the stack values already in the body. Bound the
+    // signature by both the highest position and the distinct words.
+    MaxI = std::max(MaxI, IntegerWords - 1);
     return std::make_pair(MaxRI + 1, callRecoveryTotalArity(MF, MaxI));
   };
   // Recovery changes the bodies it recovers: copies of the kept ones.  The
