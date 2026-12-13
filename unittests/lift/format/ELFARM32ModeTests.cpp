@@ -1317,6 +1317,109 @@ chain chain_local, __aeabi_ui2d
   }
 }
 
+// A successful check leaves its flag in r0 and returns the converted
+// double in d0. Only consume passes it straight through to cos. Another
+// caller overwrites d0 and the disputed function has an integer reader.
+TEST_F(ELFARM32ModeTest, ARMDoubleThroughCheckedPLTCalls) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("pass_double", R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3-d16
+.eabi_attribute 28, 1
+.text
+.thumb
+.macro begin name
+.globl \name
+.type \name,%function
+.thumb_func
+\name:
+.endm
+begin convert
+  vmov s0, r0
+  vcvt.f64.s32 d0, s0
+  bx lr
+.size convert, .-convert
+.macro wrap name
+begin \name
+  push {r4, lr}
+  mov r4, r0
+  ldr r0, [r4, #4]
+  bl convert
+  ldr r0, [r4]
+  cbz r0, 1f
+  pop {r4, pc}
+1:
+  vmov r0, r1, d0
+  bl abort
+.size \name, .-\name
+.endm
+wrap through
+wrap overwritten
+wrap disputed
+.macro use name, callee, replace=0
+begin \name
+  push {r4, lr}
+  mov r4, r1
+  bl \callee
+.if \replace
+  vmov.f64 d0, #1.0
+.endif
+  bl cos
+  vstr d0, [r4]
+  movs r0, #1
+  pop {r4, pc}
+.size \name, .-\name
+.endm
+use consume, through
+use independent, overwritten, 1
+use ambiguous, disputed
+begin conflict
+  push {r4, lr}
+  bl disputed
+  adds r0, #1
+  pop {r4, pc}
+.size conflict, .-conflict
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ELFMetadata);
+  ASSERT_TRUE(Image->ELFMetadata->Flags & llvm::ELF::EF_ARM_ABI_FLOAT_HARD);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+    std::vector<std::string> Args{"decompile",
+                                  tmpFile("pass_double.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    EXPECT_NE(C.out.find("double through("), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("double overwritten("), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("double disputed("), std::string::npos) << C.out;
+    for (std::string_view Name :
+         {"through", "consume", "independent", "ambiguous"}) {
+      SCOPED_TRACE(Name);
+      const auto Start = neverd::test::cDefinitionAt(C.out, Name);
+      ASSERT_NE(Start, std::string::npos) << C.out;
+      const auto End = C.out.find("\n}", Start);
+      ASSERT_NE(End, std::string::npos) << C.out;
+      const auto Body = C.out.substr(Start, End - Start);
+      // LLVM can fold cos(1.0) to a constant after the overwrite.
+      if (Name == "independent")
+        EXPECT_NE(Body.find("overwritten("), std::string::npos) << Body;
+      else
+        EXPECT_NE(Body.find(Name == "through" ? "convert(" : "cos("),
+                  std::string::npos)
+            << Body;
+      EXPECT_EQ(Body.find("__builtin_trap") != std::string::npos,
+                Name == "ambiguous")
+          << Body;
+      if (Name == "consume")
+        EXPECT_NE(Body.find("through("), std::string::npos) << Body;
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, ARMGuardedStackForwardingAndRepeatedLoadGuards) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
