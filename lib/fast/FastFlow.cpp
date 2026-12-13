@@ -1242,11 +1242,13 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
     const BlockBody &B = Body.Blocks[Id];
     uint64_t Out = 0;
     Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
-    // A computed jump whose destinations are unknown may go to code
-    // that reads anything.
+    // During discovery an unresolved jump may lead anywhere. A reported
+    // runtime exit keeps every written cell live, including earlier blocks'
+    // writes, but does not prove any use of untouched argument registers.
     const llvm::ArrayRef<Statement> Statements = Body.statements(B);
     if (!Statements.empty() && Statements.back().hasUnknownSuccessor())
-      Out = ~uint64_t(0);
+      Out |= Statements.back().Jump == JumpKind::Runtime ? WrittenOut[Id]
+                                                         : ~uint64_t(0);
     uint64_t In = Reads[Id];
     uint64_t Defined = Writes[Id];
     for (const CellValue &Value : Body.outs(B))

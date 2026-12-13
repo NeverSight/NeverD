@@ -4470,6 +4470,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // does.
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
+  bool Unprototyped = false;
   if (const CalleeFacts *Known =
           Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
     Variadic = Known->Variadic;
@@ -4484,6 +4485,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     // A prototype says all it takes, whatever else its body reads.
     if (Known->Declared)
       Takes = Known->Arguments;
+  } else if (Fl.facts()) {
+    // A listing without a closed summary can show register reads, but
+    // callers were given no fixed prototype for this entry.
+    Unprototyped = true;
+    Takes = {};
   }
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
@@ -4526,6 +4532,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();
+  if (Unprototyped)
+    Text.append(
+        "    // Prototype unknown. Incoming registers are shown directly.\n");
   if (Protected)
     Text.append("    // Its stack protector is left out: the guard kept in "
                 "the frame and the\n    // check of it before returning.\n");

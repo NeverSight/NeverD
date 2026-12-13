@@ -17355,9 +17355,13 @@ after a call or a store to the destination. On Win64 a scaled displacement
 can also select code between the jump and a known forward join, and some
 incoming paths can bound a table index while others leave it open. In both
 cases the switch keeps the original transfer in its default arm. The
-reader keeps register writes live at such exits and counts functions with
-runtime transfers separately. The summary pass and the walk checker require
-closed successors.
+reader keeps register writes live at such exits. An untouched register
+does not establish an argument just because the destination might use it.
+The heading counts functions with runtime transfers separately. The
+summary pass and the walk checker require closed successors. Without a
+summary or declaration, the listing marks the prototype as unknown and
+shows incoming registers directly. Its outgoing calls still follow any
+later refinement of the target's arguments.
 
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after

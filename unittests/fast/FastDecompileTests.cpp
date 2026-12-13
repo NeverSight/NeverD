@@ -4137,8 +4137,37 @@ TEST(FastDecompile, PE64HonorsLoaderOwnedDispatchSlots) {
   Image.RuntimeCallablePointerSlots.push_back(
       {At, RuntimeCallablePointerSlotKind::GuardCFDispatch});
   const std::string Text = Render();
+  EXPECT_NE(Text.find("forward()"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("Prototype unknown"), std::string::npos) << Text;
   EXPECT_NE(Text.find("goto *g_402000"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, PE64RuntimeExitsStillTrackRefinedCallArguments) {
+  // The first pass cannot show that keep preserves rcx. Once it does,
+  // read takes rcx, including at the call before the runtime transfer.
+  constexpr uint8_t Code[] = {
+      0xe8, 6, 0, 0, 0, 0xff, 0x25, 0xf5, 0x0f, 0, 0, // call read; jmp [slot]
+      0xe8, 4, 0, 0, 0, 0x48, 0x89, 0xc8, 0xc3, // read: call keep; mov rax,rcx;
+                                                // ret
+      0xc3};                                    // keep: ret
+  auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  constexpr uint8_t Slot[8] = {};
+  const va_t At = Image.Base + 0x2000;
+  fasttest::mapBytes(Image, ".rdata", At, SegmentFlags::Readable,
+                     std::begin(Slot), std::end(Slot));
+  Image.RuntimeCallablePointerSlots.push_back(
+      {At, RuntimeCallablePointerSlotKind::GuardCFDispatch});
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Entry, "forward"},
+                                  {Image.Entry + 11, "read_value"},
+                                  {Image.Entry + 20, "keep"}});
+  EXPECT_NE(Text.find("read_value(uint64_t rcx)"), std::string::npos) << Text;
+  const std::string Forward = functionText(Text, "forward");
+  EXPECT_NE(Forward.find("read_value(rcx)"), std::string::npos) << Text;
+  EXPECT_NE(Forward.find("runtime target, not followed"), std::string::npos)
+      << Text;
+  EXPECT_NE(Forward.find("Prototype unknown"), std::string::npos) << Text;
 }
 
 TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
@@ -4194,6 +4223,8 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
   const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
   const std::string Text =
       fasttest::decompile(Image, {{Image.Entry, "resume"}});
+  EXPECT_NE(Text.find("resume()"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("Prototype unknown"), std::string::npos) << Text;
   EXPECT_NE(Text.find("rsp = "), std::string::npos) << Text;
   EXPECT_NE(Text.find("rcx + 8"), std::string::npos) << Text;
   EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;

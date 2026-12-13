@@ -351,6 +351,8 @@ public:
   /// jump to, as Summary keeps them: what is known of a function that is
   /// left out for what it does.
   void walkedCallees(Summary &Out) const;
+  /// Dependencies for reprinting a body that only the listing can read.
+  void listedCallees(std::vector<va_t> &Direct, std::vector<va_t> &Slots) const;
   /// The words above the address its caller's call returns to that the
   /// function reads or writes, or, where they lie in room the caller keeps
   /// for them, those it reads before it stores to them (incomingWordsRead);
@@ -1854,6 +1856,18 @@ void Worker::walkedCallees(Summary &Out) const {
   llvm::sort(Out.Callees);
   Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
                     Out.Callees.end());
+}
+
+void Worker::listedCallees(std::vector<va_t> &Direct,
+                           std::vector<va_t> &Slots) const {
+  Direct.clear();
+  Slots.clear();
+  for (const Statement &S : Body.Statements)
+    if (S.A == NoValue &&
+        (S.Kind == StatementKind::Call || S.Kind == StatementKind::TailCall ||
+         S.Kind == StatementKind::RunsInto ||
+         (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail)))
+      (S.ThroughSlot ? Slots : Direct).push_back(S.Target);
 }
 
 /// A display-only leaf, with no LowIR, inferred arguments or return
@@ -3788,6 +3802,7 @@ llvm::Error run(const BinaryImage &Image,
     bool CanRefine;
     bool CheckVoid;
     bool CheckResults;
+    bool Listed = false;
   };
   std::vector<PrintCalls> Calls;
   Calls.reserve(Count);
@@ -3888,6 +3903,13 @@ llvm::Error run(const BinaryImage &Image,
             if (Walk) {
               W.walk(Output);
             } else {
+              // A listing can reach calls beyond a transfer at which
+              // the summary stopped. Follow their argument refinements
+              // without making this body a source of callee facts.
+              if (!Calls[I].Read) {
+                W.listedCallees(Calls[I].Callees, Calls[I].SlotCallees);
+                Calls[I].Listed = true;
+              }
               const bool Emit = !CalledFunctions || Entries[I] == *Only;
               if (Emit) {
                 Rendered.clear();
@@ -3984,7 +4006,7 @@ llvm::Error run(const BinaryImage &Image,
     llvm::sort(Grown);
     llvm::sort(GrownSlots);
     for (size_t I = 0; I < Count; ++I)
-      if (Calls[I].Read &&
+      if ((Calls[I].Read || Calls[I].Listed) &&
           (Needed.contains(Entries[I]) ||
            llvm::any_of(Calls[I].Callees,
                         [&](va_t Callee) {
