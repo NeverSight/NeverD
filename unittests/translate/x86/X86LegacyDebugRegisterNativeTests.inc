@@ -7,7 +7,10 @@
 /// Independent original code16/code32 debug-register and handler sequences.
 //===----------------------------------------------------------------------===//
 
-class X86LegacyDebugRegisterNativeTest : public X86LegacyDebugNativeTest {};
+class X86LegacyDebugRegisterNativeTest : public X86LegacyDebugNativeTest {
+protected:
+  void compareGeneralDetect(unsigned CPL);
+};
 
 TEST_P(X86LegacyDebugRegisterNativeTest, OriginalRegisterWidthsAndAliases) {
   for (bool Code32 : {false, true})
@@ -37,7 +40,7 @@ TEST_P(X86LegacyDebugRegisterNativeTest, OriginalRegisterWidthsAndAliases) {
   RecordProperty("cpu_comparisons", Comparisons);
 }
 
-TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriority) {
+void X86LegacyDebugRegisterNativeTest::compareGeneralDetect(unsigned CPL) {
   // Prepare the same second-level mappings as the mixed-mode MOV-DR
   // oracle. Keep the original comparisons on kernels without this ioctl.
   PrefaultGeneralDetect = neverd::test::supportsX86KVMPrefault(KVM);
@@ -45,35 +48,53 @@ TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriority) {
   for (bool Code32 : {false, true})
     for (bool Stack32 : {false, true})
       for (bool Gate32 : {false, true})
-        for (unsigned CPL : {0u, 1u, 2u, 3u})
-          for (uint8_t Debug : {0, 4, 5, 6, 7})
-            for (uint8_t Prefix : {0, 0x66, 0x67, 0xf0, 0xf2, 0xf3})
-              for (unsigned Setup = 0; Setup != 8; ++Setup) {
-                SCOPED_TRACE(testing::Message()
-                             << "debug=" << unsigned(Debug) << " prefix="
-                             << unsigned(Prefix) << " setup=" << Setup);
-                RegisterAccess A;
-                A.Bytes = {0x0f, uint8_t(Setup & 1 ? 0x23 : 0x21),
-                           uint8_t(0xc0 | (Debug << 3))};
-                if (Prefix)
-                  A.Bytes.insert(A.Bytes.begin(), Prefix);
-                A.DR7 = 0x2400;
-                A.Flags |= (Setup & 1 ? 0x100 : 0) | (Setup & 2 ? 0x10000 : 0);
-                A.DE = Setup == 4;
-                A.SS = Setup == 5;
-                A.FetchFault = Setup == 6;
-                A.Resume = Setup == 7 && !CPL && !Prefix && Debug < 4;
-                if (A.Resume)
-                  A.Flags &= ~0x100u;
-                ASSERT_NO_FATAL_FAILURE(
-                    compare(Code32, Stack32, Gate32, CPL, Nop,
-                            Setup & 1 ? 0xffffafff : 0xffff0fff, false,
-                            std::nullopt, A));
-                if (HasFailure())
-                  return;
-              }
+        for (uint8_t Debug : {0, 4, 5, 6, 7})
+          for (uint8_t Prefix : {0, 0x66, 0x67, 0xf0, 0xf2, 0xf3})
+            for (unsigned Setup = 0; Setup != 8; ++Setup) {
+              SCOPED_TRACE(testing::Message() << "debug=" << unsigned(Debug)
+                                              << " prefix=" << unsigned(Prefix)
+                                              << " setup=" << Setup);
+              RegisterAccess A;
+              A.Bytes = {0x0f, uint8_t(Setup & 1 ? 0x23 : 0x21),
+                         uint8_t(0xc0 | (Debug << 3))};
+              if (Prefix)
+                A.Bytes.insert(A.Bytes.begin(), Prefix);
+              A.DR7 = 0x2400;
+              A.Flags |= (Setup & 1 ? 0x100 : 0) | (Setup & 2 ? 0x10000 : 0);
+              A.DE = Setup == 4;
+              A.SS = Setup == 5;
+              A.FetchFault = Setup == 6;
+              A.Resume = Setup == 7 && !CPL && !Prefix && Debug < 4;
+              if (A.Resume)
+                A.Flags &= ~0x100u;
+              ASSERT_NO_FATAL_FAILURE(compare(
+                  Code32, Stack32, Gate32, CPL, Nop,
+                  Setup & 1 ? 0xffffafff : 0xffff0fff, false, std::nullopt, A));
+              if (HasFailure())
+                return;
+            }
+  // Eight width combinations, five registers, six prefixes, eight setups.
+  ASSERT_EQ(Comparisons, 8u * 5 * 6 * 8);
   RecordProperty("cpu_comparisons", Comparisons);
   RecordProperty("round_trip_comparisons", RoundTrips);
+}
+
+// Use a separate native guest per privilege level. Only the ring-zero
+// group modifies the debug control register in guest setup.
+TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriority) {
+  compareGeneralDetect(0);
+}
+
+TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriorityCPL1) {
+  compareGeneralDetect(1);
+}
+
+TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriorityCPL2) {
+  compareGeneralDetect(2);
+}
+
+TEST_P(X86LegacyDebugRegisterNativeTest, OriginalGeneralDetectAndPriorityCPL3) {
+  compareGeneralDetect(3);
 }
 
 TEST_P(X86LegacyDebugRegisterNativeTest, OriginalOtherDebugCausesRetireGD) {
