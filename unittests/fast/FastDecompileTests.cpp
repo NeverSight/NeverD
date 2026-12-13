@@ -247,6 +247,51 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, DenseWalkKeepsInstructionPositionsAcrossExtensions) {
+  fast::ExploredFunction F;
+  F.Entry = 0x401000;
+  const auto Add = [&](uint32_t Offset) {
+    auto &I = F.Instructions.emplace_back();
+    I.Address = F.Entry + Offset;
+    I.First = 100 + Offset;
+    I.Size = 2;
+  };
+  for (uint32_t Offset : {0, 12, 6, 4, 16, 8, 2, 18})
+    Add(Offset);
+  F.orderInstructions(64);
+  ASSERT_FALSE(F.Starts.empty());
+  const auto Check = [&] {
+    uint32_t Next = 0;
+    for (uint32_t Offset = 0; Offset <= 20; ++Offset) {
+      const uint32_t Index = F.indexOf(F.Entry + Offset);
+      if (Next < F.Instructions.size() &&
+          F.Instructions[Next].Address == F.Entry + Offset) {
+        EXPECT_EQ(Index, Next);
+        EXPECT_EQ(F.Instructions[Next].First, 100 + Offset);
+        ++Next;
+      } else {
+        EXPECT_EQ(Index, UINT32_MAX);
+      }
+    }
+    EXPECT_EQ(Next, F.Instructions.size());
+    EXPECT_EQ(F.indexOf(F.Entry - 1), UINT32_MAX);
+    EXPECT_EQ(F.indexOf(F.Entry + 64), UINT32_MAX);
+  };
+  Check();
+  Add(10);
+  F.orderInstructions(64);
+  Check();
+  Add(20);
+  F.orderInstructions(64);
+  Check();
+  Add(14);
+  F.orderInstructions(fast::limits::kWalkBitmapBytes);
+  EXPECT_TRUE(F.Starts.empty());
+  Check();
+  F.clear();
+  EXPECT_EQ(F.indexOf(0x401000), UINT32_MAX);
+}
+
 TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
   // The first two loads share a prefix and differ in the displacement.
   // A third repeats the first bytes at another address, and the last

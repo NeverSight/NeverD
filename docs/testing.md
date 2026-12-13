@@ -16358,6 +16358,9 @@ assembly, invalidated integer and flag values, exact successor, a sibling
 return beside an unknown transfer, and a truncated opcode with no invented
 size. The walk checker must refuse the same unlifted instruction. Open jump
 tests require a mapped diagnostic and no invented case or tail call.
+`DenseWalkKeepsInstructionPositionsAcrossExtensions` checks exact start
+lookups after reordering and after extending into holes. It also exercises
+the fallback for a sparse span and the reset between functions.
 `ReusedDirectTransfersMatchBudgetedDecodes` compares x64 operations and edges
 against an uncached walk for short and near branches in both directions,
 calls, returns, a relocation field and a truncated displacement.

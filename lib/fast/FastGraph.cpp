@@ -20,17 +20,6 @@ using namespace neverd::fast;
 
 namespace {
 
-/// The index of the instruction at \p Address, or UINT32_MAX.
-uint32_t indexOf(const std::vector<ExploredInstruction> &Instructions,
-                 va_t Address) {
-  const auto It = std::lower_bound(
-      Instructions.begin(), Instructions.end(), Address,
-      [](const ExploredInstruction &I, va_t A) { return I.Address < A; });
-  if (It == Instructions.end() || It->Address != Address)
-    return UINT32_MAX;
-  return static_cast<uint32_t>(It - Instructions.begin());
-}
-
 /// Whether control can pass from \p I to the instruction after it.
 bool fallsThrough(const ExploredInstruction &I) {
   if (I.CallNeverReturns || I.FallsIntoEntry)
@@ -55,7 +44,7 @@ void FunctionGraph::build(const ExploredFunction &Function,
 
   Leader.assign(N, 0);
   auto Mark = [&](va_t Address) {
-    const uint32_t I = indexOf(Instructions, Address);
+    const uint32_t I = Function.indexOf(Address);
     if (I != UINT32_MAX)
       Leader[I] = 1;
     return I;
@@ -104,7 +93,7 @@ void FunctionGraph::build(const ExploredFunction &Function,
     Blocks.push_back(B);
   }
   auto BlockAt = [&](va_t Address) {
-    const uint32_t I = indexOf(Instructions, Address);
+    const uint32_t I = Function.indexOf(Address);
     return I == UINT32_MAX ? NoBlock : BlockOf[I];
   };
 

@@ -17358,6 +17358,15 @@ Each instruction records its chunk and range. The chunk's base plus the local
 index gives the operation's position even after the walk sorts instructions
 by address.
 
+When the walk visits code out of order, a dense span of instruction
+starts can serve both the sort and the graph. Each byte offset holds
+the current index of its instruction or a hole. The walk places the
+instructions in address order and updates the index as it goes. Branch
+and case targets then use exact lookups. The index fits within the byte
+size of the instruction records and the existing walk bitmap span.
+Sparse walks use comparison sort. Ordered walks skip sorting. Every
+extension discards the previous index before ordering the new list.
+
 A `WalkOp` stores the first two inputs inline and takes space for any further
 inputs from the walk's arena. All active operands keep their width, provenance
 and owning address. The register stack pass can rename registers in either
