@@ -425,6 +425,20 @@ class HistoryAllowance:
 
 HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
     HistoryAllowance(
+        path="tools/neverd-qt/tests/WorkbenchUnitTests.cpp",
+        rule="private-path",
+        commits=frozenset({"414d874a0e2a7434bb58908079aaa99c4b2e1f60"}),
+        line="",
+        reason=(
+            "Reviewed deletion of a synthetic home directory prefix followed "
+            "by 160 repeated characters in the load-dialog test. Only this "
+            "deleted line in the cleanup commit is covered."
+        ),
+        line_sha256=frozenset({
+            "3ec8b6fc89e1d821f05a0e496239d035f1214b77b64b935d559dfbd319d0f00e",
+        }),
+    ),
+    HistoryAllowance(
         path="docs/evidence/x86-code64-prefix-faults-2026-11-28.json",
         rule="private-path",
         commits=frozenset({"150b5436a310a7036dd75d4bc8d17f27dd5d1059"}),
