@@ -66,6 +66,7 @@
 #include "neverd/loader/AArch64MemoryImage.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-emitter"
@@ -1150,6 +1151,41 @@ std::pair<bool, bool> MedLLVMEmitter::checkBodies(
   return {WritesMISA, PreserveDSPControl};
 }
 
+// Unselected definitions still need a single declaration independent of
+// which caller a shard visits first. Keep declared, floating and explicit
+// aggregate ABIs out of the implicit i386 integer-pair evidence.
+static std::shared_ptr<const MedLLVMEmitter::DirectCalls>
+directCallShapes(const std::vector<MedFunc> &Funcs, const BinaryImage *Image) {
+  auto Calls = std::make_shared<MedLLVMEmitter::DirectCalls>();
+  const bool Kernel32 = Image && Image->Arch == Arch::X86 && Image->isELF() &&
+                        isLinuxKernelTypeImage(*Image);
+  for (const auto &Func : Funcs)
+    for (const MedCallInfo &CI : Func.CallInfos) {
+      if (CI.IsIndirect)
+        continue;
+      const size_t Count = CI.Args.size();
+      auto [It, Inserted] = Calls->try_emplace(
+          CI.TargetAddr, MedLLVMEmitter::DirectCallShape{Count, Count});
+      if (!Inserted) {
+        It->second.Minimum = std::min(It->second.Minimum, Count);
+        It->second.Maximum = std::max(It->second.Maximum, Count);
+      }
+    }
+  if (Kernel32)
+    for (const auto &Func : Funcs)
+      for (const auto &Block : Func.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && !Op.Dead && Op.NumInputs &&
+              Op.Inputs[0].isConst() && Op.Output.Kind == MedVar::Temp &&
+              Op.Output.Size == 8 && !Op.RegisterReturnFields &&
+              !Op.ScalarCallSignature && !Op.SourceCallHint &&
+              !Op.X87ArgumentInput)
+            if (auto It = Calls->find(Op.Inputs[0].ConstVal);
+                It != Calls->end())
+              It->second.IntegerPair = true;
+  return Calls;
+}
+
 std::shared_ptr<const MedLLVMEmitter::CheckedUnit>
 MedLLVMEmitter::checkUnitForShards(const std::vector<MedFunc> &Funcs,
                                    Arch TheArch, const BinaryImage *Image) {
@@ -1169,6 +1205,7 @@ MedLLVMEmitter::checkUnitForShards(const std::vector<MedFunc> &Funcs,
   Unit->Funcs = &Funcs;
   Unit->Img = Image;
   Unit->TheArch = TheArch;
+  Unit->Calls = directCallShapes(Funcs, Image);
   Unit->IdentityPreservingDataAddrs =
       std::make_shared<const std::set<uint64_t>>(
           identityPreservingDataAddresses(Funcs, Image));
@@ -1378,6 +1415,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     }
     PreservedRegistrationImageStorageRanges.resize(Count);
   }
+  UnitDirectCalls = Unit ? Unit->Calls : directCallShapes(Funcs, Img);
   IdentityPreservingDataAddrs =
       Unit ? Unit->IdentityPreservingDataAddrs
            : std::make_shared<const std::set<uint64_t>>(
@@ -1764,20 +1802,6 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   SEHCallbackReadsOnlyArguments.clear();
   for (const MedFunc &Func : Funcs)
     SEHCallbackBodies.emplace(Func.Entry, &Func);
-
-  DirectCallArgumentCounts.clear();
-  for (const auto &Func : Funcs)
-    for (const MedCallInfo &CI : Func.CallInfos) {
-      if (CI.IsIndirect)
-        continue;
-      const size_t Count = CI.Args.size();
-      auto [It, Inserted] =
-          DirectCallArgumentCounts.try_emplace(CI.TargetAddr, Count, Count);
-      if (!Inserted) {
-        It->second.first = std::min(It->second.first, Count);
-        It->second.second = std::max(It->second.second, Count);
-      }
-    }
 
   // PE32 registration prologues push the executable runtime handler address.
   // An import veneer may intentionally have no lifted body. Its checked EH

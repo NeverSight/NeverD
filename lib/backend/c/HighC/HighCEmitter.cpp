@@ -5858,12 +5858,21 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
       OS << "#endif\n";
   };
   bool NeedsWin64CallStackInput = false;
+  bool NeedsVmgexit = false;
+  std::set<Intrinsic> Transfers;
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
     if (!E || !Seen.insert(E.get()).second)
       return;
     if (E->Kind == ExprKind::Undef && Win64CallStackInput::from(E->Var))
       NeedsWin64CallStackInput = true;
+    if (E->IntrinsicId == Intrinsic::X86SevVmgexit)
+      NeedsVmgexit = true;
+    if (E->IntrinsicId == Intrinsic::Retf ||
+        E->IntrinsicId == Intrinsic::Iret ||
+        E->IntrinsicId == Intrinsic::Sysexitq ||
+        E->IntrinsicId == Intrinsic::Sysretq)
+      Transfers.insert(E->IntrinsicId);
     RecordType(E->Type);
     if (E->SourceCallHint) {
       RecordType(E->SourceCallHint->Signature.ReturnType);
@@ -5892,6 +5901,18 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
       throw std::invalid_argument(
           "original_call_state requires its selected ordinary C entry");
     writeWin64PrecallReader(OS, Opts.PrecallMemory, Opts.Image);
+  }
+  if (NeedsVmgexit)
+    OS << X86VmgexitCompilerDispatch;
+  // Match the terminal helpers already exposed by LLVM C. A declaration
+  // names a required external transfer; it supplies no implementation.
+  for (const auto Id : Transfers) {
+    const unsigned Cells =
+        Id == Intrinsic::Iret ? (Opts.TheArch == Arch::X64 ? 5 : 3) : 2;
+    OS << "extern __attribute__((noreturn)) void " << intrinsicCName(Id) << "(";
+    for (unsigned I = 0; I < Cells; ++I)
+      OS << (I ? ", " : "") << "uintptr_t";
+    OS << ");\n";
   }
   if (NeedsX86SystemRegisterDispatch)
     OS << X86SystemRegisterCompilerDispatch;
@@ -6048,10 +6069,19 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
 HighCImageDataObjects collectImageDataObjects(const BinaryImage &Image) {
   HighCImageDataObjects Objects;
   auto &SizedObjects = Objects.SizedObjects;
-  for (const Symbol &Sym : Image.Symbols)
-    if (!Sym.IsFunc && Sym.Size && isImageDataAt(Image, Sym.Addr) &&
-        Sym.Size <= std::numeric_limits<va_t>::max() - Sym.Addr)
+  auto &DataSymbolStarts = Objects.DataSymbolStarts;
+  auto &CodeSymbolStarts = Objects.CodeSymbolStarts;
+  for (const Symbol &Sym : Image.Symbols) {
+    if (Sym.IsFunc) {
+      CodeSymbolStarts.push_back(Sym.Addr);
+      continue;
+    }
+    if (!isImageDataAt(Image, Sym.Addr))
+      continue;
+    DataSymbolStarts.push_back(Sym.Addr);
+    if (Sym.Size && Sym.Size <= std::numeric_limits<va_t>::max() - Sym.Addr)
       SizedObjects.emplace_back(Sym.Addr, Sym.Size);
+  }
   llvm::sort(SizedObjects, [](const auto &A, const auto &B) {
     return A.first != B.first ? A.first < B.first : A.second > B.second;
   });
@@ -6065,18 +6095,10 @@ HighCImageDataObjects collectImageDataObjects(const BinaryImage &Image) {
     SizedObjectReach.push_back(
         std::max(SizedObjectReach.empty() ? va_t{0} : SizedObjectReach.back(),
                  Addr + Size));
-  auto &DataSymbolStarts = Objects.DataSymbolStarts;
-  for (const Symbol &Sym : Image.Symbols)
-    if (!Sym.IsFunc && isImageDataAt(Image, Sym.Addr))
-      DataSymbolStarts.push_back(Sym.Addr);
   llvm::sort(DataSymbolStarts);
   DataSymbolStarts.erase(
       std::unique(DataSymbolStarts.begin(), DataSymbolStarts.end()),
       DataSymbolStarts.end());
-  auto &CodeSymbolStarts = Objects.CodeSymbolStarts;
-  for (const Symbol &Sym : Image.Symbols)
-    if (Sym.IsFunc)
-      CodeSymbolStarts.push_back(Sym.Addr);
   llvm::sort(CodeSymbolStarts);
   CodeSymbolStarts.erase(
       std::unique(CodeSymbolStarts.begin(), CodeSymbolStarts.end()),

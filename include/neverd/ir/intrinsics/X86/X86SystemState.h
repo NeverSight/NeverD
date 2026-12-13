@@ -27,18 +27,20 @@ struct X86SystemStateShape {
   NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default;
   std::optional<uint16_t> SegmentedBlockSelector;
   std::optional<uint8_t> TransactionAbortCode;
+  // Immediate CS or packed selector:offset, never a relocated process VA.
+  std::optional<uint64_t> FarImmediate;
   bool ValidId = false;
   bool WritableOutput = false;
   uint16_t OutputSize = 0;
   uint8_t Arguments = 0;
-  std::array<uint16_t, 3> InputSizes{};
-  std::array<bool, 3> ScalarInputs{};
+  std::array<uint16_t, 7> InputSizes{};
+  std::array<bool, 7> ScalarInputs{};
 };
 
 struct X86SystemStateLayout {
   uint16_t OutputSize = 0;
   uint8_t Arguments = 0;
-  std::array<uint16_t, 3> InputSizes{};
+  std::array<uint16_t, 7> InputSizes{};
   // Two-output forms pack the value below a byte containing ZF. Flag-only
   // forms return a byte containing their documented completion flag.
   uint16_t ValueSize = 0;
@@ -78,6 +80,34 @@ x86SystemStateLayout(Intrinsic Id, Arch TargetArch, uint16_t Width,
     return X86SystemStateLayout{0, 1, {Width}};
   case K::Void:
     return X86SystemStateLayout{};
+  case K::GuestPage:
+    if (TargetArch == Arch::X86)
+      return std::nullopt;
+    // PVALIDATE also returns the no-update indication in CF.
+    if (Id == Intrinsic::X86GuestPvalidate)
+      return X86SystemStateLayout{8, 3, {8, 4, 4}, 4, true};
+    return X86SystemStateLayout{4, 3, {8, 4, 8}, 4};
+  case K::GuestCall:
+    // Linux guest register exchange. The last long-mode input packs
+    // R10:R8 to fit the fixed LowIR input budget.
+    if (Width == 64 && TargetArch != Arch::X86)
+      return X86SystemStateLayout{64, 7, {8, 8, 8, 8, 8, 8, 16}};
+    if (Width == 32 && TargetArch != Arch::X64)
+      return X86SystemStateLayout{32, 6, {4, 4, 4, 4, 4, 4}};
+    return std::nullopt;
+  case K::LoadCS:
+    return X86SystemStateLayout{0, 1, {2}};
+  case K::FarCall:
+    if (TargetArch == Arch::X64)
+      return std::nullopt;
+    // Pointer to m16:16/m16:32 or immediate CS:IP, six GPRs and CF.
+    return X86SystemStateLayout{32, 7, {8, 4, 4, 4, 4, 4, 4}};
+  case K::FarJump:
+    return X86SystemStateLayout{0, 1, {8}};
+  case K::LoadSS:
+    if (TargetArch == Arch::X64)
+      return std::nullopt;
+    return X86SystemStateLayout{4, 1, {8}, 4};
   case K::ShadowAdvance:
     if ((Width != 4 && Width != 8) || (TargetArch == Arch::X86 && Width == 8))
       return std::nullopt;
@@ -212,6 +242,11 @@ inline uint16_t x86SystemStateWidth(Intrinsic Id,
 
 inline uint16_t x86SystemStateMemoryBytes(Intrinsic Id, uint16_t Width) {
   switch (x86SystemStateContract(Id).Kind) {
+  case X86SystemStateKind::FarCall:
+    return Id == Intrinsic::X86FarCall16 ? 4 : 6;
+  case X86SystemStateKind::LoadSS:
+  case X86SystemStateKind::FarJump:
+    return 6;
   case X86SystemStateKind::Monitor:
   case X86SystemStateKind::CacheZero:
     // CLZERO owns the containing cache line, whose size is CPU-defined. This
@@ -258,6 +293,13 @@ inline bool x86SystemStateShapeIsValid(Intrinsic Id,
     return false;
   if (C.Kind == X86SystemStateKind::TransactionAbort &&
       !Shape.TransactionAbortCode)
+    return false;
+  if (Id == Intrinsic::X86LoadCS &&
+      (!Shape.FarImmediate || !*Shape.FarImmediate ||
+       *Shape.FarImmediate > UINT16_MAX || (*Shape.FarImmediate & 7)))
+    return false;
+  if (Id == Intrinsic::X86FarCallImmediate32 &&
+      (!Shape.FarImmediate || (*Shape.FarImmediate >> 48)))
     return false;
   for (uint8_t I = 0; I < L->Arguments; ++I)
     if (!Shape.ScalarInputs[I] || Shape.InputSizes[I] != L->InputSizes[I])

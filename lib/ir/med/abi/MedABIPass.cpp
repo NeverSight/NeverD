@@ -44,6 +44,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/object/SectionNames.h"
@@ -1400,6 +1401,8 @@ void recoverCallAbi(
   const AbiCallPolicy *Policy = abiCallPolicy(TheArch, Fmt);
   const IntegerArgumentLayout DefaultIntegerLayout =
       TRI.integerArgumentLayout(Fmt);
+  const bool KernelRegparm = TheArch == Arch::X86 && Fmt == BinaryFormat::ELF &&
+                             Img && isLinuxKernelTypeImage(*Img);
   // A routine with a platform prototype takes exactly its declared
   // parameters (detectRegisterParams): an incoming register past them is no
   // parameter it passes on, however its calls read the register.
@@ -1808,15 +1811,29 @@ void recoverCallAbi(
       bool IsRelocExtern = false;
       if (Img &&
           (CI.TargetAddr == 0 || CI.TargetName.starts_with(kAutoFuncPrefix))) {
+        const RelocationEntry *Rel = nullptr;
         if (std::string RelName =
-                relocCalleeName(*Img, Op.Addr, RelocationSymbols);
+                relocCalleeName(*Img, Op.Addr, RelocationSymbols, &Rel);
             !RelName.empty()) {
           // External when the relocation names a different symbol than the one
           // the placeholder target address resolves to (compare underscore-
           // normalized so a Mach-O `_memmove` reloc still matches an
           // intra-module `memmove`).
-          IsRelocExtern = stripLeadingUnderscores(CI.TargetName) !=
-                          stripLeadingUnderscores(RelName);
+          // A linked vmlinux can retain .rel[a].text. An automatic
+          // label need not match the original name. A defined function
+          // symbol at the actual direct target is not an import.
+          const bool LocalDefinition =
+              (TheArch == Arch::X86 || TheArch == Arch::X64) &&
+              !CI.IsIndirect && Img->isELF() && !Img->IsRelocatable &&
+              Rel->ELF &&
+              Rel->ELF->Source == ELFRelocationSource::SectionTable &&
+              Rel->ELF->Symbol && Rel->ELF->Symbol->isDefined() &&
+              Rel->ELF->Symbol->isFunction() &&
+              Rel->ELF->Symbol->Value == CI.TargetAddr &&
+              Img->isCodeAddress(CI.TargetAddr);
+          IsRelocExtern =
+              !LocalDefinition && stripLeadingUnderscores(CI.TargetName) !=
+                                      stripLeadingUnderscores(RelName);
           CI.TargetName = std::move(RelName);
         }
       }
@@ -2049,6 +2066,20 @@ void recoverCallAbi(
           IntParamRegs = IntegerLayout.Registers;
           CI.ArgumentsInCalleeRegisterOrder = true;
         }
+      // A mapped, non-variadic routine in a linked i386 kernel is not
+      // a cdecl import merely because this unit did not select its body.
+      // Retain an explicit callee layout; otherwise use the same regparm
+      // bank as entry recovery. Variadic routines still use stack slots.
+      const bool LocalRegparm = KernelRegparm && !CI.IsIndirect &&
+                                !IsRelocExtern && !IsDirectImport &&
+                                !PrototypeArguments && !HeaderVariadic &&
+                                !libc::varArgFixedCount(CI.TargetName, LibC) &&
+                                Img->isCodeAddress(CI.TargetAddr);
+      if (LocalRegparm && !CI.ArgumentsInCalleeRegisterOrder) {
+        IntegerLayout.Registers = Convention->AlternateRegisterOrder;
+        IntParamRegs = IntegerLayout.Registers;
+        CI.ArgumentsInCalleeRegisterOrder = true;
+      }
       // An indirect call into Go code by the internal ABI takes its
       // arguments in Go's registers, integer and floating, whatever the
       // platform's convention: compiled code's (CallRegisterContract::
@@ -2136,7 +2167,8 @@ void recoverCallAbi(
         // external call passes everything on the stack.  Do not promote
         // scratch register values to caller parameters merely because the
         // external function's total arity is known.
-        CalleeRegArgs = Convention && Convention->RegparmOnlyForInternalCalls
+        CalleeRegArgs = Convention && Convention->RegparmOnlyForInternalCalls &&
+                                !LocalRegparm
                             ? 0
                             : std::min(ExternalArity->IntArgs,
                                        static_cast<int>(IntParamRegs.size()));

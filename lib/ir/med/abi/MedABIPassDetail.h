@@ -50,6 +50,7 @@
 namespace neverd {
 
 struct BinaryImage;
+struct RelocationEntry;
 class MedEntryStackOffsets;
 class ValuesLeftByCalls;
 
@@ -464,9 +465,11 @@ bool leftOnlyByCallsOnSomeWay(const MedVar &V, uint64_t Reg,
 /// Name of the callee reached by the branch relocation at \p InsnAddr (for a
 /// relocatable object whose direct-call target operand is a placeholder), or an
 /// empty string when no such relocation exists.  \p Index, when given, indexes
-/// \p Img's relocations.
+/// \p Img's relocations. \p Matched receives the record that supplied
+/// the name, so a linked image can verify the symbol against the branch.
 std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
-                            const RelocationSymbolIndex *Index = nullptr);
+                            const RelocationSymbolIndex *Index = nullptr,
+                            const RelocationEntry **Matched = nullptr);
 
 /// Select the authoritative PHI for integer argument slot \p ArgIdx in
 /// \p Block.  A PHI with a value on every function-entry edge wins over an

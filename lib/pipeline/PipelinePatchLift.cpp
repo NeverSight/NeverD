@@ -493,8 +493,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
                                               Opts.allowsAnalysisRecovery());
       MedEmitter.setOriginalImageStorageForSource(
           Opts.SourceProjection && Opts.allowsAnalysisRecovery() &&
-          llvm::any_of(Result.MedFuncs,
-                       [](const MedFunc &F) { return F.AnalysisOnly; }));
+          pipeline_detail::needsOriginalImageStorage(Img, Result.MedFuncs));
       MedEmitter.setSourceCalleeDeclarations(Result.OmittedCalleeDeclarations);
       MedEmitter.setDebugContext(Dbg);
       MedEmitter.setPrototypeArgumentCallees(

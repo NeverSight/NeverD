@@ -16,6 +16,7 @@
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -49,6 +50,261 @@ std::vector<std::vector<uint8_t>> transactionPrefixes(Arch A) {
   if (A == Arch::X64)
     Prefixes.insert(Prefixes.end(), {{0x40}, {0x48}, {0x66, 0x48}});
   return Prefixes;
+}
+
+BinaryImage kernelImage(Arch A, const std::vector<uint8_t> &Bytes) {
+  BinaryImage I;
+  I.Arch = A;
+  I.Bits = A == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+  I.Format = BinaryFormat::ELF;
+  I.ELFMetadata.emplace();
+  I.Base = I.Entry = 0x345000;
+  Segment M;
+  M.VA = I.Entry;
+  M.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  M.Data = Bytes;
+  M.Size = M.FileSz = Bytes.size();
+  I.Segments.push_back(std::move(M));
+  Section Text;
+  Text.Name = ".init.text";
+  Text.VA = I.Entry;
+  Text.Size = Text.FileSz = Bytes.size();
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  I.Sections.push_back(Text);
+  for (const char *Name : {"__ex_table", ".altinstructions"}) {
+    Section S;
+    S.Name = Name;
+    I.Sections.push_back(S);
+  }
+  return I;
+}
+
+TEST(X86SystemState, QueryResultsOccupyNativeRegistersNotAnImplicitPair) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (const auto &B : std::vector<std::vector<uint8_t>>{{0x0f, 0xa2},
+                                                           {0x0f, 0x31},
+                                                           {0x0f, 0x01, 0xf9},
+                                                           {0x0f, 0x01, 0xd0},
+                                                           {0xcd, 0x80}}) {
+      const auto Ops = lift(A, B);
+      ASSERT_FALSE(Ops.empty());
+      ASSERT_EQ(Ops.front().Opcode, NdOp::INTRINSIC);
+      EXPECT_EQ(Ops.front().Output,
+                NdVar::reg(x86reg::RAX, A == Arch::X64 ? 8 : 4));
+      if (B.front() != 0xcd)
+        EXPECT_TRUE(std::any_of(Ops.begin(), Ops.end(), [](const LowOp &Op) {
+          return Op.Output == NdVar::reg(x86reg::RDX, 4);
+        }));
+    }
+}
+
+TEST(X86SystemState, KernelCodeSectionsDoNotGrantLoadExecutePermission) {
+  auto I = kernelImage(Arch::X86, {0x31, 0xc0, 0xc3, 0xaa});
+  auto &Text = I.Sections[0];
+  --Text.Size;
+  --Text.FileSz;
+  EXPECT_TRUE(I.hasExecutableCodeOwnerAt(I.Entry));
+  EXPECT_TRUE(I.hasExecutableCodeOwnerRange(I.Entry, 3));
+  EXPECT_FALSE(I.hasExecutableCodeOwnerRange(I.Entry + 2, 2));
+  EXPECT_FALSE(I.hasExecutableCodeOwnerAt(I.Entry + 3));
+  EXPECT_FALSE(I.Segments[0].isExecutable());
+  ++Text.FileOff;
+  EXPECT_FALSE(I.hasExecutableCodeOwnerAt(I.Entry));
+  --Text.FileOff;
+  --Text.FileSz;
+  EXPECT_FALSE(I.hasExecutableCodeOwnerRange(I.Entry, 1));
+  ++Text.FileSz;
+  I.ELFMetadata->Interpreter = "/lib/ld.so";
+  EXPECT_FALSE(I.hasExecutableCodeOwnerAt(I.Entry));
+  I.ELFMetadata->Interpreter.clear();
+  I.Sections.pop_back();
+  EXPECT_FALSE(I.hasExecutableCodeOwnerRange(I.Entry, 1));
+}
+
+TEST(X86SystemState, XenPhysicalEntrySwitchesModeOnlyAtMappedFallthrough) {
+  // 40 is INC EAX before the far transfer, a REX prefix afterwards.
+  const std::vector<uint8_t> Bytes = {0x40, 0x90, 0xea, 0x09, 0x40, 0x02,
+                                      0,    0x18, 0,    0x40, 0x90, 0xc3};
+  auto I = kernelImage(Arch::X64, Bytes);
+  I.Segments[0].Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  I.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{I.Entry, 0x24000};
+  Decoder D;
+  ASSERT_TRUE(D.init(I));
+  DecodedInsn Insn;
+  auto DecodeAt = [&](size_t Offset) {
+    return D.decodeOneForLift(Bytes.data() + Offset, Bytes.size() - Offset,
+                              I.Entry + Offset, Insn);
+  };
+  EXPECT_EQ(DecodeAt(0), 1);
+  ASSERT_EQ(DecodeAt(2), 7);
+  std::vector<LowOp> Ops;
+  D.liftToLow(Insn, Ops);
+  ASSERT_EQ(Ops.size(), 2u);
+  EXPECT_EQ(Ops[0].Inputs[0].Offset, uint64_t(Intrinsic::X86LoadCS));
+  EXPECT_EQ(Ops[0].Inputs[1].Offset, 0x18u);
+  EXPECT_EQ(Ops[1].Opcode, NdOp::BRANCH);
+  EXPECT_EQ(Ops[1].Inputs[0].Offset, I.Entry + 9);
+  EXPECT_EQ(DecodeAt(9), 2);
+  ++I.ELFMetadata->XenPhysical32Entry->PhysicalAddress;
+  ASSERT_TRUE(D.init(I));
+  EXPECT_EQ(DecodeAt(0), 2);
+  EXPECT_EQ(DecodeAt(2), 0);
+  I.ELFMetadata->XenPhysical32Entry.reset();
+  ASSERT_TRUE(D.init(I));
+  EXPECT_EQ(DecodeAt(2), 0);
+}
+
+TEST(X86SystemState, Code32RepUsesAddr32WithLongModeCompletion) {
+  const std::vector<uint8_t> Bytes = {0xf3, 0xa5, 0xea, 9, 0x80,
+                                      5,    0,    0x20, 0, 0xc3};
+  auto I = kernelImage(Arch::X64, Bytes);
+  I.Segments[0].Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  I.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{I.Entry, 0x58000};
+  Decoder D;
+  ASSERT_TRUE(D.init(I));
+  DecodedInsn Insn;
+  ASSERT_EQ(D.decodeOneForLift(Bytes.data(), Bytes.size(), I.Entry, Insn), 2);
+  std::vector<LowOp> Ops;
+  D.liftToLow(Insn, Ops);
+  const auto It = std::find_if(Ops.begin(), Ops.end(), [](const LowOp &Op) {
+    return Op.Opcode == NdOp::INTRINSIC &&
+           Op.Inputs[0].Offset == uint64_t(Intrinsic::X86RepMovsState);
+  });
+  ASSERT_NE(It, Ops.end());
+  const auto Shape = x86RepLowShape(*It, Arch::X64);
+  ASSERT_TRUE(x86RepShapeIsValid(Intrinsic::X86RepMovsState, Shape));
+  EXPECT_EQ(Shape.Descriptor, x86RepDescriptor(Intrinsic::X86RepMovsState,
+                                               Arch::X64, 4, 4, 0, false));
+}
+
+TEST(X86SystemState, PagingTransitionKeepsPhysicalBackEdge) {
+  // The first far jump addresses the following bytes physically; the
+  // second jumps back to the start. Neither may be folded into a return.
+  const std::vector<uint8_t> Bytes = {0xea, 7, 0x80, 0x05, 0, 0x20, 0,
+                                      0xea, 0, 0x80, 0x05, 0, 0x20, 0};
+  auto I = kernelImage(Arch::X86, Bytes);
+  I.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{I.Entry + 7, 0x58007};
+  Decoder D;
+  ASSERT_TRUE(D.init(I));
+  DecodedInsn Insn;
+  for (size_t Offset : {0u, 7u}) {
+    ASSERT_EQ(D.decodeOneForLift(Bytes.data() + Offset, Bytes.size() - Offset,
+                                 I.Entry + Offset, Insn),
+              7);
+    std::vector<LowOp> Ops;
+    D.liftToLow(Insn, Ops);
+    ASSERT_EQ(Ops.size(), 2u);
+    EXPECT_EQ(Ops.front().Inputs[0].Offset, uint64_t(Intrinsic::X86LoadCS));
+    EXPECT_EQ(Ops.back().Opcode, NdOp::BRANCH);
+    EXPECT_EQ(Ops.back().Inputs[0].Offset, I.Entry + 7 - Offset);
+  }
+  I.ELFMetadata->XenPhysical32Entry.reset();
+  ASSERT_TRUE(D.init(I));
+  ASSERT_EQ(D.decodeOneForLift(Bytes.data(), Bytes.size(), I.Entry, Insn), 7);
+  std::vector<LowOp> Ops;
+  EXPECT_THROW(D.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_TRUE(Ops.empty());
+}
+
+TEST(X86SystemState, KernelDescriptorEffectsRetainOperandsAndCompletion) {
+  struct Case {
+    std::vector<uint8_t> Bytes;
+    Intrinsic Id;
+  };
+  for (auto E :
+       {Case{{0x0f, 0xb2, 0x64, 0x24, 0x28}, Intrinsic::X86LoadSS32},
+        Case{{0xff, 0x1e}, Intrinsic::X86FarCall32},
+        Case{{0x66, 0xff, 0x1e}, Intrinsic::X86FarCall16},
+        Case{{0x9a, 0x24, 0, 0, 0, 0x38, 0}, Intrinsic::X86FarCallImmediate32},
+        Case{{0xff, 0x28}, Intrinsic::X86FarJump32}}) {
+    SCOPED_TRACE(testing::PrintToString(E.Bytes));
+    auto I = kernelImage(Arch::X86, E.Bytes);
+    Decoder D;
+    ASSERT_TRUE(D.init(I));
+    DecodedInsn Insn;
+    ASSERT_EQ(D.decodeOneForLift(E.Bytes.data(), E.Bytes.size(), I.Entry, Insn),
+              E.Bytes.size());
+    std::vector<LowOp> Ops;
+    D.liftToLow(Insn, Ops);
+    const auto It = std::find_if(Ops.begin(), Ops.end(), [](const LowOp &O) {
+      return O.Opcode == NdOp::INTRINSIC;
+    });
+    ASSERT_NE(It, Ops.end());
+    EXPECT_EQ(It->Inputs[0].Offset, uint64_t(E.Id));
+    auto Shape = x86SystemStateLowShape(*It, Arch::X86);
+    EXPECT_TRUE(x86SystemStateShapeIsValid(E.Id, Shape));
+    EXPECT_FALSE(std::any_of(Ops.begin(), Ops.end(), [](const LowOp &O) {
+      return O.Opcode == NdOp::NOP || O.Opcode == NdOp::LOAD ||
+             O.Opcode == NdOp::RETURN || O.Opcode == NdOp::INDIR_CALL;
+    }));
+    if (E.Id == Intrinsic::X86LoadSS32) {
+      EXPECT_EQ(Ops.back().Output, NdVar::reg(x86reg::RSP, 4));
+      EXPECT_EQ(Ops.back().Inputs[0], It->Output);
+    } else if (E.Id != Intrinsic::X86FarJump32) {
+      EXPECT_EQ(Ops.back().Output, NdVar::reg(x86reg::CF, 1));
+      EXPECT_EQ(Ops.back().Inputs[0], It->Output);
+      EXPECT_EQ(Ops.back().Inputs[1].Offset, 24u);
+    }
+    if (E.Id == Intrinsic::X86FarCallImmediate32) {
+      EXPECT_EQ(Shape.FarImmediate, (uint64_t{0x38} << 32) | 0x24);
+      Shape.FarImmediate.reset();
+      EXPECT_FALSE(x86SystemStateShapeIsValid(E.Id, Shape));
+    }
+    ASSERT_TRUE(D.init(Arch::X86));
+    ASSERT_EQ(D.decodeOneForLift(E.Bytes.data(), E.Bytes.size(), I.Entry, Insn),
+              E.Bytes.size());
+    Ops.clear();
+    EXPECT_THROW(D.liftToLow(Insn, Ops), UnliftedInstruction);
+    EXPECT_TRUE(Ops.empty());
+  }
+}
+
+TEST(X86SystemState, I386InvpcidKeepsWrappedAddressAndDwordType) {
+  for (const auto &Bytes :
+       {std::vector<uint8_t>{0x66, 0x0f, 0x38, 0x82, 0x08},
+        std::vector<uint8_t>{0x66, 0x0f, 0x38, 0x82, 0x4d, 0xe4}}) {
+    const auto Ops = lift(Arch::X86, Bytes);
+    ASSERT_FALSE(Ops.empty());
+    const auto &Op = Ops.back();
+    ASSERT_EQ(Op.Opcode, NdOp::INTRINSIC);
+    EXPECT_EQ(Op.Inputs[0].Offset, uint64_t(Intrinsic::X86Invalidate));
+    EXPECT_EQ(Op.Inputs[1].Size, 8u);
+    EXPECT_EQ(Op.Inputs[3], NdVar::reg(x86reg::RCX, 4));
+    EXPECT_TRUE(intrinsicX86InvalidateShapeIsValid(
+        Intrinsic::X86Invalidate, x86InvalidateLowShape(Op, Arch::X86)));
+    EXPECT_FALSE(std::any_of(Ops.begin(), Ops.end(), [](const LowOp &O) {
+      return O.Opcode == NdOp::LOAD;
+    }));
+  }
+}
+
+TEST(X86SystemState, SelectorStackSlotIsNotTheSelectorWidth) {
+  for (const auto A : {Arch::X86, Arch::X64})
+    for (const bool Narrow : {false, true})
+      for (const bool Pop : {false, true}) {
+        std::vector<uint8_t> B;
+        if (Narrow)
+          B.push_back(0x66);
+        B.insert(B.end(), {0x0f, uint8_t(Pop ? 0xa1 : 0xa0)});
+        const auto Ops = lift(A, B);
+        const unsigned Slot = Narrow ? 2 : A == Arch::X86 ? 4 : 8;
+        ASSERT_GE(Ops.size(), 3u);
+        const auto &Update = Ops[Pop ? Ops.size() - 1 : Ops.size() - 2];
+        EXPECT_EQ(Update.Opcode, Pop ? NdOp::INT_ADD : NdOp::INT_SUB);
+        EXPECT_EQ(Update.Inputs[1].Offset, Slot);
+        const auto &Effect = Ops[Pop ? 1 : 0];
+        EXPECT_EQ(Effect.Opcode, NdOp::INTRINSIC);
+        EXPECT_EQ(
+            Effect.Inputs[0].Offset,
+            uint64_t(Pop ? Intrinsic::WriteSegment : Intrinsic::ReadSegment));
+        if (Pop)
+          EXPECT_EQ(Ops.front().Output.Size, 2);
+        else
+          EXPECT_EQ(Ops.back().Inputs[1].Size, Slot == 8 ? 8 : 2);
+      }
 }
 
 TEST(X86SystemState, InstructionsHaveValidatedEffectsAndNoInventedResult) {
@@ -752,6 +1008,13 @@ TEST(X86SystemState, FarAndInterruptReturnsLiftToTerminalStateTransfers) {
       EXPECT_EQ(Term.NumInputs, C.Cells + 1u);
       for (unsigned Cell = 1; Cell < Term.NumInputs; ++Cell)
         EXPECT_EQ(Term.Inputs[Cell].Size, C.FieldBytes);
+      unsigned Cell = 0;
+      for (const auto &Op : Ops)
+        if (Op.Opcode == NdOp::LOAD) {
+          EXPECT_EQ(Op.Output.Size, Cell == 1 || Cell == 4 ? 2u : C.FieldBytes);
+          ++Cell;
+        }
+      EXPECT_EQ(Cell, C.Cells);
     }
   }
 }

@@ -42,6 +42,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
@@ -128,7 +129,8 @@ void sourceRoutes(BinaryImage &Image, bool NoOpt, va_t Address,
                   std::string *NativeOutput = nullptr,
                   std::vector<uint8_t> *NativeObject = nullptr,
                   uint16_t RequiredReturnBytes = 0,
-                  bool *UsesForkNative = nullptr) {
+                  bool *UsesForkNative = nullptr,
+                  bool OriginalStorage = false) {
   if (HighMnemonic.empty())
     HighMnemonic = Mnemonic;
   if (LLVMMnemonic.empty())
@@ -168,6 +170,7 @@ void sourceRoutes(BinaryImage &Image, bool NoOpt, va_t Address,
   MedLLVMEmitter Emitter;
   LLVMSourceMap Sources;
   Emitter.setSourceMap(&Sources);
+  Emitter.setOriginalImageStorageForSource(OriginalStorage);
   auto Module = Emitter.emit(R.MedFuncs, Context, "virtualization", Image.Arch,
                              {}, &Image, Image.Format);
   ASSERT_NE(Module, nullptr);
@@ -511,10 +514,10 @@ TEST(X86VirtualizationSource,
           Bytes.insert(Bytes.end(), E.Bytes.begin(), E.Bytes.end());
           Bytes.insert(Bytes.end(), {0x31, 0xc0, 0x5b, 0xc3});
           auto Image = image(A, Format, std::move(Bytes));
-          sourceRoutes(
-              Image, NoOpt, Entry + Offset, E.Mnemonic, nullptr, nullptr,
-              E.CName && Format == BinaryFormat::COFF ? E.CName : E.Mnemonic,
-              E.CName ? E.CName : E.Mnemonic);
+          const auto *Spelling =
+              E.CName && Format == BinaryFormat::COFF ? E.CName : E.Mnemonic;
+          sourceRoutes(Image, NoOpt, Entry + Offset, E.Mnemonic, nullptr,
+                       nullptr, Spelling, Spelling);
           if (::testing::Test::HasFailure())
             return;
         }
@@ -3198,6 +3201,538 @@ TEST(X86SystemStateSource,
 
 TEST(X86DescriptorStateSource, NativeAddressControlsCompileAcrossFormats) {
   checkDescriptorAddressControls(true);
+}
+
+void markLinkedKernel(BinaryImage &I) {
+  I.ELFMetadata.emplace();
+  for (const char *Name : {".init.text", "__ex_table", "__ksymtab"}) {
+    Section S;
+    S.Name = Name;
+    I.Sections.push_back(S);
+  }
+}
+
+TEST(X86LinuxKernelSource, Code32RegisterStateReachesLongMode) {
+  // Both control-register moves are dword operations. REP uses ESI/EDI
+  // and ECX; after the selector reload the first register move is 64-bit.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0xfc, 0x89, 0xde, 0xbf, 0x20, 0,    0,    0,    0xb9,
+                  4,    0,    0,    0,    0xf3, 0xa5, 0x0f, 0x20, 0xe0,
+                  0x83, 0xc8, 0x20, 0x0f, 0x22, 0xe0, 0xea, 31,   0,
+                  2,    0,    8,    0,    0x48, 0x89, 0xf8, 0xc3});
+  markLinkedKernel(I);
+  Section Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Flags = I.Segments[0].Flags;
+  Text.Size = Text.FileSz = I.Segments[0].Size;
+  I.Sections.insert(I.Sections.begin(), Text);
+  I.ELFMetadata->XenPhysical32Entry =
+      ELFImageMetadata::XenEntry{Entry, 0x20000};
+  for (bool NoOpt : {false, true}) {
+    std::string H, L;
+    sourceRoutes(I, NoOpt, Entry + 24, "ljmp", &H, &L);
+    for (const auto *C : {&H, &L}) {
+      EXPECT_NE(C->find("cr4"), std::string::npos) << *C;
+      EXPECT_NE(C->find("movsl"), std::string::npos) << *C;
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, EntryProbePreservesSecondRegparmSlot) {
+  // GCC may omit all reads of the first slot. The profiling call still
+  // executes, but its target is a plain ret, not a producer of EDX.
+  for (bool NoOpt : {false, true}) {
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xe8, 4, 0, 0, 0, 0x8d, 0x42, 3, 0xc3, 0xc3});
+    markLinkedKernel(I);
+    I.Symbols.front().Size = 9;
+    auto Probe = Symbol::makeFunc(Entry + 9, 1);
+    Probe.Name = "entry_probe";
+    I.Symbols.push_back(std::move(Probe));
+    std::string HighC, LLVMC;
+    sourceRoutes(I, NoOpt, Entry, {}, &HighC, &LLVMC);
+    EXPECT_NE(HighC.find("entry_probe();"), std::string::npos) << HighC;
+    EXPECT_NE(LLVMC.find("sub_" + llvm::utohexstr(Entry + 9) + "();"),
+              std::string::npos)
+        << LLVMC;
+    for (const auto *C : {&HighC, &LLVMC}) {
+      EXPECT_EQ(C->find("__builtin_trap"), std::string::npos) << *C;
+      EXPECT_NE(C->find("arg1"), std::string::npos) << *C;
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, EntryProbeBeforeFrameSaveIsNotASpillOverwrite) {
+  // call probe; push ebp; mov ebp,esp; lea eax,[edx+3]; leave; ret; probe: ret
+  auto I = image(
+      Arch::X86, BinaryFormat::ELF,
+      {0xe8, 8, 0, 0, 0, 0x55, 0x89, 0xe5, 0x8d, 0x42, 3, 0xc9, 0xc3, 0xc3});
+  markLinkedKernel(I);
+  I.Symbols.front().Size = 13;
+  auto Probe = Symbol::makeFunc(Entry + 13, 1);
+  Probe.Name = "entry_probe";
+  I.Symbols.push_back(std::move(Probe));
+  for (bool NoOpt : {false, true}) {
+    std::string HighC, LLVMC;
+    sourceRoutes(I, NoOpt, Entry, {}, &HighC, &LLVMC);
+    EXPECT_EQ(LLVMC.find("var_m4"), std::string::npos) << LLVMC;
+    EXPECT_NE(HighC.find("entry_probe();"), std::string::npos) << HighC;
+    EXPECT_NE(LLVMC.find("sub_" + llvm::utohexstr(Entry + 13) + "();"),
+              std::string::npos)
+        << LLVMC;
+    for (const auto *C : {&HighC, &LLVMC}) {
+      EXPECT_EQ(C->find("__builtin_trap"), std::string::npos) << *C;
+      EXPECT_NE(C->find("arg1"), std::string::npos) << *C;
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, BootWritableDataInExecutableLoadRetainsBothPaths) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    // mov eax,[data]; test eax,eax; je done; serialize; done: ret
+    auto Bytes = A == Arch::X86
+                     ? std::vector<uint8_t>{0xa1, 0, 0x20, 0, 0}
+                     : std::vector<uint8_t>{0x8b, 5, 0xfa, 0xf, 0, 0};
+    auto Fence = Entry + Bytes.size() + 4;
+    Bytes.insert(Bytes.end(), {0x85, 0xc0, 0x74, 3, 0x0f, 1, 0xe8, 0xc3});
+    auto I = image(A, BinaryFormat::ELF, std::move(Bytes));
+    I.LoadsAtLinkAddress = true;
+    auto &Load = I.Segments.front();
+    Load.Data.resize(0x1010);
+    Load.Size = Load.FileSz = Load.Data.size();
+    Section Data;
+    Data.Name = ".rodata";
+    Data.VA = 0x2000;
+    Data.Size = Data.FileSz = 16;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    I.Sections.push_back(Data);
+    EXPECT_TRUE(I.readOnlyAfterRelocations(Data.VA, 4));
+    markLinkedKernel(I);
+    EXPECT_FALSE(I.readOnlyAfterRelocations(Data.VA, 4));
+    EXPECT_FALSE(I.readOnlyAfterRelocations(Data.VA - 1, 2));
+    EXPECT_TRUE(I.readOnlyAfterRelocations(Data.VA - 4, 4));
+    for (bool NoOpt : {false, true}) {
+      std::string HighC, LLVMC;
+      sourceRoutes(I, NoOpt, Fence, "serialize", &HighC, &LLVMC);
+      EXPECT_NE(HighC.find("neverd.image:"), std::string::npos) << HighC;
+      EXPECT_EQ(LLVMC.find("static const uint8_t"), std::string::npos) << LLVMC;
+      for (const auto *C : {&HighC, &LLVMC}) {
+        EXPECT_EQ(C->find("__builtin_trap"), std::string::npos) << *C;
+        EXPECT_NE(C->find("if ("), std::string::npos) << *C;
+      }
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, HighDataDoesNotShareAnArrayWithPerCpuStorage) {
+  constexpr va_t Data = 0xffffffff94200000;
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x48, 0x8b, 0x04, 0xfd, 0x48, 0, 0x20, 0x94, 0xc3});
+  I.LoadsAtLinkAddress = true;
+  Segment PerCpu;
+  PerCpu.VA = 0;
+  PerCpu.Size = PerCpu.FileSz = 0x100;
+  PerCpu.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  PerCpu.Data.resize(PerCpu.Size);
+  I.Segments.insert(I.Segments.begin(), std::move(PerCpu));
+  Segment High;
+  High.VA = Data;
+  High.Size = High.FileSz = 0x400;
+  High.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  High.Data.resize(High.Size);
+  I.Segments.push_back(std::move(High));
+  Section Table;
+  Table.Name = ".rodata";
+  Table.VA = Data;
+  Table.Size = Table.FileSz = 0x400;
+  Table.Flags = SegmentFlags::Readable;
+  I.Sections.push_back(Table);
+  for (bool NoOpt : {false, true}) {
+    std::string HighC, LLVMC, IR;
+    sourceRoutes(I, NoOpt, Entry, "", &HighC, &LLVMC, {}, {}, &IR, nullptr, 0,
+                 nullptr, true);
+    EXPECT_NE(IR.find("[1024 x i8]"), std::string::npos) << IR;
+    EXPECT_NE(LLVMC.find("[1024]"), std::string::npos) << LLVMC;
+    for (const auto *C : {&HighC, &LLVMC}) {
+      EXPECT_EQ(C->find("1844674407"), std::string::npos) << *C;
+      EXPECT_EQ(C->find("__builtin_trap"), std::string::npos) << *C;
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, SourceUnitsKeepLinkedStorageInBothEmissionPlans) {
+  for (unsigned Count : {1u, 8u}) {
+    // Load from a per-CPU template selected by the incoming index.
+    const std::vector<uint8_t> Body = {0x8b, 0x04, 0x85, 0x10,
+                                       0,    0x60, 0xc2, 0xc3};
+    auto I = image(Arch::X86, BinaryFormat::ELF, Body);
+    markLinkedKernel(I);
+    I.Base = I.Entry = I.Segments.front().VA = I.Symbols.front().Addr =
+        0xc1200000;
+    I.LoadsAtLinkAddress = true;
+    PipelineOptions O;
+    O.EmitDumpOutput = false;
+    O.SourceProjection = O.LiftMode = true;
+    O.OnlyFunctionEntries.insert(I.Entry);
+    auto &Code = I.Segments.front();
+    for (unsigned N = 1; N < Count; ++N) {
+      const va_t Start = Code.VA + Code.Data.size();
+      I.Symbols.push_back(Symbol::makeFunc(Start, Body.size()));
+      O.OnlyFunctionEntries.insert(Start);
+      Code.Data.insert(Code.Data.end(), Body.begin(), Body.end());
+    }
+    Code.Size = Code.FileSz = Code.Data.size();
+    Segment Template;
+    Template.VA = 0xc2600000;
+    Template.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Template.Size = Template.FileSz = 256;
+    Template.Data.resize(Template.Size);
+    I.Segments.push_back(std::move(Template));
+    for (bool NoOpt : {false, true}) {
+      llvm::LLVMContext Context;
+      O.NoOpt = NoOpt;
+      auto R = Pipeline().run(I, Context, O);
+      ASSERT_TRUE(R.Success) << R.Error;
+      ASSERT_NE(R.LlvmModule, nullptr);
+      EXPECT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+      EXPECT_EQ(llvm::count_if(
+                    *R.LlvmModule,
+                    [](const llvm::Function &F) { return !F.isDeclaration(); }),
+                Count);
+      EXPECT_TRUE(llvm::any_of(R.LlvmModule->globals(), [](const auto &G) {
+        return G.isDeclaration() && G.getName().ends_with(".image");
+      }));
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, InteriorStringInWordDeclarationKeepsItsAddress) {
+  auto I = image(Arch::X86, BinaryFormat::ELF, {0xc3, 0xc3});
+  markLinkedKernel(I);
+  auto Callee = Symbol::makeFunc(Entry + 1, 1);
+  Callee.Name = "strsep";
+  I.Symbols.push_back(Callee);
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data = {'i', 'n', 'p', 'u', 't', 0, 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  I.Segments.push_back(Data);
+  HighFunc F;
+  F.Entry = Entry;
+  F.Name = "test_word_call";
+  F.ReturnType = NdType::makeInt(4, true);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = HighExpr::makeCall(
+      Callee.Name, Callee.Addr,
+      {HighExpr::makeConst(11, 4), HighExpr::makeConst(Data.VA + 5, 4)});
+  F.Body.push_back(std::move(Return));
+  CEmitterOptions Options;
+  Options.TheArch = I.Arch;
+  Options.Format = I.Format;
+  Options.Image = &I;
+  Options.WholeProgram = true;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options)) << Text;
+  EXPECT_NE(Text.find("(uintptr_t)(\"input\" + 5)"), std::string::npos) << Text;
+}
+
+TEST(X86LinuxKernelSource, UnselectedLocalCallKeepsAllThreeRegparmWords) {
+  // This routine has the name of a library function, not its stack ABI.
+  auto I =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0xb8, 11,   0, 0, 0, 0xba, 22,   0,    0,    0,    0xb9, 33,  0, 0,
+             0,    0xe8, 1, 0, 0, 0,    0xc3, 0x01, 0xd0, 0x01, 0xc8, 0xc3});
+  markLinkedKernel(I);
+  I.Symbols.front().Size = 21;
+  // Only the retained relocation names the omitted definition.
+  RelocationEntry Rel;
+  Rel.Address = Entry + 16;
+  Rel.Type = llvm::ELF::R_386_PC32;
+  Rel.SymbolName = "memcmp";
+  Rel.ELF.emplace();
+  auto &Sym = Rel.ELF->Symbol.emplace();
+  Sym.SectionIndex = 1;
+  Sym.Type = llvm::ELF::STT_FUNC;
+  Sym.Value = Entry + 21;
+  Sym.Name = Rel.SymbolName;
+  I.Relocations.push_back(Rel);
+  for (bool NoOpt : {false, true}) {
+    llvm::LLVMContext Context;
+    PipelineOptions O;
+    O.EmitDumpOutput = false;
+    O.NoOpt = NoOpt;
+    O.SourceProjection = true;
+    O.OnlyFunctionEntries.insert(Entry);
+    auto R = Pipeline().run(I, Context, O);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    const auto &Calls = R.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    ASSERT_EQ(Calls.front().Args.size(), 3u);
+    EXPECT_TRUE(Calls.front().ArgumentsInCalleeRegisterOrder);
+    std::string H, L;
+    sourceRoutes(I, NoOpt, Entry + 15, {}, &H, &L);
+    for (const auto *C : {&H, &L}) {
+      // The libc prototype can add pointer conversions in the source writer.
+      const llvm::StringRef Text(*C);
+      EXPECT_TRUE(Text.contains("(0xB, 0x16, 0x21)") ||
+                  Text.contains("memcmp((void *)(uintptr_t)(0xB), "
+                                "(void *)(uintptr_t)(0x16), 0x21)"))
+          << *C;
+      EXPECT_EQ(C->find("__builtin_trap"), std::string::npos) << *C;
+    }
+  }
+  for (bool Undefined : {true, false}) {
+    auto &S = *I.Relocations.front().ELF->Symbol;
+    S.SectionIndex = Undefined ? llvm::ELF::SHN_UNDEF : 1;
+    S.Value = Entry + (Undefined ? 21 : 22);
+    llvm::LLVMContext Context;
+    PipelineOptions O;
+    O.EmitDumpOutput = false;
+    O.SourceProjection = true;
+    O.OnlyFunctionEntries.insert(Entry);
+    auto R = Pipeline().run(I, Context, O);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    const auto &Calls = R.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    EXPECT_FALSE(Calls.front().ArgumentsInCalleeRegisterOrder);
+  }
+}
+
+TEST(X86LinuxKernelSource, MixedCallersShareOneIntegerPairDeclaration) {
+  for (bool WideFirst : {false, true}) {
+    // A narrow caller uses EAX; its peer reads both EAX and EDX. The
+    // callee is mapped but explicitly outside this source selection.
+    std::vector<uint8_t> B;
+    for (bool Pair : {WideFirst, !WideFirst}) {
+      B.insert(B.end(), {0xe8, uint8_t(16 - B.size() - 5), 0, 0, 0});
+      if (Pair)
+        B.insert(B.end(), {0x01, 0xd0}); // add eax, edx
+      else
+        B.insert(B.end(), {0x40, 0x90}); // inc eax; nop
+      B.push_back(0xc3);
+    }
+    B.insert(B.end(), {0xb8, 7, 0, 0, 0, 0xba, 3, 0, 0, 0, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, B);
+    markLinkedKernel(I);
+    I.Symbols.front().Size = 8;
+    I.Symbols.push_back(Symbol::makeFunc(Entry + 8, 8));
+    auto Callee = Symbol::makeFunc(Entry + 16, 11);
+    Callee.Name = "read_pair";
+    I.Symbols.push_back(std::move(Callee));
+    for (bool NoOpt : {false, true}) {
+      llvm::LLVMContext Context;
+      PipelineOptions O;
+      O.EmitDumpOutput = false;
+      O.NoOpt = NoOpt;
+      O.SourceProjection = O.LiftMode = true;
+      O.OnlyFunctionEntries = {Entry, Entry + 8};
+      auto R = Pipeline().run(I, Context, O);
+      ASSERT_TRUE(R.Success) << R.Error;
+      ASSERT_TRUE(R.LlvmModule);
+      EXPECT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+      const auto *Target =
+          R.LlvmModule->getFunction("sub_" + llvm::utohexstr(Entry + 16));
+      ASSERT_NE(Target, nullptr);
+      ASSERT_TRUE(Target->isDeclaration());
+      ASSERT_TRUE(Target->getReturnType()->isIntegerTy(64));
+      unsigned Seen = 0, HighWords = 0;
+      for (const auto *U : Target->users()) {
+        const auto *Call = llvm::dyn_cast<llvm::CallInst>(U);
+        ASSERT_NE(Call, nullptr);
+        EXPECT_EQ(Call->getFunctionType(), Target->getFunctionType());
+        ++Seen;
+        for (const auto *Use : Call->users())
+          if (const auto *Shift = llvm::dyn_cast<llvm::BinaryOperator>(Use);
+              Shift && Shift->getOpcode() == llvm::Instruction::LShr) {
+            const auto *Amount =
+                llvm::dyn_cast<llvm::ConstantInt>(Shift->getOperand(1));
+            ASSERT_NE(Amount, nullptr);
+            EXPECT_EQ(Amount->getZExtValue(), 32u);
+            ++HighWords;
+          }
+      }
+      EXPECT_EQ(Seen, 2u);
+      EXPECT_EQ(HighWords, 1u);
+      CEmitterOptions Options;
+      Options.TheArch = Arch::X86;
+      Options.Format = BinaryFormat::ELF;
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      ASSERT_TRUE(LLVMCEmitter().emit(*R.LlvmModule, OS, Options)) << Text;
+      EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, LLVMQueryJoinRetainsBothOrderedEffects) {
+  for (bool Mixed : {false, true}) {
+    llvm::LLVMContext C;
+    llvm::Module M("query-join", C);
+    M.setDataLayout("e-p:32:32");
+    llvm::IRBuilder<> B(C);
+    auto *Word = B.getInt32Ty();
+    auto *F =
+        llvm::Function::Create(llvm::FunctionType::get(Word, {Word}, false),
+                               llvm::GlobalValue::ExternalLinkage, "query", M);
+    auto *EntryBlock = llvm::BasicBlock::Create(C, "entry", F);
+    auto *Left = llvm::BasicBlock::Create(C, "left", F);
+    auto *Join = llvm::BasicBlock::Create(C, "join", F);
+    auto *Right = llvm::BasicBlock::Create(C, "right", F);
+    auto *Result = llvm::StructType::get(C, {Word, Word, Word, Word});
+    auto *Asm = llvm::InlineAsm::get(
+        llvm::FunctionType::get(Result, {Word, Word}, false), "cpuid",
+        "={eax},={ebx},={ecx},={edx},{eax},{ecx},~{memory}", true);
+    B.SetInsertPoint(EntryBlock);
+    B.CreateCondBr(B.CreateIsNull(F->getArg(0)), Left, Right);
+    B.SetInsertPoint(Left);
+    auto *A = B.CreateCall(Asm, {B.getInt32(7), B.getInt32(0)});
+    B.CreateBr(Join);
+    B.SetInsertPoint(Right);
+    llvm::Value *D = llvm::Constant::getNullValue(Result);
+    if (!Mixed)
+      D = B.CreateCall(Asm, {B.getInt32(7), B.getInt32(1)});
+    B.CreateBr(Join);
+    B.SetInsertPoint(Join);
+    auto *Merged = B.CreatePHI(Result, 2);
+    Merged->addIncoming(A, Left);
+    Merged->addIncoming(D, Right);
+    B.CreateRet(B.CreateExtractValue(Merged, 2));
+    ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X86;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    if (Mixed) {
+      EXPECT_THROW(LLVMCEmitter().emit(M, OS, Options), std::runtime_error);
+      continue;
+    }
+    ASSERT_TRUE(LLVMCEmitter().emit(M, OS, Options)) << Text;
+    EXPECT_EQ(llvm::StringRef(Text).count("volatile(\"cpuid\""), 2u) << Text;
+    EXPECT_EQ(llvm::StringRef(Text).count("__builtin_memcpy("), 2u) << Text;
+    EXPECT_NE(Text.find("[2]"), std::string::npos) << Text;
+  }
+}
+
+TEST(X86LinuxKernelSource, FrozenRegisterAfterGuestResultJoin) {
+  // An optimizer can sink a register extract past a PHI and freeze the low
+  // word before a quotient/remainder pair. Both producers must be checked.
+  for (bool PoisonInput : {false, true}) {
+    llvm::LLVMContext C;
+    llvm::Module M("exchange-join", C);
+    M.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> B(C);
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt32Ty(), {B.getInt64Ty()}, false),
+        llvm::GlobalValue::ExternalLinkage, "exchange", M);
+    auto *Start = llvm::BasicBlock::Create(C, "entry", F);
+    auto *Left = llvm::BasicBlock::Create(C, "left", F);
+    auto *Right = llvm::BasicBlock::Create(C, "right", F);
+    auto *Join = llvm::BasicBlock::Create(C, "join", F);
+    B.SetInsertPoint(Start);
+    B.CreateCondBr(B.CreateIsNull(F->getArg(0)), Left, Right);
+    std::vector<llvm::Type *> Parts(8, B.getInt64Ty());
+    auto *Result = llvm::StructType::get(C, Parts);
+    auto *Signature = llvm::FunctionType::get(Result, Parts, false);
+    B.SetInsertPoint(Join);
+    auto *Merged = B.CreatePHI(Result, 2);
+    for (auto *Block : {Left, Right}) {
+      const auto Plan =
+          x86SystemStateAsm(Block == Left ? Intrinsic::X86GuestVmcall
+                                          : Intrinsic::X86GuestVmmcall,
+                            Arch::X64, 64, NdMemoryAddressSpace::Default);
+      ASSERT_TRUE(Plan);
+      auto *Asm =
+          llvm::InlineAsm::get(Signature, Plan->Text, Plan->Constraints, true);
+      std::vector<llvm::Value *> Args(8, F->getArg(0));
+      if (Block == Right && PoisonInput)
+        Args.back() = llvm::PoisonValue::get(B.getInt64Ty());
+      B.SetInsertPoint(Block);
+      Merged->addIncoming(B.CreateCall(Asm, Args), Block);
+      B.CreateBr(Join);
+    }
+    B.SetInsertPoint(Join);
+    auto *Low = B.CreateTrunc(B.CreateExtractValue(Merged, 2), B.getInt32Ty());
+    auto *Frozen = B.CreateFreeze(Low, "chosen");
+    B.CreateRet(B.CreateUDiv(Frozen, B.getInt32(250)));
+    ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    if (PoisonInput) {
+      EXPECT_THROW(LLVMCEmitter().emit(M, OS, Options), std::runtime_error);
+      continue;
+    }
+    ASSERT_TRUE(LLVMCEmitter().emit(M, OS, Options)) << Text;
+    EXPECT_EQ(llvm::StringRef(Text).count("volatile(\"vmcall\""), 1u) << Text;
+    EXPECT_EQ(llvm::StringRef(Text).count("volatile(\"vmmcall\""), 1u) << Text;
+    EXPECT_NE(Text.find("chosen"), std::string::npos) << Text;
+  }
+}
+
+TEST(X86LinuxKernelSource, SystemEffectsReachBothSourceRoutes) {
+  struct Example {
+    Arch A;
+    std::vector<uint8_t> Bytes;
+    const char *Mnemonic;
+  };
+  for (const auto &E : {
+           Example{Arch::X86, {0xf0, 0x80, 0x08, 1}, "lock or"},
+           Example{Arch::X86, {0x0f, 0xb2, 0x10}, "lssl"},
+           Example{Arch::X86, {0x0f, 0xae, 0x26}, "xsave"},
+           Example{Arch::X86, {0x0f, 0xae, 0x2e}, "xrstor"},
+           Example{Arch::X64, {0x48, 0x0f, 0xae, 0x26}, "xsave64"},
+           Example{Arch::X64, {0x48, 0x0f, 0xae, 0x2e}, "xrstor64"},
+           Example{Arch::X86, {0x0f, 0x01, 0xd1}, "xsetbv"},
+           Example{Arch::X86, {0x0f, 0x01, 0xc8}, "monitor"},
+           Example{Arch::X86, {0x0f, 0x01, 0xc9}, "mwait"},
+           Example{Arch::X64,
+                   {0xf3, 0x0f, 0x01, 0xd9},
+                   "__builtin_ia32_vmgexit_sev"},
+           Example{Arch::X86, {0x0f, 0xae, 0x3e}, "clflush"},
+           Example{Arch::X86, {0x66, 0x0f, 0x38, 0x82, 0x08}, "_invpcid"},
+           Example{Arch::X86, {0x9a, 0, 0, 0, 0, 0x48, 0}, "lcalll"},
+           Example{Arch::X86, {0xff, 0x1e}, "lcalll"},
+           Example{Arch::X64, {0xff, 0x28}, "ljmpl"},
+           Example{Arch::X86, {0x0f, 0x01, 0xe8}, "serialize"},
+           Example{Arch::X64, {0x0f, 0x01, 0xe8}, "serialize"},
+           Example{Arch::X64, {0x0f, 0x77}, "emms"},
+           Example{Arch::X64, {0xf2, 0x0f, 0x01, 0xff}, "pvalidate"},
+           Example{Arch::X64, {0xf3, 0x0f, 0x01, 0xfe}, "rmpadjust"},
+           Example{Arch::X86, {0x0f, 0x01, 0xc1}, "vmcall"},
+           Example{Arch::X64, {0x0f, 0x01, 0xd9}, "vmmcall"},
+       }) {
+    SCOPED_TRACE(E.Mnemonic);
+    std::vector<uint8_t> B;
+    for (uint8_t Reg : {0u, 1u, 2u, 3u, 6u, 7u})
+      B.insert(B.end(), {uint8_t(0xb8 + Reg), uint8_t(Reg + 1), 0, 0, 0});
+    if (E.A == Arch::X64)
+      B.insert(B.end(), {0x41, 0xb8, 9, 0, 0, 0, 0x41, 0xba, 11, 0, 0, 0});
+    const auto Site = Entry + B.size();
+    B.insert(B.end(), E.Bytes.begin(), E.Bytes.end());
+    B.push_back(0xc3);
+    auto I = image(E.A, BinaryFormat::ELF, B);
+    markLinkedKernel(I);
+    for (bool NoOpt : {false, true}) {
+      SCOPED_TRACE(NoOpt);
+      std::string H, L;
+      sourceRoutes(I, NoOpt, Site, E.Mnemonic, &H, &L);
+      for (const auto *C : {&H, &L}) {
+        EXPECT_NE(C->find(E.Mnemonic), std::string::npos) << *C;
+        EXPECT_EQ(C->find("no recovered semantics"), std::string::npos) << *C;
+        if (E.Mnemonic == llvm::StringRef("_invpcid"))
+          EXPECT_NE(C->find("#include <immintrin.h>"), std::string::npos) << *C;
+      }
+    }
+  }
 }
 
 TEST(X86SystemStateSource, EveryOwnedInstructionSurvivesBothSourceRoutes) {

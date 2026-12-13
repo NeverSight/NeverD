@@ -18,6 +18,7 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/object/ELFLayout.h"
 
@@ -214,6 +215,16 @@ bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
     if (Format == BinaryFormat::Raw && AArch64LinuxKernel->embeddedDataAt(Addr))
       return false;
   }
+  // The linked x86 kernel can pack boot-writable state (__ro_after_init)
+  // into an RX load. The file initializer is not its runtime value. Check
+  // the whole query, including storage requested for an entire segment.
+  if (Format == BinaryFormat::ELF && (Arch == Arch::X86 || Arch == Arch::X64) &&
+      !Seg->isWritable() && !Seg->ReadOnlyAfterRelocations &&
+      isLinuxKernelTypeImage(*this))
+    for (const auto &Sec : Sections)
+      if (Sec.isReadable() && Sec.isWritable() && Sec.Size &&
+          Sec.VA < Addr + Width && (Sec.VA >= Addr || Addr - Sec.VA < Sec.Size))
+        return false;
   // PE sections supply the mapping permissions. A contradictory normalized
   // segment cannot erase their write permission without a loader guarantee.
   if (Format == BinaryFormat::COFF && !Seg->ReadOnlyAfterRelocations)

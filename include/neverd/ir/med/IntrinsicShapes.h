@@ -1208,6 +1208,9 @@ x86SystemStateMedShape(const MedOp &Op, Arch TargetArch = Arch::Unknown) {
       !isAddressProvenance(Op.Inputs[1].Provenance) &&
       Op.Inputs[1].ConstVal <= UINT8_MAX)
     Shape.TransactionAbortCode = static_cast<uint8_t>(Op.Inputs[1].ConstVal);
+  if (Shape.ValidId && Op.NumInputs > 1 && Op.Inputs[1].isConst() &&
+      !isAddressProvenance(Op.Inputs[1].Provenance))
+    Shape.FarImmediate = Op.Inputs[1].ConstVal;
   return Shape;
 }
 

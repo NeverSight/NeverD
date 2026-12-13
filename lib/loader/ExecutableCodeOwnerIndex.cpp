@@ -7,6 +7,7 @@
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 
 #include "neverd/loader/BinaryImageModel.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/SortedSearch.h"
 
 #include <algorithm>
@@ -309,8 +310,22 @@ bool BinaryImage::hasExecutableCodeOwnerAt(
   // permission to execute the original mapping. Keep the page flags intact.
   if (Format == BinaryFormat::COFF && isCodeAddress(Normalized))
     return true;
-  if (!Seg->isExecutable())
-    return false;
+  if (!Seg->isExecutable()) {
+    // The x86 kernel linker can put boot/exit instructions in a writable
+    // PT_LOAD. Only the matching file-backed SHF_EXECINSTR section supplies
+    // code ownership, not that segment's neighbouring data or zero fill.
+    if (!isELF() || (Arch != neverd::Arch::X86 && Arch != neverd::Arch::X64))
+      return false;
+    const Section *Sec = getSectionFor(Normalized);
+    if (!Sec || !Sec->isExecutable() || !Sec->isReadable() ||
+        Sec->FileSz != Sec->Size || Sec->VA < Seg->VA ||
+        Sec->FileOff < Seg->FileOff)
+      return false;
+    const uint64_t Offset = Sec->VA - Seg->VA;
+    return Offset == Sec->FileOff - Seg->FileOff && Offset < Seg->FileSz &&
+           Sec->Size <= Seg->FileSz - Offset && Offset < Seg->Size &&
+           Sec->Size <= Seg->Size - Offset && isLinuxKernelTypeImage(*this);
+  }
   if (const ARMCodeRegion *Region = armMappingRegionAt(Normalized);
       Region && Region->Kind == ARMCodeRegionKind::Data)
     return false;

@@ -18,6 +18,7 @@
 #include "X86ScalarSystem.h"
 #include "X86SegmentMemory.h"
 #include "X86SystemRegister.h"
+#include "X86SystemState.h"
 #include "X87NativeState.h"
 
 #include "neverd/Limits.h"
@@ -1245,14 +1246,17 @@ renderMemoryIntrinsic(Arch TheArch, const HighExpr &Call,
   if (isStateSnapshotMemoryIntrinsic(Call.IntrinsicId))
     return renderStateSnapshot(Call, ExprFn);
 
-  // Flat cache-maintenance operands already have portable C intrinsic
-  // spellings.  Leave those to the ordinary call renderer; this path is only
-  // needed when an FS/GS override must remain attached to the memory operand.
+  // The portable intrinsic takes a pointer even when the machine address
+  // was recovered as a numeric carrier. Segment overrides stay on the asm.
   if (Call.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
       (Call.IntrinsicId == Intrinsic::Clflush ||
        Call.IntrinsicId == Intrinsic::Clflushopt ||
-       Call.IntrinsicId == Intrinsic::Clwb))
-    return {};
+       Call.IntrinsicId == Intrinsic::Clwb)) {
+    if (Call.Operands.size() != 1 || !Call.Operands.front())
+      throw std::invalid_argument("invalid x86 cache-line operand");
+    return std::string(intrinsicCName(Call.IntrinsicId)) +
+           "((void *)(uintptr_t)(" + ExprFn(*Call.Operands.front()) + "));\n";
+  }
   // A flat prefetch or MXCSR transfer has an intrinsic too; an FS/GS override
   // keeps the assembly form, which carries the segment.
   if (Call.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
@@ -1538,7 +1542,8 @@ bool x86UsesGnuIntrinsicHeader(Intrinsic Id) {
 }
 
 bool x86MemoryIntrinsicUsesCHeader(Intrinsic Id) {
-  return prefetchHint(Id) || Id == Intrinsic::PrefetchW ||
+  return stateSnapshotCIntrinsic(Id) || prefetchHint(Id) ||
+         Id == Intrinsic::PrefetchW || Id == Intrinsic::X86Invalidate ||
          Id == Intrinsic::Ldmxcsr || Id == Intrinsic::Stmxcsr;
 }
 
@@ -1579,37 +1584,29 @@ std::string renderX86InterruptStatement(
   if (x86UsesImplicitRegisterAsm(Call.IntrinsicId)) {
     // The lifter's operand order, register by register.
     static const char *const Hypercall[] = {"rcx", "rdx", "r8"};
-    static const char *const MonitorRegs[] = {"rax", "rcx", "rdx"};
-    static const char *const MwaitRegs[] = {"rax", "rcx"};
-    static const char *const MwaitxRegs[] = {"rax", "rcx", "rbx"};
-    llvm::ArrayRef<const char *> Regs;
-    switch (Call.IntrinsicId) {
-    case Intrinsic::Vmcall:
-    case Intrinsic::Vmmcall:
-      Regs = Hypercall;
-      break;
-    case Intrinsic::Monitor:
-    case Intrinsic::Monitorx:
-      Regs = MonitorRegs;
-      break;
-    case Intrinsic::Mwait:
-      Regs = MwaitRegs;
-      break;
-    case Intrinsic::Mwaitx:
-      Regs = MwaitxRegs;
-      break;
-    default:
-      break;
+    if (Call.IntrinsicId == Intrinsic::Monitor ||
+        Call.IntrinsicId == Intrinsic::Monitorx ||
+        Call.IntrinsicId == Intrinsic::Mwait ||
+        Call.IntrinsicId == Intrinsic::Mwaitx) {
+      std::vector<std::string> Arguments;
+      for (const auto &Operand : Call.Operands) {
+        if (!Operand)
+          throw std::invalid_argument("missing x86 monitor or wait input");
+        Arguments.push_back(ExprFn(*Operand));
+      }
+      return renderX86MonitorWait(Call.IntrinsicId, TheArch, Arguments);
     }
+    const llvm::ArrayRef<const char *> Regs = Hypercall;
     std::vector<std::pair<const char *, std::string>> Inputs;
     if (Call.IntrinsicId == Intrinsic::Xsetbv) {
       // XCR[ECX] = EDX:EAX, from the selector and the 64-bit value.
       if (Call.Operands.size() != 2 || !Call.Operands[0] || !Call.Operands[1])
         llvm::report_fatal_error("x86 XSETBV has an invalid operand shape");
-      const std::string Value = ExprFn(*Call.Operands[1]);
-      Inputs = {{"rcx", ExprFn(*Call.Operands[0])},
-                {"rax", "(uint32_t)(" + Value + ")"},
-                {"rdx", "(uint32_t)((uint64_t)(" + Value + ") >> 32)"}};
+      return "{ uint64_t __neverd_xcr = (uint64_t)(" +
+             ExprFn(*Call.Operands[1]) + "); " +
+             renderX86Xsetbv(ExprFn(*Call.Operands[0]), "__neverd_xcr",
+                             "__neverd_xcr >> 32") +
+             "}\n";
     } else {
       if (Call.Operands.size() != Regs.size())
         llvm::report_fatal_error(

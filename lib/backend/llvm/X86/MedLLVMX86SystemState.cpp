@@ -95,7 +95,18 @@ llvm::Value *MedLLVMEmitter::emitX86SystemState(const MedOp &Op, Intrinsic Id,
   for (size_t I = 0; I < P->InputBytes.size(); ++I) {
     auto *T = sizeToType(P->InputBytes[I]);
     llvm::Value *V;
-    if (isX86SystemStateAddressArgument(Id, I)) {
+    if (Id == Intrinsic::X86FarCallImmediate32) {
+      if (I < 2) {
+        const uint64_t Far = *Shape.FarImmediate;
+        V = I == 0 ? Builder.getInt16(Far >> 32) : Builder.getInt32(Far);
+      } else {
+        V = getVar(Op.Inputs[I], Builder);
+      }
+    } else if (C.Kind == X86SystemStateKind::GuestCall && I >= 6) {
+      V = getVar(Op.Inputs[7], Builder);
+      if (I == 7)
+        V = Builder.CreateLShr(V, 64);
+    } else if (isX86SystemStateAddressArgument(Id, I)) {
       const auto Space = I == C.MemoryArgument ? Op.MemoryAddressSpace
                                                : NdMemoryAddressSpace::Default;
       const uint16_t AccessBytes =
@@ -157,14 +168,18 @@ llvm::Value *MedLLVMEmitter::emitX86SystemState(const MedOp &Op, Intrinsic Id,
     llvm::Type *Return = Builder.getVoidTy();
     if (P->OutputBytes.size() == 1)
       Return = sizeToType(P->OutputBytes[0]);
-    else if (P->OutputBytes.size() == 2)
-      Return = llvm::StructType::get(
-          *Ctx, {sizeToType(P->OutputBytes[0]), Builder.getInt8Ty()});
+    else if (!P->OutputBytes.empty()) {
+      llvm::SmallVector<llvm::Type *, 8> Results;
+      for (const uint16_t Bytes : P->OutputBytes)
+        Results.push_back(sizeToType(Bytes));
+      Return = llvm::StructType::get(*Ctx, Results);
+    }
     auto *Signature = llvm::FunctionType::get(Return, Types, false);
     auto *Asm = llvm::InlineAsm::get(Signature, P->Text, P->Constraints, true);
     Call = Builder.CreateCall(Asm, Arguments);
   }
-  if (C.Kind == X86SystemStateKind::SecureLaunch) {
+  if (C.Kind == X86SystemStateKind::SecureLaunch ||
+      C.Kind == X86SystemStateKind::FarJump) {
     Call->setDoesNotReturn();
     Call->addFnAttr(llvm::Attribute::Convergent);
     Call->addFnAttr(llvm::Attribute::NoDuplicate);
@@ -174,6 +189,18 @@ llvm::Value *MedLLVMEmitter::emitX86SystemState(const MedOp &Op, Intrinsic Id,
     return nullptr;
   if (P->OutputBytes.size() == 1)
     return Call;
+  if (P->OutputBytes.size() > 2) {
+    auto *Wide = sizeToType(Op.Output.Size);
+    llvm::Value *Result = llvm::ConstantInt::get(Wide, 0);
+    unsigned Shift = 0;
+    for (unsigned I = 0; I < P->OutputBytes.size(); ++I) {
+      auto *Lane = Builder.CreateExtractValue(Call, I);
+      Result = Builder.CreateOr(
+          Result, Builder.CreateShl(Builder.CreateZExt(Lane, Wide), Shift));
+      Shift += 8 * P->OutputBytes[I];
+    }
+    return Result;
+  }
   auto *Value = Builder.CreateExtractValue(Call, 0);
   auto *Flag = Builder.CreateExtractValue(Call, 1);
   if (C.Kind == X86SystemStateKind::AccessRights)

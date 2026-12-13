@@ -314,7 +314,7 @@ void recordConstantCodeSlots(BinaryImage &Img) {
     if (CanReuseOwners && !Owners)
       Owners.emplace(Img);
     if (Img.hasAuthenticatedFunctionEntryAt(Target,
-                                             Owners ? &*Owners : nullptr))
+                                            Owners ? &*Owners : nullptr))
       Img.ConstantCodeSlots.emplace(Slot, Target);
     CanReuseOwners = Img.Arch == Arch::X64;
   }
@@ -616,6 +616,7 @@ void parseNotes(const llvm::object::ELFFile<ELFT> &ELF, const uint8_t *Data,
     return;
   }
 
+  bool SawXenEntry = false;
   for (const auto &PH : *PhdrsOr) {
     if (PH.p_type != PT_NOTE)
       continue;
@@ -643,6 +644,36 @@ void parseNotes(const llvm::object::ELFFile<ELFT> &ELF, const uint8_t *Data,
       if (!NoteNameRef.empty() && NoteNameRef.back() == '\0')
         NoteNameRef = NoteNameRef.drop_back();
 
+      // The Xen PVH entry is physical, not an ELF VA. Only a unique
+      // file-backed executable load and a single note can select code32.
+      constexpr uint32_t XenPhys32Entry = 18;
+      if ((Img.Arch == Arch::X64 || Img.Arch == Arch::X86) && Img.ELFMetadata &&
+          NoteNameRef == "Xen" && NH.Type == XenPhys32Entry) {
+        auto &Entry = Img.ELFMetadata->XenPhysical32Entry;
+        Entry.reset();
+        if (!SawXenEntry && (NH.DescSz == 4 || NH.DescSz == 8)) {
+          const uint8_t *Desc = P + sizeof(ELFNoteHeader) + NameAlign;
+          const uint64_t PA =
+              NH.DescSz == 4
+                  ? llvm::support::endian::read32<ELFT::Endianness>(Desc)
+                  : llvm::support::endian::read64<ELFT::Endianness>(Desc);
+          for (const auto &Load : *PhdrsOr) {
+            if (Load.p_type != PT_LOAD || !(Load.p_flags & PF_X) ||
+                PA > UINT32_MAX || PA < Load.p_paddr ||
+                PA - Load.p_paddr >= Load.p_filesz)
+              continue;
+            const uint64_t Offset = PA - Load.p_paddr;
+            if (Entry || Offset > InvalidVA - Load.p_vaddr ||
+                !Img.isCodeAddress(Load.p_vaddr + Offset)) {
+              Entry.reset();
+              break;
+            }
+            Entry = ELFImageMetadata::XenEntry{Load.p_vaddr + Offset,
+                                               static_cast<uint32_t>(PA)};
+          }
+        }
+        SawXenEntry = true;
+      }
       if (NoteNameRef == elf_notes::GnuOwner &&
           NH.Type == elf_notes::GnuBuildId && NH.DescSz > 0) {
         const uint8_t *Desc =

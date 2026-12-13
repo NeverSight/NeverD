@@ -136,7 +136,13 @@ bool liftSystem(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
       // RAX destination on a void fence would shadow a live RAX (mirrors the
       // ARM `dmb` self-loop bug) with the op's never-assigned, zero-defaulted
       // output.
-      LOp.Output = Writes.empty() ? NdVar() : NdVar::reg(x86reg::RAX, 8);
+      // The carrier is a register, not the combined width of the
+      // results below. On i386 an eight-byte EAX would be evidence for
+      // an unrelated EDX:EAX integer return, even on scalar exits.
+      LOp.Output =
+          Writes.empty()
+              ? NdVar()
+              : NdVar::reg(x86reg::RAX, L.targetArch() == Arch::X64 ? 8 : 4);
       LOp.addInput(NdVar::cst(static_cast<uint64_t>(Id), 2));
       for (auto &V : ExtraInputs)
         LOp.addInput(V);
@@ -223,8 +229,10 @@ bool liftSystem(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
         S.emitVoidIntrinsic(Intrinsic::IntN, {NdVar::cst(Vector, 1),
                                               NdVar::reg(x86reg::RCX, 4)});
       } else {
-        S.emitIntrinsic(Intrinsic::IntN, NdVar::reg(x86reg::RAX, 8),
-                        {NdVar::cst(Vector, 1)});
+        S.emitIntrinsic(
+            Intrinsic::IntN,
+            NdVar::reg(x86reg::RAX, L.targetArch() == Arch::X64 ? 8 : 4),
+            {NdVar::cst(Vector, 1)});
       }
     } else {
       S.emitIntrinsic(Intrinsic::IntN);

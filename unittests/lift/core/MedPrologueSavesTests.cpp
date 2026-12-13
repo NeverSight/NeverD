@@ -3858,6 +3858,31 @@ TEST(SourceCallReturnReads, PhysicalPushOverwritesAnUnavailablePrivateSpill) {
     }
 }
 
+TEST(SourceCallReturnReads, EarlyCallDoesNotOverwriteAFutureSpill) {
+  for (bool ReadPC : {false, true}) {
+    auto Func = observedCallSlot();
+    auto Image = callSlotImage();
+    Image.Bits = Bitness::Bits64;
+    auto &Ops = Func.Blocks.front().Ops;
+    Ops[3].Inputs[1] = MedVar::makeUnspecified(8, Arch::X64);
+    // call; [read PC;] store incoming state to the same slot; return
+    std::rotate(Ops.begin() + 3, Ops.begin() + 4, Ops.begin() + 6);
+    if (!ReadPC) {
+      Ops.erase(Ops.begin() + 4);
+      Ops.back().Inputs[0] = MedVar::makeConst(7, 8);
+    }
+    std::string Error;
+    ASSERT_TRUE(preserveSourceCallReturnWrites(Func, Image, Error)) << Error;
+    ASSERT_EQ(Ops.size(), ReadPC ? 9u : 6u);
+    if (ReadPC) {
+      EXPECT_EQ(Ops[4].Opcode, NdOp::STORE);
+      EXPECT_EQ(Ops[4].Inputs[1].ConstVal, 0x100du);
+    }
+    EXPECT_EQ(Ops[ReadPC ? 5 : 3].Opcode, NdOp::CALL);
+    EXPECT_TRUE(validateSourceCallReturnReads(Func, Image, Error)) << Error;
+  }
+}
+
 TEST(SourceCallReturnReads, AReadBeforeThePhysicalPushStillObservesTheSpill) {
   auto Func = observedCallSlot();
   auto Image = callSlotImage();

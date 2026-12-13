@@ -26,6 +26,7 @@
 #ifndef NEVERD_LIFT_X86_X86LIFTDETAIL_H
 #define NEVERD_LIFT_X86_X86LIFTDETAIL_H
 
+#include "neverd/ir/intrinsics/X86/X86SegmentRegisters.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/support/X86/X86Addressing.h"
 
@@ -37,6 +38,13 @@ namespace neverd {
 //===----------------------------------------------------------------------===//
 // Helpers shared by more than one handler translation unit
 //===----------------------------------------------------------------------===//
+
+std::optional<X86SegmentRegister> segmentRegister(const cs_x86_op &Op);
+
+/// One guest/firmware exchange owns all register results, including carry
+/// from a returning BIOS call. The far pointer remains a memory operand.
+void liftX86GuestExchange(X86Lifter::LiftState &S, Intrinsic Id, Arch Target,
+                          const cs_x86_op *FarPointer = nullptr);
 
 /// Element size (bytes) of a MOVS/STOS/LODS/SCAS/CMPS variant.
 /// Defined in X86LiftString.cpp.

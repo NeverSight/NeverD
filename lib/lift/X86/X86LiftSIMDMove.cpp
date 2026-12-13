@@ -1003,6 +1003,10 @@ bool liftSIMDMove(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
            NdVar::cst(0, 8), NdVar::cst(0, 8), NdVar::cst(S.Addr, 8)});
       break;
     }
+    if (L.isLinuxKernel() && Insn->id == X86_INS_EMMS) {
+      S.emitVoidIntrinsic(Intrinsic::X86Emms);
+      break;
+    }
     throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
 
   default:

@@ -47,6 +47,7 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
   // AArch64 exception return transfer control to a named frame or register
   // and never resume in the lifted function.  This grants no source ABI or
   // memory contract; it only records that control leaves here.
+  case Intrinsic::X86FarJump32:
   case Intrinsic::Retf:
   case Intrinsic::Iret:
   case Intrinsic::Sysretq:

@@ -33,6 +33,11 @@ struct Pipeline::LLVMEmissionResult {
 
 namespace pipeline_detail {
 
+/// A source unit needs the same storage coordinates in serial and sharded
+/// emission, even when no individual function needed analysis recovery.
+bool needsOriginalImageStorage(const BinaryImage &Img,
+                               const std::vector<MedFunc> &Funcs);
+
 struct LLVMShardPlan {
   unsigned NumShards = 1;
   std::vector<unsigned> ShardOf;

@@ -17,6 +17,8 @@
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/lift/X86/X86Lifter.h"
+#include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include "capstone/capstone.h"
@@ -125,6 +127,9 @@ va_t Decoder::directX86CallTarget(llvm::ArrayRef<uint8_t> Bytes,
 void Decoder::configureX86For(const BinaryImage &Img) {
   if (!X86)
     return;
+  X86Code32.reset();
+  X86Code32Start = X86Code64Start = InvalidVA;
+  X86->setLinuxKernel(Img.isELF() && isLinuxKernelTypeImage(Img));
   // A PE image runs on Windows, whose system service convention an x64
   // SYSCALL follows.
   X86->setSyscallConvention(Img.abiFormat() == BinaryFormat::COFF
@@ -134,6 +139,66 @@ void Decoder::configureX86For(const BinaryImage &Img) {
   // calls, and so who owns the x87 register stack.
   X86->setX87ContextOwnership(
       x87ContextOwnsStack(Img.Arch, Img.abiFormat(), Img.X87ContextOverride));
+
+  if (!X86->isLinuxKernel() || !Img.ELFMetadata->XenPhysical32Entry)
+    return;
+  const auto Entry = *Img.ELFMetadata->XenPhysical32Entry;
+  const auto *Sec = Img.getSectionFor(Entry.VirtualAddress);
+  if (!Sec || !Sec->isExecutable() || Sec->Size != Sec->FileSz ||
+      Sec->Size > InvalidVA - Sec->VA)
+    return;
+  const Segment *Load = Img.getSegmentFor(Entry.VirtualAddress);
+  const uint64_t Prefix = Entry.VirtualAddress - Sec->VA;
+  if (!Load || Sec->VA < Load->VA || Sec->FileOff < Load->FileOff ||
+      Sec->VA - Load->VA != Sec->FileOff - Load->FileOff ||
+      Sec->Size > Load->FileSz ||
+      Sec->VA - Load->VA > Load->FileSz - Sec->Size ||
+      Prefix > Entry.PhysicalAddress)
+    return;
+  const uint32_t TextPA = Entry.PhysicalAddress - Prefix;
+  if (TargetArch == Arch::X86) {
+    // Paging transitions can address the same linked text by PA or VA.
+    X86->setKernelText(Sec->VA, TextPA, Sec->Size, Img.Arch);
+    return;
+  }
+  // Prove the mode boundary by decoding a straight-line code32 prefix.
+  // Its first control transfer must reload CS at the physical next PC.
+  // Never search arbitrary long-mode bytes for an EA opcode.
+  auto Compat = std::make_unique<Decoder>();
+  if (!Compat->init(Arch::X86))
+    return;
+  const va_t End = Sec->VA + Sec->Size;
+  for (va_t PC = Entry.VirtualAddress; PC < End;) {
+    const size_t N = std::min<uint64_t>(x86::kMaxInstructionLen, End - PC);
+    const auto *Bytes = Img.readVA(PC, N);
+    DecodedInsn I;
+    if (!Bytes || Compat->decodeOne(Bytes, N, PC, I) <= 0)
+      return;
+    PC += I.Size;
+    if (I.Id == X86_INS_LJMP) {
+      const auto Offset = PC - Entry.VirtualAddress;
+      if (I.Size != 7 || Bytes[0] != 0xea || PC >= End ||
+          Offset > UINT32_MAX - Entry.PhysicalAddress ||
+          readLE<uint32_t>(Bytes + 1) != Entry.PhysicalAddress + Offset ||
+          !(readLE<uint16_t>(Bytes + 5) & ~7u))
+        return;
+      Compat->setStrict(Strict);
+      Compat->setDetail(Detail);
+      Compat->setText(Text);
+      Compat->X86->setLinuxKernel(true);
+      Compat->X86->setKernelText(Sec->VA, TextPA, Sec->Size, Img.Arch);
+      X86Code32Start = Entry.VirtualAddress;
+      X86Code64Start = PC;
+      X86Code32 = std::move(Compat);
+      return;
+    }
+    const auto &Detail = *I.Raw->detail;
+    for (unsigned J = 0; J < Detail.groups_count; ++J)
+      if (Detail.groups[J] >= CS_GRP_JUMP && Detail.groups[J] <= CS_GRP_IRET)
+        return;
+    if (X86Lifter::isFunctionTerminator(I.Raw))
+      return;
+  }
 }
 
 void Decoder::setX87ContextOwnership(bool Owned) {
