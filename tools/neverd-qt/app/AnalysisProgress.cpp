@@ -315,6 +315,9 @@ AnalysisIndicator::AnalysisIndicator(AnalysisProgress &progress,
   strip_ = new ProgressStrip(this);
   strip_->setMaximumWidth(config::kAnalysisProgressStripWidth);
   strip_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+  idle_ = new QFrame(this);
+  idle_->setObjectName(QStringLiteral("analysisIdle"));
+  layout->addWidget(idle_, 0, Qt::AlignVCenter);
   label_ = new QLabel(this);
   measure_ = new QLabel(this);
   measure_->hide();
@@ -343,6 +346,7 @@ void AnalysisIndicator::changeEvent(QEvent *event) {
   // The language, the font and the style change the texts' widths; they reach
   // the texts one widget at a time, so measure once all have.
   if (event->type() == QEvent::LanguageChange ||
+      event->type() == QEvent::LayoutDirectionChange ||
       event->type() == QEvent::FontChange ||
       event->type() == QEvent::StyleChange)
     QMetaObject::invokeMethod(
@@ -371,9 +375,11 @@ int AnalysisIndicator::busyWidth() {
 void AnalysisIndicator::refresh() {
   const auto stage = progress_.stage();
   const bool busy = stage != AnalysisProgress::Stage::Idle;
-  // Idle, the text keeps the place it has beside the other status texts.
-  layout()->setContentsMargins(busy ? config::kAnalysisProgressStripMargin : 0,
-                               0, 0, 0);
+  // The idle dot and progress strip share the leading inset.
+  const int inset = config::kAnalysisProgressStripMargin;
+  layout()->setContentsMargins(isRightToLeft() ? 0 : inset, 0,
+                               isRightToLeft() ? inset : 0, 0);
+  idle_->setVisible(!busy);
   strip_->setVisible(busy);
   strip_->setFraction(progress_.fraction());
   label_->setText(progress_.statusText());

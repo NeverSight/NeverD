@@ -503,8 +503,10 @@ private:
   AnalysisProgress *progress_ = nullptr;
   AnalysisIndicator *analysisIndicator_ = nullptr;
   LoadProgressCard *loadCard_ = nullptr;
-  QLabel *directionLabel_ = nullptr, *diskLabel_ = nullptr,
-         *fileLabel_ = nullptr;
+  class StatusLabel;
+  StatusLabel *directionLabel_ = nullptr;
+  StatusLabel *diskLabel_ = nullptr;
+  StatusLabel *fileLabel_ = nullptr;
   QMenu *recentMenu_ = nullptr;
   QMenu *windowsMenu_ = nullptr;
   QString layoutPath_;

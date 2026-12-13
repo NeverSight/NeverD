@@ -4362,8 +4362,12 @@ Target %1</source>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>لغة سطر الأوامر: تعبيرات NeverD وأوامره. اكتب help لعرض القائمة.</translation>
+        <source>Show command help</source>
+        <translation>عرض تعليمات الأوامر</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>مسح المخرجات</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

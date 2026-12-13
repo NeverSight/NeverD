@@ -775,7 +775,8 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
           JT.SlotTableInCode = Read->second.Base;
         for (va_t Target : JT.Targets)
           JT.CaseLabels.push_back(static_cast<int32_t>(
-              static_cast<uint32_t>(Target - Read->second.Base)));
+              static_cast<uint32_t>(Target - Read->second.Base) /
+              Read->second.Scale));
         Func.ValueDispatches.push_back(std::move(JT));
         continue;
       }

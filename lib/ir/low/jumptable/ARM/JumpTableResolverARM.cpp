@@ -34,7 +34,8 @@ namespace neverd {
 
 bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
                                    const InsnRecord &Rec, JumpTableInfo &Info,
-                                   size_t *CandidateEvidenceBudget) const {
+                                   size_t *CandidateEvidenceBudget,
+                                   bool InlinePCOnly) const {
   if (Img.Arch != Arch::ARM)
     return false;
 
@@ -116,8 +117,9 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
   const bool UsesThumbPC = Rec.Mode == InstructionMode::Thumb &&
                            TargetBase.isReg() &&
                            TargetBase.Offset == armreg::PC;
-  if (!PCBase || (!UsesThumbPC &&
-                  !Img.hasExecutableCodeOwnerAt(*PCBase, ExecutableCodeOwners)))
+  if ((InlinePCOnly && !UsesThumbPC) || !PCBase ||
+      (!UsesThumbPC &&
+       !Img.hasExecutableCodeOwnerAt(*PCBase, ExecutableCodeOwners)))
     return false;
 
   int LoadIdx = -1;
@@ -172,6 +174,10 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
           scaledIndexReg(Ops, AddrAddIdx - 1, V, &Candidate[Side].Value,
                          &Candidate[Side].UseAddr, &Candidate[Side].UseSeq);
     }
+    // For a dispatch by value, both bases must be the instruction's PC.
+    // No reaching register constant or index domain is needed in this case.
+    if (InlinePCOnly && Candidate[Side].Reg != armreg::PC)
+      continue;
     if (Candidate[Side].Reg != InvalidVA) {
       bool Complete = true;
       // Either ADD input may be the selector. A lexical scalar from a sibling

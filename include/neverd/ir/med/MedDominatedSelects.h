@@ -39,7 +39,10 @@ bool foldDominatedSelects(MedFunc &Func);
 /// arm goes too, where no call, return or intrinsic after it could read the
 /// register before every way on writes it. For an ARM argument register the
 /// proof follows copies, pure operations and successor PHIs on each feasible
-/// path. An unused entry copy can then be removed before ABI discovery.
+/// path. A guarded load can follow an earlier selection, or another
+/// guarded load, with no intervening SELECT. The same proof can discard
+/// a skipped selection's old ARM register value while retaining its other
+/// users. An unused entry copy can then be removed before ABI discovery.
 /// Requires SSA and returns whether any arm was replaced.
 bool foldUnobservedPhiArms(MedFunc &Func);
 

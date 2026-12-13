@@ -1047,6 +1047,24 @@ names with ampersands and slashes: keep the original name for lookup, elide
 only the visible label and never turn a name into a file path. Confirm
 replacement and deletion with Cancel as the default.
 
+### Output and the bottom status bar
+
+- Keep the command line one row wide and inset it from the pane. Its fill is
+  enough at rest; keep the focus outline and the high-contrast outline. The
+  terminal and **NeverD** open command help; **Clear output** belongs at the
+  opposite end. Neither command changes the draft or history.
+- Keep ordinary text in the code font, echoed commands in the navigation
+  tone and diagnostics in the warning and error tones. Put the triangle or
+  cross in a fixed margin, not in the string. A multiline diagnostic keeps
+  its color through a theme switch but gets just one marker. In RTL, align
+  even Latin lines with the mirrored markers without changing the reading
+  order of the text. Check copying, horizontal scrolling and a cleared log.
+- Keep the status bar neutral. A small idle dot gives way to the existing
+  progress strip; never show both. Pair each glyph and caption in one status
+  item so temporary messages hide both. The file summary remains permanent:
+  shorten its middle before squeezing other labels, keep its full text
+  available, and check that the glyph moves to the leading side in RTL.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should

@@ -2141,12 +2141,14 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
         Carrier && Ctx.numOperands(E) > 3 && Ctx.op(Folded) == SymOp::And &&
         Ctx.numOperands(Folded) == 2 && Ctx.operand(Folded, 1) == Carrier &&
         !Budget.canConsume(2 * size_t(llvm::APInt::getNumWords(Ctx.width(E))));
-    if (WalkAnd)
-      View = {Carrier, Ctx.operand(Folded, 0), {}, {}, {}};
-    // A proved signed mask has just one nonliteral input. A bounded request
-    // can refine that word directly without searching its literal coefficients.
+    if (WalkAnd) {
+      View.Bias = {};
+      View.Fields.assign(1, {Ctx.operand(Folded, 0), {}, {}});
+    }
+    // All retained fields depend on one word. Under a bounded request,
+    // refine it once instead of searching the literal masks and scales.
     const bool WalkCarrier =
-        WalkAnd || (View.NegativeBits && !Budget.unlimited());
+        WalkAnd || (!Budget.unlimited() && !View.Fields.empty());
     const auto Finished =
         run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;

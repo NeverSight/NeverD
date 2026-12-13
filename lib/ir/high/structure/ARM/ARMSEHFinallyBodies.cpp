@@ -55,16 +55,6 @@ public:
       if (Parent.FrameSize <= 0 && Parent.FrameHeadroom <= 0)
         return nullptr;
       Full = HighExpr::makeVar(SP, NdType::makeInt(Width, false));
-      if (Value.Offset) {
-        const bool Below = Value.Offset < 0;
-        const uint64_t Magnitude = Below
-                                       ? 0 - static_cast<uint64_t>(Value.Offset)
-                                       : static_cast<uint64_t>(Value.Offset);
-        Full = HighExpr::makeBinop(
-            Below ? NdOp::INT_SUB : NdOp::INT_ADD, Full,
-            HighExpr::makeConst(Magnitude, Width,
-                                ConstantAddressProvenance::Scalar));
-      }
       break;
     }
     case SEHFuncletRegisterValue::Kind::EntryRegister:
@@ -85,6 +75,19 @@ public:
       Full = HighExpr::makeConst(Value.Value, Width, Value.Provenance,
                                  Value.AddressOwnerVA);
       break;
+    }
+    if (Value.ValueKind == SEHFuncletRegisterValue::Kind::EntryStackOffset ||
+        Value.ValueKind == SEHFuncletRegisterValue::Kind::EntryArgument) {
+      if (Value.Offset) {
+        const bool Below = Value.Offset < 0;
+        const uint64_t Magnitude = Below
+                                       ? 0 - static_cast<uint64_t>(Value.Offset)
+                                       : static_cast<uint64_t>(Value.Offset);
+        Full = HighExpr::makeBinop(
+            Below ? NdOp::INT_SUB : NdOp::INT_ADD, Full,
+            HighExpr::makeConst(Magnitude, Width,
+                                ConstantAddressProvenance::Scalar));
+      }
     }
     const uint16_t Size = Read->Var.Size;
     if (Size == Width) {
@@ -264,9 +267,20 @@ private:
         Arguments.Registers.size() <= static_cast<size_t>(MaxParam) ||
         Handler.Params.size() > Arguments.Registers.size())
       return std::nullopt;
-    for (size_t I = 0; I < Handler.Params.size(); ++I)
-      if (Handler.Params[I].RegOff != Arguments.Registers[I])
+    for (size_t I = 0; I < Handler.Params.size(); ++I) {
+      const uint64_t Reg = Handler.Params[I].RegOff;
+      if (Reg == Arguments.Registers[I])
+        continue;
+      // A standalone nested ARM finally can take the inherited GPR in
+      // place of an unused establisher frame in its source signature.
+      const auto Held = Registers.find(Reg);
+      if (TargetArch != Arch::ARM || !UnwindTargets || I != 1 ||
+          !TRI.isCalleeSaveReg(Reg) || Held == Registers.end() ||
+          Held->second.ValueKind !=
+              SEHFuncletRegisterValue::Kind::EntryArgument)
         return std::nullopt;
+      Frame = Held->second;
+    }
     std::vector<HighStmt> Body = cloneStmts(Handler.Body);
     if (UnwindTargets) {
       jumpLocalUnwinds(Body, *UnwindTargets, TargetArch);

@@ -7,13 +7,13 @@ add_neverd_component_library(NeverDPipeline
   evidence/ConstantStores.cpp
   Pipeline.cpp
   PipelineAnalysis.cpp
+  PipelineKeptReturnRegister.cpp
   X86/X64ContinuationEnvironment.cpp
   X86/X64ContinuationExport.cpp
   X86/X86LegacySourceExport.cpp
   X86/X64ContinuationSchedule.cpp
   X86/X64FunctionContext.cpp
   X86/X64DirectBranchSites.cpp
-  X86/X64KeptReturnRegister.cpp
   X86/X64FunctionCalls.cpp
   X86/X64FunctionCallSites.cpp
   X86/X64FunctionCallHandlers.cpp

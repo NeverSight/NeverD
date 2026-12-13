@@ -141,6 +141,16 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     llvm::ArrayRef<uint64_t> Regs, const BinaryImage *Image,
     const std::map<va_t, const LowFunc *> *Bodies);
 
+/// Express proven ARM32 SEH callback register inputs through the runtime's
+/// EstablisherFrame parameter, only in source projections.
+void bindARMSourceHandlerFrames(const BinaryImage &Image,
+                                std::vector<MedFunc> &Funcs);
+
+/// Name the inherited GPRs read by standalone Microsoft funclets,
+/// after ordinary call arguments have been recovered for source output.
+void exposeARMHandlerInputs(const BinaryImage &Image,
+                            std::vector<MedFunc> &Funcs);
+
 /// Remove the store of a prologue's `push ecx` that only makes room for a local
 /// the function writes before it reads, and the register's live-in if nothing
 /// else reads it: it is no parameter.  i386 only.

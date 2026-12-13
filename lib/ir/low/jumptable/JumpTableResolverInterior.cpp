@@ -23,6 +23,7 @@
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/MachO/FunctionBody.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -406,6 +407,7 @@ struct TableReadValue {
   /// The LOAD that read the slot, for Slot, ExtendedSlot and RelativeTarget.
   va_t SlotReadAddr = InvalidVA;
   int SlotReadSeq = -1;
+  uint32_t Scale = 1;
 };
 
 using TableReadKey = std::pair<bool, uint64_t>;
@@ -730,20 +732,21 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   // again.  A label must be one: a slot past the table's end that happens to
   // point into the function must not start a second decode stream inside an
   // instruction.
-  // A table kept in the function's own bytes ends the decode at its address:
-  // its labels are instructions before it, and the last of them must end
-  // exactly where it starts.
-  std::map<va_t, std::optional<std::set<va_t>>> Sweeps;
-  auto LinearStarts = [&](va_t End, bool ExactEnd) -> const std::set<va_t> * {
-    auto [Sweep, Fresh] = Sweeps.try_emplace(End);
+  // An inline x64 table ends the decode at its address. An inline Thumb
+  // table precedes its labels, so decode the following mapped code interval.
+  std::map<std::pair<va_t, va_t>, std::optional<std::set<va_t>>> Sweeps;
+  auto LinearStarts = [&](va_t Start, va_t End,
+                          bool ExactEnd) -> const std::set<va_t> * {
+    auto [Sweep, Fresh] = Sweeps.try_emplace(std::make_pair(Start, End));
     std::optional<std::set<va_t>> &Starts = Sweep->second;
     if (Fresh) {
       Decoder Scan;
-      if (!Scan.init(Img))
+      if (!Scan.init(Img) ||
+          (ARM && !Scan.selectMode(Img, Start, InstructionMode::Thumb)))
         return nullptr;
       Scan.setDetail(false);
       std::set<va_t> Found;
-      va_t Cur = CurrentFuncRange->first;
+      va_t Cur = Start;
       while (Cur < End) {
         if (Found.size() >= limits::kMaxOwnLabelTableSweepInstructions)
           return nullptr;
@@ -765,9 +768,10 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     }
     if (!Starts)
       return nullptr;
-    for (auto It = Insns.lower_bound(CurrentFuncRange->first);
+    for (auto It = Insns.lower_bound(Start);
          It != Insns.end() && It->first < End; ++It)
-      if (!Starts->count(It->first)) {
+      if (!Starts->count(It->first) ||
+          (ARM && It->second.Mode != InstructionMode::Thumb)) {
         Starts.reset();
         return nullptr;
       }
@@ -808,6 +812,25 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   using EntryState = std::vector<std::map<uint64_t, uint64_t>>;
   auto ReadTarget =
       [&](size_t B, const EntryState &Entry) -> std::optional<TableReadValue> {
+    if (ARM) {
+      const InsnRecord &Rec = Insns.at(Func.Blocks[B].Ops.back().Addr);
+      if (Rec.Mode == InstructionMode::Thumb) {
+        JumpTableInfo Table;
+        if (!Rec.IsTableBranch ||
+            Rec.TargetMode != LowInstructionTargetMode::Preserve ||
+            !tryARMTableBranch(Img, Rec, Table, nullptr,
+                               /*InlinePCOnly=*/true) ||
+            Table.BaseAddr != Table.TargetBase ||
+            Table.TableLoadAddr != Rec.Addr)
+          return std::nullopt;
+        return TableReadValue{TableReadValue::RelativeTarget,
+                              Table.BaseAddr,
+                              Table.EntrySize,
+                              Table.TableLoadAddr,
+                              Table.TableLoadSeq,
+                              Table.EntryScale};
+      }
+    }
     std::vector<size_t> Chain{B};
     while (!ARM && Chain.size() <= limits::kMaxOwnLabelTableReadBlocks) {
       const LowBlock &Into = Func.Blocks[Chain.back()];
@@ -851,7 +874,9 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         const auto Target = ReadTarget(B, Entry);
         if (Target && Target->Value == Read->second.Base &&
             Target->SlotReadAddr == Read->second.Slot.Addr &&
-            Target->SlotReadSeq == Read->second.Slot.Seq)
+            Target->SlotReadSeq == Read->second.Slot.Seq &&
+            Target->Bytes == Read->second.Slot.ExpectedSize &&
+            Target->Scale == Read->second.Scale)
           continue;
         InsnRecord &Rec = Insns.at(Address);
         Rec.JumpTableTargets.clear();
@@ -905,22 +930,26 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       const bool InCode = Holder && Holder->isExecutable();
       if (!Holder || Holder->isWritable())
         continue;
-      // In A32 the branch immediately precedes a mapped data interval.
-      // It bounds the words to inspect, never the runtime index. Dispatch
+      // In ARM and Thumb the branch immediately precedes a mapped data
+      // interval. It bounds the slots to inspect, never the index. Dispatch
       // on the actual loaded displacement and trap on an unknown value.
       const ARMCodeRegion *Mapping =
           ARM ? Img.armMappingRegionAt(Base) : nullptr;
+      const bool Thumb = ARM && Rec.Mode == InstructionMode::Thumb;
+      const uint64_t SlotBytes = Thumb ? Target->Bytes : sizeof(int32_t);
       if (ARM) {
-        if (!InCode || Rec.Mode != InstructionMode::ARM ||
-            Rec.TargetMode != LowInstructionTargetMode::FromTargetBit0 ||
-            Target->SlotReadAddr + sizeof(uint32_t) != Address ||
-            Base != Address + Rec.Size || !Mapping || Mapping->Start != Base ||
+        if (!Thumb &&
+            (Rec.Mode != InstructionMode::ARM ||
+             Rec.TargetMode != LowInstructionTargetMode::FromTargetBit0 ||
+             Target->SlotReadAddr + sizeof(uint32_t) != Address))
+          continue;
+        if (!InCode || Base != Address + Rec.Size || !Mapping ||
+            Mapping->Start != Base ||
             Mapping->Kind != ARMCodeRegionKind::Data ||
             Mapping->End > AuthoritativeCurrentFuncRange->second ||
             Mapping->End > CurrentFuncRange->second || Mapping->End <= Base ||
-            (Mapping->End - Base) % sizeof(uint32_t) ||
-            (Mapping->End - Base) / sizeof(uint32_t) >
-                limits::kMaxJumpTableEntries)
+            (Mapping->End - Base) % SlotBytes ||
+            (Mapping->End - Base) / SlotBytes > limits::kMaxJumpTableEntries)
           continue;
       } else if (InCode) {
         if (Base <= CurrentFuncRange->first || Base >= CurrentFuncRange->second)
@@ -934,21 +963,37 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
         OwnTableBaseCodeRefs.insert(Base);
       }
       const std::set<va_t> *Lines = nullptr;
-      if (ARM) {
-        // The mapping and ISA alignment below identify instruction starts.
+      if (Thumb) {
+        const auto *Code = Img.armMappingRegionAt(Mapping->End);
+        if (!Code || Code->Start != Mapping->End ||
+            Code->Kind != ARMCodeRegionKind::Thumb ||
+            Img.getSectionFor(Mapping->End - 1) != Holder ||
+            hasRelocationProvenanceIn(Img, Base, Mapping->End) ||
+            Img.hasUnappliedCodeRelocation(Base, Mapping->End - Base))
+          continue;
+        const va_t End =
+            std::min({Code->End, AuthoritativeCurrentFuncRange->second,
+                      CurrentFuncRange->second});
+        Lines = LinearStarts(Code->Start, End, /*ExactEnd=*/true);
+        if (!Lines)
+          continue;
+      } else if (ARM) {
+        // The mapping and ISA alignment below identify A32 instruction starts.
       } else if (InCode) {
         // The code ends where the function's first such table starts: its
         // tables follow its last instruction, one after another.
         const va_t CodeEnd =
             *OwnTableBaseCodeRefs.upper_bound(CurrentFuncRange->first);
-        Lines = LinearStarts(CodeEnd, /*ExactEnd=*/true);
+        Lines =
+            LinearStarts(CurrentFuncRange->first, CodeEnd, /*ExactEnd=*/true);
         if (!Lines)
           continue;
       } else {
         if (!Checked) {
           Checked = true;
-          WholeLines = LinearStarts(CurrentFuncRange->second,
-                                    /*ExactEnd=*/false);
+          WholeLines =
+              LinearStarts(CurrentFuncRange->first, CurrentFuncRange->second,
+                           /*ExactEnd=*/false);
         }
         if (!WholeLines)
           return Recovered;
@@ -959,38 +1004,50 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       // else ends it.
       std::vector<va_t> Targets;
       std::set<va_t> Distinct;
-      for (uint64_t Slot = 0; Slot < limits::kMaxJumpTableEntries; ++Slot) {
-        if (Slot * sizeof(int32_t) > InvalidVA - sizeof(int32_t) - Base)
+      uint64_t Slot = 0;
+      for (; Slot < limits::kMaxJumpTableEntries; ++Slot) {
+        if ((Slot + 1) * SlotBytes > InvalidVA - Base)
           break;
-        const va_t At = Base + Slot * sizeof(int32_t);
-        if (ARM && (At >= Mapping->End || Img.hasRelocationProvenanceAt(At)))
+        const va_t At = Base + Slot * SlotBytes;
+        if (ARM && (At >= Mapping->End ||
+                    (!Thumb && Img.hasRelocationProvenanceAt(At))))
           break;
         if (Img.getSectionFor(At) != Holder ||
             Img.hasRuntimeCallablePointerSlotAt(At))
           break;
         // In the code a slot stays inside this function, past every
         // instruction recursive descent decoded.
-        if (InCode && (At + sizeof(int32_t) > CurrentFuncRange->second ||
-                       OverlapsInstruction(At, sizeof(int32_t))))
+        if (InCode && (At + SlotBytes > CurrentFuncRange->second ||
+                       OverlapsInstruction(At, SlotBytes)))
           break;
-        const uint8_t *Bytes = Img.readVA(At, sizeof(int32_t));
+        const uint8_t *Bytes = Img.readVA(At, SlotBytes);
         if (!Bytes)
           break;
-        int32_t Offset = 0;
-        std::memcpy(&Offset, Bytes, sizeof(Offset));
-        const va_t Label =
-            Base + static_cast<uint64_t>(static_cast<int64_t>(Offset));
-        if (ARM ? (Label % sizeof(uint32_t) ||
-                   Img.instructionModeAt(Label) != InstructionMode::ARM ||
-                   Label >= AuthoritativeCurrentFuncRange->second)
-                : !Lines->count(Label))
+        // TBB/TBH zero-extend the slot and scale it in halfwords. Repeated
+        // targets share one case for the same loaded number.
+        int64_t Offset;
+        if (Thumb) {
+          const uint32_t Raw =
+              SlotBytes == 1 ? *Bytes : readLE<uint16_t>(Bytes);
+          Offset = Raw * Target->Scale;
+        } else {
+          Offset = readLE<int32_t>(Bytes);
+        }
+        const va_t Label = Base + static_cast<va_t>(Offset);
+        if (Lines && !Lines->count(Label))
+          break;
+        if (ARM && ((!Thumb && Label % sizeof(uint32_t)) ||
+                    Img.instructionModeAt(Label) != Rec.Mode ||
+                    Label >= AuthoritativeCurrentFuncRange->second))
           break;
         if (!isOwnedInteriorTarget(Img, Label))
           break;
         if (Distinct.insert(Label).second)
           Targets.push_back(Label);
       }
-      if (Targets.empty())
+      // No prefix recovery for compact tables. Even one halfword landing
+      // inside a wide instruction invalidates this interpretation.
+      if (Targets.empty() || (Thumb && Base + Slot * SlotBytes != Mapping->End))
         continue;
       if (ARM) {
         Rec.IsTableBranch = true;
@@ -1003,7 +1060,8 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
           Base,
           JumpTableSelectorUseRef{
               Target->SlotReadAddr, Target->SlotReadSeq, NdOp::LOAD,
-              JumpTableSelectorUseRef::ValueRole::Output, 0, Target->Bytes}};
+              JumpTableSelectorUseRef::ValueRole::Output, 0, Target->Bytes},
+          Target->Scale};
       Explore.insert(Explore.end(), Targets.begin(), Targets.end());
     }
     if (Explore.empty())

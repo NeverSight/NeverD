@@ -18,6 +18,7 @@
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -326,6 +327,36 @@ public:
       MedBlock &Block = Func.Blocks[I];
       if (Order[I] < 0 || !Block.ExceptionalSuccs.empty())
         continue;
+      // The selection can also precede the branch and its PHI:
+      // addlt r2, r0, #12; ldrge r2, [r0, #20]. The false arm of
+      // the add keeps the incoming r2, but only until the load. Follow
+      // the result under that arm's condition, including implicit reads.
+      // Thumb also uses saved GPRs as scratch between the save and restore.
+      // The entry copy stays live for its save and any other users.
+      for (size_t K = 0; K < Block.Ops.size(); ++K) {
+        MedOp &Op = Block.Ops[K];
+        if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
+            Op.Output.Kind != MedVar::Reg || Op.Output.TheArch != Arch::ARM ||
+            Op.Output.RegOff > armreg::R12 || Op.Inputs[0].isConst() ||
+            Op.Inputs[1].Size != Op.Output.Size ||
+            Op.Inputs[2].Size != Op.Output.Size)
+          continue;
+        for (unsigned Arm : {1u, 2u}) {
+          const MedVar &Old = Op.Inputs[Arm];
+          if (Old.Kind != MedVar::Reg || Old.RegOff != Op.Output.RegOff ||
+              !entryCopyOf(Old) ||
+              !unobservedFrom(I, K + 1, Op.Output,
+                              Fact{canonical(Op.Inputs[0]), Arm == 1}))
+            continue;
+          Orphans.push_back(Old);
+          const MedVar Taken = Op.Inputs[Arm == 1 ? 2 : 1];
+          Op.Opcode = NdOp::COPY;
+          Op.Inputs[0] = Taken;
+          Op.NumInputs = 1;
+          Changed = true;
+          break;
+        }
+      }
       for (PhiNode &P : Block.Phis) {
         if (!followsCarriers(P.Output))
           continue;
@@ -1454,16 +1485,25 @@ bool foldUnobservedPhiArms(MedFunc &Func) {
       return Folder::followsCarriers(P.Output);
     });
   });
-  const bool CandidateFound =
-      HasArmPhi
-          ? llvm::any_of(Func.Blocks,
-                         [](const MedBlock &Block) {
-                           return llvm::any_of(Block.Ops, [](const MedOp &Op) {
-                             return Op.Opcode == NdOp::SELECT &&
-                                    Op.NumInputs == 3;
-                           });
-                         })
-          : llvm::any_of(Func.Blocks, Candidate);
+  const auto Guarded = [](const MedBlock &Block) {
+    if (llvm::any_of(Block.Ops, [](const MedOp &Op) {
+          return Op.Opcode == NdOp::SELECT && Op.NumInputs == 3;
+        }))
+      return true;
+    // ITTT NE can lower to three branches on the same flags, with no
+    // SELECT. The join of the first load then guards the next use.
+    if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::COND_BR)
+      return false;
+    for (const auto &Phi : Block.Phis)
+      if (Folder::followsCarriers(Phi.Output))
+        for (const auto &[Pred, V] : Phi.Args)
+          if (V.Kind == MedVar::Reg && V.RegOff == Phi.Output.RegOff &&
+              !V.SSAVer)
+            return true;
+    return false;
+  };
+  const bool CandidateFound = HasArmPhi ? llvm::any_of(Func.Blocks, Guarded)
+                                        : llvm::any_of(Func.Blocks, Candidate);
   return CandidateFound && Folder(Func).foldUnobservedArms(HasArmPhi);
 }
 

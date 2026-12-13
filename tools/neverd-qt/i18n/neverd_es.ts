@@ -4338,8 +4338,12 @@ Destino %1</translation>
 <context>
     <name>neverd::gui::OutputWindow</name>
     <message>
-        <source>Command line language: NeverD expressions and commands. Type help for a list.</source>
-        <translation>Lenguaje de la línea de comandos: expresiones y comandos de NeverD. Escriba help para ver una lista.</translation>
+        <source>Show command help</source>
+        <translation>Mostrar ayuda de comandos</translation>
+    </message>
+    <message>
+        <source>Clear output</source>
+        <translation>Borrar salida</translation>
     </message>
     <message>
         <source>Expression or command (help)</source>

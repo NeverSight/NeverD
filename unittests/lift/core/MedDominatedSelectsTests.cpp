@@ -321,6 +321,59 @@ TEST(MedDominatedSelects, ABranchOnAFlagRulesOutItsPartnersUnsetArm) {
   }
 }
 
+TEST(MedDominatedSelects, ARMSelectionBeforeALoadMustCoverEveryUse) {
+  // addlt r2, r0, #12 followed by ldrge r2, [r0, #20]. Swapping
+  // the branch or observing r2 before the load keeps the entry value.
+  enum class Shape { Opposite, Same, ReadBeforeLoad, OtherCondition };
+  for (Shape S : {Shape::Opposite, Shape::Same, Shape::ReadBeforeLoad,
+                  Shape::OtherCondition}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(3);
+    for (int I = 0; I < 3; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = Func.Entry + 0x10 * I;
+    }
+    auto &First = Func.Blocks[0], &Load = Func.Blocks[1],
+         &Join = Func.Blocks[2];
+    First.Succs = {1, 2};
+    Load.Preds = {0};
+    Load.Succs = {2};
+    Join.Preds = {0, 1};
+    MedVar R2 = entry(2);
+    R2.TheArch = Arch::ARM;
+    R2.Size = 4;
+    R2.RegOff = armreg::R2;
+    MedVar Set = R2, Loaded = R2, Merged = R2;
+    Set.SSAVer = 1;
+    Loaded.SSAVer = 2;
+    Merged.SSAVer = 3;
+    const MedVar Test = value(10, 1);
+    First.Ops.push_back(operation(NdOp::COPY, R2, {R2}));
+    First.Ops.push_back(
+        operation(NdOp::SELECT, Set, {Test, MedVar::makeConst(12, 4), R2}));
+    First.Ops.push_back(
+        branch(S == Shape::Same ? 0x1010 : 0x1020,
+               S == Shape::OtherCondition ? value(12, 1) : Test));
+    if (S == Shape::ReadBeforeLoad)
+      Load.Ops.push_back(operation(NdOp::LOAD, value(13, 4), {Set}));
+    Load.Ops.push_back(operation(NdOp::LOAD, Loaded, {value(11, 4)}));
+    PhiNode Phi;
+    Phi.Output = Merged;
+    Phi.Args = {{0, Set}, {1, Loaded}};
+    Join.Phis.push_back(Phi);
+    Join.Ops.push_back(ret(Merged));
+    const bool Fold = S == Shape::Opposite;
+    EXPECT_EQ(foldUnobservedPhiArms(Func), Fold);
+    EXPECT_EQ(First.Ops.size(), Fold ? 2u : 3u);
+    if (Fold) {
+      EXPECT_EQ(First.Ops.front().Opcode, NdOp::COPY);
+      EXPECT_EQ(First.Ops.front().Inputs[0].ConstVal, 12u);
+    }
+  }
+}
+
 TEST(MedDominatedSelects, ASelectionTheSkipDecidesReadsNoSkippedArm) {
   // `cmp; ite ne; ldrne r3, [y]; addeq r3, x, #12; bx lr`, the load an
   // instruction guard:

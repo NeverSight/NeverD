@@ -22114,19 +22114,25 @@ consecutive limbs together and combines pairs of masks into parity and carry
 rows. Only the nonempty signed powers of two appear in the result. At a tight
 work limit, a single surviving AND can spend the remaining search on its
 carrier and retain a fully derived improvement under the same mask.
-Different scalar weights on one carrier can reduce to a common magnitude
-with a separate sign at each bit. The magnitude can be the greatest common
-divisor even when it appears in no input coefficient. Each binary digit of a
-weight enters its own count plane. A coefficient close to a power of two can
-use that power minus its missing units when this visits fewer rows. Parity
-determines membership in the result mask. The second plane distinguishes a
-positive unit from a negative one, and every remaining observable plane must
-agree at that position. An even multiplier can make the highest bits of a
-count unobservable. When both signs occur, the simplifier flips the negative
-bits of the carrier, keeps the selected positions and subtracts the negative
-mask before scaling.
-A bounded search can then simplify the carrier itself and reapply the same
-field to a derived result. Literal masks over a constant left shift can share
+When the input weights differ, their common divisor gives a counting unit.
+The surviving weights can be different multiples of that unit. Each binary
+digit of a weight enters its own count plane. A weight close to a power of two
+can use that power minus its missing units when this visits fewer rows.
+Complementing negative rows introduces a known offset. Counts use at most
+the live width, so a wrapped narrow literal keeps its residue. On wider
+words a full native counter must reject a wrapped sum or difference before
+matching a sign. On each block, the simplifier reads a still-unassigned
+count to infer a magnitude, then checks
+the counts for both signs at every position in parallel. A partial count at
+the high end can extend a sign already present when all its observable bits
+agree. Positions with no observable contribution need no field.
+
+Each magnitude gives one masked term. When both signs occur, flipping the
+negative bits and subtracting the corresponding constant accounts for their
+sign. Two disjoint fields covering every live bit can expose one weight on
+the whole word and apply only the difference to the other field. A bounded
+search simplifies the shared word once, then reapplies the fields only to a
+derived result. Literal masks over a constant left shift can share
 the unshifted carrier. Their constant contribution retains any forced low
 bits. The variable masks move right by the shift amount and their coefficients
 gain the matching power of two. The independent checker tracks the source-bit
@@ -22136,10 +22142,12 @@ equality over every bit of the carrier, including masks applied after a
 constant left shift. For equal magnitudes and for mixed weights with a
 bounded unsigned count, it independently adds the mask memberships on each
 side and compares every observable count bit. Complete limbs can share a
-carry bound derived from the weights already admitted on that side. The high
-limbs retain their position-specific precision, and a tight storage allowance
-can use the single-limb check throughout. If this proof exhausts its
-allowance, the requested verification assignments still run.
+carry bound derived from the weights already admitted on that side. The
+checker orders mixed rows by starting plane and budgets the carry planes
+each can actually reach. The high limbs retain their position-specific
+precision, and a tight storage allowance can use the single-limb check
+throughout. If this proof exhausts its allowance, the requested verification
+assignments still run.
 Wide verification assignments reuse a bounded prefix of the seeded random
 stream. The first request for a longer prefix fills the additional words.
 Concurrent readers keep a stable view of the published words. Requests beyond

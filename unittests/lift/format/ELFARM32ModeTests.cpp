@@ -1317,6 +1317,201 @@ chain chain_local, __aeabi_ui2d
   }
 }
 
+TEST_F(ELFARM32ModeTest, ARMGuardedStackForwardingAndRepeatedLoadGuards) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  // The store of r3 in dispatch passes the fifth argument. In fetch
+  // every access to r2 is guarded, while fetch_live stores even on the
+  // path skipping both loads. Neither IT sequence needs a SELECT.
+  // fetch_saved uses r6 as scratch behind the same condition as the
+  // post-indexed load; a skipped move supplies no address.
+  auto Image = loadStrippedSharedAssembly("guarded_args", R"(
+.syntax unified
+.arch armv7-a
+.text
+.thumb
+.globl dispatch
+.type dispatch,%function
+.thumb_func
+dispatch:
+  push {r7, lr}
+  sub sp, #8
+  cmp r0, #0
+  beq 1f
+  str r3, [sp]
+  movs r3, #17
+  bl five
+  add sp,#8
+  pop {r7,pc}
+1:movs r0,#1
+  add sp,#8
+  pop {r7,pc}
+.size dispatch,.-dispatch
+.globl five
+.protected five
+.type five,%function
+.thumb_func
+five:
+  ldr r12,[sp]
+  add r0,r1
+  add r0,r2
+  add r0,r3
+  add r0,r12
+  bx lr
+.size five,.-five
+.globl fetch
+.type fetch,%function
+.thumb_func
+fetch:
+  cmp r1,#0
+  ittt ne
+  ldrne r2,[r0,#16]
+  ldrne r2,[r2,#4]
+  strne r2,[r1]
+  ldr r0,[r0,#16]
+  ldr r0,[r0]
+  bx lr
+.size fetch,.-fetch
+
+.globl fetch_live
+.type fetch_live,%function
+.thumb_func
+fetch_live:
+  cmp r1, #0
+  itt ne
+  ldrne r2, [r0, #16]
+  ldrne r2, [r2, #4]
+  str r2, [r0]
+  bx lr
+.size fetch_live, .-fetch_live
+.globl fetch_saved
+.type fetch_saved,%function
+.thumb_func
+fetch_saved:
+  push {r6, lr}
+  cmp r2, #0
+  ittt eq
+  moveq r6, r1
+  ldreq r0, [r6], #4
+  cmpeq r0, #1
+  bne 1f
+  ldr r0, [r6]
+1:pop {r6, pc}
+.size fetch_saved, .-fetch_saved
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto Output = tmpFile("guarded-output.c");
+    std::vector<std::string> Args{"decompile", "-o", Output.string(),
+                                  tmpFile("guarded_args.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    std::ifstream Input(Output);
+    const std::string Code(std::istreambuf_iterator<char>(Input), {});
+    EXPECT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
+    EXPECT_EQ(Code.find("neverd.not-decompiled"), std::string::npos) << Code;
+    EXPECT_NE(Code.find("five(arg0, arg1, arg2, 0x11, arg3)"),
+              std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("fetch(void* arg0, void* arg1) {"), std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("fetch_saved("), std::string::npos) << Code;
+    EXPECT_NE(
+        Code.find(LLVM
+                      ? "fetch_live(void* arg0, uint32_t arg1, uint32_t arg2) {"
+                      : "fetch_live(void* arg0, int32_t arg1, int32_t arg2) {"),
+        std::string::npos)
+        << Code;
+  }
+}
+
+// A shared object reaches its own variadic definition through the PLT.
+// The register-only tail call must not forward an invented stack tail.
+// The other call supplies two actual words beyond the register save area.
+TEST_F(ELFARM32ModeTest, OwnPLTVariadicCallsShareOnlyObservedOverflow) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("variadic_plt", R"(
+.syntax unified
+.arch armv7-a
+.fpu vfpv3
+.eabi_attribute 28, 1
+.text
+.thumb
+.globl report
+.type report,%function
+.thumb_func
+report:
+  sub sp, #8
+  push {r7, lr}
+  sub sp, #8
+  strd r2, r3, [sp, #16]
+  add r2, sp, #16
+  str r2, [sp, #4]
+  bl sink
+  add sp, #8
+  pop.w {r7, lr}
+  add sp, #8
+  bx lr
+.size report, .-report
+.globl short_call
+.type short_call,%function
+.thumb_func
+short_call:
+  movs r1, #2
+  movs r2, #17
+  movs r3, #23
+  vmov d0, r2, r3
+  b.w report
+.size short_call, .-short_call
+.globl long_call
+.type long_call,%function
+.thumb_func
+long_call:
+  push {r7, lr}
+  sub sp, #8
+  movs r1, #56
+  movs r2, #32
+  strd r2, r1, [sp]
+  movs r1, #4
+  movs r2, #17
+  movs r3, #23
+  bl report
+  add sp, #8
+  pop {r7, pc}
+.size long_call, .-long_call
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto Output = tmpFile("variadic-output.c");
+    std::vector<std::string> Args{"decompile", "-o", Output.string(),
+                                  tmpFile("variadic_plt.so").string()};
+    if (LLVM)
+      Args.push_back("--llvm");
+    const auto C = exec(ndBin(), Args);
+    ASSERT_TRUE(C.ok()) << C.err;
+    std::ifstream Input(Output);
+    const std::string Code(std::istreambuf_iterator<char>(Input), {});
+    EXPECT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
+    EXPECT_EQ(Code.find("neverd.not-decompiled"), std::string::npos) << Code;
+    EXPECT_NE(Code.find(LLVM ? "short_call(uint32_t arg0) {"
+                             : "short_call(int32_t arg0) {"),
+              std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("report(arg0, 2, 0x11, 0x17, 0, 0)"), std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("report(arg0, 4, 0x11, 0x17, 0x20, 0x38)"),
+              std::string::npos)
+        << Code;
+    EXPECT_NE(Code.find("var_0 = arg4;"), std::string::npos) << Code;
+    EXPECT_NE(Code.find("var_4 = arg5;"), std::string::npos) << Code;
+  }
+}
+
 // Use both result words, including mantissa bits that an integer conversion
 // would lose. The base PCS passes ldexp's exponent after a pair of words.
 // AAPCS-VFP gives the exponent r0 and takes the double from d0.
@@ -2863,7 +3058,7 @@ dispatch:
   }
 }
 
-TEST_F(ELFARM32ModeTest, BoundedThumbWordsAndUnguardedARMDisplacements) {
+TEST_F(ELFARM32ModeTest, BoundedThumbWordsAndUnguardedInlineDisplacements) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
   const auto Assembly = tmpFile("dispatch.s");
@@ -2903,6 +3098,43 @@ guarded:
   bx lr
 .size guarded, .-guarded
 .p2align 2
+.globl halfwords
+.type halfwords,%function
+.thumb_func
+halfwords:
+  tbh [pc, r0, lsl #1]
+.Lhalf:
+  .hword (.Lsmall - .Lhalf) / 2
+  .hword (.Llarge - .Lhalf) / 2
+  .hword (.Lsmall - .Lhalf) / 2
+.Lsmall:
+  movw r0, #1234
+  bx lr
+.Llarge:
+  movs r0, #42
+  bx lr
+.size halfwords, .-halfwords
+.p2align 2
+  nop
+.globl bytes
+.type bytes,%function
+.thumb_func
+bytes:
+  tbb [pc, r0]
+.Lbytes:
+  .byte (.Lone - .Lbytes) / 2
+  .byte (.Ltwo - .Lbytes) / 2
+.Lone:
+  movs r0, #1
+  bx lr
+  .rept 130
+    nop
+  .endr
+.Ltwo:
+  movs r0, #2
+  bx lr
+.size bytes, .-bytes
+.p2align 2
 .arm
 .globl unguarded
 .type unguarded,%function
@@ -2936,7 +3168,12 @@ unguarded:
   Decoder Dec;
   ASSERT_TRUE(Dec.init(*Image));
   va_t Thumb = InvalidVA, Arm = InvalidVA;
+  va_t Halfwords = InvalidVA, Bytes = InvalidVA;
   for (const auto &Exp : Image->Exports) {
+    if (Exp.Name == "halfwords")
+      Halfwords = clearThumbBit(Exp.Addr);
+    if (Exp.Name == "bytes")
+      Bytes = clearThumbBit(Exp.Addr);
     if (Exp.Name == "guarded")
       Thumb = clearThumbBit(Exp.Addr);
     if (Exp.Name == "unguarded")
@@ -2959,6 +3196,89 @@ unguarded:
   EXPECT_EQ(Dispatch.Targets.size(), 2u);
   EXPECT_TRUE(Dispatch.MutatedUnsafe);
   EXPECT_TRUE(Unguarded.UnsafeIndirectBranchAddresses.count(Arm + 8));
+
+  ASSERT_NE(Halfwords, InvalidVA);
+  ASSERT_NE(Bytes, InvalidVA);
+  auto CheckThumb = [&](va_t Entry, uint16_t Width,
+                        const std::vector<int64_t> &Cases) {
+    const auto F = CFGBuilder().build(*Image, Dec, Entry);
+    EXPECT_TRUE(F.JumpTables.empty());
+    ASSERT_EQ(F.ValueDispatches.size(), 1u);
+    const auto &D = F.ValueDispatches.front();
+    EXPECT_EQ(D.SlotTableInCode, Entry + 4);
+    EXPECT_EQ(D.CaseLabels, Cases);
+    ASSERT_EQ(D.Targets.size(), Cases.size());
+    for (size_t I = 0; I < Cases.size(); ++I)
+      EXPECT_EQ(D.Targets[I], Entry + 4 + 2 * Cases[I]);
+    ASSERT_EQ(D.SelectorUseRefs.size(), 1u);
+    EXPECT_EQ(D.SelectorUseRefs.front().ExpectedSize, Width);
+    EXPECT_EQ(D.SelectorUseRefs.front().ExpectedOpcode, NdOp::LOAD);
+    EXPECT_TRUE(D.MutatedUnsafe);
+    EXPECT_TRUE(F.UnsafeIndirectBranchAddresses.count(Entry));
+  };
+  CheckThumb(Halfwords, 2, {3, 6});
+  // The instruction starts on a halfword, and the second byte has bit 7 set.
+  ASSERT_EQ(Bytes % 4, 2u);
+  CheckThumb(Bytes, 1, {1, 133});
+
+  Image->RelDataPtrRelocSlots.insert(Halfwords + 5);
+  EXPECT_TRUE(
+      CFGBuilder().build(*Image, Dec, Halfwords).ValueDispatches.empty());
+  Image->RelDataPtrRelocSlots.erase(Halfwords + 5);
+
+  // The last slot names the second half of MOVW. Reject the whole table,
+  // including the two well-formed slots before it.
+  const uint8_t Interior = 4;
+  ASSERT_TRUE(Image->writeVA(Halfwords + 8, &Interior, sizeof(Interior)));
+  const auto Broken = CFGBuilder().build(*Image, Dec, Halfwords);
+  EXPECT_TRUE(Broken.JumpTables.empty());
+  EXPECT_TRUE(Broken.ValueDispatches.empty());
+}
+
+TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverADirectThumbCallee) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  auto Image =
+      loadStrippedSharedAssembly("called_recipe", R"(
+.syntax unified
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  .fnstart
+  push {r4, lr}
+  bl leaf
+  pop {r4, pc}
+  .word 0
+.type leaf,%function
+.thumb_func
+leaf:
+  movs r0, #2
+  bx lr
+  .cantunwind
+  .fnend
+)",
+                                 /*StripSections=*/false, /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const va_t First = clearThumbBit(Image->Entry);
+  const va_t Leaf = First + 12;
+  const auto *Recipe = Image->ExceptionMetadata.findFunction(Leaf);
+  ASSERT_NE(Recipe, nullptr);
+  ASSERT_EQ(Recipe->CodeRange.Begin, First);
+  ASSERT_EQ(Image->instructionModeAt(Leaf), InstructionMode::Thumb);
+  auto DetectsLeaf = [&]() {
+    Decoder Dec;
+    if (!Dec.init(*Image))
+      return false;
+    return llvm::any_of(FuncDetector().detect(*Image, Dec),
+                        [&](const auto &F) { return F.first == Leaf; });
+  };
+  EXPECT_TRUE(DetectsLeaf());
+  Image->addSymbol("whole", First, Recipe->CodeRange.size(), true);
+  EXPECT_FALSE(DetectsLeaf());
 }
 
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {

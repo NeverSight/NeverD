@@ -141,6 +141,7 @@ private:
 
   AnalysisProgress &progress_;
   ProgressStrip *strip_ = nullptr;
+  QFrame *idle_ = nullptr;
   QLabel *label_ = nullptr;
   /// Hidden and styled as the text, it measures the texts the text may show.
   QLabel *measure_ = nullptr;
