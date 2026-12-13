@@ -87,6 +87,14 @@ void joinReads(GPRReadWidths &Into, const GPRReadWidths &From) {
     Into[I] = std::max(Into[I], From[I]);
 }
 
+bool isX86CpuidQuery(const LowOp &Op) {
+  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 3 &&
+         Op.Inputs[0].isConst() && Op.Inputs[0].Size == sizeof(Intrinsic) &&
+         Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Cpuid) &&
+         Op.Inputs[1] == NdVar::reg(x86reg::RAX, 4) &&
+         Op.Inputs[2] == NdVar::reg(x86reg::RCX, 4);
+}
+
 /// Copies whose destination is overwritten before any observation in this
 /// block. A syntactic read is not an argument use when, for example, XCHG
 /// copies an incoming scratch register into RBX just before CPUID defines
@@ -120,7 +128,13 @@ std::set<size_t> overwrittenRegisterCopies(
       Dead.fill(0);
       continue;
     case NdOp::INTRINSIC:
-      Dead.fill(0);
+      // The canonical CPUID query reads only its explicit EAX and ECX
+      // inputs. Its following result copies still kill earlier scratch
+      // values. Other intrinsics can observe implicit register state.
+      if (!isX86CpuidQuery(Op) || Op.Output != NdVar::reg(x86reg::RAX, 8) ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        Dead.fill(0);
       break;
     default:
       break;
@@ -1433,14 +1447,6 @@ struct BlockScalarFacts {
   RegisterFacts Registers;
   std::optional<bool> BranchTaken;
 };
-
-bool isX86CpuidQuery(const LowOp &Op) {
-  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 3 &&
-         Op.Inputs[0].isConst() && Op.Inputs[0].Size == sizeof(Intrinsic) &&
-         Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Cpuid) &&
-         Op.Inputs[1] == NdVar::reg(x86reg::RAX, 4) &&
-         Op.Inputs[2] == NdVar::reg(x86reg::RCX, 4);
-}
 
 BlockScalarFacts
 blockScalarFacts(const BinaryImage &Img, const LowBlock &Block, bool KeepExit,
