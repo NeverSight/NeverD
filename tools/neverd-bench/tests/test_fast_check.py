@@ -90,6 +90,17 @@ class FastCheckTests(unittest.TestCase):
                 result = self.check(code)
                 self.assertRegex(result, r"checked 1, skipped 0; values compared [1-9]")
 
+    def test_long_supplemental_path(self):
+        # More distinct writes than the ordinary image-only path can hold.
+        stores = "".join(
+            "488987" + struct.pack("<I", offset).hex() for offset in range(0, 640, 8)
+        )
+        image = self.check(stores, "--image-only", writable=True)
+        self.assertIn("checked 0, skipped 1", image)
+        result = self.check(stores + "488b07", writable=True)
+        self.assertIn("checked with supplemental memory 1", result)
+        self.assertRegex(result, r"values compared [1-9]")
+
     def test_supplemental_memory_is_separate(self):
         chain = "488b05 f90f0000 488b00"  # Follow a zero word in writable data.
         self.assertIn("checked 0, skipped 1", self.check(chain, "--image-only", writable=True))

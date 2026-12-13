@@ -30,6 +30,14 @@ inline constexpr uint64_t kCheckCompactBase = uint64_t{1} << 16;
 inline constexpr uint64_t kCheckCompactEnd = uint64_t{1} << 32;
 inline constexpr uint64_t kCheckCompactSpan = uint64_t{1} << 22;
 
+/// Extra index and pointer assignments only for unresolved memory trials.
+inline constexpr unsigned kCheckStackResidues = 2;
+inline constexpr unsigned kCheckIndexTrials = 4 * kCheckStackResidues;
+/// Supplemental states initialize memory with stores before long blocks.
+inline constexpr uint16_t kCheckStoreEntries = 1024;
+inline constexpr uint64_t kCheckIndexMask = 15;
+inline constexpr uint64_t kCheckNearbySpan = uint64_t{1} << 13;
+
 inline constexpr unsigned kSignatureRepetitions = 7;
 inline constexpr unsigned kSignatureIndexRepetitions = 1;
 inline constexpr unsigned kSignatureThreads = 1;

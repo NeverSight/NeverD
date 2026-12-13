@@ -180,6 +180,7 @@ public:
         Graph(Graph), Body(Body), Flow(Flow), Emulator(Image),
         Calculator(Image), Original(Original), Synthetic(Original != nullptr) {
     if (Synthetic) {
+      Emulator.setStoreLimit(kCheckStoreEntries);
       Emulator.setMemoryAddressSpaceBase(NdMemoryAddressSpace::X86FS, FSBase);
       Emulator.setMemoryAddressSpaceBase(NdMemoryAddressSpace::X86GS, GSBase);
     }
@@ -195,7 +196,17 @@ public:
     findFlagsLiveOut();
   }
 
-  enum class State { Original, Aligned, Compact, Initialized, Mixed };
+  enum class State {
+    Original,
+    Aligned,
+    Compact,
+    Initialized,
+    Mixed,
+    Indexed,
+    ZeroIndex,
+    Nearby,
+    Wide
+  };
   /// Empty when every checked value agreed, otherwise why the block was
   /// skipped (Skip set) or what differed.
   std::string run(uint32_t Id, uint64_t Seed, bool &Skip, uint64_t &Compared,
@@ -218,9 +229,15 @@ private:
   uint64_t pointer(uint64_t Bits) const {
     // Some registers are indices. Vary both the index and the alignment
     // of the remaining pointers without changing the original trials.
-    if (Mixed && !(Bits & 3))
+    if (Layout == State::Indexed || Layout == State::ZeroIndex) {
+      if (Bits & 1)
+        return Layout == State::ZeroIndex ? 0 : (Bits >> 16) & kCheckIndexMask;
+    }
+    if (Compact && Layout == State::Nearby)
+      return (4 * kCheckCompactSpan + Bits % kCheckNearbySpan) & ~uint64_t(63);
+    if (Layout == State::Mixed && !(Bits & 3))
       return (Bits >> 8) & 0xff;
-    if (Compact && Mixed)
+    if (Compact && Layout == State::Mixed)
       return ((kCheckCompactSpan + Bits % kCheckCompactSpan) & ~uint64_t(15)) +
              8;
     if (Compact)
@@ -300,7 +317,7 @@ private:
   bool Initialize = false;
   bool UsedGlobal = false;
   bool Compact = false;
-  bool Mixed = false;
+  State Layout = State::Original;
   uint64_t Seed = 0;
   uint32_t Block = 0;
   uint64_t StackBase = 0;
@@ -848,9 +865,10 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
                             uint64_t &Compared, State Kind, bool StackSlot) {
   Skip = false;
   UsedGlobal = false;
-  Mixed = Kind == State::Mixed;
-  Initialize = Kind == State::Initialized || Mixed;
-  Compact = (Kind == State::Compact || Initialize) &&
+  Layout = Kind;
+  Initialize = Kind != State::Original && Kind != State::Aligned &&
+               Kind != State::Compact;
+  Compact = (Kind == State::Compact || (Initialize && Kind != State::Wide)) &&
             Image.Segments.back().VA == kCheckCompactBase;
   Trouble.clear();
   Seed = TheSeed;
@@ -1441,13 +1459,24 @@ int run() {
                         &Image);
         // Try both residues modulo 16 encountered at an x64 call boundary.
         uint64_t Trial = Trials;
-        for (State Kind : {State::Aligned, State::Compact, State::Initialized,
-                           State::Mixed}) {
-          for (bool StackSlot : {false, true}) {
-            Attempt(*Extra, mix(Key ^ ++Trial) & ~uint64_t(1), Kind, StackSlot);
+        for (State Kind :
+             {State::Aligned, State::Compact, State::Initialized, State::Mixed,
+              State::Indexed, State::ZeroIndex, State::Nearby, State::Wide}) {
+          // A scaled index need not be another pointer. Vary its position
+          // while keeping both sides of the comparison in the same state.
+          const bool Indices =
+              Kind == State::Indexed || Kind == State::ZeroIndex;
+          const unsigned Attempts =
+              Indices ? kCheckIndexTrials : kCheckStackResidues;
+          for (unsigned I = 0; I < Attempts; ++I) {
+            Attempt(*Extra, mix(Key ^ ++Trial) & ~uint64_t(1), Kind, I & 1);
             if (AnyChecked)
               break;
           }
+          if (Kind == State::Mixed &&
+              llvm::StringRef(Reason).starts_with("unsupported intrinsic") &&
+              !AnyChecked)
+            break;
           if (AnyChecked) {
             ++Total.Supplemental;
             if (Extra->initializedGlobal())
