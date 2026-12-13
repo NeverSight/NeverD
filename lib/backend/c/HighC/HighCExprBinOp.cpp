@@ -19,6 +19,7 @@
 #include "neverd/ir/high/HighIntegerProjection.h"
 
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -398,6 +399,17 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
   }
   if (E.Op == NdOp::SELECT && E.Operands.size() == 3) {
     const std::string Condition = condStr(*E.Operands[0]);
+    auto Arm = [&](bool Taken, bool Integer) {
+      llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
+          SelectedArm);
+      if (auto Test = SelectTests.find(&E); Test != SelectTests.end()) {
+        SelectedArm = Test->second;
+        if (!Taken)
+          SelectedArm->Allowed ^= c_availability::Any;
+      }
+      const auto &Value = *E.Operands[Taken ? 1 : 2];
+      return Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+    };
     // C converts both arms to the type their printed types share, which an
     // unsigned local would make unsigned under a signed select: each integer
     // arm takes the select's own type.
@@ -407,13 +419,12 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       const std::pair ArmType{E.Type->Size, E.Type->IsSigned};
       const auto [Bytes, Signed] = commonArithmeticType(ArmType, ArmType);
       return typedText(E,
-                       "(" + Condition + " ? " +
-                           integerView(*E.Operands[1], E.Type, 3) + " : " +
-                           integerView(*E.Operands[2], E.Type, 3) + ")",
+                       "(" + Condition + " ? " + Arm(true, true) + " : " +
+                           Arm(false, true) + ")",
                        Bytes, Signed);
     }
-    return "(" + Condition + " ? " + exprStr(*E.Operands[1]) + " : " +
-           exprStr(*E.Operands[2]) + ")";
+    return "(" + Condition + " ? " + Arm(true, false) + " : " +
+           Arm(false, false) + ")";
   }
   auto atomicMemberAddr = [&]() -> std::string {
     if (E.SourceReturnSlotOffset) {

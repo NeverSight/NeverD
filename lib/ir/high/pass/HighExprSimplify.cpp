@@ -17,6 +17,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../HighSignedOrder.h"
 #include "HighDCEDetail.h"
 
 #include "neverd/ir/Limits.h"
@@ -1175,7 +1176,7 @@ static ExprPtr mergeOrderAndEquality(const ExprPtr &E) {
 /// `(a - b < 0) != sborrow(a, b)` is `a < b`, and `==` is `b <= a`: the
 /// sign and signed-overflow flags of one subtraction, as AArch64's `b.lt`
 /// (N != V) and x86's `jl` (SF != OF) test them.
-static ExprPtr signedOrderFromFlags(const ExprPtr &E) {
+ExprPtr signedOrderFromFlags(const ExprPtr &E) {
   if (!E || E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
       (E->Op != NdOp::INT_NOTEQUAL && E->Op != NdOp::INT_EQUAL))
     return nullptr;

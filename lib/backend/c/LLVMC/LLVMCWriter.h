@@ -1485,6 +1485,8 @@ public:
   /// and flag materialization. Query contexts are original LLVM instruction
   /// points, including inside cached inline expressions.
   std::optional<c_availability::Graph> AvailabilityFlow;
+  const llvm::SelectInst *EmittingSelect = nullptr;
+  bool EmittingTrueArm = false;
   llvm::DenseMap<const llvm::Instruction *, c_availability::Point>
       AvailabilityPoints;
   std::set<const llvm::Value *> OmittedInlined;

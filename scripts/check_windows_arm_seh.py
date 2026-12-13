@@ -73,13 +73,19 @@ def fixtures(root: Path, arch: str):
 
 
 def stage(root: Path, arch: str, name: str, files: list[Path], directory: Path,
-          *, verify: bool = False) -> dict:
+          *, verify: bool = False, runtime_root: Path | None = None) -> dict:
     record = {"arch": arch, "image": files[0].relative_to(root).as_posix(), "sha256": {}}
     # xframe loads its unsuffixed DLL from the executable's directory.
-    for path in files:
+    inputs = [(p, name + ".exe" if p == files[0] else "xframe_eh_dll.dll") for p in files]
+    if runtime_root is not None:
+        # Both machines import the same filename. A shared PATH can resolve
+        # the other architecture's runtime before the right one.
+        runtime = runtime_root / arch / "vcruntime140.dll"
+        inputs.append((runtime, runtime.name))
+    for path, filename in inputs:
         if machine(path) != MACHINES[arch]:
             raise ValueError(f"wrong machine for {path}")
-        target = directory / (name + ".exe" if path == files[0] else "xframe_eh_dll.dll")
+        target = directory / filename
         if not verify:
             shutil.copyfile(path, target)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
@@ -127,10 +133,10 @@ def collect_arm32(root: Path, directory: Path) -> dict:
     return {"evidence": "offline transcripts", "observations": observations}
 
 
-def observe(root: Path, arch: str, results: list) -> None:
+def observe(root: Path, arch: str, results: list, runtime_root: Path | None = None) -> None:
     for name, files in fixtures(root, arch):
         with tempfile.TemporaryDirectory() as directory:
-            record = stage(root, arch, name, files, Path(directory))
+            record = stage(root, arch, name, files, Path(directory), runtime_root=runtime_root)
             results.append(record)
             result = run_image(Path(directory) / f"{name}.exe", [], os.environ.copy(), 30)
             record["result"] = result
@@ -151,7 +157,11 @@ def main() -> int:
     offline.add_argument("--collect-arm32", type=Path, metavar="DIR",
                          help="verify a returned kit and transcripts without claiming a native run")
     parser.add_argument("--require-arm32", action="store_true")
+    parser.add_argument("--runtime-root", type=Path,
+                        help="stage <root>/<arm or aarch64>/vcruntime140.dll beside each native test")
     args = parser.parse_args()
+    if args.runtime_root and (args.export_arm32 or args.collect_arm32):
+        parser.error("--runtime-root requires direct execution on Windows")
     if args.require_arm32 and (args.export_arm32 or args.collect_arm32):
         parser.error("--require-arm32 requires direct execution on Windows")
     if args.export_arm32:
@@ -173,7 +183,7 @@ def main() -> int:
               "arm32_supported": "arm" in arches, "observations": results}
     try:
         for arch in arches:
-            observe(args.root, arch, results)
+            observe(args.root, arch, results, args.runtime_root)
         if "arm" not in arches:
             print("ARM32 execution unavailable on this host")
             if args.require_arm32:

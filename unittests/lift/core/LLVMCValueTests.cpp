@@ -8568,6 +8568,84 @@ TEST(LLVMCValues, BitProjectionRetainsOpaqueValuesAndHonorsWorkBounds) {
   }
 }
 
+TEST(LLVMCValues, OnlyLazyUsesOfAnInlineValueInheritTheSelectTest) {
+  using namespace llvm;
+  for (bool Shared : {false, true}) {
+    LLVMContext Context;
+    Module M("lazy-observation", Context);
+    M.setDataLayout("e-p:64:64");
+    auto *I32 = Type::getInt32Ty(Context);
+    auto *F = Function::Create(FunctionType::get(I32, {I32}, false),
+                               GlobalValue::ExternalLinkage, "observed", M);
+    auto *Entry = BasicBlock::Create(Context, "entry", F);
+    auto *Known = BasicBlock::Create(Context, "known", F);
+    auto *Join = BasicBlock::Create(Context, "join", F);
+    IRBuilder<> B(Entry);
+    auto *Missing = neverd::llvm_source_unknown::createEntrySeed(B, I32);
+    auto *Zero = B.CreateICmpEQ(F->getArg(0), B.getInt32(0));
+    B.CreateCondBr(Zero, Join, Known);
+    B.SetInsertPoint(Known);
+    auto *Value = B.CreateAdd(F->getArg(0), B.getInt32(1));
+    B.CreateBr(Join);
+    B.SetInsertPoint(Join);
+    auto *Payload = B.CreatePHI(I32, 2, "payload");
+    Payload->addIncoming(Missing, Entry);
+    Payload->addIncoming(Value, Known);
+    auto *Add = B.CreateAdd(Payload, B.getInt32(16));
+    auto *Chosen = B.CreateSelect(Zero, B.getInt32(0), Add);
+    B.CreateRet(Shared ? B.CreateAdd(Chosen, Add) : Chosen);
+    ASSERT_FALSE(verifyModule(M, &errs()));
+    neverd::CEmitterOptions Options;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    raw_string_ostream OS(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+    EXPECT_EQ(Source.find("no recovered machine state") != std::string::npos,
+              Shared)
+        << Source;
+    if (!Shared)
+      for (StringRef Level : {"-O0", "-O2"})
+        compileAndRun(
+            Source +
+                "int main(void) { return observed(0) || observed(1) != 18; }\n",
+            Level, {}, true);
+  }
+}
+
+TEST(LLVMCValues, SelectedCopiesRequireTheCorrespondingEdge) {
+  using namespace llvm;
+  for (bool Negative : {false, true}) {
+    LLVMContext Context;
+    Module M("selected-copies", Context);
+    M.setDataLayout("e-p:64:64");
+    auto *I32 = Type::getInt32Ty(Context);
+    auto *F = Function::Create(FunctionType::get(I32, {I32, I32}, false),
+                               GlobalValue::ExternalLinkage, "observed", M);
+    IRBuilder<> B(BasicBlock::Create(Context, "entry", F));
+    auto *Missing = neverd::llvm_source_unknown::createEntrySeed(B, I32);
+    auto *Zero = B.CreateICmpEQ(F->getArg(0), B.getInt32(0));
+    auto *Payload = B.CreateSelect(Zero, Missing, F->getArg(0));
+    auto *Right = B.CreateICmpEQ(F->getArg(1), B.getInt32(0));
+    auto *Guard = B.CreateSelect(Zero, B.getInt1(!Negative), Right);
+    auto *Observe = BasicBlock::Create(Context, "observe", F);
+    auto *End = BasicBlock::Create(Context, "end", F);
+    B.CreateCondBr(Guard, End, Observe);
+    B.SetInsertPoint(Observe);
+    B.CreateRet(B.CreateAdd(Payload, B.getInt32(5)));
+    B.SetInsertPoint(End);
+    B.CreateRet(B.getInt32(0));
+    ASSERT_FALSE(verifyModule(M, &errs()));
+    neverd::CEmitterOptions Options;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    raw_string_ostream OS(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+    EXPECT_EQ(Source.find("no recovered machine state") != std::string::npos,
+              Negative)
+        << Source;
+  }
+}
+
 TEST(LLVMCValues, AvailabilityGuardsUseAllReachingIntegerComparisons) {
   using namespace llvm;
   for (unsigned Width : {8u, 32u, 64u})

@@ -29,12 +29,8 @@ struct BranchComparison {
   bool Inverted = false;
 };
 
-std::optional<BranchComparison>
-branchComparison(const llvm::BasicBlock &Block) {
-  const auto *Branch = llvm::dyn_cast<llvm::CondBrInst>(Block.getTerminator());
-  if (!Branch)
-    return std::nullopt;
-  const auto *Compare = llvm::dyn_cast<llvm::ICmpInst>(Branch->getCondition());
+std::optional<BranchComparison> comparison(const llvm::Value *Condition) {
+  const auto *Compare = llvm::dyn_cast<llvm::ICmpInst>(Condition);
   if (!Compare || !Compare->getOperand(0)->getType()->isIntegerTy())
     return std::nullopt;
   bool Inverted = false;
@@ -151,8 +147,8 @@ LLVMCWriter::deferredInstructionAssignment(
     return std::nullopt;
   Assignment A;
   A.Destination = identity(&Inst);
-  // The printed select sets its flag from the chosen arm at runtime. A
-  // straight-line availability proof cannot assume either arm was chosen.
+  // This is the conservative single-write transfer. Where the choice can
+  // be modeled, buildAvailabilityFlow uses both incoming transfers instead.
   if (llvm::isa<llvm::SelectInst>(Inst) || isDeferredUnknownInput(&Inst)) {
     A.Availability = FlagWrite::Unknown;
     return A;
@@ -172,48 +168,61 @@ void LLVMCWriter::buildAvailabilityFlow(const llvm::Function &Fn) {
   Graph &Flow = AvailabilityFlow.emplace();
   Flow.Nodes.resize(Fn.size());
   llvm::DenseMap<const llvm::BasicBlock *, NodeIndex> Blocks;
-  llvm::DenseMap<const llvm::BasicBlock *, BranchComparison> Comparisons;
+  llvm::DenseMap<const llvm::Value *, BranchComparison> Comparisons;
   Blocks.reserve(Fn.size());
   size_t Index = 0;
-  for (const auto &Block : Fn) {
+  for (const auto &Block : Fn)
     Blocks[&Block] = Index++;
-    if (auto Compare = branchComparison(Block))
-      Comparisons.try_emplace(&Block, *Compare);
-  }
 
-  // Only these identities can enter predicate facts. Exact PHI copies can
-  // introduce their incoming values while walking backwards; ordinary
-  // computations instead kill the fact. Index that closure once, so live
-  // values unrelated to any predicate cannot exhaust the proof's work.
+  // Index branch and select tests and the exact incoming assignments
+  // through which predicates can travel. Ordinary computations kill facts
+  // at their definition, even if their use is printed inline.
   llvm::DenseSet<const llvm::Value *> PredicateValues;
-  llvm::SmallVector<const llvm::PHINode *> PendingPhis;
+  llvm::SmallVector<const llvm::Value *> Pending;
   auto AddPredicateValue = [&](const llvm::Value *V) {
     if (PredicateValues.insert(V).second)
-      if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(V))
-        PendingPhis.push_back(Phi);
+      Pending.push_back(V);
+  };
+  auto IndexTest = [&](const llvm::Value *Condition) {
+    if (auto Test = comparison(Condition)) {
+      const auto [Left, Right] = comparisonOperands(*Test->Compare);
+      AddPredicateValue(Left);
+      AddPredicateValue(Right);
+      Comparisons.try_emplace(Condition, *Test);
+    }
   };
   for (const auto &Block : Fn) {
-    const auto At = Comparisons.find(&Block);
-    if (At == Comparisons.end())
-      continue;
-    const auto [Left, Right] = comparisonOperands(*At->second.Compare);
-    AddPredicateValue(Left);
-    AddPredicateValue(Right);
+    for (const auto &Inst : Block)
+      if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(&Inst))
+        IndexTest(Select->getCondition());
+    if (const auto *Branch =
+            llvm::dyn_cast<llvm::CondBrInst>(Block.getTerminator()))
+      IndexTest(Branch->getCondition());
   }
-  while (!PendingPhis.empty())
-    for (const auto &Incoming : PendingPhis.pop_back_val()->incoming_values())
-      AddPredicateValue(Incoming);
+  while (!Pending.empty()) {
+    const auto *V = Pending.pop_back_val();
+    if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(V))
+      for (const auto &Incoming : Phi->incoming_values())
+        AddPredicateValue(Incoming);
+    if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(V);
+        Select && DeferredUnknownFlags.count(V) &&
+        Comparisons.contains(Select->getCondition())) {
+      AddPredicateValue(Select->getTrueValue());
+      AddPredicateValue(Select->getFalseValue());
+    }
+  }
 
   AvailabilityPoints.reserve(Fn.getInstructionCount());
   for (const auto &Block : Fn) {
-    Node &N = Flow.Nodes[Blocks.lookup(&Block)];
+    NodeIndex Tail = Blocks.lookup(&Block);
     // Detached analysis entries and exceptional/address-taken entries do
     // not inherit flags from an ordinary predecessor. Treating them as
     // fresh entries also keeps the proof conservative after EH layout.
-    N.Entry = &Block == &Fn.getEntryBlock() || llvm::pred_empty(&Block) ||
-              Block.isEHPad() || Block.hasAddressTaken();
+    Flow.Nodes[Tail].Entry = &Block == &Fn.getEntryBlock() ||
+                             llvm::pred_empty(&Block) || Block.isEHPad() ||
+                             Block.hasAddressTaken();
     for (const auto &Inst : Block) {
-      AvailabilityPoints[&Inst] = {Blocks.lookup(&Block), N.Assignments.size()};
+      AvailabilityPoints[&Inst] = {Tail, Flow.Nodes[Tail].Assignments.size()};
       if (llvm::isa<llvm::IndirectBrInst, llvm::CallBrInst>(Inst))
         Flow.Complete = false;
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
@@ -221,23 +230,45 @@ void LLVMCWriter::buildAvailabilityFlow(const llvm::Function &Fn) {
         Flow.Complete = false;
       if (!Inst.getType()->isIntegerTy() || llvm::isa<llvm::PHINode>(Inst))
         continue;
-      if (auto A = deferredInstructionAssignment(Inst))
-        N.Assignments.push_back(*A);
-      else if (PredicateValues.contains(&Inst))
+      if (auto A = deferredInstructionAssignment(Inst)) {
+        if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(&Inst)) {
+          auto Test = Comparisons.find(Select->getCondition());
+          if (Test != Comparisons.end()) {
+            Tail = Flow.appendSelect(
+                Tail, edgePredicate(Test->second, 0),
+                deferredIncomingAssignment(Inst, Select->getTrueValue()),
+                deferredIncomingAssignment(Inst, Select->getFalseValue()));
+            continue;
+          }
+        }
+        Flow.Nodes[Tail].Assignments.push_back(*A);
+      } else if (PredicateValues.contains(&Inst))
         // Even omitted or inlined SSA computations must kill predicates
         // from a later iteration before the backward walk crosses them.
-        N.Assignments.push_back(
+        Flow.Nodes[Tail].Assignments.push_back(
             {identity(&Inst), std::nullopt, 0, FlagWrite::None});
     }
-  }
-  for (const auto &Block : Fn) {
     const auto *Terminator = Block.getTerminator();
     for (unsigned I = 0; I != Terminator->getNumSuccessors(); ++I) {
       const auto *Successor = Terminator->getSuccessor(I);
       Edge E;
-      E.Predecessor = Blocks.lookup(&Block);
-      if (const auto At = Comparisons.find(&Block); At != Comparisons.end())
-        E.Condition = edgePredicate(At->second, I);
+      E.Predecessor = Tail;
+      if (const auto *Branch = llvm::dyn_cast<llvm::CondBrInst>(Terminator)) {
+        const auto *Test = Branch->getCondition();
+        if (auto At = Comparisons.find(Test); At != Comparisons.end())
+          E.Condition = edgePredicate(At->second, I);
+        else if (auto *Select = llvm::dyn_cast<llvm::SelectInst>(Test)) {
+          // A constant arm cannot produce its opposite outcome. Only
+          // that successor implies that the other arm was selected.
+          if (auto At = Comparisons.find(Select->getCondition());
+              At != Comparisons.end())
+            for (unsigned Arm : {0u, 1u})
+              if (auto *C = llvm::dyn_cast<llvm::ConstantInt>(
+                      Select->getOperand(1 + Arm));
+                  C && C->isOne() == bool(I))
+                E.Condition = edgePredicate(At->second, 1 - Arm);
+        }
+      }
       for (const auto &Phi : Successor->phis()) {
         if (!Phi.getType()->isIntegerTy())
           continue;
@@ -258,13 +289,20 @@ bool LLVMCWriter::deferredValueAvailable(const llvm::Value *Value) {
     return false;
   if (!AvailabilityFlow)
     buildAvailabilityFlow(*EmittingInstruction->getFunction());
-  // Inline rendering always establishes the instruction's own context.
-  // Consequently an InlineCache entry never imports a proof from its first
-  // caller's stronger path conditions into a different caller.
+  // Do not move a predicate back across a definition or an iteration.
+  // Arm-dependent inline text is never placed in the shared expression cache.
+  std::optional<c_availability::Predicate> Arm;
+  if (EmittingSelect &&
+      EmittingSelect->getParent() == EmittingInstruction->getParent())
+    if (auto Test = comparison(EmittingSelect->getCondition());
+        Test &&
+        (Test->Compare->getParent() != EmittingInstruction->getParent() ||
+         Test->Compare->comesBefore(EmittingInstruction)))
+      Arm = edgePredicate(*Test, !EmittingTrueArm);
   const auto At = AvailabilityPoints.find(EmittingInstruction);
   return At != AvailabilityPoints.end() &&
          c_availability::availableBefore(*AvailabilityFlow, At->second,
-                                         identity(Value));
+                                         identity(Value), Arm);
 }
 
 } // namespace neverd

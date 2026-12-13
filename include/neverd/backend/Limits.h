@@ -214,7 +214,7 @@ inline constexpr unsigned kMaxRuntimeOffsetSourceNodes = 256;
 inline constexpr unsigned kMaxRuntimeOffsetSourceDepth = 32;
 /// The work a PHI incoming recurrence proof spends before it asks, once,
 /// whether the incoming value reaches the PHI at all.
-inline constexpr uint32_t kPointerRecurrenceReachCheckWork = 4096;
+inline constexpr uint32_t kPointerRecurrenceReachCheckWork = 64;
 /// The values that walk may visit. Past them the incoming value counts as
 /// reaching the PHI, and the proof goes on.
 inline constexpr size_t kMaxPointerRecurrenceReachNodes = 65536;
