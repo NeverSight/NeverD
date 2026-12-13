@@ -1159,12 +1159,21 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       Options.Format = Format;
       Options.PreserveLLVMFunctionTypes = true;
       Options.LLVMSources = &Sources;
+      // Observe token lookup before the emitter rules out a function as
+      // evidence for a record. Comments and literals must reach neither step.
       bool SawCodeIdentifier = false;
+      Options.RecordSourceName = [&](llvm::StringRef Word) {
+        SawCodeIdentifier |= Word == "real_identifier";
+        EXPECT_NE(Word, "comment_record");
+        EXPECT_NE(Word, "literal_record");
+        EXPECT_NE(Word, "entry");
+        return std::string{};
+      };
       Options.RecordDefinitions = [&](const std::vector<TypeRef> &Types) {
         for (auto Type : Types) {
           while (Type->Kind == NdTypeKind::Ptr)
             Type = Type->ElemType;
-          SawCodeIdentifier |= Type->SourceName == "real_identifier";
+          EXPECT_NE(Type->SourceName, "real_identifier");
           EXPECT_NE(Type->SourceName, "comment_record");
           EXPECT_NE(Type->SourceName, "literal_record");
           EXPECT_NE(Type->SourceName, "entry");
@@ -1181,7 +1190,9 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       Options.SourceMap = &Map;
       std::string Mapped;
       llvm::raw_string_ostream MappedStream(Mapped);
+      SawCodeIdentifier = false;
       ASSERT_TRUE(LLVMCEmitter().emit(*Module, MappedStream, Options));
+      EXPECT_TRUE(SawCodeIdentifier);
       EXPECT_EQ(Mapped, Text);
       bool CallAnchored = false;
       for (const auto &Anchor : Map.Anchors)
