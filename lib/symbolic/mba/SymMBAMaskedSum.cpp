@@ -330,8 +330,21 @@ std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
     return true;
   const size_t Words = llvm::APInt::getNumWords(Live);
   using Counts = std::array<uint64_t, 2>;
-  if (!Resources.product(Words,
-                         llvm::SaturatingMultiply(Inputs.size(), Depth + 2)) ||
+  // Add low weights first. No carry can pass the sum of all weights
+  // already admitted on that side. Count two plane passes (initialize
+  // and compare), then the mask read and reachable carries of each input.
+  if (Depth > std::bit_width(Terms.size()))
+    llvm::sort(Inputs,
+               [](const auto &A, const auto &B) { return A.Shift < B.Shift; });
+  std::array<uint64_t, 2> Capacity{};
+  size_t Visits = 2 * Depth;
+  for (auto &Field : Inputs) {
+    auto &Bound = Capacity[Field.Negative];
+    Bound += uint64_t{1} << Field.Shift;
+    Field.End = static_cast<unsigned char>(std::bit_width(Bound));
+    Visits = llvm::SaturatingAdd(Visits, size_t(Field.End - Field.Shift + 1));
+  }
+  if (!Resources.product(Words, Visits) ||
       !Resources.array(Depth, sizeof(Counts)))
     return std::nullopt;
   size_t I = 0;
@@ -344,14 +357,6 @@ std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
   const size_t Complete = Live >= Depth ? (Live - Depth + 1) / 64 : 0;
   if (Complete >= Lanes && Depth * (sizeof(BlockCounts) - sizeof(Counts)) <=
                                Resources.remainingBytes()) {
-    // No sum on a side can carry past the sum of its weights. A bound per
-    // input removes the data-dependent carry branch from the four-limb loop.
-    std::array<uint64_t, 2> Capacity{};
-    for (auto &Field : Inputs) {
-      Capacity[Field.Negative] += uint64_t{1} << Field.Shift;
-      Field.End =
-          static_cast<unsigned char>(std::bit_width(Capacity[Field.Negative]));
-    }
     llvm::SmallVector<BlockCounts, 8> Planes(Depth);
     for (; I + Lanes <= Complete; I += Lanes) {
       llvm::fill(Planes, BlockCounts{});
@@ -416,10 +421,10 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
   std::vector<MaskTerm> Terms;
   std::map<uint32_t, llvm::APInt> Residuals;
   llvm::APInt Constant(Width, 0);
-  auto append = [&](const llvm::APInt &Scale, llvm::APInt Mask) {
+  auto append = [&](llvm::APInt Scale, llvm::APInt Mask) {
     if (!Resources.charge(Words, EntryBytes))
       return false;
-    Terms.push_back({{}, Scale, std::move(Mask)});
+    Terms.push_back({{}, std::move(Scale), std::move(Mask)});
     return true;
   };
   auto residual = [&](SymRef R, const llvm::APInt &Scale) {
@@ -477,6 +482,14 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       for (SymRef Operand : Ops)
         Work.push_back({Operand, Current.Scale});
     } else if (Ctx.op(R) == SymOp::Mul && Ctx.isConst(Ops[0])) {
+      // A top-level sum pushes a unit scale onto every term. Read a
+      // literal multiplier directly instead of multiplying it by one.
+      if (Ops.size() == 2 && Current.Scale.isOne()) {
+        if (!Resources.charge(Words, EntryBytes))
+          return false;
+        Work.push_back({Ops[1], Ctx.constValue(Ops[0])});
+        continue;
+      }
       auto Scale = Resources.scaled(Current.Scale, Ctx.constValue(Ops[0]));
       if (!Scale)
         return false;
@@ -522,8 +535,9 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
           continue;
         }
       }
-      if (!(SameCarrier ? append(Current.Scale, Ctx.constValue(Ops[0]))
-                        : bitwise(R, Current.Scale)))
+      if (!(SameCarrier
+                ? append(std::move(Current.Scale), Ctx.constValue(Ops[0]))
+                : bitwise(R, Current.Scale)))
         return false;
     } else if (Ctx.op(R) == SymOp::Not || Ctx.op(R) == SymOp::Or ||
                Ctx.op(R) == SymOp::Xor) {

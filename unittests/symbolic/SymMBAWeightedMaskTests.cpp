@@ -861,6 +861,50 @@ TEST(SymMBAWeightedMask, FullCountRangeDoesNotAliasOppositeSigns) {
   }
 }
 
+TEST(SymMBAWeightedMask, SparseCountsFitTheWideVerificationAllowance) {
+  constexpr unsigned Width = 65536;
+  SymContext C;
+  const auto X = C.mkVar("x", Width);
+  std::mt19937_64 Random(0x4b71);
+  llvm::SmallVector<SymRef, 32> Terms, Expected;
+  auto field = [&](int K, const llvm::APInt &Bits) {
+    return C.mkMul(C.mkConst(llvm::APInt(Width, K, true)),
+                   C.mkAnd(X, C.mkConst(Bits)));
+  };
+  auto Free = llvm::APInt::getAllOnes(Width);
+  for (int K : {9, 19, 37, 73, 137, 277, 529}) {
+    auto M = Free & randomWord(Width, Random) & randomWord(Width, Random);
+    Free ^= M;
+    Expected.push_back(field(5 * K, M));
+    for (int V : {2 * K + 1, -K - 1}) {
+      auto Cut = randomWord(Width, Random);
+      Terms.push_back(field(5 * V, M & Cut));
+      Terms.push_back(field(5 * V, M & ~Cut));
+    }
+  }
+  for (int K : {35, 45}) {
+    auto A = randomWord(Width, Random), B = randomWord(Width, Random);
+    Terms.push_back(field(K, A));
+    Terms.push_back(field(K, B));
+    Terms.push_back(field(-K, A ^ B));
+    Terms.push_back(field(-2 * K, A & B));
+  }
+  const auto Source = C.mkAdd(Terms), Reference = C.mkAdd(Expected);
+  detail::WorkBudget Work(10000);
+  const auto Out = detail::foldBalancedMaskSum(C, Source, Work, 1 << 20);
+  EXPECT_LE(C.readabilityCost(Out), C.readabilityCost(Reference));
+  EXPECT_LT(Work.used(), 10000u);
+  // Use the same verification allowance as the bounded deep walk.
+  const size_t Checks = 1 + C.numOperands(Source) + C.numOperands(Reference);
+  const size_t Allowance =
+      llvm::APInt::getNumWords(Width) * Checks * MBAOptions{}.VerifySamples;
+  detail::WorkBudget Proof(Allowance), Reject(Allowance);
+  EXPECT_TRUE(detail::proveMaskedSumIdentity(C, Source, Reference, X, Proof));
+  const auto Wrong =
+      C.mkAdd(Reference, field(1, llvm::APInt::getOneBitSet(Width, Width - 1)));
+  EXPECT_FALSE(detail::proveMaskedSumIdentity(C, Source, Wrong, X, Reject));
+}
+
 TEST(SymMBAWeightedMask, ShiftedLiteralFieldsKeepTheirSourceBitAndOffset) {
   for (unsigned Width : {8u, 32u, 65u, 257u}) {
     SCOPED_TRACE(Width);

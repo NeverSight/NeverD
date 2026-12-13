@@ -22098,10 +22098,12 @@ equality over every bit of the carrier, including masks applied after a
 constant left shift. For equal magnitudes and for mixed weights with a
 bounded unsigned count, it independently adds the mask memberships on each
 side and compares every observable count bit. Complete limbs can share a
-carry bound derived from the weights already admitted on that side. The high
-limbs retain their position-specific precision, and a tight storage allowance
-can use the single-limb check throughout. If this proof exhausts its
-allowance, the requested verification assignments still run.
+carry bound derived from the weights already admitted on that side. The
+checker orders mixed rows by starting plane and budgets the carry planes
+each can actually reach. The high limbs retain their position-specific
+precision, and a tight storage allowance can use the single-limb check
+throughout. If this proof exhausts its allowance, the requested verification
+assignments still run.
 Wide verification assignments reuse a bounded prefix of the seeded random
 stream. The first request for a longer prefix fills the additional words.
 Concurrent readers keep a stable view of the published words. Requests beyond
