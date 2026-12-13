@@ -464,6 +464,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                          MedStackProjection StackProjection) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   if (TRI.integerReturnWordBytes() == 4 && TRI.IntReturnReg2 != 0) {
+    const auto LinuxCalls =
+        Img.Arch == Arch::X86 ? x86LinuxCalls(Img) : nullptr;
     ARMStubObservations Stubs;
     std::set<va_t> WideRetCallees;
     bool HasIndirectWideRet = false;
@@ -750,22 +752,27 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         // callee whose address is taken (its non-zero entry VA appears as a
         // constant outside a direct call's target slot) is the plausible
         // indirect target when the actual target cannot be resolved.
+        // A vmlinux batch contains unrelated callback tables. Seeing the
+        // address of a wide function elsewhere cannot widen a different
+        // slot (e.g. a boolean vcpu_is_preempted call in a loop). Kernel
+        // slots require a resolved target or their own carrier contract.
         bool HasAddrTakenI64 = false;
-        for (const auto &MF : Result.MedFuncs)
-          for (const auto &Blk : MF.Blocks)
-            for (const auto &Op : Blk.Ops) {
-              bool DirectCall = Op.Opcode == NdOp::CALL;
-              for (uint8_t I = 0; I < Op.NumInputs; ++I) {
-                if (DirectCall && I == 0)
-                  continue;
-                const auto &In = Op.Inputs[I];
-                if (In.isConst() && In.ConstVal != 0 &&
-                    returnsI64(In.ConstVal)) {
-                  WideRetCallees.insert(In.ConstVal);
-                  HasAddrTakenI64 = true;
+        if (!LinuxCalls)
+          for (const auto &MF : Result.MedFuncs)
+            for (const auto &Blk : MF.Blocks)
+              for (const auto &Op : Blk.Ops) {
+                bool DirectCall = Op.Opcode == NdOp::CALL;
+                for (uint8_t I = 0; I < Op.NumInputs; ++I) {
+                  if (DirectCall && I == 0)
+                    continue;
+                  const auto &In = Op.Inputs[I];
+                  if (In.isConst() && In.ConstVal != 0 &&
+                      returnsI64(In.ConstVal)) {
+                    WideRetCallees.insert(In.ConstVal);
+                    HasAddrTakenI64 = true;
+                  }
                 }
               }
-            }
 
         // Flag each threaded INDIR_CALL site.  Resolve its actual target VA
         // first (folds an ARM32 PC-relative literal-pool pointer that never
@@ -1046,7 +1053,6 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       }
     }
     if (!I64RetCallees.empty()) {
-      const auto LinuxCalls = x86LinuxCalls(Img);
       // Re-lift every DIRECT caller of an i64 callee from LowIR with the
       // i64-callee set known, so the call is modeled as defining the EDX:EAX
       // / R1:R0 pair BEFORE buildSsa.  SSA construction then creates the
@@ -1102,6 +1108,13 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         LowToMedConverter Reconv;
         Reconv.setBinaryImage(&Img);
         Reconv.setX86LinuxCalls(LinuxCalls);
+        if (LinuxCalls) {
+          // Rebuilding a wide caller must not reset the source-only
+          // exchange mask, byte lanes or entry ABI of another call.
+          Reconv.setSourceReturnProjectionEnabled(StackProjection ==
+                                                  MedStackProjection::Source);
+          Reconv.setUserPrototypeCallees(&Result.CallUserPrototypes.get());
+        }
         Reconv.setCalleePopMap(&CalleePop);
         // SharedValue 字段经 .get() 取内部容器地址传递。
         Reconv.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());

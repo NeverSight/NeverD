@@ -114,9 +114,13 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   // These PnP queries have prototypes (void). A partial AL definition
   // (the boolean result or a byte-wide port write in the body) does not
   // consume an EAX argument.
-  if ((Name == "x86_pnpbios_disabled" || Name == "isapnp_isolate_rdp_select") &&
-      S.Size)
-    return registers({}, RAX, Volatile);
+  if (S.Size &&
+      (Name == "x86_pnpbios_disabled" || Name == "isapnp_isolate_rdp_select")) {
+    auto Call = registers({}, RAX, Volatile);
+    if (Name == "x86_pnpbios_disabled")
+      Call.ResultBytes = 1;
+    return Call;
+  }
   if (isPreemptThunk(Image, Target, Name))
     return registers({}, std::nullopt, 0);
   if (Name == "__sw_hweight32") {
@@ -454,8 +458,9 @@ void foldI386UnreadMerges(MedFunc &Func) {
       // The high slice of a CONCAT can be defined well before the first
       // full-width read. Its position, not adjacency, proves which bytes
       // it contributes. Do not move or drop its defining operation.
-      if (Op.Opcode == NdOp::CONCAT && Op.Inputs[0].Size == 3 &&
-          Op.Inputs[1].Size == 1) {
+      if (Op.Opcode == NdOp::CONCAT &&
+          (Op.Inputs[1].Size == 1 || Op.Inputs[1].Size == 2) &&
+          Op.Inputs[0].Size + Op.Inputs[1].Size == Op.Output.Size) {
         Merges.push_back(&Op);
         continue;
       }
@@ -484,7 +489,8 @@ void foldI386UnreadMerges(MedFunc &Func) {
   }
   Demand.settle();
   for (MedOp *Op : Merges) {
-    if (Demand.bytesRead(Op->Output) >> 1)
+    const auto LowBytes = Op->Opcode == NdOp::CONCAT ? Op->Inputs[1].Size : 1;
+    if (Demand.bytesRead(Op->Output) >> LowBytes)
       continue;
     Op->Opcode = Op->Opcode == NdOp::CONCAT ? NdOp::INT_ZEXT : NdOp::COPY;
     Op->Inputs[0] = Op->Inputs[1];

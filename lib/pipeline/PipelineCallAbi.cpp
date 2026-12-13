@@ -938,6 +938,7 @@ public:
     lendIndexes();
     (void)runtimeRoutineCalls();
     (void)codePointerTargets();
+    (void)linuxCalls();
     Computed.resize(Next.size());
     parallelForEachWeighted(
         Weight,
@@ -1048,9 +1049,7 @@ private:
     try {
       LowToMedConverter Converter;
       Converter.setBinaryImage(&Img);
-      if (!LinuxCalls)
-        LinuxCalls = x86LinuxCalls(Img);
-      Converter.setX86LinuxCalls(LinuxCalls);
+      Converter.setX86LinuxCalls(linuxCalls());
       Converter.setSourceCallHintsEnabled(false);
       Converter.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());
       Converter.setCallExitConstants(&Result.CallExitConstants.get());
@@ -1192,6 +1191,13 @@ private:
       OwnCodePointerTargets = codePointerTargetsOf(Img);
     return *OwnCodePointerTargets;
   }
+  const std::shared_ptr<const X86LinuxCalls> &linuxCalls() {
+    // A null result is final too. No read-ahead worker may build or
+    // replace the shared index, even on a non-kernel image.
+    if (!LinuxCalls)
+      LinuxCalls.emplace(x86LinuxCalls(Img));
+    return *LinuxCalls;
+  }
 
   const BinaryImage &Img;
   const PipelineResult &Result;
@@ -1214,7 +1220,7 @@ private:
   std::optional<libc::NoReturnTargetIndex> OwnNoReturnTargets;
   std::optional<InternalNoReturnIndex> OwnNoReturnCallees;
   bool OwnersLent = false;
-  std::shared_ptr<const X86LinuxCalls> LinuxCalls;
+  std::optional<std::shared_ptr<const X86LinuxCalls>> LinuxCalls;
   std::optional<std::map<va_t, Intrinsic>> OwnRuntimeRoutineCalls;
   std::optional<std::vector<va_t>> OwnCodePointerTargets;
   std::shared_ptr<X87CallGraphCache> X87Graphs;

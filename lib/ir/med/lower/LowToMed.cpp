@@ -2941,6 +2941,31 @@ MedFunc LowToMedConverter::convertFunction(
           if (Op.Opcode == NdOp::RETURN)
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
+    // A selected definition must agree with the fixed zero-argument
+    // contract used at its callers. A stack reservation made with PUSH
+    // is not an additional C parameter. For a boolean result observe
+    // AL before SSA, not the incoming high bytes retained by SETcc.
+    if (LinuxCalls && TheArch == Arch::X86 && SourceReturnProjectionEnabled &&
+        !BoundEntry && !Func.SourceTypeHint &&
+        (!SourceEntryTypeHints ||
+         !SourceEntryTypeHints->contains(Func.Entry)) &&
+        (!UserPrototypeCallees ||
+         !UserPrototypeCallees->contains(Func.Entry))) {
+      auto It = LinuxCalls->Direct.find(Func.Entry);
+      if (It != LinuxCalls->Direct.end() &&
+          It->second.Arguments.Parameters.empty()) {
+        const auto &ABI = It->second;
+        BoundEntry = &ABI.Arguments;
+        if (ABI.Result && ABI.ResultBytes == 1)
+          for (auto &Block : Func.Blocks)
+            for (auto &Op : Block.Ops)
+              if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
+                  Op.Inputs[0].Kind == MedVar::Reg &&
+                  Op.Inputs[0].RegOff == *ABI.Result && Op.Inputs[0].Size == 4)
+                Op.Inputs[0] =
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
+      }
+    }
     buildSsa(Func, Low);
     if (LinuxCalls && SourceReturnProjectionEnabled && TheArch == Arch::X86)
       bindI386EntryHighBytes(Func);

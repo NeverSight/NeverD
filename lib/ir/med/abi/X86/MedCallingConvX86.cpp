@@ -944,7 +944,7 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
     // incoming value is not enough to call it an argument. A separate value
     // use must establish it; the address of a store is still such a use.
     if (IgnoreStoredValues && Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
-        InputMasks[0] == 0)
+        InputMasks[0] == 0 && llvm::is_contained(Seeds, Op.Inputs[1]))
       return true;
 
     // BSR/BSF's old-destination operand is architecturally undefined when
@@ -1001,6 +1001,55 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
       OutputTaint = InputMasks[1];
       if (LowBits < 64)
         OutputTaint |= InputMasks[0] << LowBits;
+      break;
+    }
+    case NdOp::SELECT:
+      // A CMOV choosing between two partially written registers carries
+      // their lanes, not the whole incoming register. The condition itself
+      // is an observation, as is a later read of either preserved lane.
+      if (Op.NumInputs != 3 || InputMasks[0] ||
+          Op.Inputs[1].Size != Op.Output.Size ||
+          Op.Inputs[2].Size != Op.Output.Size)
+        return false;
+      OutputTaint = InputMasks[1] | InputMasks[2];
+      if (OutputTaint & 0xff)
+        return false;
+      break;
+    case NdOp::INT_XOR:
+      if (Op.NumInputs != 2 || Op.Inputs[0].Size != Op.Output.Size ||
+          Op.Inputs[1].Size != Op.Output.Size)
+        return false;
+      OutputTaint = InputMasks[0] | InputMasks[1];
+      if (OutputTaint & 0xff)
+        return false;
+      break;
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+    case NdOp::INT_LESS:
+    case NdOp::INT_SLESS:
+    case NdOp::INT_CARRY:
+    case NdOp::INT_SOVF:
+    case NdOp::INT_SBOR:
+      // Parameter discovery precedes flag DCE. DEC computes ZF/SF/OF
+      // even when only BX survives. A flag read (including a PHI input)
+      // still observes the whole arithmetic operation.
+      return Op.NumInputs == 2 && !((InputMasks[0] | InputMasks[1]) & 0xff) &&
+             (Op.Output.Kind == MedVar::Flag ||
+              (Op.Output.Kind == MedVar::Reg &&
+               TRI.isFlag(Op.Output.RegOff, Op.Output.Size))) &&
+             !Uses.contains(valueKey(Op.Output));
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB: {
+      // An add or subtract can propagate a carry or borrow upwards only.
+      // Keep ordinary arithmetic uses; only transport a preserved upper
+      // slice. A separate flags computation still reads its own inputs.
+      if (Op.NumInputs != 2 || Op.Inputs[0].Size != Op.Output.Size ||
+          Op.Inputs[1].Size != Op.Output.Size)
+        return false;
+      const uint64_t Lanes = InputMasks[0] | InputMasks[1];
+      if (Lanes & 0xff)
+        return false;
+      OutputTaint = Lanes | (uint64_t{0} - Lanes);
       break;
     }
     case NdOp::INT_AND: {

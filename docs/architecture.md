@@ -17887,12 +17887,19 @@ The C routes capture an otherwise unbound register only from an observed
 entry SSA seed. A published parameter wins. A version after a clobber is
 not a seed, and no additional argument is appended to a known prototype.
 A partial write drops a dependency on old high bytes only when byte demand
-through joins, calls and returns proves those bytes unobserved.
+through joins, calls and returns proves those bytes unobserved. In
+particular, a conditional move reads its condition and carries the selected
+bytes from either arm. A decrement cannot move incoming high bits into BX;
+a full EBX read after the same decrement still needs them.
 
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
 the status of a user store is in ECX, not EAX; a user load can produce
 EDX:EAX. A register pair is not two independent C calls. Indirect calls
-through a proved kernel slot keep their runtime target. In particular an
+through a proved kernel slot keep their runtime target. A wide function
+whose address is taken elsewhere in the selection is not evidence about
+the result of an unrelated callback. Rebuilding a caller for a register
+pair reapplies the source contracts; a selected zero-argument helper uses
+the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,
 the instruction, the pv_ops slot and the native implementation. Stack
 argument joins require every normal predecessor; an exact forward MOVS

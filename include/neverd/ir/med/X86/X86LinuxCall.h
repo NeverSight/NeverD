@@ -26,6 +26,7 @@ struct X86LinuxCall {
   FixedIntegerCallArguments Arguments;
   uint32_t Preserved = 0;
   std::optional<uint64_t> Result;
+  uint16_t ResultBytes = 4;
 };
 
 /// One immutable inventory per unchanged image. Only the small set of
@@ -55,8 +56,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
-/// After binding actual call operands, a dead upper part of a byte write
-/// no longer consumes the previous whole register.
+/// After binding actual call operands, the unread high bytes of a
+/// byte or word merge no longer require the previous whole register.
 void foldI386UnreadMerges(MedFunc &Func);
 
 } // namespace neverd

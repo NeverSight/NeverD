@@ -4052,6 +4052,115 @@ TEST(X86LinuxKernelSource, CopiedArgumentsReadTheCompletedStackImageOnce) {
   });
 }
 
+TEST(X86LinuxKernelSource, SelectedNoArgumentDefinitionMatchesItsCallers) {
+  // A duplicate push reserves a word overwritten before the first read.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x53, 0x53, 0xc7, 0x04, 0x24, 5, 0, 0, 0, 0x58, 0x5b, 0xc3});
+  I.Symbols.front().Name = "isapnp_isolate_rdp_select";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+    EXPECT_TRUE(F.Params.empty()) << Text.str();
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+
+  // A byte predicate has no implicit argument for the upper bits of EAX.
+  auto B =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0x83, 0x3d, 0, 0, 0, 0, 0, 0x0f, 0x94, 0xc0, 0xc3, 0, 0, 0, 0, 0});
+  llvm::support::endian::write32le(B.Segments.front().Data.data() + 2,
+                                   Entry + 12);
+  B.Symbols.front().Name = "x86_pnpbios_disabled";
+  B.Symbols.front().Size = 11;
+  B.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(B, [](const MedFunc &F, llvm::StringRef Text) {
+    EXPECT_TRUE(F.Params.empty()) << Text.str();
+    unsigned Returns = 0;
+    for (const auto &Block : F.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::RETURN) {
+          ++Returns;
+          ASSERT_EQ(Op.NumInputs, 1u);
+          EXPECT_EQ(Op.Inputs[0].Size, 1u);
+        }
+    EXPECT_EQ(Returns, 1u);
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, IndirectPairFollowsTheSpillNotItsInitialValue) {
+  // Load a mutable slot, test for null, spill it on the taken path and
+  // call through the frame. An intervening store must invalidate the proof.
+  for (bool Overwrite : {false, true}) {
+    SCOPED_TRACE(Overwrite);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x55, 0x89, 0xe5, 0x83, 0xec, 4,    0xa1, 0,    0,
+                    0,    0,    0x85, 0xc0, 0x74, 13,   0x89, 0x45, 0xfc,
+                    0x90, 0x90, 0x90, 0x31, 0xc0, 0xff, 0x55, 0xfc, 0xc9,
+                    0xc3, 0x31, 0xc0, 0xc9, 0xc3, 0,    0,    0,    0});
+    auto &Bytes = I.Segments.front().Data;
+    llvm::support::endian::write32le(Bytes.data() + 7, Entry + 32);
+    if (Overwrite) {
+      Bytes[18] = 0x89; // mov [ebp-4], edx
+      Bytes[19] = 0x55;
+      Bytes[20] = 0xfc;
+    }
+    I.Symbols.front().Size = 32;
+    Symbol Slot;
+    Slot.Name = "hv_hypercall_pg";
+    Slot.Addr = Entry + 32;
+    Slot.Origin = NameOrigin::Stated;
+    Slot.Size = 4;
+    I.Symbols.push_back(Slot);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      unsigned Calls = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::INDIR_CALL) {
+            ++Calls;
+            EXPECT_EQ(Op.Output.Size == 8, !Overwrite);
+            EXPECT_EQ(Op.CalleeRegisterArgs == 6, !Overwrite);
+          }
+      EXPECT_EQ(Calls, 1u);
+      if (!Overwrite)
+        EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, PreservedWordThroughSelectAndDecrement) {
+  // Save EBX; replace BX, limit it with a wide CMOV and decrement EBX.
+  // Only a low-word read can discard the old high half. Even a one-byte
+  // result can still depend on it if it observes the full decrement's ZF.
+  enum class Read { Low, Wide, ZeroFlag };
+  for (auto Use : {Read::Low, Read::Wide, Read::ZeroFlag}) {
+    SCOPED_TRACE(static_cast<unsigned>(Use));
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x53, 0x66, 0x8b, 0x1a, 0x66, 0x39, 0xc3, 0x0f, 0x47, 0xd8,
+                    0x4b, 0x0f, 0xb7, 0xc3, 0x5b, 0xc3});
+    auto &Bytes = I.Segments.front().Data;
+    if (Use == Read::Wide) {
+      Bytes[11] = 0x90;
+      Bytes[12] = 0x89;
+      Bytes[13] = 0xd8;
+    } else if (Use == Read::ZeroFlag) {
+      Bytes[12] = 0x94; // setz al
+      Bytes[13] = 0xc0;
+    }
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      EXPECT_EQ(
+          llvm::any_of(F.Params,
+                       [](const auto &P) { return P.RegOff == x86reg::RBX; }),
+          Use != Read::Low);
+      if (Use == Read::Low) {
+        ASSERT_EQ(F.Params.size(), 2u);
+        EXPECT_EQ(F.Params[0].RegOff, x86reg::RAX);
+        EXPECT_EQ(F.Params[1].RegOff, x86reg::RDX);
+      }
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, GuestExchangeKeepsIncomingHighRegisters) {
   for (uint8_t Encoding : {0xc1, 0xd9}) {
     auto I = image(
