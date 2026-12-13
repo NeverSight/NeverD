@@ -17,6 +17,7 @@
 #include "../../lib/fast/FastGraph.h"
 #include "../../lib/fast/FastRegisters.h"
 #include "../../lib/fast/FastValue.h"
+#include "../../lib/fast/FastWalk.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/Limits.h"
@@ -384,10 +385,15 @@ TEST(FastDecompile, ReadsAFunctionWhoseLastJumpHoldsAnotherEntry) {
                      "0x401010 runs into the function at 0x401011"),
             std::string::npos)
       << Out;
-  EXPECT_NE(Out.find("test_over at 0x401020 is left out: the instruction at "
-                     "0x401022 runs into the function at 0x401023"),
-            std::string::npos)
+  // The test before the crossing branch is still available. Do not
+  // follow either arm of a branch whose bytes belong to two functions.
+  const auto Prefix = functionText(Out, "test_over");
+  EXPECT_NE(
+      Prefix.find(
+          "the instruction at 0x401022 runs into the function at 0x401023"),
+      std::string::npos)
       << Out;
+  EXPECT_EQ(Prefix.find("return "), std::string::npos) << Out;
 }
 
 // The two largest addresses are the ones a hash map of addresses keeps for
@@ -2109,18 +2115,36 @@ TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
     EXPECT_NE(Function.find(Result), std::string::npos) << Function;
 }
 
-TEST(FastDecompile, LeavesOutATableWithoutAGuardAndSaysWhy) {
-  fast::FastDecompileStats Stats;
-  const std::string Text = decompile(fixtureImage(), &Stats);
-  // Nothing bounds the index: the table's cases are not guessed.
-  EXPECT_NE(Text.find("// unguarded at 0x401070 is left out: the computed "
-                      "jump at 0x40107E: no guard bounds the index of its "
-                      "jump table"),
-            std::string::npos)
+// An open destination remains in the listing with no invented case or call.
+void expectOpenJump(const std::string &Text) {
+  EXPECT_NE(Text.find("Partial listing."), std::string::npos) << Text;
+  EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("runtime target, not followed"), std::string::npos)
       << Text;
-  EXPECT_EQ(functionText(Text, "unguarded"), "");
+  EXPECT_EQ(Text.find("case "), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, KeepsTheJumpWithoutGuessingAnUnguardedTable) {
+  fast::FastDecompileStats Stats;
+  const auto Image = fixtureImage();
+  const std::string Text = decompile(Image, &Stats);
+  const auto Open = functionText(Text, "unguarded");
+  expectOpenJump(Open);
+  EXPECT_NE(Open.find("0x40107e (no guard bounds the index of its jump table)"),
+            std::string::npos)
+      << Open;
   EXPECT_EQ(Stats.Functions, 21u);
-  EXPECT_EQ(Stats.LeftOut, 1u);
+  EXPECT_EQ(Stats.LeftOut, 0u);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastWalk(Image, fixtureFunctions(), OS)));
+  OS.flush();
+  EXPECT_NE(Walk.find("X 401070 the computed jump at 0x40107E: no guard bounds "
+                      "the index of its jump table"),
+            std::string::npos)
+      << Walk;
 }
 
 // An image at 0x401000 of functions whose results index jump tables that
@@ -2260,7 +2284,7 @@ TEST(FastDecompile,
   EXPECT_NE(Recursive.find("no guard bounds the index of its jump table"),
             std::string::npos)
       << Recursive;
-  EXPECT_TRUE(functionText(Recursive, "picks").empty());
+  expectOpenJump(functionText(Recursive, "picks"));
 }
 
 // What a callee returns bounds nothing where it may return what it was
@@ -2268,16 +2292,17 @@ TEST(FastDecompile,
 // a value too large for the byte the caller keeps of it would change.
 TEST(FastDecompile, LeavesOutATableByWhatACalleeMayReturnAnything) {
   const std::string Text = decompileSources();
-  for (const auto &[Name, At] : {std::pair<const char *, const char *>{
-                                     "picks_open at 0x40109A", "0x4010B0"},
-                                 {"picks_loops at 0x4010C0", "0x4010D6"},
-                                 {"picks_low at 0x4010ED", "0x401104"}})
-    EXPECT_NE(Text.find(std::string("// ") + Name +
-                        " is left out: the computed jump at " + At +
-                        ": no guard bounds the index of its jump table"),
+  for (const auto &[Name, At] :
+       {std::pair<const char *, const char *>{"picks_open", "0x4010b0"},
+        {"picks_loops", "0x4010d6"},
+        {"picks_low", "0x401104"}}) {
+    const auto Open = functionText(Text, Name);
+    expectOpenJump(Open);
+    EXPECT_NE(Open.find(std::string(At) +
+                        " (no guard bounds the index of its jump table)"),
               std::string::npos)
-        << Name << "\n"
-        << Text;
+        << Open;
+  }
   for (const char *Name : {"picks", "picks_through", "picks_joined"})
     EXPECT_EQ(Text.find(std::string("// ") + Name + " at "), std::string::npos)
         << Name << "\n"
@@ -3010,16 +3035,18 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
   EXPECT_EQ(into(0x4010f8), lineAt(0x4010fd));
   EXPECT_EQ(into(0x401106), lineAt(0x40110a));
   EXPECT_EQ(into(0x40110a), lineAt(0x40110a));
-  // A function left out keeps its note and says why apart.
-  const auto LeftOut =
-      llvm::find_if(Output.Functions, [](const auto &Function) {
-        return Function.Entry == Unguarded;
-      });
-  ASSERT_NE(LeftOut, Output.Functions.end());
-  EXPECT_EQ(LeftOut->LeftOut, "the computed jump at 0x40107E: no guard bounds "
-                              "the index of its jump table");
-  EXPECT_TRUE(LeftOut->Lines.empty());
-  EXPECT_TRUE(LeftOut->Instructions.empty());
+  // A partial listing maps the jump to the diagnostic at its actual PC.
+  const auto Open = llvm::find_if(Output.Functions, [](const auto &Function) {
+    return Function.Entry == Unguarded;
+  });
+  ASSERT_NE(Open, Output.Functions.end());
+  EXPECT_TRUE(Open->LeftOut.empty());
+  expectOpenJump(Open->Text);
+  ASSERT_FALSE(Open->Lines.empty());
+  ASSERT_FALSE(Open->Instructions.empty());
+  EXPECT_EQ(Open->Instructions.back().first, 0x40107eu);
+  EXPECT_EQ(Open->Lines.back().second, Open->Instructions.back().first);
+  EXPECT_EQ(Open->Lines.back().first, Open->Instructions.back().second);
   // Refining either's arguments prints outer again. Only the final call
   // and return, and one placement per instruction, survive.
   const auto Rewritten = llvm::find_if(
@@ -4099,7 +4126,7 @@ TEST(FastDecompile, PE64BoundsASignExtendedMaskedIndex) {
   EXPECT_NE(Text.find("case 1:"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("case 2:"), std::string::npos) << Text;
   Code[2] = 0x81;
-  EXPECT_NE(Render().find("is left out:"), std::string::npos);
+  expectOpenJump(Render());
 }
 
 TEST(FastDecompile, PE64DoesNotRenumberCasesAcrossAnExcludedHole) {
@@ -4154,7 +4181,7 @@ TEST(FastDecompile, PE64DispatchesByByteOffsetIntoCode) {
   EXPECT_NE(Text.find("case 4:"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("case 1:"), std::string::npos) << Text;
   Code[2] = 3; // Other displacements fall outside the executable mapping.
-  EXPECT_NE(Render().find("is left out:"), std::string::npos);
+  expectOpenJump(Render());
 }
 
 TEST(FastDecompile, PE64TwoEntriesAroundARexPrefixShareTheirSuccessor) {
@@ -4259,9 +4286,9 @@ TEST(FastDecompile, PE64ShowsIndexedDispatchWithoutAPrototype) {
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
 
   // A scaled final slot is still an unbounded jump table. Neither a
-  // guessed tail call nor an open dispatch can replace its missing guard.
+  // guessed tail call nor an invented case can replace its missing guard.
   constexpr uint8_t Table[] = {0x4c, 0x8b, 0x01, 0x41, 0xff, 0x24, 0xd0};
-  EXPECT_NE(Render(Table).find("is left out:"), std::string::npos);
+  expectOpenJump(Render(Table));
   constexpr uint8_t WithFrame[] = {0x50, 0x4c, 0x8b, 0x04, 0xd1,
                                    0x41, 0xff, 0x60, 0x10};
   EXPECT_NE(Render(WithFrame).find("frame is still in place"),
@@ -4374,6 +4401,76 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
   EXPECT_NE(Text.find("rcx + 8"), std::string::npos) << Text;
   EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
+  // The decoder accepts the repeated operand prefix on adcx rax, rcx.
+  // The lifter rejects it. Neither the old zero nor the old CF survives.
+  constexpr uint8_t Code[] = {0x31, 0xc0, 0x66, 0x66, 0x48, 0x0f, 0x38,
+                              0xf6, 0xc1, 0x48, 0x83, 0xd0, 7,    0xc3};
+  const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const std::vector<std::pair<va_t, std::string>> Entries = {
+      {Image.Entry, "step"}};
+  const auto Text = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("Partial listings: 1"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("unlifted instruction at 0x401002: adcx rax, rcx"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("__unknown_after(0x401002, rax)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("__unknown_after(0x401002, cf)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return "), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("return 7;"), std::string::npos) << Text;
+  fast::FastDecompileOutput Out;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, Out)));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &Page = Out.Functions.front();
+  EXPECT_EQ(Out.Heading + Page.Text, Text);
+  EXPECT_TRUE(Page.LeftOut.empty());
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  llvm::StringRef(Page.Text).split(Lines, '\n');
+  ASSERT_LT(Page.Instructions[1].second, Lines.size());
+  EXPECT_TRUE(Lines[Page.Instructions[1].second].contains("adcx"));
+  EXPECT_EQ(Page.Instructions[2].first, Image.Entry + 9);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  OS.flush();
+  EXPECT_TRUE(
+      llvm::StringRef(Walk).starts_with("X 401000 unlifted instruction"))
+      << Walk;
+}
+
+TEST(FastDecompile, PartialListingStopsOnlyTheUncertainPath) {
+  // The path through the hypercall has no proven successor. The direct
+  // branch bypasses it and still returns 42.
+  constexpr uint8_t Code[] = {0x85, 0xc9, 0x74, 9, 0x0f, 1,    0xc1,
+                              0xb8, 9,    0,    0, 0,    0xc3, 0xb8,
+                              42,   0,    0,    0, 0xc3};
+  const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "split_path"}});
+  EXPECT_NE(Text.find("Partial listings: 1"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("vmcall"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("path not followed"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return 0x2a;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("return 9;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("execution stops here"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, PartialListingDoesNotGuessADecodeLength) {
+  // A branch to a truncated escape byte. The fallthrough returns zero.
+  constexpr uint8_t Code[] = {0x85, 0xc9, 0x74, 3, 0x31, 0xc0, 0xc3, 0x0f};
+  const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "split_path"}});
+  EXPECT_NE(Text.find("4 instructions"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("no instruction decodes at 0x401007"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return 0;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("execution stops here"), std::string::npos) << Text;
 }
 
 TEST(FastDecompile, PE64HypercallDoesNotImplyAnABI) {
@@ -4558,11 +4655,12 @@ TEST(FastDecompile, BoundsAnIndexWidenedWithItsSignOnlyBelowTheSign) {
   const std::string Text =
       fasttest::decompile(Image, {{Image.Base + 0x1000, "signed_byte"},
                                   {Image.Base + 0x1030, "word_switch"}});
-  EXPECT_NE(Text.find("signed_byte at 0x140001000 is left out: the computed "
-                      "jump at 0x14000101A: no guard bounds the index of "
-                      "its jump table"),
-            std::string::npos)
-      << Text;
+  const auto Open = functionText(Text, "signed_byte");
+  expectOpenJump(Open);
+  EXPECT_NE(
+      Open.find("0x14000101a (no guard bounds the index of its jump table)"),
+      std::string::npos)
+      << Open;
   const std::string Words = functionText(Text, "word_switch");
   for (const char *Cases : {"case 0:\n    case 2:\n        return 0x14;",
                             "case 1:\n        return 0xa;"})

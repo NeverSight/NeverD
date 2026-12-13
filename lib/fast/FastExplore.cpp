@@ -14,6 +14,7 @@
 #include "FastKeys.h"
 #include "FastOperation.h"
 #include "PowerPC/FastPowerPCLinkage.h"
+#include "X86/FastX86Gaps.h"
 
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/Limits.h"
@@ -568,6 +569,22 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // Whether the instruction before this one is a call that, as far as
     // the walk knows, comes back here.
     bool AfterCall = false;
+    // A diagnostic at an unknown boundary owns no bytes. In particular
+    // it must not consume a byte of a separately reached instruction.
+    const auto EndPath = [&](std::string Why) {
+      if (!Listing || Cur == Entry || Following || GuardsInstructions)
+        return false;
+      ExploredInstruction Stop;
+      Stop.Address = Cur;
+      Stop.StackIn = Stop.StackOut = StackTop;
+      Stop.Gap = true;
+      Stop.Leaves = Transfer::Stop;
+      Function.Gaps[Cur].Reason = std::move(Why);
+      ++Function.MissingInstructions;
+      Function.Ops.append(Stop, {});
+      Instructions.push_back(Stop);
+      return true;
+    };
     // What such a call comes back to cannot be read: the path stops, and
     // the reason is kept for whoever reads the function's values.
     const auto LeaveUnread = [&](std::string Why) {
@@ -628,8 +645,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse("more than " +
                       std::to_string(limits::kMaxFunctionInstructions) +
                       " instructions");
-      if (!enterCode(Cur))
-        return Refuse("the path reaches " + hex(Cur) + ", which is not code");
+      if (!enterCode(Cur)) {
+        std::string Why =
+            "the path reaches " + hex(Cur) + ", which is not code";
+        if (EndPath(Why))
+          break;
+        return Refuse(std::move(Why));
+      }
       // The decoder reads the instructions after some in their light, in
       // the order it is given them.
       if (Following != 0 && Cur != FollowedAt)
@@ -675,6 +697,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Instructions.push_back(Stop);
           break;
         }
+        if (EndPath("no instruction decodes at " + hex(Cur)))
+          break;
         if (AfterCall) {
           LeaveUnread("no instruction decodes at " + hex(Cur));
           break;
@@ -753,6 +777,32 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                   *Encoding == X86HypercallKind::Vmcall ? "vmcall" : "vmmcall",
                   Next};
             }
+          }
+        }
+        if (Listing && !Function.Assembly && !Straddles && !Unit.HasDelaySlot &&
+            !Following && !GuardsInstructions && Insn.StackIn == StackTop &&
+            Failure.getAddr() == Cur) {
+          ExploredFunction::Gap Gap;
+          Gap.Reason = Failure.what();
+          if ((Image.Arch == Arch::X64 || Image.Arch == Arch::X86) &&
+              !Dec.isFunctionTerminator(DI) && Relocations.Addresses.empty() &&
+              Relocations.Scalars.empty())
+            Gap.Writes = x86SkippedWrites(DI);
+          // The lifter may have emitted a prefix before failing. No part
+          // of those scratch operations belongs to the listing.
+          if (!Gap.Writes.empty() || Cur != Entry) {
+            Insn.Gap = true;
+            Insn.StackOut = StackTop;
+            if (Gap.Writes.empty())
+              Insn.Leaves = Transfer::Stop;
+            Function.Gaps.try_emplace(Cur, std::move(Gap));
+            Function.Ops.append(Insn, {});
+            Instructions.push_back(Insn);
+            if (Insn.Leaves == Transfer::Stop)
+              break;
+            AfterCall = false;
+            Cur = Next;
+            continue;
           }
         }
         if (AfterCall && Following == 0) {
@@ -1282,12 +1332,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Classify(Insn, /*Whole=*/true);
       if (Refused)
         return;
+      if (Straddles &&
+          (Insn.Leaves == Transfer::ConditionalJump ||
+           (Insn.Leaves == Transfer::None && !Insn.CallNeverReturns))) {
+        std::string Why = "the instruction at " + hex(Cur) +
+                          " runs into the function at " + hex(Boundary);
+        if (EndPath(Why))
+          break;
+        return Refuse(std::move(Why));
+      }
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
-      if (Straddles && Continues)
-        return Refuse("the instruction at " + hex(Cur) +
-                      " runs into the function at " + hex(Boundary));
       Function.Ops.append(Insn, Ops);
       if (Slot && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
@@ -1320,8 +1376,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     if (Image.Arch == Arch::X64 && B.Address == A.Address + 1 &&
         End == B.Address + B.Size && I + 1 < Instructions.size() &&
         Instructions[I + 1].Address == End && !A.Calls && !B.Calls &&
-        !A.FallsIntoEntry && !B.FallsIntoEntry && A.Leaves == Transfer::None &&
-        B.Leaves == Transfer::None) {
+        !A.FallsIntoEntry && !B.FallsIntoEntry && !A.Gap && !B.Gap &&
+        A.Leaves == Transfer::None && B.Leaves == Transfer::None) {
       const auto Bytes = readImmutableCodeBytes(Image, A.Address, A.Size);
       if (Bytes && (Bytes->front() & 0xf0) == 0x40)
         continue;

@@ -16785,8 +16785,9 @@ IT instruction in its light and keeps that state between calls: the walk
 decodes those instructions right after it and in order, refuses a function
 whose paths would not, and starts the decoder afresh after a walk that
 stopped among them. An instruction whose bytes reach past the next listed
-function's start leaves the function out where control goes on after it,
-and is read where it does not, as after a jump or a return: MSVC ends a
+function's start ends that path where control goes on after it. The listing
+can keep an earlier prefix of the function. A jump or return with no
+fallthrough can still be read across that boundary. MSVC ends a
 function with a tail jump through the import table, `rex.W jmp [rip+X]`,
 whose last six bytes discovery lists as a thunk of their own. One that runs
 under a condition, under another instruction or in a delay slot is refused
@@ -17175,8 +17176,8 @@ like those of any other function. Where the walk cannot read what a call comes
 back to, it stops that path and keeps the reason: the values of the function
 may show the call to go to something that never returns, through a register
 or through linkage code that reads one, which the walk itself cannot see.
-The function is then walked again with that said; otherwise it is left out
-for the reason kept. Every path the walk ended at a call by values has to be
+The function is then walked again with that said. Otherwise the summary
+retains the refusal and the listing may show a partial path. Every path the walk ended at a call by values has to be
 confirmed by the values the function has once nothing about it is new.
 
 A computed jump whose destination has none of the forms a jump table has,
@@ -17340,8 +17341,25 @@ arguments also account for calls and the module save slot. These sets depend
 on the operations and edges, so a retry with different value assumptions
 reuses them. A new graph gets a fresh pass.
 
-The route reports malformed instructions, inconsistent x87 stacks and
-unsupported transfers by function and leaves the affected bodies out.
+Only the reading pass may retain a partial function. The heading counts
+partial listings, and the body marks each gap with its reason. A decoded
+x86 integer operation from the families in `FastX86Gaps.h` can continue
+at its exact successor if it has a known fallthrough and the only writes
+are to known registers. Discard any operations emitted before the lifter
+failed. Keep the assembly in a comment and give each affected cell a fresh
+unknown value tied to that instruction. An ordinary write replaces it.
+A missing boundary, an unproven fallthrough or an unreadable successor
+ends the affected path without claiming a trap. A diagnostic without
+instruction bytes consumes no address range or instruction count.
+
+After exhausting its guard and spill proofs, the listing may retain the
+expression of an open computed jump with its reason. It supplies no new
+cases, successors or callee signature. Runtime-transfer and partial counts
+can overlap. Summaries, the walk checker and the independent value checker
+continue to require lifted operations and closed control flow. Unresolved
+relocations, contradictory boundaries, inconsistent x87 stacks and exhausted
+budgets still cause explicit refusals.
+
 For an immutable x64 leaf consisting of a canonical VMCALL or VMMCALL and
 an immediate near return, the reader can show the two instructions in a
 `__attribute__((naked))` assembly body. Each instruction has its own line

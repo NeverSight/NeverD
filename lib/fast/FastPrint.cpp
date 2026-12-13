@@ -794,7 +794,14 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     decimal(N.A);
     return typed(N.Size, PrecPrimary);
   case ValueKind::Clobbered:
-    Out->append("__left_by_call(");
+    if (const Statement &By = Body->Statements[N.A];
+        By.Kind == StatementKind::Gap) {
+      Out->append("__unknown_after(0x");
+      hex(By.Address);
+      Out->append(", ");
+    } else {
+      Out->append("__left_by_call(");
+    }
     cellName(N.B);
     Out->push_back(')');
     return typed(N.Size, PrecPrimary);
@@ -2237,6 +2244,8 @@ void FunctionPrinter::carriedTemp(const Assignment &A) {
 
 void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
   // A branch and a computed jump are written where the block ends.
+  if (S.Kind == StatementKind::Gap && S.hasUnknownSuccessor())
+    return; // Written after the register assignments at the end of the path.
   if (S.Kind != StatementKind::Branch && S.Kind != StatementKind::ComputedJump)
     mark(S.Address);
   // Its results the block's text refers to, by their number.
@@ -2403,6 +2412,12 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     Out->append("goto ");
     callee(S);
     Out->append("; // runs on into the function that follows\n");
+    break;
+  case StatementKind::Gap:
+    indent();
+    Out->append("// Skipped ");
+    Out->append(Function->Gaps.find(S.Address)->second.Reason);
+    Out->append(". Written registers are unknown.\n");
     break;
   case StatementKind::Stop:
     indent();
@@ -2735,7 +2750,8 @@ const Statement *FunctionPrinter::endOf(uint32_t Id) const {
   for (size_t Back = 1; Back <= 2 && Back <= Statements.size(); ++Back) {
     const Statement &S = Statements[Statements.size() - Back];
     if (S.Kind == StatementKind::Branch ||
-        S.Kind == StatementKind::ComputedJump)
+        S.Kind == StatementKind::ComputedJump ||
+        (S.Kind == StatementKind::Gap && S.hasUnknownSuccessor()))
       return &S;
     if (S.Kind != StatementKind::RunsInto)
       break;
@@ -3263,9 +3279,14 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     }
     if (End) {
       if (!Dry) {
-        mark(End->Address);
+        if (Function->Instructions[G.First + G.Count - 1].Size)
+          mark(End->Address);
         indent();
-        if (End->Jump == JumpKind::Tail) {
+        if (End->Kind == StatementKind::Gap) {
+          Out->append("// Incomplete path, ");
+          Out->append(Function->Gaps.find(End->Address)->second.Reason);
+          Out->append(". Further path not followed.\n");
+        } else if (End->Jump == JumpKind::Tail) {
           if (!Flow->returnsNothing())
             Out->append("return ");
           callee(*End);
@@ -3283,7 +3304,16 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append("g_");
             hex(End->Target);
           }
-          Out->append("; // runtime target, not followed\n");
+          Out->append("; // runtime target, not followed");
+          if (const auto It = Function->Gaps.find(End->Address);
+              It != Function->Gaps.end()) {
+            Out->append(" at 0x");
+            hex(End->Address);
+            Out->append(" (");
+            Out->append(It->second.Reason);
+            Out->push_back(')');
+          }
+          Out->push_back('\n');
         }
       }
       return false;
@@ -4532,6 +4562,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();
+  if (!F.Gaps.empty())
+    Text.append("    // Partial listing. Some instructions or successors are "
+                "unknown.\n");
   if (Unprototyped)
     Text.append(
         "    // Prototype unknown. Incoming registers are shown directly.\n");

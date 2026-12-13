@@ -74,6 +74,9 @@ enum class StatementKind : uint8_t {
   /// Ends the block: runs on into the function at Target, which follows
   /// it. Operands as a call's.
   RunsInto,
+  /// A listing-only diagnostic. Runtime marks the end of a path whose
+  /// continuation is unknown, distinct from an architectural trap.
+  Gap,
   /// Ends the block where the instruction stops execution, as a trap does.
   Stop,
 };
@@ -95,8 +98,9 @@ enum class JumpKind : uint8_t {
 
 struct Statement {
   bool hasUnknownSuccessor() const {
-    return Kind == StatementKind::ComputedJump &&
-           (Jump == JumpKind::Unresolved || Jump == JumpKind::Runtime);
+    return (Kind == StatementKind::ComputedJump &&
+            (Jump == JumpKind::Unresolved || Jump == JumpKind::Runtime)) ||
+           (Kind == StatementKind::Gap && Jump == JumpKind::Runtime);
   }
   StatementKind Kind = StatementKind::Stop;
   JumpKind Jump = JumpKind::Unresolved;

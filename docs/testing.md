@@ -16350,12 +16350,18 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+The `FastDecompile.PartialListing*` tests cover the skipped instruction's
+assembly, invalidated integer and flag values, exact successor, a sibling
+return beside an unknown transfer, and a truncated opcode with no invented
+size. The walk checker must refuse the same unlifted instruction. Open jump
+tests require a mapped diagnostic and no invented case or tail call.
+
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
 instructions are listed in the tests. On the x86-64 image it asserts the text
 of straight code, a loop, a guarded jump table, jump tables no guard bounds
 read by what a callee returns that returns only constants, also through a
-function that jumps to it, and by constants a join carries, and left out by
+function that jumps to it, and by constants a join carries, and left open by
 what a callee may return as passed or only through itself, or a value too
 large for the byte the caller keeps of it, a check of alignment left out for
 an address of the image and one sixteen times an index past it, and kept for
