@@ -210,6 +210,9 @@ std::map<int64_t, MedVar> callSetupStackStores(
     size_t *SharedWork = nullptr, bool *Incomplete = nullptr,
     std::map<int64_t, CallSetupStackLane> *WideSlots = nullptr);
 
+/// Checked i386 REP memory copies and fills preserve EDX, not ECX.
+bool i386RepPreservesDataRegister(const MedOp &Op);
+
 /// Every reaching path leaves this incoming argument register untouched.
 /// Unless \p CallsKeep is false, a call whose callee provably never writes
 /// the register leaves it untouched too.

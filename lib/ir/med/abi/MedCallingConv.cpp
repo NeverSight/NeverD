@@ -30,6 +30,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -1506,6 +1507,55 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
 } // namespace med_calling_conv_detail
 
 namespace {
+// A split continuation can enter with its parent's EBP, unlike an
+// ordinary prologue which first copies ESP into EBP. A push of the old
+// frame pointer does not prove an input. Require a load from below the
+// *incoming* value; never identify that address with an entry ESP slot.
+enum class FrameUse { None, Restore, Data };
+FrameUse inheritedFrameUse(const MedFunc &Func) {
+  if (Func.SkippedSSA || Func.Blocks.empty() || Func.StackArgumentsOnly ||
+      Func.ExactRegisterParameters || Func.SourceParametersBound)
+    return FrameUse::None;
+  const MedBlock &Entry = Func.Blocks.front();
+  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty())
+    return FrameUse::None;
+  const auto It = llvm::find_if(Entry.Ops, [](const MedOp &Op) {
+    return isEntryLiveInCopy(Op, x86reg::RBP) && Op.Output.Size == 4;
+  });
+  if (It == Entry.Ops.end())
+    return FrameUse::None;
+  // The common case is an ordinary save, followed by a definition.
+  // Only collect load addresses if the incoming value forms an address.
+  if (llvm::none_of(Func.Blocks, [&](const MedBlock &Block) {
+        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+          return Op.Output.Kind == MedVar::Temp && Op.NumInputs &&
+                 Op.Inputs[0] == It->Output;
+        });
+      }))
+    return FrameUse::None;
+  llvm::SmallVector<MedVar, 16> Addresses;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (!Op.Dead && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1)
+        Addresses.push_back(Op.Inputs[0]);
+  if (Addresses.empty())
+    return FrameUse::None;
+  const auto Offsets = stackOffsetsRelativeToDefinition(
+      Func, Addresses, *It, Arch::X86, BinaryFormat::ELF);
+  FrameUse Use = FrameUse::None;
+  for (size_t I = 0; I < Offsets.size(); ++I) {
+    if (!Offsets[I] || *Offsets[I] >= 0)
+      continue;
+    // Pops after restoring ESP prove a continuation of the parent's
+    // frame, but not a data operand passed in EBP.
+    if (Addresses[I].Kind != MedVar::Reg || Addresses[I].RegOff != x86reg::RSP)
+      return FrameUse::Data;
+    Use = FrameUse::Restore;
+  }
+  return Use;
+}
+
 // Recover the hidden indirect-result (sret) pointer parameter: a function that
 // returns a by-value aggregate too large for the return registers receives the
 // caller-allocated result buffer in the indirect-result register (AArch64 x8)
@@ -1765,9 +1815,15 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     IntegerRegs = {};
   }
   if (TheArch == Arch::X86) {
-    const auto Additional =
+    auto Additional =
         med_calling_conv_detail::additionalI386ParameterRegisters(Func);
-    if (!Additional.empty()) {
+    const auto Frame =
+        KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;
+    if (Frame == FrameUse::Data)
+      Additional.push_back(x86reg::RBP);
+    // A split continuation consumes its physical register set, not
+    // a positional C prefix. Do not fill gaps with unrelated clobbers.
+    if (!Additional.empty() || Frame == FrameUse::Restore) {
       const auto Reads = findLiveInParamRegs(Func.Blocks.front(), IntegerRegs);
       std::vector<uint64_t> Registers;
       for (uint64_t Register : IntegerRegs)

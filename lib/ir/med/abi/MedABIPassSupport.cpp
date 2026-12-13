@@ -27,6 +27,7 @@
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
@@ -146,6 +147,16 @@ bool forwardsThroughArgument(const MedFunc &Func,
 }
 } // namespace
 
+bool i386RepPreservesDataRegister(const MedOp &Op) {
+  if (Op.Opcode != NdOp::INTRINSIC || Op.Output.Kind != MedVar::Temp ||
+      !hasValidMedIntrinsicId(Op) || Op.Inputs[0].ConstVal > UINT16_MAX)
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  return (Id == Intrinsic::X86RepMovsState ||
+          Id == Intrinsic::X86RepStosState) &&
+         x86RepShapeIsValid(Id, x86RepMedShape(Op, Arch::X86));
+}
+
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
@@ -178,7 +189,11 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
         return false;
       const auto &Op = B->Ops[I];
       if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
-          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)))
+          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
+          !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
+            (x86LockedMemoryPreservesRegisters(Op, C.TheArch) ||
+             (ArgIndex == C.Layout.registerIndex(x86reg::RDX) &&
+              i386RepPreservesDataRegister(Op)))))
         return false;
       if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
           C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
@@ -1765,6 +1780,34 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
   if (!Base)
     return std::nullopt;
   return safety::detail::checkedStackOffset(*Base, Step->Delta, Step->Subtract);
+}
+
+std::pair<va_t, va_t> RelocationSymbolIndex::kernelLogData() const {
+  if (LogData)
+    return *LogData;
+  LogData.emplace(0, 0);
+  va_t Start = 0, Mutable = 0, MutableEnd = 0, End = 0;
+  for (const auto &S : Img.Symbols) {
+    if (S.IsFunc || S.IsSection || S.Origin != NameOrigin::Stated)
+      continue;
+    va_t *Bound = nullptr;
+    if (S.Name == "__start_rodata")
+      Bound = &Start;
+    else if (S.Name == "__start_ro_after_init")
+      Bound = &Mutable;
+    else if (S.Name == "__end_ro_after_init")
+      Bound = &MutableEnd;
+    else if (S.Name == "__end_rodata")
+      Bound = &End;
+    if (Bound) {
+      if (*Bound || !S.Addr)
+        return *LogData;
+      *Bound = S.Addr;
+    }
+  }
+  if (Start && Start < Mutable && Mutable <= MutableEnd && MutableEnd <= End)
+    *LogData = {Start, Mutable};
+  return *LogData;
 }
 
 const RelocationEntry *RelocationSymbolIndex::at(va_t Address) const {

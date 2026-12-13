@@ -56,6 +56,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -63,7 +64,9 @@
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
+#include "neverd/types/BTFTypeImport.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
@@ -5061,6 +5064,72 @@ static LocalRegisterEffect summarizeRecoveredCallRegisters(
       &NoReturnTargets, &FixedCallReads, &ArgumentSources, &StackProbes);
 }
 
+/// Bind only complete, register-only SysV signatures. The linked BTF
+/// describes source parameters, not all the registers or stack slots a
+/// callee happens to read (e.g. in a profiling or tracing prologue).
+llvm::Error collectKernelRegisterArguments(
+    const BinaryImage &Img, const LocalRegisterEffectRefs &Effects,
+    const DebugContext *Dbg, std::map<va_t, GPRReadWidths> &Reads,
+    std::map<va_t, int> &Stack,
+    std::map<va_t, FixedIntegerCallArguments> &Arguments,
+    const ImportPrototypeArguments &Prototypes, PipelineResult &Result) {
+  auto Data = linuxKernelTypeBytes(Img);
+  if (!Data)
+    return Data.takeError();
+  if (Data->empty())
+    return llvm::Error::success();
+  llvm::DenseMap<llvm::StringRef, va_t> ByName;
+  llvm::DenseMap<va_t, llvm::StringRef> ByAddress;
+  for (const auto &S : Img.Symbols) {
+    if (!S.IsFunc || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated ||
+        S.Name.empty())
+      continue;
+    auto [It, New] = ByName.try_emplace(S.Name, S.Addr);
+    if (!New && It->second != S.Addr)
+      It->second = InvalidVA;
+    if (!Effects.count(S.Addr))
+      continue;
+    auto [At, Unique] = ByAddress.try_emplace(S.Addr, S.Name);
+    if (!Unique && At->second != S.Name)
+      At->second = {};
+  }
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Layout = TRI.integerArgumentLayout(Img.abiFormat());
+  return types::visitBTFIntegerFunctions(
+      *Data, TRI.PointerSize,
+      [&](llvm::StringRef Name, llvm::ArrayRef<uint16_t> Widths,
+          bool Variadic) {
+        // A BTF ellipsis is not a complete scalar contract. In particular
+        // it cannot substitute for an imported libc variadic declaration.
+        // Assembly routines also have zero-parameter placeholders in
+        // linked BTF (including aliases of memcpy). Such records are not
+        // evidence that a routine takes no machine inputs.
+        if (Variadic || Widths.empty() ||
+            Widths.size() > Layout.Registers.size())
+          return;
+        const auto It = ByName.find(Name);
+        if (It == ByName.end() || It->second == InvalidVA)
+          return;
+        const va_t Entry = It->second;
+        if (ByAddress.lookup(Entry) != Name || !Img.isCodeAddress(Entry) ||
+            Prototypes.PrototypeDeclared.count(Entry) ||
+            (Dbg && Dbg->resolveFunction(Entry)))
+          return;
+        GPRReadWidths Inputs{};
+        FixedIntegerCallArguments Args;
+        for (unsigned I = 0; I < Widths.size(); ++I) {
+          const auto Reg = Layout.Registers[I];
+          Inputs[Reg / 8] = Widths[I];
+          Args.Parameters.push_back(
+              {SourceABICarrierKind::IntegerRegister, Reg, 0, Widths[I]});
+        }
+        Reads.emplace(Entry, Inputs);
+        Stack.emplace(Entry, 0);
+        Arguments.emplace(Entry, std::move(Args));
+        Result.CallPrototypeArguments.insert(Entry);
+      });
+}
+
 /// With \p ImageSummaries, a run takes those, solved over the whole image,
 /// and only collects its own functions' formatted calls.  With \p WholeImage,
 /// the solve reads every function of FuncEntries (Result.LowFuncs is empty)
@@ -5675,6 +5744,15 @@ bool computeCallRegisterEffects(
         Img, Result.LowFuncs, Effects, Convention->StackArgumentSummary, Dbg,
         /*RegisterArguments=*/true, &PointerCallees, ExportStarts,
         WholeImage ? &ImportSlots : nullptr, &DispatchThunks);
+    if (Img.Arch == Arch::X64 && Img.isELF() && !Effects.empty() &&
+        isLinuxKernelTypeImage(Img) && Img.hasSection(".BTF") &&
+        Img.BytePatchRanges.empty()) {
+      if (auto Error = collectKernelRegisterArguments(
+              Img, Effects, Dbg, FixedEntryReads, FixedEntryStackArgs,
+              FixedEntryIntegerArguments, Prototyped, Result))
+        syncWarning() << "pipeline: ignoring kernel call signatures: "
+                      << llvm::toString(std::move(Error)) << "\n";
+    }
     // An exported body joins its declared reads into the entry summary.
     // Its recovered body alone cannot later truncate those arguments.
     for (va_t Addr : Prototyped.PrototypeDeclared)

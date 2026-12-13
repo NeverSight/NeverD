@@ -43,8 +43,16 @@ struct ValueGraph {
   std::map<ValueKey, const PhiNode *> PhiDefs;
   std::map<ValueKey, std::vector<MedOp *>> Users;
   std::set<ValueKey> PhiUsed;
+  std::set<ValueKey> MachineFlags;
 
   explicit ValueGraph(MedFunc &Func) {
+    // A call defines a fresh flag version even when it has no expression
+    // for that value. PUSHF can observe the bit in the native status word;
+    // this does not make the bit available to a branch or any other user.
+    for (const MedCallClobber &C : Func.CallClobbers)
+      if (C.Value.Kind == MedVar::Flag && !C.PreservedPrefixSize &&
+          (C.Value.TheArch == Arch::X86 || C.Value.TheArch == Arch::X64))
+        MachineFlags.insert(keyOf(C.Value));
     for (MedBlock &Block : Func.Blocks) {
       for (const PhiNode &Phi : Block.Phis)
         PhiDefs[keyOf(Phi.Output)] = &Phi;
@@ -114,7 +122,7 @@ struct ValueGraph {
       return llvm::all_of(It->second->Args, [&](const auto &Arg) {
         return machineHolds(Arg.second, Seen);
       });
-    return V.SSAVer == 0;
+    return V.SSAVer == 0 || MachineFlags.contains(keyOf(V));
   }
 
   /// True when flag value \p V is zero on every path.
