@@ -1181,7 +1181,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       LI->setAlignment(llvm::Align(Op.Output.Size));
       LI->setAtomic(toLLVMAtomicOrdering(Op.MemoryOrdering));
     }
-    if (IsGlobalData)
+    if (IsGlobalData || Op.SourceObservedLoad)
       LI->setVolatile(true);
     Result = LI;
     break;

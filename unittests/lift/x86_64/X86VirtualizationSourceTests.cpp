@@ -3852,6 +3852,41 @@ TEST(X86LinuxKernelSource, JoinReadsTheHighHalfOfTheHelperResult) {
   });
 }
 
+TEST(X86LinuxKernelSource, OmittedPairIsComparedAcrossAJoin) {
+  for (bool Overwrite : {false, true}) {
+    SCOPED_TRACE(Overwrite);
+    // One arm saves the low result in ECX; the other supplies a pair.
+    // The common CMP/SBB reads the high result only after the join.
+    const uint8_t ModRM = Overwrite ? 0xd2 : 0xc0;
+    auto I =
+        image(Arch::X86, BinaryFormat::ELF,
+              {0x85, 0xc0, 0x74, 11,                // test eax,eax; jz other
+               0xe8, 22,   0,    0,     0,          // call pair_source
+               0x89, 0xc1, 0x31, ModRM,             // ecx=eax; clear eax or edx
+               0xeb, 6,                             // jmp join
+               0x31, 0xc9, 0x31, 0xd2,  0x42, 0x42, // other
+               0xb8, 7,    0,    0,     0,          // join: mov eax,7
+               0x39, 0xc8, 0x19, 0xd0,  0xc3, // cmp eax,ecx; sbb eax,edx; ret
+               0xb8, 2,    0,    0,     0,    0xba, 3, 0, 0, 0, 0xc3});
+    I.Symbols.front().Size = 31;
+    auto S = Symbol::makeFunc(Entry + 31, 11);
+    S.Name = "pair_source";
+    S.Origin = NameOrigin::Stated;
+    I.Symbols.push_back(S);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      unsigned Wide = 0;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.Output.Size == 8)
+            ++Wide;
+      EXPECT_EQ(Wide, Overwrite ? 0u : 1u) << Text.str();
+      EXPECT_TRUE(Text.contains("pair_source(")) << Text.str();
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, FatalBranchPreservesLiveAlternative) {
   // mov ecx,17; test eax,eax; jz live; call fortify_panic;
   // live: mov eax,ecx; ret. The live path must not read a clobber.
@@ -4274,6 +4309,7 @@ TEST(X86LinuxKernelSource, WarnResumesThroughAdjacentUd2ButBugDoesNot) {
         EXPECT_EQ(countSites(F, Intrinsic::Ud2), 1u);
         EXPECT_EQ(Text.count("661: ud2"), 2u) << Text.str();
         EXPECT_EQ(Text.count("__bug_table"), 2u);
+        EXPECT_EQ(Text.count("\"i\"(__COUNTER__)"), 2u);
         EXPECT_EQ(Text.contains(".long 661b - ."), A == Arch::X64);
         EXPECT_EQ(Text.contains(".long %c0"), Verbose);
         EXPECT_TRUE(Text.contains("__builtin_trap")) << Text.str();
@@ -4283,6 +4319,43 @@ TEST(X86LinuxKernelSource, WarnResumesThroughAdjacentUd2ButBugDoesNot) {
         EXPECT_FALSE(Text.contains("lfence"));
       });
     }
+}
+
+TEST(X86LinuxKernelSource, KeepIndependentFlagRecheckBeforeBugOrWarn) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Warning : {false, true})
+      for (bool Same : {true, false}) {
+        SCOPED_TRACE(unsigned(A));
+        SCOPED_TRACE(Warning);
+        SCOPED_TRACE(Same);
+        // if (test_bit(p)) BUG_ON(!test_bit(p)); changing the second
+        // pointer must not confer volatile semantics on unrelated reads.
+        uint8_t First = A == Arch::X86 ? 0x10 : 0x17;
+        uint8_t Second =
+            A == Arch::X86 ? (Same ? 0x08 : 0x09) : (Same ? 0x0f : 0x0e);
+        auto I =
+            linkedSiteImage(A,
+                            {0x8b, First, 0xf6, 0xc2, 8, 0x74, 7, 0x8b, Second,
+                             0xf6, 0xc1, 8, 0x74, 1, 0xc3, 0x0f, 0x0b, 0xc3},
+                            "__bug_table", 12);
+        bugRecord(I, 0, Entry + 15, true, Warning ? 1 : 0);
+        readX86LinuxPatchSites(I);
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+          unsigned Observed = 0;
+          for (const auto &Block : F.Blocks)
+            for (const auto &Op : Block.Ops)
+              if (!Op.Dead && Op.SourceObservedLoad) {
+                EXPECT_EQ(Op.Opcode, NdOp::LOAD);
+                EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);
+                ++Observed;
+              }
+          EXPECT_EQ(Observed, Same ? 2u : 0u) << Text.str();
+          EXPECT_EQ(Text.count("661: ud2"), Warning ? 1u : 0u) << Text.str();
+          EXPECT_EQ(Text.contains("__builtin_trap"), !Warning) << Text.str();
+          if (Same)
+            EXPECT_GE(Text.count("volatile"), 2u) << Text.str();
+        });
+      }
 }
 
 TEST(X86LinuxKernelSource, JumpLabelsKeepBothPathsAndTheTaggedKey) {
@@ -4330,6 +4403,27 @@ TEST(X86LinuxKernelSource, JumpLabelsKeepBothPathsAndTheTaggedKey) {
           EXPECT_FALSE(Text.contains("__builtin_trap"));
         });
       }
+}
+
+TEST(X86LinuxKernelSource, IndependentSitesCanUseTheSameStaticKey) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    const unsigned Width = A == Arch::X64 ? 16 : 12;
+    // test arg0,arg0; jz second; first: jmp next; ret; second: jmp next; ret
+    const uint8_t Test = A == Arch::X86 ? 0xc0 : 0xff;
+    auto I =
+        linkedSiteImage(A, {0x85, Test, 0x74, 3, 0xeb, 0, 0xc3, 0xeb, 0, 0xc3},
+                        "__jump_table", 2 * Width);
+    jumpRecord(I, 0, Entry + 4, Entry + 6);
+    jumpRecord(I, Width, Entry + 7, Entry + 9);
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(I.X86LinuxSites);
+    ASSERT_EQ(I.X86LinuxSites->Jumps.size(), 2u);
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+      EXPECT_EQ(countSites(F, Intrinsic::X86LinuxJumpLabel), 2u);
+      EXPECT_EQ(Text.count("__jump_table"), 2u) << Text.str();
+      EXPECT_EQ(Text.count("\"i\"(__COUNTER__)"), 2u) << Text.str();
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, LinuxSiteEvidenceMustBeUniqueCurrentAndLinked) {

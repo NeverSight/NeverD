@@ -17928,6 +17928,11 @@ BUGFLAG_WARNING resumes at the next instruction. The warning still executes
 UD2; both source routes retain the file relocation, line and flags (or the
 compact record), with a memory clobber. A fatal BUG or unmarked UD2 remains
 terminal. A hard function boundary conflicting with a WARN is incomplete.
+When two successive conditions read the same word through the same SSA
+pointer and the second guards a BUG or WARN, both source routes retain the
+two machine reads as volatile accesses. In particular, a flag tested by
+both `page_has_buffers()` and `page_buffers()` may change between tests.
+This does not add an atomic ordering or strengthen alignment.
 
 A static key is not a load of its reference count. The CFG includes both the
 target and fallthrough of a verified 2- or 5-byte NOP/JMP. HighC and LLVMC
@@ -17936,7 +17941,10 @@ can merge the table into `.rodata`: prefer its bounds, and without them
 require a unique contiguous run containing both NOPs and target-verified
 jumps. Conflicting records or edited site/table bytes cannot authorize an
 edge. These facts describe static alternatives, not the live kernel's
-current selection. Native patch output cannot move these sites without
+current selection. In the generated C each WARN and selector has a separate
+compile-time immediate (`__COUNTER__`) to keep identical assembly on
+different paths from being merged. The immediate is not encoded in the
+instruction or table. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked x86 XSTATE paths, the exception table and the instruction
@@ -17979,7 +17987,11 @@ a shared non-duplicable warning stays at the join. On i386 a proved
 task-stack load after entry SP restoration in `entry_SYSENTER_32` uses
 the entry stack address, not an uninitialized local. A POP into EDX
 discarding an unwritten stack reservation is not evidence of a high
-return word.
+return word. Conversely, an i386 caller can move the low result into
+another register and consume the high word only at a shared CMP/SBB.
+Require the moved result on that incoming edge, a still-live EDX and
+a borrow from the low comparison feeding the high operation. This proof
+does not depend on whether the callee is also selected for emission.
 
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
 the status of a user store is in ECX, not EAX; a user load can produce

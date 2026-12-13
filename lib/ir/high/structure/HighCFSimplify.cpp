@@ -565,7 +565,8 @@ static bool isTailValue(const HighExpr &E, unsigned Depth = 0) {
   case ExprKind::Phi:
     return true;
   case ExprKind::Load:
-    if (E.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+    if (E.SourceObservedLoad ||
+        E.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         E.MemoryOrdering != NdMemoryOrdering::None)
       return false;
     [[fallthrough]];
@@ -1798,7 +1799,7 @@ bool foldTempsInReturnTails(std::vector<HighStmt> &Body) {
     if (!E)
       return false;
     if (E->Kind == ExprKind::Call || E->Kind == ExprKind::Store ||
-        E->MemoryOrdering != NdMemoryOrdering::None)
+        E->SourceObservedLoad || E->MemoryOrdering != NdMemoryOrdering::None)
       return true;
     bool Found = false;
     E->forEachChildExpr([&](const ExprPtr &Op) { Found |= Pinned(Op.get()); });

@@ -79,6 +79,9 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
+/// Preserve a word recheck on an x86 kernel warning or fatal guard.
+void markX86LinuxGuardReads(MedFunc &Func);
+
 /// After binding actual call operands, the unread high bytes of a
 /// byte or word merge no longer require the previous whole register.
 void foldI386UnreadMerges(MedFunc &Func);

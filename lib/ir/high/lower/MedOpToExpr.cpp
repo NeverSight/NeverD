@@ -355,9 +355,11 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
           Constant->Type = NdType::makeInt(Op.Output.Size);
           return Constant;
         }
-      return HighExpr::makeLoad(std::move(Address),
-                                NdType::makeInt(Op.Output.Size),
-                                Op.MemoryOrdering, Op.MemoryAddressSpace);
+      auto Load = HighExpr::makeLoad(std::move(Address),
+                                     NdType::makeInt(Op.Output.Size),
+                                     Op.MemoryOrdering, Op.MemoryAddressSpace);
+      Load->SourceObservedLoad = Op.SourceObservedLoad;
+      return Load;
     }
     break;
   }

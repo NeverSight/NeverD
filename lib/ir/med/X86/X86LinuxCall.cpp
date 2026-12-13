@@ -23,6 +23,7 @@
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Endian.h"
@@ -986,6 +987,112 @@ void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func) {
       Op.Inputs[Next++] = MedVar::makeConst(Mask, 1);
       Op.NumInputs = Next;
     }
+}
+
+namespace {
+struct GuardRead {
+  MedOp *Load;
+  const MedVar *Pointer;
+};
+
+// Follow the branch predicate back to its own load, not merely to the
+// nearest read in the block. Flag copies and shifts may be different on
+// the two paths. Do not look through another memory operation or call.
+std::optional<GuardRead> guardRead(MedBlock &B) {
+  if (B.Succs.size() != 2 || B.Ops.empty())
+    return std::nullopt;
+  const auto &Term = B.Ops.back();
+  if (Term.Opcode != NdOp::COND_BR || Term.NumInputs != 2)
+    return std::nullopt;
+  const MedVar *Need = &Term.Inputs[1];
+  for (size_t I = B.Ops.size() - 1; I-- > 0;) {
+    MedOp &Op = B.Ops[I];
+    if (Op.Dead)
+      continue;
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_NOT:
+    case NdOp::INT_RIGHT:
+    case NdOp::SUBBYTES:
+    case NdOp::INT_AND:
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+      if (Op.Output != *Need)
+        continue;
+      if (!Op.NumInputs || (Op.NumInputs == 2 && !Op.Inputs[1].isConst()))
+        return std::nullopt;
+      Need = &Op.Inputs[0];
+      break;
+    case NdOp::LOAD: {
+      if (Op.Output != *Need || Op.NumInputs != 1 ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return std::nullopt;
+      const MedVar *Pointer = &Op.Inputs[0];
+      // Each i386 address has its own zero extension to the IR width.
+      if (I && B.Ops[I - 1].Opcode == NdOp::INT_ZEXT &&
+          B.Ops[I - 1].Output == *Pointer && B.Ops[I - 1].NumInputs == 1)
+        Pointer = &B.Ops[I - 1].Inputs[0];
+      if (Pointer->Kind != MedVar::Reg && Pointer->Kind != MedVar::Temp &&
+          Pointer->Kind != MedVar::Param)
+        return std::nullopt;
+      return GuardRead{&Op, Pointer};
+    }
+    default:
+      return std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+} // namespace
+
+void markX86LinuxGuardReads(MedFunc &Func) {
+  if (Func.SkippedSSA)
+    return;
+  // A volatile bit test may be checked again by BUG_ON or WARN_ON.
+  // Keeping only the SSA value of the first test makes a reachable
+  // assertion look contradictory. Preserve the two existing accesses;
+  // do not manufacture a reload or change unrelated kernel loads.
+  llvm::DenseMap<int, MedBlock *> Sparse;
+  auto block = [&](int Id) -> MedBlock * {
+    if (static_cast<size_t>(Id) < Func.Blocks.size() &&
+        Func.Blocks[Id].Id == Id)
+      return &Func.Blocks[Id];
+    if (Sparse.empty())
+      for (auto &B : Func.Blocks)
+        Sparse.try_emplace(B.Id, &B);
+    return Sparse.lookup(Id);
+  };
+  for (const auto &Exit : Func.Blocks) {
+    const auto Site =
+        llvm::find_if(Exit.Ops, [](const MedOp &Op) { return !Op.Dead; });
+    if (Site == Exit.Ops.end() || Site->Opcode != NdOp::INTRINSIC ||
+        !Site->NumInputs || !Site->Inputs[0].isConst() ||
+        (Site->Inputs[0].ConstVal != unsigned(Intrinsic::Ud2) &&
+         Site->Inputs[0].ConstVal != unsigned(Intrinsic::X86LinuxWarn)))
+      continue;
+    for (int Id : Exit.Preds) {
+      auto *B = block(Id);
+      if (!B || B->Preds.size() != 1 || !B->ExceptionalPreds.empty() ||
+          B->isFunctionEntry(Func.Entry))
+        continue;
+      auto Second = guardRead(*B);
+      if (!Second)
+        continue;
+      auto *P = block(B->Preds.front());
+      if (!P || P == B)
+        continue;
+      auto First = guardRead(*P);
+      if (!First || First->Load->Addr == Second->Load->Addr ||
+          First->Load->Output.Size != Second->Load->Output.Size ||
+          First->Pointer->Size != Second->Pointer->Size ||
+          *First->Pointer != *Second->Pointer)
+        continue;
+      First->Load->SourceObservedLoad = true;
+      Second->Load->SourceObservedLoad = true;
+    }
+  }
 }
 
 void foldI386UnreadMerges(MedFunc &Func) {

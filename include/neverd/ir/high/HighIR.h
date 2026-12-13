@@ -118,6 +118,9 @@ struct HighExpr {
   /// become a scalar.
   ConstantAddressProvenance ConstProvenance =
       ConstantAddressProvenance::Unknown;
+  /// A distinct machine read, not a repeatable value of the same pointer.
+  /// Corresponds to MedOp::SourceObservedLoad; no atomic order is implied.
+  bool SourceObservedLoad = false;
   /// For Call
   bool IsIndirectCall = false;
   /// The recovered integer register run is complete and the remaining
