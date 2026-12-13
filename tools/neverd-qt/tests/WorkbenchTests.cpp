@@ -144,6 +144,7 @@
 #include <QUrl>
 #include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <kddockwidgets/LayoutSaver.h>
@@ -15737,6 +15738,14 @@ private slots:
         auto *sample = dialog->findChild<QWidget *>("appearancePreview");
         QVERIFY(sample && sample->isVisible());
         QVERIFY(!sample->accessibleName().isEmpty());
+        if (!general) {
+          const auto labels = dialog->findChildren<QLabel *>();
+          QVERIFY(std::any_of(
+              labels.cbegin(), labels.cend(), [sample](const QLabel *label) {
+                return label->isVisible() &&
+                       label->text() == sample->accessibleName();
+              }));
+        }
         const auto first = sample->grab().toImage();
         if (fonts) {
           auto *picker = qobject_cast<QFontDialog *>(dialog);
@@ -15751,10 +15760,21 @@ private slots:
         }
         const auto second = sample->grab().toImage();
         QVERIFY(first != second);
+        if (fonts) {
+          dialog->resize(dialog->minimumSizeHint());
+          QVERIFY(sample->width() >= sample->sizeHint().width());
+        }
         if (general) {
           auto *prefix = dialog->findChild<QCheckBox *>("optionsShowPrefixes");
           auto *bytes = dialog->findChild<QSpinBox *>();
           QVERIFY(prefix && !prefix->isChecked() && bytes);
+          // The two column settings share a row without squeezing the label.
+          const QRect number = bytes->geometry();
+          const QRect toggle = prefix->geometry();
+          QVERIFY(number.top() <= toggle.center().y() &&
+                  number.bottom() >= toggle.center().y());
+          QVERIFY(!number.intersects(toggle));
+          QVERIFY(prefix->width() >= prefix->minimumSizeHint().width());
           prefix->click();
           const auto addressed = sample->grab().toImage();
           QVERIFY(addressed != second);

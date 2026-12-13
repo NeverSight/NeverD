@@ -3170,6 +3170,18 @@ Signed: %4</source>
         <translation>外觀預覽</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>外觀</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>虛擬碼</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>開啟檔案</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>一般選項</translation>
     </message>

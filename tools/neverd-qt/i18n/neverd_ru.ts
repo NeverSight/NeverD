@@ -3182,6 +3182,18 @@ Signed: %4</source>
         <translation>Предпросмотр оформления</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>Внешний вид</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>Псевдокод</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>Открытие файлов</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>Общие параметры</translation>
     </message>

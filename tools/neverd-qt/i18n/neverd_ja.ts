@@ -3170,6 +3170,18 @@ Signed: %4</source>
         <translation>外観のプレビュー</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>外観</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>疑似コード</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>ファイルを開くとき</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>全般オプション</translation>
     </message>

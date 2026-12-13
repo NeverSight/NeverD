@@ -1102,6 +1102,14 @@ replacement and deletion with Cancel as the default.
 
 ### Previewing appearance and reading type counts
 
+- In General, keep Appearance, Pseudocode and Opening files distinct with
+  small themed icons and headings, not three boxes. Leave one dialog margin
+  between groups and the usual spacing within each. Keep the byte count at
+  its natural width beside the prefix option, with the number label still
+  attached to the spin box. Use the layout's minimum, not just the title
+  bar's. Check the longest translations in both directions and shrink both
+  dimensions at once: a fully visible label can still sit beside a field
+  compressed to half its height.
 - Use the same short listing in Colors, General and Code font. Take the
   candidate colors from the workbench's role table, including selection
   text and current-line outlines in high contrast. Resolve System against
@@ -1110,9 +1118,15 @@ replacement and deletion with Cancel as the default.
   Never change the application theme, the open file or saved settings to draw
   a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
   preserve the address suffix when the full prefix would crowd out the text.
-- Preserve the Qt font picker's writing-system sample and buttons. Keep the
-  listing left to right in mirrored dialogs. At large sizes, keep the actual
-  font size and show fewer complete rows rather than resizing the dialog.
+- Caption the listing in Colors and Code font with its accessible name.
+  Preserve the Qt font picker's separate writing-system sample and buttons.
+  Leave a gap between the font fields and lists. Measure the change in the
+  grid's size hint when adding the preview and gaps; add that height to the
+  opening size so the lists keep their rows. Check the narrowest size too:
+  the style and the end of each address should still be legible.
+  Keep the listing left to right in mirrored dialogs. At large sizes, keep
+  the actual font size and show fewer complete rows rather than resizing
+  the dialog.
 - In Local Types, keep the filtered count, range and skipped imports visible.
   Program-wide sources and the data model belong behind an accessible info
   button. Test it with Space, a page change, a single result, an empty

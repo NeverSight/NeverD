@@ -3200,6 +3200,18 @@ Signed: %4</source>
         <translation>معاينة المظهر</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>المظهر</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>الشيفرة الزائفة</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>فتح الملفات</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>الخيارات العامة</translation>
     </message>

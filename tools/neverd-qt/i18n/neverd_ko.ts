@@ -3170,6 +3170,18 @@ Signed: %4</source>
         <translation>모양 미리 보기</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>모양</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>의사 코드</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>파일 열기</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>일반 옵션</translation>
     </message>
