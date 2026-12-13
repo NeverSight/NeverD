@@ -14513,6 +14513,13 @@ within the synthetic frame. LLVMC preserves a host pointer through a mask
 that is an identity at the target pointer width, so generated C does not
 truncate valid host address bits.
 
+MedIR can resolve an entry-block stack allocation when its size has one
+proved machine-width value. A widened unsigned quotient must fit the selected
+low bytes and its divisor must exclude zero. A private reload must match
+the entire preceding constant store, with only copies and address arithmetic
+between them. Both C writers use the resulting frame extent. This proof
+leaves memory effects and division fault checks in place.
+
 Before either source route, MedIR can replace a stack-alignment mask with an
 exact offset only when an authenticated entry-SP definition and the target
 ABI's guaranteed alignment prove every discarded bit. Binary lift and patch
