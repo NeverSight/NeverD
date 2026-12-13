@@ -712,11 +712,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       }
       X64Templates::Entry *Slot = nullptr;
       uint64_t Word = 0;
-      if (Templates.enabled() && Available >= X64Templates::ScalarBytes) {
-        Word = llvm::support::endian::read32le(BytesHere) |
-               (uint64_t(BytesHere[4]) << 32);
+      if (Templates.enabled() && Available >= X64Templates::ShortBytes) {
+        Word = X64Templates::word(BytesHere, Available);
         Slot = &Templates.slot(Word);
-        if (Slot->Size && (Word & Slot->Mask) == Slot->Bytes &&
+        int64_t Delta = 0;
+        if (Slot->matches(Word, BytesHere, Available, Delta) &&
             !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
             !X64Templates::hasFields(Image, Cur, Slot->Size)) {
           auto &Insn = Instructions.emplace_back();
@@ -724,6 +724,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           Function.Ops.appendTemplate(Insn, Slot->Ops);
+          if (Slot->Field.Bytes)
+            Slot->rebind(Function.Ops[Insn], Cur + Insn.Size, Delta);
           AfterCall = false;
           Cur += Insn.Size;
           continue;

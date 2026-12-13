@@ -622,6 +622,76 @@ BinaryImage sysvCaller(llvm::ArrayRef<uint8_t> Code, const char *Name) {
 }
 } // namespace
 
+TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
+  // The same field in the encoding can denote a different object or a
+  // different stack slot at every occurrence. A zero displacement omits
+  // an addition. The SIB scale can also equal the displacement.
+  constexpr va_t Entry = 0x401000;
+  std::vector<uint8_t> Code;
+  std::vector<va_t> Entries;
+  const auto Add = [&](std::initializer_list<uint8_t> Bytes) {
+    Entries.push_back(Entry + Code.size());
+    Code.insert(Code.end(), Bytes);
+    Code.push_back(0xc3);
+  };
+  Add({0x48, 0x8d, 0x05, 1, 0, 0, 0});
+  Add({0x48, 0x8d, 0x05, 1, 0, 0, 0});
+  Add({0x48, 0x8d, 0x05, 0xf0, 0xff, 0xff, 0xff});
+  Add({0x48, 0x8d, 0x05, 0, 0, 0, 0});
+  Add({0x48, 0x8b, 0x44, 0x8a, 4});
+  Add({0x48, 0x8b, 0x44, 0x8a, 0x80});
+  Add({0x48, 0x89, 0x84, 0x24, 0, 1, 0, 0});
+  Add({0x48, 0x89, 0x84, 0x24, 0, 1, 0, 0x80});
+  Add({0x8b, 0x05, 0, 0, 0, 0x80});
+  Add({0x8b, 0x05, 0xff, 0xff, 0xff, 0x7f});
+  // The address-size prefix wraps an EIP-relative reference. Identical
+  // bytes at different PCs cannot reuse its final numeric address.
+  Add({0x67, 0x8b, 0x05, 8, 0, 0, 0});
+  Add({0x67, 0x8b, 0x05, 8, 0, 0, 0});
+  Add({0x3b, 0x05, 8, 0, 0, 0});
+  Add({0x3b, 0x05, 8, 0, 0, 0});
+  Add({0x48, 0x69, 0xc1, 1, 2, 3, 4});
+  Add({0x48, 0x69, 0xc1, 1, 2, 3, 5});
+  Add({0xc1, 0xe8, 3, 0xc1, 0xc0, 7});
+  Add({0xc1, 0xe8, 3, 0xc1, 0xc0, 7});
+  Add({0x48, 0x8d, 0x05, 1, 0, 0, 0});
+  const va_t Relocated = Entries.back();
+  Entries.push_back(Entry + Code.size());
+  Code.insert(Code.end(), {0x48, 0x8d, 0x05, 1, 0});
+
+  auto Image = sysvCaller(Code, "unused");
+  Image.UnappliedCodeRelocations.emplace(Relocated + 6, 1);
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = Code.size() * 2;
+  Plain.setReadBudget(&Budget, nullptr);
+  for (bool Reverse : {false, true}) {
+    for (size_t I = 0; I < Entries.size(); ++I) {
+      const va_t At = Entries[Reverse ? Entries.size() - 1 - I : I];
+      SCOPED_TRACE(At);
+      fast::ExploredFunction A, B;
+      Cached.explore(At, A);
+      Plain.explore(At, B);
+      ASSERT_EQ(A.Refusal, B.Refusal);
+      if (At == Relocated || At == Entries.back()) {
+        EXPECT_FALSE(A.Refusal.empty());
+        continue;
+      }
+      ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+      ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+      for (size_t J = 0; J < A.Instructions.size(); ++J) {
+        const auto Actual = A.Ops[A.Instructions[J]];
+        const auto Expected = B.Ops[B.Instructions[J]];
+        ASSERT_EQ(Actual.size(), Expected.size());
+        for (size_t K = 0; K < Actual.size(); ++K)
+          EXPECT_EQ(Actual[K].expand(), Expected[K].expand());
+      }
+    }
+  }
+}
+
 // Win64 passes the arguments past its four registers in words on the stack,
 // above the 32 bytes the caller keeps for the registers. A call of a
 // Windows API routine the user-mode headers declare lists them, and the

@@ -28,18 +28,46 @@
 namespace neverd::fast {
 
 /// One explorer uses one decoder configuration and one immutable image.
-/// Only successful integer fallthroughs enter the scalar table. No instruction
-/// of five bytes or less in the families below has room for an IP-relative
-/// address (a ModRM byte and a disp32 after the opcode). None depends on
-/// the x87 stack or consumes a following instruction.
+/// Only successful integer fallthroughs enter the scalar table. A plain
+/// entry matches all bytes and excludes instruction-pointer operands.
+/// A memory move or LEA can instead match through the ModRM and SIB and
+/// rebind its displacement and next PC. Neither form uses the x87 stack.
 class X64Templates {
 public:
+  struct Displacement {
+    uint8_t Bytes = 0;
+    uint8_t Add = 0;
+    bool Relative = false;
+  };
+
   struct Entry {
     uint64_t Bytes = 0;
     uint64_t Mask = 0;
     uint64_t Challenger = 0;
     uint16_t Size = 0;
+    Displacement Field;
     std::vector<WalkOp> Ops;
+
+    bool matches(uint64_t Word, const uint8_t *Code, size_t Available,
+                 int64_t &Delta) const {
+      if (!Size || (Word & Mask) != Bytes || Size > Available)
+        return false;
+      if (!Field.Bytes)
+        return true;
+      const uint8_t *At = Code + Size - Field.Bytes;
+      Delta = Field.Bytes == 1
+                  ? static_cast<int8_t>(*At)
+                  : static_cast<int32_t>(llvm::support::endian::read32le(At));
+      // A zero displacement omits the addition in computeEA.
+      return Delta != 0;
+    }
+
+    void rebind(llvm::MutableArrayRef<WalkOp> Copy, va_t Next,
+                int64_t Delta) const {
+      Copy[Field.Add].Inputs[1].Offset = static_cast<uint64_t>(Delta);
+      if (Field.Relative)
+        Copy.front().Inputs[0].Offset = Next;
+    }
   };
 
   void enable() { Entries.resize(size_t{1} << limits::kX64TemplateIndexBits); }
@@ -101,9 +129,17 @@ public:
     return {};
   }
 
-  /// The index is only a hint. A hit compares the entire encoding, including
-  /// prefixes, immediates and displacement. Shorter tails use the decoder.
-  static constexpr unsigned ScalarBytes = 5;
+  /// The index is only a hint. Match every byte except a displacement
+  /// that the original lift proved replaceable. Short tails use the decoder.
+  static constexpr unsigned ShortBytes = 5;
+  static uint64_t word(const uint8_t *Code, size_t Available) {
+    if (Available >= sizeof(uint64_t))
+      return llvm::support::endian::read64le(Code);
+    // Two overlapping loads cover a five to seven byte tail.
+    const size_t At = Available - sizeof(uint32_t);
+    return llvm::support::endian::read32le(Code) |
+           (uint64_t(llvm::support::endian::read32le(Code + At)) << (At * 8));
+  }
   Entry &slot(uint64_t Word) {
     // The same base register often accesses many fields. Mix in a short
     // displacement (also past a SIB), or the immediate of a register
@@ -115,7 +151,10 @@ public:
     unsigned Bytes = 2;
     if ((Opcode & 0xf0) == 0x50)
       Bytes = 1;
-    else if (Opcode == 0x83 || Opcode == 0x0f)
+    else if (isMoveOrLea(Opcode))
+      Bytes = 2 + ((ModRM & 0xc0) != 0xc0 && (ModRM & 7) == 4);
+    else if (Opcode == 0x83 || Opcode == 0x0f || Opcode == 0xc1 ||
+             Opcode == 0x69)
       Bytes = 3;
     else if ((ModRM & 0xc0) == 0x40 || (ModRM & 0xc0) == 0x80)
       Bytes = 3 + ((ModRM & 7) == 4);
@@ -141,7 +180,7 @@ public:
 
   static void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
                        llvm::ArrayRef<WalkOp> Ops) {
-    if (DI.Size > ScalarBytes || Ops.empty() ||
+    if (DI.Size > sizeof(Word) || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps)
       return;
     switch (DI.Id) {
@@ -160,6 +199,12 @@ public:
     case X86_INS_OR:
     case X86_INS_XOR:
     case X86_INS_NOT:
+    case X86_INS_SHL:
+    case X86_INS_SHR:
+    case X86_INS_SAR:
+    case X86_INS_ROL:
+    case X86_INS_ROR:
+    case X86_INS_IMUL:
     case X86_INS_NEG:
     case X86_INS_INC:
     case X86_INS_DEC:
@@ -167,9 +212,22 @@ public:
     default:
       return;
     }
+    const Displacement Field = displacement(Word, DI, Ops);
+    const unsigned Matched = DI.Size - Field.Bytes;
+    // Starting at six bytes, the same encoding can use a different PC.
+    // Only the verified memory form knows how to move such an operand.
+    if (Matched > ShortBytes) {
+      const cs_x86 &X = DI.Raw->detail->x86;
+      for (unsigned I = 0; I < X.op_count; ++I) {
+        const auto &Op = X.operands[I];
+        if (Op.type == X86_OP_MEM &&
+            (Op.mem.base == X86_REG_RIP || Op.mem.base == X86_REG_EIP))
+          return;
+      }
+    }
     // A stream of different field offsets should not keep replacing a
     // common instruction or copying operations that are never used again.
-    const uint64_t Mask = UINT64_MAX >> ((sizeof(Word) - DI.Size) * 8);
+    const uint64_t Mask = UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
     const uint64_t Bytes = Word & Mask;
     if (Slot.Size && Slot.Challenger != Bytes) {
       Slot.Challenger = Bytes;
@@ -183,10 +241,47 @@ public:
     Slot.Mask = Mask;
     Slot.Bytes = Bytes;
     Slot.Size = DI.Size;
+    Slot.Field = Field;
     Slot.Ops.assign(Ops.begin(), Ops.end());
   }
 
 private:
+  static bool isMoveOrLea(uint8_t Opcode) {
+    return (Opcode & 0xfc) == 0x88 || Opcode == 0x8d;
+  }
+
+  // Plain MOV/LEA, with at most one REX. The displacement is the entire
+  // suffix and has exactly one use: computeEA adds it to the address
+  // temporary. For RIP-relative addressing the first copy also takes the
+  // end of this instruction. Leave absolute SIB addresses to the decoder.
+  static Displacement displacement(uint64_t Word, const DecodedInsn &DI,
+                                   llvm::ArrayRef<WalkOp> Ops) {
+    const bool Rex = (Word & 0xf0) == 0x40;
+    if (!isMoveOrLea(Word >> (Rex ? 8 : 0)))
+      return {};
+    const cs_x86 &X = DI.Raw->detail->x86;
+    const uint8_t Bytes = X.encoding.disp_size;
+    if (!X.disp || (Bytes != 1 && Bytes != 4) ||
+        X.encoding.disp_offset + Bytes != DI.Size)
+      return {};
+    const bool Relative = (X.modrm & 0xc7) == 5;
+    if (Relative) {
+      const WalkOp &Base = Ops.front();
+      if (Base.Opcode != NdOp::COPY || Base.NumInputs != 1 ||
+          Base.Inputs[0] != NdVar::address(DI.Addr + DI.Size, 8))
+        return {};
+    } else if (!(X.modrm & 0xc0))
+      return {};
+    for (size_t I = 0; I < Ops.size(); ++I) {
+      const WalkOp &Op = Ops[I];
+      if (Op.Opcode == NdOp::INT_ADD && Op.Output.isTemp() &&
+          Op.NumInputs == 2 && Op.Inputs[0] == Op.Output &&
+          Op.Inputs[1] == NdVar::scalar(static_cast<uint64_t>(X.disp), 8))
+        return {Bytes, static_cast<uint8_t>(I), Relative};
+    }
+    return {};
+  }
+
   std::vector<Entry> Entries;
   std::vector<WalkOp> Return, Call, Jump8, Jump32;
   std::array<std::vector<WalkOp>, 16> Conditional8, Conditional32;
