@@ -344,6 +344,37 @@ std::map<va_t, unsigned> armOptionalPrintWords(llvm::ArrayRef<MedFunc> Funcs,
   return Result;
 }
 
+void bindForwardedPrintWords(std::vector<MedFunc> &Funcs,
+                             const BinaryImage &Image,
+                             const std::map<va_t, unsigned> &Optional) {
+  if (Optional.empty())
+    return;
+  const auto Regs =
+      getTargetRegInfo(Arch::ARM).integerParamRegs(Image.abiFormat());
+  for (auto &F : Funcs) {
+    if (F.CallInfos.empty())
+      continue;
+    std::optional<ValuesLeftByCalls> Left;
+    for (auto &Call : F.CallInfos) {
+      if (Call.SourceCallHint || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.IsIndirect || Call.FloatingRegisterArgCount > 0 ||
+          Call.Args.empty() || Call.ArgumentsFromPrototype)
+        continue;
+      if (const auto It = Optional.find(Call.TargetAddr);
+          It != Optional.end()) {
+        if (!Left)
+          Left.emplace(F);
+        for (size_t I = 1; I < Call.Args.size() && I < Regs.size(); ++I)
+          if ((It->second & (1u << I)) && Call.Args[I].Kind == MedVar::Reg &&
+              Call.Args[I].Size == sizeof(uint32_t) &&
+              Left->containsForRegister(Call.Args[I], Regs[I]))
+            Call.Args[I] = MedVar::makeConst(0, sizeof(uint32_t),
+                                             ConstantAddressProvenance::Scalar);
+      }
+    }
+  }
+}
+
 /// MSVC's local wrapper still has a fixed register save area in C. Its
 /// unused suffix is ABI padding, just like the overflow slots filled by
 /// finalizeVariadicCallees. A declared variadic import has no such slots.
@@ -353,31 +384,19 @@ void boundARMPrintCalls(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
                             : std::set<va_t>{};
   if (Wrappers.empty() && !Image.isELF())
     return;
-  const auto Optional = armOptionalPrintWords(Funcs, Image, Wrappers);
+  bindForwardedPrintWords(Funcs, Image,
+                          armOptionalPrintWords(Funcs, Image, Wrappers));
   const auto Regs =
       getTargetRegInfo(Arch::ARM).integerParamRegs(Image.abiFormat());
   for (auto &F : Funcs) {
     if (F.CallInfos.empty())
       continue;
     MedDefSiteIndex Defs(F);
-    std::optional<ValuesLeftByCalls> Left;
     for (auto &Call : F.CallInfos) {
       if (Call.SourceCallHint || Call.ArgumentsInCalleeRegisterOrder ||
           Call.IsIndirect || Call.FloatingRegisterArgCount > 0 ||
           Call.Args.empty())
         continue;
-      if (!Optional.empty() && !Call.ArgumentsFromPrototype)
-        if (const auto It = Optional.find(Call.TargetAddr);
-            It != Optional.end()) {
-          if (!Left)
-            Left.emplace(F);
-          for (size_t I = 1; I < Call.Args.size() && I < Regs.size(); ++I)
-            if ((It->second & (1u << I)) && Call.Args[I].Kind == MedVar::Reg &&
-                Call.Args[I].Size == sizeof(uint32_t) &&
-                Left->containsForRegister(Call.Args[I], Regs[I]))
-              Call.Args[I] = MedVar::makeConst(
-                  0, sizeof(uint32_t), ConstantAddressProvenance::Scalar);
-        }
       const bool Local = Wrappers.contains(Call.TargetAddr);
       size_t Named = 1;
       if (!Local) {
@@ -5756,6 +5775,17 @@ void recoverCallAbi(
   if (!Func.SourceParametersBound &&
       (BoundFPResult || !PromoteFPParams.empty() || WidenedIntegerParameter))
     inferMedTypes(Func, TheArch, CalleeFPReturnSize);
+}
+
+void med_calling_conv_detail::bindARMOmittedPrintWords(
+    const BinaryImage &Image, std::vector<MedFunc> &Funcs,
+    llvm::ArrayRef<MedFunc> Omitted) {
+  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF ||
+      Omitted.empty())
+    return;
+  const auto Wrappers = armPrintfForwarders(Omitted, Image);
+  bindForwardedPrintWords(Funcs, Image,
+                          armOptionalPrintWords(Omitted, Image, Wrappers));
 }
 
 void med_calling_conv_detail::boundARMSourcePrintCalls(

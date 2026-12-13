@@ -145,6 +145,12 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
 void boundARMSourcePrintCalls(const BinaryImage &Image,
                               std::vector<MedFunc> &Funcs);
 
+/// Check optional forwarded words against recovered bodies outside a
+/// source selection. Never change a selected wrapper's own signature.
+void bindARMOmittedPrintWords(const BinaryImage &Image,
+                              std::vector<MedFunc> &Funcs,
+                              llvm::ArrayRef<MedFunc> Omitted);
+
 /// Supply an absent ARM word only when the settled source body has no
 /// observer for the register it pushed. Keep explicit arguments and every
 /// input of incomplete or externally described code.

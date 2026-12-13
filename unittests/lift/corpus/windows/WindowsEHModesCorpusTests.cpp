@@ -753,6 +753,36 @@ TEST(WindowsEHModesCorpus, LocalUnwindReturnRunsTheFinallyOnceInTheClause) {
   EXPECT_EQ(occurrencesIn(Normal, " + 1;"), 1u) << Eret;
 }
 
+// Two xcpt4 routines forward R1 and R2 only as unnamed register slots
+// in a local printf. Neither word is supplied here. The selected view
+// still needs the complete forwarding proof from the omitted routines.
+TEST(WindowsEHModesCorpus, ARMSelectedCallerKeepsProvenPrintPadding) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact = selectUnique(*Expectations,
+                               {"xcpt4", "msvc", "arm", "native", true, "o0"});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  const std::array<StringRef, 1> Alone{"--func=0x401434"};
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    auto Source = decompileToSource(Input, 120, Alone, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    const size_t Begin = Text.find("sub_401434(");
+    ASSERT_NE(Begin, StringRef::npos);
+    for (StringRef Target : {"sub_40353C(", "sub_403CE8("}) {
+      const size_t At = Text.find(Target, Begin);
+      ASSERT_NE(At, StringRef::npos) << Target.str();
+      const StringRef Call = Text.substr(At).split('\n').first;
+      EXPECT_TRUE(Call.ends_with(", 0, 0);")) << Call.str();
+      EXPECT_FALSE(Call.contains("__builtin_trap")) << Call.str();
+    }
+  }
+}
+
 // A single-function view gathers the handlers the protocol reads, so the
 // exit reads the same there as in the whole unit.
 TEST(WindowsEHModesCorpus, LocalUnwindExitAgreesAloneAndInTheWholeUnit) {

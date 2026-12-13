@@ -25,6 +25,15 @@ reaches the report. The format lives in writable memory. A second integer
 conversion made a different register value observable in a controlled test.
 No such format change was observed in the normal runs.
 
+In a selection, an omitted callee's arity alone cannot prove that a
+promoted parameter only fills printf's unused register save area. Reuse
+the recovered forwarding chain and check it under the same ARM source
+rule as the full image. Across 88 single-function exports the 80 terminal
+sites disappeared. Four LLVM C xcpt4 selections also lost four extra
+missing arguments each, both with and without optimization. The same six
+guarded failure reports per selection remain in both views. The complete
+Windows comparison stayed byte-identical to the first guard fix.
+
 Use scripts/check_windows_arm_seh.py with --export-arm32 NEW_DIR to stage
 24 programs and eight companion DLLs. Run run.cmd in that directory on
 the target, then give --collect-arm32 DIR --output FILE to the same Python
