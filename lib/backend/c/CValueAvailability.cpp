@@ -257,9 +257,25 @@ void Edge::addCopy(Assignment A) {
   assert(Inserted && "parallel assignments have distinct destinations");
 }
 
+NodeIndex Graph::appendSelect(NodeIndex From, Predicate Test, Assignment IfTrue,
+                              Assignment IfFalse) {
+  assert(IfTrue.Destination == IfFalse.Destination);
+  const NodeIndex Index = Nodes.size();
+  Node &Join = Nodes.emplace_back();
+  for (auto &Arm : {IfTrue, IfFalse}) {
+    Edge &E = Join.Predecessors.emplace_back();
+    E.Predecessor = From;
+    E.Condition = Test;
+    E.addCopy(Arm);
+    Test.Allowed ^= Any;
+  }
+  return Index;
+}
+
 static std::optional<bool> analyzePaths(const Graph &Flow, Point At,
                                         Value Payload, StructuralPaths &Paths,
-                                        bool FirstContextOnly) {
+                                        bool FirstContextOnly,
+                                        std::optional<Predicate> Arm) {
   struct Work {
     size_t Rank, Order, Depth;
     State Current;
@@ -308,7 +324,10 @@ static std::optional<bool> analyzePaths(const Graph &Flow, Point At,
     Pending.push_back({Rank, Order++, Depth, std::move(S)});
     std::push_heap(Pending.begin(), Pending.end(), Later);
   };
-  Enqueue({{At, Payload}, {}}, std::nullopt);
+  State Initial{{At, Payload}, {}};
+  if (Arm)
+    Initial.Conditions.add(*Arm);
+  Enqueue(std::move(Initial), std::nullopt);
   bool RefutedEntry = false;
   // At the same observation point and transported payload, a weaker context
   // already explores every predecessor path of a stronger one. Keep only
@@ -384,7 +403,8 @@ static std::optional<bool> analyzePaths(const Graph &Flow, Point At,
   return RefutedEntry ? std::nullopt : std::optional<bool>(true);
 }
 
-bool availableBefore(const Graph &Flow, Point At, Value Payload) {
+bool availableBefore(const Graph &Flow, Point At, Value Payload,
+                     std::optional<Predicate> Arm) {
   if (!Flow.Complete)
     return false;
   assert(At.Node < Flow.Nodes.size());
@@ -395,10 +415,10 @@ bool availableBefore(const Graph &Flow, Point At, Value Payload) {
   // retry those queries with the complete relational closure. Neither pass
   // has a depth, state or work cutoff.
   StructuralPaths Paths;
-  if (auto Result = analyzePaths(Flow, At, Payload, Paths, true))
+  if (auto Result = analyzePaths(Flow, At, Payload, Paths, true, Arm))
     return *Result;
   Paths.computeDistances();
-  return *analyzePaths(Flow, At, Payload, Paths, false);
+  return *analyzePaths(Flow, At, Payload, Paths, false, Arm);
 }
 
 } // namespace neverd::c_availability

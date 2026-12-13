@@ -5,10 +5,11 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Adapt the final structured body and the C writer's flag transfers to the
-/// shared availability proof. Forwarded expressions are not scalar identities;
-/// an omitted or moved statement cannot supply an observation point.
+/// shared availability proof. Track only exact scalar identities. Omitted
+/// and moved statements cannot supply observation points.
 //===----------------------------------------------------------------------===//
 
+#include "../../../ir/high/HighSignedOrder.h"
 #include "../../../ir/high/pass/HighFlowGraph.h"
 #include "HighCWriter.h"
 
@@ -236,9 +237,14 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
   for (const auto &[Name, Flag] : DeferredUnknownFlags)
     Local(Name);
   llvm::StringSet<> Addressed;
+  llvm::SmallVector<const HighExpr *> Choices;
   std::function<void(const HighExpr &, bool)> InspectExpr;
   InspectExpr = [&](const HighExpr &E, bool Address) {
     Address |= E.Kind == ExprKind::Addr;
+    if (E.Kind == ExprKind::BinOp && E.Op == NdOp::SELECT &&
+        E.Operands.size() == 3 && E.Operands[0] && E.Operands[1] &&
+        E.Operands[2])
+      Choices.push_back(&E);
     if (Address && (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi))
       Addressed.insert(varName(E.Var));
     if (E.Kind == ExprKind::Call && libc::isReturnsTwiceFunction(E.CallTarget))
@@ -252,10 +258,19 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
   // The nodes of each landing pad's label, which the calls that unwind into
   // it enter (below).
   std::map<va_t, std::vector<size_t>> PadNodes;
+  llvm::DenseMap<const HighStmt *, const HighStmt *> SignBeforeOverflow;
   std::function<void(const std::vector<HighStmt> &, va_t)> InspectList;
   InspectList = [&](const std::vector<HighStmt> &Body, va_t Parent) {
     va_t Previous = Parent;
+    const HighStmt *Prior = nullptr;
     for (const HighStmt &S : Body) {
+      if (Prior && S.Kind == StmtKind::Assign && S.Val &&
+          S.Val->Op == NdOp::INT_SBOR && Prior->Kind == StmtKind::Assign &&
+          Prior->Val && Prior->Val->Op == NdOp::INT_SLESS &&
+          !GotoTargets.count(S.Addr) && !LandingPadLabels.count(S.Addr) &&
+          !CatchContinuationLabels.count(S.Addr))
+        SignBeforeOverflow.try_emplace(&S, Prior);
+      Prior = &S;
       // The writer emits the first occurrence. Branch presentation can
       // reverse distinct occurrences, so each candidate becomes an entry.
       if (S.Addr != Previous && GotoTargets.count(S.Addr))
@@ -281,7 +296,11 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
   if (!Flow.Complete)
     return;
 
-  HighFlowGraph Structured(Func.Body, isNoReturnCallStmt);
+  HighFlowGraph Structured(Func.Body, [](const HighStmt &S) {
+    // The writer emits a trap or an out-of-function transfer at this site.
+    return (S.Kind == StmtKind::Goto && S.GotoTarget == InvalidVA) ||
+           isNoReturnCallStmt(S);
+  });
   Flow.Complete = Structured.Complete;
   if (!Flow.Complete)
     return;
@@ -317,7 +336,22 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
                    std::to_string(E.ConstVal));
     if (E.Kind != ExprKind::Var && E.Kind != ExprKind::Phi)
       return std::nullopt;
-    const std::string Name = varName(E.Var);
+    std::string Name = varName(E.Var);
+    // A value-forwarded temporary is absent from C. Resolve one exact
+    // scalar spelling at its use, then require the printed local itself
+    // to satisfy the ordinary identity checks. Never forward a destination.
+    if (auto It = ValueForward.find(Name); It != ValueForward.end()) {
+      const HighExpr *From = It->second;
+      if (!From ||
+          (From->Kind != ExprKind::Var && From->Kind != ExprKind::Phi) ||
+          !From->Type || From->Type->Kind != NdTypeKind::Int ||
+          From->Type->IsEnum || From->Type->Size != E.Type->Size ||
+          copyForwardName(Name) != Name || FieldForward.count(Name) ||
+          Addressed.contains(Name) || DeferredUnknownFlags.count(Name) ||
+          UnknownOnlyNames.count(Name))
+        return std::nullopt;
+      Name = varName(From->Var);
+    }
     if (Addressed.contains(Name) || copyForwardName(Name) != Name ||
         FieldForward.count(Name) || ValueForward.count(Name) ||
         CtorThisForward.count(Name) || CallResultNames.count(Name) ||
@@ -390,17 +424,50 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
 
   // Only branch operands need predicate kills. Unknown payload transport
   // retains every actual flag write, including narrowed integer copies.
+  struct SelectedBranch {
+    Predicate Test;
+    std::optional<Predicate> TrueArm;
+    std::optional<Predicate> FalseArm;
+    bool Inverted;
+  };
+  // Lazy arm tests are observation predicates too. Discover them before
+  // indexing ordinary copies and definitions, including earlier writes.
+  for (const auto *Choice : Choices)
+    if (auto Test = Comparison(*Choice->Operands[0]))
+      SelectTests.try_emplace(Choice, *Test);
+  llvm::DenseMap<size_t, SelectedBranch> Branches;
   std::vector<std::optional<Predicate>> Conditions(Flow.Nodes.size());
   for (size_t I = 1; I < Structured.Nodes.size(); ++I) {
     const HighStmt &S = *Structured.Nodes[I].Statement;
     if (S.Cond && !Analysis.DeadStmts.count(&S) &&
         (S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse ||
          S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile ||
-         S.Kind == StmtKind::For))
+         S.Kind == StmtKind::For)) {
       Conditions[I] = Comparison(*S.Cond);
+      const HighExpr *E = S.Cond.get();
+      bool Inverted = false;
+      while (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT &&
+             E->Operands.size() == 1 && E->Operands[0]) {
+        E = E->Operands.front().get();
+        Inverted = !Inverted;
+      }
+      if (auto It = SelectTests.find(E); It != SelectTests.end() && E->Type &&
+                                         E->Type->Kind == NdTypeKind::Int &&
+                                         !E->Type->IsEnum) {
+        // A narrowed result can be zero even when the chosen value is not.
+        auto Arm = [&](const HighExpr &A) -> std::optional<Predicate> {
+          if (!A.Type || A.Type->Kind != NdTypeKind::Int ||
+              A.Type->Size != E->Type->Size)
+            return std::nullopt;
+          return Comparison(A);
+        };
+        Branches.try_emplace(I, SelectedBranch{It->second, Arm(*E->Operands[1]),
+                                               Arm(*E->Operands[2]), Inverted});
+      }
+    }
     // An exact deferred copy can rename a predicate operand. Index its
     // source before collecting writes, including writes earlier in the body.
-    // Ordinary assignments only kill facts and introduce no such identity.
+    // Other exact copies are indexed from the predicate worklist below.
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
         (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi) &&
         DeferredUnknownFlags.count(varName(S.Dst->Var)) &&
@@ -421,13 +488,15 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
         (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi))
       continue;
     const auto &E = *S.Val;
-    if ((E.Kind == ExprKind::BinOp &&
-         (comparisonRelation(E.Op) || E.Op == NdOp::INT_SUB ||
-          E.Op == NdOp::INT_XOR)) ||
+    if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi ||
+        (E.Kind == ExprKind::BinOp &&
+         (comparisonRelation(E.Op) || E.Op == NdOp::INT_SBOR ||
+          E.Op == NdOp::INT_SUB || E.Op == NdOp::INT_XOR)) ||
         (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::BOOL_NOT))
       Definitions[varName(S.Dst->Var)].push_back(I);
   }
   llvm::DenseMap<size_t, RelationAssignment> Relations;
+  llvm::DenseMap<size_t, Assignment> Copies;
   for (size_t K = 0; K < PredicateNames.size(); ++K) {
     const auto Defined = Definitions.find(PredicateNames[K]);
     if (Defined == Definitions.end())
@@ -436,9 +505,49 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
       const HighStmt &S = *Structured.Nodes[I].Statement;
       if (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))
         continue;
+      if (ValueForward.count(varName(S.Dst->Var)))
+        continue;
       const auto Destination = Scalar(*S.Dst);
       if (!Destination)
         continue;
+      if (S.Val->Kind == ExprKind::Var || S.Val->Kind == ExprKind::Phi) {
+        if (auto Source = Scalar(*S.Val);
+            Source && S.Val->Type->Size == S.Dst->Type->Size &&
+            !DeferredUnknownFlags.count(varName(S.Dst->Var)) &&
+            !isSourceBooleanType(S.Dst->Type))
+          Copies.try_emplace(I, Assignment{*Destination, *Source,
+                                           unsigned(S.Dst->Type->Size) * 8});
+        continue;
+      }
+      if (auto At = SignBeforeOverflow.find(&S);
+          At != SignBeforeOverflow.end()) {
+        // No alternate entry between the two writes. Publish N != V at
+        // the second write only if computing N preserved both inputs.
+        const HighStmt &Sign = *At->second;
+        if (!Sign.Dst ||
+            (Sign.Dst->Kind != ExprKind::Var &&
+             Sign.Dst->Kind != ExprKind::Phi) ||
+            stmtSuppressedAsDead(Sign) || stmtHiddenFromC(Sign) ||
+            ValueForward.count(varName(Sign.Dst->Var)) ||
+            DeferredUnknownFlags.count(varName(Sign.Dst->Var)) ||
+            DeferredUnknownFlags.count(varName(S.Dst->Var)))
+          continue;
+        auto N = Scalar(*Sign.Dst);
+        if (!N || N == Destination || Sign.Dst->Type->Size != S.Dst->Type->Size)
+          continue;
+        auto Order = signedOrderFromFlags(
+            HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Sign.Val, S.Val));
+        if (!Order)
+          continue;
+        auto Test = Comparison(*Order);
+        if (Test && Test->Left != *N && Test->Right != *N)
+          Relations.try_emplace(
+              I, RelationAssignment{*Test,
+                                    {*N, *Destination,
+                                     unsigned(S.Dst->Type->Size) * 8,
+                                     Less | Greater, false}});
+        continue;
+      }
       auto Test = Comparison(*S.Val);
       uint8_t TrueMask = Less | Greater;
       const auto &E = *S.Val;
@@ -464,7 +573,25 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
                                                 TrueMask, false}});
     }
   }
-  Flow.Nodes.reserve(Flow.Nodes.size() + 2 * Relations.size());
+  auto Transfer = [&](Value Destination, const HighExpr &Rhs) {
+    Assignment A;
+    A.Destination = Destination;
+    const auto Write = deferredAssignment(Rhs);
+    A.Availability = Write.Availability;
+    const HighExpr *Source = deferredScalarSource(Rhs);
+    if (Source &&
+        (Source->Kind == ExprKind::Var || Source->Kind == ExprKind::Phi) &&
+        copyForwardName(varName(Source->Var)) != varName(Source->Var)) {
+      // CopyForward may be erased during emission. It cannot supply a
+      // stable availability source for a cross-statement proof.
+      A.Availability = FlagWrite::Unknown;
+    } else if (Write.Availability == FlagWrite::Copy) {
+      A.Source = Local(Write.Source);
+    }
+    return A;
+  };
+  Flow.Nodes.reserve(Flow.Nodes.size() +
+                     2 * (Relations.size() + Branches.size()));
   for (size_t I = 1; I < Structured.Nodes.size(); ++I) {
     const HighStmt &S = *Structured.Nodes[I].Statement;
     Node &N = Flow.Nodes[I];
@@ -490,21 +617,11 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
       if (ID != AvailabilityValues.end()) {
         Assignment A;
         A.Destination = ID->second;
+        if (const auto Copy = Copies.find(I); Copy != Copies.end())
+          A = Copy->second;
         if (DeferredUnknownFlags.count(Name) && !stmtSuppressedAsDead(S) &&
             !stmtHiddenFromC(S)) {
-          const auto Transfer = deferredAssignment(*S.Val);
-          A.Availability = Transfer.Availability;
-          const HighExpr *Source = deferredScalarSource(*S.Val);
-          if (Source &&
-              (Source->Kind == ExprKind::Var ||
-               Source->Kind == ExprKind::Phi) &&
-              copyForwardName(varName(Source->Var)) != varName(Source->Var)) {
-            // CopyForward may be erased during emission. It cannot supply
-            // a stable availability source for a cross-statement proof.
-            A.Availability = FlagWrite::Unknown;
-          } else if (Transfer.Availability == FlagWrite::Copy) {
-            A.Source = Local(Transfer.Source);
-          }
+          A = Transfer(A.Destination, *S.Val);
           if ((S.Val->Kind == ExprKind::Var || S.Val->Kind == ExprKind::Phi) &&
               S.Val->Type && S.Dst->Type &&
               S.Val->Type->Size == S.Dst->Type->Size)
@@ -534,14 +651,49 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
       if (Root)
         Outputs(*Root);
     });
+    if (S.Kind == StmtKind::Assign && S.Val && N.Assignments.size() == 1 &&
+        N.Assignments.front().Availability == FlagWrite::Unknown &&
+        isDeferredScalarSelect(*S.Val) && SelectTests.contains(S.Val.get())) {
+      const Value Destination = N.Assignments.front().Destination;
+      N.Assignments.clear();
+      const auto True = Transfer(Destination, *S.Val->Operands[1]);
+      const auto False = Transfer(Destination, *S.Val->Operands[2]);
+      const size_t Join =
+          Flow.appendSelect(I, SelectTests.lookup(S.Val.get()), True, False);
+      for (const size_t Next : Structured.Nodes[I].Successors)
+        Flow.Nodes[Next].Predecessors.emplace_back().Predecessor = Join;
+      continue;
+    }
+    if (const auto Branch = Branches.find(I); Branch != Branches.end()) {
+      // The result of (test ? a : b) constrains only the arm selected.
+      const auto &Choice = Branch->second;
+      for (bool Taken : {true, false}) {
+        const size_t Arm = Flow.Nodes.size();
+        Edge &Test = Flow.Nodes.emplace_back().Predecessors.emplace_back();
+        Test.Predecessor = I;
+        Test.Condition = Choice.Test;
+        if (!Taken)
+          Test.Condition->Allowed ^= Any;
+        for (size_t K = 0; K < Structured.Nodes[I].Successors.size(); ++K) {
+          Node &Next = Flow.Nodes[Structured.Nodes[I].Successors[K]];
+          Edge &E = Next.Predecessors.emplace_back();
+          E.Predecessor = Arm;
+          E.Condition = Taken ? Choice.TrueArm : Choice.FalseArm;
+          if (E.Condition && (bool(K) != Choice.Inverted))
+            E.Condition->Allowed ^= Any;
+        }
+      }
+      continue;
+    }
     if (const auto Relation = Relations.find(I); Relation != Relations.end()) {
       // C evaluates the operands before writing the result. Publish only
       // the exact zero/nonzero relation after the write, retaining the old
       // operands when a later statement changes them. A stored sub/xor
       // supplies equality of whole-width inputs, not its arithmetic value.
+      const auto Writes = std::move(N.Assignments);
       for (const bool Taken : {true, false}) {
         Node Outcome;
-        Outcome.Assignments = N.Assignments;
+        Outcome.Assignments = Writes;
         Edge Test;
         Test.Predecessor = I;
         Test.Condition = Relation->second.Comparison;
@@ -559,7 +711,6 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
           Flow.Nodes[Next].Predecessors.push_back(std::move(Result));
         }
       }
-      N.Assignments.clear();
       continue;
     }
     for (size_t K = 0; K < Structured.Nodes[I].Successors.size(); ++K) {
@@ -626,7 +777,7 @@ bool HighCWriter::deferredValueAvailable(llvm::StringRef Name) {
   return Point != AvailabilityPoints.end() &&
          Value != AvailabilityValues.end() &&
          c_availability::availableBefore(*AvailabilityFlow, Point->second,
-                                         Value->second);
+                                         Value->second, SelectedArm);
 }
 
 } // namespace neverd

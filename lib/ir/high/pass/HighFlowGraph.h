@@ -102,7 +102,10 @@ private:
     size_t Entry = N;
     switch (S.Kind) {
     case StmtKind::Goto:
-      PendingJumps.push_back({N, S.GotoTarget});
+      // A renderer can lower an unknown destination to a terminal
+      // failure. Real labels, including missing ones, still need resolution.
+      if (S.GotoTarget != InvalidVA || !EndsPath(S))
+        PendingJumps.push_back({N, S.GotoTarget});
       break;
     case StmtKind::Return:
       Succ.push_back(0);

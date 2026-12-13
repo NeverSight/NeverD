@@ -388,6 +388,25 @@ TEST(HighCValueAvailability, GotoJoinsUseEveryIncomingPath) {
   }
 }
 
+TEST(HighCValueAvailability, TerminalIndirectTransfersAreNotMissingLabels) {
+  for (va_t Target : {InvalidVA, va_t(0x2000)}) {
+    HighFunc F = diamond();
+    HighStmt Jump;
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = Target;
+    F.Body.push_back(Jump);
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    HighCWriter Writer(OS, Options, nullptr);
+    Writer.CurrentFunc = &F;
+    Writer.DeferredUnknownFlags["t100"] = "t100_known";
+    Writer.buildAvailabilityFlow(F);
+    ASSERT_TRUE(Writer.AvailabilityFlow);
+    EXPECT_EQ(Writer.AvailabilityFlow->Complete, Target == InvalidVA);
+  }
+}
+
 TEST(HighCValueAvailability, AmbiguousLabelsAndExceptionEntriesStayUnproved) {
   for (int Mode = 0; Mode < 3; ++Mode) {
     SCOPED_TRACE(Mode);
@@ -674,6 +693,89 @@ TEST(HighCValueAvailability, ASelectedUnknownIsCheckedOnlyAtItsObservation) {
     compileAndRun(Source + trapHarness("0, 1", "0, 0"), {Level});
     compileAndRun(Source + "int main(void) { return observed(1, 1) != 37; }\n",
                   {Level});
+  }
+}
+
+TEST(HighCValueAvailability, StoredSignAndOverflowMustCompareTheSameWords) {
+  for (bool Swap : {false, true}) {
+    HighFunc F = diamond(4);
+    auto A = param(0, 4), B = param(1, 4), X = local(100);
+    auto N = local(101), V = local(102);
+    auto Difference = HighExpr::makeBinop(NdOp::INT_SUB, A, B);
+    Difference->Type = NdType::makeInt(4, false);
+    auto Sign = HighExpr::makeBinop(NdOp::INT_SLESS, Difference,
+                                    HighExpr::makeConst(0, 4));
+    auto Overflow =
+        HighExpr::makeBinop(NdOp::INT_SBOR, Swap ? B : A, Swap ? A : B);
+    F.Body = {
+        assign(N, Sign),
+        assign(V, Overflow),
+        assign(X, HighExpr::makeUndef(1)),
+        condition(HighExpr::makeBinop(NdOp::INT_SLESS, A, B),
+                  {assign(X, HighExpr::makeConst(37, 1))}),
+        condition(HighExpr::makeBinop(NdOp::INT_NOTEQUAL, N, V), {result(X)}),
+        result(HighExpr::makeConst(7, 1))};
+    const auto Source = emit(F);
+    EXPECT_EQ(hasGuard(Source), Swap) << Source;
+    if (!Swap)
+      for (const char *Level : {"-O0", "-O2"})
+        compileAndRun(Source + R"c(
+int main(void) {
+  unsigned x[] = {0, 1, 0x7fffffff, 0x80000000, 0xffffffff};
+  for (int i = 0; i < 5; ++i)
+    for (int j = 0; j < 5; ++j)
+      if (observed(x[i], x[j]) != ((int32_t)x[i] < (int32_t)x[j] ? 37 : 7))
+        return 1;
+  return 0;
+}
+)c",
+                      {Level});
+  }
+}
+
+TEST(HighCValueAvailability, SelectedCopiesCarryOnlyTheChosenFlag) {
+  for (bool Invert : {false, true}) {
+    HighFunc F = diamond();
+    auto X = local(100), Y = local(101);
+    auto Test = HighExpr::makeBinop(NdOp::INT_EQUAL, param(0), param(1));
+    auto Choice =
+        HighExpr::makeBinop(NdOp::SELECT, Test, HighExpr::makeConst(37, 1));
+    Choice->Operands.push_back(X);
+    Choice->Type = Y->Type;
+    F.Body = {assign(X, HighExpr::makeUndef(1)), assign(Y, Choice),
+              condition(HighExpr::makeBinop(Invert ? NdOp::INT_NOTEQUAL
+                                                   : NdOp::INT_EQUAL,
+                                            param(0), param(1)),
+                        {result(Y)}),
+              result(HighExpr::makeConst(37, 1))};
+    const auto Source = emit(F);
+    EXPECT_EQ(hasGuard(Source), Invert) << Source;
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(
+          Source + (Invert
+                        ? trapHarness("0, 1", "0, 0")
+                        : "int main(void) { return observed(1, 1) != 37; }\n"),
+          {Level});
+  }
+}
+
+TEST(HighCValueAvailability, LazyReadsUseOnlyTheirOwnArm) {
+  for (bool Invert : {false, true}) {
+    HighFunc F = diamond();
+    auto X = local(100);
+    auto Test = HighExpr::makeBinop(NdOp::INT_LESS, param(0), param(1));
+    auto Choice = HighExpr::makeBinop(NdOp::SELECT, Test, X);
+    Choice->Operands.push_back(HighExpr::makeConst(7, 1));
+    Choice->Type = X->Type;
+    if (Invert)
+      std::swap(Choice->Operands[1], Choice->Operands[2]);
+    F.Body.resize(2);
+    F.Body.push_back(result(Choice));
+    const auto Source = emit(F);
+    EXPECT_EQ(hasGuard(Source), Invert) << Source;
+    if (!Invert)
+      for (const char *Level : {"-O0", "-O2"})
+        compileAndRun(Source + exhaustiveHarness(), {Level});
   }
 }
 
