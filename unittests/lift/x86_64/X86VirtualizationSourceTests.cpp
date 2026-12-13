@@ -39,6 +39,7 @@
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -3204,7 +3205,8 @@ TEST(X86DescriptorStateSource, NativeAddressControlsCompileAcrossFormats) {
 }
 
 void markLinkedKernel(BinaryImage &I) {
-  I.ELFMetadata.emplace();
+  if (!I.ELFMetadata)
+    I.ELFMetadata.emplace();
   for (const char *Name : {".init.text", "__ex_table", "__ksymtab"}) {
     Section S;
     S.Name = Name;
@@ -3226,7 +3228,10 @@ void checkKernelProjection(
     O.LiftMode = Mode != 0;
     O.RetainLLVMSourceObservations = O.LiftMode;
     O.NoOpt = Mode == 2;
-    O.OnlyFunctionEntries.insert(I.Entry);
+    O.OnlyFunctionEntries.insert(
+        I.ELFMetadata->XenPhysical32Entry
+            ? I.ELFMetadata->XenPhysical32Entry->VirtualAddress
+            : I.Entry);
     auto R = Pipeline().run(I, Ctx, O);
     ASSERT_TRUE(R.Success) << R.Error;
     ASSERT_EQ(R.MedFuncs.size(), 1u);
@@ -3668,6 +3673,129 @@ TEST(X86LinuxKernelSource, ForwardedWordBindsAnExistingGap) {
   });
 }
 
+TEST(X86LinuxKernelSource, InheritedFrameKeepsForwardedAndStoredRegisters) {
+  // In a split frame ESI reaches the call through EAX and EDI is the
+  // stored value, not the base. EBP is the parent's frame pointer.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x89, 0xf0, 0xe8, 7, 0, 0, 0, 0x89, 0x7b, 4, 0x8b, 0x45, 0xf0,
+                  0xc3, 0x8b, 0x00, 0xc3});
+  I.Symbols.front().Size = 14;
+  I.Symbols.push_back(Symbol::makeFunc(Entry + 14, 3));
+  I.Symbols.back().Name = "consume_pointer";
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+    ASSERT_EQ(F.Params.size(), 4u);
+    EXPECT_EQ(F.Params[0].RegOff, x86reg::RBX);
+    EXPECT_EQ(F.Params[1].RegOff, x86reg::RSI);
+    EXPECT_EQ(F.Params[2].RegOff, x86reg::RDI);
+    EXPECT_EQ(F.Params[3].RegOff, x86reg::RBP);
+    EXPECT_TRUE(Text.contains("consume_pointer("));
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, RegparmStackTailJoinsBeforeSharedPush) {
+  // EDX:EAX, then three stack words. The middle word depends on the
+  // predecessor and the last one agrees. Both paths have the same depth.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x85, 0xc0, 0x74, 6,    0x6a, 9,    0x6a, 5,    0xeb, 4,
+                  0x6a, 9,    0x6a, 7,    0x6a, 3,    0xe8, 4,    0,    0,
+                  0,    0x83, 0xc4, 12,   0xc3, 0x01, 0xd0, 0x03, 0x44, 0x24,
+                  4,    0x03, 0x44, 0x24, 8,    0x03, 0x44, 0x24, 12,   0xc3});
+  I.Symbols.front().Size = 25;
+  I.Symbols.push_back(Symbol::makeFunc(Entry + 25, 15));
+  I.Symbols.back().Name = "consume_words";
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Call = F.CallInfos.front();
+    ASSERT_EQ(Call.Args.size(), 5u);
+    EXPECT_EQ(Call.IntegerRegisterArgCount, 2);
+    ASSERT_TRUE(Call.Args[2].isConst());
+    EXPECT_EQ(Call.Args[2].ConstVal, 3u);
+    EXPECT_FALSE(Call.Args[3].isConst());
+    EXPECT_NE(Call.Args[3].Kind, MedVar::Unspecified);
+    EXPECT_EQ(Call.Args[4].ConstVal, 9u);
+    EXPECT_TRUE(Text.contains("consume_words("));
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, RegparmPushJoinOnLoopCarriedStack) {
+  // Both arms push two words from the same loop-carried ESP; a third
+  // push is shared. The callee returns zero to retry the setup.
+  auto I =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0x53, 0x89, 0xc3, 0x85, 0xdb, 0x74, 6,    0x6a, 9,    0x6a, 5,
+             0xeb, 4,    0x6a, 9,    0x6a, 7,    0x6a, 3,    0x89, 0xd8, 0xba,
+             1,    0,    0,    0,    0xe8, 9,    0,    0,    0,    0x83, 0xc4,
+             12,   0x85, 0xc0, 0x74, 0xdd, 0x5b, 0xc3, 0x01, 0xd0, 0x03, 0x44,
+             0x24, 4,    0x03, 0x44, 0x24, 8,    0x03, 0x44, 0x24, 12,   0xc3});
+  I.Symbols.front().Size = 40;
+  I.Symbols.push_back(Symbol::makeFunc(Entry + 40, 15));
+  I.Symbols.back().Name = "retry_words";
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), 5u);
+    EXPECT_EQ(Args[2].ConstVal, 3u);
+    EXPECT_NE(Args[3].Kind, MedVar::Unspecified);
+    EXPECT_FALSE(Args[3].isConst());
+    EXPECT_EQ(Args[4].ConstVal, 9u);
+    EXPECT_TRUE(Text.contains("retry_words("));
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, PushfJoinsComputedFlagsWithNativeCallState) {
+  // test eax,eax; jz save; call change; save: pushfd; pop eax; ret.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x85, 0xc0, 0x74, 5, 0xe8, 3, 0, 0, 0, 0x9c, 0x58, 0xc3, 0x83,
+                  0xc0, 7, 0xc3});
+  I.Symbols.front().Size = 12;
+  I.Symbols.push_back(Symbol::makeFunc(Entry + 12, 4));
+  I.Symbols.back().Name = "change_flags";
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+    EXPECT_TRUE(Text.contains("__readeflags"));
+    EXPECT_TRUE(Text.contains("change_flags("));
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, GuestExchangeKeepsIncomingHighRegisters) {
+  for (uint8_t Encoding : {0xc1, 0xd9}) {
+    auto I = image(
+        Arch::X64, BinaryFormat::ELF,
+        {0x53, 0x31, 0xdb, 0xb8, 5, 0, 0, 0, 0x0f, 0x01, Encoding, 0x5b, 0xc3});
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      EXPECT_TRUE(Text.contains(Encoding == 0xc1 ? "volatile(\"vmcall\""
+                                                 : "volatile(\"vmmcall\""));
+      EXPECT_TRUE(Text.contains("__neverd_r10"));
+      EXPECT_TRUE(Text.contains("__neverd_r8"));
+      EXPECT_EQ(Text.count("mov{q %%r10,"), 1u);
+      // Without a declared prototype the SysV register prefix already
+      // supplies R8. A physical read must not shadow that argument.
+      ASSERT_EQ(F.Params.size(), 5u);
+      EXPECT_EQ(F.Params.back().RegOff, x86reg::R8);
+      EXPECT_FALSE(Text.contains("mov{q %%r8,"));
+      EXPECT_TRUE(Text.contains("arg4"));
+      EXPECT_LT(Text.find("mov{q %%r10,"), Text.find("volatile(\"vm"));
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, GuestExchangeUsesLocalDefinitionsBeforeEntryValues) {
+  // Both members of the high pair are written before the exchange.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x53, 0x31, 0xdb, 0xb8, 5, 0, 0, 0, 0x45, 0x31, 0xc0, 0x45,
+                  0x31, 0xd2, 0x0f, 0x01, 0xc1, 0x5b, 0xc3});
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+    EXPECT_TRUE(Text.contains("volatile(\"vmcall\""));
+    EXPECT_FALSE(Text.contains("mov{q %%r10,"));
+    EXPECT_FALSE(Text.contains("mov{q %%r8,"));
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, SavedArithmeticFlagsKeepTheMachineBits) {
   // test sets ZF and leaves AF undefined. The native PUSHFD image owns AF.
   auto I =
@@ -3889,6 +4017,44 @@ TEST(X86LinuxKernelSource, Code32RegisterStateReachesLongMode) {
       EXPECT_NE(C->find("cr4"), std::string::npos) << *C;
       EXPECT_NE(C->find("movsl"), std::string::npos) << *C;
     }
+  }
+}
+
+TEST(X86LinuxKernelSource, PhysicalBootJumpRequiresTheMappedElfEntry) {
+  // Code32 copies the PVH start-info from EBX, sets a boot stack and
+  // reloads CS. Long mode supplies the boot parameters in RSI and jumps
+  // through RAX. The physical and virtual text bases are distinct.
+  for (bool Mismatch : {false, true}) {
+    auto I =
+        image(Arch::X64, BinaryFormat::ELF,
+              {0xfc, 0x89, 0xde, 0xbf, 0x20, 0,    4,    0,    0xb9, 4,    0,
+               0,    0,    0xf3, 0xa5, 0xbc, 0,    0x80, 4,    0,    0xea, 27,
+               0,    2,    0,    8,    0,    0x48, 0xc7, 0xc6, 0x80, 0,    4,
+               0,    0x48, 0xc7, 0xc0, 0,    0,    2,    0,    0xff, 0xe0});
+    Section Text;
+    Text.Name = ".text";
+    Text.VA = Entry;
+    Text.Flags = I.Segments[0].Flags;
+    Text.Size = Text.FileSz = I.Segments[0].Size;
+    I.Sections.push_back(Text);
+    I.Entry = 0x20000 + Mismatch;
+    I.ELFMetadata.emplace().XenPhysical32Entry =
+        ELFImageMetadata::XenEntry{Entry, 0x20000};
+    checkKernelProjection(I, [=](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.Blocks.size(), 2u);
+      EXPECT_EQ(F.Blocks.back().Ops.back().Opcode, NdOp::INDIR_BR);
+      EXPECT_TRUE(C.contains("mov{l %%ebx,")) << C.str();
+      EXPECT_TRUE(C.contains("ljmp"));
+      EXPECT_TRUE(C.contains("movsl"));
+      EXPECT_EQ(C.contains("indirect targets not proved"), Mismatch) << C.str();
+      EXPECT_EQ(C.contains("jmp {*%0|%0}"), !Mismatch);
+      if (!Mismatch) {
+        EXPECT_TRUE(C.contains("\"S\"((uint64_t)0x40080)"));
+        EXPECT_TRUE(C.contains("\"a\"((uint64_t)0x20000)"));
+        EXPECT_TRUE(C.contains("__builtin_unreachable()"));
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
   }
 }
 
@@ -4271,6 +4437,34 @@ TEST(X86LinuxKernelSource, LLVMQueryJoinRetainsBothOrderedEffects) {
     EXPECT_EQ(llvm::StringRef(Text).count("__builtin_memcpy("), 2u) << Text;
     EXPECT_NE(Text.find("[2]"), std::string::npos) << Text;
   }
+}
+
+TEST(X86LinuxKernelSource, MaterializesRegisterPairBeforeSelectingOneWord) {
+  llvm::LLVMContext C;
+  llvm::Module M("i386-pair", C);
+  M.setDataLayout("e-p:32:32");
+  llvm::IRBuilder<> B(C);
+  auto *F = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), {B.getPtrTy()}, false),
+      llvm::GlobalValue::ExternalLinkage, "low_word", M);
+  B.SetInsertPoint(llvm::BasicBlock::Create(C, "entry", F));
+  auto *Pair = llvm::StructType::get(B.getInt32Ty(), B.getInt32Ty());
+  auto *Call = B.CreateCall(llvm::FunctionType::get(Pair, false), F->getArg(0),
+                            {}, "pair");
+  B.CreateRet(B.CreateExtractValue(Call, 0));
+  ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  Options.Format = BinaryFormat::ELF;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(M, OS, Options)) << Text;
+  EXPECT_EQ(llvm::StringRef(Text).count("__builtin_bit_cast("), 1u) << Text;
+  const auto Cast = Text.find(" = __builtin_bit_cast(");
+  ASSERT_NE(Cast, std::string::npos) << Text;
+  const auto Field = Text.find(".field_0", Cast);
+  ASSERT_NE(Field, std::string::npos) << Text;
+  EXPECT_LT(Text.find(';', Cast), Field) << Text;
 }
 
 TEST(X86LinuxKernelSource, FrozenRegisterAfterGuestResultJoin) {

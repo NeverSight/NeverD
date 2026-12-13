@@ -10,8 +10,10 @@
 
 #include "X86SystemState.h"
 
+#include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
@@ -22,6 +24,25 @@
 #include <stdexcept>
 
 namespace neverd {
+
+std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
+  return "__asm__ volatile(\"jmp {*%0|%0}\" : : \"a\"((uint64_t)0x" +
+         llvm::utohexstr(Target) + "), \"S\"((uint64_t)0x" +
+         llvm::utohexstr(BootParams) + ") : \"memory\");\n";
+}
+
+std::string renderX64GuestEntry(uint64_t Register, uint16_t Bytes) {
+  if (!llvm::is_contained(X86GuestRegisters, Register) ||
+      (Bytes != 8 && !(Register == x86reg::RBX && Bytes == 4)))
+    throw std::invalid_argument("invalid x86 guest entry register");
+  // A memory destination cannot overwrite another input still to be saved.
+  const auto Name = x64GuestEntryName(Register, Bytes);
+  const std::string Prefix = Bytes == 8 ? "({ uint64_t" : "({ uint32_t";
+  return Prefix + " __entry; __asm__ volatile(\"mov{" +
+         (Bytes == 8 ? "q" : "l") + " %%" + Name + ", %0| %0, " + Name +
+         "}\" : \"=m\"(__entry) : : \"memory\"); __entry; })";
+}
+
 namespace {
 
 const char *compilerDispatch(const X86SystemStateNative &Plan,
@@ -529,6 +550,38 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
                          const std::string &Result, bool ResultLive,
                          const std::vector<std::string> &Arguments) {
   const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (Asm && Asm->getAsmString() == X64LinuxBootAsm &&
+      Asm->getConstraintString() == X64LinuxBootConstraints) {
+    if (TargetArch == Arch::X64 && Asm->hasSideEffects() && !Asm->canThrow() &&
+        !Asm->isAlignStack() && Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
+        !Call.getNumOperandBundles() && Call.doesNotReturn() &&
+        Call.arg_size() == 2 && Call.getType()->isVoidTy() &&
+        llvm::isa_and_nonnull<llvm::UnreachableInst>(Call.getNextNode())) {
+      auto *Target = llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0));
+      auto *Params = llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(1));
+      if (Target && Params && Target->getBitWidth() == 64 &&
+          Params->getBitWidth() == 64 && Target->getZExtValue() <= UINT32_MAX &&
+          Params->getZExtValue() <= UINT32_MAX)
+        return renderX64LinuxBootJump(Target->getZExtValue(),
+                                      Params->getZExtValue());
+    }
+    throw std::invalid_argument("invalid x86 physical boot jump");
+  }
+  if (Asm && Asm->getAsmString() == X64GuestEntryAsm) {
+    if (TargetArch == Arch::X64 && Asm->hasSideEffects() && !Asm->canThrow() &&
+        !Asm->isAlignStack() && Asm->getDialect() == llvm::InlineAsm::AD_ATT &&
+        Call.arg_empty() &&
+        (Call.getType()->isIntegerTy(64) || Call.getType()->isIntegerTy(32)) &&
+        !Call.getNumOperandBundles() && !Call.doesNotReturn()) {
+      const auto Bytes = Call.getType()->getIntegerBitWidth() / 8;
+      for (uint64_t Register : X86GuestRegisters)
+        if (Asm->getConstraintString() ==
+            x64GuestEntryConstraint(Register, Bytes))
+          return (ResultLive ? Result + " = " : "") +
+                 renderX64GuestEntry(Register, Bytes) + ";\n";
+    }
+    throw std::invalid_argument("invalid x86 guest entry capture");
+  }
   if (Asm && llvm::StringRef(Asm->getAsmString()).starts_with("# x86 MSR: "))
     return renderMsrCall(TargetArch, Call, *Asm, Result, ResultLive, Arguments);
   if (!Asm || (TargetArch != Arch::X86 && TargetArch != Arch::X64))

@@ -1814,11 +1814,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.IntegerArgumentRegisters.clear();
     IntegerRegs = {};
   }
+  const auto Frame =
+      KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;
   if (TheArch == Arch::X86) {
-    auto Additional =
-        med_calling_conv_detail::additionalI386ParameterRegisters(Func);
-    const auto Frame =
-        KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;
+    auto Additional = med_calling_conv_detail::additionalI386ParameterRegisters(
+        Func, Frame == FrameUse::Data);
     if (Frame == FrameUse::Data)
       Additional.push_back(x86reg::RBP);
     // A split continuation consumes its physical register set, not
@@ -1876,6 +1876,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     auto UsedRegs = findLiveInParamRegs(Entry, ParamRegs);
     if (KernelRegparm)
       std::erase_if(UsedRegs, [&](uint64_t Reg) {
+        if (Frame == FrameUse::Data &&
+            llvm::is_contained(
+                med_calling_conv_detail::i386NonstandardArgumentRegisters(),
+                Reg))
+          return false;
         return med_calling_conv_detail::liveInOnlyFeedsScratch(Func, Reg) ||
                !med_calling_conv_detail::liveInReachesNonPushUse(Func, Reg);
       });

@@ -170,8 +170,10 @@ void dropReservingPushes(MedFunc &Func);
 
 /// Additional i386 integer inputs read through EBX, ESI or EDI. A saved
 /// register alone supplies no evidence: its incoming bits must reach a value
-/// use, rather than only storage, restoration or discarded scratch lanes.
-std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func);
+/// use. In an inherited frame forwarding to another register or storing
+/// into the parent's object also counts, but a push alone never does.
+std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,
+                                                       bool InheritedFrame);
 
 /// The candidate carriers shared by i386 parameter detection and retention of
 /// call setup before the callee's recovered signature is available.

@@ -45,6 +45,7 @@
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/support/Diagnostic.h"
@@ -2222,6 +2223,26 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   auto PtrParamIds = detectPtrParamIds(Med);
   const auto &TRI = getTargetRegInfo(TheArch);
 
+  // Snapshot at entry, before instrumentation or calls can change the
+  // physical register. A guest exchange is not a C prototype.
+  auto CaptureGuestInputs = [&] {
+    if (TheArch != Arch::X64 || !Image ||
+        Image->abiFormat() != BinaryFormat::ELF)
+      return;
+    for (const MedVar &V : x64GuestEntryRegisters(*Image, Med)) {
+      HighStmt Capture;
+      Capture.Kind = StmtKind::Assign;
+      Capture.Addr = Med.Entry;
+      Capture.KeepsName = true;
+      auto Type = NdType::makeInt(V.Size, false);
+      Capture.Dst = HighExpr::makeVar(V, Type);
+      Capture.Val = HighExpr::makeVar(V, Type);
+      Capture.Val->Kind = ExprKind::EntryRegister;
+      Capture.Val->EntryVA = Capture.Val->EntryFunctionVA = Med.Entry;
+      Func.Body.insert(Func.Body.begin(), std::move(Capture));
+    }
+  };
+
   auto CaptureSwiftError = [&] {
     if (!SwiftErrorEntryInput || !Med.SourceTypeHint)
       return;
@@ -2347,6 +2368,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     structureControlFlow(Func, Med);
     CaptureSwiftError();
     SeedMutableStackParamHomes();
+    CaptureGuestInputs();
     if (EarlyExceptionRegions)
       structureExceptionRegions(Func, Med);
     Trace.high(Func, "structured");
@@ -2391,6 +2413,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   structureControlFlow(Func, Med);
   CaptureSwiftError();
   SeedMutableStackParamHomes();
+  CaptureGuestInputs();
   if (EarlyExceptionRegions)
     structureExceptionRegions(Func, Med);
   Trace.high(Func, "structured");

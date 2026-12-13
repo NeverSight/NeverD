@@ -34,6 +34,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -1701,6 +1702,51 @@ static SpOffsetKey spOffsetKey(const MedVar &V) {
   return {V.Id, V.SSAVer, V.RegOff};
 }
 
+// A common suffix of pushes can follow a split argument setup. The absolute
+// ESP before the split may itself be loop-carried. Walk both arms in lockstep
+// and publish only their shared SSA base, never a path-specific SP. The
+// ordinary address walk can then position stores on either arm from that base.
+static void mapEqualPushBases(const MedFunc &Func, const MedDefSite &Join,
+                              const TargetRegInfo &TRI, int64_t Off,
+                              std::map<SpOffsetKey, int64_t> &Map, int Depth,
+                              MedDefSiteIndex *Defs) {
+  const auto &Phi = *Join.Phi;
+  if (Phi.Args.size() != 2 || Phi.ExceptionalEntry || !Join.Block ||
+      !Join.Block->ExceptionalPreds.empty() || Join.Block->Preds.size() != 2 ||
+      Phi.Args[0].first == Phi.Args[1].first ||
+      !llvm::is_contained(Join.Block->Preds, Phi.Args[0].first) ||
+      !llvm::is_contained(Join.Block->Preds, Phi.Args[1].first))
+    return;
+  auto IsSP = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer &&
+           V.Size == TRI.PointerSize;
+  };
+  const MedVar *Left = &Phi.Args[0].second, *Right = &Phi.Args[1].second;
+  auto BeforePush = [&](const MedVar &SP) -> const MedVar * {
+    const auto Site = Defs ? Defs->find(SP) : findFuncDef(Func, SP);
+    const MedOp *Op = Site.Op;
+    if (Site.Ambiguous || !Op || Op->Dead || Op->Opcode != NdOp::INT_SUB ||
+        Op->NumInputs != 2 || !IsSP(Op->Output) || !Op->Inputs[1].isConst() ||
+        Op->Inputs[1].ConstVal != TRI.PointerSize)
+      return nullptr;
+    return &Op->Inputs[0];
+  };
+  while (++Depth <=
+             limits::ir::kMedABIPassSupportBuildCallSpOffsetsDepthLimit &&
+         Left && Right && IsSP(*Left) && IsSP(*Right)) {
+    if (*Left == *Right) {
+      Map.emplace(spOffsetKey(*Left), Off);
+      return;
+    }
+    Left = BeforePush(*Left);
+    Right = BeforePush(*Right);
+    auto Next = safety::detail::checkedStackOffset(Off, TRI.PointerSize, false);
+    if (!Next)
+      return;
+    Off = *Next;
+  }
+}
+
 // Records, for each stack-pointer value on the call-site SP's definition chain,
 // its byte offset *above* the call SP (call SP = 0, each earlier `push`'s SP
 // one slot higher). Copies, width casts and byte-zero SUBBYTES keep the
@@ -1722,12 +1768,13 @@ void buildCallSpOffsets(const MedFunc &Func, const TargetRegInfo &TRI,
   const MedDefSite Site = Defs ? Defs->find(V) : findFuncDef(Func, V);
   if (Site.Ambiguous)
     return;
-  // A PHI can merge different concrete stack deltas.  The relative fallback
-  // deliberately stops at that boundary: values already mapped on the
-  // call-side chain remain usable, while path-specific predecessors cannot be
-  // assigned the same offset without an equality proof.
-  if (Site.Phi)
+  // A PHI may merge different deltas. Only cross it on proof of equality.
+  if (Site.Phi) {
+    if (TRI.TheArch == Arch::X86 && V.Kind == MedVar::Reg &&
+        V.RegOff == TRI.StackPointer && V.Size == TRI.PointerSize)
+      mapEqualPushBases(Func, Site, TRI, Off, Map, Depth, Defs);
     return;
+  }
   const MedOp *Def = Site.Op;
   if (!Def)
     return;

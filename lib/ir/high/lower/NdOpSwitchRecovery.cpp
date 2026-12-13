@@ -559,6 +559,9 @@ void MedToHighConverter::lowerBranchInd(HighFunc &Func,
   S.Kind = StmtKind::Goto;
   S.Addr = CurOp.Addr;
   S.GotoTarget = InvalidVA;
+  if (!MustFailClosed && TargetArch == Arch::X64 && Image)
+    if (auto Jump = x64LinuxBootJump(*Image, Med, CurBlock, CurOp))
+      Func.LinuxBootJump = Jump;
   Func.Body.push_back(std::move(S));
 }
 
