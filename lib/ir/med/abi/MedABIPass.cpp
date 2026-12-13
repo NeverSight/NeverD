@@ -5491,14 +5491,17 @@ void recoverCallAbi(
     inferMedTypes(Func, TheArch, CalleeFPReturnSize);
 }
 
+void med_calling_conv_detail::boundARMSourcePrintCalls(
+    const BinaryImage &Image, std::vector<MedFunc> &Funcs) {
+  if (Image.Arch == Arch::ARM)
+    boundARMPrintCalls(Funcs, Image);
+}
+
 void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
                              BinaryFormat Fmt, llvm::ArrayRef<Export> Exports,
                              const BinaryImage *Img,
                              const std::map<va_t, va_t> *ArgumentSources) {
   const auto &TRI = getTargetRegInfo(TheArch);
-  if (TheArch == Arch::ARM && Img && Img->Arch == TheArch &&
-      Fmt == Img->abiFormat())
-    boundARMPrintCalls(Funcs, *Img);
   // Darwin AArch64 passes EVERY variadic argument on the stack (no register
   // save area, no register-passed overflow): the callee's va_start points its
   // overflow pointer straight at the incoming-stack arguments and the va_arg

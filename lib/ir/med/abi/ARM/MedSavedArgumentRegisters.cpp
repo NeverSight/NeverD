@@ -18,12 +18,14 @@
 /// frame too, through the frame registers the unwinder restores, anywhere in
 /// its protected range: a byte one reads that no store has overwritten there
 /// is read.  Where one may reach the frame some other way, or the function
-/// has C++'s catch and unwind funclets or an unknown routine's, no register
-/// is only saved.
+/// has C++'s catch and unwind funclets or an unknown routine's, the
+/// initial argument recovery preserves the register. Source preparation
+/// can revisit it after call operands and the return width have settled.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "../../pass/MedEntryStackOffsets.h"
+#include "../MedABIPassDetail.h"
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
@@ -32,10 +34,12 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ExceptionEncoding.h"
 #include "neverd/loader/ExceptionPersonality.h"
@@ -84,6 +88,7 @@ struct HandlerRead {
   ExceptionAddressRange Range;
   int64_t Begin = 0;
   int64_t End = 0;
+  bool Write = false;
 };
 
 /// Whether \p Target is a runtime local unwind routine's import, which
@@ -343,6 +348,9 @@ bool handlerFrameReads(const MedFunc &Parent, const BinaryImage &Img,
           if (Memory && I == 0) {
             if (Op.Opcode == NdOp::LOAD)
               Reads.push_back({Range, *Frame, *Frame + Op.Output.Size});
+            else if (Op.NumInputs == 2)
+              Reads.push_back(
+                  {Range, *Frame, *Frame + Op.Inputs[1].Size, true});
             continue;
           }
           if (By && I == 0) {
@@ -473,13 +481,458 @@ bool handlerFrameReads(const MedFunc &Parent, const BinaryImage &Img,
 } // namespace
 
 namespace {
+/// Read evidence that needs the final source call operands. A callee can
+/// borrow the address of one word of its caller's frame. Track that pointer
+/// through SSA moves, private homes and the restored frame of an SEH
+/// callback. Any other use, including an offset or another call, stops the
+/// proof. A return may still carry the pointer: its caller must ignore it.
+class WordBorrows {
+  static constexpr uint16_t Word = sizeof(uint32_t);
+  const BinaryImage &Image;
+  const std::map<va_t, const MedFunc *> &Callees;
+  size_t Remaining = limits::ir::kSourceFrameBorrowWork;
+  std::map<va_t, bool> Summaries;
+
+  bool charge(size_t Cost) {
+    if (Cost > Remaining)
+      return false;
+    Remaining -= Cost;
+    return true;
+  }
+
+  bool inspect(const MedFunc &F, std::set<int64_t> &Homes,
+               const std::map<uint64_t, SEHFuncletRegisterValue> *Restored) {
+    if (!F.CompleteLiftCoverage || F.SkippedSSA || F.AnalysisOnly ||
+        !F.UnsafeIndirectBranchAddresses.empty() || F.Blocks.empty() ||
+        F.Blocks.front().StartAddr != F.Entry || F.HasUnresolvedSEHFrame ||
+        F.IsVariadic || Image.functionHasBytePatch(F.Entry) ||
+        !charge(F.Blocks.size() + F.CallInfos.size()))
+      return false;
+    MedEntryStackOffsets Offsets(F, Arch::ARM, BinaryFormat::COFF);
+    std::map<ValueKey, int64_t> Frame;
+    ValueSet Pointer;
+    if (!Restored) {
+      if (F.Params.empty() || F.Params.front().RegOff != armreg::R0 ||
+          F.SourceParametersBound || !F.IntegerArgumentRegisters.empty())
+        return false;
+      for (const auto &V : entryValuesOf(F, armreg::R0, Word))
+        Pointer.insert(valueKey(V));
+      Pointer.insert(valueKey(F.Params.front()));
+    } else {
+      for (const auto &[Reg, Value] : *Restored)
+        if (Value.ValueKind == SEHFuncletRegisterValue::Kind::EntryStackOffset)
+          for (const auto &Op : F.Blocks.front().Ops)
+            if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == Reg &&
+                !Op.Output.SSAVer)
+              Frame.emplace(valueKey(Op.Output), Value.Offset);
+      if (Frame.empty()) {
+        // A constant filter may use neither the establisher frame nor
+        // any of the restored registers. Only its own private stack can
+        // then be read and only constants can leave it through a call.
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::LOAD) {
+              const auto At =
+                  Op.NumInputs ? Offsets.query(Op.Inputs[0]) : std::nullopt;
+              if (!At || *At < -static_cast<int64_t>(F.FrameSize) ||
+                  *At + Op.Output.Size > 0)
+                return false;
+            }
+        for (const auto &Call : F.CallInfos)
+          if (Call.IsIndirect || llvm::any_of(Call.Args, [](const auto &Arg) {
+                return !Arg.isConst();
+              }))
+            return false;
+      }
+    }
+    const auto Address = [&](const MedVar &V) -> std::optional<int64_t> {
+      if (V.isConst())
+        return std::nullopt;
+      if (!Restored)
+        return Offsets.query(V);
+      auto It = Frame.find(valueKey(V));
+      return It == Frame.end() ? std::nullopt : std::optional(It->second);
+    };
+    const auto Points = [&](const MedVar &V) {
+      return !V.isConst() && V.Size && Pointer.contains(valueKey(V));
+    };
+    bool Changed;
+    do {
+      Changed = false;
+      for (const auto &B : F.Blocks) {
+        if (!charge(B.Phis.size() + B.Ops.size() + 1))
+          return false;
+        for (const auto &Phi : B.Phis) {
+          if (!charge(Phi.Args.size()))
+            return false;
+          if ((Phi.ExceptionalEntry && Points(*Phi.ExceptionalEntry)) ||
+              llvm::any_of(Phi.Args,
+                           [&](const auto &A) { return Points(A.second); }))
+            Changed |= Pointer.insert(valueKey(Phi.Output)).second;
+        }
+        for (const auto &Op : B.Ops) {
+          if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+              Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+              Op.Opcode == NdOp::INTRINSIC || !Op.IntrinsicOutputs.empty())
+            return false;
+          if (Restored && Op.NumInputs && !Op.Inputs[0].isConst()) {
+            if (auto At = Address(Op.Inputs[0])) {
+              if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+                Changed |= Frame.emplace(valueKey(Op.Output), *At).second;
+              else if ((Op.Opcode == NdOp::INT_ADD ||
+                        Op.Opcode == NdOp::INT_SUB) &&
+                       Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+                       Op.Inputs[1].ConstVal <= UINT32_MAX)
+                Changed |=
+                    Frame
+                        .emplace(valueKey(Op.Output),
+                                 *At + (Op.Opcode == NdOp::INT_ADD ? 1 : -1) *
+                                           static_cast<int64_t>(
+                                               Op.Inputs[1].ConstVal))
+                        .second;
+            }
+          }
+          if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 && !Homes.empty()) {
+            if (auto At = Address(Op.Inputs[0])) {
+              const auto It = Homes.lower_bound(*At - Word + 1);
+              if (It != Homes.end() && *It < *At + Op.Output.Size) {
+                if (*It != *At || Op.Output.Size != Word)
+                  return false;
+                Changed |= Pointer.insert(valueKey(Op.Output)).second;
+              }
+            }
+          }
+          for (unsigned I = 0; I < Op.NumInputs; ++I) {
+            if (!Points(Op.Inputs[I]))
+              continue;
+            if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+                Op.Output.Size == Word) {
+              Changed |= Pointer.insert(valueKey(Op.Output)).second;
+              continue;
+            }
+            if (I == 0 &&
+                ((Op.Opcode == NdOp::LOAD && Op.Output.Size <= Word) ||
+                 (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+                  Op.Inputs[1].Size <= Word)))
+              continue;
+            if (Op.Opcode == NdOp::STORE && I == 1 && !Restored &&
+                Op.Inputs[1].Size == Word) {
+              if (auto At = Address(Op.Inputs[0]);
+                  At && *At <= -Word &&
+                  *At >= -static_cast<int64_t>(F.FrameSize) && !(*At % Word)) {
+                Changed |= Homes.insert(*At).second;
+                continue;
+              }
+            }
+            return false;
+          }
+        }
+      }
+    } while (Changed);
+    for (const auto &Call : F.CallInfos)
+      if (llvm::any_of(Call.Args, Points))
+        return false;
+    return true;
+  }
+
+public:
+  WordBorrows(const BinaryImage &Image,
+              const std::map<va_t, const MedFunc *> &Callees)
+      : Image(Image), Callees(Callees) {}
+
+  bool readsOneWord(va_t Target) {
+    auto [It, New] = Summaries.try_emplace(Target, false);
+    if (New)
+      It->second = checkWord(Target);
+    return It->second;
+  }
+
+  bool checkWord(va_t Target) {
+    const auto It = Callees.find(Target);
+    if (It == Callees.end())
+      return false;
+    const auto &F = *It->second;
+    std::set<int64_t> Homes;
+    if (!inspect(F, Homes, nullptr))
+      return false;
+    const auto &EH = F.ExceptionMetadata;
+    if (!EH)
+      return true;
+    if (EH->ParseStatus != ExceptionParseStatus::Complete || EH->Cxx ||
+        (EH->Personality != ExceptionPersonality::None && !EH->SEH))
+      return false;
+    if (!EH->SEH)
+      return true;
+    std::set<va_t> Checked;
+    for (const auto &Scope : EH->SEH->Scopes) {
+      const auto Entry = Scope.FilterOrFinallyVA;
+      if (Scope.Kind == SEHScopeKind::CatchAll || !Checked.insert(Entry).second)
+        continue;
+      const auto Handler = Callees.find(Entry);
+      const auto Registers = F.SEHFuncletRegisters.find(Entry);
+      if (Scope.ParseStatus != ExceptionParseStatus::Complete ||
+          Handler == Callees.end() ||
+          Registers == F.SEHFuncletRegisters.end() ||
+          !inspect(*Handler->second, Homes, &Registers->second))
+        return false;
+    }
+    return true;
+  }
+  // A cleanup the linker did not enter in .pdata may be exactly a move
+  // from the frame register and a tail transfer to a destructor.
+  bool cleanupThunk(va_t At, int64_t Base) {
+    Decoder Dec;
+    if (!Dec.init(Image))
+      return false;
+    bool Moved = false;
+    for (unsigned I : {0u, 1u}) {
+      const auto *Seg = Image.getSegmentFor(At);
+      if (!Seg || !Seg->isExecutable() || At - Seg->VA >= Seg->Data.size() ||
+          !Dec.selectMode(Image, At))
+        return false;
+      const auto Offset = At - Seg->VA;
+      DecodedExecutionUnit Unit;
+      const int Size = Dec.decodeUnitForLift(
+          Seg->Data.data() + Offset, Seg->Data.size() - Offset, At, Unit);
+      if (Size <= 0 || Unit.HasDelaySlot || Image.hasBytePatchIn(At, Size))
+        return false;
+      std::vector<LowOp> Ops;
+      try {
+        Dec.liftUnitToLow(Unit, Ops);
+      } catch (const UnliftedInstruction &) {
+        return false;
+      }
+      for (const auto &Op : Ops) {
+        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+          if (Op.Output == NdVar::reg(armreg::PC, Word) &&
+              Op.Inputs[0].isConst())
+            continue;
+          if (!I && !Moved && Op.Output == NdVar::reg(armreg::R0, Word) &&
+              Op.Inputs[0] == NdVar::reg(armreg::R7, Word)) {
+            Moved = true;
+            continue;
+          }
+        }
+        if (!I && !Moved && Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+            Op.Output == NdVar::reg(armreg::R0, Word) &&
+            Op.Inputs[0] == NdVar::reg(armreg::R7, Word) &&
+            Op.Inputs[1].isConst() && Base <= -3 * static_cast<int64_t>(Word) &&
+            Op.Inputs[1].Offset <= static_cast<uint64_t>(-Base - 3 * Word)) {
+          Moved = true;
+          continue;
+        }
+        if (!I && Moved && Op.Output.isReg() && Op.Output.Size == 1 &&
+            Op.Output.Offset >= armreg::NFLAG &&
+            Op.Output.Offset <= armreg::VFLAG &&
+            (Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_SLESS ||
+             Op.Opcode == NdOp::INT_CARRY || Op.Opcode == NdOp::INT_SOVF))
+          continue;
+        if (I && Moved && &Op == &Ops.back() && Op.Opcode == NdOp::BRANCH &&
+            Op.NumInputs == 1 && Op.Inputs[0].isConst())
+          return readsOneWord(Op.Inputs[0].Offset);
+        return false;
+      }
+      At += static_cast<va_t>(Size);
+    }
+    return false;
+  }
+
+  // A straight-line catch or cleanup reaches its parent's locals through
+  // the r7 established in the protected prologue. Admit fixed addresses,
+  // the checked byte subscript and the word the runtime binds by reference.
+  bool localAccesses(va_t Entry, int64_t Base, int64_t Object, uint64_t Mask,
+                     bool Cleanup) {
+    const auto It = Callees.find(Entry);
+    if (It == Callees.end())
+      return Cleanup && cleanupThunk(Entry, Base);
+    const MedFunc &F = *It->second;
+    if (F.Blocks.empty() || F.Blocks.front().StartAddr != Entry ||
+        !F.CompleteLiftCoverage || F.SkippedSSA || F.AnalysisOnly ||
+        F.HasUnresolvedSEHFrame || !F.UnsafeIndirectBranchAddresses.empty() ||
+        Image.functionHasBytePatch(Entry) || !charge(F.Blocks.size()))
+      return false;
+    constexpr int64_t Index = -2 * static_cast<int64_t>(Word);
+    MedEntryStackOffsets Stack(F, Arch::ARM, BinaryFormat::COFF);
+    std::map<ValueKey, int64_t> Addresses;
+    ValueSet Indices, Bytes, References;
+    std::map<ValueKey, va_t> Literal;
+    const auto Address = [&](const MedVar &V) -> std::optional<int64_t> {
+      if (V.isConst())
+        return std::nullopt;
+      if (V.Kind == MedVar::Reg && V.RegOff == armreg::R7 && !V.SSAVer)
+        return Base;
+      const auto At = Addresses.find(valueKey(V));
+      return At != Addresses.end() ? std::optional(At->second) : std::nullopt;
+    };
+    size_t Calls = 0;
+    // Protected-range boundaries can split one straight-line chain.
+    for (size_t I = 0; I < F.Blocks.size(); ++I) {
+      const auto &B = F.Blocks[I];
+      if (!charge(B.Ops.size()) || !B.Phis.empty() ||
+          !B.ExceptionalSuccs.empty() || !B.ExceptionalPreds.empty() ||
+          (I ? B.Preds.size() != 1 || B.Preds.front() != F.Blocks[I - 1].Id
+             : !B.Preds.empty()) ||
+          (I + 1 < F.Blocks.size()
+               ? B.Succs.size() != 1 || B.Succs.front() != F.Blocks[I + 1].Id
+               : !B.Succs.empty()))
+        return false;
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode == NdOp::INTRINSIC || !Op.IntrinsicOutputs.empty() ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+          const bool Load = Op.Opcode == NdOp::LOAD;
+          if (Op.NumInputs != (Load ? 1 : 2))
+            return false;
+          const auto &A = Op.Inputs[0];
+          const unsigned N = Load ? Op.Output.Size : Op.Inputs[1].Size;
+          if (!N || N > Word || (!Load && Address(Op.Inputs[1])))
+            return false;
+          if (const auto Offset = Address(A)) {
+            if (*Offset < Base || *Offset + N > Index) {
+              if (!Load || *Offset != Index || N != Word)
+                return false;
+              Indices.insert(valueKey(Op.Output));
+            }
+            if (Load && *Offset == Object && N == Word)
+              References.insert(valueKey(Op.Output));
+            continue;
+          }
+          if (Load && ((N == 1 && Bytes.contains(valueKey(A))) ||
+                       References.contains(valueKey(A))))
+            continue;
+          if (const auto At = Stack.query(A);
+              At && *At + N <= 0 && *At >= -static_cast<int64_t>(F.FrameSize))
+            continue;
+          if (Load && A.isConst() && Image.readVA(A.ConstVal, N))
+            continue;
+          if (const auto Lit = Literal.find(valueKey(A));
+              Load && Lit != Literal.end() && Image.readVA(Lit->second, N))
+            continue;
+          return false;
+        }
+        if (isCall(Op)) {
+          const auto *Call =
+              F.findCall(B.Id, static_cast<int>(&Op - B.Ops.data()));
+          if (!Cleanup || ++Calls != 1 || !Call || Call->IsIndirect ||
+              Call->Args.size() != 1 || !Op.NumInputs ||
+              !Op.Inputs[0].isConst() ||
+              Op.Inputs[0].ConstVal != Call->TargetAddr)
+            return false;
+          auto At = Address(Call->Args[0]);
+          if (!At || *At < Base || *At + Word > Index ||
+              !readsOneWord(Call->TargetAddr))
+            return false;
+          continue;
+        }
+        if (!Op.Output.Size || !Op.NumInputs)
+          continue;
+        const auto Key = valueKey(Op.Output);
+        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+          if (Op.Inputs[0].isConst())
+            Literal[Key] = Op.Inputs[0].ConstVal;
+          if (const auto At = Address(Op.Inputs[0]))
+            Addresses[Key] = *At;
+          for (auto *Set : {&Indices, &Bytes, &References})
+            if (Set->contains(valueKey(Op.Inputs[0])))
+              Set->insert(Key);
+        } else if (Op.NumInputs == 2 && Op.Opcode == NdOp::INT_MULT &&
+                   Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 1 &&
+                   Indices.contains(valueKey(Op.Inputs[0]))) {
+          Indices.insert(Key);
+        } else if (Op.NumInputs == 2 && Op.Opcode == NdOp::INT_ADD) {
+          for (unsigned K : {0u, 1u})
+            if (const auto At = Address(Op.Inputs[K])) {
+              const auto &Other = Op.Inputs[1 - K];
+              if (Other.isConst() && Other.ConstVal <= UINT32_MAX)
+                Addresses[Key] = *At + static_cast<int64_t>(Other.ConstVal);
+              else if (Indices.contains(valueKey(Other)) && *At >= Base &&
+                       *At < Index && Mask < static_cast<uint64_t>(Index - *At))
+                Bytes.insert(Key);
+            }
+        }
+      }
+    }
+    return Calls == F.CallInfos.size() && !F.Blocks.back().Ops.empty() &&
+           F.Blocks.back().Ops.back().Opcode == NdOp::RETURN;
+  }
+
+  bool cxxFrame(const MedFunc &Func, const LowFunc &Low, const MedOp &Store,
+                uint64_t Mask, const MedCallInfo &Throw) {
+    const auto &EH = *Func.ExceptionMetadata;
+    const auto &Cxx = *EH.Cxx;
+    if (EH.ParseStatus != ExceptionParseStatus::Complete ||
+        EH.Encoding != ExceptionEncoding::ARM32Unpacked ||
+        EH.CodeRange.Begin != Func.Entry || Cxx.HasDynamicStackAlignment ||
+        Cxx.IsCatchFunclet || !Cxx.hasValidStateGraph() ||
+        Cxx.TryBlocks.size() != 1 ||
+        Cxx.TryBlocks.front().Handlers.size() != 1 || Low.Blocks.empty() ||
+        Throw.Args.size() != 2 || !Throw.Args[1].isConst())
+      return false;
+    // Before the checked subscript is saved, no protected instruction
+    // may transfer control to a handler using the index.
+    for (const auto &State : Cxx.IPMap)
+      if (State.IP <= Store.Addr && State.State >= 0)
+        return false;
+    const auto Type =
+        coff_loader::armWordThrowType(Image, Throw.Args[1].ConstVal);
+    const auto &Catch = Cxx.TryBlocks.front().Handlers.front();
+    constexpr int64_t Index = -2 * static_cast<int64_t>(Word);
+    const int64_t Object = Catch.CatchObjectOffset;
+    // HT_IsConst | HT_IsReference. A by-value catch needs a separate
+    // proof for the storage the runtime initializes.
+    constexpr uint32_t ConstReference = 0x1 | 0x8;
+    if (!Type || Catch.TypeDescriptorVA != *Type || Catch.ParentFrameOffset ||
+        Catch.Adjectives != ConstReference || Object + Word > Index ||
+        Store.Addr >= EH.CodeRange.End || Store.Addr < Func.Entry)
+      return false;
+    // The frame register is a copy of the body SP throughout the try.
+    std::optional<va_t> Established;
+    for (const auto &B : Low.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Output.isReg() && Op.Output.Offset == armreg::R7) {
+          if (Established || &B != &Low.Blocks.front() ||
+              Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+              Op.Inputs[0] != NdVar::reg(armreg::SP, Word) ||
+              Op.Addr >= Store.Addr)
+            return false;
+          Established = Op.Addr;
+        }
+      }
+    if (!Established)
+      return false;
+    MedEntryStackOffsets Frame(Func, Arch::ARM, BinaryFormat::COFF);
+    std::optional<int64_t> Value;
+    for (const auto &Op : Func.Blocks.front().Ops) {
+      if (Op.Addr > *Established)
+        break;
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == armreg::SP)
+        Value = Frame.query(Op.Output);
+    }
+    if (!Value)
+      return false;
+    const int64_t Base = *Value;
+    if (Base >= Index || Object < Base ||
+        !localAccesses(Catch.HandlerVA, Base, Object, Mask, false))
+      return false;
+    for (const auto &Action : Cxx.UnwindMap)
+      if (Action.ActionVA &&
+          (Action.Kind != CxxUnwindAction::ActionKind::Direct ||
+           !localAccesses(Action.ActionVA, Base, Object, Mask, true)))
+        return false;
+    return true;
+  }
+};
+
 /// The argument registers \p Func only saves. Collect their stores and
 /// any extractions and entry copies used only by those stores in \p Dropped.
 std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
                              BinaryFormat Format, llvm::ArrayRef<uint64_t> Regs,
                              const BinaryImage *Image,
                              const std::map<va_t, const LowFunc *> *Bodies,
-                             llvm::DenseSet<const MedOp *> &Dropped) {
+                             llvm::DenseSet<const MedOp *> &Dropped,
+                             WordBorrows *Settled = nullptr) {
   std::set<uint64_t> Result;
   if (Func.Blocks.empty() || Regs.empty())
     return Result;
@@ -489,16 +942,22 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   std::set<va_t> OwnHandlers;
   if (const auto &EH = Func.ExceptionMetadata) {
     switch (EH->Personality) {
-    case ExceptionPersonality::Unknown:
     case ExceptionPersonality::CxxFrameHandler3:
-    case ExceptionPersonality::CxxFrameHandler4:
     case ExceptionPersonality::GSHandlerCheckEH:
+      if (!Settled || !EH->Cxx || EH->SEH)
+        return Result;
+      break;
+    case ExceptionPersonality::Unknown:
+    case ExceptionPersonality::CxxFrameHandler4:
     case ExceptionPersonality::GSHandlerCheckEH4:
       return Result;
     default:
       break;
     }
-    if (EH->Cxx)
+    if (EH->Cxx &&
+        (!Settled || !Bodies ||
+         (EH->Personality != ExceptionPersonality::CxxFrameHandler3 &&
+          EH->Personality != ExceptionPersonality::GSHandlerCheckEH)))
       return Result;
     if (EH->SEH)
       for (const SEHScopeRecord &Scope : EH->SEH->Scopes)
@@ -542,6 +1001,201 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
           Reads[valueKey(Op.Inputs[I])].push_back({&Op, I, nullptr});
   }
 
+  // A bounded index into a local array may be spilled to the preceding
+  // argument home. Only trust a mask written unconditionally in the entry
+  // block. Neither the array, another store nor a handler can change it.
+  constexpr int64_t Word = sizeof(uint32_t);
+  constexpr int64_t IndexSlot = -2 * Word;
+  std::map<ValueKey, const MedOp *> Defs;
+  std::optional<uint64_t> IndexMask;
+  const MedOp *IndexStore = nullptr;
+  std::set<const MedOp *> Indexed;
+  const bool Cxx = Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx;
+  const MedCallInfo *Throw = nullptr;
+  bool OnlyLastWord = Cxx;
+  if (Settled) {
+    for (const auto &Block : Func.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Output.Size)
+          Defs.emplace(valueKey(Op.Output), &Op);
+    for (const auto &Op : Func.Blocks.front().Ops) {
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+          Op.Inputs[1].Size != Word || Op.Inputs[1].isConst() ||
+          FrameOffset(Op.Inputs[0]) != IndexSlot)
+        continue;
+      const auto It = Defs.find(valueKey(Op.Inputs[1]));
+      if (It == Defs.end())
+        continue;
+      const auto &Mask = *It->second;
+      if (Mask.Opcode == NdOp::INT_AND && Mask.NumInputs == 2 &&
+          Mask.Inputs[1].isConst() && Mask.Inputs[1].ConstVal <= UINT32_MAX) {
+        IndexMask = Mask.Inputs[1].ConstVal;
+        IndexStore = &Op;
+      }
+    }
+    if (IndexStore) {
+      for (const auto &Read : HandlerReads)
+        if (Read.Write && Read.End > IndexSlot && Read.Begin < IndexSlot + Word)
+          return Result;
+      for (const auto &Block : Func.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+              &Op != IndexStore) {
+            const auto At = FrameOffset(Op.Inputs[0]);
+            if (At && *At < IndexSlot + Word &&
+                *At + Op.Inputs[1].Size > IndexSlot &&
+                (&Block != &Func.Blocks.front() || &Op > IndexStore))
+              return Result;
+          }
+          if (Op.Opcode != NdOp::INT_ADD || Op.NumInputs != 2 ||
+              Op.Inputs[0].isConst() || Op.Inputs[1].isConst())
+            continue;
+          for (unsigned K : {0u, 1u}) {
+            const auto Base = FrameOffset(Op.Inputs[K]);
+            if (!Base || *Base >= IndexSlot ||
+                *IndexMask >= static_cast<uint64_t>(IndexSlot - *Base))
+              continue;
+            auto Index = Op.Inputs[1 - K];
+            auto It = Defs.find(valueKey(Index));
+            if (It != Defs.end() && It->second->Opcode == NdOp::INT_MULT &&
+                It->second->NumInputs == 2 && It->second->Inputs[1].isConst() &&
+                It->second->Inputs[1].ConstVal == 1)
+              Index = It->second->Inputs[0];
+            if (Index != IndexStore->Inputs[1]) {
+              It = Defs.find(valueKey(Index));
+              if (It == Defs.end() || It->second->Opcode != NdOp::LOAD ||
+                  It->second->NumInputs != 1 ||
+                  It->second->Output.Size != Word ||
+                  FrameOffset(It->second->Inputs[0]) != IndexSlot ||
+                  (&Block == &Func.Blocks.front() && &Op < IndexStore))
+                continue;
+            }
+            const auto Users = Reads.find(valueKey(Op.Output));
+            if (Users != Reads.end() &&
+                llvm::all_of(Users->second, [](const Read &R) {
+                  return R.Op && !R.Input &&
+                         ((R.Op->Opcode == NdOp::LOAD &&
+                           R.Op->Output.Size == 1) ||
+                          (R.Op->Opcode == NdOp::STORE &&
+                           R.Op->NumInputs == 2 && R.Op->Inputs[1].Size == 1));
+                })) {
+              Indexed.insert(&Op);
+              OnlyLastWord = true;
+            }
+          }
+        }
+    }
+  }
+  // In a source body the full argument list is available. Account for
+  // forwarded values that have no explicit MedOp operand and for the
+  // frame bytes read indirectly by a local call.
+  std::map<const MedOp *, int64_t> Borrowed;
+  ValueSet Passed;
+  if (Settled) {
+    std::map<std::pair<int, int>, const MedCallInfo *> Calls;
+    for (const auto &Call : Func.CallInfos) {
+      if (!Calls.emplace(std::pair{Call.BlockId, Call.OpIdx}, &Call).second)
+        return Result;
+      for (const auto &Arg : Call.Args)
+        if (!Arg.isConst())
+          Passed.insert(valueKey(Arg));
+    }
+    const auto Used = [&](const MedVar &V) {
+      if (!V.Size)
+        return false;
+      llvm::SmallVector<ValueKey, 4> Work{valueKey(V)};
+      ValueSet Seen;
+      while (!Work.empty()) {
+        const auto Key = Work.pop_back_val();
+        if (!Seen.insert(Key).second)
+          continue;
+        if (Passed.contains(Key))
+          return true;
+        if (auto It = Reads.find(Key); It != Reads.end())
+          for (const auto &R : It->second) {
+            if (!R.Phi)
+              return true;
+            Work.push_back(valueKey(R.Phi->Output));
+          }
+      }
+      return false;
+    };
+    size_t Listed = 0;
+    for (const auto &Block : Func.Blocks)
+      for (size_t I = 0; I < Block.Ops.size(); ++I) {
+        const auto &Op = Block.Ops[I];
+        if (!isCall(Op))
+          continue;
+        const auto It = Calls.find({Block.Id, static_cast<int>(I)});
+        if (It == Calls.end())
+          return Result;
+        const auto *Call = It->second;
+        if (Op.IsTailCall ||
+            (Call->IsIndirect ? (Op.Opcode != NdOp::INDIR_CALL ||
+                                 !Call->ArgumentsFromPrototype)
+                              : (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+                                 !Op.Inputs[0].isConst() ||
+                                 Op.Inputs[0].ConstVal != Call->TargetAddr)) ||
+            Call->Args.size() > Regs.size() ||
+            (!Call->StackArgumentOffsets.empty() && !Call->Args.empty()))
+          return Result;
+        ++Listed;
+        for (size_t K = 0; K < Call->Args.size(); ++K) {
+          const auto &Arg = Call->Args[K];
+          if (Arg.isConst())
+            continue;
+          const auto At = FrameOffset(Arg);
+          if (!At)
+            continue;
+          if (Call->IsIndirect || K || *At > -Word)
+            return Result;
+          if (Used(Op.Output)) {
+            const auto Use = Reads.find(valueKey(Op.Output));
+            if (!Cxx || Passed.contains(valueKey(Op.Output)) ||
+                Use == Reads.end())
+              return Result;
+            for (const auto &R : Use->second) {
+              if (!R.Op || R.Op->Opcode != NdOp::STORE || R.Input != 1)
+                return Result;
+              const auto At = FrameOffset(R.Op->Inputs[0]);
+              if (!At || *At + Word > IndexSlot)
+                return Result;
+              for (const auto &B : Func.Blocks)
+                for (const auto &Load : B.Ops)
+                  if (Load.Opcode == NdOp::LOAD && Load.NumInputs &&
+                      FrameOffset(Load.Inputs[0]) == At)
+                    return Result;
+            }
+          }
+          const auto *Import = Image->findImportStubAt(Call->TargetAddr);
+          if (Import && Import->Name == "memset" &&
+              coff_loader::isX86MemoryCleanupProvider(Import->Module) &&
+              Call->ArgumentsFromPrototype && Call->Args.size() == 3 &&
+              Call->Args[2].isConst() && *At <= IndexSlot &&
+              Call->Args[2].ConstVal <=
+                  static_cast<uint64_t>(IndexSlot - *At)) {
+            OnlyLastWord = true;
+          } else if (Cxx && Import && Import->Name == "_CxxThrowException" &&
+                     coff_loader::isX86CxxExceptionProvider(Import->Module) &&
+                     Call->ArgumentsFromPrototype && *At + Word <= IndexSlot &&
+                     !Throw) {
+            Throw = Call;
+          } else if ((IndexStore && *At + Word > IndexSlot) ||
+                     !Settled->readsOneWord(Call->TargetAddr))
+            return Result;
+          Borrowed.emplace(&Op, *At);
+        }
+      }
+    if (Listed != Func.CallInfos.size())
+      return Result;
+    if (Cxx) {
+      const auto Owner = Bodies->find(Func.Entry);
+      if (!IndexStore || !Throw || Owner == Bodies->end() ||
+          !Settled->cxxFrame(Func, *Owner->second, *IndexStore, *IndexMask,
+                             *Throw))
+        return Result;
+    }
+  }
   // Each register whose incoming value every read moves on or stores in
   // the frame, with the slots it goes to and the stores that save it.
   struct Saved {
@@ -570,6 +1224,10 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       const MedVar Value = Work.pop_back_val();
       if (!Seen.insert(valueKey(Value)).second)
         continue;
+      if (Passed.contains(valueKey(Value))) {
+        OnlyStored = false;
+        break;
+      }
       const auto Found = Reads.find(valueKey(Value));
       if (Found == Reads.end())
         continue;
@@ -602,6 +1260,14 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   if (Stored.empty())
     return Result;
 
+  if (OnlyLastWord) {
+    std::erase_if(Stored, [&](const Saved &S) {
+      return S.Register != armreg::R1 || S.Slots.size() != 1 ||
+             S.Slots[0] != std::pair{-Word, int64_t{0}};
+    });
+    if (Stored.empty())
+      return Result;
+  }
   // A frame address may address the function's own loads and stores and
   // make other frame addresses, and nothing else: one stored, passed in an
   // argument register or turned into anything else lets other code read the
@@ -627,7 +1293,9 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     for (size_t J = At + 1; J < Block.Ops.size(); ++J) {
       const MedOp &Op = Block.Ops[J];
       if (isCall(Op))
-        return RunsOwnHandler(Op);
+        return RunsOwnHandler(Op) ||
+               (Borrowed.count(&Op) && Def.Output.RegOff == armreg::R0 &&
+                FrameOffset(Def.Output) == Borrowed.at(&Op));
       if (Op.Output.Kind == MedVar::Reg &&
           Op.Output.RegOff == Def.Output.RegOff)
         return true;
@@ -735,7 +1403,8 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         // SSA names the unwinder's restored frame registers with
         // copies at handler entry. A copy with no observer, including
         // through its PHIs, does not expose an address.
-        if (RestoredAtJoin(Op))
+        if (RestoredAtJoin(Op) ||
+            (Indexed.count(&Op) && !Passed.contains(valueKey(Op.Output))))
           continue;
         // Thumb ADDS updates NZCV while adjusting the frame pointer.
         // An unread flag carries no address out of the frame. Check
@@ -745,6 +1414,17 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
              Op.Opcode == NdOp::INT_CARRY || Op.Opcode == NdOp::INT_SOVF) &&
             !Reads.contains(valueKey(Op.Output)))
           continue;
+        // The address for an indexed byte access is often formed in
+        // an argument register. Account for all uses, including calls.
+        if (Settled && InArgumentRegister(Op.Output) &&
+            !Passed.contains(valueKey(Op.Output)) &&
+            (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::COPY) &&
+            FrameOffset(Op.Output))
+          if (auto It = Reads.find(valueKey(Op.Output));
+              It != Reads.end() && llvm::all_of(It->second, [&](const Read &R) {
+                return R.Op && Indexed.count(R.Op);
+              }))
+            continue;
         if ((Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ADD ||
              Op.Opcode == NdOp::INT_SUB) &&
             FrameOffset(Op.Output) &&
@@ -765,7 +1445,9 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       const MedVar V = Work.pop_back_val();
       if (!Seen.insert(valueKey(V)).second)
         continue;
-      if (V.Kind == MedVar::Reg && TRI.isReturnReg(V.RegOff))
+      if (Passed.contains(valueKey(V)) ||
+          (V.Kind == MedVar::Reg && TRI.isReturnReg(V.RegOff) &&
+           (!Settled || V.RegOff != armreg::R1)))
         return true;
       const auto Found = Reads.find(valueKey(V));
       if (Found == Reads.end())
@@ -836,6 +1518,12 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
             Op.CalleeStackArgs - static_cast<int>(Layout.Registers.size());
         LoadIndex[&Op] = Loads.size();
         Loads.push_back({Begin, Begin + Count * Layout.SlotBytes, false});
+      }
+      if (const auto It = Borrowed.find(&Op); It != Borrowed.end()) {
+        if (LoadIndex.count(&Op))
+          return Result;
+        LoadIndex[&Op] = Loads.size();
+        Loads.push_back({It->second, It->second + TRI.PointerSize, false});
       }
       if (Op.Opcode != NdOp::LOAD || Op.NumInputs < 1)
         continue;
@@ -932,6 +1620,8 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         const MedOp &Op = Block.Ops[I];
         if (Check)
           for (const HandlerRead &Read : HandlerReads) {
+            if (Read.Write)
+              continue;
             const uint32_t Bytes = BytesOf(Read.Begin, Read.End);
             if ((Mask & Bytes) != Bytes && Read.Range.contains(Op.Addr))
               return std::nullopt;
@@ -1004,7 +1694,8 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     const bool HandlerReadsIt =
         llvm::any_of(S.Slots, [&](const std::pair<int64_t, int64_t> &Slot) {
           return llvm::any_of(HandlerReads, [&](const HandlerRead &Read) {
-            return Read.Begin < Slot.second && Slot.first < Read.End;
+            return !Read.Write && Read.Begin < Slot.second &&
+                   Slot.first < Read.End;
           });
         });
     const bool Unread = llvm::all_of(Loads, [&](const FrameLoad &Load) {
@@ -1156,6 +1847,88 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     llvm::erase_if(Block.Ops,
                    [&](const MedOp &Op) { return Dropped.contains(&Op); });
   return Registers;
+}
+
+void settleARMSourceSpills(const BinaryImage &Image,
+                           std::vector<MedFunc> &Funcs,
+                           const std::map<va_t, const MedFunc *> &Callees,
+                           llvm::ArrayRef<LowFunc> Originals) {
+  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
+    return;
+  const auto Regs =
+      getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat());
+  std::map<va_t, const LowFunc *> Bodies;
+  for (const auto &F : Originals)
+    if (F.hasCompleteLiftCoverage() && F.UnsafeIndirectBranchAddresses.empty())
+      Bodies.emplace(F.Entry, &F);
+  std::map<va_t, std::set<uint64_t>> Unread;
+  WordBorrows Proof(Image, Callees);
+  std::vector<MedVar *> Padding;
+  for (auto &F : Funcs) {
+    if (F.CallClobbers.empty() || F.SkippedSSA || F.AnalysisOnly ||
+        !F.CompleteLiftCoverage || !F.UnsafeIndirectBranchAddresses.empty())
+      continue;
+    std::optional<ValuesLeftByCalls> Left;
+    std::optional<MedBlockIdIndex> Blocks;
+    for (auto &Call : F.CallInfos) {
+      if (Call.IsIndirect || Call.SourceCallHint ||
+          Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.FloatingRegisterArgCount > 0 || Call.Args.size() < 2 ||
+          Call.Args.size() > Regs.size() ||
+          !Call.StackArgumentOffsets.empty() || Call.OpIdx < 0)
+        continue;
+      const auto It = Callees.find(Call.TargetAddr);
+      if (It == Callees.end())
+        continue;
+      const auto &Body = *It->second;
+      if (Body.Params.size() != Call.Args.size() || Body.IsVariadic ||
+          !Body.CompleteLiftCoverage || Body.SkippedSSA || Body.AnalysisOnly ||
+          !Body.UnsafeIndirectBranchAddresses.empty() ||
+          Body.AnalystStackFrame || Body.HasUnresolvedSEHFrame ||
+          Body.SourceTypeHint || Body.SourceParametersBound ||
+          !Body.IntegerArgumentRegisters.empty() ||
+          Body.EntryKind != StackEntryKind::Call ||
+          !Body.FPParamScalarBytes.empty() || !Body.MultiReturn.empty() ||
+          (Body.ReturnType && Body.ReturnType->Size > sizeof(uint32_t)) ||
+          Body.Blocks.empty() || !Body.Blocks.front().Preds.empty() ||
+          Body.Blocks.front().StartAddr != Body.Entry ||
+          Image.functionHasBytePatch(Body.Entry))
+        continue;
+      for (size_t I = 1; I < Body.Params.size(); ++I) {
+        const auto &P = Body.Params[I];
+        auto &Arg = Call.Args[I];
+        if (P.Kind != MedVar::Param || P.RegOff != Regs[I] || P.Id < 0 ||
+            Arg.Kind != MedVar::Reg || Arg.Size != sizeof(uint32_t))
+          continue;
+        if (!Left)
+          Left.emplace(F);
+        if (!Left->containsForRegister(Arg, Regs[I]))
+          continue;
+        if (!Blocks)
+          Blocks.emplace(F);
+        const auto *B = Blocks->first(Call.BlockId);
+        if (!Blocks->unique() || !B ||
+            static_cast<size_t>(Call.OpIdx) >= B->Ops.size())
+          continue;
+        const auto &Op = B->Ops[Call.OpIdx];
+        if (Op.Opcode != NdOp::CALL || !Op.NumInputs || Op.IsTailCall ||
+            !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != Body.Entry ||
+            Op.Output.Size > sizeof(uint32_t) || Op.SourceCallHint)
+          continue;
+        auto [At, Added] = Unread.try_emplace(Body.Entry);
+        if (Added) {
+          llvm::DenseSet<const MedOp *> Dropped;
+          At->second = onlySaved(Body, Image.Arch, Image.abiFormat(), Regs,
+                                 &Image, &Bodies, Dropped, &Proof);
+        }
+        if (At->second.count(Regs[I]))
+          Padding.push_back(&Arg);
+      }
+    }
+  }
+  for (auto *Arg : Padding)
+    *Arg = MedVar::makeConst(0, sizeof(uint32_t),
+                             ConstantAddressProvenance::Scalar);
 }
 
 void bindARMSourceHandlerFrames(const BinaryImage &Image,

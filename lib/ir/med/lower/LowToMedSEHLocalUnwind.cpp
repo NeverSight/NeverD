@@ -192,9 +192,12 @@ void modelARMStackCookie(MedFunc &Func, const LowFunc &Low,
     return;
   const auto &EH = *Low.ExceptionMetadata;
   const auto &Cookie = *EH.GSCookie;
+  // The 32-bit alignment flag changes how the runtime locates the
+  // cookie. The SP delta comes from the unwind codes and the decoded
+  // prologue, independently of the address used by the runtime.
   if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
-      Cookie.HasAlignment || Cookie.CookieOffset >= 0 ||
-      EH.CodeRange.Begin != Low.Entry || !EH.PrologueSize)
+      Cookie.CookieOffset >= 0 || EH.CodeRange.Begin != Low.Entry ||
+      !EH.PrologueSize)
     return;
   const auto &TRI = getTargetRegInfo(Arch::ARM);
   size_t Work = limits::kMaxSEHEstablisherFrameWork;
@@ -278,7 +281,8 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
     return;
   const bool CallsRoutine = callsLowSEHLocalUnwind(Low, *Image);
   if (TargetArch == Arch::ARM && !CallsRoutine &&
-      SEHFrameUse == LowSEHFrameUse::SourceProjection)
+      (SEHFrameUse == LowSEHFrameUse::SourceProjection ||
+       SourceReturnProjectionEnabled))
     modelARMStackCookie(Func, Low, *Image);
   if (CallsRoutine)
     settleLocalUnwindCalls(Func, *Image, getTargetRegInfo(TargetArch));

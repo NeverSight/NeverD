@@ -141,6 +141,18 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     llvm::ArrayRef<uint64_t> Regs, const BinaryImage *Image,
     const std::map<va_t, const LowFunc *> *Bodies);
 
+/// Bound recovered source arguments before sizing variadic overflow.
+void boundARMSourcePrintCalls(const BinaryImage &Image,
+                              std::vector<MedFunc> &Funcs);
+
+/// Supply an absent ARM word only when the settled source body has no
+/// observer for the register it pushed. Keep explicit arguments and every
+/// input of incomplete or externally described code.
+void settleARMSourceSpills(const BinaryImage &Image,
+                           std::vector<MedFunc> &Funcs,
+                           const std::map<va_t, const MedFunc *> &Callees,
+                           llvm::ArrayRef<LowFunc> Originals);
+
 /// Express proven ARM32 SEH callback register inputs through the runtime's
 /// EstablisherFrame parameter, only in source projections.
 void bindARMSourceHandlerFrames(const BinaryImage &Image,

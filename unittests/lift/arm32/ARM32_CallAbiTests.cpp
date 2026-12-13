@@ -10,6 +10,7 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -953,45 +954,192 @@ TEST(ARM32_SavedRegisters, AFrameAJumpOutOfAFinallyUnwindsWithTakesNoArgument) {
   }
 }
 
-// The frame pointer the unwinder restores at a handler meets the one the
-// prologue set at a join, and that join meets the restored one again: no
-// join is a frame address the analysis knows, but where no op takes one the
-// address goes nowhere, and r1's home, which nothing loads, takes no
-// argument.  A load through the last join takes the frame somewhere.
 // push {r0,r1}; push {r7,lr}; bl allocate; ldr r0,[sp,#12].
 // The unwind record accounts for the extra word allocated by the helper.
 // Without that word the load aliases r1 instead of the saved r0.
 TEST(ARM32_SavedRegisters, ACheckedPrologueCallAllocatesOneWord) {
   constexpr va_t Entry = 0x401000;
   const auto Call = thumbBL(Entry + 4, Entry + 18);
-  for (bool Proven : {false, true}) {
-    SCOPED_TRACE(Proven);
-    std::vector<uint8_t> Code = {0x03, 0xB4, 0x80, 0xB5};
-    Code.insert(Code.end(), Call.begin(), Call.end());
-    Code.insert(Code.end(), {0x03, 0x98, 0x01, 0xB0, 0x80, 0xBC, 0x5D, 0xF8,
-                             0x0C, 0xFB, 0x81, 0xB0, 0x70, 0x47});
-    BinaryImage Img =
-        thumbImage(std::move(Code), {{Entry, "k"}, {Entry + 18, "allocate"}});
-    ExceptionFunction EH;
-    EH.CodeRange = {Entry, Entry + 18};
-    EH.Encoding = ExceptionEncoding::ARM32Unpacked;
-    EH.ParseStatus = ExceptionParseStatus::Complete;
-    EH.Kind = RuntimeFunctionKind::Primary;
-    EH.PrologueSize = 8;
-    EH.GSCookie.emplace();
-    EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
-    EH.GSCookie->CookieOffset = -20;
-    EH.UnwindOperations.emplace_back().Kind =
-        UnwindOperationKind::AllocateStack;
-    EH.UnwindOperations.back().StackOffset = Proven ? 20 : 16;
-    EH.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
-    Img.ExceptionMetadata.Functions.push_back(std::move(EH));
-    Img.ExceptionMetadata.rebuildIndex();
-    NullDebugContext Debug;
-    const auto C = thumbHighC(Img, Debug);
-    const auto Body = definitionOf(C, "k");
-    ASSERT_FALSE(Body.empty()) << C;
-    EXPECT_EQ(Body.find("arg1") == std::string::npos, Proven) << Body;
+  for (bool Aligned : {false, true})
+    for (bool Proven : {false, true}) {
+      SCOPED_TRACE(Proven);
+      SCOPED_TRACE(Aligned);
+      std::vector<uint8_t> Code = {0x03, 0xB4, 0x80, 0xB5};
+      Code.insert(Code.end(), Call.begin(), Call.end());
+      Code.insert(Code.end(), {0x03, 0x98, 0x01, 0xB0, 0x80, 0xBC, 0x5D, 0xF8,
+                               0x0C, 0xFB, 0x81, 0xB0, 0x70, 0x47});
+      BinaryImage Img =
+          thumbImage(std::move(Code), {{Entry, "k"}, {Entry + 18, "allocate"}});
+      ExceptionFunction EH;
+      EH.CodeRange = {Entry, Entry + 18};
+      EH.Encoding = ExceptionEncoding::ARM32Unpacked;
+      EH.ParseStatus = ExceptionParseStatus::Complete;
+      EH.Kind = RuntimeFunctionKind::Primary;
+      EH.PrologueSize = 8;
+      EH.GSCookie.emplace();
+      EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
+      EH.GSCookie->CookieOffset = -20;
+      EH.GSCookie->HasAlignment = Aligned;
+      EH.UnwindOperations.emplace_back().Kind =
+          UnwindOperationKind::AllocateStack;
+      EH.UnwindOperations.back().StackOffset = Proven ? 20 : 16;
+      EH.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
+      Img.ExceptionMetadata.Functions.push_back(std::move(EH));
+      Img.ExceptionMetadata.rebuildIndex();
+      NullDebugContext Debug;
+      const auto C = thumbHighC(Img, Debug);
+      const auto Body = definitionOf(C, "k");
+      ASSERT_FALSE(Body.empty()) << C;
+      EXPECT_EQ(Body.find("arg1") == std::string::npos, Proven) << Body;
+    }
+}
+
+TEST(ARM32_SavedRegisters, OnlyASinglePlainThrownWordHasKnownExtent) {
+  BinaryImage Img;
+  Img.Arch = Arch::ARM;
+  Img.Format = BinaryFormat::COFF;
+  Img.Bits = Bitness::Bits32;
+  Img.Base = 0x400000;
+  auto &Data = Img.Segments.emplace_back();
+  Data.VA = Img.Base + 0x100;
+  Data.Size = Data.FileSz = 0x100;
+  Data.Data.resize(Data.Size);
+  Data.Flags = SegmentFlags::Readable;
+  const auto Put = [&](size_t Offset, uint32_t V) {
+    for (size_t I = 0; I < sizeof(V); ++I)
+      Data.Data[Offset + I] = static_cast<uint8_t>(V >> (8 * I));
+  };
+  Put(12, 0x110);
+  Put(16, 1);
+  Put(20, 0x118);
+  Put(28, 0x140);
+  Put(36, UINT32_MAX);
+  Put(44, 4);
+  const auto Check = [&] {
+    return coff_loader::armWordThrowType(Img, Data.VA);
+  };
+  EXPECT_EQ(Check(), Img.Base + 0x140);
+  for (auto Field : {4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48}) {
+    SCOPED_TRACE(Field);
+    Data.Data[Field] ^= 4;
+    if (Field == 28)
+      EXPECT_NE(Check(), Img.Base + 0x140);
+    else
+      EXPECT_FALSE(Check());
+    Data.Data[Field] ^= 4;
+  }
+  Data.Flags = Data.Flags | SegmentFlags::Writable;
+  EXPECT_FALSE(Check());
+}
+
+TEST(ARM32_SavedRegisters, APrivateWordIsNotAnAdjacentBorrowedWord) {
+  enum class Case {
+    OneWord,
+    Adjacent,
+    Escape,
+    EarlyRead,
+    Missing,
+    Wide,
+    Supplied
+  };
+  for (Case Shape :
+       {Case::OneWord, Case::Adjacent, Case::Escape, Case::EarlyRead,
+        Case::Missing, Case::Wide, Case::Supplied}) {
+    SCOPED_TRACE(static_cast<int>(Shape));
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    const auto Reg = [](uint64_t Offset, int Version = 0) {
+      MedVar V;
+      V.Kind = MedVar::Reg;
+      V.Id = static_cast<int>(Offset / 4) + 1;
+      V.RegOff = Offset;
+      V.SSAVer = Version;
+      V.Size = 4;
+      V.TheArch = Arch::ARM;
+      return V;
+    };
+    const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 4); };
+    const auto Add = [&](MedFunc &F, NdOp Code, MedVar Output,
+                         std::initializer_list<MedVar> Inputs) {
+      auto &Op = F.Blocks.front().Ops.emplace_back();
+      Op.Opcode = Code;
+      Op.Output = Output;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+    };
+    std::vector<MedFunc> Funcs(3);
+    auto &Caller = Funcs[0];
+    auto &Body = Funcs[1];
+    auto &Child = Funcs[2];
+    std::map<va_t, const MedFunc *> Callees;
+    for (unsigned I = 0; I < Funcs.size(); ++I) {
+      auto &F = Funcs[I];
+      F.Entry = 0x1000 + I * 0x100;
+      F.CompleteLiftCoverage = true;
+      F.Blocks.emplace_back().Id = 0;
+      F.Blocks.front().StartAddr = F.Entry;
+      Callees.emplace(F.Entry, &F);
+    }
+    if (Shape == Case::Missing)
+      Callees.erase(Child.Entry);
+    auto Clobber = Reg(armreg::R3, 4);
+    Caller.CallClobbers.emplace_back().Value = Clobber;
+    Caller.CallClobbers.back().CallSiteId = 1;
+    auto &Invoke = Caller.CallInfos.emplace_back();
+    Invoke.BlockId = Invoke.OpIdx = 0;
+    Invoke.TargetAddr = Body.Entry;
+    Invoke.Args = {Word(1), Word(2), Word(3),
+                   Shape == Case::Supplied ? Word(91) : Clobber};
+    Invoke.IntegerRegisterArgCount = 4;
+    Add(Caller, NdOp::CALL, Reg(armreg::R0, 1), {Word(Body.Entry)});
+    Body.FrameSize = 8;
+    const auto R0 = Reg(armreg::R0), R3 = Reg(armreg::R3);
+    const auto SP = Reg(armreg::SP), Base = Reg(armreg::SP, 1),
+               Next = Reg(armreg::R7, 1);
+    for (const auto R : {armreg::R0, armreg::R1, armreg::R2, armreg::R3}) {
+      Body.Params.push_back(Reg(R));
+      Body.Params.back().Kind = MedVar::Param;
+    }
+    Add(Body, NdOp::COPY, SP, {SP});
+    Add(Body, NdOp::COPY, R3, {R3});
+    Add(Body, NdOp::INT_SUB, Base, {SP, Word(8)});
+    Add(Body, NdOp::INT_ADD, Next, {Base, Word(4)});
+    Add(Body, NdOp::STORE, {}, {Next, R3});
+    if (Shape == Case::EarlyRead)
+      Add(Body, NdOp::LOAD, Reg(armreg::R4, 1), {Next});
+    Add(Body, NdOp::STORE, {}, {Base, Word(42)});
+    Add(Body, NdOp::COPY, Reg(armreg::R0, 1), {Base});
+    auto &Use = Body.CallInfos.emplace_back();
+    Use.BlockId = 0;
+    Use.OpIdx = static_cast<int>(Body.Blocks.front().Ops.size());
+    Use.Args = {Base};
+    Use.TargetAddr = Child.Entry;
+    Use.IntegerRegisterArgCount = 1;
+    Add(Body, NdOp::CALL, Reg(armreg::R0, 2), {Word(Child.Entry)});
+    Add(Body, NdOp::RETURN, {}, {});
+    Child.Params.push_back(R0);
+    Child.Params.back().Kind = MedVar::Param;
+    Add(Child, NdOp::COPY, R0, {R0});
+    auto Address = R0;
+    if (Shape == Case::Adjacent) {
+      Address = Reg(armreg::R2, 1);
+      Add(Child, NdOp::INT_ADD, Address, {R0, Word(4)});
+    }
+    if (Shape == Case::Escape)
+      Add(Child, NdOp::STORE, {}, {Word(0x3010), R0});
+    auto Value = Reg(armreg::R0, 1);
+    if (Shape == Case::Wide)
+      Value.Size = 8;
+    Add(Child, NdOp::LOAD, Value, {Address});
+    Add(Child, NdOp::RETURN, {}, {});
+    med_calling_conv_detail::settleARMSourceSpills(Image, Funcs, Callees, {});
+    EXPECT_EQ(Invoke.Args[3],
+              Shape == Case::OneWord
+                  ? MedVar::makeConst(0, 4, ConstantAddressProvenance::Scalar)
+              : Shape == Case::Supplied ? Word(91)
+                                        : Clobber);
   }
 }
 
@@ -1048,6 +1196,11 @@ TEST(ARM32_SavedRegisters, EveryHomeMustBeOverwrittenBeforeItsFirstRead) {
   }
 }
 
+// The frame pointer the unwinder restores at a handler meets the one the
+// prologue set at a join, and that join meets the restored one again: no
+// join is a frame address the analysis knows, but where no op takes one the
+// address goes nowhere, and r1's home, which nothing loads, takes no
+// argument.  A load through the last join takes the frame somewhere.
 TEST(ARM32_SavedRegisters, FramePointerJoinsOnlyEachOtherReadLeaveAHomeUnread) {
   const TargetRegInfo &TRI = getTargetRegInfo(Arch::ARM);
   const auto Reg = [](int Id, int Version, uint64_t Offset) {

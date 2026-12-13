@@ -234,6 +234,7 @@ TEST(ARMSourceFrames, FormattedForwardingReadsOnlyTheProvenArgumentWords) {
       Call.OpIdx = Block.Ops.size();
       Block.Ops.push_back(op(NdOp::CALL, none(), {Word(0x1400)}));
     }
+    med_calling_conv_detail::boundARMSourcePrintCalls(Image, Funcs);
     finalizeVariadicCallees(Funcs, Image.Arch, Image.Format, {}, &Image);
     ASSERT_GE(Use.Args.size(), 4u);
     EXPECT_EQ(Use.Args[1], Word(37));

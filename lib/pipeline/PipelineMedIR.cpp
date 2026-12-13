@@ -1275,6 +1275,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);
   }
+  med_calling_conv_detail::settleARMSourceSpills(Image, Result.MedFuncs,
+                                                 Callees, Originals);
   med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
   if (!HasCallerBatch)
     return;
