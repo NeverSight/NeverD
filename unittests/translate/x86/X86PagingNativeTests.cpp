@@ -477,6 +477,13 @@ protected:
              << " rsp=0x" << Stopped.rsp << " cr2=0x" << StoppedSpecial.cr2
              << " rflags=0x" << Stopped.rflags;
     }
+    if (Run->exit_reason == KVM_EXIT_MMIO) {
+      ASSERT_EQ(ioctl(CPU, KVM_GET_REGS, &Registers), 0);
+      FAIL() << "unexpected paging fixture MMIO at GPA 0x" << std::hex
+             << Run->mmio.phys_addr << " rip=0x" << Registers.rip
+             << " length=" << std::dec << Run->mmio.len
+             << " write=" << unsigned(Run->mmio.is_write);
+    }
     const bool Shutdown = DeliveryFailure == 2 || DeliveryFailure == 6;
     ASSERT_EQ(Run->exit_reason,
               unsigned(Shutdown ? KVM_EXIT_SHUTDOWN : KVM_EXIT_DEBUG));
