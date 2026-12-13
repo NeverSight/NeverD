@@ -144,6 +144,7 @@ add_neverd_component_library(NeverDIRLow
   X86/FuncDetectorX86.cpp
   ARM/FuncDetectorARM.cpp
   AArch64/FuncDetectorAArch64.cpp
+  AArch64/KernelCallDomain.cpp
   AArch64/UnsignedGuard.cpp
   GuardedZeroSelect.cpp
   IndirectTailFrame.cpp

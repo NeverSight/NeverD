@@ -43,7 +43,7 @@ struct KernelRoutine {
   std::optional<AArch64LinuxRoutineABI> ABI;
 };
 
-enum class KernelAddressKind { Other, Text, Data };
+enum class KernelAddressKind { Other, Text, LocalText, Data };
 
 // File offsets. Older kernels have a single mixed init mapping instead of
 // a separate init-data page range.

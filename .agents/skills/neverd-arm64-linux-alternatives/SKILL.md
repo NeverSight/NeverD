@@ -180,6 +180,26 @@ A table size is not a bound on an arbitrary incoming register. Keep
 unproved edges visible. Do not delete failure rows, clip a walk to a symbol
 size, or turn the following word into a NOP or an invented trap.
 
+For a range supplied by callers, compare the raw Image and the linked
+vmlinux. A supplied size may turn the very same invalid path into a tail
+transfer or stop the walk after a BL. Count all direct invocations, including
+incoming conditional transfers from adjacent functions. Reject unresolved
+transfers, aliases, exposed addresses, independent roots and incomplete
+caller lifts. A relative reference is not necessarily an escape: check the
+CFI reader's FDE and exact initial-location field. Neither a nearby type
+word nor a local name makes an arbitrary entry contract safe.
+
+Check the arguments at the calls, not just the preceding source lines:
+- For a set-bit walk, prove the AND mask on every incoming path and the
+  nonzero edge before RBIT/CLZ. The all-zero input would yield the width.
+  Retain every valid register case in both outputs. Distinguish a synthetic
+  out-of-domain default from a trap on an actual input.
+- For an unrolled retry, follow the same selector through copies and calls.
+  Verify the polarity and destination of every earlier equality exit.
+  Keep the returning delay calls reached by valid inputs. A redefinition,
+  a caller-saved register across a call or another argument outside the
+  covered differences must keep the unknown continuation visible.
+
 Run `AArch64GuardCoverage.*` in `NeverDAArch64DecodeValidityTests`,
 `NeverDNoReturnTests`, `NeverDLibCTests` and `NeverDJumpTableTests`. Recheck
 the same entries in HighC, LLVMC and LLVMC-O0. Keep lift coverage, C output
