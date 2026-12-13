@@ -1145,6 +1145,12 @@ void BlockEvaluator::snapshotResults(Statement &S) {
 void BlockEvaluator::markAllUnseen() {
   const FunctionGraph &G = *Graph;
   Unseen.assign(Function->Ops.size(), 0);
+  if (Marked != Function->Ops.templates()) {
+    Marked = Function->Ops.templates();
+    Marks.clear();
+    if (Marked)
+      Marks.resize(limits::kScalarLivenessSlots);
+  }
   // Until the reverse walk reaches a successor, it may read every flag.
   FlagsIn.assign(G.Blocks.size(), ~uint64_t(0));
   BlockWrites.assign(G.Blocks.size(), 0);
@@ -1231,6 +1237,25 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
     LiveTemps.clear();
     const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
     const size_t First = Function->Ops.offset(Insn);
+    // Only the shared immutable lift has the same register and temporary
+    // operands on every visit. Its live flags on exit must match as well.
+    // A module save could also change Extra, which the memo does not store.
+    Mark *Cached = nullptr;
+    if (Insn.Template && Ops.size() >= limits::kMinScalarLivenessOps &&
+        Registers.ModuleSave >= 64) {
+      Cached = &Marks[Insn.Template % limits::kScalarLivenessSlots];
+      if (Cached->Template == Insn.Template && Cached->Out == LiveFlags) {
+        std::memcpy(Unseen.data() + First, Cached->Dead, Ops.size());
+        SeenOperations += Cached->Seen;
+        LiveFlags = Cached->In;
+        Own |= Cached->Own;
+        continue;
+      }
+      Cached->Template = Insn.Template;
+      Cached->Out = LiveFlags;
+    }
+    uint64_t LocalWrites = 0;
+    const uint64_t Prior = SeenOperations;
     for (size_t K = Ops.size(); K-- > 0;) {
       const WalkOp &Op = Ops[K];
       const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
@@ -1248,7 +1273,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       } else if (Op.Output.isReg() && Op.Output.Size) {
         uint32_t Cell = UINT32_MAX;
         const uint64_t Writes = outputCells(Registers, Op.Output, Cell);
-        Own |= Writes;
+        LocalWrites |= Writes;
         // A new stack pointer names a different module save slot.
         if (Registers.ModuleSave < 64 && Cell == Registers.StackPointer)
           Extra |= uint64_t(1) << Registers.ModuleSave;
@@ -1288,6 +1313,13 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
                 LiveFlags |= uint64_t(1) << Cell;
         }
       }
+    }
+    Own |= LocalWrites;
+    if (Cached) {
+      Cached->In = LiveFlags;
+      Cached->Own = LocalWrites;
+      Cached->Seen = static_cast<uint8_t>(SeenOperations - Prior);
+      std::memcpy(Cached->Dead, Unseen.data() + First, Ops.size());
     }
   }
   RegisterWrites |= Own;
@@ -2219,7 +2251,7 @@ bool BlockEvaluator::evaluateOnce() {
   B.clear();
   B.Blocks.resize(G.Blocks.size());
   WrittenUpTo = 0;
-  Values.clear(Function->Ops.size());
+  Values.clear(SeenOperations);
   NextOrder = 0;
   AssumedWhy.clear();
   GivenConstants.clear();

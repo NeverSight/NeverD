@@ -189,6 +189,8 @@ public:
     return (Insn.Template ? storedSize() : Chunks[Insn.Chunk].Base) +
            Insn.First;
   }
+  /// Template numbers are local to this reading.
+  const X64Templates::Table &templates() const { return Templates; }
   size_t size() const { return SharedSize + storedSize(); }
   void clear() {
     // Release surplus chunks between functions. Reuse a small prefix

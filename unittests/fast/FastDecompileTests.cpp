@@ -4875,9 +4875,12 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
 }
 
 TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
-  // Three identical comparisons. Only the last carry reaches setb.
-  constexpr uint8_t Code[] = {0x83, 0xf9, 7,    0x83, 0xf9, 7,    0x83, 0xf9,
-                              7,    0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3};
+  // The last comparison feeds setb. The two previous shared lifts
+  // overwrite each other's flags, so the second backward visit can reuse
+  // the first dead result. Check both against an unshared walk.
+  constexpr uint8_t Code[] = {0x83, 0xf9, 7,    0x83, 0xf9, 7,    0x83,
+                              0xf9, 7,    0x83, 0xf9, 7,    0x0f, 0x92,
+                              0xc0, 0x0f, 0xb6, 0xc0, 0xc3};
   const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
@@ -4895,12 +4898,30 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   Plain.explore(Image.Entry, B);
   ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
   ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
-  ASSERT_EQ(A.Instructions.size(), 6u);
+  ASSERT_EQ(A.Instructions.size(), 7u);
   ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
   EXPECT_EQ(A.Ops.size(), B.Ops.size());
-  const auto &First = A.Instructions[1], &Last = A.Instructions[2];
+  const auto &First = A.Instructions[1], &Last = A.Instructions[3];
   ASSERT_NE(First.Template, 0u);
   EXPECT_EQ(Last.Template, First.Template);
+  ASSERT_EQ(A.Instructions[2].Template, First.Template);
+  ASSERT_GE(First.Count, fast::limits::kMinScalarLivenessOps);
+  const auto Registers = fast::registerModel(Image);
+  fast::FunctionGraph Graph;
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  fast::BlockEvaluator Evaluator(Registers, Values);
+  std::string Why;
+  Graph.build(B, {});
+  ASSERT_TRUE(Evaluator.evaluate(B, Graph, nullptr, Body, Why)) << Why;
+  const uint64_t ExpectedSeen = Evaluator.seenOperations();
+  const uint64_t ExpectedWrites = Evaluator.ownWrites();
+  Graph.build(A, {});
+  for (unsigned Round = 0; Round < 2; ++Round) {
+    ASSERT_TRUE(Evaluator.evaluate(A, Graph, nullptr, Body, Why)) << Why;
+    EXPECT_EQ(Evaluator.seenOperations(), ExpectedSeen);
+    EXPECT_EQ(Evaluator.ownWrites(), ExpectedWrites);
+  }
   EXPECT_EQ(A.Ops[First].data(), A.Ops[Last].data());
   EXPECT_NE(A.Ops.offset(First), A.Ops.offset(Last));
   std::vector<bool> Seen(A.Ops.size());

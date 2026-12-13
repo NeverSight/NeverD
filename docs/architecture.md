@@ -17444,6 +17444,14 @@ arguments also account for calls and the module save slot. These sets depend
 on the operations and edges, so a retry with different value assumptions
 reuses them. A new graph gets a fresh pass.
 
+A worker can reuse the liveness of a shared scalar lift when both the
+template table and slot match and the same flags are live on exit. The
+worker copies the dead bits to this occurrence and accounts for all writes
+and surviving operations. A lift with a module save slot uses the full
+walk. The surviving operation count sizes the initial value index. When
+a small function follows a large one, the worker releases excess space in
+the value nodes and index.
+
 Only the reading pass may retain a partial function. The heading counts
 partial listings, and the body marks each gap with its reason. A decoded
 x86 integer operation from the families in `FastX86Gaps.h` can continue

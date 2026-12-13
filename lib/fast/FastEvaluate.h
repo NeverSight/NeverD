@@ -25,6 +25,7 @@
 #include "FastSummary.h"
 #include "FastValue.h"
 
+#include "neverd/fast/Limits.h"
 #include "neverd/ir/low/LowIR.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -712,6 +713,19 @@ private:
   /// By operation of the function: nonzero when markUnseen found that
   /// nothing reads its result.
   std::vector<uint8_t> Unseen;
+  /// A template number names an immutable lift only within its table.
+  /// Retain that identity across evaluations, with no shared mutable state.
+  struct Mark {
+    static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
+    uint64_t Out;
+    uint64_t In;
+    uint64_t Own;
+    uint16_t Template = 0;
+    uint8_t Seen;
+    uint8_t Dead[limits::kMaxX64TemplateOps];
+  };
+  X64Templates::Table Marked;
+  std::vector<Mark> Marks;
   /// By block: the flags that may be read where it starts, once
   /// markAllUnseen() has reached it.
   std::vector<uint64_t> FlagsIn;

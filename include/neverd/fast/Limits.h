@@ -44,6 +44,11 @@ inline constexpr size_t kX64TemplateWays = 2;
 /// Longer sequences still lift normally without occupying a slot.
 inline constexpr size_t kMaxX64TemplateOps = 20;
 
+/// Liveness of a shared scalar lift, indexed locally on each worker.
+/// Recomputing one or two operations costs less than recording their use.
+inline constexpr size_t kScalarLivenessSlots = 1024;
+inline constexpr size_t kMinScalarLivenessOps = 3;
+
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
 inline constexpr size_t kMaxLinearFrameSlots = 128;
@@ -68,6 +73,10 @@ inline constexpr size_t kMaxIndependentViewFunctions = 16;
 /// Slots the index of a function's values starts with; a power of two. The
 /// index doubles as a function needs more.
 inline constexpr size_t kInitialValueIndexSlots = 1024;
+
+/// Keep a worker's usual value storage across functions. A small walk
+/// following a large one can give back both the nodes and their index.
+inline constexpr size_t kRetainedValueNodes = 4096;
 
 /// Bytes of a register file found by table: the cell of each byte below
 /// this is looked up directly, and a byte above it among the cells' ranges.
