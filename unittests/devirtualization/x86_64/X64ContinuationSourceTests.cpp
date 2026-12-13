@@ -1655,6 +1655,9 @@ TEST_F(X64ContinuationSourceTest, NativeTimestampsKeepAllResultsAndOtherState) {
 #include <cpuid.h>
 #if defined(__linux__)
 #include <sched.h>
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 static uint64_t clock_sample(unsigned *aux) {
   unsigned lo,hi;
@@ -1664,6 +1667,7 @@ static uint64_t clock_sample(unsigned *aux) {
 int main(void) {
   unsigned a,b,c,d;
   CHECK(__get_cpuid(0x80000001,&a,&b,&c,&d) && (d&(1u<<27)));
+  // The two reference samples and the generated code must see the same CPU.
 #if defined(__linux__)
   cpu_set_t available, selected;
   CHECK(sched_getaffinity(0,sizeof(available),&available)==0);
@@ -1671,6 +1675,10 @@ int main(void) {
   for(unsigned cpu=0;cpu<CPU_SETSIZE;++cpu)
     if(CPU_ISSET(cpu,&available)) {CPU_SET(cpu,&selected); break;}
   CHECK(sched_setaffinity(0,sizeof(selected),&selected)==0);
+#elif defined(_WIN32)
+  DWORD_PTR available=0, system_mask=0;
+  CHECK(GetProcessAffinityMask(GetCurrentProcess(),&available,&system_mask) && available);
+  CHECK(SetThreadAffinityMask(GetCurrentThread(),available & (0 - available)));
 #endif
   for(unsigned kind=0;kind<2;++kind) for(unsigned n=0;n<128;++n) {
     state_v2_t s=seed_v2(kind?0x1002:0x1000), expected=s;
