@@ -16806,6 +16806,15 @@ table. The Calls group varies the width read back from a parameter spill,
 sanitizer callbacks, lockdep arguments and the LL/SC scratch restore.
 The LLVMC PHI suite pairs a return-only register cycle with a cycle observed
 through a forwarded frame read.
+`AArch64GuardCoverage.*` in `NeverDAArch64DecodeValidityTests` checks both
+sides of the lift boundary. A masked or bounded switch index can exclude a
+default edge into non-code, but a bypassing predecessor, wider register read,
+different loop exit or unbounded input must retain the failure. Likewise a
+nearby text start may prompt a callee proof, not substitute for it. Run the
+jump-table, libc and no-return tests alongside these cases. See the
+[arm64 Linux checklist](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md#check-a-failed-lift-against-the-owning-entry)
+for paired Image/ELF and three-backend checks.
+
 Running `scripts/tests/test_arm64_linux_alternatives.py` with only
 `--neverd` still runs every group. The fixtures need no external kernel.
 
