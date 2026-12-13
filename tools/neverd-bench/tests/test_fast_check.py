@@ -86,6 +86,9 @@ class FastCheckTests(unittest.TestCase):
             "0f2ec1 0f92c0 0fb6c0",  # Compare, then read carry.
             "0f2ec1 0f9ac0 0fb6c0",  # Compare, then read unordered parity.
             "0f2807 0f2906",  # Aligned vector load and store.
+            "c5f976c0 c4e2f98e0f 488b4708",  # Both masked qwords are stored.
+            "488907 c5f9efc0 c4e2798e0f 488b07",  # No active lanes, read the prior word.
+            "31 FF c5f9efc0 c4e2798e0f",  # No active lane touches the null address.
             "31d2 89c8 bb07000000 f7f3",  # Unsigned division by seven.
             "660fdcc1 0f1107",  # Saturating addition of unsigned byte lanes.
         ]:
@@ -142,6 +145,7 @@ class FastCheckTests(unittest.TestCase):
     def test_unmodeled_effects_are_visible(self):
         for code in [
             "488b0425 00000000",  # Null read.
+            "31 FF c5f976c0 c4e2f98e0f",  # Active masked stores to null.
             "31d231c9f7f1",  # Zero divisor.
             "cc",  # Debug trap.
             "0f31",  # Timestamp.

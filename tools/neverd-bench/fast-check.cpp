@@ -317,6 +317,8 @@ private:
                              uint64_t &Compared);
   bool checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
                      const Statement &S, uint32_t Index, uint64_t &Compared);
+  bool checkMaskedStore(const LowOp &Op, const Statement &S, unsigned Width,
+                        uint64_t &Compared);
   void recordWrite(uint64_t Address, unsigned Width, uint64_t Bits,
                    uint32_t Order);
   bool checkWriteBack(uint64_t Address, uint16_t Width, uint64_t Updated,
@@ -885,6 +887,46 @@ void BlockCheck::recordWrite(uint64_t Address, unsigned Width, uint64_t Bits,
             Bits >> (8 * (archLittleEndian(Image.Arch) ? I : Width - 1 - I))));
 }
 
+// The strict emulator validated the shape and completed the entire store.
+// Derive the active lanes from FAST's operands. Inactive lanes need no
+// backing memory and must not shadow a previous write in a later load.
+bool BlockCheck::checkMaskedStore(const LowOp &Op, const Statement &S,
+                                  unsigned Width, uint64_t &Compared) {
+  const auto Args = Body.operands(S);
+  if (Args.size() != 3)
+    return false;
+  const auto Offset = eval(Args[0]);
+  const auto Base =
+      Offset ? linear(*Offset, Op.MemoryAddressSpace) : std::nullopt;
+  const auto Vector = [&](Value V) -> std::optional<Bytes> {
+    if (Values.node(V).Size != 8)
+      return wide(V);
+    const auto Bits = eval(V);
+    if (!Bits)
+      return std::nullopt;
+    Bytes Data(8);
+    llvm::support::endian::write64le(Data.data(), *Bits);
+    return Data;
+  };
+  const auto Mask = Vector(Args[1]), Data = Vector(Args[2]);
+  if (!Base || !Mask || !Data || Mask->size() != Data->size() ||
+      Data->size() % Width)
+    return false;
+  for (size_t I = 0; I < Data->size(); I += Width) {
+    if (!((*Mask)[I + Width - 1] & 0x80))
+      continue;
+    if (I + Width - 1 > UINT64_MAX - *Base)
+      return false;
+    uint64_t Bits = 0;
+    for (unsigned K = 0; K < Width; ++K)
+      Bits |= uint64_t((*Data)[I + K]) << (K * 8);
+    if (!checkWriteBack(*Base + I, Width, Bits, Compared))
+      return false;
+    recordWrite(*Base + I, Width, Bits, S.Order);
+  }
+  return true;
+}
+
 std::string BlockCheck::checkIntrinsic(const LowOp &Op,
                                        const ExploredInstruction &Insn,
                                        const BlockBody &B, size_t &Next,
@@ -908,8 +950,13 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
   const bool Locked = Which == Intrinsic::X86LockedAnd ||
                       Which == Intrinsic::X86LockedOr ||
                       Which == Intrinsic::X86LockedXor;
+  const unsigned StoreWidth = Which == Intrinsic::MaskedStoreB   ? 1
+                              : Which == Intrinsic::MaskedStoreW ? 2
+                              : Which == Intrinsic::MaskedStoreD ? 4
+                              : Which == Intrinsic::MaskedStoreQ ? 8
+                                                                 : 0;
   if (!FP && !Hint && !Pure && !Division && !Transfer && !Control && !Locked &&
-      Which != Intrinsic::RequireAligned)
+      !StoreWidth && Which != Intrinsic::RequireAligned)
     return std::string("unsupported intrinsic ") + intrinsicName(Which);
   if (isX86FPStateMemoryIntrinsic(Which)) {
     const auto Shape = x86FPStateLowShape(Op, Image.Arch);
@@ -977,6 +1024,9 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
     return Division
                ? "an unproved division precondition"
                : std::string("the emulator rejects ") + intrinsicName(Which);
+  if (StoreWidth &&
+      !checkMaskedStore(Op, Statements[Next], StoreWidth, Compared))
+    return "an unavailable masked store";
   if (LockedAddress) {
     if (!checkWriteBack(*LockedAddress, Op.Inputs[2].Size, Updated, Compared))
       return "an unavailable atomic write";
@@ -1063,7 +1113,7 @@ bool BlockCheck::checkWriteBack(uint64_t Address, uint16_t Width,
   if (!Emulator.step(Read) || Emulator.skips().any())
     return false;
   if (operand(Read.Output) != Updated) {
-    Trouble = "the new word of an atomic operation differs";
+    Trouble = "the stored word differs after write-back";
     return false;
   }
   ++Compared;
