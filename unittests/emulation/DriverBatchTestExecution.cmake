@@ -1,5 +1,5 @@
-# These original semantic matrices contain several independently bounded
-# guests. Keep their guest limits; give the whole WHP batch its own allowance.
+# Each matrix runs several independently bounded guests. Give the enclosing
+# CTest process time for the whole batch without changing any guest limit.
 foreach(_neverd_driver_test IN LISTS NeverDNativeDriverTests_TESTS)
   string(FIND "${_neverd_driver_test}" "  # GetParam() = "
     _neverd_driver_annotation)
@@ -8,6 +8,12 @@ foreach(_neverd_driver_test IN LISTS NeverDNativeDriverTests_TESTS)
   else()
     string(SUBSTRING "${_neverd_driver_test}" 0
       ${_neverd_driver_annotation} _neverd_driver_identity)
+  endif()
+  if(_neverd_driver_identity MATCHES
+      "^Backends/KernelIntegerFormattingExecution[.]GenuineWdkCallsPreserveAllValueBits/kvm(Legacy|Checked)(Preferred|Rebased)$")
+    # Two WDK images, four guests per image, thirty seconds per guest, plus
+    # thirty seconds for host setup and teardown.
+    set_tests_properties("${_neverd_driver_test}" PROPERTIES TIMEOUT 270)
   endif()
   foreach(_neverd_driver_variant
       whpLegacyPreferred whpLegacyRebased whpCheckedPreferred whpCheckedRebased)
