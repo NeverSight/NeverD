@@ -15289,6 +15289,13 @@ came (`and edi, 0xf`) keeps the width its own definition types, so a caller
 still passes the 0x1234 it set rather than the 0x34 the function looks at. The
 function's own definition loses the parameter with its callers' bindings, and
 its body keeps no trace of the masked bytes on either route.
+
+On x64 the same local-write rule follows the required bytes through an
+in-place complement or zero extension. Before source parameter discovery,
+MedIR byte demand can discard synthetic upper slices of partial register
+writes when no observer needs them. Calls and block exits retain their
+implicit physical register uses.
+
 FS/GS and ordered stores keep their register observations. Returning an
 incoming-area address also retains its possible readers; it cannot establish
 a variadic forwarding contract. The variadic save-area rule still requires

@@ -92,9 +92,10 @@ void joinReads(GPRReadWidths &Into, const GPRReadWidths &From) {
 /// copies an incoming scratch register into RBX just before CPUID defines
 /// EBX. Keep all bytes live at block exits and calls: this local proof never
 /// assumes a return convention or an omitted callee's register contract.
-std::set<size_t>
-overwrittenRegisterCopies(Arch A, const LowBlock &Block,
-                          const std::map<size_t, uint8_t> &MergeWrites) {
+std::set<size_t> overwrittenRegisterCopies(
+    Arch A, const LowBlock &Block, const std::map<size_t, uint8_t> &MergeWrites,
+    const std::map<size_t, uint8_t> &LocalBytes,
+    std::map<std::pair<size_t, unsigned>, uint8_t> &MaskedInputs) {
   std::set<size_t> Copies;
   if (A != Arch::X64 || !Block.ExceptionalSuccs.empty())
     return Copies;
@@ -118,6 +119,9 @@ overwrittenRegisterCopies(Arch A, const LowBlock &Block,
     case NdOp::RETURN:
       Dead.fill(0);
       continue;
+    case NdOp::INTRINSIC:
+      Dead.fill(0);
+      break;
     default:
       break;
     }
@@ -131,6 +135,25 @@ overwrittenRegisterCopies(Arch A, const LowBlock &Block,
         (Dead[Output->first] & Output->second) == Output->second;
     if (Unobserved)
       Copies.insert(I);
+    // An in-place complement and a zero extension transport each low byte
+    // independently. A subsequent mask can therefore leave the original
+    // high bytes unread even though the register was named at full width.
+    if (Output && Op.NumInputs == 1 && Op.Inputs[0].isReg() &&
+        Op.Inputs[0].Offset == Op.Output.Offset && Op.Output.Offset % 8 == 0 &&
+        Op.MemoryOrdering == NdMemoryOrdering::None &&
+        Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        ((Op.Opcode == NdOp::INT_NOT && Op.Inputs[0].Size == Op.Output.Size) ||
+         (Op.Opcode == NdOp::INT_ZEXT && Op.Inputs[0].Size < Op.Output.Size))) {
+      unsigned Bytes = Op.Inputs[0].Size;
+      while (Bytes && (Dead[Output->first] & (1u << (Bytes - 1))))
+        --Bytes;
+      // An actual incoming parameter retains its original access width.
+      // Only shorten a use satisfied entirely by earlier local writes.
+      if (const auto Local = LocalBytes.find(I); Local != LocalBytes.end() &&
+                                                 Bytes <= Local->second &&
+                                                 Bytes < Op.Inputs[0].Size)
+        MaskedInputs[{I, 0}] = static_cast<uint8_t>(Bytes);
+    }
     if (Output) {
       uint8_t Written = Output->second;
       if (const auto Merge = MergeWrites.find(I); Merge != MergeWrites.end())
@@ -141,8 +164,13 @@ overwrittenRegisterCopies(Arch A, const LowBlock &Block,
     }
     if (!Unobserved)
       for (unsigned In = 0; In < Op.NumInputs; ++In)
-        if (const auto Input = Slice(Op.Inputs[In]))
-          Dead[Input->first] &= ~Input->second;
+        if (const auto Input = Slice(Op.Inputs[In])) {
+          uint8_t Read = Input->second;
+          if (const auto At = MaskedInputs.find({I, In});
+              At != MaskedInputs.end())
+            Read &= static_cast<uint8_t>((1u << At->second) - 1);
+          Dead[Input->first] &= ~Read;
+        }
   }
   return Copies;
 }
@@ -372,7 +400,8 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
 /// (findMaskedMerges, \p MergeWrites) writes only its low bytes.
 std::map<std::pair<size_t, unsigned>, uint8_t>
 maskedAndInputBytes(const BinaryImage &Img, const LowBlock &Block,
-                    const std::map<size_t, uint8_t> &MergeWrites) {
+                    const std::map<size_t, uint8_t> &MergeWrites,
+                    std::map<size_t, uint8_t> &LocalBytes) {
   std::map<std::pair<size_t, unsigned>, uint8_t> Bytes;
   if ((Img.Arch != Arch::X64 && Img.Arch != Arch::X86) ||
       llvm::none_of(Block.Ops, [](const LowOp &Op) {
@@ -456,6 +485,9 @@ maskedAndInputBytes(const BinaryImage &Img, const LowBlock &Block,
       const unsigned Shift = Op.Output.Offset % 8;
       if (Shift + Op.Output.Size <= 8) {
         if (!Shift) {
+          if ((Op.Opcode == NdOp::INT_NOT || Op.Opcode == NdOp::INT_ZEXT) &&
+              Written[Op.Output.Offset / 8])
+            LocalBytes.emplace(I, Written[Op.Output.Offset / 8]);
           const auto Merge = MergeWrites.find(I);
           Written[Op.Output.Offset / 8] =
               std::max<uint8_t>(Written[Op.Output.Offset / 8],
@@ -2370,9 +2402,11 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
     std::set<size_t> MergeReads;
     findMaskedMerges(Block, MergeWrites, MergeReads);
     findLaneMerges(Img.Arch, Block, MergeWrites, MergeReads);
-    const std::set<size_t> OverwrittenCopies =
-        overwrittenRegisterCopies(Img.Arch, Block, MergeWrites);
-    const auto MaskedInputs = maskedAndInputBytes(Img, Block, MergeWrites);
+    std::map<size_t, uint8_t> LocalBytes;
+    auto MaskedInputs =
+        maskedAndInputBytes(Img, Block, MergeWrites, LocalBytes);
+    const std::set<size_t> OverwrittenCopies = overwrittenRegisterCopies(
+        Img.Arch, Block, MergeWrites, LocalBytes, MaskedInputs);
     const std::map<size_t, llvm::ArrayRef<uint64_t>> UnreadArguments =
         unreadSyscallArguments(Img, Block);
     const auto ScalarFacts = blockScalarFacts(Img, Block, false);

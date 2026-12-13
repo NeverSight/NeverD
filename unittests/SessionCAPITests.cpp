@@ -2314,6 +2314,31 @@ TEST_F(SessionCAPITest, DirectReferencesFollowAnUnsizedFunctionsJumps) {
       << Page;
 }
 
+TEST_F(SessionCAPITest, MaskedPartialRegisterWritesPreserveRealArguments) {
+  // Both functions write DIL and complement EDI. Only the second function
+  // returns a bit from the incoming upper bytes.
+  constexpr char Code[] = "\x41\xbb\x49\x00\x00\x00\x44\x88\xdf\xf7\xd7"
+                          "\x81\xe7\x01\x00\x00\x00\x89\xf8\xc3"
+                          "\x41\xbb\x49\x00\x00\x00\x44\x88\xdf\xf7\xd7"
+                          "\x81\xe7\x01\x01\x00\x00\x89\xf8\xc3";
+  const auto Input = write(
+      "partial.elf", makeNativeELF(false, 0x400000, {},
+                                   std::string_view(Code, sizeof(Code) - 1)));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  for (bool High : {false, true}) {
+    SCOPED_TRACE(High);
+    const auto Address = Entry + (High ? (sizeof(Code) - 1) / 2 : 0);
+    if (neverd_func_find_by_addr(Session, Address) < 0)
+      ASSERT_EQ(neverd_func_create(Session, Address), 0);
+    const auto Text = takeString(neverd_decompile(Session, Address));
+    ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+    EXPECT_EQ(Text.find("arg0") != std::string::npos, High) << Text;
+    EXPECT_EQ(Text.find("incoming register has no definition"),
+              std::string::npos);
+  }
+}
+
 TEST_F(SessionCAPITest, DecompileFunctionsWritesOneUnitOfTheSelection) {
   const auto Input = write("call-chain.elf",
                            makeNativeELF(false, 0x400000, {}, CallChainCode));
@@ -15697,11 +15722,11 @@ std::optional<std::string> restrictedLLVMC(neverd_session_t Session,
 TEST_F(SessionCAPITest, RestrictedLLVMCPrintsANativeRegistrationFrame) {
   // xcpt4's /Od function at 0x405A80, a __try/__except inside a
   // __try/__finally, is lowered natively when it is the selection.
-  const auto Unit = restrictedLLVMC(
-      Session,
-      "msvc/x86/native/no-gs/o0/windows-seh-tests/"
-      "xcpt4-msvc-x86-native-no-gs-o0.exe",
-      0x405A80);
+  const auto Unit =
+      restrictedLLVMC(Session,
+                      "msvc/x86/native/no-gs/o0/windows-seh-tests/"
+                      "xcpt4-msvc-x86-native-no-gs-o0.exe",
+                      0x405A80);
   if (!Unit)
     GTEST_SKIP() << "the windows-eh corpus is not configured";
   EXPECT_EQ(Unit->find("neverd.not-decompiled"), std::string::npos) << *Unit;

@@ -65,6 +65,7 @@
 #include "neverd/ir/med/MIPS/MIPSSourceAccumulators.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
 #include "neverd/ir/med/MedBoundCallStackArguments.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
@@ -91,6 +92,9 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/SymbolDecoration.h"
 
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
@@ -109,6 +113,72 @@
 #define DEBUG_TYPE "neverd-low-to-med"
 
 namespace neverd {
+
+// A partial register write merges the new low bytes with the old high
+// bytes. If the latter reach no observer, the synthetic slice is not an
+// entry-register use. Establish this before calling-convention discovery.
+static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
+                                        BinaryFormat Format) {
+  const auto Registers = TRI.integerArgumentLayout(Format).Registers;
+  llvm::SmallVector<MedOp *, 8> Slices;
+  size_t Count = 0;
+  for (auto &Block : Func.Blocks) {
+    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+      return false;
+    Count += Block.Ops.size() + Block.Phis.size();
+    for (auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::SUBBYTES || Op.OriginSeq >= 0 ||
+          Op.NumInputs != 2 || Op.Output.Kind != MedVar::Temp ||
+          Op.Inputs[0].Kind != MedVar::Reg || !Op.Inputs[1].isConst() ||
+          !Op.Inputs[1].ConstVal || Op.Inputs[0].Size > TRI.PointerSize ||
+          !llvm::is_contained(Registers, Op.Inputs[0].RegOff) ||
+          medReadsInputsWhole(Op))
+        continue;
+      Slices.push_back(&Op);
+    }
+  }
+  if (Slices.empty())
+    return false;
+  MedByteDemand Demand(TRI, false);
+  Demand.reserve(Count);
+  for (const auto &Block : Func.Blocks) {
+    // Implicit register consumers need every physical value still live
+    // across the boundary. A partial write does not kill its wider view.
+    llvm::SmallDenseSet<uint64_t, 16> Killed;
+    const auto Observe = [&](const MedVar &Value) {
+      if (Value.Kind != MedVar::Reg || !Value.Size)
+        return;
+      const auto [Reg, Width] = TRI.findWideReg(Value.RegOff, Value.Size);
+      if (!Killed.contains(Reg))
+        Demand.need(Value, medBytesOf(Value));
+      if (Value.RegOff == Reg && Value.Size == Width)
+        Killed.insert(Reg);
+    };
+    for (const auto &Op : llvm::reverse(Block.Ops)) {
+      Demand.define(Op);
+      Observe(Op.Output);
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC)
+        Killed.clear();
+    }
+    for (const auto &Phi : Block.Phis) {
+      Demand.define(Phi);
+      Observe(Phi.Output);
+    }
+  }
+  Demand.settle();
+  bool Changed = false;
+  for (MedOp *Slice : Slices) {
+    if (Demand.reads(Slice->Output))
+      continue;
+    Slice->Opcode = NdOp::COPY;
+    Slice->NumInputs = 1;
+    Slice->Inputs[0] = MedVar::makeConst(0, Slice->Output.Size,
+                                         ConstantAddressProvenance::Scalar);
+    Changed = true;
+  }
+  return Changed;
+}
 
 //===----------------------------------------------------------------------===//
 // Runtime routines one intrinsic models
@@ -3065,6 +3135,11 @@ MedFunc LowToMedConverter::convertFunction(
           if (const auto Bound = CallEntryIntegerArguments->find(Low.Entry);
               Bound != CallEntryIntegerArguments->end())
             GoFixedArguments = Bound->second;
+    }
+    if (SourceReturnProjectionEnabled && TheArch == Arch::X64 && !BoundEntry &&
+        discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "discardUnreadRegisterSlices");
     }
     if (SourceReturnProjectionEnabled &&
         return_contract::foldUnusedShiftCarriers(
