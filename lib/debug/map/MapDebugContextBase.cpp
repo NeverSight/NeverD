@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace neverd {
 
@@ -62,6 +63,31 @@ std::optional<SourceLoc> MapDebugContextBase::sourceLocation(va_t Addr) const {
           ::neverd::limits::debug::kMaxNearestMapSymbolDistance)
     return It->second;
   return std::nullopt;
+}
+
+// Discovery checks individual data addresses for many potential code
+// boundaries. The MAP already indexes its data symbols by address.
+std::optional<DataObjectSym>
+MapDebugContextBase::resolveDataObject(va_t Addr) const {
+  if (!Loaded)
+    return std::nullopt;
+  const auto It = DataObjects.find(Addr);
+  if (It == DataObjects.end() || It->second.Name.empty())
+    return std::nullopt;
+  return It->second;
+}
+
+std::pair<std::optional<va_t>, std::optional<va_t>>
+MapDebugContextBase::dataSymbolsAround(va_t Addr) const {
+  if (!Loaded)
+    return {};
+  const auto Next = DataObjects.upper_bound(Addr);
+  std::optional<va_t> Before, After;
+  if (Next != DataObjects.begin())
+    Before = std::prev(Next)->first;
+  if (Next != DataObjects.end())
+    After = Next->first;
+  return {Before, After};
 }
 
 std::vector<DataObjectSym> MapDebugContextBase::allDataObjects() const {
