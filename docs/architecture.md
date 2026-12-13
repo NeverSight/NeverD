@@ -17332,12 +17332,20 @@ resets the arena and reuses the chunks. The checker rebuilds ordinary
 LowIR operations for the emulator.
 
 An unbudgeted x64 walk can reuse an integer fallthrough already decoded
-and lifted by the same worker on the same image. `X64Templates` requires
-a full byte match. An IP-relative operand would take these opcodes past
-five bytes. The index accounts for frequent stack displacements and short
-immediates. A hit uses the new instruction address
-on every operation. Relocations, instructions that need out-of-line inputs,
-and reads near the end of a function or code range use the decoder.
+and lifted by the same worker on the same image. `X64Templates` compares
+up to eight bytes, including immediates. A complete encoding of six bytes
+or more can refer to the instruction pointer, so the worker checks decoded
+memory operands before keeping an exact match.
+
+Plain MOV and LEA instructions can share a lift across different nonzero
+displacements. All bytes before the displacement must match, including
+any REX prefix and SIB byte. The original lift must add
+the signed displacement to the address temporary. For RIP-relative forms
+it must also copy the end address of the instruction. A hit updates those
+operands and the address on every operation in the new copy. A zero
+displacement can omit the addition and needs its own lift. The decoder
+also handles EIP-relative operands, relocations, operations with out-of-line
+inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
 The same worker retains one successful lift for each unprefixed x64 near
@@ -17409,7 +17417,12 @@ jump. An index on the final slot still needs its own table bound.
 For a closed jump table the guards on every way into its block must bound
 the index. Entries are read only from memory that is read-only after
 relocation. A comparison of an unsigned difference can bound an interval
-starting above zero. A non-code entry can be excluded only when every
+starting above zero. On x64 the interval can also select bytes or words
+in a table of indices. Each byte or word picks a target from a second
+table. Case labels retain the index into the first table. When only some
+incoming paths give bounds on Win64, the reader follows just their union
+and keeps the computed jump as the default.
+A non-code entry can be excluded only when every
 incoming path rules it out, including through an earlier switch on the
 same index. Case labels keep their original values across such holes.
 When an index and a guard sign-extend the same source to different

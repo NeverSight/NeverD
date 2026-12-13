@@ -16361,6 +16361,15 @@ tests require a mapped diagnostic and no invented case or tail call.
 `ReusedDirectTransfersMatchBudgetedDecodes` compares x64 operations and edges
 against an uncached walk for short and near branches in both directions,
 calls, returns, a relocation field and a truncated displacement.
+`ReusedMemoryOperandsMatchEveryDecodedOccurrence` visits the same entries in
+both orders. It compares each expanded operation with a budgeted decode for
+RIP- and EIP-relative operands, indexed loads, stores with a long displacement,
+zero offsets, shifts, rotates and multiplies. The two walks must also agree
+on refusal of unresolved and truncated fields.
+`PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
+selects only the indicated bytes in a table of indices, even when the
+targets are in reverse order. A path around the guard keeps a runtime
+default. A guard on a different register supplies no cases.
 
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
