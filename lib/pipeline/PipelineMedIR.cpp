@@ -42,6 +42,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -1088,7 +1089,8 @@ void collectUnobservedArguments(
     MedFunc &Func, const std::map<va_t, const MedFunc *> &Callees,
     const BinaryImage &Image, const std::map<va_t, va_t> &ArgumentSources,
     std::map<va_t, std::set<unsigned>> &Unread,
-    std::vector<std::pair<MedCallInfo *, size_t>> &Unobserved) {
+    std::vector<std::pair<MedCallInfo *, size_t>> &Unobserved,
+    std::map<const MedFunc *, std::vector<MedCallInfo *>> &ScalarTails) {
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const size_t Registers =
       TRI.integerArgumentLayout(Image.abiFormat()).Registers.size();
@@ -1156,6 +1158,21 @@ void collectUnobservedArguments(
       if (!Undetermined->contains(Argument, Work)) {
         LastDetermined = P;
         continue;
+      }
+      // A skipped ARM load can carry the old second parameter straight
+      // through a scalar return. Check both sides of the physical tail
+      // transfer before asking whether the callee ever consumes that word.
+      if (P == 1 && Image.Arch == Arch::ARM && Image.isELF() &&
+          Call.Args.size() == 2 && Argument.Kind == MedVar::Reg &&
+          Argument.Size == sizeof(uint32_t) &&
+          Argument.RegOff == TRI.IntReturnReg2 && Func.MultiReturn.empty() &&
+          Func.ReturnType && Func.ReturnType->Size == sizeof(uint32_t) &&
+          Call.TargetAddr == Entry && !Image.functionHasBytePatch(Entry) &&
+          bound()) {
+        const auto &Op = Blocks->at(Call.BlockId)->Ops[Call.OpIdx];
+        if (Op.IsTailCall && Op.NumInputs == 1 &&
+            Op.Output.Size <= sizeof(uint32_t))
+          ScalarTails[&Body].push_back(&Call);
       }
       // A register the callee's own recovery found a read of is no
       // candidate.
@@ -1268,10 +1285,17 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       Convention->ArgumentsFromCallSetup) {
     std::map<va_t, std::set<unsigned>> Unread;
     std::vector<std::pair<MedCallInfo *, size_t>> Unobserved;
+    std::map<const MedFunc *, std::vector<MedCallInfo *>> ScalarTails;
     for (MedFunc &Func : Result.MedFuncs)
       collectUnobservedArguments(Func, Callees, Image,
                                  Result.callArgumentSources(), Unread,
-                                 Unobserved);
+                                 Unobserved, ScalarTails);
+    if (!ScalarTails.empty())
+      for (MedFunc &Body : Result.MedFuncs)
+        if (auto It = ScalarTails.find(&Body);
+            It != ScalarTails.end() && armSourceSecondArgumentUnread(Body))
+          for (auto *Call : It->second)
+            Unobserved.emplace_back(Call, 1);
     for (const auto &[Call, Position] : Unobserved)
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);

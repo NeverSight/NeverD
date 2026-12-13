@@ -142,6 +142,54 @@ TEST(MedDominatedSelects, AnotherComparisonDecidesNothing) {
   EXPECT_EQ(F.selection().Opcode, NdOp::SELECT);
 }
 
+TEST(MedDominatedSelects, PredicatedShiftDoesNotReadIPOnTheSkippedEdge) {
+  for (bool Observed : {false, true}) {
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(3);
+    for (int I = 0; I < 3; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = F.Entry + I * 16;
+    }
+    auto &From = F.Blocks[0], &Load = F.Blocks[1], &Join = F.Blocks[2];
+    auto IP = entry(12);
+    IP.Size = 4;
+    IP.TheArch = Arch::ARM;
+    IP.RegOff = armreg::R12;
+    auto Loaded = IP, Merged = IP;
+    Loaded.SSAVer = 1;
+    Merged.SSAVer = 2;
+    const auto Z = value(13, 1), Mask = value(14, 4), Shift = value(15, 4),
+               Result = value(16, 4);
+    From.Succs = {1, 2};
+    From.Ops.push_back(branch(0x1020, Z));
+    Load.Preds = {0};
+    Load.Succs = {2};
+    Load.Ops.push_back(operation(NdOp::LOAD, Loaded, {entry(1)}));
+    Join.Preds = {0, 1};
+    Join.Phis.push_back({Merged, {{0, IP}, {1, Loaded}}});
+    Join.Ops.push_back(
+        operation(NdOp::INT_AND, Mask, {Merged, MedVar::makeConst(255, 4)}));
+    Join.Ops.push_back(
+        operation(NdOp::INT_LEFT, Shift, {MedVar::makeConst(1, 4), Mask}));
+    Join.Ops.push_back(
+        operation(NdOp::SELECT, Result, {Z, MedVar::makeConst(0, 4), Shift}));
+    Join.Ops.push_back(
+        operation(NdOp::CALL, {},
+                  {MedVar::makeConst(0x2000, 4), Observed ? Shift : Result}));
+    Join.Ops.back().IsTailCall = true;
+    EXPECT_EQ(foldUnobservedPhiArms(F), !Observed);
+    ASSERT_EQ(Join.Phis.size(), Observed ? 1u : 2u);
+    EXPECT_EQ(Join.Phis.front().Args.front().second, IP);
+    EXPECT_EQ(Join.Ops.front().Inputs[0], Join.Phis.back().Output);
+    if (!Observed) {
+      EXPECT_EQ(Join.Phis.back().Output.Kind, MedVar::Temp);
+      EXPECT_TRUE(Join.Phis.back().Args.front().second.isConst());
+      EXPECT_EQ(Join.Phis.back().Args.back().second, Loaded);
+    }
+  }
+}
+
 TEST(MedDominatedSelects, ARMConditionalComparisonNeedsEveryUseGuarded) {
   enum Variant {
     EqualGuards,
@@ -681,6 +729,46 @@ TEST(MedDominatedSelects, ABranchBackIntoTheBlockDecidesNoArm) {
 }
 } // namespace
 
+TEST(MedDominatedSelects, RepeatedCompoundARMPredicatesRequireTheSameFlags) {
+  for (bool Signed : {false, true})
+    for (bool ChangedFlag : {false, true}) {
+      MedFunc F;
+      F.Blocks.resize(1);
+      auto &Ops = F.Blocks.front().Ops;
+      auto Temp = [](int Id, uint16_t Size = 1) {
+        MedVar V = value(Id, Size);
+        V.TheArch = Arch::ARM;
+        return V;
+      };
+      MedVar R = Temp(1, 4);
+      R.Kind = MedVar::Reg;
+      R.RegOff = armreg::R5;
+      MedVar Old = R;
+      Old.SSAVer = 0;
+      const MedVar Z = Temp(2), Flag = Temp(3), Overflow = Temp(4);
+      const auto Predicate = [&](int Id, MedVar Input) {
+        if (Signed)
+          Ops.push_back(
+              operation(NdOp::INT_NOTEQUAL, Temp(Id), {Input, Overflow}));
+        else
+          Ops.push_back(operation(NdOp::BOOL_NOT, Temp(Id), {Input}));
+        Ops.push_back(operation(NdOp::BOOL_OR, Temp(Id + 1), {Temp(Id), Z}));
+        return Temp(Id + 1);
+      };
+      const MedVar First = Predicate(5, Flag);
+      const auto Word = MedVar::makeConst(7, 4);
+      Ops.push_back(operation(NdOp::SELECT, R, {First, Word, Old}));
+      const MedVar Next = Predicate(7, ChangedFlag ? Temp(12) : Flag);
+      const auto At = Ops.size();
+      Ops.push_back(operation(NdOp::INT_SUB, Temp(9, 4), {Temp(13, 4), R}));
+      Ops.push_back(operation(NdOp::INT_EQUAL, Temp(10), {Temp(9, 4), Word}));
+      Ops.push_back(operation(NdOp::SELECT, Temp(11), {Next, Temp(10), Z}));
+      Ops.push_back(ret(Temp(11)));
+      foldDominatedSelects(F);
+      EXPECT_EQ(Ops[At].Inputs[1], ChangedFlag ? R : Word);
+    }
+}
+
 TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
   // `cmp r0, #0; itt ne; ldrbne r3, [r0, #5]; tstne r3, #0x18; beq out;
   // bl f; out: bx lr`, the load an instruction guard:
@@ -699,6 +787,9 @@ TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
   // decide the branch, and for R1, which a return hands back.
   enum class Variant {
     Drops,
+    RestoredRegister,
+    UnrestoredRegister,
+    ObservedBeforeRestore,
     CallOnTheWay,
     Undecided,
     ReturnRegister,
@@ -708,10 +799,11 @@ TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
     MissingFallthrough
   };
   for (const Variant V :
-       {Variant::Drops, Variant::CallOnTheWay, Variant::Undecided,
-        Variant::ReturnRegister, Variant::RenamedSeedWithLiveInput,
-        Variant::DeepCondition, Variant::CrossBlockSelect,
-        Variant::MissingFallthrough}) {
+       {Variant::Drops, Variant::RestoredRegister, Variant::UnrestoredRegister,
+        Variant::ObservedBeforeRestore, Variant::CallOnTheWay,
+        Variant::Undecided, Variant::ReturnRegister,
+        Variant::RenamedSeedWithLiveInput, Variant::DeepCondition,
+        Variant::CrossBlockSelect, Variant::MissingFallthrough}) {
     SCOPED_TRACE(static_cast<int>(V));
     const auto Arm32 = [](int Id, uint64_t RegOff) {
       MedVar Var;
@@ -736,7 +828,12 @@ TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
       Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
     }
     const MedVar R0 = Arm32(1, 0), R2 = Arm32(2, 8);
-    const MedVar Incoming = Arm32(3, V == Variant::ReturnRegister ? 4 : 12);
+    const bool Saved = V == Variant::RestoredRegister ||
+                       V == Variant::UnrestoredRegister ||
+                       V == Variant::ObservedBeforeRestore;
+    const MedVar Incoming = Arm32(3, Saved                          ? 24
+                                     : V == Variant::ReturnRegister ? 4
+                                                                    : 12);
     MedVar R = Incoming;
     if (V == Variant::RenamedSeedWithLiveInput)
       R.SSAVer = 1;
@@ -797,6 +894,15 @@ TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
     B4.Preds = {2, 3};
     if (V == Variant::CallOnTheWay)
       B4.Ops.push_back(Call);
+    // A saved register may carry an unobserved result until the epilogue.
+    // An actual read, or returning without the restore, keeps the input.
+    if (V == Variant::ObservedBeforeRestore)
+      B4.Ops.push_back(operation(NdOp::STORE, {}, {R0, T}));
+    if (Saved && V != Variant::UnrestoredRegister) {
+      MedVar Restored = R;
+      Restored.SSAVer = 3;
+      B4.Ops.push_back(operation(NdOp::LOAD, Restored, {R0}));
+    }
     B4.Ops.push_back(ret(MedVar::makeConst(0, 4)));
     if (V == Variant::CrossBlockSelect) {
       MedBlock Split;
@@ -811,7 +917,36 @@ TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
       B4.Preds = {5, 3};
       Func.Blocks.push_back(std::move(Split));
     }
-    const bool Drops = V == Variant::Drops ||
+    if (V == Variant::ReturnRegister) {
+      MedFunc Body = Func;
+      Body.Params = {R0, R};
+      for (auto &Param : Body.Params)
+        Param.Kind = MedVar::Param;
+      Body.CompleteLiftCoverage = true;
+      Body.ReturnType = NdType::makeInt(4);
+      const auto Difference = Temp(30, 4), Flag = Temp(31, 1);
+      auto &Ops = Body.Blocks.front().Ops;
+      Ops.insert(
+          Ops.begin() + 1,
+          {operation(NdOp::INT_SUB, Difference, {R0, MedVar::makeConst(0, 4)}),
+           operation(NdOp::INT_EQUAL, Flag,
+                     {Difference, MedVar::makeConst(0, 4)})});
+      Body.Blocks[2].Ops[1].Inputs[0] = Flag;
+      Body.ModuleAnalysisRoots.insert(Body.Entry);
+      EXPECT_TRUE(armSourceSecondArgumentUnread(Body));
+      Ops[1].Inputs[1] = MedVar::makeConst(1, 4);
+      EXPECT_FALSE(armSourceSecondArgumentUnread(Body));
+      Ops[1].Inputs[1] = MedVar::makeConst(0, 2);
+      EXPECT_FALSE(armSourceSecondArgumentUnread(Body));
+      Ops[1].Inputs[1] = MedVar::makeConst(0, 4);
+      EXPECT_TRUE(armSourceSecondArgumentUnread(Body));
+      Body.ReturnType = NdType::makeInt(8);
+      EXPECT_FALSE(armSourceSecondArgumentUnread(Body));
+      Body.ReturnType = NdType::makeInt(4);
+      Body.Blocks.back().Ops.front() = ret(P);
+      EXPECT_FALSE(armSourceSecondArgumentUnread(Body));
+    }
+    const bool Drops = V == Variant::Drops || V == Variant::RestoredRegister ||
                        V == Variant::RenamedSeedWithLiveInput ||
                        V == Variant::CrossBlockSelect;
     EXPECT_EQ(foldUnobservedPhiArms(Func), Drops);
@@ -819,7 +954,8 @@ TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
     EXPECT_FALSE(Func.Blocks[2].Phis.front().Args[1].second.isConst());
     const bool Declared = Func.Blocks[0].Ops.front().Opcode == NdOp::COPY &&
                           Func.Blocks[0].Ops.front().Output.RegOff == R.RegOff;
-    EXPECT_EQ(Declared, !Drops || V == Variant::RenamedSeedWithLiveInput);
+    if (!Saved)
+      EXPECT_EQ(Declared, !Drops || V == Variant::RenamedSeedWithLiveInput);
   }
 }
 
