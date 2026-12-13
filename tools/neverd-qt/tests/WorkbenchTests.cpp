@@ -3039,6 +3039,42 @@ private slots:
     dialog->reject();
   }
 
+  void jumpChooserWaitsForTheVisibleFilter() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    bench.action(ActionId::JumpFunction)->trigger();
+    QTRY_VERIFY(visibleDialog("locationChooser"));
+    QPointer<QDialog> dialog = visibleDialog("locationChooser");
+    auto *view = dialog->findChild<ChooserView *>("locationChooserView");
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(view && box);
+    auto *jump = box->button(QDialogButtonBox::Ok);
+    QTRY_VERIFY(jump && jump->isEnabled() && view->currentAddress());
+    // The table still holds the previous results during the debounce.
+    view->setFilterText("function_18");
+    QVERIFY(!jump->isEnabled());
+    QTest::keyClick(view->table(), Qt::Key_Return);
+    QVERIFY(dialog && dialog->isVisible());
+    auto *target = dialog->findChild<QLabel *>("jumpTarget");
+    QVERIFY(target);
+    QTRY_VERIFY(jump->isEnabled() && target->isVisible());
+    QCOMPARE(target->text(), displayAddress(Base + 0x120, 16));
+    view->setFilterText("no_such_function_9817");
+    QVERIFY(!target->isVisible() && target->text().isEmpty());
+    QTRY_COMPARE(view->model().filter(),
+                 QStringLiteral("no_such_function_9817"));
+    QTRY_VERIFY(!view->model().loading());
+    QVERIFY(!jump->isEnabled() && !target->isVisible());
+    view->setFilterText({});
+    QTRY_VERIFY(jump->isEnabled() && target->isVisible());
+    QCOMPARE(target->text(), displayAddress(Base, 16));
+    dialog->reject();
+  }
+
   void commandPaletteReturnsToItsSource_data() {
     jumpBrowserKeepsItsOpeningAddress_data();
   }
@@ -20748,6 +20784,13 @@ private slots:
     QVERIFY(input && matches);
     QCOMPARE(matches->count(), 1);
     QCOMPARE(matches->item(0)->text(), recent);
+    dialog.show();
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    auto *target = dialog.findChild<QLabel *>("jumpTarget");
+    QVERIFY(hint && target && hint->isVisible() && matches->isVisible());
+    QTest::keyClick(input, Qt::Key_Down);
+    QTRY_COMPARE(target->text(), displayAddress(Base + 0x40, 16));
+    QVERIFY(!hint->isVisible());
     input->setText(QStringLiteral("function_1"));
     QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 1, OpenTimeoutMs);
     QVERIFY(matches->item(0)->text().startsWith(QStringLiteral("function_1")));
@@ -20755,6 +20798,7 @@ private slots:
     input->clear();
     QTRY_COMPARE_WITH_TIMEOUT(matches->count(), 1, OpenTimeoutMs);
     QCOMPARE(matches->item(0)->text(), recent);
+    QVERIFY(hint->isVisible() && !target->isVisible());
     input->setText(QStringLiteral("function_2"));
     QVERIFY2(!matches->currentItem(),
              "The previous expression kept its jump target.");
@@ -20769,6 +20813,12 @@ private slots:
         writeFixture(directory, QStringLiteral("fixture.bin")));
     QTRY_VERIFY_WITH_TIMEOUT(
         bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    const auto history = QSettings().value("jump/history");
+    const auto restore = qScopeGuard([&] {
+      if (history.isValid())
+        QSettings().setValue("jump/history", history);
+    });
+    QSettings().remove("jump/history");
     JumpDialog dialog(bench.session, bench.window->addressSpace(), Base,
                       bench.window.get());
     auto *input = dialog.findChild<QLineEdit *>();
@@ -20777,12 +20827,23 @@ private slots:
         dialog.findChild<ListingView *>(QStringLiteral("jumpPreview"));
     QVERIFY(input && matches && preview);
     QCOMPARE(preview->focusPolicy(), Qt::NoFocus);
+    dialog.show();
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    auto *target = dialog.findChild<QLabel *>("jumpTarget");
+    QVERIFY(hint && target);
+    QVERIFY(!matches->isVisible() && hint->isVisible());
+    QVERIFY(!target->isVisible());
     input->setText(displayAddress(Base + 0x140, 16));
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
                               std::optional<Address>(Base + 0x140),
                               OpenTimeoutMs);
+    QTRY_VERIFY(target->isVisible());
+    QCOMPARE(target->text(), displayAddress(Base + 0x140, 16));
+    QVERIFY(!hint->isVisible() && !matches->isVisible());
     input->setText(QStringLiteral("function_5"));
+    QVERIFY(!target->isVisible() && target->text().isEmpty());
     QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 0, OpenTimeoutMs);
+    QVERIFY(matches->isVisible());
     matches->setCurrentRow(0);
     QCOMPARE(matches->item(0)->text(), QStringLiteral("function_5"));
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),
@@ -20802,6 +20863,9 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
     input->setText(QStringLiteral("no_such_name_anywhere"));
     QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible() && !matches->isVisible(),
+                             OpenTimeoutMs);
+    QVERIFY(!target->isVisible());
     // A valid address needs no matching name.
     input->setText(displayAddress(Base + 0x140, 16));
     QTRY_COMPARE_WITH_TIMEOUT(preview->currentItem(),

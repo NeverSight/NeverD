@@ -2829,6 +2829,22 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>Перейти</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>Нет недавних переходов</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>Нажмите ↓ для предпросмотра недавнего перехода</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>Цель перехода не найдена</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>Перейти куда угодно</translation>
     </message>

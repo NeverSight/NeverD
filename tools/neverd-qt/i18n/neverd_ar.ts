@@ -2844,6 +2844,22 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>انتقال</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>لا توجد انتقالات حديثة</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>اضغط ↓ لمعاينة وجهة انتقال حديثة</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>لم يتم العثور على وجهة</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>الانتقال إلى أي مكان</translation>
     </message>

@@ -5224,26 +5224,43 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   view->setObjectName(QStringLiteral("locationChooserView"));
   view->table()->setSelectionMode(QAbstractItemView::SingleSelection);
   layout->addWidget(view);
+  auto *footer = new QHBoxLayout;
+  auto *target = new JumpTarget(actions_.action(command)->icon(),
+                                session_.bitness(), dialog);
+  footer->addWidget(target);
+  footer->addStretch();
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   auto *ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setText(JumpDialog::tr("Jump"));
   ok->setEnabled(false);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, [view, dialog] {
-    if (view->currentAddress())
-      dialog->accept();
-  });
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
+  // The old row is still painted during the filter delay. Retire its
+  // destination immediately, including for a double-click or Return.
+  const auto updateTarget = [view, target, ok] {
+    const auto address =
+        view->filterEditor()->text().trimmed() == view->model().filter()
+            ? view->currentAddress()
+            : std::nullopt;
+    target->setAddress(address);
+    ok->setEnabled(address.has_value());
+  };
+  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(view, &ChooserView::activated, dialog, &QDialog::accept);
+  connect(view, &ChooserView::activated, ok, &QPushButton::click);
+  connect(view->filterEditor(), &QLineEdit::textChanged, dialog, updateTarget);
   connect(view->table()->selectionModel(), &QItemSelectionModel::currentChanged,
-          dialog,
-          [view, ok] { ok->setEnabled(view->currentAddress().has_value()); });
+          dialog, updateTarget);
   connect(&view->model(), &ChooserModel::totalChanged, dialog,
-          [view, ok](int total) {
+          [view, updateTarget](int total) {
             if (total && !view->table()->currentIndex().isValid())
               view->table()->setCurrentIndex(view->model().index(0, 0));
-            ok->setEnabled(view->currentAddress().has_value());
+            updateTarget();
           });
+  // The selected row may have been a placeholder when it gained focus.
+  connect(&view->model(), &QAbstractItemModel::dataChanged, dialog,
+          updateTarget);
   view->model().reload();
   view->table()->setFocus();
   // Include all eight sections and the frame that polish adds. Leave the

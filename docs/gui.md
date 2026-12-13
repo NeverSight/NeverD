@@ -1252,16 +1252,19 @@ when list commands take priority.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
-to return to the typed expression. Clearing the field removes the previous
-preview and restores the recent list. Select a recent item to enable **OK**
-when the field is empty.
+to return to the typed expression. If an address or expression resolves
+without matching a name, the preview uses the full width. Clearing the field
+removes the previous preview and restores recent jumps. Select a recent
+item to enable **Jump** when the field is empty.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
-dock. Enter or OK jumps to the selected entry; Escape or Cancel leaves the
-current position unchanged. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a function,
-name or segment in a separate dialog. Typing filters a filterable list, and
-accepted jumps participate in the usual Escape / Ctrl+Enter navigation history.
+dock. Enter or **Jump** goes to the selected entry; Escape or Cancel leaves
+the current position unchanged. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a
+function, name or segment in a separate dialog. The footer shows the target
+address even when the address column is out of view. In lists that support
+filtering, **Jump** waits for the current filter to take effect. Accepted
+jumps participate in the usual Escape / Ctrl+Enter navigation history.
 
 **Edit → Export data** (Shift+E) exports the selected items in the text listing
 or selected Hex View bytes; without a selection it uses the current item.

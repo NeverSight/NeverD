@@ -2819,6 +2819,22 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::JumpDialog</name>
     <message>
+        <source>Jump</source>
+        <translation>跳转</translation>
+    </message>
+    <message>
+        <source>No recent jumps</source>
+        <translation>暂无跳转记录</translation>
+    </message>
+    <message>
+        <source>Press ↓ to preview a recent jump</source>
+        <translation>按 ↓ 预览最近的跳转位置</translation>
+    </message>
+    <message>
+        <source>No destination found</source>
+        <translation>未找到跳转目标</translation>
+    </message>
+    <message>
         <source>Jump anywhere</source>
         <translation>跳转到任意位置</translation>
     </message>

@@ -163,6 +163,7 @@ public:
               QWidget *parent = nullptr);
   ChooserModel &model() { return *model_; }
   QTreeView *table() const { return table_; }
+  QLineEdit *filterEditor() const { return filter_; }
   std::optional<Address> currentAddress() const;
   /// The current row's item for cross references (referenceAddressAt).
   std::optional<Address> referenceTarget() const;

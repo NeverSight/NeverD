@@ -1252,6 +1252,17 @@ replacement and deletion with Cancel as the default.
   responses before the typing delay, including on clear. Check ↓ then ↑,
   both arrival orders of name and preview replies, and a saved jump.
   A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
+  With no history or name matches, hide the unused list and give the
+  preview its width. Distinguish an empty history, a miss, and a resolved
+  expression without suggestions. Keep the user's divider position when
+  the list returns. Keep the input an expression editor, not a list filter.
+- The five Jump dialogs share a destination in the button row. Use the
+  command glyph and a selectable address in the code font, left to right
+  even in Arabic. Leave it out until an address is known. In the function,
+  name, entry and segment pickers, the address and **Jump** must follow
+  the same row. Editing a filter invalidates both before the next results
+  arrive. Try Return on the old row during the delay, a miss, clearing the
+  filter and navigating by keyboard. Do not give segments a filter.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when

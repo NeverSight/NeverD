@@ -16,6 +16,18 @@ class AddressSpace;
 class ListingView;
 class Session;
 
+/// A resolved jump destination, shared by the expression and list dialogs.
+/// The address stays readable even when its column no longer fits.
+class JumpTarget final : public QWidget {
+public:
+  JumpTarget(const QIcon &icon, int bitness, QWidget *parent);
+  void setAddress(std::optional<Address> address);
+
+private:
+  QLabel *label_;
+  int digits_;
+};
+
 /// "Jump anywhere": an address, expression or name with live name matches,
 /// the recent jump history and a preview of the place Enter goes to.
 class JumpDialog final : public QDialog {
@@ -37,6 +49,7 @@ private:
   QString destination() const;
   /// Show where Enter goes: the chosen match, else the typed expression.
   void updatePreview();
+  void updatePanes();
   void accept() override;
   Session &session_;
   QLineEdit *input_;
@@ -44,6 +57,8 @@ private:
   QLabel *hint_;
   ListingView *preview_;
   QLabel *previewHint_;
+  JumpTarget *target_;
+  bool namesPending_ = false;
   bool unresolved_ = false;
   std::optional<Address> here_;
   QTimer debounce_;
