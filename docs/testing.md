@@ -16378,6 +16378,10 @@ destroys the original explorer and compares every lift against an uncached
 read, including a third immediate with the same key. A budgeted read leaves
 the table unallocated. `WritesTheSameTextForAnyNumberOfWorkers` also visits
 colliding encodings with one, three and eight workers.
+`SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness` destroys the
+reader and its table handle before replaying the walk. Repeated scalar
+instructions share storage, have separate evaluation bits and match the
+uncached operations at their own addresses.
 `PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
 selects only the indicated bytes in a table of indices, even when the
 targets are in reverse order. A path around the guard keeps a runtime

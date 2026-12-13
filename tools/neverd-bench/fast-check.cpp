@@ -495,7 +495,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
     for (const WalkOp &Walked : Function.Ops[Insn]) {
-      const LowOp Op = Walked.expand();
+      const LowOp Op = Function.Ops.expand(Insn, Walked);
       switch (Op.Opcode) {
       case NdOp::INTRINSIC:
         // A check the route leaves out for this machine: the emulator

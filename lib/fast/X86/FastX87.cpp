@@ -295,11 +295,13 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       if (Named)
         if (const unsigned By =
                 ((EmptyTop - Holds) - Insn.StackIn) & (StackRegisters - 1)) {
-          for (WalkOp &Op : Function.Ops[Insn]) {
-            shift(Op.Output, By);
-            for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
-              shift(Op.Inputs[Input], By);
-          }
+          // Shared scalar lifts never name an x87 register.
+          if (!Insn.Template)
+            for (WalkOp &Op : Function.Ops.edit(Insn)) {
+              shift(Op.Output, By);
+              for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
+                shift(Op.Inputs[Input], By);
+            }
           Insn.StackIn = (Insn.StackIn + By) & (StackRegisters - 1);
           Insn.StackOut = (Insn.StackOut + By) & (StackRegisters - 1);
         }
