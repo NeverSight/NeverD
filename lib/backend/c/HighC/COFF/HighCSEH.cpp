@@ -9,6 +9,8 @@
 
 #include "../HighCWriter.h"
 
+#include "neverd/ir/TargetRegInfo.h"
+
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -61,6 +63,27 @@ std::string HighCWriter::sehFilterName(const HighEHClause &Clause) {
       (kAutoFuncPrefix + llvm::utohexstr(Clause.FilterOrActionVA)).str());
 }
 
+// On Windows ARM the dispatcher passes the parent entry SP in r1.
+// Require a real frame and the filter's recovered register layout. A
+// separate local for each slot would lose the offsets the filter reads.
+bool HighCWriter::sehFilterTakesEntrySP(const HighEHClause &Clause) const {
+  if (Opts.TheArch != Arch::ARM || Opts.Format != BinaryFormat::COFF ||
+      !CurrentFunc ||
+      (CurrentFunc->FrameSize <= 0 && CurrentFunc->FrameHeadroom <= 0) ||
+      Clause.Kind != HighEHClauseKind::SEHExcept || Clause.FilterValue ||
+      !Clause.FilterOrActionVA)
+    return false;
+  const auto It = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
+  if (It == DefinedFunctionsByAddress.end() || !It->second)
+    return false;
+  const auto &Filter = *It->second;
+  const auto Regs =
+      getTargetRegInfo(Opts.TheArch).integerParamRegs(Opts.Format);
+  return Filter.Params.size() == 2 && emittedParamCount(Filter) == 2 &&
+         Filter.Params[0].RegOff == Regs[0] &&
+         Filter.Params[1].RegOff == Regs[1];
+}
+
 std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
   const std::string Name = sehFilterName(Clause);
   const auto Found = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
@@ -69,15 +92,23 @@ std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
   // The dispatcher passes a filter the exception pointers and the
   // establisher frame. A filter of the unit takes what it reads of them, and
   // its call passes what its definition takes, as the LLVM C writer's does:
-  // none, or the pointers, converted as any argument of that parameter is.
-  // The C keeps no frame where the machine's establisher frame points, so a
-  // filter that also reads the frame gets the unknown value the writer gives
-  // an argument a call does not pass.
+  // pass the frame only when the source storage represents it.
   std::vector<ExprPtr> Arguments;
   if (emittedParamCount(*Found->second) != 0) {
     ExprPtr Pointers = HighExpr::makeCall("GetExceptionInformation", 0, {});
     Pointers->Type = NdType::makePtr();
     Arguments.push_back(std::move(Pointers));
+  }
+  if (FrameStorageActive && sehFilterTakesEntrySP(Clause)) {
+    const auto &TRI = getTargetRegInfo(Opts.TheArch);
+    MedVar SP;
+    SP.Kind = MedVar::Reg;
+    SP.TheArch = Opts.TheArch;
+    SP.RegOff = TRI.StackPointer;
+    SP.Size = TRI.PointerSize;
+    SP.SSAVer = 0;
+    SP.RenameTag = -1;
+    Arguments.push_back(HighExpr::makeVar(SP, NdType::makeInt(SP.Size, false)));
   }
   ExprPtr Call =
       HighExpr::makeCall(Name, Clause.FilterOrActionVA, std::move(Arguments));

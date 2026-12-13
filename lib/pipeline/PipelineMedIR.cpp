@@ -41,6 +41,7 @@
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -1268,6 +1269,7 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       Call->Args[Position] = MedVar::makeConst(
           0, Call->Args[Position].Size, ConstantAddressProvenance::Scalar);
   }
+  med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
   if (!HasCallerBatch)
     return;
   // What preparation reads of each callee it may follow: kept with the
@@ -2402,6 +2404,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   }
   omitRefusedFunctions(Result, Refused);
 
+  if (medStackProjection(Opts) == MedStackProjection::Source)
+    med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Result.MedFuncs);
   recordMedIRVerification(Result, "pipeline-med-final");
 
   [[maybe_unused]] auto Elapsed =

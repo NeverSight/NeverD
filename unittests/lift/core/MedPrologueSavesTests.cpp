@@ -12,12 +12,16 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExceptionEncoding.h"
+#include "neverd/loader/ExceptionPersonality.h"
+#include "neverd/loader/ExceptionWindowsEH.h"
 
 #include "llvm/ADT/StringExtras.h"
 
@@ -76,6 +80,209 @@ MedOp op(NdOp Opcode, MedVar Output, std::initializer_list<MedVar> Inputs) {
   for (const MedVar &Input : Inputs)
     Result.addInput(Input);
   return Result;
+}
+
+TEST(ARMSourceFrames, OnlyAUniqueProvenHandlerFrameBindsARegister) {
+  enum class Shape { Known, Missing, OtherOwner, Partial, Renamed, Unrelated };
+  for (Shape S : {Shape::Known, Shape::Missing, Shape::OtherOwner,
+                  Shape::Partial, Shape::Renamed, Shape::Unrelated}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Img;
+    Img.Arch = Arch::ARM;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits32;
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Parent = Funcs.front(), &Handler = Funcs.back();
+    Parent.Entry = 0x1000;
+    Handler.Entry = 0x2000;
+    ExceptionFunction EH;
+    EH.CodeRange = {Parent.Entry, Parent.Entry + 0x40};
+    SEHScopeRecord Scope;
+    Scope.Kind = SEHScopeKind::Filter;
+    Scope.GuardedRange = {Parent.Entry + 8, Parent.Entry + 16};
+    Scope.FilterOrFinallyVA = Handler.Entry;
+    if (S == Shape::Partial)
+      Scope.ParseStatus = ExceptionParseStatus::Partial;
+    EH.SEH.emplace().Scopes.push_back(Scope);
+    Img.ExceptionMetadata.Functions.push_back(EH);
+    if (S == Shape::OtherOwner) {
+      EH.CodeRange = {0x3000, 0x3040};
+      EH.SEH->Scopes.front().GuardedRange = {0x3008, 0x3010};
+      Img.ExceptionMetadata.Functions.push_back(EH);
+    }
+    if (S != Shape::Missing) {
+      auto &Frame = Parent.SEHFuncletRegisters[Handler.Entry][armreg::R7];
+      Frame.ValueKind = SEHFuncletRegisterValue::Kind::EntryStackOffset;
+      Frame.Offset = -100;
+    }
+    MedVar R7 = reg(7, armreg::R7, 0), R4 = reg(4, armreg::R4, 0);
+    R7.TheArch = R4.TheArch = Arch::ARM;
+    R7.Size = R4.Size = 4;
+    MedVar Out = R7;
+    if (S == Shape::Renamed)
+      Out.SSAVer = 1;
+    auto &Ops = Handler.Blocks.emplace_back().Ops;
+    Ops.push_back(op(NdOp::COPY, Out, {R7}));
+    Ops.push_back(op(NdOp::COPY, R4, {R4}));
+    Ops.push_back(op(NdOp::LOAD, temp(20), {Out}));
+    if (S == Shape::Unrelated)
+      Img.Format = BinaryFormat::ELF;
+    med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Funcs);
+    ASSERT_EQ(Ops.size(), 3u);
+    if (S != Shape::Known) {
+      EXPECT_TRUE(Handler.Params.empty());
+      EXPECT_EQ(Ops[0].Opcode, NdOp::COPY);
+      continue;
+    }
+    ASSERT_EQ(Handler.Params.size(), 2u);
+    EXPECT_EQ(Handler.Params[0].RegOff, armreg::R0);
+    EXPECT_EQ(Handler.Params[1].RegOff, armreg::R1);
+    EXPECT_EQ(Ops[0].Output, R4);
+    EXPECT_EQ(Ops[1].Opcode, NdOp::INT_SUB);
+    EXPECT_EQ(Ops[1].Output, R7);
+    ASSERT_EQ(Ops[1].NumInputs, 2u);
+    EXPECT_EQ(Ops[1].Inputs[0].RegOff, armreg::R1);
+    EXPECT_EQ(Ops[1].Inputs[1].ConstVal, 100u);
+    EXPECT_EQ(Ops[2].Inputs[0], R7);
+  }
+}
+
+TEST(ARMSourceFrames, NestedFinallyInheritsAnOuterRegisterNotItsOwnStack) {
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    BinaryImage Img;
+    Img.Arch = Arch::ARM;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits32;
+    std::vector<MedFunc> Funcs(3);
+    MedFunc &Parent = Funcs[0], &Outer = Funcs[1], &Inner = Funcs[2];
+    Parent.Entry = 0x1000;
+    Outer.Entry = 0x2000;
+    Inner.Entry = 0x3000;
+    auto AddScope = [&](va_t Owner, va_t Entry) {
+      ExceptionFunction EH;
+      EH.CodeRange = {Owner, Owner + 0x40};
+      SEHScopeRecord Scope;
+      Scope.Kind = SEHScopeKind::Finally;
+      Scope.GuardedRange = {Owner + 8, Owner + 16};
+      Scope.FilterOrFinallyVA = Entry;
+      EH.SEH.emplace().Scopes.push_back(Scope);
+      Img.ExceptionMetadata.Functions.push_back(EH);
+    };
+    AddScope(Parent.Entry, Outer.Entry);
+    AddScope(Outer.Entry, Inner.Entry);
+    if (Shared)
+      AddScope(0x4000, Inner.Entry);
+    using Kind = SEHFuncletRegisterValue::Kind;
+    auto &Frame = Parent.SEHFuncletRegisters[Outer.Entry][armreg::R7];
+    Frame.ValueKind = Kind::EntryStackOffset;
+    Frame.Offset = -100;
+    auto &Inherited = Outer.SEHFuncletRegisters[Inner.Entry][armreg::R7];
+    Inherited.ValueKind = Kind::EntryRegister;
+    Inherited.RegOff = armreg::R7;
+    MedVar R7 = reg(7, armreg::R7, 0);
+    R7.TheArch = Arch::ARM;
+    R7.Size = 4;
+    for (auto *Callback : {&Outer, &Inner}) {
+      auto &Ops = Callback->Blocks.emplace_back().Ops;
+      Ops.push_back(op(NdOp::COPY, R7, {R7}));
+      Ops.push_back(op(NdOp::LOAD, temp(20), {R7}));
+    }
+    med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Funcs);
+    med_calling_conv_detail::exposeARMHandlerInputs(Img, Funcs);
+    ASSERT_EQ(Outer.Params.size(), 2u);
+    EXPECT_EQ(Outer.Params[1].RegOff, armreg::R1);
+    EXPECT_EQ(Inherited.ValueKind, Kind::EntryArgument);
+    EXPECT_EQ(Inherited.RegOff, armreg::R1);
+    EXPECT_EQ(Inherited.Offset, -100);
+    if (Shared) {
+      EXPECT_TRUE(Inner.Params.empty());
+      continue;
+    }
+    ASSERT_EQ(Inner.Params.size(), 2u);
+    EXPECT_EQ(Inner.Params[0].RegOff, armreg::R0);
+    EXPECT_EQ(Inner.Params[1].RegOff, armreg::R7);
+    EXPECT_EQ(Inner.TypedParams[1].Name, "parent_R7");
+  }
+}
+
+TEST(ARMSourceFrames, OnlyRuntimeEntriesExposeTheParentRegistersTheyRead) {
+  enum class Shape {
+    Catch,
+    Cleanup,
+    OrdinaryCall,
+    Partial,
+    Unlisted,
+    Saved,
+    Unwind,
+    OtherDLL
+  };
+  for (Shape S :
+       {Shape::Catch, Shape::Cleanup, Shape::OrdinaryCall, Shape::Partial,
+        Shape::Unlisted, Shape::Saved, Shape::Unwind, Shape::OtherDLL}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Img;
+    Img.Arch = Arch::ARM;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits32;
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Handler = Funcs.back();
+    Handler.Entry = 0x2000;
+    ExceptionFunction EH;
+    EH.CodeRange = {0x1000, 0x1040};
+    EH.Personality = ExceptionPersonality::CxxFrameHandler3;
+    auto &Info = EH.Cxx.emplace();
+    if (S == Shape::Cleanup) {
+      auto &Action = Info.UnwindMap.emplace_back();
+      Action.Kind = CxxUnwindAction::ActionKind::Direct;
+      Action.ActionVA = Handler.Entry;
+    } else if (S == Shape::Unwind || S == Shape::OtherDLL) {
+      auto &Packed = Handler.ExceptionMetadata.emplace();
+      Packed.CodeRange = {Handler.Entry, Handler.Entry + 0x20};
+      Packed.Encoding = ExceptionEncoding::ARM32Packed;
+      auto &Stub = Img.Imports.emplace_back();
+      Stub.Name = "__jump_unwind";
+      Stub.Module = S == Shape::Unwind ? "VCRUNTIME140.dll" : "app.dll";
+      Stub.IATAddr = 0x5000;
+      Img.Mode = InstructionMode::Thumb;
+      auto &Code = Img.Segments.emplace_back();
+      Code.VA = 0x4500;
+      Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Code.Data.resize(12);
+      Code.Size = Code.FileSz = Code.Data.size();
+      Img.ImportStubIndices.emplace(Code.VA, 0);
+      ASSERT_NE(Img.findImportStubAt(Code.VA), nullptr);
+      Handler.CallInfos.emplace_back().TargetAddr = Code.VA;
+    } else if (S != Shape::Unlisted) {
+      Info.TryBlocks.emplace_back().Handlers.emplace_back().HandlerVA =
+          Handler.Entry;
+    }
+    if (S == Shape::Partial)
+      EH.ParseStatus = ExceptionParseStatus::Partial;
+    Img.ExceptionMetadata.Functions.push_back(EH);
+    if (S == Shape::OrdinaryCall)
+      Funcs.front().Blocks.emplace_back().Ops.push_back(
+          op(NdOp::CALL, none(), {MedVar::makeConst(Handler.Entry, 4)}));
+    MedVar R7 = reg(7, armreg::R7, 0);
+    R7.TheArch = Arch::ARM;
+    R7.Size = 4;
+    auto &Ops = Handler.Blocks.emplace_back().Ops;
+    Ops.push_back(op(NdOp::COPY, R7, {R7}));
+    if (S == Shape::Saved)
+      Ops.push_back(op(NdOp::STORE, none(), {temp(20), R7}));
+    else
+      Ops.push_back(op(NdOp::LOAD, temp(20), {R7}));
+    med_calling_conv_detail::exposeARMHandlerInputs(Img, Funcs);
+    if (S != Shape::Catch && S != Shape::Cleanup && S != Shape::Unwind) {
+      EXPECT_TRUE(Handler.Params.empty());
+      continue;
+    }
+    ASSERT_EQ(Handler.Params.size(), 1u);
+    ASSERT_EQ(Handler.TypedParams.size(), 1u);
+    EXPECT_EQ(Handler.Params[0].RegOff, armreg::R7);
+    EXPECT_EQ(Handler.TypedParams[0].Name, "parent_R7");
+    EXPECT_EQ(Ops[0].Opcode, NdOp::COPY);
+  }
 }
 
 /// `push rbx; mov rbx, rcx; …; pop rbx; ret` in MedIR: the prologue saves the
