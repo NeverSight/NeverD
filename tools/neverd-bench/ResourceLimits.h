@@ -33,6 +33,13 @@ inline constexpr uint64_t kCheckCompactSpan = uint64_t{1} << 22;
 /// Extra index and pointer assignments only for unresolved memory trials.
 inline constexpr unsigned kCheckStackResidues = 2;
 inline constexpr unsigned kCheckIndexTrials = 4 * kCheckStackResidues;
+/// Less frequent index assignments need more trials per stack residue.
+inline constexpr unsigned kCheckSparseTrials = 2 * kCheckIndexTrials;
+inline constexpr uint64_t kCheckSparseMask = 7;
+inline constexpr uint64_t kCheckByteIndexMask = 127;
+inline constexpr uint64_t kCheckPointerAlignment = 64;
+/// Repeated nonzero bytes keep a 32-bit pointer below the first GiB.
+inline constexpr uint64_t kCheckFillMax = 63;
 /// Supplemental states initialize memory with stores before long blocks.
 inline constexpr uint16_t kCheckStoreEntries = 1024;
 /// Bound scalar expansion of one repeated transfer, including completion.

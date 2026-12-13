@@ -207,7 +207,12 @@ public:
     Indexed,
     ZeroIndex,
     Nearby,
-    Wide
+    Wide,
+    PackedPointers,
+    SparseIndex,
+    ByteIndex,
+    RepeatedByte,
+    WideIndex
   };
   /// Empty when every checked value agreed, otherwise why the block was
   /// skipped (Skip set) or what differed.
@@ -235,6 +240,25 @@ private:
       if (Bits & 1)
         return Layout == State::ZeroIndex ? 0 : (Bits >> 16) & kCheckIndexMask;
     }
+    // Try cache-line aligned bases with fewer index registers, byte
+    // offsets and full-width pointers. Only use the low range when it
+    // is disjoint from every input segment.
+    if (Layout == State::WideIndex || Layout == State::SparseIndex ||
+        Layout == State::ByteIndex || Layout == State::PackedPointers) {
+      if (Layout == State::SparseIndex && !(Bits & kCheckSparseMask))
+        return (Bits >> 4) & kCheckSparseMask;
+      if (Layout == State::ByteIndex && (Bits & 1))
+        return (Bits >> 4) & kCheckByteIndexMask;
+      if (Layout == State::WideIndex && (Bits & 1))
+        return (Bits >> 8) & kCheckIndexMask;
+      const uint64_t Base =
+          Compact
+              ? kCheckCompactSpan + Bits % kCheckCompactSpan
+              : kCheckArenaBase + kCheckPointerSpan + Bits % kCheckPointerSpan;
+      return Base & ~(kCheckPointerAlignment - 1);
+    }
+    if (Compact && Layout == State::RepeatedByte)
+      return UINT64_C(0x01010101) * (1 + Seed % kCheckFillMax);
     if (Compact && Layout == State::Nearby)
       return (4 * kCheckCompactSpan + Bits % kCheckNearbySpan) & ~uint64_t(63);
     if (Layout == State::Mixed && !(Bits & 3))
@@ -253,8 +277,13 @@ private:
   }
   uint8_t initialByte(uint64_t Address) const {
     if (Synthetic) {
-      const uint64_t Word = pointer(mix(Seed ^ (Address & ~uint64_t(7))));
-      return static_cast<uint8_t>(Word >> ((Address & 7) * 8));
+      // Exercise unaligned loads and arrays of 32-bit pointers as well
+      // as the naturally aligned 64-bit words used in ordinary trials.
+      if (Compact && Layout == State::RepeatedByte)
+        return static_cast<uint8_t>(pointer(0));
+      const uint64_t Mask = Layout == State::PackedPointers ? 3 : 7;
+      const uint64_t Word = pointer(mix(Seed ^ (Address & ~Mask)));
+      return static_cast<uint8_t>(Word >> ((Address & Mask) * 8));
     }
     return static_cast<uint8_t>(mix(Seed ^ Address ^ 0xABCDEF) >> 17);
   }
@@ -508,6 +537,25 @@ bool BlockCheck::calculate(const ValueNode &N) {
   }
   Calculator.reset();
   Calculator.clearSkips();
+  // An x64 scalar conversion can feed a later packed instruction through
+  // a pure FAST value. Evaluate one active lane with the same conversion
+  // used by the scalar state operation, leaving the live MXCSR untouched.
+  if (Image.Arch == Arch::X64 && N.Opcode == NdOp::FLOAT_FLOAT2FLOAT &&
+      Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+      ((Op.Inputs[0].Size == 4 && N.Size == 8) ||
+       (Op.Inputs[0].Size == 8 && N.Size == 4))) {
+    const uint16_t Control = makeX86FPConvertControl(
+        X86FPConvertKind::FloatToFloat, Op.Inputs[0].Size == 8, N.Size == 8,
+        false, false, X86FPRounding::MXCSR, 1);
+    LowOp Lane;
+    Lane.Opcode = NdOp::INTRINSIC;
+    Lane.Output = NdVar::tmp(CalculationResult, 16);
+    Lane.addInput(NdVar::cst(unsigned(Intrinsic::X86FPConvert), 2));
+    Lane.addInput(NdVar::cst(Control, 2));
+    Lane.addInput(NdVar::cst(Op.Inputs[0].Offset, 16));
+    Lane.addInput(NdVar::cst(1, 1));
+    return Calculator.step(Lane) && !Calculator.skips().any();
+  }
   for (unsigned I = 0; I < Op.NumInputs; ++I)
     if (!Inputs[I].empty())
       Calculator.setRegisterBytes(Op.Inputs[I].Offset, Inputs[I]);
@@ -729,9 +777,15 @@ bool BlockCheck::compareOperands(const LowOp &Op, const Statement &S,
       if (*Derived != *Held)
         Trouble = "a different scalar operand for an effect";
     } else {
-      const auto Derived = wide(Args[I]),
-                 Held = Emulator.getRegisterBytes(Var.Offset);
-      if (Var.isConst() || !Derived || !Held || Held->size() < Var.Size)
+      const auto Derived = wide(Args[I]);
+      std::optional<Bytes> Held;
+      if (Var.isConst()) {
+        // LowIR constants carry one word with zeros in the high bytes.
+        Held.emplace(Var.Size);
+        llvm::support::endian::write64le(Held->data(), Var.Offset);
+      } else
+        Held = Emulator.getRegisterBytes(Var.Offset);
+      if (!Derived || !Held || Held->size() < Var.Size)
         return false;
       if (llvm::ArrayRef<uint8_t>(*Held).take_front(Var.Size) !=
           llvm::ArrayRef<uint8_t>(*Derived))
@@ -1023,7 +1077,8 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   Layout = Kind;
   Initialize = Kind != State::Original && Kind != State::Aligned &&
                Kind != State::Compact;
-  Compact = (Kind == State::Compact || (Initialize && Kind != State::Wide)) &&
+  Compact = (Kind == State::Compact ||
+             (Initialize && Kind != State::Wide && Kind != State::WideIndex)) &&
             Image.Segments.back().VA == kCheckCompactBase;
   Trouble.clear();
   Seed = TheSeed;
@@ -1611,13 +1666,20 @@ int run() {
         uint64_t Trial = Trials;
         for (State Kind :
              {State::Aligned, State::Compact, State::Initialized, State::Mixed,
-              State::Indexed, State::ZeroIndex, State::Nearby, State::Wide}) {
+              State::Indexed, State::ZeroIndex, State::Nearby, State::Wide,
+              State::PackedPointers, State::SparseIndex, State::ByteIndex,
+              State::RepeatedByte, State::WideIndex}) {
           // A scaled index need not be another pointer. Vary its position
           // while keeping both sides of the comparison in the same state.
-          const bool Indices =
-              Kind == State::Indexed || Kind == State::ZeroIndex;
-          const unsigned Attempts =
-              Indices ? kCheckIndexTrials : kCheckStackResidues;
+          if ((Kind == State::PackedPointers || Kind == State::RepeatedByte) &&
+              Memory.Segments.back().VA != kCheckCompactBase)
+            continue;
+          unsigned Attempts = kCheckStackResidues;
+          if (Kind == State::Indexed || Kind == State::ZeroIndex)
+            Attempts = kCheckIndexTrials;
+          if (Kind == State::SparseIndex || Kind == State::ByteIndex ||
+              Kind == State::WideIndex)
+            Attempts = kCheckSparseTrials;
           for (unsigned I = 0; I < Attempts; ++I) {
             Attempt(*Extra, mix(Key ^ ++Trial) & ~uint64_t(1), Kind, I & 1);
             if (AnyChecked)

@@ -11,9 +11,8 @@ import tempfile
 import unittest
 
 
-def executable(code: bytes, writable: bool = False) -> bytes:
+def executable(code: bytes, writable: bool = False, base: int = 0x400000) -> bytes:
     """An executable entry with a separate optional zero-filled data page."""
-    base = 0x400000
     header = struct.pack(
         "<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 62, 1, base + 0x1000,
         64, 0, 0, 64, 56, 1 + writable, 0, 0, 0,
@@ -35,12 +34,12 @@ CHECKER = os.environ.get("NEVERD_FAST_CHECK") or shutil.which("neverd-fast-check
 
 @unittest.skipUnless(CHECKER, "set NEVERD_FAST_CHECK to the built checker")
 class FastCheckTests(unittest.TestCase):
-    def run_blocks(self, source, *options, writable=False):
+    def run_blocks(self, source, *options, writable=False, base=0x400000):
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / "block-fixture.elf"
-            image.write_bytes(executable(bytes.fromhex(source) + b"\xc3", writable))
+            image.write_bytes(executable(bytes.fromhex(source) + b"\xc3", writable, base))
             result = subprocess.run(
-                [CHECKER, "--only", "401000", "--trials", "2", *options, image],
+                [CHECKER, "--only", f"{base + 0x1000:x}", "--trials", "2", *options, image],
                 check=True, text=True, stdout=subprocess.PIPE,
             ).stdout
         self.assertIn("mismatching blocks 0", result)
@@ -82,6 +81,8 @@ class FastCheckTests(unittest.TestCase):
             "f0480fb10f 488b07",  # Compare-exchange, then reload.
             "488b07 f0480fb10f 488b07",  # Successful compare-exchange.
             "f30f1007 f30f584704 f30f1106",  # Scalar float add and store.
+            "f30f5ac0 0f5bc0",  # Widen one lane before a packed conversion.
+            "f20f5ac0 0f5bc0",  # Narrow one lane before a packed conversion.
             "0f2ec1 0f92c0 0fb6c0",  # Compare, then read carry.
             "0f2ec1 0f9ac0 0fb6c0",  # Compare, then read unordered parity.
             "0f2807 0f2906",  # Aligned vector load and store.
@@ -126,6 +127,17 @@ class FastCheckTests(unittest.TestCase):
         # Reading a byte first fixes its value for the rest of the trial.
         partial = "8a0d fa0f0000 488b05 f30f0000 488b00"
         self.assertIn("checked 0, skipped 1", self.check(partial, writable=True))
+
+    def test_adjacent_compact_pointers(self):
+        # Follow both halves of a single word as separate pointers.
+        code = "8b07 8b4f04 8b00 8b09"
+        high = 0x100400000
+        self.assertIn("checked 0, skipped 1", self.run_blocks(code, "--image-only", base=high))
+        result = self.run_blocks(code, base=high)
+        self.assertIn("checked with supplemental memory 1", result)
+        self.assertRegex(result, r"values compared [1-9]")
+        # A low image precludes adding the overlapping compact mapping.
+        self.assertIn("checked 0, skipped 1", self.check(code))
 
     def test_unmodeled_effects_are_visible(self):
         for code in [
