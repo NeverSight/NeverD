@@ -41,6 +41,7 @@
 #include "neverd/ir/med/X86/X86RegistrationSEHJump.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHLocalUnwind.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/Limits.h"
@@ -79,10 +80,10 @@ using EntrySpKey = std::tuple<uint8_t, int, int, uint64_t, uint16_t>;
 /// carry.  A kernel log level (KERN_SOH and its level) may lead the text.
 /// A raw image maps its text and data alike in one executable section;
 /// there the format is ASCII text alone.
-std::optional<size_t> formatIntegerArguments(const BinaryImage &Img,
-                                             va_t Address,
-                                             bool SingleWord = false,
-                                             bool PlainInitialText = false) {
+std::optional<size_t>
+formatIntegerArguments(const BinaryImage &Img, va_t Address,
+                       bool SingleWord = false, bool PlainInitialText = false,
+                       const RelocationSymbolIndex *KernelSymbols = nullptr) {
   const Segment *Seg = Img.getSegmentFor(Address);
   const Section *Sec = Img.getSectionFor(Address);
   const bool Raw = Img.Format == BinaryFormat::Raw;
@@ -96,6 +97,17 @@ std::optional<size_t> formatIntegerArguments(const BinaryImage &Img,
     // Early flat and EFI kernels map code and data together as RWX.
     // The paired linker bounds, not the mapping, prove the format extent.
     Limit = std::min(Limit, Kernel->ReadOnlyData.second - Address);
+  } else if (KernelSymbols && Sec && Sec->Name == ".rodata" &&
+             !Sec->isExecutable() && !Seg->isWritable()) {
+    // A writable .rodata in a read-only load also contains boot-writable
+    // objects. Only accept complete literals before the mutable interval.
+    if (Sec->isWritable()) {
+      const auto [Start, End] = KernelSymbols->kernelLogData();
+      if (Start != Sec->VA || Address >= End || End - Start > Sec->Size)
+        return std::nullopt;
+      Limit = std::min(Limit, End - Address);
+    }
+    Limit = std::min(Limit, Sec->Size - (Address - Sec->VA));
   } else if (PlainInitialText) {
     if (!Sec || !Sec->isWritable() || Sec->isExecutable())
       return std::nullopt;
@@ -129,8 +141,8 @@ std::optional<size_t> formatIntegerArguments(const BinaryImage &Img,
       return std::nullopt;
     Units.push_back(*Byte);
   }
-  if (Units.empty() ||
-      ((Kernel || SingleWord) && Img.hasBytePatchIn(Address, Units.size() + 1)))
+  if (Units.empty() || ((Kernel || SingleWord || KernelSymbols) &&
+                        Img.hasBytePatchIn(Address, Units.size() + 1)))
     return std::nullopt;
   // Writable storage is never evidence of a fixed arity. Only recognize
   // initial text with no directive to rule out a known required argument
@@ -2414,16 +2426,52 @@ void recoverCallAbi(
       // XMM arguments has no integer register argument).
       const bool IntRegArgsApply = RegArgsApply && !StackOnlyCall;
 
+      // An omitted i386 callee may have no signature. Keep the actual
+      // setup positions, not the entry self-copies found by the same
+      // scan. Restoring ECX from a saved copy after a call is real setup
+      // even when propagation names the original ECX again.
+      llvm::SmallVector<int, 3> RegparmSetup;
+      if (LocalRegparm && CalleeRegArgs < 0 &&
+          IntParamRegs == Convention->AlternateRegisterOrder)
+        RegparmSetup.assign(IntParamRegs.size(), -1);
+      bool OnlyDataSetup = false;
       if (IntRegArgsApply)
         for (int J = static_cast<int>(OI) - 1; J >= 0; --J) {
           auto &Prev = Blk.Ops[J];
           bool IsCall = endsCallArgumentSetup(Prev, /*RegistersOnly=*/true);
+          if (IsCall && LocalRegparm && Prev.Opcode == NdOp::INTRINSIC) {
+            if (x86LockedMemoryPreservesRegisters(Prev, TheArch))
+              IsCall = false;
+            // Across REP MOVS/STOS only seek EDX. Never reuse an old
+            // count or a fill value as a new argument.
+            else if (IntParamRegs == Convention->AlternateRegisterOrder &&
+                     i386RepPreservesDataRegister(Prev)) {
+              const int Count = regToIntArgIdx(x86reg::RCX);
+              // A lifted REP writes ECX through its auxiliary result.
+              // This is not a third argument assignment and cannot
+              // by itself prove a missing second argument.
+              if (!RegparmSetup.empty() && FoundMask[Count] &&
+                  llvm::is_contained(Prev.IntrinsicOutputs, Found[Count])) {
+                FoundMask[Count] = false;
+                Found[Count] = MedVar();
+                RegparmSetup[Count] = -1;
+              }
+              if (FoundMask[regToIntArgIdx(x86reg::RAX)] &&
+                  !FoundMask[regToIntArgIdx(x86reg::RDX)]) {
+                OnlyDataSetup = true;
+                IsCall = false;
+              }
+            }
+          }
           // A preceding call's return value lands in the result register, which
           // is also argument register 0 on these ABIs, so it is the reaching
           // definition for a following call's argument when nothing overwrites
           // it in between — the accumulator chain `acc = f(acc, i)`.  Record it
           // (only if the slot is still open) before stopping the backward scan.
-          if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0) {
+          if (OnlyDataSetup && IsCall)
+            break;
+          if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0 &&
+              (!OnlyDataSetup || Prev.Output.RegOff == x86reg::RDX)) {
             int ArgIdx = regToIntArgIdx(Prev.Output.RegOff);
             if (ArgIdx >= 0 && ArgIdx < MaxArgs && !FoundMask[ArgIdx]) {
               const MedVar Source =
@@ -2432,9 +2480,18 @@ void recoverCallAbi(
               const bool KeepsEntryValue = Source.Kind == MedVar::Reg &&
                                            Source.SSAVer == 0 &&
                                            Source.RegOff == Prev.Output.RegOff;
-              if (!(GoAssemblyFuncValueCall && KeepsEntryValue)) {
+              if (!RegparmSetup.empty() && !IsCall &&
+                  (!KeepsEntryValue ||
+                   (Prev.Opcode == NdOp::COPY && Prev.Addr != Func.Entry &&
+                    Prev.Output != Source)))
+                RegparmSetup[ArgIdx] = J;
+              if (!(GoAssemblyFuncValueCall && KeepsEntryValue) &&
+                  !(OnlyDataSetup && KeepsEntryValue &&
+                    Prev.Output == Source)) {
                 Found[ArgIdx] = Source;
                 FoundMask[ArgIdx] = true;
+                if (OnlyDataSetup)
+                  break;
               }
             }
           }
@@ -2652,6 +2709,7 @@ void recoverCallAbi(
       // its slot even though it sits "below" an already-found stack argument.
       bool HasStackArg = false;
       bool HasStackArgAtCallSP = false;
+      int FirstStackStore = -1;
       for (int J = static_cast<int>(OI) - 1;
            !NoStackParameters && J >= StoreScanStart; --J) {
         auto &Prev = Blk.Ops[J];
@@ -2668,8 +2726,11 @@ void recoverCallAbi(
             const int64_t FirstStackOff = CallLayout.CallStackBase;
             if (*Rel == FirstStackOff &&
                 !(Prev.Inputs[1].Kind == MedVar::Reg &&
-                  TRI.isFrameOrLinkReg(Prev.Inputs[1].RegOff)))
+                  TRI.isFrameOrLinkReg(Prev.Inputs[1].RegOff))) {
+              if (!HasStackArgAtCallSP)
+                FirstStackStore = J;
               HasStackArgAtCallSP = true;
+            }
           }
       }
       // A branch or EH boundary may split the setup from the call on any
@@ -3276,6 +3337,22 @@ void recoverCallAbi(
             FoundMask[K] = false;
             Found[K] = MedVar();
           }
+
+      // A wide i386 argument that does not fit the remaining register
+      // bank starts on the stack. In a mixed direct signature, a push
+      // of the unused register is then a stack operand, not an extra
+      // register argument which would displace the last stack word.
+      if (LocalRegparm && CalleeRegArgs > 0 && CalleeArgs > CalleeRegArgs &&
+          CalleeRegArgs < NumIntParamRegs && !OpenVariadicArity &&
+          IntParamRegs == Convention->AlternateRegisterOrder) {
+        for (int K = CalleeRegArgs; K < NumIntParamRegs; ++K) {
+          if (FoundMask[K] && Found[K].Kind == MedVar::Param &&
+              !PromotedBefore.count(Found[K].RegOff))
+            PromoteParams.erase(Found[K].RegOff);
+          FoundMask[K] = false;
+          Found[K] = MedVar();
+        }
+      }
 
       int FirstStackSlot = 0;
       for (int K = 0; K < MaxArgs; ++K) {
@@ -4888,15 +4965,30 @@ void recoverCallAbi(
           }
         }
       }
+      const bool KernelLog =
+          TheArch == Arch::X64 && Fmt == BinaryFormat::ELF && Img &&
+          !CI.IsIndirect && !IsDirectImport && !IsRelocExtern &&
+          !PatchedCallee && !HeaderVariadic && !PrototypeArguments &&
+          !Op.SourceCallHint &&
+          (CI.TargetName == "__warn_printk" || CI.TargetName == "_printk" ||
+           CI.TargetName == "panic") &&
+          isLinuxKernelTypeImage(*Img) && Img->isCodeAddress(CI.TargetAddr);
+      if (KernelLog) {
+        FormatPrefix = 1;
+        Printk = CI.TargetName == "_printk";
+      }
       const int Prefix = FormatPrefix ? FormatPrefix : CalleeRegArgs;
       if (IntRegArgsApply && (OpenVariadicArity || FormatPrefix) && Img &&
           Prefix > 0 && static_cast<size_t>(Prefix) < IntPart.size() &&
-          StackPart.empty() && FoundFP.empty() &&
+          (StackPart.empty() || KernelLog) && FoundFP.empty() &&
           IntPartSlots[Prefix - 1] == Prefix - 1) {
         std::optional<size_t> Keep;
         if (const auto Formats = constantsHeld(IntPart[Prefix - 1], DefSites)) {
           for (const uint64_t Format : *Formats) {
-            const auto Named = formatIntegerArguments(*Img, Format);
+            const auto Named =
+                formatIntegerArguments(*Img, Format, /*SingleWord=*/false,
+                                       /*PlainInitialText=*/false,
+                                       KernelLog ? RelocationSymbols : nullptr);
             if (!Named) {
               Keep.reset();
               break;
@@ -4931,6 +5023,17 @@ void recoverCallAbi(
           for (size_t I = *Keep; I < IntPart.size(); ++I)
             if (SetInBlock[IntPartSlots[I]])
               Keep = I + 1;
+        // The format consumes only register arguments. A callee's
+        // incidental stack reads are not additional varargs. Never drop a
+        // required word if a position is missing or the format is unknown.
+        if (KernelLog && Keep && *Keep <= IntPartSlots.size() &&
+            IntPartSlots[*Keep - 1] == static_cast<int>(*Keep - 1)) {
+          StackPart.clear();
+          StackPartOffsets.clear();
+          ZeroedRegArgs = std::min(ZeroedRegArgs, static_cast<int>(*Keep));
+        } else if (KernelLog) {
+          Keep.reset();
+        }
         if (Keep && *Keep < IntPart.size()) {
           for (size_t J = *Keep; J < IntPart.size(); ++J)
             if (IntPart[J].Kind == MedVar::Param &&
@@ -5034,6 +5137,82 @@ void recoverCallAbi(
             std::min(StackPart.size(), size_t(CalleeArgs) - IntPart.size()));
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
+      }
+      // i386 can move EDX:EAX to ECX:EDX or push an incoming word for
+      // a later stack argument. Bind the original entry identity, not the
+      // outgoing position. An unused register or a push around a call is
+      // not an argument: require a consumed slot or an explicit setup
+      // for a call without a summary.
+      if (LocalRegparm && EntryBlock && !Func.ExactRegisterParameters &&
+          !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
+          !Func.SkippedSSA && FoundFP.empty()) {
+        auto Forward = [&](MedVar V) {
+          if (V.Size != TRI.PointerSize)
+            return;
+          // MOVZX/MOVSX consume the low byte or half of the original
+          // parameter. Keep the conversion on the outgoing argument.
+          if (V.Kind == MedVar::Temp) {
+            const auto Ext = DefSites.find(V);
+            if (!Ext.Op || Ext.Ambiguous || Ext.Op->NumInputs != 1 ||
+                (Ext.Op->Opcode != NdOp::INT_ZEXT &&
+                 Ext.Op->Opcode != NdOp::INT_SEXT))
+              return;
+            V = Ext.Op->Inputs[0];
+            if (V.Size != 1 && V.Size != 2)
+              return;
+          }
+          if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
+              !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
+            return;
+          const auto Site = DefSites.find(V);
+          if (!Site.Op || Site.Ambiguous || Site.Block != EntryBlock ||
+              !med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff))
+            return;
+          // A subsequent slot may already have required a positional
+          // placeholder. Fill that hole instead of adding a second
+          // parameter or leaving the entry SSA identity unbound.
+          for (MedVar &P : Func.Params) {
+            if (P.RegOff == kNoParamReg)
+              break;
+            if (P.RegOff != V.RegOff)
+              continue;
+            if (P.Id < 0)
+              P.Id = V.Id;
+            return;
+          }
+          V.Kind = MedVar::Param;
+          PromoteParams.insert_or_assign(V.RegOff, V);
+          if (PromoteOrder.empty())
+            PromoteOrder.assign(Convention->AlternateRegisterOrder.begin(),
+                                Convention->AlternateRegisterOrder.end());
+        };
+        for (size_t I = 0; I < IntPart.size(); ++I) {
+          const int Slot = IntPartSlots[I];
+          if (Slot < CalleeRegArgs ||
+              (static_cast<size_t>(Slot) < RegparmSetup.size() &&
+               RegparmSetup[Slot] >= 0))
+            Forward(IntPart[I]);
+        }
+        if (CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs &&
+            IntPart.size() == static_cast<size_t>(CalleeRegArgs))
+          for (size_t I = 0;
+               I < StackPart.size() && I < size_t(CalleeArgs - CalleeRegArgs);
+               ++I)
+            Forward(StackPart[I]);
+        // A saved register pushed before setup may simply be popped
+        // back after the call. Require all three register assignments
+        // and an outgoing store after this word's register was reused.
+        if (!RegparmSetup.empty() && FirstStackStore >= 0 &&
+            !StackPart.empty() && IntPart.size() == RegparmSetup.size() &&
+            llvm::all_of(RegparmSetup, [](int J) { return J >= 0; })) {
+          const MedVar &V = StackPart.front();
+          if (V.Kind == MedVar::Reg && V.SSAVer == 0) {
+            const int Slot = regToIntArgIdx(V.RegOff);
+            if (Slot >= 0 && RegparmSetup[Slot] < FirstStackStore &&
+                Blk.Ops[FirstStackStore].Inputs[1] == V && IntPart[Slot] != V)
+              Forward(V);
+          }
+        }
       }
       // A fixed positional call with a proved, full integer register prefix
       // also has an unambiguous stack tail. Retain its observed byte offsets
@@ -5383,6 +5562,8 @@ void recoverCallAbi(
       if (auto It = PromoteParams.find(IntParamRegs[I]);
           It != PromoteParams.end()) {
         P.RegOff = It->second.RegOff;
+        if (KernelRegparm && It->second.Kind == MedVar::Param)
+          P.Id = It->second.Id;
         P.Size = It->second.Size > 0 ? It->second.Size
                                      : static_cast<uint16_t>(TRI.PointerSize);
       } else {

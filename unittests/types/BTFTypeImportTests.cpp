@@ -139,3 +139,39 @@ TEST(BTFTypeImport, InvalidOrAmbiguousInputPublishesNothing) {
   Reject(section({5, 0x0400ffff, 0}));
   Reject(section({0, 0x3f000000, 0}));
 }
+
+TEST(BTFTypeImport, OnlyUniqueScalarDefinitionsBindOperands) {
+  auto Data = section({
+      1,  0x01000000, 4, 0x01000020,          // 1 int
+      0,  0x02000000, 1,                      // 2 pointer
+      5,  0x08000000, 1,                      // 3 typedef
+      0,  0x0d000002, 0, 0,          2, 0, 3, // 4 void(pointer, typedef)
+      5,  0x0c000001, 4,                      // 5 global
+      10, 0x0c000002, 4,                      // 6 external
+      15, 0x0c000001, 4,                      // 7 ambiguous
+      15, 0x0c000001, 4,                      // 8
+      0,  0x0d000002, 1, 0,          2, 0, 0, // 9 variadic
+      21, 0x0c000001, 9,
+  });
+  unsigned Visits = 0;
+  auto Visit = [&](llvm::StringRef Name, llvm::ArrayRef<uint16_t> Widths,
+                   bool Variadic) {
+    ++Visits;
+    if (Variadic) {
+      EXPECT_EQ(Name, "count");
+      EXPECT_EQ(Widths.vec(), (std::vector<uint16_t>{8}));
+    } else {
+      EXPECT_EQ(Name, "node");
+      EXPECT_EQ(Widths.vec(), (std::vector<uint16_t>{8, 4}));
+    }
+  };
+  auto Error = visitBTFIntegerFunctions(Data, 8, Visit);
+  ASSERT_FALSE(Error) << llvm::toString(std::move(Error));
+  EXPECT_EQ(Visits, 2u);
+  // A bad type reference at the end invalidates the whole stream.
+  llvm::support::endian::write32le(Data.data() + 24 + 38 * 4, 999);
+  Error = visitBTFIntegerFunctions(Data, 8, Visit);
+  EXPECT_TRUE(bool(Error));
+  llvm::consumeError(std::move(Error));
+  EXPECT_EQ(Visits, 2u);
+}

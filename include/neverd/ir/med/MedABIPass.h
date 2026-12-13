@@ -161,10 +161,15 @@ public:
   /// a symbol; null for none.
   const RelocationEntry *at(va_t Address) const;
 
+  /// Immutable string prefix of a linked kernel's mixed .rodata section,
+  /// established by its linker symbols. Never includes __ro_after_init.
+  std::pair<va_t, va_t> kernelLogData() const;
+
 private:
   const BinaryImage &Img;
   /// Each such relocation's address and position, in order.
   mutable std::optional<std::vector<std::pair<va_t, size_t>>> Named;
+  mutable std::optional<std::pair<va_t, va_t>> LogData;
 };
 
 /// The most integer register arguments each direct callee nothing describes

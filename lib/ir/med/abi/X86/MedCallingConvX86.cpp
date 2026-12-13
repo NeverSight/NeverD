@@ -1443,7 +1443,12 @@ void dropReservingPushes(MedFunc &Func) {
   llvm::SmallVector<uint64_t, 2> Registers;
   for (size_t I = 0; I < Entry.Ops.size(); ++I) {
     const MedOp &Op = Entry.Ops[I];
-    if (Op.Opcode == NdOp::COPY ||
+    // An authenticated returning entry probe precedes the prologue.
+    // Only walk past it when looking for a reservation, never when
+    // proving that the reserved bytes are unobserved after the push.
+    if ((Op.Addr == Func.Entry && Op.Opcode == NdOp::CALL &&
+         Op.PreservesCallerSaved && !Op.Output.Size) ||
+        Op.Opcode == NdOp::COPY ||
         (Op.Opcode == NdOp::INT_SUB && Op.Output.Kind == MedVar::Reg &&
          Op.Output.RegOff == TRI.StackPointer))
       continue;

@@ -4705,6 +4705,16 @@ typedefs. Named recursion stays a reference, anonymous definitions stay
 inline. Sizes and member bit offsets come from BTF, not from the host ABI.
 Keep distinct layouts with colliding names separate and report conflicts.
 The API's `btf` origin distinguishes these records from header defaults.
+The x86-64 kernel call solver also uses this table index, without building
+the local type library. Only a unique BTF definition with one unambiguous
+ELF function binding can supply a fixed, register-only scalar signature.
+Legacy producers may mark every definition static. Reject external
+declarations, aggregates, variadic tails, patched images and conflicting
+names. An empty parameter list can be an assembly placeholder, not a
+zero-arity proof. A BTF ellipsis is not an imported variadic header.
+A kernel log call needs a complete constant format to bound its operands.
+For mixed-permission read-only data, the terminating byte must precede
+the linker-proved start of the boot-writable interval.
 Kernel headers follow the target's data model and never imply user-space
 libc prototypes. A kernel without native type data still has common list,
 tree, time and reference-count types. Do not fill configuration-dependent
@@ -17807,13 +17817,48 @@ of an earlier call's return address.
 
 On linked i386 Linux, keep the positions of EAX, EDX and ECX when a
 register argument is unused. Saves and partial-write scratch are not
-evidence of an argument. A direct entry call whose mapped target is a
-bare RET keeps its arguments intact and remains in the source as a call.
+evidence of an argument. A recovered call operand that is an entry
+self-copy still names its original parameter, even when EDX:EAX has
+moved to ECX:EDX, a low lane was extended or the operand was pushed.
+Without a callee summary, distinguish an explicit reload from the entry
+self-copy. A pushed input needs a complete register setup and a store
+to the first outgoing slot after another value took that register. The
+opposite order can be a save around a call. Count promoted registers
+in addition to any stack words already numbered during the first pass.
+A mixed register/stack prefix takes precedence over an incidental
+register read when the next wide argument starts on the stack.
+
+A locked memory operation can preserve a local register assignment,
+not an outgoing stack slot. REP MOVS/STOS preserve EDX. After a fresh
+accumulator assignment, continue the setup scan across the transfer
+for EDX only. Neither the old count nor the count writeback of the REP
+itself establishes a third parameter on an unsummarized call.
+
+A direct x86 or x86-64 entry call whose mapped
+target is a bare RET or one direct near jump to a bare RET keeps its
+arguments intact and remains in the source as a call.
 Neither a name alone nor a patched body grants that preservation. When
 the entry block cannot be re-entered, a call before its first private
 spill does not overwrite that later save. An actual read of the pushed PC,
 a loop back to the call, or a pre-existing spill still needs the ordinary
 return-slot proof.
+
+In a realigned i386 frame, prove private pushes relative to the single
+authenticated alignment definition. Never add those offsets to entry
+SP: the discarded bits are not known. A read of the saved bytes in the
+body, an escaping address into the slot, or a conflicting route from
+unaligned SP prevents that proof. PUSHF can take a call-clobbered bit
+from its native status image when every reaching value is machine-held.
+A computed flag on even one incoming edge prevents that substitution.
+
+A split i386 kernel continuation can use its parent's frame. A load at
+a proven negative offset from incoming EBP identifies a machine input,
+not a platform C parameter. Keep the reaching frame definition across
+direct tail transfers. A loop header can take the value from its entry
+preheader. Neither an ordinary push of EBP, a pop after resetting ESP,
+nor a load relative to a new frame establishes such a read. A restore
+from the incoming frame still distinguishes a continuation's sparse
+register set from an ordinary positional regparm prefix.
 
 A mapped direct callee outside the selection still uses the register
 layout of the kernel, not the stack-only layout of an imported routine

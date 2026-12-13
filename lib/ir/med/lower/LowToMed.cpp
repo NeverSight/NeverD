@@ -84,6 +84,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -396,7 +397,7 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
 }
 
 namespace {
-/// i386 Linux can enter through a profiling call to a bare RET. Prove
+/// Linux x86 entry profiling can call a bare RET or a JMP to a RET. Prove
 /// the effect from the mapped target, not its name: a patched hook or
 /// even a RET with stack adjustment has a different contract. The call
 /// itself, including its source identity, stays in both routes.
@@ -409,8 +410,28 @@ bool isReturningEntryProbe(const BinaryImage &Image, const LowOp &Low,
     return false;
   const va_t Target = Low.Inputs[0].Offset;
   const auto *Code = Image.readVA(Target, 1);
-  return Code && *Code == 0xc3 && Image.isCodeAddress(Target) &&
-         isLinuxKernelTypeImage(Image);
+  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
+      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
+    return false;
+  if (*Code == 0xc3)
+    return Image.isCodeAddress(Target);
+  // A return thunk is reached by one direct jump. Follow neither a call
+  // (which writes another return PC) nor a relocation without linked bytes.
+  const size_t Length = getDirectBranchLength(Image.Arch);
+  const auto *Bytes = Image.readVA(Target, Length);
+  if (!Bytes || !Image.isCodeRange(Target, Length) ||
+      Image.hasBytePatchIn(Target, Length))
+    return false;
+  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
+                                       Target, {.Jumps = true});
+  if (!Jump)
+    return false;
+  const auto Destination = Jump->target();
+  if (!Destination || !Image.isCodeAddress(*Destination) ||
+      Image.hasBytePatchIn(*Destination, 1))
+    return false;
+  const auto *Thunk = Image.readVA(*Destination, 1);
+  return Thunk && *Thunk == 0xc3;
 }
 
 /// A function whose first instruction is also a loop header enters a block
@@ -2269,7 +2290,7 @@ MedFunc LowToMedConverter::convertFunction(
             std::binary_search(Image->DynInfo.SecurityCookieCheckVAs.begin(),
                                Image->DynInfo.SecurityCookieCheckVAs.end(),
                                LOp.Inputs[0].Offset)));
-      const bool EntryProbe = TheArch == Arch::X86 &&
+      const bool EntryProbe = (TheArch == Arch::X86 || TheArch == Arch::X64) &&
                               Fmt == BinaryFormat::ELF && Image &&
                               LOp.Addr == Low.Entry && !TailCall &&
                               isReturningEntryProbe(*Image, LOp, MOp);

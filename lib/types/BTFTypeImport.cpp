@@ -11,6 +11,8 @@
 #include "neverd/types/LocalTypes.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
@@ -138,18 +140,12 @@ std::optional<Builtin> integer(unsigned Size, bool Signed,
   }
 }
 
-class Reader {
+class TableIndex {
+protected:
   const Table &Input;
-  TypeLibrary &Library;
-  BTFTypeImportStats Stats;
   // BTF IDs are dense; zero denotes void. Only named declarations need a
   // name index. Anonymous records and function types are shared by ID.
   std::vector<Entry> Types{{}};
-  std::vector<TypeExprRef> Cache;
-  std::vector<uint8_t> Active;
-  llvm::StringMap<uint32_t> Names;
-  std::vector<LocalType> Declarations;
-  std::vector<uint32_t> IDs;
   size_t NameBytes = limits::types::kBTFMaxNameBytes;
   bool Failed = false;
 
@@ -239,6 +235,87 @@ class Reader {
       return Ref(T.Value);
     }
   }
+
+  uint8_t scalarBytes(uint32_t ID, unsigned PointerBytes) const {
+    for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
+      const Entry &T = Types[ID];
+      switch (T.Kind) {
+      case BTF_KIND_CONST:
+      case BTF_KIND_VOLATILE:
+      case BTF_KIND_RESTRICT:
+      case BTF_KIND_TYPEDEF:
+      case BTF_KIND_TYPE_TAG:
+        ID = T.Value;
+        continue;
+      case BTF_KIND_PTR:
+        return PointerBytes;
+      case BTF_KIND_INT:
+      case BTF_KIND_ENUM:
+      case BTF_KIND_ENUM64:
+        return T.Value <= 8 ? T.Value : 0;
+      default:
+        return 0;
+      }
+    }
+    return 0;
+  }
+
+public:
+  explicit TableIndex(const Table &Input) : Input(Input) {}
+
+  llvm::Error visitIntegerFunctions(unsigned PointerBytes,
+                                    BTFIntegerFunctionVisitor Visit) {
+    if (!index())
+      return llvm::createStringError("invalid or oversized BTF type stream");
+    llvm::DenseMap<llvm::StringRef, const Entry *> Functions;
+    for (uint32_t I = 1; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (!valid(T))
+        return llvm::createStringError("invalid BTF type %u (kind %u)", I,
+                                       unsigned(T.Kind));
+      if (T.Kind == BTF_KIND_FUNC && !T.Name.empty()) {
+        auto [It, Added] = Functions.try_emplace(T.Name, &T);
+        if (!Added)
+          It->second = nullptr;
+      }
+    }
+    llvm::SmallVector<uint16_t, 8> Widths;
+    for (const auto &[Name, F] : Functions) {
+      // Older producers encode all definitions as FUNC_STATIC. The ELF
+      // owner must also require a unique binding before using a signature.
+      if (!F || (F->Count != FUNC_GLOBAL && F->Count != FUNC_STATIC) || F->Flag)
+        continue;
+      const auto &Proto = Types[F->Value];
+      // A returned record could insert an implicit result pointer.
+      if (Proto.Flag ||
+          (Proto.Value && !scalarBytes(Proto.Value, PointerBytes)))
+        continue;
+      Widths.clear();
+      const bool Variadic =
+          Proto.Count && !Proto.word((Proto.Count - 1) * BTFParamSize + 4);
+      const unsigned Fixed = Proto.Count - unsigned(Variadic);
+      for (unsigned I = 0; I < Fixed; ++I) {
+        const auto Bytes =
+            scalarBytes(Proto.word(I * BTFParamSize + 4), PointerBytes);
+        if (!Bytes)
+          break;
+        Widths.push_back(Bytes);
+      }
+      if (Widths.size() == Fixed && (!Variadic || Fixed))
+        Visit(Name, Widths, Variadic);
+    }
+    return llvm::Error::success();
+  }
+};
+
+class Reader : private TableIndex {
+  TypeLibrary &Library;
+  BTFTypeImportStats Stats;
+  std::vector<TypeExprRef> Cache;
+  std::vector<uint8_t> Active;
+  llvm::StringMap<uint32_t> Names;
+  std::vector<LocalType> Declarations;
+  std::vector<uint32_t> IDs;
 
   void declare(uint32_t ID, TypeKind Kind) {
     const Entry &T = Types[ID];
@@ -447,7 +524,7 @@ class Reader {
 
 public:
   Reader(const Table &Input, TypeLibrary &Library)
-      : Input(Input), Library(Library) {}
+      : TableIndex(Input), Library(Library) {}
 
   llvm::Expected<BTFTypeImportStats> run() {
     if (!index())
@@ -523,6 +600,14 @@ public:
 };
 
 } // namespace
+
+llvm::Error visitBTFIntegerFunctions(Bytes Data, unsigned PointerBytes,
+                                     BTFIntegerFunctionVisitor Visit) {
+  const auto Input = tableAt(Data);
+  if (!Input || (PointerBytes != 4 && PointerBytes != 8))
+    return llvm::createStringError("invalid .BTF header or pointer width");
+  return TableIndex(*Input).visitIntegerFunctions(PointerBytes, Visit);
+}
 
 llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
                                                   bool FlatImage) {
