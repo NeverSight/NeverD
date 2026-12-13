@@ -3058,7 +3058,7 @@ dispatch:
   }
 }
 
-TEST_F(ELFARM32ModeTest, BoundedThumbWordsAndUnguardedARMDisplacements) {
+TEST_F(ELFARM32ModeTest, BoundedThumbWordsAndUnguardedInlineDisplacements) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
   const auto Assembly = tmpFile("dispatch.s");
@@ -3098,6 +3098,43 @@ guarded:
   bx lr
 .size guarded, .-guarded
 .p2align 2
+.globl halfwords
+.type halfwords,%function
+.thumb_func
+halfwords:
+  tbh [pc, r0, lsl #1]
+.Lhalf:
+  .hword (.Lsmall - .Lhalf) / 2
+  .hword (.Llarge - .Lhalf) / 2
+  .hword (.Lsmall - .Lhalf) / 2
+.Lsmall:
+  movw r0, #1234
+  bx lr
+.Llarge:
+  movs r0, #42
+  bx lr
+.size halfwords, .-halfwords
+.p2align 2
+  nop
+.globl bytes
+.type bytes,%function
+.thumb_func
+bytes:
+  tbb [pc, r0]
+.Lbytes:
+  .byte (.Lone - .Lbytes) / 2
+  .byte (.Ltwo - .Lbytes) / 2
+.Lone:
+  movs r0, #1
+  bx lr
+  .rept 130
+    nop
+  .endr
+.Ltwo:
+  movs r0, #2
+  bx lr
+.size bytes, .-bytes
+.p2align 2
 .arm
 .globl unguarded
 .type unguarded,%function
@@ -3131,7 +3168,12 @@ unguarded:
   Decoder Dec;
   ASSERT_TRUE(Dec.init(*Image));
   va_t Thumb = InvalidVA, Arm = InvalidVA;
+  va_t Halfwords = InvalidVA, Bytes = InvalidVA;
   for (const auto &Exp : Image->Exports) {
+    if (Exp.Name == "halfwords")
+      Halfwords = clearThumbBit(Exp.Addr);
+    if (Exp.Name == "bytes")
+      Bytes = clearThumbBit(Exp.Addr);
     if (Exp.Name == "guarded")
       Thumb = clearThumbBit(Exp.Addr);
     if (Exp.Name == "unguarded")
@@ -3154,6 +3196,43 @@ unguarded:
   EXPECT_EQ(Dispatch.Targets.size(), 2u);
   EXPECT_TRUE(Dispatch.MutatedUnsafe);
   EXPECT_TRUE(Unguarded.UnsafeIndirectBranchAddresses.count(Arm + 8));
+
+  ASSERT_NE(Halfwords, InvalidVA);
+  ASSERT_NE(Bytes, InvalidVA);
+  auto CheckThumb = [&](va_t Entry, uint16_t Width,
+                        const std::vector<int64_t> &Cases) {
+    const auto F = CFGBuilder().build(*Image, Dec, Entry);
+    EXPECT_TRUE(F.JumpTables.empty());
+    ASSERT_EQ(F.ValueDispatches.size(), 1u);
+    const auto &D = F.ValueDispatches.front();
+    EXPECT_EQ(D.SlotTableInCode, Entry + 4);
+    EXPECT_EQ(D.CaseLabels, Cases);
+    ASSERT_EQ(D.Targets.size(), Cases.size());
+    for (size_t I = 0; I < Cases.size(); ++I)
+      EXPECT_EQ(D.Targets[I], Entry + 4 + 2 * Cases[I]);
+    ASSERT_EQ(D.SelectorUseRefs.size(), 1u);
+    EXPECT_EQ(D.SelectorUseRefs.front().ExpectedSize, Width);
+    EXPECT_EQ(D.SelectorUseRefs.front().ExpectedOpcode, NdOp::LOAD);
+    EXPECT_TRUE(D.MutatedUnsafe);
+    EXPECT_TRUE(F.UnsafeIndirectBranchAddresses.count(Entry));
+  };
+  CheckThumb(Halfwords, 2, {3, 6});
+  // The instruction starts on a halfword, and the second byte has bit 7 set.
+  ASSERT_EQ(Bytes % 4, 2u);
+  CheckThumb(Bytes, 1, {1, 133});
+
+  Image->RelDataPtrRelocSlots.insert(Halfwords + 5);
+  EXPECT_TRUE(
+      CFGBuilder().build(*Image, Dec, Halfwords).ValueDispatches.empty());
+  Image->RelDataPtrRelocSlots.erase(Halfwords + 5);
+
+  // The last slot names the second half of MOVW. Reject the whole table,
+  // including the two well-formed slots before it.
+  const uint8_t Interior = 4;
+  ASSERT_TRUE(Image->writeVA(Halfwords + 8, &Interior, sizeof(Interior)));
+  const auto Broken = CFGBuilder().build(*Image, Dec, Halfwords);
+  EXPECT_TRUE(Broken.JumpTables.empty());
+  EXPECT_TRUE(Broken.ValueDispatches.empty());
 }
 
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {
