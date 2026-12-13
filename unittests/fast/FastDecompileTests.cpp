@@ -4527,6 +4527,30 @@ TEST(FastDecompile, PartialListingContinuesPastAnUnliftedScalar) {
       << Walk;
 }
 
+TEST(FastDecompile, PartialListingReplacesOnlyTheUnknownWrites) {
+  // The skipped adcx may change RAX and CF. EDX survives and a subsequent
+  // move into EAX establishes a fresh, known return value.
+  constexpr uint8_t Code[] = {0xba, 42,   0,    0,    0,    0x66, 0x66, 0x48,
+                              0x0f, 0x38, 0xf6, 0xc1, 0x89, 0xd0, 0xc3};
+  const auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "overwrite"}});
+  EXPECT_NE(Text.find("adcx"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return 0x2a;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__unknown_after("), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, PartialListingDoesNotTreatASkippedWriteAsACall) {
+  // jmp rax after an unlifted adcx. There is no call in this body.
+  constexpr uint8_t Code[] = {0x66, 0x66, 0x48, 0x0f, 0x38,
+                              0xf6, 0xc1, 0xff, 0xe0};
+  const auto Image = sysvCaller(Code, "unused");
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "open_end"}});
+  expectOpenJump(Text);
+  EXPECT_NE(Text.find("__unknown_after("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("left by a call"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__left_by_call("), std::string::npos) << Text;
+}
+
 TEST(FastDecompile, PartialListingStopsOnlyTheUncertainPath) {
   // The path through the hypercall has no proven successor. The direct
   // branch bypasses it and still returns 42.

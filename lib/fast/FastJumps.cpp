@@ -967,7 +967,10 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   case ValueKind::Result:
     return true;
   case ValueKind::Clobbered:
-    // A volatile register following a call cannot prove a tail call.
+    // The listing also uses fresh unknowns for skipped writes. These
+    // provide no evidence of a call or a callee address.
+    if (Body.Statements[N.A].Kind == StatementKind::Gap)
+      return false;
     FromCallClobber = true;
     return true;
   case ValueKind::Constant:
