@@ -206,6 +206,131 @@ TEST(SymMBAObservedWindow, PreservesLiveCarriesAndClippedSignFill) {
   }
 }
 
+TEST(SymMBAObservedWindow, KeepsIndependentWrappedProductCorrections) {
+  for (unsigned W : {5u, 6u, 32u, 65u, 513u, 2049u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    const unsigned K = (W + 1) / 2;
+    auto Shift = C.mkConst(W, K);
+    auto Low = [&](SymRef V) { return C.mkZExt(C.mkExtract(V, 0, K), W); };
+    auto Wrap = [&](SymRef V) { return C.mkExtract(V, 0, W - K); };
+    auto Three = C.mkConst(W, 3);
+    // The two clipped terms have different signedness and are short
+    // by one and two shifts. Neither wrap can be discarded.
+    auto A = C.mkZExt(Wrap(C.mkMul({C.mkLShr(X, Shift), Y, Z})), W);
+    auto B = C.mkSExt(Wrap(C.mkMul({C.mkAShr(Y, Shift), X, Z})), W);
+    auto P = C.mkShl(C.mkMul(Three, A), C.mkConst(W, K - 1));
+    auto Q = C.mkShl(C.mkMul(Three, B), C.mkConst(W, K - 2));
+    auto Last = C.mkShl(C.mkMul({Three, X, Y, C.mkLShr(Z, Shift)}), Shift);
+    auto Root = C.mkAdd({C.mkMul({Three, Low(X), Low(Y), Low(Z)}), P, Q, Last});
+    auto Full = C.mkMul({Three, X, Y, Z});
+    auto Reference = C.mkSub(C.mkSub(Full, P), C.mkMul(Three, Q));
+    MBAOptions Opts;
+    Opts.MaxWork = 1024;
+    Opts.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, Root, Opts);
+    EXPECT_LT(R.Work, Opts.MaxWork);
+    EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+    EXPECT_LE(R.SizeAfter, C.readabilityCost(Reference));
+    ASSERT_NE(R.Expr, Full);
+    if (W == 5) {
+      for (unsigned I = 0; I < (1u << 15); ++I) {
+        llvm::APInt U(W, I), V(W, I >> 5), T(W, I >> 10);
+        auto Expected = C.eval(Root, {U, V, T});
+        ASSERT_EQ(C.eval(Reference, {U, V, T}), Expected);
+        ASSERT_EQ(C.eval(R.Expr, {U, V, T}), Expected);
+      }
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, ReconcilesOverlappingCollectedColumns) {
+  SymContext C;
+  constexpr unsigned W = 6;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  auto L = C.mkAnd(Y, K(3));
+  auto M = C.mkAnd(C.mkLShr(Y, K(2)), K(3));
+  auto H = C.mkLShr(Y, K(4));
+  // x*y*y with half of one LM and one LH missing. Both copies of
+  // each product have already merged into one coefficient. Moving LM
+  // changes the coefficient of LH, so the order matters.
+  auto Root = C.mkAdd({C.mkMul({X, L, L}), C.mkMul({K(24), X, L, H}),
+                       C.mkMul({K(6), X, L, M}), C.mkMul({K(16), X, M, M})});
+  auto Reference =
+      C.mkSub(C.mkSub(C.mkMul({X, Y, Y}), C.mkMul({K(2), X, L, M})),
+              C.mkMul({K(8), X, L, H}));
+  MBAOptions Opts;
+  Opts.MaxWork = 512;
+  Opts.VerifySamples = 0;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  EXPECT_LT(R.SizeAfter, C.readabilityCost(Reference));
+  EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+  for (unsigned I = 0; I < 64; ++I)
+    for (unsigned J = 0; J < 64; ++J) {
+      llvm::APInt U(W, I), V(W, J);
+      auto V0 = C.eval(Root, {U, V});
+      ASSERT_EQ(C.eval(Reference, {U, V}), V0);
+      ASSERT_EQ(C.eval(R.Expr, {U, V}), V0);
+    }
+}
+
+TEST(SymMBAObservedWindow, CompactsOnlyDigitsWithoutSignFill) {
+  SymContext C;
+  constexpr unsigned W = 6;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkXor(X, Y);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  auto Low = C.mkAnd(X, K(7));
+  auto Product = [&](SymRef V) {
+    return C.mkAdd(C.mkMul(Low, Z), C.mkMul({K(4), Z, C.mkAShr(V, K(3))}));
+  };
+  auto Root = Product(C.mkAnd(X, K(31)));
+  auto Unsigned = C.mkMul(
+      Z, C.mkAdd(Low, C.mkMul(K(4), C.mkZExt(C.mkExtract(X, 3, 2), W))));
+  MBAOptions Opts;
+  Opts.MaxWork = 256;
+  Opts.VerifySamples = 0;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_EQ(R.Expr, Unsigned);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  auto Signed = Product(X);
+  auto Other = simplifyWindow(C, Signed, Opts);
+  EXPECT_NE(Other, Unsigned);
+  for (unsigned I = 0; I < 64; ++I)
+    for (unsigned J = 0; J < 64; ++J) {
+      llvm::APInt U(W, I), V(W, J);
+      ASSERT_EQ(C.eval(Root, {U, V}), C.eval(R.Expr, {U, V}));
+      ASSERT_EQ(C.eval(Signed, {U, V}), C.eval(Other, {U, V}));
+    }
+}
+
+TEST(SymMBAObservedWindow, PreservesNarrowCrossSumsAtSmallBudgets) {
+  SymContext C;
+  constexpr unsigned W = 6;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto K = C.mkConst(W, 3);
+  auto A = C.mkMul(C.mkLShr(X, K), Y);
+  auto B = C.mkMul(C.mkAShr(Y, K), X);
+  auto Low =
+      C.mkMul(C.mkZExt(C.mkExtract(X, 0, 3), W), C.mkAnd(C.mkConst(W, 7), Y));
+  auto Clipped = C.mkZExt(C.mkExtract(C.mkAdd(A, B), 0, 2), W);
+  auto Root = C.mkAdd(Low, C.mkShl(Clipped, K));
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 256;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  EXPECT_LT(R.SizeAfter, R.SizeBefore);
+  EXPECT_NE(R.Expr, C.mkMul(X, Y));
+  for (unsigned I = 0; I < 64; ++I)
+    for (unsigned J = 0; J < 64; ++J) {
+      llvm::APInt U(W, I), V(W, J);
+      ASSERT_EQ(C.eval(Root, {U, V}), C.eval(R.Expr, {U, V}));
+    }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

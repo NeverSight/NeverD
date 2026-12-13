@@ -22214,9 +22214,18 @@ cleared. In the original bit positions, an unsigned digit [i,j) equals
 `H(x,i) - H(x,j)`; a signed digit equals `H(x,i) + H(x,j) - 2*H(x,j-1)`.
 A product's scale must compensate all right shifts. A wrapped product or
 grouped sum can be lifted only if its retained bits cover the precision
-left by the outer shift. For one term T that needs d extra shift bits,
-the aligned part is `2^d * T` and the exact correction `(1 - 2^d) * T`
-keeps the original truncation and sign. Sorted products of these suffixes
+left by the outer shift. Each term T missing d shift bits contributes
+`2^d * T` to the aligned sum and retains the exact correction
+`(1 - 2^d) * T` at its original precision. No modular division by an
+even number is needed. When several weights have already combined on
+one product, the simplifier can move a remaining coefficient back to
+that product. It subtracts the entire corresponding suffix expansion,
+including sign contributions, processing lower columns first. A shift
+and truncation become a direct extract only when the requested bits
+contain neither padding nor sign fill. The correction terms can share
+factors without expanding arithmetic inside a digit.
+
+Sorted products of these suffixes
 preserve repeated factors and combine across different digit boundaries.
 Their guaranteed trailing zeroes eliminate dead high terms and bound the
 precision needed to retain real coefficient differences. Expansion is
