@@ -16680,23 +16680,40 @@ with the value graph. On x64 the check gathers vector inputs from adjacent
 cells, splits writes back into cells and checks complete vector stores. It
 also checks the inputs, old word and memory result of scalar atomic operations.
 Opaque intrinsic results come from the emulator after matching the effect
-and its inputs. A mismatch fails the check even when a later operation would
-have skipped that trial.
+and its inputs. For 64-bit repeated moves and fills the checker uses the
+bounded scalar expansion from `StringTransfer`. It checks stores in element
+order and tracks all pointer and count results. For masked stores it
+compares each active element after the write and keeps earlier writes to
+inactive elements visible. A mismatch fails the check even when a later
+operation would have skipped that trial.
 
 Half the ordinary trials draw registers from the image's largest readable
 and writable range if it spans at least a kilobyte. If none completes,
 x64 can retry in a separate image with sparse writable ranges disjoint from
 the input. These trials provide aligned pointers, small indices, stack
-alignment on either side of a call and distinct FS and GS bases. The last
-states can initialize an untouched, aligned zero word in writable data as a
-process might. They preserve all original trials, read-only bytes and prior
-accesses. Use `--image-only` to disable all supplemental trials.
+alignment on either side of a call and distinct FS and GS bases. If the
+low range is free, the checker also tries adjacent 32-bit pointers and
+repeated bytes for unaligned reads. The last states can initialize an
+untouched, aligned zero word in writable data as a process might. They
+preserve all original trials, read-only bytes and prior accesses.
+The extra trials use a larger bounded write store because
+initializing the sparse regions also uses stores. Use `--image-only` to
+disable supplemental trials and keep the default emulator budget.
 
-A checked block has at least one completed trial. The summary separates
-ordinary completions with no observable comparison, supplemental completions
-(which require a comparison), and the subset using initialized globals.
-The value count includes comparisons made before a trial stopped. Read
-these counts alongside the skip reasons and require zero mismatching blocks.
+After a failed x64 walk the checker can retry with the listing rules.
+It reports complete recoveries and partial walks separately. Each gap
+becomes a separate skipped block. A function with no complete block
+remains refused. Use `--only` with `--ops` to see the original refusal.
+
+On x64, a block consisting only of NOPs or a direct jump can have no
+data result. The checker verifies the fallthrough or jump destination
+against the graph once. These blocks count as checked and appear in
+separate totals. They contribute zero value comparisons. Other checked
+blocks have at least one completed trial. The summary distinguishes
+ordinary trials without a comparison, supplemental completions (which
+require a comparison), and the subset using initialized globals.
+The value count excludes all skipped trials. Read these counts alongside
+the skip reasons and require zero mismatching blocks.
 A skipped check says nothing by itself about whether the SDK emitted code
 for that block. A trap, a timestamp and other unmodeled effects remain
 explicit skips.

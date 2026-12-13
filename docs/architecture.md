@@ -17374,8 +17374,16 @@ inputs from the walk's arena. All active operands keep their width, provenance
 and owning address. The register stack pass can rename registers in either
 part. The evaluator uses the same intrinsic result binding rule as LowIR.
 Extending the walk keeps earlier operands valid. Starting a new function
-resets the arena and reuses the chunks. The checker rebuilds ordinary
-LowIR operations for the emulator.
+resets the arena and keeps up to `kRetainedWalkChunks` chunks per worker.
+Additional chunks live only through the current walk. The checker rebuilds
+ordinary LowIR operations for the emulator.
+
+A whole-image read on a target that decodes import thunks shares one
+atomic answer per listed entry. The entry index and import bindings stay
+fixed through both passes. Concurrent first queries compute the same
+answer from the image. Each pass checks its own inferred nonreturning
+functions before consulting that answer. Unlisted targets and bounded
+requests keep their local lookup and dependency tracking.
 
 An unbudgeted x64 read shares one table of integer fallthroughs between
 workers and passes on that image. Each bucket offers two slots. A worker
