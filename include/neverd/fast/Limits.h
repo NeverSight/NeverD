@@ -29,6 +29,14 @@ inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;
 
+/// A worker's direct-mapped index of short x64 integer instructions.
+/// Reserve space for common displacements while bounding storage per worker.
+inline constexpr unsigned kX64TemplateIndexBits = 12;
+
+/// Bound each copy by the size of a scalar operation and its flag writes.
+/// Longer sequences still lift normally without occupying a slot.
+inline constexpr size_t kMaxX64TemplateOps = 20;
+
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
 inline constexpr size_t kMaxLinearFrameSlots = 128;

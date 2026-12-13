@@ -147,6 +147,69 @@ TEST(ARMSourceFrames, OnlyAUniqueProvenHandlerFrameBindsARegister) {
   }
 }
 
+TEST(ARMSourceFrames, ARepeatedFinallyStaysOnItsOwnerAndRemapsLocalExits) {
+  enum class Shape {
+    Shared,
+    Absent,
+    OtherRange,
+    OtherHandler,
+    Incomplete,
+    Referenced
+  };
+  for (Shape S : {Shape::Shared, Shape::Absent, Shape::OtherRange,
+                  Shape::OtherHandler, Shape::Incomplete, Shape::Referenced}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Img;
+    Img.Arch = Arch::ARM;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits32;
+    auto Finally = [](va_t Parent, va_t Child) {
+      SEHScopeRecord Row;
+      Row.GuardedRange = {Parent + 8, Parent + 16};
+      Row.Kind = SEHScopeKind::Finally;
+      Row.FilterOrFinallyVA = Row.HandlerVA = Child;
+      return Row;
+    };
+    auto Body = [](va_t Entry, std::vector<SEHScopeRecord> Rows) {
+      MedFunc Func;
+      Func.Entry = Entry;
+      auto &EH = Func.ExceptionMetadata.emplace();
+      EH.Encoding = ExceptionEncoding::ARM32Unpacked;
+      EH.Personality = ExceptionPersonality::CSpecificHandler;
+      EH.CodeRange = {Entry, Entry + 0x40};
+      EH.SEH.emplace().Scopes = std::move(Rows);
+      return Func;
+    };
+    const auto Outer = Finally(0x1000, 0x2000);
+    auto Inner = Finally(0x2000, 0x3000);
+    std::vector<MedFunc> Funcs;
+    Funcs.push_back(Body(0x1000, {Inner, Outer}));
+    if (S == Shape::OtherRange)
+      Inner.GuardedRange.End += 2;
+    if (S == Shape::OtherHandler)
+      Inner.FilterOrFinallyVA = Inner.HandlerVA = 0x4000;
+    if (S == Shape::Incomplete)
+      Inner.ParseStatus = ExceptionParseStatus::Partial;
+    if (S != Shape::Absent)
+      Funcs.push_back(Body(0x2000, {Inner}));
+    for (const auto &Func : Funcs)
+      Img.ExceptionMetadata.Functions.push_back(*Func.ExceptionMetadata);
+    auto &Exit = Funcs[0].SEHLocalUnwindExits.emplace_back();
+    Exit.CallAddr = Outer.GuardedRange.Begin;
+    Exit.Handlers.push_back({Outer.HandlerVA, 1});
+    if (S == Shape::Referenced)
+      Exit.Handlers.push_back({Inner.HandlerVA, 0});
+    med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Funcs);
+    const auto &Rows = Funcs[0].ExceptionMetadata->SEH->Scopes;
+    ASSERT_EQ(Rows.size(), S == Shape::Shared ? 1u : 2u);
+    EXPECT_EQ(Rows.back().HandlerVA, Outer.HandlerVA);
+    EXPECT_EQ(Exit.Handlers.front().ScopeIndex, S == Shape::Shared ? 0u : 1u);
+    EXPECT_EQ(Img.ExceptionMetadata.Functions[0].SEH->Scopes.size(), 2u);
+    if (S != Shape::Absent)
+      EXPECT_EQ(Funcs[1].ExceptionMetadata->SEH->Scopes.size(), 1u);
+  }
+}
+
 TEST(ARMSourceFrames, NestedFinallyInheritsAnOuterRegisterNotItsOwnStack) {
   for (bool Shared : {false, true}) {
     SCOPED_TRACE(Shared);

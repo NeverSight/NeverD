@@ -7344,6 +7344,11 @@ metadata, stack/nonvolatile writes, conditional control flow, no-return calls,
 missing home space, local/interior/continuation targets, non-executable ranges,
 truncation, relocatable input and targets with no callable exit. These run in
 `NeverDImageAnalysisBoundaryTests` and the aggregate lift suite.
+`X64FunctionAddresses.TakingADeclaredDispatchAddressPreservesItsEntry`
+checks that taking a PE64 function's address leaves its existing entry
+evidence intact. The same indirect jump with only a padding guess and
+an address reference still lacks a callable exit. A malformed body
+still fails the decode probe.
 `FunctionDiscoveryAlignment.RexBytesBeginFunctionsOnlyIn64BitCode` checks that
 the padding scan starts an x64 function at a REX byte after an int3, but no
 IA-32 function at the same INC/DEC byte.
@@ -16345,12 +16350,21 @@ For a named ARM64 PE export, the FAST CLI can preselect the entry from the
 original export table. `NeverDPEProgramExportsTests` covers exact spellings,
 aliases, non-code targets and malformed tables. Compare named and address
 exports on the same file when checking CLI load performance.
+The `FastDecompile.PartialListing*` tests cover the skipped instruction's
+assembly, invalidated integer and flag values, exact successor, a sibling
+return beside an unknown transfer, and a truncated opcode with no invented
+size. The walk checker must refuse the same unlifted instruction. Open jump
+tests require a mapped diagnostic and no invented case or tail call.
+`ReusedDirectTransfersMatchBudgetedDecodes` compares x64 operations and edges
+against an uncached walk for short and near branches in both directions,
+calls, returns, a relocation field and a truncated displacement.
+
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
 instructions are listed in the tests. On the x86-64 image it asserts the text
 of straight code, a loop, a guarded jump table, jump tables no guard bounds
 read by what a callee returns that returns only constants, also through a
-function that jumps to it, and by constants a join carries, and left out by
+function that jumps to it, and by constants a join carries, and left open by
 what a callee may return as passed or only through itself, or a value too
 large for the byte the caller keeps of it, a check of alignment left out for
 an address of the image and one sixteen times an index past it, and kept for
@@ -16527,11 +16541,11 @@ holds the image's table of addresses; x87 code that only a jump table
 leads to, read with its registers named in the order control reaches them;
 a jump table read by a constant the function
 keeps in a frame slot, also where each of two paths stores it there by a
-store of its own, and the same function left out where another value
+store of its own, and the jump left open where another value
 is stored to the slot, where the address of a word below it is passed on,
 where the slot is a word a call is passed, where it is not stored on every
 path, and where a store is not placed in the frame; and a jump table read
-by a constant a loop writes again, with the function left out where the
+by a constant a loop writes again, with the jump left open where the
 loop changes the register; and a jump table of addresses, read where the
 loader writes nothing over its entries or moves each with the image, and
 left out where an entry can be written, is bound to a symbol, is named by
@@ -16810,7 +16824,12 @@ through a forwarded frame read.
 sides of the lift boundary. A masked or bounded switch index can exclude a
 default edge into non-code, but a bypassing predecessor, wider register read,
 different loop exit or unbounded input must retain the failure. Likewise a
-nearby text start may prompt a callee proof, not substitute for it. Run the
+nearby text start may prompt a callee proof, not substitute for it.
+The local-call cases include a second entry reached by a conditional transfer,
+a loop-carried mask, a callee-saved index and two different constant inputs
+tested against one conditional mask. The negative controls change one call,
+remove the nonzero edge, alter an early exit, expose the address or clobber
+a tracked register. Retain the failure for those inputs. Run the
 jump-table, libc and no-return tests alongside these cases. See the
 [arm64 Linux checklist](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md#check-a-failed-lift-against-the-owning-entry)
 for paired Image/ELF and three-backend checks.

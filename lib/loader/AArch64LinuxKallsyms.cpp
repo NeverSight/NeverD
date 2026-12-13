@@ -1352,6 +1352,7 @@ void KernelSymbols::forEachAddress(
   size_t Pos = 0;
   for (size_t I = 0; I < Count;) {
     const va_t Start = linkedAddress(I);
+    const size_t First = I;
     KernelAddressKind Kind = KernelAddressKind::Other;
     do {
       for (uint8_t Token : nextEncodedName(Names, Pos, ExtendedNameLengths)) {
@@ -1360,7 +1361,8 @@ void KernelSymbols::forEachAddress(
           continue;
         const char Type = Bytes.front();
         if (llvm::StringRef("TtWw").contains(Type))
-          Kind = KernelAddressKind::Text;
+          Kind = Type == 't' ? KernelAddressKind::LocalText
+                             : KernelAddressKind::Text;
         else if (Kind == KernelAddressKind::Other &&
                  llvm::StringRef("BbDdRrVv").contains(Type))
           Kind = KernelAddressKind::Data;
@@ -1374,6 +1376,9 @@ void KernelSymbols::forEachAddress(
     const va_t End = Next - LinkText <= InvalidVA - ImageBase
                          ? ImageBase + (Next - LinkText)
                          : InvalidVA;
+    // A shared address may also be a public entry or an alias.
+    if (Kind == KernelAddressKind::LocalText && I != First + 1)
+      Kind = KernelAddressKind::Text;
     Visit(ImageBase + (Start - LinkText), End, Kind);
   }
 }

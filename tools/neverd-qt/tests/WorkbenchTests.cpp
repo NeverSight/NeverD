@@ -87,6 +87,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileOpenEvent>
+#include <QFontDialog>
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QHeaderView>
 #include <QHelpEvent>
@@ -145,6 +147,7 @@
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <kddockwidgets/qtwidgets/views/TabBar.h>
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
+#include <limits>
 #include <memory>
 
 using namespace neverd::gui;
@@ -2710,9 +2713,9 @@ private slots:
       } else {
         inspect.stop();
         if (calculator) {
-          auto *result = qobject_cast<QMessageBox *>(dialog);
+          auto *result = dialog->findChild<QLabel *>("calculatorValueDecimal");
           QVERIFY(result);
-          QVERIFY(result->text().contains(QStringLiteral("Decimal: 16")));
+          QCOMPARE(result->text(), QStringLiteral("16"));
         }
       }
     });
@@ -3742,8 +3745,25 @@ private slots:
       for (const auto *box : boxes)
         QCOMPARE(box->mapTo(dialog, QPoint()).x(),
                  first->mapTo(dialog, QPoint()).x());
-      if (auto *codePages = dialog->findChild<QComboBox *>();
-          codePages && codePages->isVisible()) {
+      auto *summary = dialog->findChild<QLabel *>("stringEncodingSummary");
+      auto *units = dialog->findChild<QLabel *>("stringColumnExamples");
+      auto *length = dialog->findChild<QSpinBox *>("stringMinimumLength");
+      auto *detect = dialog->findChild<QCheckBox *>("stringCommonPages");
+      auto *codePages = dialog->findChild<QComboBox *>("stringPreferredPage");
+      auto *buttons = dialog->findChild<QDialogButtonBox *>();
+      QVERIFY(summary && units && length && detect && codePages && buttons);
+      auto *ok = buttons->button(QDialogButtonBox::Ok);
+      QVERIFY(ok && ok->isEnabled());
+      QVERIFY(units->isVisible());
+      QVERIFY(units->text().contains("A = 1"));
+      QVERIFY(units->text().contains(QStringLiteral("中 = 2")));
+      QVERIFY(!length->accessibleDescription().isEmpty());
+      length->setValue(length->maximum());
+      dialog->resize(dialog->minimumWidth(), dialog->height());
+      dialog->layout()->activate();
+      QVERIFY(units->width() >= units->minimumSizeHint().width());
+      QVERIFY(label->width() >= label->minimumSizeHint().width());
+      if (codePages->isVisible()) {
         codePages->showPopup();
         auto *choices = codePages->view();
         const int available = choices->viewport()->width();
@@ -3754,6 +3774,36 @@ private slots:
                                 .arg(needed)
                                 .arg(available)));
       }
+      for (auto *box : boxes)
+        box->setChecked(false);
+      detect->setChecked(false);
+      codePages->setCurrentIndex(0);
+      QVERIFY(!ok->isEnabled());
+      QVERIFY(summary->text().startsWith("Select an encoding"));
+      QVERIFY(summary->toolTip().isEmpty());
+      boxes.first()->setChecked(true);
+      QVERIFY(ok->isEnabled());
+      QVERIFY(summary->toolTip().contains(boxes.first()->text()));
+      if (!codePages->isVisible())
+        return;
+      boxes.first()->setChecked(false);
+      codePages->setCurrentIndex(1);
+      QVERIFY(ok->isEnabled());
+      QCOMPARE(summary->text(),
+               QStringLiteral("Encodings: 0  ·  Code pages: 1"));
+      QCOMPARE(summary->toolTip(), codePages->currentText());
+      if (!detect->isVisible())
+        return;
+      codePages->setCurrentIndex(0);
+      detect->setChecked(true);
+      QVERIFY(ok->isEnabled());
+      const auto pages = summary->toolTip().split(", ");
+      const auto commonCount = summary->text();
+      const int firstCommon = codePages->findText(pages.first());
+      QVERIFY(firstCommon > 0);
+      codePages->setCurrentIndex(firstCommon);
+      QCOMPARE(summary->text(), commonCount);
+      QCOMPARE(summary->toolTip().split(", ").count(pages.first()), 1);
     });
     answer.start(10);
     bench.action(ActionId::OptionsStrings)->trigger();
@@ -4189,6 +4239,14 @@ private slots:
     auto *caseSensitive = dialog->findChild<QCheckBox *>("findInViewCase");
     auto *words = dialog->findChild<QCheckBox *>("findInViewWords");
     auto *wrap = dialog->findChild<QCheckBox *>("findInViewWrap");
+    auto *relax = dialog->findChild<QToolButton *>("findInViewRelax");
+    auto *previous = dialog->findChild<QPushButton *>("findInViewPrevious");
+    auto *close = dialog->findChild<QPushButton *>("findInViewClose");
+    QVERIFY(relax && previous && close);
+    QVERIFY(!relax->isVisible());
+    dialog->resize(dialog->minimumWidth(), dialog->height());
+    dialog->layout()->activate();
+    const auto buttonRow = previous->geometry();
     input->setText("--v7");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->lineCount(), 19);
@@ -4197,6 +4255,10 @@ private slots:
     wrap->setChecked(false);
     QTest::keyClick(input, Qt::Key_Return);
     QCOMPARE(status->text(), QStringLiteral("End of search range"));
+    dialog->layout()->activate();
+    QCOMPARE(previous->geometry(), buttonRow);
+    QVERIFY(previous->width() >= previous->minimumSizeHint().width());
+    QVERIFY(status->width() >= status->minimumSizeHint().width());
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(status->text(), QStringLiteral("Start of search range"));
     wrap->setChecked(true);
@@ -4208,12 +4270,38 @@ private slots:
     QTRY_VERIFY(status->text().contains(" of "));
     words->setChecked(true);
     QCOMPARE(status->text(), QStringLiteral("No matches"));
+    // Broaden a failed search without clearing the query or changing wrap.
+    wrap->setChecked(false);
+    QVERIFY(relax->isVisible());
+    QVERIFY(!relax->icon().isNull());
+    dialog->layout()->activate();
+    QCOMPARE(previous->geometry(), buttonRow);
+    relax->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(relax, Qt::Key_Return);
+    QVERIFY(!caseSensitive->isChecked());
+    QVERIFY(!words->isChecked());
+    QVERIFY(!wrap->isChecked());
+    QCOMPARE(input->text(), QStringLiteral("int32"));
+    QVERIFY(input->hasFocus());
+    QVERIFY(!relax->isVisible());
+    QVERIFY(status->text() != QStringLiteral("No matches"));
+    wrap->setChecked(true);
+    input->setText("missing_term_exclusive_to_this_test");
+    QTRY_COMPARE(status->text(), QStringLiteral("No matches"));
+    QVERIFY(!relax->isVisible());
+    words->setChecked(true);
+    QVERIFY(relax->isVisible());
+    input->clear();
+    QVERIFY(!relax->isVisible());
+    QCOMPARE(status->text(), QStringLiteral("Enter text to find"));
     // Metacharacters are literals, not regular expressions.
     words->setChecked(false);
     input->setText("if (");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->selectedText(), QStringLiteral("if ("));
-    dialog->reject();
+    close->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(close, Qt::Key_Return);
+    QVERIFY(!dialog->isVisible());
   }
 
   void findInViewFollowsOnlyItsOwnSourceDocument() {
@@ -15299,6 +15387,92 @@ private slots:
     }
   }
 
+  void appearanceChoicesPreviewOnlyUntilAccepted_data() {
+    QTest::addColumn<int>("command");
+    QTest::newRow("colors") << int(ActionId::OptionsColors);
+    QTest::newRow("general") << int(ActionId::OptionsGeneral);
+    QTest::newRow("font") << int(ActionId::OptionsFont);
+  }
+
+  void appearanceChoicesPreviewOnlyUntilAccepted() {
+    QFETCH(int, command);
+    Workbench bench;
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto font = theme.codeFont();
+    const auto restore = qScopeGuard([&] {
+      theme.setChoice(choice);
+      if (theme.codeFont() != font)
+        theme.setCodeFont(font);
+    });
+    auto *listing = bench.window->disassembly()->listing();
+    listing->setShowPrefixes(false);
+    const bool general = ActionId(command) == ActionId::OptionsGeneral;
+    const bool fonts = ActionId(command) == ActionId::OptionsFont;
+    const auto target =
+        theme.dark() ? Theme::Choice::Light : Theme::Choice::Dark;
+    const auto savedTheme = QSettings().value("appearance/theme");
+    const auto savedFont = QSettings().value("appearance/codeFont");
+    const int size = QFontInfo(font).pointSize() + 2;
+    QSignalSpy changed(&theme, &Theme::changed);
+    for (const bool accept : {false, true}) {
+      bool inspected = false;
+      QTimer::singleShot(0, this, [&] {
+        auto *dialog = visibleDialog();
+        QVERIFY(dialog);
+        // Never leave the modal loop open on a failed assertion.
+        auto close = qScopeGuard([&] { dialog->reject(); });
+        auto *sample = dialog->findChild<QWidget *>("appearancePreview");
+        QVERIFY(sample && sample->isVisible());
+        QVERIFY(!sample->accessibleName().isEmpty());
+        const auto first = sample->grab().toImage();
+        if (fonts) {
+          auto *picker = qobject_cast<QFontDialog *>(dialog);
+          QVERIFY(picker);
+          auto larger = font;
+          larger.setPointSize(size);
+          picker->setCurrentFont(larger);
+        } else {
+          auto *options = dialog->findChild<QComboBox *>("appearanceTheme");
+          QVERIFY(options);
+          options->setCurrentIndex(options->findData(int(target)));
+        }
+        const auto second = sample->grab().toImage();
+        QVERIFY(first != second);
+        if (general) {
+          auto *prefix = dialog->findChild<QCheckBox *>("optionsShowPrefixes");
+          auto *bytes = dialog->findChild<QSpinBox *>();
+          QVERIFY(prefix && !prefix->isChecked() && bytes);
+          prefix->click();
+          const auto addressed = sample->grab().toImage();
+          QVERIFY(addressed != second);
+          const int original = bytes->value();
+          bytes->setValue(original ? 0 : 3);
+          QVERIFY(sample->grab().toImage() != addressed);
+          bytes->setValue(original);
+          QVERIFY(!listing->showsPrefixes());
+        }
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(theme.choice(), choice);
+        QCOMPARE(theme.codeFont(), font);
+        QCOMPARE(QSettings().value("appearance/theme"), savedTheme);
+        QCOMPARE(QSettings().value("appearance/codeFont"), savedFont);
+        inspected = true;
+        if (accept) {
+          close.dismiss();
+          dialog->accept();
+        }
+      });
+      bench.action(ActionId(command))->trigger();
+      QVERIFY(inspected);
+      QCOMPARE(listing->showsPrefixes(), general && accept);
+      QCOMPARE(theme.choice(), accept && !fonts ? target : choice);
+      QCOMPARE(QFontInfo(theme.codeFont()).pointSize(),
+               accept && fonts ? size : QFontInfo(font).pointSize());
+      QCOMPARE(changed.count(), int(accept));
+    }
+  }
+
   void windowChromeLeavesRoomToType() {
     Workbench bench;
     // The window manager resizes the window from its edges.
@@ -15330,6 +15504,22 @@ private slots:
     QVERIFY(previous->isVisible() && next->isVisible() && page->isVisible());
     const int listTop = list->mapTo(types, QPoint()).y();
     QVERIFY(page->mapTo(types, QPoint()).y() > listTop);
+    auto *summary = types->findChild<QLabel *>("localTypesSummary");
+    auto *details = types->findChild<QToolButton *>("localTypesDetails");
+    auto *sources = types->findChild<QLabel *>("localTypesSources");
+    QVERIFY(summary && details && sources);
+    QVERIFY(summary->text().contains("1–256"));
+    QVERIFY(details->isVisible() && !details->accessibleName().isEmpty());
+    QVERIFY(!sources->isVisible() && !sources->text().isEmpty());
+    QVERIFY(!summary->text().contains(sources->text()));
+    const auto name = types->currentType();
+    details->setFocus();
+    QTest::keyClick(details, Qt::Key_Space);
+    QTRY_VERIFY(sources->isVisible());
+    QCOMPARE(types->currentType(), name);
+    QCOMPARE(list->mapTo(types, QPoint()).y(), listTop);
+    details->click();
+    QVERIFY(!sources->isVisible());
     next->click();
     QTRY_COMPARE(list->model()->index(0, 1).data().toString(),
                  QStringLiteral("PageType253"));
@@ -15351,6 +15541,11 @@ private slots:
     // moving the first row under the pointer.
     QVERIFY(!previous->isVisible() && !next->isVisible() && !page->isVisible());
     QCOMPARE(list->mapTo(types, QPoint()).y(), listTop);
+    details->click();
+    QVERIFY(sources->isVisible());
+    filter->setText(QStringLiteral("not_a_real_type_name"));
+    QTRY_VERIFY(summary->text().contains("not_a_real_type_name"));
+    QVERIFY(!sources->isVisible() && !details->isVisible());
     types->showType(QStringLiteral("_DEVICE"));
     QTRY_COMPARE(types->currentType(), QStringLiteral("_DEVICE"));
     QTRY_VERIFY(next->isVisible() && next->isEnabled());
@@ -21064,9 +21259,13 @@ private slots:
     QTimer answer;
     bool accepted = false;
     connect(&answer, &QTimer::timeout, &answer, [&] {
-      if (auto *dialog =
-              qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
-        dialog->setTextValue(text);
+      if (auto *dialog = visibleDialog("bookmarkDialog")) {
+        auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
+        if (!field) {
+          dialog->reject();
+          return;
+        }
+        field->setText(text);
         accepted = true;
         dialog->accept();
       }
@@ -21092,6 +21291,112 @@ private slots:
     if (!QTest::qWaitFor([&] { return read; }, OpenTimeoutMs))
       return QStringLiteral("(no reply)");
     return comment;
+  }
+
+  void calculatorKeepsTheExpressionAndCopiesOneValue() {
+    Workbench bench;
+    const auto evaluate = [&](const QString &text) {
+      bench.action(ActionId::ViewCalculator)->trigger();
+      auto *input =
+          qobject_cast<QInputDialog *>(visibleDialog("calculatorDialog"));
+      QVERIFY(input);
+      auto *edit = input->findChild<QLineEdit *>("calculatorInput");
+      QVERIFY(edit && edit->isClearButtonEnabled());
+      edit->setText(text);
+      input->accept();
+    };
+    const auto expression = QStringLiteral("0xFFFFFFFFFFFFFFFF");
+    evaluate(expression);
+    QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
+    auto *dialog = visibleDialog("calculatorResultDialog");
+    QVERIFY(!dialog->isModal());
+    auto *formula = dialog->findChild<QLabel *>("calculatorExpression");
+    QVERIFY(formula);
+    QCOMPARE(formula->accessibleName(), expression);
+    auto *feedback = dialog->findChild<QLabel *>("calculatorFeedback");
+    QVERIFY(feedback && feedback->text().isEmpty());
+    const auto maximum = std::numeric_limits<quint64>::max();
+    int right = -1;
+    const auto check = [&](const QString &id, const QString &value) {
+      auto *label = dialog->findChild<QLabel *>("calculatorValue" + id);
+      auto *copy = dialog->findChild<QToolButton *>("calculatorCopy" + id);
+      QVERIFY(label && copy && !copy->accessibleName().isEmpty());
+      QCOMPARE(label->text(), value);
+      if (right < 0)
+        right = label->geometry().right();
+      QCOMPARE(label->geometry().right(), right);
+      QVERIFY(!copy->geometry().intersects(label->geometry()));
+      QTest::keyClick(copy, Qt::Key_Space);
+      QCOMPARE(clipboardText(), value);
+      QVERIFY(feedback->accessibleName().contains(value));
+      QVERIFY(dialog->isVisible());
+    };
+    check("Hex", "FFFFFFFFFFFFFFFFh");
+    check("Decimal", QString::number(maximum));
+    check("Octal", QString::number(maximum, 8));
+    check("Signed", "-1");
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output);
+    QTRY_VERIFY(output->findChild<QPlainTextEdit *>()->toPlainText().contains(
+        "Decimal: 18446744073709551615"));
+    dialog->reject();
+
+    evaluate("1 / 0");
+    QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
+    dialog = visibleDialog("calculatorResultDialog");
+    auto *error = dialog->findChild<QLabel *>("calculatorError");
+    QVERIFY(error && !error->text().isEmpty());
+    QCOMPARE(error->textFormat(), Qt::PlainText);
+    QVERIFY(!dialog->findChild<QToolButton *>("calculatorCopyHex"));
+    dialog->reject();
+  }
+
+  void emptyBookmarksOfferTheMarkCommandAndKeepTheName() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "bookmark.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *view = bench.window->disassembly();
+    QTRY_VERIFY(view->currentItem());
+    const auto here = displayAddress(*view->currentItem());
+    bench.action(ActionId::ViewBookmarks)->trigger();
+    QTRY_VERIFY(bench.window->findChild<QToolButton *>("bookmarkFirst"));
+    auto *button = bench.window->findChild<QToolButton *>("bookmarkFirst");
+    QTRY_VERIFY(button->isVisible() && button->isEnabled());
+    auto *mark = bench.action(ActionId::EditBookmark);
+    QCOMPARE(button->defaultAction(), mark);
+    QVERIFY(!button->accessibleName().isEmpty());
+    QVERIFY(button->text().contains(
+        mark->shortcut().toString(QKeySequence::NativeText)));
+    const QString description = QStringLiteral("Entry & <start>");
+    for (const bool rename : {false, true}) {
+      bool inspected = false;
+      QTimer lifetime;
+      QTimer::singleShot(0, &lifetime, [&] {
+        auto *dialog = visibleDialog("bookmarkDialog");
+        QVERIFY(dialog);
+        auto close = qScopeGuard([&] { dialog->reject(); });
+        auto *label = dialog->findChild<QLabel *>("bookmarkAddress");
+        auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
+        QVERIFY(label && field);
+        QCOMPARE(label->text(), here);
+        QCOMPARE(field->selectedText(), rename ? description : here);
+        field->setText(rename ? QStringLiteral("Discarded") : description);
+        inspected = true;
+        if (!rename) {
+          close.dismiss();
+          dialog->accept();
+        }
+      });
+      if (rename)
+        mark->trigger();
+      else
+        QTest::keyClick(button, Qt::Key_Space);
+      QVERIFY(inspected);
+      QVERIFY(!button->isVisible());
+      QCOMPARE(bookmarkTexts(bench), QStringList{description});
+    }
   }
 
   void projectFilesTravelWithTheBinary() {

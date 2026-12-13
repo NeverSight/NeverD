@@ -249,7 +249,8 @@ pdb_loader_detail::parseProcRefAt(llvm::ArrayRef<uint8_t> Stream,
 
 void pdb_loader_detail::FunctionNameRegistry::observe(va_t Address,
                                                       llvm::StringRef Name) {
-  Record &Entry = Records[Address];
+  // The public address map is already in linked order.
+  Record &Entry = Records.try_emplace(Records.end(), Address)->second;
   if (Entry.State == FunctionNameState::Ambiguous)
     return;
   if (Name.empty()) {
@@ -266,6 +267,14 @@ void pdb_loader_detail::FunctionNameRegistry::observe(va_t Address,
     Entry.State = FunctionNameState::Ambiguous;
     Entry.Name.clear();
   }
+}
+
+void pdb_loader_detail::FunctionNameRegistry::consumeUnique(
+    llvm::function_ref<void(va_t, std::string &&)> Emit) && {
+  for (auto &[Address, Entry] : Records)
+    if (Entry.State == FunctionNameState::Unique)
+      Emit(Address, std::move(Entry.Name));
+  Records.clear();
 }
 
 pdb_loader_detail::FunctionNameState
@@ -1862,8 +1871,6 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
 
   pdb_loader_detail::FunctionNameRegistry FunctionNames;
   pdb_loader_detail::FunctionNameRegistry DataNames;
-  std::set<va_t> FunctionAddresses;
-  std::set<va_t> DataAddresses;
   const bool RestrictPublics = !Image.LoadOnlyFunctionEntries.empty();
   if (PDB.hasPDBPublicsStream()) {
     auto PubOr = PDB.getPDBPublicsStream();
@@ -1952,13 +1959,10 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
           const va_t VA = ResolveVA(Pub.Segment, Pub.Offset);
           if (VA == 0)
             continue;
-          if (Pub.IsFunction) {
-            FunctionAddresses.insert(VA);
+          if (Pub.IsFunction)
             FunctionNames.observe(VA, Pub.Name);
-          } else {
-            DataAddresses.insert(VA);
+          else
             DataNames.observe(VA, Pub.Name);
-          }
           const uint32_t Done = I + 1;
           if (Done == PubCount ||
               (Done % limits::debug::kPDBLoadPublicProgressRecords) == 0)
@@ -1987,7 +1991,6 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
               RefsByModule[Ref.Module - 1].push_back(Ref);
           }
           pdb_loader_detail::FunctionNameRegistry ProcedureNames;
-          std::set<va_t> ProcedureAddresses;
           const uint32_t ModuleCount = DBI.modules().getModuleCount();
           for (const auto &[ModuleIndex, Refs] : RefsByModule) {
             // A public PDB can keep the references and drop the module.
@@ -2010,18 +2013,15 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
                 continue;
               // Publics name the linked functions as callers spell them; a
               // procedure's own, undecorated name only fills in the rest.
-              if (!FunctionAddresses.count(VA)) {
-                ProcedureAddresses.insert(VA);
+              if (FunctionNames.state(VA) ==
+                  pdb_loader_detail::FunctionNameState::Absent)
                 ProcedureNames.observe(VA, Ref.Name);
-              }
             }
           }
-          for (const va_t VA : ProcedureAddresses)
-            if (const std::optional<std::string> Name =
-                    ProcedureNames.name(VA)) {
-              FunctionAddresses.insert(VA);
-              FunctionNames.observe(VA, *Name);
-            }
+          std::move(ProcedureNames)
+              .consumeUnique([&](va_t VA, std::string &&Name) {
+                FunctionNames.observe(VA, Name);
+              });
         }
       }
     }
@@ -2032,7 +2032,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   // with no UI; do that only when Publics did not contribute any function.
   // `--func` must not fall through to a full module walk after skipping
   // the publics scan.
-  const bool NeedModuleWalk = FunctionAddresses.empty() && !RestrictPublics;
+  const bool NeedModuleWalk = FunctionNames.empty() && !RestrictPublics;
   const uint32_t ModuleCount =
       NeedModuleWalk ? DBI.modules().getModuleCount() : 0;
   if (NeedModuleWalk && ModuleCount > 0)
@@ -2066,7 +2066,6 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
           if (VA == 0)
             return llvm::Error::success();
           std::lock_guard<std::mutex> Guard(NamesMutex);
-          FunctionAddresses.insert(VA);
           FunctionNames.observe(VA, Proc.Name);
           return llvm::Error::success();
         });
@@ -2100,26 +2099,22 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   if (Failed.load(std::memory_order_relaxed))
     return pdbLoadError(ModuleError);
 
-  for (const va_t VA : FunctionAddresses) {
-    const std::optional<std::string> Name = FunctionNames.name(VA);
-    if (!Name) {
-      Ctx->PImpl->Functions.erase(VA);
-      continue;
-    }
-    FunctionSym &FS = Ctx->PImpl->Functions[VA];
+  // Each registry already owns an ordered index. Publish directly into
+  // the new context without a second set of keys or a lookup per name.
+  std::move(FunctionNames).consumeUnique([&](va_t VA, std::string &&Name) {
+    auto &Functions = Ctx->PImpl->Functions;
+    FunctionSym &FS = Functions.try_emplace(Functions.end(), VA)->second;
     FS.Addr = VA;
-    FS.Name = *Name;
-  }
-  for (const va_t VA : DataAddresses) {
-    const std::optional<std::string> Name = DataNames.name(VA);
-    if (!Name)
-      continue;
-    DataObjectSym &Obj = Ctx->PImpl->DataObjects[VA];
-    Obj.Name = *Name;
+    FS.Name = std::move(Name);
+  });
+  std::move(DataNames).consumeUnique([&](va_t VA, std::string &&Name) {
+    auto &Data = Ctx->PImpl->DataObjects;
+    DataObjectSym &Obj = Data.try_emplace(Data.end(), VA)->second;
+    Obj.Name = std::move(Name);
     Obj.Addr = VA;
     Obj.Size = 0;
     Obj.IsBuffer = false;
-  }
+  });
   Ctx->PImpl->Loaded =
       !Ctx->PImpl->Functions.empty() || Ctx->PImpl->hasLazyPublics();
   Ctx->PImpl->Session = std::move(Session);

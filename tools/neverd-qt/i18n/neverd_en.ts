@@ -2247,6 +2247,10 @@
         <translation>No items</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>No bookmarks yet</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>No results</translation>
     </message>
@@ -2970,6 +2974,10 @@ Double-click to go to the declaration.</translation>
         <translation>Mark position</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Rename bookmark</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Description:</translation>
     </message>
@@ -3050,6 +3058,34 @@ Double-click to go to the declaration.</translation>
         <translation>Expression:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Calculate</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Hexadecimal</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Decimal</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Octal</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Signed</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Copy %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Copied: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3098,6 +3134,10 @@ Signed: %4</translation>
     <message>
         <source>Theme:</source>
         <translation>Theme:</translation>
+    </message>
+    <message>
+        <source>Appearance preview</source>
+        <translation>Appearance preview</translation>
     </message>
     <message>
         <source>General options</source>
@@ -3222,6 +3262,26 @@ Signed: %4</translation>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>Display columns: a wide East Asian character counts two</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>Columns: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Select an encoding or a code page.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Select an encoding.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Encodings: %1  ·  Code pages: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Encodings: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -5247,6 +5307,18 @@ Target %1</translation>
         <translation>No matches</translation>
     </message>
     <message>
+        <source>Clear filters</source>
+        <translation>Clear filters</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Turn off Match case and Whole words without changing the text</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Searching…</translation>
+    </message>
+    <message>
         <source>%1 of %2</source>
         <translation>%1 of %2</translation>
     </message>
@@ -5969,6 +6041,10 @@ Target %1</translation>
     <message>
         <source>Declared</source>
         <translation>Declared</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Type sources and data model</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

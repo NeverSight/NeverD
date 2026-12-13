@@ -11,9 +11,13 @@
 
 #include "../ResourceLimits.h"
 #include "CodeView.h"
+#include "Icons.h"
+#include "KeepTranslated.h"
 #include "ListingView.h"
 #include "ShortcutHint.h"
+#include "Theme.h"
 
+#include <QAbstractButton>
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -21,6 +25,9 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QSignalBlocker>
+#include <QStyle>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -28,44 +35,38 @@ namespace neverd::gui {
 
 FindInViewDialog::FindInViewDialog(QWidget *parent)
     : QDialog(parent), Input(new QLineEdit(this)),
-      MatchCase(new QCheckBox(tr("Match case"), this)),
-      WholeWords(new QCheckBox(tr("Whole words"), this)),
-      Wrap(new QCheckBox(tr("Wrap around"), this)), Scope(new QLabel(this)),
-      Status(new QLabel(this)), Previous(new QPushButton(tr("Previous"), this)),
-      Next(new QPushButton(tr("Next"), this)) {
+      MatchCase(new QCheckBox(this)), WholeWords(new QCheckBox(this)),
+      Wrap(new QCheckBox(this)), ScopeIcon(new QLabel(this)),
+      Scope(new QLabel(this)), Status(new QLabel(this)),
+      Relax(new QToolButton(this)), Previous(new QPushButton(this)),
+      Next(new QPushButton(this)) {
   setObjectName(QStringLiteral("findInViewDialog"));
-  setWindowTitle(tr("Find in view"));
   setWindowFlag(Qt::Tool);
   setAttribute(Qt::WA_DeleteOnClose);
   Input->setObjectName(QStringLiteral("findInViewText"));
-  Input->setPlaceholderText(tr("Find text"));
   Input->setClearButtonEnabled(true);
   MatchCase->setObjectName(QStringLiteral("findInViewCase"));
   WholeWords->setObjectName(QStringLiteral("findInViewWords"));
   Wrap->setObjectName(QStringLiteral("findInViewWrap"));
   Wrap->setChecked(true);
   Status->setObjectName(QStringLiteral("findInViewStatus"));
-  Status->setProperty("statusLine", true);
+  Status->setTextFormat(Qt::PlainText);
+  ScopeIcon->setObjectName(QStringLiteral("findInViewScopeIcon"));
   Scope->setObjectName(QStringLiteral("findInViewScope"));
+  Scope->setTextFormat(Qt::PlainText);
   Scope->setProperty("statusLine", true);
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));
   Next->setDefault(true);
-  Previous->setToolTip(tr("Previous match (%1 or %2)")
-                           .arg(QKeySequence(Qt::SHIFT | Qt::Key_Return)
-                                    .toString(QKeySequence::NativeText),
-                                QKeySequence(Qt::SHIFT | Qt::Key_F3)
-                                    .toString(QKeySequence::NativeText)));
-  Next->setToolTip(
-      tr("Next match (%1 or %2)")
-          .arg(QKeySequence(Qt::Key_Return).toString(QKeySequence::NativeText),
-               QKeySequence(Qt::Key_F3).toString(QKeySequence::NativeText)));
-  setShortcutHint(*Previous, QKeySequence(Qt::SHIFT | Qt::Key_F3));
-  setShortcutHint(*Next, QKeySequence(Qt::Key_F3));
+
   auto *layout = new QVBoxLayout(this);
-  layout->addWidget(Scope);
+  layout->setSizeConstraint(QLayout::SetMinimumSize);
+  auto *scope = new QHBoxLayout;
+  scope->addWidget(ScopeIcon);
+  scope->addWidget(Scope, 1);
+  layout->addLayout(scope);
   auto *row = new QHBoxLayout;
-  auto *label = new QLabel(tr("&Text:"), this);
+  auto *label = new QLabel(this);
   label->setBuddy(Input);
   row->addWidget(label);
   row->addWidget(Input, 1);
@@ -75,24 +76,90 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   options->addWidget(WholeWords);
   options->addWidget(Wrap);
   layout->addLayout(options);
+
+  // A boundary message used to take width from Previous. Reserve one
+  // result line even when there are no restrictions to clear.
+  auto *result = new QHBoxLayout;
+  auto *glass = new QLabel(this);
+  result->addWidget(glass);
+  result->addWidget(Status, 1);
+  Relax->setObjectName(QStringLiteral("findInViewRelax"));
+  Relax->setIcon(icon(QStringLiteral("undo")));
+  Relax->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  Relax->setAutoRaise(true);
+  Relax->setFocusPolicy(Qt::StrongFocus);
+  auto policy = Relax->sizePolicy();
+  policy.setRetainSizeWhenHidden(true);
+  Relax->setSizePolicy(policy);
+  result->addWidget(Relax);
+  layout->addLayout(result);
   auto *buttons = new QHBoxLayout;
-  buttons->addWidget(Status, 1);
+  buttons->addStretch();
   buttons->addWidget(Previous);
   buttons->addWidget(Next);
-  auto *close = new QPushButton(tr("Close"), this);
+  auto *close = new QPushButton(this);
   close->setObjectName(QStringLiteral("findInViewClose"));
   buttons->addWidget(close);
   layout->addLayout(buttons);
+  const auto refreshIcons = [this, glass] {
+    const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+    glass->setPixmap(icon(QStringLiteral("search_text")).pixmap(side, side));
+    updateScope();
+  };
+  connect(&Theme::instance(), &Theme::changed, this, refreshIcons);
+  refreshIcons();
+  keepTranslated(*this, [this, label, close] {
+    setWindowTitle(tr("Find in view"));
+    label->setText(tr("&Text:"));
+    Input->setPlaceholderText(tr("Find text"));
+    MatchCase->setText(tr("Match case"));
+    WholeWords->setText(tr("Whole words"));
+    Wrap->setText(tr("Wrap around"));
+    Relax->setText(tr("Clear filters"));
+    Relax->setToolTip(
+        tr("Turn off Match case and Whole words without changing the text"));
+    Previous->setText(tr("Previous"));
+    Next->setText(tr("Next"));
+    close->setText(tr("Close"));
+    Previous->setToolTip(tr("Previous match (%1 or %2)")
+                             .arg(QKeySequence(Qt::SHIFT | Qt::Key_Return)
+                                      .toString(QKeySequence::NativeText),
+                                  QKeySequence(Qt::SHIFT | Qt::Key_F3)
+                                      .toString(QKeySequence::NativeText)));
+    Next->setToolTip(
+        tr("Next match (%1 or %2)")
+            .arg(
+                QKeySequence(Qt::Key_Return).toString(QKeySequence::NativeText),
+                QKeySequence(Qt::Key_F3).toString(QKeySequence::NativeText)));
+    setShortcutHint(*Previous, QKeySequence(Qt::SHIFT | Qt::Key_F3));
+    setShortcutHint(*Next, QKeySequence(Qt::Key_F3));
+    updateScope();
+    updateStatus();
+  });
   Delay.setSingleShot(true);
   Delay.setInterval(::neverd::limits::gui::kFindInViewDebounceMs);
   connect(&Delay, &QTimer::timeout, this, [this] { rebuildMatches(true); });
   connect(Input, &QLineEdit::textChanged, this, [this] {
+    if (Input->text().isEmpty()) {
+      rebuildMatches(false);
+      return;
+    }
     Pending = true;
     Delay.start();
+    updateStatus();
   });
   for (auto *option : {MatchCase, WholeWords})
     connect(option, &QCheckBox::toggled, this,
             [this] { rebuildMatches(true); });
+  connect(Wrap, &QCheckBox::toggled, this, &FindInViewDialog::updateStatus);
+  connect(Relax, &QToolButton::clicked, this, [this] {
+    // Apply both changes before selecting a result, not one match per box.
+    const QSignalBlocker blockCase(MatchCase), blockWords(WholeWords);
+    MatchCase->setChecked(false);
+    WholeWords->setChecked(false);
+    Input->setFocus();
+    rebuildMatches(true);
+  });
   connect(Next, &QPushButton::clicked, this, [this] { step(true); });
   connect(Previous, &QPushButton::clicked, this, [this] { step(false); });
   connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -139,15 +206,11 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing) {
     reject();
   }));
   if (Code) {
-    Scope->setText(tr("%1: current function, including folded code")
-                       .arg(CodeView::titleOf(Code->representation())));
     Connections.append(connect(Code, &CodeText::statusChanged, this,
                                &FindInViewDialog::refreshDocument));
     Connections.append(connect(Code, &CodeText::cursorChanged, this,
                                &FindInViewDialog::updateStatus));
   } else {
-    Scope->setText(
-        tr("Disassembly: loaded lines, including visible addresses"));
     Connections.append(connect(Listing, &ListingView::searchDocumentChanged,
                                this, &FindInViewDialog::refreshDocument));
     Connections.append(connect(Listing, &ListingView::cursorChanged, this,
@@ -174,10 +237,21 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing) {
   Input->selectAll();
 }
 
+void FindInViewDialog::updateScope() {
+  if (!target())
+    return;
+  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+  ScopeIcon->setPixmap(icon(Code ? CodeView::iconNameOf(Code->representation())
+                                 : QStringLiteral("text_view"))
+                           .pixmap(side, side));
+  Scope->setText(
+      Code ? tr("%1: current function, including folded code")
+                 .arg(CodeView::titleOf(Code->representation()))
+           : tr("Disassembly: loaded lines, including visible addresses"));
+}
+
 void FindInViewDialog::refreshDocument() {
-  if (Code)
-    Scope->setText(tr("%1: current function, including folded code")
-                       .arg(CodeView::titleOf(Code->representation())));
+  updateScope();
   Ready = Code ? Code->complete() : Listing && Listing->searchReady();
   Document =
       Ready ? (Code ? Code->allText() : Listing->searchText()) : QString();
@@ -243,16 +317,24 @@ void FindInViewDialog::step(bool forward, bool skipSelected) {
 }
 
 void FindInViewDialog::updateStatus() {
-  Previous->setEnabled(Ready && !Matches.isEmpty());
-  Next->setEnabled(Ready && !Matches.isEmpty());
+  const bool available = Ready && !Matches.isEmpty();
+  Previous->setEnabled(available);
+  Next->setEnabled(available);
+  Relax->setVisible(Ready && !Delay.isActive() && !Query.Text.isEmpty() &&
+                    Matches.isEmpty() &&
+                    (MatchCase->isChecked() || WholeWords->isChecked()));
   if (!Ready) {
     Status->setText(Code && Code->loading()
                         ? tr("Waiting for source…")
                         : tr("No searchable text available"));
     return;
   }
-  if (Query.Text.isEmpty()) {
+  if (Input->text().isEmpty()) {
     Status->setText(tr("Enter text to find"));
+    return;
+  }
+  if (Delay.isActive()) {
+    Status->setText(tr("Searching…"));
     return;
   }
   if (Matches.isEmpty()) {
@@ -291,6 +373,9 @@ bool FindInViewDialog::eventFilter(QObject *object, QEvent *event) {
         else if (find) {
           Input->setFocus();
           Input->selectAll();
+        } else if (enter && key->modifiers() == Qt::NoModifier &&
+                   (object == Relax || qobject_cast<QPushButton *>(object))) {
+          static_cast<QAbstractButton *>(object)->click();
         } else
           step(!(key->modifiers() & Qt::ShiftModifier));
       }

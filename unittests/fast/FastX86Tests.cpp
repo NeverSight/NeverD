@@ -695,10 +695,19 @@ TEST(FastX86, ReadsX87CodeThatOnlyAJumpTableLeadsTo) {
   EXPECT_EQ(Function.find("__neverd_x87"), std::string::npos) << Function;
 }
 
-// What a function is left out for when a computed jump of it has no form
-// a jump table has.
-constexpr const char *Unmatched =
-    "it is not a jump table this route reads and its frame is still in place";
+// No validated spill or loop invariant means no cases, even though the
+// listing shows the exact instruction where the path becomes unknown.
+void expectOpenFrameJump(const char *Name, const char *At) {
+  const auto Open = functionText(decompile(), Name);
+  EXPECT_NE(Open.find("goto *"), std::string::npos) << Open;
+  EXPECT_NE(Open.find(std::string("runtime target, not followed at ") + At +
+                      " (it is not a jump table this route reads and its frame "
+                      "is still in place)"),
+            std::string::npos)
+      << Open;
+  EXPECT_EQ(Open.find("case "), std::string::npos) << Open;
+  EXPECT_EQ(Open.find("jumps there"), std::string::npos) << Open;
+}
 
 // Code short of registers keeps the address of its table of addresses in
 // a slot of its frame and reads it back in another block. Where every
@@ -772,58 +781,33 @@ TEST(FastX86, ReadsAJumpTableByAConstantEveryPathKeepsInAFrameSlot) {
 
 // The slot is taken to hold the constant only where the function's own
 // values bear it out. Each of these has a jump table that would be read
-// with the constant, and is left out as it was without:
-TEST(FastX86, LeavesAJumpOutWhereTheSlotIsStoredSomethingElse) {
+// with the constant. Without it the jump stays open.
+TEST(FastX86, KeepsTheJumpOpenWhereTheSlotIsStoredSomethingElse) {
   // one path stores another value to the slot;
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find(std::string("// switch_restored at 0x10360 is left "
-                                  "out: the computed jump at 0x10392: ") +
-                      Unmatched),
-            std::string::npos)
-      << Text;
+  expectOpenFrameJump("switch_restored", "0x10392");
 }
 
-TEST(FastX86, LeavesAJumpOutWhereAnAddressBelowTheSlotIsPassedOn) {
+TEST(FastX86, KeepsTheJumpOpenWhereAnAddressBelowTheSlotIsPassedOn) {
   // the address of the word below the slot is passed to a call, and an
   // address reaches up from where it points;
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find(std::string("// switch_escaped at 0x103B0 is left "
-                                  "out: the computed jump at 0x103E6: ") +
-                      Unmatched),
-            std::string::npos)
-      << Text;
+  expectOpenFrameJump("switch_escaped", "0x103e6");
 }
 
-TEST(FastX86, LeavesAJumpOutWhereTheSlotIsAWordACallIsPassed) {
+TEST(FastX86, KeepsTheJumpOpenWhereTheSlotIsAWordACallIsPassed) {
   // the slot is a word a call lists, which the callee may change;
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find(std::string("// switch_passed at 0x10400 is left "
-                                  "out: the computed jump at 0x1042D: ") +
-                      Unmatched),
-            std::string::npos)
-      << Text;
+  expectOpenFrameJump("switch_passed", "0x1042d");
 }
 
-TEST(FastX86, LeavesAJumpOutWhereTheSlotIsNotStoredOnEveryPath) {
+TEST(FastX86, KeepsTheJumpOpenWhereTheSlotIsNotStoredOnEveryPath) {
   // the block that stores the constant does not come before the load on
   // every path;
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find(std::string("// switch_sometimes at 0x104A0 is left "
-                                  "out: the computed jump at 0x104CE: ") +
-                      Unmatched),
-            std::string::npos)
-      << Text;
+  expectOpenFrameJump("switch_sometimes", "0x104ce");
 }
 
-TEST(FastX86, LeavesAJumpOutWhereAStoreIsNotPlacedInTheFrame) {
+TEST(FastX86, KeepsTheJumpOpenWhereAStoreIsNotPlacedInTheFrame) {
   // a block stores through a stack pointer that is not a known address
   // of the frame there.
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find(std::string("// switch_unplaced at 0x104F0 is left "
-                                  "out: the computed jump at 0x10526: ") +
-                      Unmatched),
-            std::string::npos)
-      << Text;
+  expectOpenFrameJump("switch_unplaced", "0x10526");
 }
 
 // A register that holds a constant where a loop starts and is written in
@@ -840,14 +824,9 @@ TEST(FastX86, ReadsAJumpTableByAConstantWrittenAgainInItsLoop) {
 }
 
 // Where the loop does change the register, the assumption fails its check
-// and the function is left out as it was without it.
-TEST(FastX86, LeavesAJumpOutWhereItsLoopChangesTheRegister) {
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find(std::string("// switch_moving at 0x10470 is left "
-                                  "out: the computed jump at 0x1048F: ") +
-                      Unmatched),
-            std::string::npos)
-      << Text;
+// and the listing leaves its target open.
+TEST(FastX86, KeepsTheJumpOpenWhereItsLoopChangesTheRegister) {
+  expectOpenFrameJump("switch_moving", "0x1048f");
 }
 
 // Code linked for fixed addresses jumps through a table of the addresses

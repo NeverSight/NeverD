@@ -1290,7 +1290,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
     // hash, even one that decodes as a branch. The boundary only requests
     // the normal body proof; it never makes a returning callee terminate.
     if (Img.AArch64LinuxKernel && !NoReturnCallees &&
-        !Func.hasCompleteLiftCoverage() &&
+        !SkipCalleeRegisterProofs && !Func.hasCompleteLiftCoverage() &&
         llvm::any_of(Insns, [&](const auto &Entry) {
           const auto &Rec = Entry.second;
           return Rec.IsCall && !Rec.IsNoReturnCall && !Rec.IsIndirect &&
@@ -1803,18 +1803,52 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // discard a proved impossible edge after the final incoming edges and
   // independent block starts are known. Keep the comparison and the
   // proven successor.
-  if (Img.Arch == Arch::AArch64 && (!DecodeFailureAddresses.empty() ||
-                                    !UnsupportedInstructionAddresses.empty())) {
+  const bool FailedLift = !DecodeFailureAddresses.empty() ||
+                          !UnsupportedInstructionAddresses.empty();
+  // A sized ELF may already represent the same edge as a tail transfer,
+  // or stop the walk after a final BL. Ask for the same entry proof, not a
+  // different result based on whether the input provided symbol sizes.
+  const auto BoundaryTransfer = [&] {
+    if (!Img.AArch64LinuxKernel || !Img.isELF() ||
+        !AuthoritativeCurrentFuncRange)
+      return false;
+    const auto End = AuthoritativeCurrentFuncRange->second;
+    if (const auto I = Insns.find(End - 4);
+        I != Insns.end() && I->second.IsCall)
+      return true;
+    const auto I = Insns.find(EntryAddr + 4);
+    return I != Insns.end() && I->second.IsCond &&
+           I->second.BranchTarget == End;
+  };
+  if (Img.Arch == Arch::AArch64 && (FailedLift || BoundaryTransfer())) {
     bool Changed = false;
     const auto IsRoot = [&](va_t PC) {
       return PC == CurrentFuncEntry || PersistentCFGRoots.count(PC) ||
              DiscoveredCodeRefs.count(PC) || isKnownFunctionEntry(PC);
     };
+    std::optional<std::pair<va_t, va_t>> CallGuard;
+    if (Img.AArch64LinuxKernel && !SkipCalleeRegisterProofs &&
+        !NoReturnCalleeDepth) {
+      const auto LiftCaller = [&](va_t Entry) {
+        CFGBuilder Caller;
+        Caller.SkipCalleeRegisterProofs = true;
+        Caller.setKnownFuncEntries(KnownFuncEntries);
+        Caller.setAbsoluteRelocationRootIndex(AbsoluteRelocationRoots);
+        Caller.setExecutableCodeOwnerIndex(ExecutableCodeOwners);
+        return Caller.buildIntegerFrameProof(Img, Dec, Entry, "");
+      };
+      CallGuard = aarch64::provenKernelCallGuard(Img, Func, LiftCaller, IsRoot,
+                                                 ScalarBranchWork);
+    }
     for (const LowBlock &Block : Func.Blocks) {
       if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::COND_BR)
         continue;
-      const auto Successor =
-          aarch64::provenGuardSuccessor(Func, Block, IsRoot, ScalarBranchWork);
+      auto Successor = CallGuard && CallGuard->first == Block.Ops.back().Addr
+                           ? std::optional(CallGuard->second)
+                           : std::nullopt;
+      if (!Successor && FailedLift)
+        Successor = aarch64::provenGuardSuccessor(Func, Block, IsRoot,
+                                                  ScalarBranchWork);
       if (!Successor)
         continue;
       auto It = Insns.find(Block.Ops.back().Addr);

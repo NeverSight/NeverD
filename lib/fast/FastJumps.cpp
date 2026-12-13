@@ -133,7 +133,8 @@ private:
   unsigned CalleeSteps = 0;
   bool FromCallClobber = false;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
-  std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
+  std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index,
+                                    unsigned Depth = 0);
   /// A branch on the way to a jump table, and whether its condition holds
   /// on that way.
   struct Guard {
@@ -539,8 +540,10 @@ std::optional<uint64_t> Resolver::boundByForm(Value V, unsigned Depth) {
 }
 
 std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
-                                            Value Index) {
-  const ValueNode &C = Values.node(Condition);
+                                            Value Index, unsigned Depth) {
+  if (Depth > fast::limits::kMaxGuardExpressionDepth)
+    return std::nullopt;
+  const ValueNode C = Values.node(Condition);
   if (C.Kind != ValueKind::Operation ||
       (C.Opcode != NdOp::INT_LESS && C.Opcode != NdOp::INT_LESSEQUAL))
     return std::nullopt;
@@ -551,6 +554,8 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   while (Values.isOperation(Narrow, NdOp::INT_ZEXT))
     Narrow = Values.node(Narrow).A;
   const unsigned NarrowBits = Values.node(Narrow).Size * 8;
+  if (!NarrowBits || NarrowBits > 64)
+    return std::nullopt;
   const uint64_t SignWeight = uint64_t(1) << (NarrowBits - 1);
   // The index may be the low bytes of a wider value, or the bits a mask of
   // its low bits keeps, which it equals while that value fits in them.
@@ -604,6 +609,14 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
       return Unsigned;
     if (!Values.isOperation(V, NdOp::INT_SEXT))
       return Other;
+    // The guard and index can sign-extend the same source to different
+    // widths. An unsigned test below the sign bit of the tested width
+    // excludes every negative source, so both extensions agree.
+    if (Unwidened != NoValue && Values.node(V).A == Values.node(Narrow).A &&
+        Values.node(V).Size < Values.node(Narrow).Size) {
+      UnwidenedSignWeight = uint64_t(1) << (Values.node(V).Size * 8 - 1);
+      return Unsigned;
+    }
     V = Values.node(V).A;
     while (Values.isOperation(V, NdOp::INT_ZEXT))
       V = Values.node(V).A;
@@ -634,12 +647,34 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   // the shift that makes the index.
   if (!Bound && Tested == Other &&
       Values.isOperation(Narrow, NdOp::INT_RIGHT)) {
-    const ValueNode &Shift = Values.node(Narrow);
+    const ValueNode Shift = Values.node(Narrow);
     const std::optional<uint64_t> By = Values.asConstant(Shift.B);
-    if (By && *By < NarrowBits)
-      if (const std::optional<uint64_t> Before =
-              boundFrom(Condition, Holds, Shift.A))
-        return *Before >> *By;
+    if (!By || *By >= NarrowBits)
+      return std::nullopt;
+    if (const auto Before = boundFrom(Condition, Holds, Shift.A, Depth + 1))
+      return *Before >> *By;
+
+    // Unsigned ceiling division by a power of two. An alignment mask
+    // can clear the exact bits the shift discards. The guarded addition
+    // must fit at its own width before it can be used as a maximum.
+    const uint64_t Bias = llvm::maskTrailingOnes<uint64_t>(*By);
+    const uint64_t Max = llvm::maskTrailingOnes<uint64_t>(NarrowBits);
+    Value Sum = Shift.A;
+    if (Values.isOperation(Sum, NdOp::INT_AND) &&
+        Values.node(Sum).Size == Shift.Size &&
+        Values.asConstant(Values.node(Sum).B) == (Max ^ Bias))
+      Sum = Values.node(Sum).A;
+    // Pulling the index through a predecessor may have combined two
+    // additions. Apply the same simplification to the guarded expression.
+    const Value Compared = Holds ? C.A : C.B;
+    if (Bias && Values.node(Compared).Size == Shift.Size &&
+        Values.isOperation(Sum, NdOp::INT_ADD) &&
+        Values.operation(NdOp::INT_ADD, Shift.Size, Compared,
+                         Values.constant(Bias, Shift.Size)) == Sum) {
+      const auto Last = boundFrom(Condition, Holds, Compared, Depth + 1);
+      if (Last && *Last <= Max - Bias)
+        return (*Last + Bias) >> *By;
+    }
   }
   return Bound;
 }
@@ -932,7 +967,10 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   case ValueKind::Result:
     return true;
   case ValueKind::Clobbered:
-    // A volatile register following a call cannot prove a tail call.
+    // The listing also uses fresh unknowns for skipped writes. These
+    // provide no evidence of a call or a callee address.
+    if (Body.Statements[N.A].Kind == StatementKind::Gap)
+      return false;
     FromCallClobber = true;
     return true;
   case ValueKind::Constant:
@@ -1140,6 +1178,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   if (S.A == NoValue) {
     // Through a slot at a constant address.
     if (!FrameGivenBack) {
+      Jump.OpenTarget = true;
       Jump.Why = "it jumps through a slot with its frame still in place";
       return;
     }
@@ -1225,6 +1264,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       }
     }
     if (!Bound) {
+      Jump.OpenTarget = true;
       Jump.Why = "no guard bounds the index of its jump table";
       return;
     }
@@ -1357,9 +1397,27 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     Jump.Why = "it is not a jump table this route reads and its frame is "
                "still in place";
     Jump.Unmatched = true;
+    Jump.OpenTarget = !Values.isConstant(Destination);
     return;
   }
   if (!isCalleePointer(Destination, S.Block, 0)) {
+    // An index can select an object whose pointer then supplies a fixed
+    // dispatch slot. Retain both loads. There is no proof of a signature
+    // or a closed set of targets. A scaled final slot still needs a guard.
+    if (Win64 && Target.Kind == ValueKind::Load && !Target.Aux &&
+        Target.Size == Registers.AddressBytes) {
+      Value Base = Target.A;
+      if (Values.isOperation(Base, NdOp::INT_ADD) &&
+          Values.isConstant(Values.node(Base).B))
+        Base = Values.node(Base).A;
+      const ValueNode Pointer = Values.node(Base);
+      if (Pointer.Kind == ValueKind::Load && !Pointer.Aux &&
+          Pointer.Size == Registers.AddressBytes) {
+        Jump.Kind = JumpKind::Runtime;
+        Jump.Why = "a loaded pointer supplies its dispatch slot at runtime";
+        return;
+      }
+    }
     // A dispatcher may forward an incoming register through many paths.
     // This proves the transfer expression but no callee signature.
     if (Win64 && Target.Kind == ValueKind::Entry) {
@@ -1370,11 +1428,13 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         return;
       }
     }
+    Jump.OpenTarget = !Values.isConstant(Destination);
     Jump.Why = "its destination is not known to be another function";
     return;
   }
   if (FromCallClobber) {
     Jump.Kind = Win64 ? JumpKind::Runtime : JumpKind::Unresolved;
+    Jump.OpenTarget = !Win64;
     Jump.Why = "its destination depends on a register left by a call";
     return;
   }

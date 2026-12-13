@@ -2248,6 +2248,10 @@
         <translation>Нет элементов</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Закладок пока нет</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Нет результатов</translation>
     </message>
@@ -2976,6 +2980,10 @@ Double-click to go to the declaration.</source>
         <translation>Отметить позицию</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Переименовать закладку</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Описание:</translation>
     </message>
@@ -3056,6 +3064,34 @@ Double-click to go to the declaration.</source>
         <translation>Выражение:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Вычислить</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Шестнадцатеричное</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Десятичное</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Восьмеричное</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Со знаком</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Копировать: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Скопировано: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3104,6 +3140,10 @@ Signed: %4</source>
     <message>
         <source>Theme:</source>
         <translation>Тема:</translation>
+    </message>
+    <message>
+        <source>Appearance preview</source>
+        <translation>Предпросмотр оформления</translation>
     </message>
     <message>
         <source>General options</source>
@@ -3228,6 +3268,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>Длина в знакоместах: широкий восточноазиатский символ занимает два</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>Столбцы: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Выберите кодировку или кодовую страницу.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Выберите кодировку.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Кодировки: %1  ·  Кодовые страницы: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Кодировки: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -5254,6 +5314,18 @@ Target %1</source>
         <translation>Совпадений нет</translation>
     </message>
     <message>
+        <source>Clear filters</source>
+        <translation>Сбросить фильтры</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Отключить учёт регистра и поиск слов целиком, не меняя текст</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Поиск…</translation>
+    </message>
+    <message>
         <source>%1 of %2</source>
         <translation>%1 из %2</translation>
     </message>
@@ -5982,6 +6054,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>Объявленные</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Источники типов и модель данных</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

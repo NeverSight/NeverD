@@ -17,6 +17,7 @@
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExceptionInfo.h"
@@ -2479,12 +2480,11 @@ TEST(COFFExceptionIR, ClassifiesExactARM32CatchAllSEHForNativeReconstruction) {
   ExpectRejected(WithGS, WindowsEHNativeSourceReason::UnexpectedGSCookie);
 }
 
-TEST(COFFExceptionIR, EmitsVerifierCleanNativeARM32CatchAllSEH) {
+MedFunc arm32CatchAllSEH(va_t MayThrowVA, va_t PersonalityBodyVA) {
   MedFunc Func;
   Func.Entry = 0x10001000;
   Func.Name = "arm32_native_seh_test";
   Func.ReturnType = NdType::makeVoid();
-  constexpr va_t MayThrowVA = 0x10002000;
 
   MedBlock Protected;
   Protected.Id = 0;
@@ -2516,7 +2516,6 @@ TEST(COFFExceptionIR, EmitsVerifierCleanNativeARM32CatchAllSEH) {
   EH.Encoding = ExceptionEncoding::ARM32Unpacked;
   EH.ParseStatus = ExceptionParseStatus::Complete;
   EH.Personality = ExceptionPersonality::CSpecificHandler;
-  constexpr va_t PersonalityBodyVA = 0x10003000;
   EH.PersonalityVA = PersonalityBodyVA | 1u;
   EH.SEH.emplace();
   SEHScopeRecord Scope;
@@ -2525,8 +2524,59 @@ TEST(COFFExceptionIR, EmitsVerifierCleanNativeARM32CatchAllSEH) {
   Scope.HandlerVA = Func.Entry + 0x20;
   Scope.ContinuationVA = Scope.HandlerVA;
   EH.SEH->Scopes.push_back(Scope);
-  const va_t PersonalityVA = EH.PersonalityVA;
   Func.ExceptionMetadata = std::move(EH);
+  return Func;
+}
+
+TEST(COFFExceptionIR, SourceViewKeepsARMUndefinedInstructionsInsideSEH) {
+  constexpr va_t MayThrowVA = 0x10002000;
+  constexpr va_t PersonalityBodyVA = 0x10003000;
+  auto Func = arm32CatchAllSEH(MayThrowVA, PersonalityBodyVA);
+  auto &Ops = Func.Blocks.front().Ops;
+  MedOp Fault;
+  Fault.Opcode = NdOp::INTRINSIC;
+  Fault.Addr = Func.Entry;
+  Fault.addInput(
+      MedVar::makeConst(static_cast<uint64_t>(Intrinsic::ArmUdf), 4));
+  Fault.addInput(MedVar::makeConst(0xfe, 2));
+  Ops.insert(Ops.begin(), Fault);
+
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  Emitter.setPreserveUnknownSourceValues(true);
+  Emitter.setAnalysisRecoveryForSource(true);
+  auto Module =
+      Emitter.emit({Func}, Context, "arm32_fault", Arch::ARM,
+                   {{MayThrowVA, "may_throw"}}, nullptr, BinaryFormat::COFF);
+  ASSERT_NE(Module, nullptr);
+  expectVerifierClean(*Module);
+  auto *Lifted = Module->getFunction(Func.Name);
+  ASSERT_NE(Lifted, nullptr);
+  ASSERT_TRUE(Lifted->hasPersonalityFn());
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::ARM;
+  Options.Format = BinaryFormat::COFF;
+  Options.EmitIncludes = false;
+  ASSERT_TRUE(
+      LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Lifted));
+  OS.flush();
+  const auto Begin = Source.find("__try {");
+  const auto End = Source.find("__except", Begin);
+  const auto Insn = Source.find("udf #0xFE");
+  ASSERT_NE(End, std::string::npos) << Source;
+  EXPECT_LT(Begin, Insn) << Source;
+  EXPECT_LT(Insn, End) << Source;
+  EXPECT_EQ(Source.find("neverd.seh: not lowered"), std::string::npos);
+}
+
+TEST(COFFExceptionIR, EmitsVerifierCleanNativeARM32CatchAllSEH) {
+  constexpr va_t MayThrowVA = 0x10002000;
+  constexpr va_t PersonalityBodyVA = 0x10003000;
+  auto Func = arm32CatchAllSEH(MayThrowVA, PersonalityBodyVA);
+  const va_t PersonalityVA = Func.ExceptionMetadata->PersonalityVA;
   MedFunc Personality = makeAddressBackedPersonality(PersonalityBodyVA,
                                                      "\01__C_specific_handler");
 

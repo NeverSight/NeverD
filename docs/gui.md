@@ -878,8 +878,14 @@ UTF-16BE and UTF-32BE; whether the common code pages are detected; a preferred
 code page (GBK, Big5, Shift-JIS, EUC-KR, Windows-1250 to 1258, ISO-8859, KOI8
 or IBM866), which reads C strings first and wins where other code pages read
 them too; and the minimum length in display columns, a wide East Asian
-character counting two. Text mostly beyond ASCII also needs three characters,
-since two random code points read as text too often. The Strings window shows
+character counting two. The examples beside **Minimum length** show that
+`A` takes one column and `中` takes two. The summary counts checked encodings
+and distinct code pages separately. Hover over it for the names. A preferred
+page already in the common set counts once. If nothing is selected, the
+summary explains what to choose before you can press **OK**.
+
+Text mostly beyond ASCII also needs three characters, since two random code
+points read as text too often. The Strings window shows
 each string's encoding in its Type column. Code pages decode by the WHATWG
 Encoding Standard, and a string reads as text only when its characters keep to
 one script. Settings from versions that searched one code page keep it as the
@@ -923,6 +929,12 @@ in IDA; text that names nothing yet leaves the preview empty, and the typing
 stays in the field. Cross references (X, Ctrl+X, Ctrl+J) list call
 (`p`), jump (`j`), read (`r`), write (`w`) and offset (`o`) references from the
 worker's reference index.
+
+In **Bookmarks**, the empty list offers **Mark position** with its current
+shortcut (Alt+M by default). The address stays beside the description as
+you type. Mark the same address again to edit the existing description.
+Cancel keeps it; confirming updates the same bookmark without replacing
+its note.
 
 Quick filters show waiting, loading/searching, sorting, elapsed time, result
 count, no-results and error states beside the filter. The progress strip shows
@@ -1156,6 +1168,15 @@ segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
 
+**Search → Find in view** shows the pane it searches and its scope. In
+disassembly it searches the loaded lines, including visible addresses. In a
+code pane it searches the current function, including folded text. The result
+line shows your position among the matches. In the search field, Return or
+F3 steps forward; add Shift to step back. If a search with **Match case** or
+**Whole words** finds nothing, **Clear filters** retries without those two
+restrictions. It keeps the text and **Wrap around** setting. Esc closes Find
+and returns focus to the pane.
+
 For Linux kernels, **From BTF** selects types read from the loaded arm64
 Image or the linked arm64 or x86 kernel ELF. **From system headers** shows
 the common kernel declarations. Without BTF or matching DWARF, do not
@@ -1163,12 +1184,17 @@ expect build-dependent records such as `task_struct`. For a compressed
 x86 boot kernel, load its uncompressed vmlinux to read BTF.
 
 Local Types displays up to 256 rows at a time. When the results span
-several pages, Previous, the page number and Next appear below the list.
+several pages, the Previous and Next arrows flank the current page and
+page count below the list. You can also type a page number.
 The first row stays in place as you filter. Search, origin filters and
 column sorting apply to the entire library. Following a member's type or
 returning to an earlier selection locates its page automatically. The
 status line shows the match count, the displayed range for paged results
 and any skipped types. Hover for the first available import diagnostic.
+Toggle the **Type sources and data model** info button to see where the
+program's types came from. These source counts describe the program,
+even when the filter limits the results. Expanding the details leaves
+the selected type and preview alone.
 C++ member pointers are shown as explicitly identified
 ABI storage, with their owner and target retained in the layout response.
 
@@ -1225,6 +1251,13 @@ disassembly line's `segment:address` prefix, with either button, selects that
 word: the segment name or the address. A prefix word copies only once a click
 selects it. A drag still selects characters, and a right click inside a
 selection keeps it.
+
+**View → Calculator** (`?`) keeps your expression above its results.
+Copy hexadecimal, decimal, octal or signed decimal separately with the
+button next to the number. The copy contains only the displayed value,
+including the trailing `h` for hexadecimal. The result stays open and
+Output keeps all four representations. If evaluation fails, the expression
+and the reason appear together instead of a set of values.
 
 Export previews, Find, shortcut help, calculator results, connection and tool
 schema information, and the Pathfinder, type-library and comparison counterpart
@@ -2059,6 +2092,13 @@ same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
 selected or hovered item where the others fill it.
+
+**Options → Colors** and **Options → General** preview the chosen palette
+on a short example listing, even with no file open. General also previews
+the address prefixes and up to the three bytes in the longest example
+instruction. **Options → Font** shows the same example at the selected
+typeface and size. Only **OK** applies the changes to the workbench;
+**Cancel** leaves the current theme, font and listing alone.
 
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. **Import queries…** adds query definitions from

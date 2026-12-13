@@ -2251,6 +2251,10 @@
         <translation>لا توجد عناصر</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>لا توجد إشارات مرجعية بعد</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>لا توجد نتائج</translation>
     </message>
@@ -2994,6 +2998,10 @@ Double-click to go to the declaration.</source>
         <translation>وضع علامة على الموضع</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>إعادة تسمية الإشارة المرجعية</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>الوصف:</translation>
     </message>
@@ -3074,6 +3082,34 @@ Double-click to go to the declaration.</source>
         <translation>التعبير:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>احسب</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>ست عشري</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>عشري</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>ثماني</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>بإشارة</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>نسخ: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>تم النسخ: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3122,6 +3158,10 @@ Signed: %4</source>
     <message>
         <source>Theme:</source>
         <translation>السمة:</translation>
+    </message>
+    <message>
+        <source>Appearance preview</source>
+        <translation>معاينة المظهر</translation>
     </message>
     <message>
         <source>General options</source>
@@ -3246,6 +3286,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>أعمدة العرض: يُحتسب الحرف العريض من شرق آسيا بعمودين</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>الأعمدة: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>اختر ترميزًا أو صفحة رموز.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>اختر ترميزًا.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>الترميزات: %1  ·  صفحات الرموز: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>الترميزات: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -5275,6 +5335,18 @@ Target %1</source>
         <translation>لا توجد تطابقات</translation>
     </message>
     <message>
+        <source>Clear filters</source>
+        <translation>مسح عوامل التصفية</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>إلغاء مطابقة حالة الأحرف والبحث عن كلمات كاملة دون تغيير النص</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>جارٍ البحث…</translation>
+    </message>
+    <message>
         <source>%1 of %2</source>
         <translation>%1 من %2</translation>
     </message>
@@ -6021,6 +6093,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>المصرَّح بها</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>مصادر الأنواع ونموذج البيانات</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

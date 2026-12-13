@@ -9,9 +9,9 @@
 /// function's lifted instructions. Native functions share the loader,
 /// detector, decoder and lifters with the default pipeline. VM functions
 /// use their instruction decoder and C emitter. Its text is for reading: it is
-/// not recompilable, and no patch can be made from it. A function the route
-/// cannot render whole is left out with a note that says why; nothing is
-/// guessed in its place.
+/// not recompilable, and no patch can be made from it. A partial listing
+/// marks skipped instructions and open paths. A function with no usable
+/// listing is left out with its reason.
 ///
 //===----------------------------------------------------------------------===//
 

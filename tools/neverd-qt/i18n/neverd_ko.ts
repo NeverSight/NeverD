@@ -2246,6 +2246,10 @@
         <translation>항목 없음</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>아직 북마크가 없습니다</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>결과 없음</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>책갈피 추가</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>북마크 이름 바꾸기</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>설명:</translation>
     </message>
@@ -3044,6 +3052,34 @@ Double-click to go to the declaration.</source>
         <translation>식:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>계산</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>16진수</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>10진수</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>8진수</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>부호 있는 정수</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>%1 복사</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>복사됨: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3092,6 +3128,10 @@ Signed: %4</source>
     <message>
         <source>Theme:</source>
         <translation>테마:</translation>
+    </message>
+    <message>
+        <source>Appearance preview</source>
+        <translation>모양 미리 보기</translation>
     </message>
     <message>
         <source>General options</source>
@@ -3216,6 +3256,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>표시 열: 동아시아 전각 문자는 2열로 셉니다</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>표시 열 수: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>인코딩 또는 코드 페이지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>인코딩을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>인코딩: %1  ·  코드 페이지: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>인코딩: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -5240,6 +5300,18 @@ Target %1</source>
         <translation>일치 항목 없음</translation>
     </message>
     <message>
+        <source>Clear filters</source>
+        <translation>필터 지우기</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>검색어를 유지하고 대/소문자 구분과 단어 단위 검색을 끕니다</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>검색 중…</translation>
+    </message>
+    <message>
         <source>%1 of %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -5956,6 +6028,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>직접 선언한 형식</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>형식 출처 및 데이터 모델</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

@@ -1074,23 +1074,28 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     // and stays single-threaded, avoiding pointless thread-spawn overhead.
     auto verifyIdx = [&](Decoder &LocalDec, size_t I) {
       const va_t Addr = Results[I].first;
-      Keep[I] = Preverified.contains(Addr) ||
-                        verifyFunctionDecode(
-                            Img, LocalDec, Addr,
-                            UntypedCOFFExports.count(Addr) != 0 ||
-                                UnsymbolizedX86Entries.count(Addr) != 0 ||
-                                IsX86LinkedCallOrRelocTarget(Addr) ||
-                                CodePointerTargets.count(Addr) != 0 ||
-                                MarkedEntries.count(Addr) != 0 ||
-                                (!IsX64LinkedCodeAddresses &&
-                                 CodeNamedTargets.count(Addr) != 0),
-                            ARMUnwindCandidates.count(Addr) ||
-                                (IsX64LinkedCodeAddresses &&
-                                 CodeNamedTargets.count(Addr) != 0 &&
-                                 !CodePointerTargets.count(Addr)),
-                            Names)
-                    ? 1
-                    : 0;
+      // A code address alone needs a callable exit. Taking the address of
+      // a function already named independently must not make its ordinary
+      // decode probe stricter. PE exports alone have no function type.
+      const bool ReferenceOnly =
+          IsX64LinkedCodeAddresses && CodeNamedTargets.count(Addr) &&
+          !CodePointerTargets.count(Addr) &&
+          !(Img.Format == BinaryFormat::COFF &&
+            IndependentEntries.count(Addr) && !UntypedCOFFExports.count(Addr));
+      Keep[I] =
+          Preverified.contains(Addr) ||
+                  verifyFunctionDecode(
+                      Img, LocalDec, Addr,
+                      UntypedCOFFExports.count(Addr) != 0 ||
+                          UnsymbolizedX86Entries.count(Addr) != 0 ||
+                          IsX86LinkedCallOrRelocTarget(Addr) ||
+                          CodePointerTargets.count(Addr) != 0 ||
+                          MarkedEntries.count(Addr) != 0 ||
+                          (!IsX64LinkedCodeAddresses &&
+                           CodeNamedTargets.count(Addr) != 0),
+                      ARMUnwindCandidates.count(Addr) || ReferenceOnly, Names)
+              ? 1
+              : 0;
     };
     if (NeedVerify.size() < limits::kMinParallelVerify) {
       // Most targets classify the initial linear probe from the instruction id

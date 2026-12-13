@@ -45,6 +45,9 @@ struct ResolvedJump {
   /// the forms a jump table has while the frame is still in place.
   std::string Why;
   bool Unmatched = false;
+  /// A dynamic target whose expression is available even if no successor
+  /// is proven. Invalid entries and resource limits do not qualify.
+  bool OpenTarget = false;
 };
 
 /// How a jump table's destination is formed from its index, as an

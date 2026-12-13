@@ -2246,6 +2246,10 @@
         <translation>无项目</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>暂无书签</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>无结果</translation>
     </message>
@@ -2964,6 +2968,10 @@ Double-click to go to the declaration.</source>
         <translation>标记位置</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>重命名书签</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>描述：</translation>
     </message>
@@ -3044,6 +3052,34 @@ Double-click to go to the declaration.</source>
         <translation>表达式：</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>计算</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>十六进制</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>十进制</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>八进制</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>有符号数</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>复制%1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>已复制：%1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3092,6 +3128,10 @@ Signed: %4</source>
     <message>
         <source>Theme:</source>
         <translation>主题：</translation>
+    </message>
+    <message>
+        <source>Appearance preview</source>
+        <translation>外观预览</translation>
     </message>
     <message>
         <source>General options</source>
@@ -3216,6 +3256,26 @@ Signed: %4</source>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>显示列数：东亚宽字符计为两列</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>列宽：%1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>请选择一种编码或一个代码页。</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>请选择一种编码。</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>编码：%1  ·  代码页：%2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>编码：%1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -5240,6 +5300,18 @@ Target %1</source>
         <translation>无匹配项</translation>
     </message>
     <message>
+        <source>Clear filters</source>
+        <translation>清除筛选</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>关闭“区分大小写”和“整词匹配”，保留查找文本</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>正在查找…</translation>
+    </message>
+    <message>
         <source>%1 of %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -5956,6 +6028,10 @@ Target %1</source>
     <message>
         <source>Declared</source>
         <translation>自己声明的</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>类型来源与数据模型</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>

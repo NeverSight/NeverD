@@ -8,8 +8,8 @@
 /// Decodes and lifts the instructions one function reaches from its entry.
 /// The decoder and the lifter are the default pipeline's; the walk is this
 /// route's own and proves nothing: it follows direct transfers, stops at
-/// other functions' entries, and refuses the function when an instruction
-/// cannot be decoded or lifted. A machine instruction that runs under a
+/// other functions' entries, and keeps incomplete paths only for explicitly
+/// requested listings. A machine instruction that runs under a
 /// condition is two entries of the walk: the jump over it and what runs.
 ///
 //===----------------------------------------------------------------------===//
@@ -18,6 +18,7 @@
 #define NEVERD_LIB_FAST_FASTEXPLORE_H
 
 #include "FastOperation.h"
+#include "X86/FastX64Templates.h"
 
 #include "neverd/Common.h"
 #include "neverd/decode/Decoder.h"
@@ -107,6 +108,9 @@ struct ExploredInstruction {
   uint8_t StackOut : 3 = 0;
   /// One of its operations is an intrinsic.
   uint8_t Intrinsic : 1 = 0;
+  /// A listing-only instruction with no LowIR. A zero size denotes a
+  /// diagnostic where there was no trustworthy instruction boundary.
+  uint8_t Gap : 1 = 0;
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
@@ -124,6 +128,8 @@ public:
   /// Keep the operations of one instruction or one part of a guarded
   /// instruction. Its range initially refers to the lifter's scratch space.
   void append(ExploredInstruction &Insn, llvm::ArrayRef<LowOp> Lifted);
+  /// Copy an address-independent sequence with its new instruction address.
+  void appendTemplate(ExploredInstruction &Insn, llvm::ArrayRef<WalkOp> Ops);
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
@@ -152,6 +158,7 @@ public:
   }
 
 private:
+  std::vector<WalkOp> &start(ExploredInstruction &Insn, size_t Count);
   NdVar *extraInputs(const LowOp &Op);
   llvm::BumpPtrAllocator Extra;
   struct Chunk {
@@ -169,6 +176,14 @@ struct ExploredFunction {
   std::vector<ExploredInstruction> Instructions;
   /// Their operations, in the order the walk lifted them.
   WalkOperations Ops;
+  /// Only populated for a partial listing. A skipped scalar invalidates
+  /// whole cells by register-file offset. A path end has no successor.
+  struct Gap {
+    std::string Reason;
+    llvm::SmallVector<uint64_t, 2> Writes;
+  };
+  llvm::DenseMap<va_t, Gap> Gaps;
+  size_t MissingInstructions = 0;
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
   std::vector<va_t> ExceptionEntries;
@@ -206,7 +221,7 @@ struct ExploredFunction {
   /// operation of a vector register; one is an intrinsic.
   bool Floating = false;
   bool Intrinsics = false;
-  /// Why the function is left out; empty when every instruction lifted.
+  /// Why the function is left out. Partial listings keep reasons in Gaps.
   std::string Refusal;
   /// The reader can display an exact assembly leaf even when the lifter
   /// cannot assign a calling convention to the machine interaction.
@@ -226,6 +241,8 @@ struct ExploredFunction {
     Entry = 0;
     Instructions.clear();
     Ops.clear();
+    Gaps.clear();
+    MissingInstructions = 0;
     ExceptionEntries.clear();
     FrameEntries.clear();
     LandingRanges.clear();
@@ -346,6 +363,10 @@ public:
     NoReturnReads = Reads;
   }
 
+  /// Only a listing can contain gaps. Summaries and independent checks
+  /// must see the original failure, including on a repeated walk.
+  void setListing(bool Enabled) { Listing = Enabled; }
+
   /// Walks the function at \p Entry into \p Function, replacing what it held.
   void explore(va_t Entry, ExploredFunction &Function);
 
@@ -407,9 +428,11 @@ private:
   /// instruction but a lifted one changes.
   uint8_t StackTop = 0;
   Decoder Dec;
+  X64Templates Templates;
   /// Reused for one execution unit at a time, including any delay slot.
   std::vector<LowOp> Lifted;
   bool Ready = false;
+  bool Listing = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.
   bool ModeByAddress = false;

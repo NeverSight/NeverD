@@ -3,6 +3,28 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows ARM32 handler inputs and nested scopes (2026-12-12)
+
+In source views a unique parent and a proved offset from its frame can
+supply a funclet register. Keep the native ABI and the original unwind
+table. A register unrelated to the frame still requires a diagnostic.
+A parent may repeat a range that its child finally owns. Project the
+duplicate only after matching the child's row and checking every local
+unwind index. A protected UDF can resume after the handler advances the
+saved PC. Keep the fault within the asynchronous SEH markers.
+
+On 48 ARM32 PE fixtures, from `3ca2672116` through `0032d1f319`, HighC
+kept 7,300 definitions and eliminated 5,310 missing-register diagnostics.
+LLVM C kept 5,668 definitions and reduced unlowered SEH notes from 340 to
+zero. The last 48 functions comprised 40 with UDF and eight with repeated
+finally ranges. Rendering the exception paths exposed 108 more machine
+state checks than at `1222d72a9b`. The final 332 such checks in LLVM C
+include conditional uses. HighC still has 276 unresolved value expressions
+and 16 unresolved result markers on this set. Track them separately from
+the original fault instructions. Two ordinary callback paths matched the
+original Thumb code in emulation. Windows exception dispatch still needs
+native execution coverage.
+
 ## Windows ARM64 plain-C replay (2026-12-12)
 
 Both views now project fixed, unpacked FH3 frames with a known X29 and

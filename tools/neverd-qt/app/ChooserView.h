@@ -17,6 +17,7 @@
 #include <list>
 #include <optional>
 
+class QAction;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -165,6 +166,8 @@ public:
   std::optional<Address> currentAddress() const;
   /// The current row's item for cross references (referenceAddressAt).
   std::optional<Address> referenceTarget() const;
+  /// Offer the workbench's existing Mark position command on an empty list.
+  void offerFirstBookmark(QAction *mark);
   void focusFilter();
   /// Show the quick filter with \p text applied after the usual debounce.
   void setFilterText(const QString &text);
@@ -228,6 +231,7 @@ private:
   QToolButton *filterToggle_ = nullptr;
   /// Over the rows' area, shown while the list is empty.
   QLabel *empty_;
+  QToolButton *firstBookmark_ = nullptr;
   QLabel *status_;
   ProgressStrip *progress_;
   QPushButton *cancel_;

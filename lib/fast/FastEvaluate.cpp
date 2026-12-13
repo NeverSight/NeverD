@@ -1196,6 +1196,18 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
   uint64_t LiveFlags = FlagsOut, Own = 0, Extra = 0;
   for (uint32_t I = B.First + B.Count; I-- > B.First;) {
     const ExploredInstruction &Insn = Function->Instructions[I];
+    if (Insn.Gap) {
+      // Keep potential flag inputs alive and invalidate loop facts for
+      // every cell the unknown operation may have written.
+      LiveFlags = ~uint64_t(0);
+      for (uint64_t Offset : Function->Gaps.find(Insn.Address)->second.Writes) {
+        uint32_t Cell;
+        unsigned Within;
+        if (Registers.locate(Offset, Cell, Within) && Cell < 64)
+          Own |= uint64_t(1) << Cell;
+      }
+      continue;
+    }
     // A callee that can take its arguments off the stack can also
     // change the stack pointer, even where a call normally preserves it.
     if (Insn.Calls) {
@@ -1341,6 +1353,21 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   InstructionAt = Insn.Address;
+  if (Insn.Gap) {
+    const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
+    if (Insn.Leaves == Transfer::Stop) {
+      Body->Statements[Id].Jump = JumpKind::Runtime;
+      return true;
+    }
+    for (uint64_t Offset : Function->Gaps.find(Insn.Address)->second.Writes) {
+      uint32_t Cell;
+      unsigned Within;
+      if (!Registers.locate(Offset, Cell, Within) || Within)
+        return fail("a skipped instruction writes an unknown register");
+      noteWrite(Cell);
+      setCell(Cell, Values.clobbered(Id, Cell, Registers.cellBytes(Cell)), 0);
+    }
+  }
   const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
   const size_t First = Function->Ops.offset(Insn);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {

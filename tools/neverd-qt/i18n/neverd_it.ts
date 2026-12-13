@@ -2247,6 +2247,10 @@
         <translation>Nessun elemento</translation>
     </message>
     <message>
+        <source>No bookmarks yet</source>
+        <translation>Ancora nessun segnalibro</translation>
+    </message>
+    <message>
         <source>No results</source>
         <translation>Nessun risultato</translation>
     </message>
@@ -2970,6 +2974,10 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Segna posizione</translation>
     </message>
     <message>
+        <source>Rename bookmark</source>
+        <translation>Rinomina segnalibro</translation>
+    </message>
+    <message>
         <source>Description:</source>
         <translation>Descrizione:</translation>
     </message>
@@ -3050,6 +3058,34 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Espressione:</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Calcola</translation>
+    </message>
+    <message>
+        <source>Hexadecimal</source>
+        <translation>Esadecimale</translation>
+    </message>
+    <message>
+        <source>Decimal</source>
+        <translation>Decimale</translation>
+    </message>
+    <message>
+        <source>Octal</source>
+        <translation>Ottale</translation>
+    </message>
+    <message>
+        <source>Signed</source>
+        <translation>Con segno</translation>
+    </message>
+    <message>
+        <source>Copy %1</source>
+        <translation>Copia: %1</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Copiato: %1</translation>
+    </message>
+    <message>
         <source>Hex: %1h
 Decimal: %2
 Octal: %3
@@ -3098,6 +3134,10 @@ Con segno: %4</translation>
     <message>
         <source>Theme:</source>
         <translation>Tema:</translation>
+    </message>
+    <message>
+        <source>Appearance preview</source>
+        <translation>Anteprima aspetto</translation>
     </message>
     <message>
         <source>General options</source>
@@ -3222,6 +3262,26 @@ Con segno: %4</translation>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
         <translation>Colonne di visualizzazione: un carattere largo dell&apos;Asia orientale conta come due</translation>
+    </message>
+    <message>
+        <source>Columns: %1</source>
+        <translation>Colonne: %1</translation>
+    </message>
+    <message>
+        <source>Select an encoding or a code page.</source>
+        <translation>Seleziona una codifica o una pagina codici.</translation>
+    </message>
+    <message>
+        <source>Select an encoding.</source>
+        <translation>Seleziona una codifica.</translation>
+    </message>
+    <message>
+        <source>Encodings: %1  ·  Code pages: %2</source>
+        <translation>Codifiche: %1  ·  Pagine codici: %2</translation>
+    </message>
+    <message>
+        <source>Encodings: %1</source>
+        <translation>Codifiche: %1</translation>
     </message>
     <message>
         <source>Expand declarations</source>
@@ -5247,6 +5307,18 @@ Destinazione %1</translation>
         <translation>Nessuna corrispondenza</translation>
     </message>
     <message>
+        <source>Clear filters</source>
+        <translation>Rimuovi filtri</translation>
+    </message>
+    <message>
+        <source>Turn off Match case and Whole words without changing the text</source>
+        <translation>Disattiva la distinzione tra maiuscole e minuscole e la ricerca di parole intere senza cambiare il testo</translation>
+    </message>
+    <message>
+        <source>Searching…</source>
+        <translation>Ricerca in corso…</translation>
+    </message>
+    <message>
         <source>%1 of %2</source>
         <translation>%1 di %2</translation>
     </message>
@@ -5969,6 +6041,10 @@ Destinazione %1</translation>
     <message>
         <source>Declared</source>
         <translation>Dichiarati</translation>
+    </message>
+    <message>
+        <source>Type sources and data model</source>
+        <translation>Origini dei tipi e modello dei dati</translation>
     </message>
     <message>
         <source>Show the types of one origin</source>
