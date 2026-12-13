@@ -560,14 +560,17 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             SymRef Carrier, WorkBudget &Budget,
                             size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
-/// Retain the carrier when a mask sum folds. A signed field can be rebuilt
-/// around a further simplification of the carrier, even if XOR was flattened.
+/// Keep the fields in carrier coordinates so an exact simplification of the
+/// shared word can be applied even when the builder flattened its XORs.
 struct MaskSumView {
+  struct Field {
+    SymRef Mask;
+    SymRef NegativeBits;
+    SymRef Scale;
+  };
   SymRef Carrier;
-  SymRef Mask;
-  SymRef NegativeBits;
-  SymRef Scale;
   SymRef Bias;
+  llvm::SmallVector<Field, 2> Fields;
 
   SymRef apply(SymContext &Ctx, SymRef Word) const;
 };
