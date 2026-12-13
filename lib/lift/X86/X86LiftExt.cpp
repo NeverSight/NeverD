@@ -611,7 +611,9 @@ bool X86Lifter::liftExt(LiftState &S, const cs_insn *Insn, const cs_x86 &X86) {
     // with pure address arithmetic, which cannot fault or be observed.
     // Relocated, ambiguous-GOT and address-size-overridden forms still fail
     // closed.
-    if (TargetArch != Arch::X64 || S.AddressSize != 8 ||
+    if (S.AddressSize != TypeSize ||
+        (TargetArch == Arch::X86 &&
+         Descriptor.mem.segment != X86_REG_INVALID) ||
         S.RelocatedDisplacement || S.HasAmbiguousI386GOTOFFDisplacement ||
         Descriptor.mem.base == X86_REG_INVALID ||
         Descriptor.mem.base == X86_REG_RIP ||
@@ -622,7 +624,7 @@ bool X86Lifter::liftExt(LiftState &S, const cs_insn *Insn, const cs_x86 &X86) {
                           Descriptor.mem.index == X86_REG_INVALID &&
                           Descriptor.mem.disp == 0;
     NdVar Address;
-    if (BaseOnly) {
+    if (BaseOnly && TypeSize == 8) {
       const RegInfo DescriptorBase =
           mapCapstoneReg(static_cast<x86_reg>(Descriptor.mem.base));
       if (DescriptorBase.Size != 8)
@@ -710,6 +712,13 @@ bool X86Lifter::liftExt(LiftState &S, const cs_insn *Insn, const cs_x86 &X86) {
     writeEdxEax(S, TargetArch, Value);
     break;
   }
+
+  case SerializeId:
+    if (Insn->size != 3 || Insn->bytes[0] != 0x0f || Insn->bytes[1] != 0x01 ||
+        Insn->bytes[2] != 0xe8 || X86.op_count)
+      return false;
+    S.emitVoidIntrinsic(Intrinsic::X86Serialize);
+    break;
 
   // The opcode does not identify a hypervisor ABI. Even Hyper-V rep/fast
   // calls can update registers beyond RAX. Explicit continuations must bind

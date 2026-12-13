@@ -86,6 +86,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/MachO/SourceRegisterCopy.h"
 #include "neverd/loader/ObjC/ObjCClassGetterCalls.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -395,6 +396,23 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
 }
 
 namespace {
+/// i386 Linux can enter through a profiling call to a bare RET. Prove
+/// the effect from the mapped target, not its name: a patched hook or
+/// even a RET with stack adjustment has a different contract. The call
+/// itself, including its source identity, stays in both routes.
+bool isReturningEntryProbe(const BinaryImage &Image, const LowOp &Low,
+                           const MedOp &Med) {
+  if (Low.Opcode != NdOp::CALL || Low.NumInputs != 1 ||
+      !Low.Inputs[0].isConst() || Med.Opcode != NdOp::CALL ||
+      Med.NumInputs != 1 || !Med.Inputs[0].isConst() ||
+      Med.Inputs[0].ConstVal != Low.Inputs[0].Offset)
+    return false;
+  const va_t Target = Low.Inputs[0].Offset;
+  const auto *Code = Image.readVA(Target, 1);
+  return Code && *Code == 0xc3 && Image.isCodeAddress(Target) &&
+         isLinuxKernelTypeImage(Image);
+}
+
 /// A function whose first instruction is also a loop header enters a block
 /// that has predecessors.  SSA can place no PHI for the machine-entry edge,
 /// so the loop-carried value would be lost (`for (p = arg; ...; p = p->next)`
@@ -2251,7 +2269,11 @@ MedFunc LowToMedConverter::convertFunction(
             std::binary_search(Image->DynInfo.SecurityCookieCheckVAs.begin(),
                                Image->DynInfo.SecurityCookieCheckVAs.end(),
                                LOp.Inputs[0].Offset)));
-      if (CookieCall) {
+      const bool EntryProbe = TheArch == Arch::X86 &&
+                              Fmt == BinaryFormat::ELF && Image &&
+                              LOp.Addr == Low.Entry && !TailCall &&
+                              isReturningEntryProbe(*Image, LOp, MOp);
+      if (CookieCall || EntryProbe) {
         MOp.Output = MedVar{};
         MOp.Output.Id = -1;
         // The family-mask summary is x64-only. The checked leaf preserves

@@ -643,6 +643,34 @@ TEST(MedStackAlignment, LinearChainsKeepTheirOffsetPastTheDepthLimit) {
     }
 }
 
+TEST(MedStackAlignment, NegativeFrameAddSeedsAStackJoinButNotAWrappingCycle) {
+  const Arch A = Arch::X86;
+  auto F = frameWithEntrySP(A);
+  const MedVar Frame = temp(1, A), Head = temp(2, A), Back = temp(3, A);
+  F.Blocks[0].Ops.push_back(op(NdOp::INT_ADD, Frame, reg(0, A),
+                               MedVar::makeConst(uint64_t(-128), 4)));
+  MedBlock Loop;
+  Loop.Id = 1;
+  Loop.Preds = {0, 1};
+  Loop.Succs = {1};
+  PhiNode Join;
+  Join.Output = Head;
+  Join.Args = {{0, Frame}, {1, Back}};
+  Loop.Phis.push_back(Join);
+  Loop.Ops.push_back(op(NdOp::INT_SUB, Back, Head, MedVar::makeConst(4, 4)));
+  F.Blocks[0].Succs = {1};
+  F.Blocks.push_back(std::move(Loop));
+  const auto Bound = [&] {
+    return entryStackOffsetUpperBounds(F, {Head}, A, BinaryFormat::ELF).front();
+  };
+  EXPECT_EQ(Bound(), -128);
+  F.Blocks[1].Ops.front().Opcode = NdOp::INT_ADD;
+  EXPECT_FALSE(Bound());
+  F.Blocks[1].Ops.front().Opcode = NdOp::INT_SUB;
+  F.Blocks[0].Ops.back().Inputs[1] = MedVar::makeUnspecified(4, A);
+  EXPECT_FALSE(Bound());
+}
+
 TEST(MedStackAlignment, UpperBoundsHoldBelowLoopedDynamicAllocations) {
   // A loop that allocates an unsigned amount on each turn lowers the stack
   // pointer without a lower bound; it still never rises above the frame.

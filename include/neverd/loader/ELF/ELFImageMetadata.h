@@ -53,6 +53,13 @@ struct ELFImageMetadata {
   /// words cannot establish a target, regardless of note order.
   std::optional<uint32_t> GNUABISystem;
   bool ConflictingGNUABISystems = false;
+  /// XEN_ELFNOTE_PHYS32_ENTRY, mapped through its unique file-backed
+  /// executable load. This is a code32 entry even on an ELF64 image.
+  struct XenEntry {
+    uint64_t VirtualAddress;
+    uint32_t PhysicalAddress;
+  };
+  std::optional<XenEntry> XenPhysical32Entry;
 };
 } // namespace neverd
 #endif

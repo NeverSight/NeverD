@@ -79,6 +79,25 @@ public:
   bool isStrict() const { return Strict; }
   Arch targetArch() const { return TargetArch; }
 
+  /// Only a linked kernel image supplies the native guest/descriptor
+  /// environment. Ordinary binaries still require explicit bindings.
+  void setLinuxKernel(bool Enabled) {
+    LinuxKernel = Enabled;
+    KernelText = {};
+  }
+  void setKernelText(va_t VA, uint32_t PA, uint64_t Size, Arch ImageArch) {
+    KernelText = {VA, PA, Size, ImageArch};
+  }
+  /// A code32 prefix still publishes completion into the enclosing
+  /// function's architectural bank. Its address size is instruction-owned.
+  Arch registerStateArch() const {
+    return KernelText.Size ? KernelText.ImageArch : TargetArch;
+  }
+  bool isLinuxKernel() const { return LinuxKernel; }
+
+  // The decoder supplies the exact unprefixed opcode missing from Capstone.
+  static constexpr unsigned SerializeId = X86_INS_ENDING + 1;
+
   /// The system call convention an x64 SYSCALL follows: the operating
   /// system's handler defines which registers carry the call and which it
   /// returns, so the image's platform decides it.
@@ -326,6 +345,13 @@ private:
   bool Strict = true;
   SyscallConvention Syscalls = SyscallConvention::Linux;
   bool X87ContextOwned = false;
+  bool LinuxKernel = false;
+  struct {
+    va_t VA;
+    uint32_t PA;
+    uint64_t Size;
+    Arch ImageArch;
+  } KernelText{};
   int FPUTop = 0;
 
   /// Set when the instruction just lifted reset TOP to an absolute value

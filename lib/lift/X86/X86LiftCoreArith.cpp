@@ -551,8 +551,6 @@ bool liftCoreArith(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
         Logical && X86.operands[1].type == X86_OP_IMM && Source.isConst() &&
         Source.Provenance == ConstantAddressProvenance::Scalar &&
         (Source.Offset & Mask) == (InsnId == X86_INS_AND ? Mask : 0);
-    if (Logical && !NeutralLogic && L.targetArch() != Arch::X64)
-      return false;
     if (NeutralLogic) {
       // Neutral logic still writes memory and orders other accesses. The
       // shared atomic add of zero keeps that transaction, including faults;

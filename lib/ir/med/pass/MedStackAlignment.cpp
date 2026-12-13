@@ -393,8 +393,21 @@ public:
       if (Delta.Size != AddressBytes)
         return std::nullopt;
       const auto Displacement = scalarRange(Delta, 1);
-      if (Steps > kMaxProofSteps || Displacement.getUnsignedMax().isNegative())
+      if (Steps > kMaxProofSteps)
         return std::nullopt;
+      if (Displacement.getUnsignedMax().isNegative()) {
+        // A fixed frame allocation may be ADD SP, -N rather than SUB SP, N.
+        // Reuse the checked native-width offset as a root. Do not reinterpret
+        // a dynamic displacement or a backedge as a negative allocation.
+        if (Subtract || !stableScalarConstant(Delta))
+          return std::nullopt;
+        const auto Exact = resolve(Current, 0);
+        if (!Exact || Steps > kMaxProofSteps)
+          return std::nullopt;
+        N.Bound = *Exact;
+        N.Exact = true;
+        continue;
+      }
       const int64_t Raise =
           Subtract ? -int64_t(Displacement.getUnsignedMin().getZExtValue())
                    : int64_t(Displacement.getUnsignedMax().getZExtValue());

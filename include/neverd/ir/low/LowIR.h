@@ -560,6 +560,9 @@ inline X86SystemStateShape x86SystemStateLowShape(const LowOp &Op,
       !isAddressProvenance(Op.Inputs[1].Provenance) &&
       Op.Inputs[1].Offset <= UINT8_MAX)
     Shape.TransactionAbortCode = static_cast<uint8_t>(Op.Inputs[1].Offset);
+  if (Shape.ValidId && Op.NumInputs > 1 && Op.Inputs[1].isConst() &&
+      !isAddressProvenance(Op.Inputs[1].Provenance))
+    Shape.FarImmediate = Op.Inputs[1].Offset;
   return Shape;
 }
 

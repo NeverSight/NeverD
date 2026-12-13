@@ -77,7 +77,7 @@ void addFixedImageDisplacement(const BinaryImage &Img, const DecodedInsn &DI,
       Memory->size != 0 && Memory->size < Img.getPointerSize();
   Result.Addresses.push_back(RelocatedAddressOperand{
       FieldVA, Encoded, Target, Width,
-      Seg && Seg->isExecutable() && !NarrowerThanPointer
+      !NarrowerThanPointer && Img.isCodeAddress(Target)
           ? ConstantAddressProvenance::CodeAddress
           : ConstantAddressProvenance::DataAddress,
       InvalidVA, /*PCRelativeFromInstructionEnd=*/false});

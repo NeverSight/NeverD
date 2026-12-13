@@ -1805,7 +1805,8 @@ bool leftOnlyByCallsOnSomeWay(const MedVar &V, uint64_t Reg,
 }
 
 std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
-                            const RelocationSymbolIndex *Index) {
+                            const RelocationSymbolIndex *Index,
+                            const RelocationEntry **Matched) {
   // The branch relocation sits at the instruction's displacement field: at
   // the instruction address itself for AArch64/ARM `bl` (the imm is in the
   // opcode word), but one byte in for x86 `call rel32` (the 0xE8 opcode
@@ -1828,6 +1829,8 @@ std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
         break;
       }
   }
+  if (Matched)
+    *Matched = Rel;
   if (!Rel)
     return {};
   llvm::StringRef Name = stripLeadingUnderscores(Rel->SymbolName);

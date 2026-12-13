@@ -485,6 +485,10 @@ private:
   bool ThumbIT = false;
 
   std::unique_ptr<X86Lifter> X86;
+  // A proven Xen transition delimits a code32 prefix in a long-mode image.
+  std::unique_ptr<Decoder> X86Code32;
+  va_t X86Code32Start = InvalidVA;
+  va_t X86Code64Start = InvalidVA;
   std::unique_ptr<ARMLifter> ARM;
   std::unique_ptr<AArch64Lifter> AArch64;
   std::unique_ptr<MIPSLifter> MIPS;

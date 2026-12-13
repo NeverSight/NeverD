@@ -1860,15 +1860,26 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // variadic: a declaration from this call's would cut a longer call's.
       auto undescribedCalleeType = [&](bool VarArg) {
         std::vector<llvm::Type *> Fixed = ArgTypes;
-        if (!VarArg && !Op.IntegerCallSignature && AggregateRetTy == nullptr &&
-            CI && !CI->IsIndirect)
-          if (const auto It = DirectCallArgumentCounts.find(CI->TargetAddr);
-              It != DirectCallArgumentCounts.end() &&
-              It->second.first != It->second.second) {
-            VarArg = true;
-            Fixed.resize(std::min(Fixed.size(), It->second.first));
-          }
-        return llvm::FunctionType::get(DefaultRetTy, Fixed, VarArg);
+        // Two SUBBYTES of an i386 wide integer call are the halves of
+        // EDX:EAX, not an LLVM struct. Keep the full result at every
+        // declaration, even if this caller observes only the low word.
+        const DirectCallShape *Shape = nullptr;
+        if (CI && !CI->IsIndirect)
+          if (auto It = UnitDirectCalls->find(CI->TargetAddr);
+              It != UnitDirectCalls->end())
+            Shape = &It->second;
+        const bool IntegerPair = Shape && Shape->IntegerPair &&
+                                 !Op.RegisterReturnFields &&
+                                 !Op.ScalarCallSignature &&
+                                 !Op.SourceCallHint && !Op.X87ArgumentInput;
+        if (!VarArg && !Op.IntegerCallSignature &&
+            (!AggregateRetTy || IntegerPair) && Shape &&
+            Shape->Minimum != Shape->Maximum) {
+          VarArg = true;
+          Fixed.resize(std::min(Fixed.size(), Shape->Minimum));
+        }
+        return llvm::FunctionType::get(IntegerPair ? I64Ty : DefaultRetTy,
+                                       Fixed, VarArg);
       };
       if (!Callee && !CalleeName.empty()) {
         bool UseVarArg = !Op.IntegerCallSignature &&

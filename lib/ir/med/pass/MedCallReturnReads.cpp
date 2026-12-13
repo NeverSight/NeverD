@@ -510,12 +510,17 @@ static bool checkSourceCallReturnReads(
     if (!charge(Remaining, Stores.size()))
       return Exhausted();
     std::vector<std::pair<int64_t, int64_t>> Spills;
+    const auto &Entry = Func.Blocks.front();
+    size_t FirstEntrySpill = Entry.Ops.size();
     for (const auto &[Op, Store] : Stores)
       if (!Op->Inputs[1].isConst() && Op->Inputs[1].Size &&
           Op->Inputs[1].Size <= Width && Store.Begin < 0 && Store.End <= 0 &&
           isSourcePrivateFrameAccess(Func, Image.Arch, Image.abiFormat(),
-                                     Store.Begin, Op->Inputs[1].Size))
+                                     Store.Begin, Op->Inputs[1].Size)) {
         Spills.emplace_back(Store.Begin, Store.End);
+        if (Store.Block == Entry.Id)
+          FirstEntrySpill = std::min(FirstEntrySpill, Store.Position);
+      }
     llvm::sort(Spills);
     std::vector<std::pair<int64_t, int64_t>> Merged;
     for (const auto &Spill : Spills) {
@@ -547,8 +552,16 @@ static bool checkSourceCallReturnReads(
                                          [](const auto &Range, int64_t Byte) {
                                            return Range.second <= Byte;
                                          });
-        if (At != Merged.end() && At->first < End->Max)
-          OverwrittenSpills->insert(Call);
+        if (At == Merged.end() || At->first >= End->Max)
+          continue;
+        // An entry probe before the first spill cannot overwrite a later
+        // frame save. A back edge invalidates this ordering. Loads of the
+        // return PC are checked separately, even for such an early CALL.
+        const auto [Block, Position] = Positions.at(Call);
+        if (Block == Entry.Id && Entry.StartAddr == Func.Entry &&
+            Entry.Preds.empty() && Position < FirstEntrySpill)
+          continue;
+        OverwrittenSpills->insert(Call);
       }
     }
   }

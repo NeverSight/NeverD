@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "X86LiftAPXValidation.h"
+#include "X86LiftDetail.h"
 
 #include "neverd/ir/X86/X86StackFrameRules.h"
 #include "neverd/lift/X86/X86Lifter.h"
@@ -657,7 +658,57 @@ bool liftCMov(X86Lifter &L, X86Lifter::LiftState &S, const cs_x86 &X86,
 bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
                             const cs_x86 &X86) {
   unsigned InsnId = Insn->id;
+  // FF /3 and /5 may be labelled near by the decoder. Do not lose the
+  // selector, or read the far pointer once here and again at the transfer.
+  if (X86.opcode[0] == 0xff &&
+      ((X86.modrm & 0x38) == 0x18 || (X86.modrm & 0x38) == 0x28)) {
+    if (!isLinuxKernel() || X86.op_count != 1 ||
+        X86.operands[0].type != X86_OP_MEM || (X86.rex & 8))
+      return false;
+    const auto &Pointer = X86.operands[0];
+    if ((X86.modrm & 0x38) == 0x18) {
+      if (TargetArch != Arch::X86)
+        return false;
+      liftX86GuestExchange(S,
+                           X86.prefix[2] == 0x66 ? Intrinsic::X86FarCall16
+                                                 : Intrinsic::X86FarCall32,
+                           TargetArch, &Pointer);
+      return true;
+    }
+    return X86.prefix[2] != 0x66 &&
+           S.emitMemoryIntrinsic(Intrinsic::X86FarJump32, Pointer);
+  }
   switch (InsnId) {
+  case X86_INS_LCALL:
+    if (!isLinuxKernel() || TargetArch != Arch::X86 || Insn->size != 7 ||
+        Insn->bytes[0] != 0x9a || X86.op_count != 2 ||
+        X86.operands[0].type != X86_OP_IMM ||
+        X86.operands[1].type != X86_OP_IMM || S.RelocatedImmediate)
+      return false;
+    liftX86GuestExchange(S, Intrinsic::X86FarCallImmediate32, TargetArch,
+                         X86.operands);
+    return true;
+  case X86_INS_LJMP: {
+    // A CS reload in flat kernel text can target the next VA or the
+    // physical alias of the same linked text across a paging transition.
+    if (!isLinuxKernel() || TargetArch != Arch::X86 || Insn->size != 7 ||
+        Insn->bytes[0] != 0xea || X86.op_count != 2 ||
+        X86.operands[0].type != X86_OP_IMM ||
+        X86.operands[1].type != X86_OP_IMM || !(X86.operands[0].imm & 0xfff8) ||
+        (X86.operands[0].imm & 7))
+      return false;
+    va_t Target = static_cast<uint32_t>(X86.operands[1].imm);
+    if (Target != S.Addr + S.InsnSize) {
+      if (S.Addr < KernelText.VA || S.Addr - KernelText.VA >= KernelText.Size ||
+          Target < KernelText.PA || Target - KernelText.PA >= KernelText.Size)
+        return false;
+      Target = KernelText.VA + (Target - KernelText.PA);
+    }
+    S.emitVoidIntrinsic(Intrinsic::X86LoadCS,
+                        {NdVar::scalar(X86.operands[0].imm, 2)});
+    S.emit(NdOp::BRANCH, {}, {NdVar::cst(Target, 8)});
+    return true;
+  }
 
   // --- APX conditional CMP ---
   case X86_INS_CCMPO:
@@ -826,9 +877,25 @@ bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
   case X86_INS_PUSHP: {
     if (X86.op_count < 1)
       break;
-    NdVar Src = operandRead(S, X86.operands[0]);
-    uint16_t PtrSize = (TargetArch == Arch::X64) ? 8 : 4;
-    uint16_t PushSz = Src.Size > 0 ? Src.Size : PtrSize;
+    const uint16_t PtrSize = stackPointerSize(TargetArch);
+    NdVar Src;
+    uint16_t PushSz;
+    if (auto Segment = segmentRegister(X86.operands[0])) {
+      // The stack slot and selector are different widths. In 32-bit
+      // operand size the selector store leaves the high half untouched.
+      PushSz = stackOperandSize(TargetArch, X86);
+      Src = S.makeTemp(2);
+      S.emitIntrinsic(Intrinsic::ReadSegment, Src,
+                      {NdVar::scalar(static_cast<uint8_t>(*Segment), 1)});
+      if (PushSz == 8) {
+        const auto Extended = S.makeTemp(8);
+        S.emit(NdOp::INT_ZEXT, Extended, {Src});
+        Src = Extended;
+      }
+    } else {
+      Src = operandRead(S, X86.operands[0]);
+      PushSz = Src.Size > 0 ? Src.Size : PtrSize;
+    }
     NdVar Rsp = NdVar::reg(x86reg::RSP, PtrSize);
     if (Src.isReg() && Src.Offset == Rsp.Offset) {
       NdVar Saved = S.makeTemp(PushSz);
@@ -845,10 +912,23 @@ bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
   case X86_INS_POPP: {
     if (X86.op_count < 1)
       break;
-    NdVar DstW = operandWrite(X86.operands[0]);
-    uint16_t PtrSize = (TargetArch == Arch::X64) ? 8 : 4;
-    uint16_t PopSz = DstW.Size > 0 ? DstW.Size : PtrSize;
+    const uint16_t PtrSize = stackPointerSize(TargetArch);
     NdVar Rsp = NdVar::reg(x86reg::RSP, PtrSize);
+    if (auto Segment = segmentRegister(X86.operands[0])) {
+      if (*Segment == X86SegmentRegister::CS)
+        return false;
+      const auto Selector = S.makeTemp(2);
+      S.emit(NdOp::LOAD, Selector, {Rsp});
+      // A descriptor fault must happen before committing the stack pop.
+      S.emitVoidIntrinsic(
+          Intrinsic::WriteSegment,
+          {NdVar::scalar(static_cast<uint8_t>(*Segment), 1), Selector});
+      S.emit(NdOp::INT_ADD, Rsp,
+             {Rsp, NdVar::scalar(stackOperandSize(TargetArch, X86), PtrSize)});
+      break;
+    }
+    NdVar DstW = operandWrite(X86.operands[0]);
+    uint16_t PopSz = DstW.Size > 0 ? DstW.Size : PtrSize;
     NdVar Val = S.makeTemp(PopSz);
     S.emit(NdOp::LOAD, Val, {Rsp});
     NdVar NextRsp = S.makeTemp(PtrSize);
@@ -1197,9 +1277,17 @@ bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
         S.emit(NdOp::INT_ADD, Addr,
                {Rsp, NdVar::scalar(uint64_t(Index) * Field, PtrSize)});
       }
-      NdVar Val = S.makeTemp(Field);
+      // CS and SS use only the low selector, even when the stack slot
+      // is wider. The padding above a PUSH CS may still contain an old
+      // call's return bytes; IRET does not observe them as selector bits.
+      const bool Selector = Index == 1 || Index == 4;
+      NdVar Val = S.makeTemp(Selector ? 2 : Field);
       S.emit(NdOp::LOAD, Val, {Addr});
-      return Val;
+      if (Val.Size == Field)
+        return Val;
+      const auto Extended = S.makeTemp(Field);
+      S.emit(NdOp::INT_ZEXT, Extended, {Val});
+      return Extended;
     };
     NdVar NewIp = PopField(0);
     NdVar NewCs = PopField(1);

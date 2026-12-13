@@ -50,6 +50,7 @@
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
@@ -1935,6 +1936,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   }
 
   ELFIndexedData IndexedData(Img);
+  // The immutable table evaluator asks about individual words. Visiting
+  // all vmlinux fixups for each such read dominates conversion. Share one
+  // lazy range index across workers and reconversions; the byte reader
+  // still validates every overlap, including partial and duplicate records.
+  const ReadOnlyBytesIndex Fixups(Img);
   auto Configure = [&](LowToMedConverter &Local) {
     Local.setBinaryImage(&Img, &IndexedData);
     Local.setRuntimeRoutineCalls(RuntimeRoutines);
@@ -2244,6 +2250,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     CallReturns = sourceCallReturnRanges(Img, Result);
     CalleeFactsReady = true;
     parallelForEachWeighted(PendingWeight, [&](auto Claim, size_t N) {
+      ReadOnlyBytesScope Reads(Fixups);
       for (size_t J; (J = Claim()) < N;) {
         const size_t I = Pending[J];
         ConversionErrors[I].reset();
@@ -2254,6 +2261,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     });
   };
   parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
+    ReadOnlyBytesScope Reads(Fixups);
     LowToMedConverter Local;
     Configure(Local);
     for (size_t I; (I = Claim()) < N;) {
@@ -2375,6 +2383,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       ReconvertWeights.push_back(Weight[I]);
     CallReturns.clear();
     parallelForEachWeighted(ReconvertWeights, [&](auto Claim, size_t N) {
+      ReadOnlyBytesScope Reads(Fixups);
       LowToMedConverter Local;
       Configure(Local);
       for (size_t J; (J = Claim()) < N;) {

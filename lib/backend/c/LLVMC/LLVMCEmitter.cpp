@@ -1731,6 +1731,9 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     writeWin64PrecallReader(OS.stream(), Opts.PrecallMemory,
                             Img ? Img : Opts.Image);
   }
+  if (const auto *Exit = Mod.getFunction("llvm.x86.vmgexit.sev");
+      Exit && !Exit->use_empty())
+    OS << X86VmgexitCompilerDispatch;
   if (NeedsX86SystemRegisterDispatch)
     OS << X86SystemRegisterCompilerDispatch;
   if (NeedsX86SegmentMoveDispatch)

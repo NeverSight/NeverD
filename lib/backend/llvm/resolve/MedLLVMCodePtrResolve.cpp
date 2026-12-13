@@ -313,11 +313,9 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
   // recovered for that entry when declaring the initializer's target.
   if (Img && isPowerPC64(Img->Arch) &&
       Img->PPC64EntryContexts.contains(Entry)) {
-    if (auto It = DirectCallArgumentCounts.find(Entry);
-        It != DirectCallArgumentCounts.end()) {
-      auto [Minimum, Maximum] = It->second;
-      Parameters.assign(Minimum, Word);
-      Variadic = Minimum != Maximum;
+    if (auto It = UnitDirectCalls->find(Entry); It != UnitDirectCalls->end()) {
+      Parameters.assign(It->second.Minimum, Word);
+      Variadic = It->second.Minimum != It->second.Maximum;
     }
   }
   auto *FT = llvm::FunctionType::get(Word, Parameters, Variadic);

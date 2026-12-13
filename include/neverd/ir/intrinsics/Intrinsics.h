@@ -575,6 +575,20 @@ enum class Intrinsic : uint16_t {
   // closure's GoClosureContext to read (GoCurrentGoroutine.h).
   GoSetClosureContext,
 
+  // Append-only x86 system events; do not renumber serialized intrinsics.
+  X86Serialize,
+  X86Emms,
+  X86GuestPvalidate,
+  X86GuestRmpadjust,
+  X86GuestVmcall,
+  X86GuestVmmcall,
+  X86LoadCS,
+  X86FarCall16,
+  X86FarCall32,
+  X86FarJump32,
+  X86FarCallImmediate32,
+  X86LoadSS32,
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"
@@ -647,7 +661,13 @@ enum class X86SystemStateKind : uint8_t {
   ShadowAdvance,
   ShadowTokenCarry,
   ShadowRestore = ShadowTokenCarry,
-  ShadowSave
+  ShadowSave,
+  GuestPage,
+  GuestCall,
+  LoadCS,
+  FarCall,
+  FarJump,
+  LoadSS
 };
 
 struct X86SystemStateContract {

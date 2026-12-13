@@ -17747,7 +17747,7 @@ operand roles. LowIR, MedIR verification, LLVM and both C routes consume its
 checked shape. The supported set is VMREAD/VMWRITE (register and memory),
 VMXON/OFF, VMCLEAR, VMPTRLD/ST, INVEPT, INVVPID, VMLAUNCH/RESUME, VMFUNC,
 VMLOAD/SAVE, STGI/CLGI and INVLPGA. Canonical VMCALL/VMMCALL bytes do not select
-a hypervisor ABI. Ordinary lifting refuses them; the optional
+a hypervisor ABI. Unbound user-space lifting refuses them; the optional
 `NativeKvmHypercalls` continuation binding authenticates the raw receipt and
 owns the KVM RAX/RBX/RCX/RDX/RSI input and RAX output contract. Its distinct
 intrinsic IDs share five-value shape validation across HighC, LLVM C and native
@@ -17757,6 +17757,96 @@ native intrinsic owns a real call to the registered page.
 Legacy typed hypercall spellings do not establish full machine-state
 support. See [the KVM domain](x86-kvm-hypercalls.md). This inventory does not
 imply coverage of every newer SEV/SNP instruction.
+
+A linked x86 Linux kernel ELF uses a separate native instruction projection.
+VMCALL/VMMCALL retain the six in/out integer registers AX, BX, CX, DX, SI,
+DI at machine width, plus R8 and R10 in long mode. Neither the instruction
+nor the kernel fingerprint selects a KVM or Hyper-V ABI. This projection
+does not model arbitrary monitor state or authorize a continuation binding.
+VMGEXIT keeps the SEV exit contract. PVALIDATE publishes EAX and CF from
+one instruction; RMPADJUST publishes EAX. Native EMMS is retained only
+when the kernel uses the physical bank; an owned x87 context still takes
+precedence. The scalar emulator does not fabricate success for these events.
+
+A kernel linker can place file-backed executable sections inside a writable
+non-executable load. A section must agree with the load in both file offset
+and VA, fit entirely in its file-backed bytes and own the whole instruction.
+This does not change segment permissions. Conversely, a pointer-width
+indexed displacement into a non-code section of an RX load is data, absent
+an explicit relocation to the contrary. LLVM source storage preserves
+distances within each canonical x86-64 ELF address half; the low per-CPU
+template cannot force a C array across the noncanonical hole.
+
+The reverse permission mismatch matters too. In an x86 kernel, writable
+allocated sections can share an RX load with text. Boot can change the
+bytes of a value that becomes read-only only after initialization. Neither
+immutable reads nor the HighC scalar folder or LLVM global materializer
+may turn that mapping's file bytes into a constant over such a range.
+
+The Xen physical entry note on ELF64 selects a 32-bit prefix only when a
+unique executable mapping and straight-line decoding prove a far transfer
+to the physical next PC. Decode resumes there in long mode. Flat kernel
+CS reloads preserve the selector effect and the direct branch edge. Indirect
+far transfers retain the selector-bearing memory operand rather than becoming
+near calls or jumps; returning i386 BIOS calls publish carry as well as their
+GPR results. The i386 physical text alias comes from the same note and
+load mapping, including backward transfers. A segment push/pop uses the
+stack operand size for the increment, not the selector width. LSS reads
+the offset and SS selector together. INVPCID retains the full descriptor
+with a target-width address. Unprefixed SERIALIZE is an ordered event on
+both architectures, not a fence alias or padding.
+
+The instruction mode and register bank are separate at a PVH transition.
+The code32 prefix can perform REP with 32-bit count and indices while its
+completion belongs to the same 64-bit bank as the successor. Control and
+debug register moves use explicit low-word extraction or extension at that
+boundary. A mixed-mode address override the bank cannot express refuses.
+IRET and RETF consume just the 16 selector bits of each CS or SS slot. The
+slot stride is unchanged; padding left by a selector push is not a read
+of an earlier call's return address.
+
+On linked i386 Linux, keep the positions of EAX, EDX and ECX when a
+register argument is unused. Saves and partial-write scratch are not
+evidence of an argument. A direct entry call whose mapped target is a
+bare RET keeps its arguments intact and remains in the source as a call.
+Neither a name alone nor a patched body grants that preservation. When
+the entry block cannot be re-entered, a call before its first private
+spill does not overwrite that later save. An actual read of the pushed PC,
+a loop back to the call, or a pre-existing spill still needs the ordinary
+return-slot proof.
+
+A mapped direct callee outside the selection still uses the register
+layout of the kernel, not the stack-only layout of an imported routine
+with the same spelling. A retained ELF relocation can establish the local
+name only when its defined function symbol agrees with the code target.
+A known variadic call retains its stack contract.
+For an untyped i386 kernel call modeled with an EDX:EAX result, a caller
+reading EAX alone and one reading both halves must agree on one integer
+declaration. The emitter collects the call widths and fixed argument
+prefix once per unit, before splitting the LLVM bodies across shards.
+Explicit result fields, source signatures and floating results remain
+separate. A CPU query itself only writes one native accumulator, not a
+pair just because the operation also writes EDX.
+
+LLVM may sink a register extract past a join of CPUID or XGETBV results.
+LLVMC copies the checked query arrays on their incoming edges, without
+executing either query again. Mixed producers or aggregate escapes still
+fail. For a frozen field extracted after a join of aggregate calls, the
+definedness check visits every producer and its inputs under one budget.
+A plain word declaration takes a string's address through uintptr_t,
+including an address inside a pooled string or at its terminator.
+For a call in a loop, a negative immediate added to SP can establish
+the fixed frame above the call only through an exact native-width offset
+proof. This does not assume a negative allocation for a variable operand
+or allow a cycle that raises SP.
+
+Single-function and multi-function source views use the linked kernel's
+storage coordinates, including zero-fill and per-CPU data. The serial and
+sharded paths share that decision; it does not apply to rewriting. Extended
+state snapshots distinguish the 32- and 64-bit instruction forms. Reassemble
+the requested component mask from EDX:EAX, not the other way round: LLVM
+takes the high half first. The snapshot denotes hardware state, not a save
+or restore of lifted C locals.
 
 `backend/llvm/X86/X86VirtualizationNative.h` owns native LLVM names and
 compiler source spellings together. NeverC's x86 source targets are x64;
@@ -27532,7 +27622,7 @@ below a proved mask window; no runtime input value is assumed. A root rewrite
 keeps its retained words verbatim, so the deep simplifier walks them under the
 same work allowance before returning.
 
-`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the memory operation; `INC/DEC` preserve CF. FS/GS address spaces remain attached. On x64, `LOCK AND/OR/XOR` use the shared system-state intrinsic owner and emit one native locked transaction. Its result packs PF/ZF/SF from that transaction; CF/OF are cleared and AF remains an explicit arbitrary effect. Widths and FS/GS address spaces remain part of the intrinsic contract. The i386 non-neutral logical forms and other unowned locked core arithmetic still refuse. This is a LowIR lifting contract; emitted native alignment and fault behavior need their own qualification.
+`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the memory operation; `INC/DEC` preserve CF. FS/GS address spaces remain attached. On i386 and x64, `LOCK AND/OR/XOR` use the shared system-state intrinsic owner and emit one native locked transaction. Its result packs PF/ZF/SF from that transaction; CF/OF are cleared and AF remains an explicit arbitrary effect. Widths and FS/GS address spaces remain part of the intrinsic contract. Other unowned locked core arithmetic still refuses. This is a LowIR lifting contract; emitted native alignment and fault behavior need their own qualification.
 
 ### Explicit x64 continuation export
 
@@ -27859,7 +27949,7 @@ appended UIRET identity and terminating classification; ordinary strict and
 permissive lifting still require a complete return-state owner. Monitor ranges
 and pending interrupts remain environment-owned, with no host state changes.
 
-`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the transaction; `INC/DEC` preserve CF and FS/GS address spaces remain attached. Neutral immediate `LOCK OR/XOR 0` and `LOCK AND -1` use that same transaction with a zero addend. Their logical flags use the old value, clear CF/OF and leave AF undefined. On i386, other logical values and register sources remain refused; x64 uses the audited native locked intrinsic for those cases. HLE remains refused. HighC retains the type of an explicit atomic-result declaration so signed comparisons use its actual C carrier. This does not establish missing frame inputs, MMIO behavior or concurrent execution equivalence.
+`X86LiftCoreArith` lowers legacy memory `LOCK ADD/SUB/INC/DEC` to one sequentially consistent `ATOMIC_ADD`. Flags use the returned old value after the transaction; `INC/DEC` preserve CF and FS/GS address spaces remain attached. Neutral immediate `LOCK OR/XOR 0` and `LOCK AND -1` use that same transaction with a zero addend. Their logical flags use the old value, clear CF/OF and leave AF undefined. Both i386 and x64 use the native locked intrinsic for other logical values and register sources. HLE remains refused. HighC retains the type of an explicit atomic-result declaration so signed comparisons use its actual C carrier. This does not establish missing frame inputs, MMIO behavior or concurrent execution equivalence.
 
 LLVM C owns one cached pointer-type projection per emitted definition. Its
 parameter-location binding selects the same object/function pointer declarations

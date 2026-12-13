@@ -326,6 +326,19 @@ renderX86ScalarSystemCall(Arch TheArch, BinaryFormat Format,
     if (!Callee->isIntrinsic() || !Callee->isDeclaration())
       return Reject();
   } else if (Asm) {
+    // The Microsoft spellings are not declared on ELF or Mach-O.
+    const llvm::StringRef Text = Asm->getAsmString();
+    if (Format != BinaryFormat::COFF &&
+        (Text == "hlt" || Text == "cli" || Text == "sti")) {
+      if ((TheArch != Arch::X86 && TheArch != Arch::X64) ||
+          !Call.getType()->isVoidTy() || !Call.arg_empty() || !Args.empty() ||
+          !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+          Call.hasOperandBundles() || Call.getFunctionType()->isVarArg() ||
+          Asm->getDialect() != llvm::InlineAsm::AD_ATT)
+        return Reject();
+      return InlineAsmRender{
+          "__asm__ volatile(\"" + Text.str() + "\" ::: \"memory\");\n", false};
+    }
     for (const auto &Candidate : X86ScalarSystemNativeInventory) {
       std::string Text = Candidate.Mnemonic;
       if (Candidate.Port)
@@ -788,6 +801,22 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
                 Args[0] + ")), \"c\"((uint32_t)(" + Args[1] +
                 ")) : \"memory\");\n",
             false};
+  }
+
+  if ((Mnemonic == "clflush" || Mnemonic == "clflushopt" ||
+       Mnemonic == "clwb") &&
+      Args.size() == 1 && !ResultLive && !IsStructReturn) {
+    for (const std::string Segment : {"", "fs", "gs"}) {
+      if (AsmStr != Mnemonic + " " +
+                        (Segment.empty() ? "" : "%" + Segment + ":") + "($0)")
+        continue;
+      return {"__asm__ volatile(\"" + Mnemonic + " " +
+                  (Segment.empty() ? "" : "%%" + Segment + ":") +
+                  "(%0)\" : : \"r\"((uintptr_t)(" + Args[0] +
+                  ")) : \"memory\");\n",
+              false};
+    }
+    throw std::invalid_argument("invalid x86 cache-line operand");
   }
 
   if (Mnemonic == "xgetbv") {

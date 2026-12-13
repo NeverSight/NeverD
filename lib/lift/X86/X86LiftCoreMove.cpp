@@ -27,12 +27,6 @@
 
 namespace neverd {
 
-namespace {
-/// MOV to or from a control (CRn) or debug (DRn) register.  These name
-/// processor state, not general registers, so they lift to the MSVC
-/// intrinsics __readcr8/__writecr8 and __readdr/__writedr.  Returns nullopt
-/// when neither operand is such a register, and false for a control register
-/// no intrinsic models, so the instruction stays unlifted.
 /// The segment register a register operand names, if any.
 std::optional<X86SegmentRegister> segmentRegister(const cs_x86_op &Op) {
   if (Op.type != X86_OP_REG)
@@ -55,7 +49,14 @@ std::optional<X86SegmentRegister> segmentRegister(const cs_x86_op &Op) {
   }
 }
 
-std::optional<bool> liftSystemRegisterMove(X86Lifter::LiftState &S,
+namespace {
+/// MOV to or from a control (CRn) or debug (DRn) register.  These name
+/// processor state, not general registers, so they lift to the MSVC
+/// intrinsics __readcr8/__writecr8 and __readdr/__writedr.  Returns nullopt
+/// when neither operand is such a register, and false for a control register
+/// no intrinsic models, so the instruction stays unlifted.
+std::optional<bool> liftSystemRegisterMove(const X86Lifter &L,
+                                           X86Lifter::LiftState &S,
                                            const cs_x86 &X86) {
   const cs_x86_op &Dst = X86.operands[0];
   const cs_x86_op &Src = X86.operands[1];
@@ -72,6 +73,22 @@ std::optional<bool> liftSystemRegisterMove(X86Lifter::LiftState &S,
   auto GPR = [](const cs_x86_op &Op) {
     RegInfo RI = mapCapstoneReg(static_cast<x86_reg>(Op.reg));
     return NdVar::reg(RI.Offset, RI.Size);
+  };
+  // The operand in a code32 prefix is still a dword, but CR/DR access
+  // in the enclosing x64 function has a full-width system-state contract.
+  const bool Mixed = L.targetArch() != L.registerStateArch();
+  auto Read = [&](Intrinsic Id, std::initializer_list<NdVar> Args = {}) {
+    const auto Value = Mixed ? S.makeTemp(8) : GPR(Dst);
+    S.emitIntrinsic(Id, Value, Args);
+    if (Mixed)
+      S.emit(NdOp::SUBBYTES, GPR(Dst), {Value, NdVar::scalar(0, 8)});
+  };
+  auto Source = [&] {
+    if (!Mixed)
+      return GPR(Src);
+    const auto Extended = S.makeTemp(8);
+    S.emit(NdOp::INT_ZEXT, Extended, {GPR(Src)});
+    return Extended;
   };
   auto ReadCr = [](int Index) -> std::optional<Intrinsic> {
     switch (Index) {
@@ -107,7 +124,7 @@ std::optional<bool> liftSystemRegisterMove(X86Lifter::LiftState &S,
   };
   if (int Cr = CrIndex(Src); Cr >= 0) {
     if (auto Id = ReadCr(Cr); Id && Dst.type == X86_OP_REG) {
-      S.emitIntrinsic(*Id, GPR(Dst));
+      Read(*Id);
       if (registermoveundefined::supportsControlIndex(Cr))
         registermoveundefined::record(S);
       return true;
@@ -116,7 +133,7 @@ std::optional<bool> liftSystemRegisterMove(X86Lifter::LiftState &S,
   }
   if (int Cr = CrIndex(Dst); Cr >= 0) {
     if (auto Id = WriteCr(Cr); Id && Src.type == X86_OP_REG) {
-      S.emitIntrinsic(*Id, NdVar(), {GPR(Src)});
+      S.emitIntrinsic(*Id, NdVar(), {Source()});
       if (registermoveundefined::supportsControlIndex(Cr))
         registermoveundefined::record(S);
       return true;
@@ -126,8 +143,7 @@ std::optional<bool> liftSystemRegisterMove(X86Lifter::LiftState &S,
   if (int Dr = DrIndex(Src); Dr >= 0 && Dst.type == X86_OP_REG) {
     if (!x86SystemRegisterName(Intrinsic::ReadDr, Dr))
       return false;
-    S.emitIntrinsic(Intrinsic::ReadDr, GPR(Dst),
-                    {NdVar::scalar(static_cast<uint64_t>(Dr), 4)});
+    Read(Intrinsic::ReadDr, {NdVar::scalar(static_cast<uint64_t>(Dr), 4)});
     registermoveundefined::record(S);
     return true;
   }
@@ -135,7 +151,7 @@ std::optional<bool> liftSystemRegisterMove(X86Lifter::LiftState &S,
     if (!x86SystemRegisterName(Intrinsic::WriteDr, Dr))
       return false;
     S.emitIntrinsic(Intrinsic::WriteDr, NdVar(),
-                    {NdVar::scalar(static_cast<uint64_t>(Dr), 4), GPR(Src)});
+                    {NdVar::scalar(static_cast<uint64_t>(Dr), 4), Source()});
     registermoveundefined::record(S);
     return true;
   }
@@ -419,7 +435,7 @@ bool liftCoreMove(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     if (InsnId == X86_INS_MOVSXD && X86.operands[1].size > X86.operands[0].size)
       return false;
     if (InsnId == X86_INS_MOV)
-      if (std::optional<bool> Lifted = liftSystemRegisterMove(S, X86)) {
+      if (std::optional<bool> Lifted = liftSystemRegisterMove(L, S, X86)) {
         if (!*Lifted)
           return false;
         break;

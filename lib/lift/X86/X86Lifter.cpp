@@ -921,7 +921,7 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   auto &X86 = Detail->x86;
   // Capstone can label FF /3 and /5 as CALL/JMP rather than LCALL/LJMP.
   // Their selector-bearing memory operands still require a far-transfer owner.
-  if (X86.opcode[0] == 0xff &&
+  if (!isLinuxKernel() && X86.opcode[0] == 0xff &&
       ((X86.modrm & 0x38) == 0x18 || (X86.modrm & 0x38) == 0x28))
     throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
 
@@ -941,11 +941,14 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   case X86_INS_UIRET:
   case X86_INS_ERETS:
   case X86_INS_ERETU:
-  // Far branches can select a call gate or task and change CPL/SS/SP. Only
-  // the explicit legacy machine-state executor owns that descriptor state.
+    throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
   case X86_INS_LCALL:
   case X86_INS_LJMP:
-    throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    // Only the native kernel environment owns the bounded far transfers
+    // admitted in liftControl. Do not infer a flat user-mode descriptor.
+    if (!isLinuxKernel())
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    break;
   default:
     break;
   }
@@ -1467,6 +1470,7 @@ bool X86Lifter::isFunctionTerminator(const cs_insn *I) {
   case X86_INS_RETFQ:
   case X86_INS_JMP:
   case X86_INS_JMPABS:
+  case X86_INS_LJMP:
   case X86_INS_UD0:
   case X86_INS_UD1:
   case X86_INS_UD2:

@@ -26,6 +26,27 @@ class CallInst;
 namespace neverd {
 struct HighExpr;
 
+/// Render one XCR write. The selector and both halves are dwords on
+/// i386 as well as x86-64.
+std::string renderX86Xsetbv(const std::string &Selector, const std::string &Low,
+                            const std::string &High);
+
+std::string renderX86MonitorWait(Intrinsic Id, Arch TargetArch,
+                                 const std::vector<std::string> &Arguments);
+
+// The native SEV-ES builtin belongs to NeverC. Stock GNU-style compilers
+// can encode the same returning exit as the mandatory F3 VMMCALL form.
+inline constexpr const char X86VmgexitCompilerDispatch[] = R"C(
+#ifndef __has_builtin
+#define __has_builtin(x) 0
+#endif
+#if !__has_builtin(__builtin_ia32_vmgexit_sev)
+#define __builtin_ia32_vmgexit_sev(value) \
+  __asm__ volatile("rep; vmmcall" :: "a"((uint64_t)(value)) : "memory")
+#endif
+
+)C";
+
 inline constexpr const char X86SystemStateCompilerDispatch[] =
     "#if defined(__NEVERSIGHT_X86_CET_TOKEN_FLAGS__) && "
     "__NEVERSIGHT_X86_CET_TOKEN_FLAGS__ >= 1\n"

@@ -34,6 +34,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -729,7 +730,7 @@ void detectRegisterParams(
     llvm::ArrayRef<uint64_t> IntegerRegs, std::set<uint64_t> UsedParamRegs,
     Arch TargetArch, const CallArgumentConvention *Convention,
     const GPRReadWidths *EntryReadSummary, bool GoRegisterArguments,
-    std::optional<size_t> ProtoArgs, bool FixedOperands = false) {
+    std::optional<size_t> ProtoArgs, bool FixedOperands, bool KernelRegparm) {
   // A routine with a platform prototype (a documented WDK routine) takes
   // exactly its declared parameters, however its body forwards registers to
   // other calls.
@@ -827,7 +828,8 @@ void detectRegisterParams(
   // argument; requiring an unbroken run from arg0 rejects that false positive
   // — an unused ECX proves a live EDX is not a regparm argument, so the
   // function is plain cdecl.
-  if (Convention && Convention->RegisterArgumentsFillInOrder) {
+  if (Convention && Convention->RegisterArgumentsFillInOrder &&
+      !KernelRegparm) {
     size_t Consec = 0;
     while (Consec < ParamRegs.size() &&
            UsedParamRegs.count(ParamRegs[Consec]) &&
@@ -1643,13 +1645,17 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // in that order (GCC's i386 regparm EAX, EDX, ECX).  A push that only
   // reserves a stack slot (clang's `push eax`) stores the register without
   // reading it.
+  // In a linked i386 kernel the register slots are positional. A function
+  // may read EDX without using EAX; never slide that value into slot zero.
+  const bool KernelRegparm = TheArch == Arch::X86 && Fmt == BinaryFormat::ELF &&
+                             Image && isLinuxKernelTypeImage(*Image);
   if (Convention && !Convention->AlternateRegisterOrder.empty() &&
       !Func.Blocks.empty()) {
     const llvm::ArrayRef<uint64_t> Alternate =
         Convention->AlternateRegisterOrder;
     const std::set<uint64_t> Reads =
         findLiveInParamRegs(Func.Blocks.front(), Alternate);
-    if (llvm::any_of(Reads, [&](uint64_t Register) {
+    if (KernelRegparm || llvm::any_of(Reads, [&](uint64_t Register) {
           return !llvm::is_contained(IntegerRegs, Register) &&
                  !med_calling_conv_detail::liveInOnlyFeedsScratch(Func,
                                                                   Register) &&
@@ -1812,6 +1818,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   if (!Func.Blocks.empty()) {
     const auto &Entry = Func.Blocks[0];
     auto UsedRegs = findLiveInParamRegs(Entry, ParamRegs);
+    if (KernelRegparm)
+      std::erase_if(UsedRegs, [&](uint64_t Reg) {
+        return med_calling_conv_detail::liveInOnlyFeedsScratch(Func, Reg) ||
+               !med_calling_conv_detail::liveInReachesNonPushUse(Func, Reg);
+      });
     // A register an ARM function only saves takes no argument.
     if (TargetArch == Arch::ARM)
       for (const uint64_t Register :
@@ -1943,7 +1954,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                          GoRegisterArguments || BufferBarrier ||
                              BoundsRoutine || GrowthRoutine ||
                              Func.StackArgumentsOnly || GoFixedOperands,
-                         BoundRegisters, GoFixedOperands);
+                         BoundRegisters, GoFixedOperands, KernelRegparm);
 
     // Detect a variadic prologue (register save area + va_start) so the FP save
     // area is not mistaken for FP parameters and the overflow area is recovered

@@ -256,6 +256,16 @@ public:
   /// function's address plus the offset (resolveDeclaredFunctionInterior).
   void setMaskedBodiesLeftOut(bool LeftOut) { MaskedBodiesLeftOut = LeftOut; }
 
+  /// Shape observed at direct calls. The shortest and longest argument
+  /// lists determine the fixed prefix. On i386 the caller may use only the
+  /// low word of another caller's EDX:EAX result.
+  struct DirectCallShape {
+    size_t Minimum;
+    size_t Maximum;
+    bool IntegerPair = false;
+  };
+  using DirectCalls = std::map<va_t, DirectCallShape>;
+
   /// What every shard of one unit would find alike in all of its bodies:
   /// that each passes the checks emit() makes of a body another module
   /// writes, and what the module prepasses read from every body.
@@ -266,6 +276,7 @@ public:
     bool WritesMISA = false;
     bool PreserveDSPControl = false;
     std::shared_ptr<const std::set<uint64_t>> IdentityPreservingDataAddrs;
+    std::shared_ptr<const DirectCalls> Calls;
   };
   /// Make, once for a unit whose shards' masks partition it, the checks each
   /// shard makes of the bodies it does not write.  Null when a body fails
@@ -2741,10 +2752,7 @@ private:
   /// whose symbol spells one is another function, which a call reaches by its
   /// own name.
   std::set<std::string> PEImportCNames;
-  /// The fewest and the most arguments the module's calls pass each direct
-  /// call target.  A declaration made from one call's arguments would cut
-  /// another call's.
-  std::map<va_t, std::pair<size_t, size_t>> DirectCallArgumentCounts;
+  std::shared_ptr<const DirectCalls> UnitDirectCalls;
   std::map<va_t, std::string> FuncNames;
   /// Native spellings in the barrier-helper namespace, reserved before any
   /// body or deferred import declaration is emitted.
