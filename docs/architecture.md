@@ -17082,7 +17082,11 @@ frame register, or where the stack pointer is no known stack address at
 the call, as after the frame is aligned. A function left out because a
 return found the stack pointer moved, as a routine that makes its caller's
 frame does, moves its callers' stack pointer by what is not known; one that
-runs into such a function is still taken to return for it. The entries of
+runs into such a function is still taken to return for it. If an entire round
+only loses cleanup amounts and the next one restores exactly those amounts,
+the current summaries keep the unknown effects they were read with. A
+change to another callee, a nonreturning call or an x87 result still
+triggers the usual propagation. The entries of
 a jump table of addresses are read by the loader's reader of 32-bit PE
 table slots (`readImmutablePE32JumpTableTarget`), which proves the slot's
 relocation and the bytes it names. Every return has to find the
@@ -17385,7 +17389,7 @@ answer from the image. Each pass checks its own inferred nonreturning
 functions before consulting that answer. Unlisted targets and bounded
 requests keep their local lookup and dependency tracking.
 
-An unbudgeted x64 read shares one table of integer fallthroughs between
+An unbudgeted x86 or x64 read shares a table of integer fallthroughs between
 workers and passes on that image. Each bucket offers two slots. A worker
 can claim an empty slot after validating its lift, then publishes the
 completed copy. Published slots stay immutable until all workers join.
@@ -17400,13 +17404,14 @@ A changed displacement or an instruction-pointer-relative operand needs
 a private copy. The register stack pass edits only owned operations since
 shared scalar templates never name stack registers.
 
-`X64Templates` compares
-up to eight bytes, including immediates. A complete encoding of six bytes
-or more can refer to the instruction pointer, so the worker checks decoded
-memory operands before keeping an exact match.
+`X64Templates` compares up to eight bytes, including immediates. The 32-bit
+reader uses a smaller table and requires an exact encoding. Bytes 0x40
+through 0x4f are single-byte INC and DEC opcodes in this mode. A complete
+encoding of six bytes or more can refer to the instruction pointer, so the
+worker checks decoded memory operands before keeping an exact match.
 
-Moves, extending loads, LEA, comparisons and register arithmetic can
-share a lift across different nonzero displacements. All bytes before
+On x64, moves, extending loads, LEA, comparisons and register arithmetic
+can share a lift across different nonzero displacements. All bytes before
 the displacement must match, including any REX prefix and SIB byte.
 Arithmetic that updates memory can form its address twice and needs
 an exact match. The original lift must add
@@ -17712,7 +17717,9 @@ When a consumer reads a byte of a wider bitwise AND, OR or XOR,
 `ValueGraph::bytes` applies the operation to the operand slices if either
 slice exposes a value of that width. For example, after `setne al` and
 `and eax, esi`, reading AL combines the condition with the low byte of ESI.
-Reading AX also consumes the previous AH.
+Reading AX also consumes the previous AH. Both operands share one
+`kMaxByteSliceNodes` budget per slice. Once it is spent, a `SUBBYTES`
+node keeps the remaining operand, offset and width.
 A function every return of which leaves the integer result register's other
 bytes as its caller handed them returns only the bytes it wrote, as the main
 pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the
