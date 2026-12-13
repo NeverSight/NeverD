@@ -126,6 +126,26 @@ def signed_weight_fields_elf():
         f"(((x ^ y ^ z) & {positive}U) - ((x ^ y ^ z) & {negative}U))")
 
 
+def sparse_weight_fields_elf():
+    rng = random.Random(37137)
+    positive = rng.getrandbits(32)
+    negative = rng.getrandbits(32) & ~positive
+    extra = rng.getrandbits(32) & ~(positive | negative)
+    terms = []
+    # Two independent partitions hide each surviving coefficient.
+    for weight, mask in ((3, positive), (-3, negative), (7, extra)):
+        a, b = rng.getrandbits(32), rng.getrandbits(32)
+        terms.extend(((13, mask & a), (13, mask & ~a),
+                      (weight - 13, mask & b), (weight - 13, mask & ~b)))
+    for k in range(5, 21, 2):
+        a, b = rng.getrandbits(32), rng.getrandbits(32)
+        terms.extend(((k, a), (k, b), (-k, a ^ b), (-2 * k, a & b)))
+    rng.shuffle(terms)
+    return weighted_mask_elf(terms), (
+        f"(3U * (((x ^ y ^ z) & {positive}U) - ((x ^ y ^ z) & {negative}U))"
+        f" + 7U * ((x ^ y ^ z) & {extra}U))")
+
+
 def weighted_mask_elf(terms):
     code = bytearray.fromhex("89f8 31f0 31d0 31d2")
     for weight, mask in terms:
@@ -991,6 +1011,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
             assert code.count("*") < int(kind.rsplit("-", 1)[1]) // 2, text
         elif kind.startswith("residue-"):
             assert "*" not in code and "<<" not in code, text
+        elif kind == "sparse-weight-fields":
+            assert code.count("*") <= 2 and code.count("&") <= 2, text
         elif kind == "signed-weight-fields":
             assert "*" not in code and code.count("&") <= 1, text
         elif kind in ("balanced-fields", "redistributed-fields", "mixed-weight-fields"):
@@ -1052,7 +1074,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
                     if kind.startswith(("residue-", "multiple-residual-", "carry-product-", "carry-cofactor-", "power-group-", "high-perturbation-", "mixed-perturbation-", "truncated-perturbation-", "affine-perturbation-", "view-perturbation-", "dynamic-perturbation-", "spliced-perturbation-", "rotated-perturbation-", "shifted-perturbation-", "funnel-perturbation-")) or kind in ("affine-residue-neighbor", "prefix-residue-neighbor", "coarse-residue-neighbor", "distributed-residue-neighbor", "carry-mask-product-313", "sparse-mask-product-389"):
                         assert "*" in code, ordinary
                     elif kind in ("balanced-fields", "redistributed-fields",
-                                  "mixed-weight-fields", "signed-weight-fields"):
+                                  "mixed-weight-fields", "signed-weight-fields",
+                                  "sparse-weight-fields"):
                         assert code.count("&") >= 3, ordinary
                     elif kind == "masked":
                         assert code.count("^") >= 3, ordinary
@@ -1238,6 +1261,7 @@ if __name__ == "__main__":
             ("redistributed-fields", *redistributed_fields_elf()),
             ("mixed-weight-fields", *mixed_weight_fields_elf()),
             ("signed-weight-fields", *signed_weight_fields_elf()),
+            ("sparse-weight-fields", *sparse_weight_fields_elf()),
             ("frame", frame_elf(), "2U*z-x"),
             ("weighted", weighted_elf(), f"37U*((x^y)&{WEIGHTED_UNION}U)+z"),
             ("bitwise", bitwise_elf(), f"37U*(x^y^{VIEW_KEY}U)+z"),
