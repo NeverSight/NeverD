@@ -11,6 +11,7 @@
 #include "MedEntryStackOffsets.h"
 #include "MedFrameBorrowReads.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceStackFrame.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -261,7 +262,8 @@ void frameAccessesOf(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                      StackEntryKind Entry, std::vector<FrameAccess> &Loads,
                      std::vector<FrameAccess> &Stores,
                      std::vector<FrameAccess> *NeutralAtomics = nullptr,
-                     const MedOp *Root = nullptr) {
+                     const MedOp *Root = nullptr,
+                     llvm::ArrayRef<ProvenStackOffset> Seeds = {}) {
   const unsigned PointerSize = getTargetRegInfo(Architecture).PointerSize;
   std::vector<MedOp *> Accesses;
   for (MedBlock &Block : Func.Blocks)
@@ -279,7 +281,8 @@ void frameAccessesOf(MedFunc &Func, Arch Architecture, BinaryFormat Format,
   const auto Offsets =
       Root ? stackOffsetsRelativeToDefinition(Func, Addresses, *Root,
                                               Architecture, Format)
-           : entryStackOffsets(Func, Addresses, Architecture, Format, Entry);
+           : entryStackOffsetsFromProvenDefinitions(
+                 Func, Addresses, Seeds, Architecture, Format, Entry);
   for (size_t I = 0; I < Accesses.size(); ++I) {
     if (!Offsets[I])
       continue;
@@ -415,12 +418,11 @@ struct FrameObserver {
 /// frame. An address no entry offset places, typically a pointer a loop steps
 /// through a local array, is left out: only an address placed in a slot
 /// exposes it. There is no answer when the work budget runs out.
-std::optional<std::vector<FrameObserver>>
-calleeSaveObservers(const MedFunc &Func, Arch Architecture, BinaryFormat Format,
-                    StackEntryKind Entry, const TargetRegInfo &TRI,
-                    llvm::ArrayRef<FrameAccess> Loads,
-                    llvm::ArrayRef<FrameAccess> Stores,
-                    const MedOp *Root = nullptr) {
+std::optional<std::vector<FrameObserver>> calleeSaveObservers(
+    const MedFunc &Func, Arch Architecture, BinaryFormat Format,
+    StackEntryKind Entry, const TargetRegInfo &TRI,
+    llvm::ArrayRef<FrameAccess> Loads, llvm::ArrayRef<FrameAccess> Stores,
+    const MedOp *Root = nullptr, llvm::ArrayRef<ProvenStackOffset> Seeds = {}) {
   FrameAccessMap Accesses;
   for (const FrameAccess &Access : Loads)
     Accesses.emplace(Access.Op, &Access);
@@ -540,7 +542,8 @@ calleeSaveObservers(const MedFunc &Func, Arch Architecture, BinaryFormat Format,
   const auto Offsets =
       Root ? stackOffsetsRelativeToDefinition(Func, Chains, *Root, Architecture,
                                               Format)
-           : entryStackOffsets(Func, Chains, Architecture, Format, Entry);
+           : entryStackOffsetsFromProvenDefinitions(
+                 Func, Chains, Seeds, Architecture, Format, Entry);
   std::vector<FrameObserver> Placed;
   size_t Begin = 0;
   for (const size_t End : Ends) {
@@ -733,7 +736,9 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                       llvm::ArrayRef<FrameAccess> Stores,
                       const ValueReads &Reads,
                       std::vector<CalleeSaveRead> &BodyReads,
-                      const BinaryImage *Image, const MedOp *Root = nullptr) {
+                      const BinaryImage *Image, const MedOp *Root = nullptr,
+                      llvm::ArrayRef<ProvenStackOffset> Seeds = {},
+                      std::set<MedOp *> *PureSaves = nullptr) {
   const auto &TRI = getTargetRegInfo(Architecture);
   const BinaryFormat Convention =
       Func.CC == CallingConv::Win64 ? BinaryFormat::COFF : BinaryFormat::ELF;
@@ -877,7 +882,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
   if (Saves.empty())
     return;
   const auto Observers = calleeSaveObservers(Func, Architecture, Format, Entry,
-                                             TRI, Loads, Stores, Root);
+                                             TRI, Loads, Stores, Root, Seeds);
   if (!Observers)
     return;
   const auto InSave = [&](const ProvenSave &Save, int64_t At) {
@@ -901,10 +906,78 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                   InSave(Save, Observer.Address));
         }))
       continue;
+    if (PureSaves) {
+      if (Save.Uses.empty())
+        PureSaves->insert(Save.Access->Op);
+      continue;
+    }
     Save.Access->Op->PrologueSave = true;
     for (MedOp *Use : Save.Uses)
       BodyReads.push_back({Use, Save.Saved});
   }
+}
+
+/// An x64 entry that realigns the stack more strictly than the ABI requires
+/// has one fixed layout for each possible incoming SP residue.
+void markRealignedX64Saves(MedFunc &Func, Arch Architecture,
+                           BinaryFormat Format, StackEntryKind Entry,
+                           const ValueReads &Reads,
+                           std::vector<CalleeSaveRead> &BodyReads,
+                           const BinaryImage *Image) {
+  if (Architecture != Arch::X64 || Entry != StackEntryKind::Call ||
+      Func.SkippedSSA || Func.AnalystStackFrame || Func.Blocks.empty() ||
+      Func.FrameSize <= 0)
+    return;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const auto &First = Func.Blocks.front();
+  const auto Mask = llvm::find_if(First.Ops, [&](const MedOp &Op) {
+    return Op.Opcode == NdOp::INT_AND && Op.Output.Kind == MedVar::Reg &&
+           Op.Output.RegOff == TRI.StackPointer;
+  });
+  if (Mask == First.Ops.end() || Mask->Dead || Mask->NumInputs != 2)
+    return;
+  const auto Roots = entryStackRealignmentRoots(Func, Architecture, Format);
+  if (Roots.size() != 1 || keyOf(Roots.front()) != keyOf(Mask->Output))
+    return;
+  const unsigned K = Mask->Inputs[0].isConst() ? 0 : 1;
+  const auto Base =
+      entryStackOffset(Func, Mask->Inputs[1 - K], Architecture, Format, Entry);
+  const uint64_t Alignment = -Mask->Inputs[K].ConstVal;
+  const uint64_t Step =
+      guaranteedEntryStackAlignment(Architecture, Format, Entry);
+  if (!Base || *Base > 0 || *Base < -limits::ir::kSourceStackFrameMaxFrame ||
+      !Step || Alignment <= Step || Alignment > uint64_t(Func.FrameSize) + 1)
+    return;
+  // Reuse the ordinary access and escape checks in each layout. Only the
+  // intersection is transport. Never publish a conditional offset as an
+  // absolute entry slot or use it to forward a body read.
+  size_t Work = 0;
+  for (const auto &Block : Func.Blocks)
+    Work += Block.Ops.size() + Block.Phis.size();
+  if (Work > limits::ir::kSourceEntrySpillWork / (Alignment / Step))
+    return;
+  const uint64_t Residue =
+      syntheticEntryStackResidue(Architecture, Format, Entry);
+  const uint64_t FirstPad = (uint64_t(*Base) + Residue) & (Step - 1);
+  std::set<MedOp *> Common;
+  for (uint64_t Pad = FirstPad; Pad < Alignment; Pad += Step) {
+    const ProvenStackOffset Aligned{&*Mask, *Base - static_cast<int64_t>(Pad)};
+    const llvm::ArrayRef<ProvenStackOffset> Seeds(&Aligned, 1);
+    std::vector<FrameAccess> LocalLoads, LocalStores;
+    frameAccessesOf(Func, Architecture, Format, Entry, LocalLoads, LocalStores,
+                    nullptr, nullptr, Seeds);
+    std::set<MedOp *> Candidates;
+    markSavesInFrame(Func, Architecture, Format, Entry, LocalLoads, LocalStores,
+                     Reads, BodyReads, Image, nullptr, Seeds, &Candidates);
+    if (Pad == FirstPad)
+      Common = std::move(Candidates);
+    else
+      std::erase_if(Common, [&](MedOp *Op) { return !Candidates.count(Op); });
+    if (Common.empty())
+      break;
+  }
+  for (MedOp *Save : Common)
+    Save->PrologueSave = true;
 }
 
 void markCalleeSavePrologueSaves(
@@ -917,6 +990,8 @@ void markCalleeSavePrologueSaves(
                   NeutralAtomics);
   markSavesInFrame(Func, Architecture, Format, Entry, Loads, Stores, Reads,
                    BodyReads, Image);
+  markRealignedX64Saves(Func, Architecture, Format, Entry, Reads, BodyReads,
+                        Image);
 
   // GCC i386 may align ESP before pushing the nonvolatile registers.
   // Never assign the aligned frame a fictitious entry displacement, or
