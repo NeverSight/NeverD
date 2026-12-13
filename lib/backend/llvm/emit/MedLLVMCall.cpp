@@ -36,6 +36,7 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/low/X86/X87ImportCall.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedReturnValue.h"
@@ -770,11 +771,57 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                         : Name.str();
   };
 
+  // A local unwind may be in an outlined body that no active scope row
+  // calls. Its second argument still names an instruction of another
+  // function. Only that runtime argument may use the same parent-relative
+  // spelling as a certified handler. No frame or transfer is inferred.
+  auto SourceUnwindIP = [&](const MedVar &Arg) -> llvm::Value * {
+    if (!AnalysisRecoveryForSource || TargetArch != Arch::AArch64 ||
+        TargetFormat != BinaryFormat::COFF || !Img || Img->IsRelocatable ||
+        usesOriginalImageStorage() || Op.Opcode != NdOp::CALL || !CallAddr ||
+        !Arg.isConst() || Arg.Size != Img->getPointerSize() ||
+        (Arg.Provenance != ConstantAddressProvenance::Address &&
+         Arg.Provenance != ConstantAddressProvenance::CodeAddress))
+      return nullptr;
+    if (!isLowSEHLocalUnwindImport(*Img, CallAddr))
+      return nullptr;
+    const va_t Target = Arg.ConstVal;
+    const auto *Owner = Img->ExceptionMetadata.findFunction(Target);
+    if (!Owner || Owner->Kind != RuntimeFunctionKind::Primary ||
+        Owner->ParseStatus != ExceptionParseStatus::Complete || !Owner->SEH ||
+        Owner->CodeRange.Begin == Target || !CurMedFunc ||
+        Owner->CodeRange.Begin == CurMedFunc->Entry ||
+        Target % sizeof(uint32_t) || Img->DataInCode.count(Target) ||
+        Owner->CodeRange.End - Target < sizeof(uint32_t) ||
+        Img->hasKnownFunctionEntryAt(Target) ||
+        occurrenceHasAddressFragmentTaint(Arg) ||
+        !Img->hasExecutableCodeOwnerRange(Target, sizeof(uint32_t)) ||
+        ConflictingLiftedCodeBlocks.count(Target) ||
+        EmittedFuncNames.count(Target))
+      return nullptr;
+    // The decoded block, unwind table and emitted code range must all
+    // identify the same parent. A competing range cannot choose the base.
+    const auto Block = LiftedCodeBlocks.find(Target);
+    auto *Parent = resolveLiftedFunctionEntry(Owner->CodeRange.Begin);
+    if (!Parent || Block == LiftedCodeBlocks.end() || !Block->second ||
+        Block->second->getParent() != Parent)
+      return nullptr;
+    auto *Interior = llvm::dyn_cast_or_null<llvm::ConstantExpr>(
+        resolveLiftedFunctionInterior(Target));
+    if (!Interior ||
+        Interior->getOpcode() != llvm::Instruction::GetElementPtr ||
+        Interior->getOperand(0) != Parent)
+      return nullptr;
+    return Builder.CreatePtrToInt(Interior, sizeToType(Arg.Size), "unwind.ip");
+  };
+
   std::vector<llvm::Value *> Args;
   if (CI) {
     for (auto &Arg : CI->Args) {
-      llvm::Value *Value =
-          tryResolveCodeAddressValue(Arg, /*RequireCodeRole=*/false, Builder);
+      llvm::Value *Value = Args.size() == 1 ? SourceUnwindIP(Arg) : nullptr;
+      if (!Value)
+        Value =
+            tryResolveCodeAddressValue(Arg, /*RequireCodeRole=*/false, Builder);
       Args.push_back(Value ? Value : getVar(Arg, Builder));
     }
   }

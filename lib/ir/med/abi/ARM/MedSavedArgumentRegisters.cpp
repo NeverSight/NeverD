@@ -37,6 +37,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
@@ -92,18 +93,9 @@ struct HandlerRead {
   bool Write = false;
 };
 
-/// Whether \p Target is a runtime local unwind routine's import, which
-/// takes the frame to run the function's own termination handlers.
-bool isLocalUnwind(const BinaryImage &Img, va_t Target) {
-  const Import *Imported = Img.findImportStubAt(Target);
-  return Imported &&
-         coff_loader::isX86ContinuationRuntimeProvider(Imported->Module) &&
-         isLowSEHLocalUnwindRoutine(stripLeadingUnderscores(Imported->Name));
-}
-
 bool callsLocalUnwind(const BinaryImage &Img, const LowOp &Op) {
   return Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
-         isLocalUnwind(Img, static_cast<va_t>(Op.Inputs[0].Offset));
+         isLowSEHLocalUnwindImport(Img, static_cast<va_t>(Op.Inputs[0].Offset));
 }
 
 /// What the handler the runtime runs out of line at \p Entry, in the
@@ -647,7 +639,8 @@ class WordBorrows {
         // A jump out of it gives the same frame back to the runtime.
         if (*At != 0 || Call.IsIndirect)
           return false;
-        if (Restored && I == 0 && isLocalUnwind(Image, Call.TargetAddr))
+        if (Restored && I == 0 &&
+            isLowSEHLocalUnwindImport(Image, Call.TargetAddr))
           continue;
         if (!Restored && I == 1 && F.ExceptionMetadata &&
             F.ExceptionMetadata->SEH &&
@@ -1332,7 +1325,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       return false;
     const va_t Target = static_cast<va_t>(Op.Inputs[0].ConstVal);
     return OwnHandlers.count(Target) ||
-           (Image && isLocalUnwind(*Image, Target));
+           (Image && isLowSEHLocalUnwindImport(*Image, Target));
   };
   const auto ToALocalUnwind = [&](const MedBlock &Block, size_t At) {
     const MedOp &Def = Block.Ops[At];
@@ -2103,7 +2096,9 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
 
 void exposeARMHandlerInputs(const BinaryImage &Image,
                             std::vector<MedFunc> &Funcs) {
-  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
+  const bool Arm64 = Image.Arch == Arch::AArch64;
+  if ((!Arm64 && Image.Arch != Arch::ARM) ||
+      Image.abiFormat() != BinaryFormat::COFF || (Arm64 && Image.IsRelocatable))
     return;
   std::set<va_t> Standalone;
   std::map<va_t, va_t> FinallyOwners;
@@ -2122,7 +2117,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
             (!New && It->second != EH.CodeRange.Begin))
           It->second = InvalidVA;
       }
-    if (EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
+    if (!Arm64 && EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
         isCxxPersonality(EH.Personality)) {
       for (const auto &Try : EH.Cxx->TryBlocks)
         for (const auto &Handler : Try.Handlers)
@@ -2144,16 +2139,19 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
     // standalone leaf passes its inherited state to a runtime local
     // unwind, expose what it reads without assigning it a parent frame.
     if (Parent.ExceptionMetadata && Parent.Params.empty() &&
-        Parent.ExceptionMetadata->Encoding == ExceptionEncoding::ARM32Packed &&
+        Parent.ExceptionMetadata->Encoding ==
+            (Arm64 ? ExceptionEncoding::ARM64Unpacked
+                   : ExceptionEncoding::ARM32Packed) &&
         Parent.ExceptionMetadata->ParseStatus ==
             ExceptionParseStatus::Complete &&
         Parent.Blocks.size() == 1 && Parent.CallInfos.size() == 1 &&
         !Parent.CallInfos.front().IsIndirect &&
         !FinallyOwners.contains(Parent.Entry) &&
         !Image.functionHasBytePatch(Parent.CallInfos.front().TargetAddr) &&
-        isLocalUnwind(Image, Parent.CallInfos.front().TargetAddr))
+        isLowSEHLocalUnwindImport(Image, Parent.CallInfos.front().TargetAddr))
       Standalone.insert(Parent.Entry);
-    if (Parent.Params.size() != 2 || Parent.Params[1].RegOff != Args[1])
+    if (Arm64 || Parent.Params.size() != 2 ||
+        Parent.Params[1].RegOff != Args[1])
       continue;
     for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
       const auto It = FinallyOwners.find(Entry);
@@ -2198,7 +2196,8 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         break;
       if ((Child != Nested.end() && V.RegOff != Child->second) ||
           V.Size != Word || V.SSAVer || !TRI.isCalleeSaveReg(V.RegOff) ||
-          V.RegOff < armreg::R4 || V.RegOff > armreg::R11 ||
+          (Arm64 ? V.RegOff < a64reg::X19 || V.RegOff > a64reg::X28
+                 : V.RegOff < armreg::R4 || V.RegOff > armreg::R11) ||
           llvm::any_of(Callback.Params,
                        [&](const MedVar &P) { return P.RegOff == V.RegOff; }))
         continue;
@@ -2230,7 +2229,8 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       Param.Kind = MedVar::Param;
       Callback.Params.push_back(Param);
       Callback.TypedParams.push_back(
-          {std::string("parent_") + getARMRegName(V.RegOff, Word),
+          {std::string("parent_") + (Arm64 ? getAArch64RegName(V.RegOff, Word)
+                                           : getARMRegName(V.RegOff, Word)),
            NdType::makeInt(Word, false)});
     }
   }

@@ -536,6 +536,71 @@ TEST(ARMSourceFrames, OnlyRuntimeEntriesExposeTheParentRegistersTheyRead) {
   }
 }
 
+TEST(ARMSourceFrames, Arm64StandaloneUnwindReadsOnlyInheritedRegisters) {
+  enum class Shape {
+    Inherited,
+    Volatile,
+    PreservedOnly,
+    OrdinaryCall,
+    Indirect,
+    OtherDLL,
+    Incomplete,
+    Relocatable
+  };
+  for (Shape S : {Shape::Inherited, Shape::Volatile, Shape::PreservedOnly,
+                  Shape::OrdinaryCall, Shape::Indirect, Shape::OtherDLL,
+                  Shape::Incomplete, Shape::Relocatable}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits64;
+    Img.IsRelocatable = S == Shape::Relocatable;
+    auto &Stub = Img.Imports.emplace_back();
+    Stub.Name = "_local_unwind";
+    Stub.Module = S == Shape::OtherDLL ? "app.dll" : "VCRUNTIME140.dll";
+    Stub.IATAddr = 0x5000;
+    auto &Code = Img.Segments.emplace_back();
+    Code.VA = 0x4500;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data.resize(12);
+    Code.Size = Code.FileSz = Code.Data.size();
+    Img.ImportStubIndices.emplace(Code.VA, 0);
+    ASSERT_NE(Img.findImportStubAt(Code.VA), nullptr);
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Handler = Funcs.back();
+    Handler.Entry = 0x2000;
+    auto &Info = Handler.ExceptionMetadata.emplace();
+    Info.CodeRange = {Handler.Entry, Handler.Entry + 0x30};
+    Info.Encoding = ExceptionEncoding::ARM64Unpacked;
+    if (S == Shape::Incomplete)
+      Info.ParseStatus = ExceptionParseStatus::Partial;
+    auto &Call = Handler.CallInfos.emplace_back();
+    Call.TargetAddr = Code.VA;
+    Call.IsIndirect = S == Shape::Indirect;
+    if (S == Shape::OrdinaryCall)
+      Funcs.front().Blocks.emplace_back().Ops.push_back(
+          op(NdOp::CALL, none(), {MedVar::makeConst(Handler.Entry, 8)}));
+    auto &Ops = Handler.Blocks.emplace_back().Ops;
+    MedVar X = reg(25, S == Shape::Volatile ? a64reg::X8 : a64reg::X25, 0);
+    X.TheArch = Img.Arch;
+    Ops.push_back(op(NdOp::COPY, X, {X}));
+    if (S == Shape::PreservedOnly)
+      Ops.push_back(op(NdOp::STORE, none(), {temp(20), X}));
+    else
+      Ops.push_back(op(NdOp::LOAD, temp(20), {X}));
+    med_calling_conv_detail::exposeARMHandlerInputs(Img, Funcs);
+    if (S != Shape::Inherited) {
+      EXPECT_TRUE(Handler.Params.empty());
+      continue;
+    }
+    ASSERT_EQ(Handler.Params.size(), 1u);
+    ASSERT_EQ(Handler.TypedParams.size(), 1u);
+    EXPECT_EQ(Handler.Params[0].RegOff, a64reg::X25);
+    EXPECT_EQ(Handler.TypedParams[0].Name, "parent_X25");
+  }
+}
+
 /// `push rbx; mov rbx, rcx; …; pop rbx; ret` in MedIR: the prologue saves the
 /// caller's rbx below the entry stack pointer, the epilogue restores it.
 MedFunc pushedRbx(CallingConv Convention = CallingConv::SysV_AMD64) {

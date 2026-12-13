@@ -114,6 +114,10 @@ inline bool isLowSEHLocalUnwindRoutine(llvm::StringRef Name) {
   return Name == "local_unwind" || Name == "jump_unwind";
 }
 
+/// Whether the loader identifies a direct local unwind import from a
+/// reviewed runtime provider. A matching symbol alone is insufficient.
+bool isLowSEHLocalUnwindImport(const BinaryImage &Image, va_t Target);
+
 /// Whether \p Function calls a runtime local unwind routine at all, by its
 /// authenticated import: the cheap test before any proof.
 bool callsLowSEHLocalUnwind(const LowFunc &Function, const BinaryImage &Image);

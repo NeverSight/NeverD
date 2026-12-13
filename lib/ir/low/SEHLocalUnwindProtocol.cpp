@@ -1017,6 +1017,13 @@ bool handlersCallLowSEHLocalUnwind(
   return false;
 }
 
+bool isLowSEHLocalUnwindImport(const BinaryImage &Img, va_t Target) {
+  const Import *Imported = Img.findImportStubAt(Target);
+  return Imported &&
+         coff_loader::isX86ContinuationRuntimeProvider(Imported->Module) &&
+         isLowSEHLocalUnwindRoutine(stripLeadingUnderscores(Imported->Name));
+}
+
 bool callsLowSEHLocalUnwind(const LowFunc &Function, const BinaryImage &Image) {
   for (const LowBlock &Block : Function.Blocks)
     for (const LowOp &Op : Block.Ops)
