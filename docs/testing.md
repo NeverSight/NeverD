@@ -16367,7 +16367,8 @@ calls, returns, a relocation field and a truncated displacement.
 `ReusedMemoryOperandsMatchEveryDecodedOccurrence` visits the same entries in
 both orders. It compares each expanded operation with a budgeted decode for
 RIP- and EIP-relative operands, indexed loads, stores with a long displacement,
-zero offsets, shifts, rotates and multiplies. The two walks must also agree
+zero offsets, extending loads, comparisons, arithmetic with memory on either
+side, shifts, rotates and multiplies. The two walks must also agree
 on refusal of unresolved and truncated fields.
 `PE64FollowsGuardedEntriesThroughTwoTables` checks that a nonzero range
 selects only the indicated bytes in a table of indices, even when the

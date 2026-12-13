@@ -17381,9 +17381,11 @@ up to eight bytes, including immediates. A complete encoding of six bytes
 or more can refer to the instruction pointer, so the worker checks decoded
 memory operands before keeping an exact match.
 
-Plain MOV and LEA instructions can share a lift across different nonzero
-displacements. All bytes before the displacement must match, including
-any REX prefix and SIB byte. The original lift must add
+Moves, extending loads, LEA, comparisons and register arithmetic can
+share a lift across different nonzero displacements. All bytes before
+the displacement must match, including any REX prefix and SIB byte.
+Arithmetic that updates memory can form its address twice and needs
+an exact match. The original lift must add
 the signed displacement to the address temporary. For RIP-relative forms
 it must also copy the end address of the instruction. A hit updates those
 operands and the address on every operation in the new copy. A zero
