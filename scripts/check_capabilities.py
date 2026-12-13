@@ -2134,6 +2134,7 @@ def _execution_environment(context: TestExecutionContext) -> dict[str, str]:
     for variable in (
         "GTEST_ALSO_RUN_DISABLED_TESTS",
         "GTEST_FILTER",
+        "GTEST_FLAGFILE",
         "GTEST_OUTPUT",
         "GTEST_RANDOM_SEED",
         "GTEST_REPEAT",
@@ -2390,6 +2391,27 @@ def build_configured_evidence(
                 f"{completed.returncode}: {detail}"
             ]
     return []
+
+
+def _gtest_evidence_command(
+    artifact: Path, base_arguments: tuple[str, ...], filters: list[str], xml_path: Path
+) -> tuple[str, ...]:
+    # The grouped Darwin process filters alone exceed CreateProcessW's command
+    # line limit. Keep one GoogleTest invocation so overlapping claims run once.
+    if not filters or any(_gtest_filter_identity(item) is None for item in filters):
+        raise ValueError("invalid GoogleTest evidence filter")
+    flag_path = xml_path.with_suffix(".flags")
+    flag_path.write_bytes(("--gtest_filter=" + ":".join(filters) + "\n").encode("utf-8"))
+    return (
+        str(artifact),
+        *base_arguments,
+        f"--gtest_flagfile={flag_path}",
+        "--gtest_color=no",
+        "--gtest_repeat=1",
+        "--gtest_shuffle=0",
+        "--gtest_also_run_disabled_tests=0",
+        f"--gtest_output=xml:{xml_path}",
+    )
 
 
 def audit_configured_evidence(
@@ -2712,17 +2734,15 @@ def audit_configured_evidence(
                         )
 
             xml_path = temporary / f"gtest-{group_index}.xml"
-            joined_filter = ":".join(sorted(claims))
-            run_command = (
-                str(artifact),
-                *base_arguments,
-                f"--gtest_filter={joined_filter}",
-                "--gtest_color=no",
-                "--gtest_repeat=1",
-                "--gtest_shuffle=0",
-                "--gtest_also_run_disabled_tests=0",
-                f"--gtest_output=xml:{xml_path}",
-            )
+            try:
+                run_command = _gtest_evidence_command(
+                    artifact, base_arguments, sorted(claims), xml_path
+                )
+            except (OSError, ValueError) as error:
+                diagnostics.append(
+                    f"build audit: cannot prepare {target_name} evidence: {error}"
+                )
+                continue
             completed, process_error = _run_bounded_process(
                 run_command,
                 cwd=context.working_directory,

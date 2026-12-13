@@ -2302,6 +2302,44 @@ class CapabilitySchemaTests(unittest.TestCase):
                         except ProcessLookupError:
                             pass
 
+    def test_grouped_gtest_evidence_fits_windows_command_line(self) -> None:
+        # A single target can carry hundreds of parameterized evidence filters.
+        filters = [
+            f"*/Process.ExecutionPreservesTheExpectedGuestState{i}/*"
+            for i in range(700)
+        ]
+        with tempfile.TemporaryDirectory(prefix="evidence with spaces ") as directory:
+            xml_path = Path(directory) / "report.xml"
+            executable = Path(directory) / "test.exe"
+            command = capabilities._gtest_evidence_command(
+                executable, ("--fixture=test",), filters, xml_path
+            )
+            units = len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2 + 1
+            self.assertLessEqual(units, 32767)
+            self.assertEqual(command[:2], (str(executable), "--fixture=test"))
+            self.assertIn(f"--gtest_output=xml:{xml_path}", command)
+            (flags,) = (
+                arg.split("=", 1)[1]
+                for arg in command
+                if arg.startswith("--gtest_flagfile=")
+            )
+            self.assertEqual(
+                Path(flags).read_text(encoding="utf-8").splitlines(),
+                ["--gtest_filter=" + ":".join(filters)],
+            )
+
+    def test_evidence_flagfile_accepts_only_declared_filter_syntax(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            xml_path = Path(directory) / "report.xml"
+            for invalid in ("Suite.A\n--gtest_filter=*", "Suite.A\r", "Suite.A\0"):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    ValueError, "invalid GoogleTest evidence filter"
+                ):
+                    capabilities._gtest_evidence_command(
+                        Path("test"), (), ["Suite.B", invalid], xml_path
+                    )
+            self.assertFalse(xml_path.with_suffix(".flags").exists())
+
     def test_build_audit_executes_each_gtest_evidence_filter(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "source"
