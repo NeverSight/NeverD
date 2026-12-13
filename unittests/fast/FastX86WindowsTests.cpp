@@ -465,6 +465,35 @@ TEST(FastX86Windows, LeavesOutACallOfARoutineThatMovesTheStackPointer) {
       << Text;
 }
 
+TEST(FastX86Windows, FailedRecursiveRetryKeepsTheMovingReturnUnknown) {
+  // A recursive call followed by ADD ESP,4 cannot reach RET 8 with the
+  // original stack pointer. With an unknown cleanup the equation fails
+  // before the evaluator reaches the same return check. Neither reading
+  // proves that callers can use the immediate on RET.
+  constexpr uint8_t Bytes[] = {0xe8, 0xfb, 0xff, 0xff, 0xff, 0x83, 0xc4,
+                               4,    0xc2, 8,    0,    0x55, 0x89, 0xe5,
+                               0xe8, 0xed, 0xff, 0xff, 0xff, 0xc9, 0xc3,
+                               0xb8, 42,   0,    0,    0,    0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Output =
+      fasttest::decompile(Image, {{Text, "nd_fixture_01"},
+                                  {Text + 11, "nd_fixture_02"},
+                                  {Text + 21, "nd_fixture_03"}});
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_01")) << Output;
+  EXPECT_TRUE(leftOut(Output, "nd_fixture_02")) << Output;
+  EXPECT_NE(Output.find("takes off the stack is not known"), std::string::npos)
+      << Output;
+  EXPECT_FALSE(functionText(Output, "nd_fixture_03").empty()) << Output;
+}
+
 // A jump to another function's entry gives the frame back only where the
 // entry starts a function: one within a function, as a walk may take its
 // epilogue for, is jumped or run into with the frame in place. Neither

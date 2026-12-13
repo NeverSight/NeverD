@@ -56,6 +56,7 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -312,7 +313,11 @@ public:
     });
   }
   /// What the last reading assumed and found not to hold.
-  const Refused &refused() const { return NotHeld; }
+  std::unique_ptr<Refused> refused() const {
+    if (!NotHeld.Cells && NotHeld.Slots.empty())
+      return nullptr;
+    return std::make_unique<Refused>(NotHeld);
+  }
   const std::string &refusal() const { return Function.Refusal; }
   /// Read the function and retain its first-pass facts.
   bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out);
@@ -2702,7 +2707,9 @@ llvm::Error run(const BinaryImage &Image,
   // two take the same arguments either way. Nothing else is carried over.
   // A call of such a stub waits for the definition's facts as a call of
   // the definition does.
-  llvm::DenseMap<va_t, size_t> DefinedLike = IndexOf;
+  // Entries already have an index. Only aliases need extra storage.
+  constexpr size_t NoFunction = ~size_t(0);
+  llvm::DenseMap<va_t, size_t> StubOwners;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
   for (va_t Stub : Names.ImportStubs)
     if (!HasEntry(Stub) && !Facts.Functions.count(Stub))
@@ -2711,11 +2718,19 @@ llvm::Error run(const BinaryImage &Image,
         const size_t I = CalledFunctions
                              ? llvm::lower_bound(Listed, *Own) - Listed.begin()
                              : IndexOf.find(*Own)->second;
-        DefinedLike.try_emplace(Stub, I);
+        StubOwners.try_emplace(Stub, I);
         StubsOfOwn.emplace_back(Stub, I);
       }
+  const auto Defined = [&](va_t Address) -> size_t {
+    if (const auto Entry = IndexOf.find(Address); Entry != IndexOf.end())
+      return Entry->second;
+    if (!StubOwners.empty())
+      if (const auto Stub = StubOwners.find(Address); Stub != StubOwners.end())
+        return Stub->second;
+    return NoFunction;
+  };
   const auto IndexedDefinition = [&](va_t Address) {
-    return DefinedLike.count(Address) != 0;
+    return Defined(Address) != NoFunction;
   };
   Facts.Later = IndexedDefinition;
 
@@ -2779,11 +2794,11 @@ llvm::Error run(const BinaryImage &Image,
   struct FirstSummary {
     va_t Entry;
     Summary Result;
-    Worker::Refused Refused;
+    std::unique_ptr<Worker::Refused> Refused;
   };
   std::vector<FirstSummary> FirstSummaries;
   if (CalledFunctions) {
-    AllStubOwners = std::move(DefinedLike);
+    AllStubOwners.swap(StubOwners);
     Facts.Later = ListedDefinition;
     Facts.Dependencies = &Dependencies;
     Names.ImportReads = &Dependencies.Functions;
@@ -2823,14 +2838,13 @@ llvm::Error run(const BinaryImage &Image,
     IndexOf.reserve(Entries.size());
     for (size_t I = 0; I < Entries.size(); ++I)
       IndexOf.try_emplace(Entries[I], I);
-    DefinedLike = IndexOf;
     const auto AllStubs = std::move(StubsOfOwn);
     StubsOfOwn.clear();
     for (const auto &[Stub, I] : AllStubs) {
       const auto Owner = IndexOf.find(Listed[I]);
       if (Owner != IndexOf.end()) {
         StubsOfOwn.emplace_back(Stub, Owner->second);
-        DefinedLike.try_emplace(Stub, Owner->second);
+        StubOwners.try_emplace(Stub, Owner->second);
       }
     }
   }
@@ -2856,7 +2870,9 @@ llvm::Error run(const BinaryImage &Image,
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
-  std::vector<Worker::Refused> NotHeld(Count);
+  // Most functions have no rejected jump assumptions. Keep their slots
+  // and cell masks only for the few functions that need them on replay.
+  std::vector<std::unique_ptr<Worker::Refused>> NotHeld(Count);
   for (FirstSummary &First : FirstSummaries) {
     const size_t I = IndexOf.find(First.Entry)->second;
     Summaries[I] = std::move(First.Result);
@@ -2868,6 +2884,7 @@ llvm::Error run(const BinaryImage &Image,
     Todo[I] = I;
   std::vector<uint64_t> TodoWeight = Weight;
   bool Independent = false;
+  std::vector<std::pair<va_t, int>> RejectedPops;
   for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
     if (!Reuse)
       parallelForEachWeighted(
@@ -2941,6 +2958,7 @@ llvm::Error run(const BinaryImage &Image,
     // it leaves for by a jump. A caller was read with what was known of
     // that; where it is known better now, the caller is read again.
     std::vector<va_t> Moved;
+    std::vector<std::pair<va_t, int>> LostPops;
     if (Registers.ArgumentsOnStack) {
       constexpr int None = Summary::NoReturns, Unknown = CallFacts::UnknownPops;
       std::vector<int> Takes(Count, None);
@@ -2980,9 +2998,11 @@ llvm::Error run(const BinaryImage &Image,
         const int Now = Summaries[I].MovesStack ? Unknown
                         : Takes[I] == None      ? 0
                                                 : Takes[I];
-        const auto Known = Facts.Pops.find(Entries[I]);
-        if (Now == (Known == Facts.Pops.end() ? 0 : Known->second))
+        const int Before = Facts.Pops.lookup(Entries[I]);
+        if (Now == Before)
           continue;
+        if (Now == Unknown && Found.empty())
+          LostPops.emplace_back(Entries[I], Before);
         if (Now == 0)
           Facts.Pops.erase(Entries[I]);
         else
@@ -3014,6 +3034,24 @@ llvm::Error run(const BinaryImage &Image,
     TodoWeight.clear();
     if (Found.empty() && Moved.empty())
       break;
+    // A recursive return can invalidate its own cleanup. Reading it with
+    // unknown cleanup can then fail earlier and propose the same RET count
+    // again. Only stop on an exact reversal of the entire previous round:
+    // all changes then were losses, and restoring every count leaves no
+    // room for a different callee or x87 fact to have changed. The current
+    // summaries were computed with those amounts unknown.
+    if (Found.empty() && RejectedPops.size() == Moved.size() &&
+        llvm::all_of(RejectedPops, [&](const auto &Old) {
+          return Facts.Pops.lookup(Old.first) == Old.second;
+        })) {
+      for (const auto &Old : RejectedPops)
+        Facts.Pops[Old.first] = CallFacts::UnknownPops;
+      break;
+    }
+    if (LostPops.size() == Moved.size())
+      RejectedPops = std::move(LostPops);
+    else
+      RejectedPops.clear();
     // A function whose walk failed is read again too: it may have failed
     // past a call of one of those found. One that was left out for what
     // it does is read again as its callers are, for the path that it was
@@ -3053,7 +3091,6 @@ llvm::Error run(const BinaryImage &Image,
   // function of its name, the slot is filled with that function unless
   // another image defines the name first: the two take the same
   // arguments either way, and nothing else is carried over.
-  constexpr size_t NoFunction = ~size_t(0);
   std::vector<size_t> SameName(Count, NoFunction);
   for (size_t I = 0; I < Count; ++I)
     if (Summaries[I].ThunkSlot != InvalidVA) {
@@ -3246,9 +3283,9 @@ llvm::Error run(const BinaryImage &Image,
       if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
         Callee = &Known->Arguments;
       } else if (!F.ThroughSlot) {
-        const auto Index = DefinedLike.find(F.Target);
-        if (Index != DefinedLike.end() && HasArguments(Index->second))
-          Callee = &Shape[Index->second];
+        const size_t Index = Defined(F.Target);
+        if (Index != NoFunction && HasArguments(Index))
+          Callee = &Shape[Index];
       }
       if (Callee && !Declared[I])
         Forwards.push_back({I, Callee, F.Positions, F.ResultAddress});
@@ -3276,9 +3313,8 @@ llvm::Error run(const BinaryImage &Image,
       continue;
     for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
       ResolvedLater Resolved{I, &L, NoFunction, true};
-      const auto Index = DefinedLike.find(L.Target);
-      if (Index != DefinedLike.end() && HasArguments(Index->second)) {
-        const size_t Callee = Index->second;
+      const size_t Callee = Defined(L.Target);
+      if (Callee != NoFunction && HasArguments(Callee)) {
         if (Summaries[Callee].ThunkSlot == InvalidVA) {
           if (!SavesAll[Callee])
             Resolved.Callee = Callee;
@@ -3557,7 +3593,7 @@ llvm::Error run(const BinaryImage &Image,
         continue;
       if (std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
                              Address)) {
-        if (!DefinedLike.count(Address) &&
+        if (!IndexedDefinition(Address) &&
             ImportPair(Name, Read.count(Address)))
           Facts.PairResults.insert(Address);
       } else if (ImportPair(Name, SlotRead.count(Address))) {
@@ -3572,10 +3608,6 @@ llvm::Error run(const BinaryImage &Image,
     std::vector<uint8_t> Pair(Count, 0), Evident(Count, 0);
     for (size_t I = 0; I < Count; ++I)
       Pair[I] = Summaries[I].Read && Summaries[I].HighSet;
-    const auto Defined = [&](va_t Address) {
-      const auto Own = DefinedLike.find(Address);
-      return Own == DefinedLike.end() ? NoFunction : Own->second;
-    };
     const auto Owner = [&](va_t Slot) {
       const auto Own = SlotOwner.find(Slot);
       return Own == SlotOwner.end() ? NoFunction : Own->second;
@@ -3733,10 +3765,6 @@ llvm::Error run(const BinaryImage &Image,
         TakenAt(At);
     // What callers read, and what a function they read the result of hands
     // back from its callees.
-    const auto Own = [&](va_t Address) {
-      const auto Found = DefinedLike.find(Address);
-      return Found == DefinedLike.end() ? NoFunction : Found->second;
-    };
     llvm::DenseMap<va_t, size_t> SlotOwns;
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].ThunkSlot != InvalidVA && SameName[I] != NoFunction)
@@ -3758,12 +3786,12 @@ llvm::Error run(const BinaryImage &Image,
           (P.FromSlot ? SlotRead : Read).insert(P.From);
       }
     for (va_t Address : Read)
-      Keep(Own(Address));
+      Keep(Defined(Address));
     // A caller left out may read what it calls returns.
     for (const Summary &S : Summaries)
       if (!S.Read)
         for (va_t Callee : S.Callees)
-          Keep(Own(Callee));
+          Keep(Defined(Callee));
     for (va_t Slot : SlotRead)
       if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
         Keep(Found->second);
@@ -3796,14 +3824,14 @@ llvm::Error run(const BinaryImage &Image,
           if (S.ResultUnset || (!S.ResultSet && S.SlotResultFrom.empty() &&
                                 !S.ResultFrom.empty() &&
                                 llvm::all_of(S.ResultFrom, [&](va_t Target) {
-                                  const size_t Own_ = Own(Target);
+                                  const size_t Own_ = Defined(Target);
                                   return Own_ != NoFunction && Void[Own_];
                                 })))
             continue;
           Drop(I);
         }
         for (va_t Target : S.ResultFrom)
-          Drop(Own(Target));
+          Drop(Defined(Target));
         for (va_t Slot : S.SlotResultFrom)
           if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
             Drop(Found->second);
@@ -3897,7 +3925,7 @@ llvm::Error run(const BinaryImage &Image,
             const std::string &Name = Names.Functions.find(Entries[I])->second;
             if (!W.read(Entries[I], Facts,
                         Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
-                        &NotHeld[I])) {
+                        NotHeld[I].get())) {
               if (!Walk && W.function().Assembly) {
                 printAssemblyLeaf(W.function(), Name, Output, Page);
                 if (First)
