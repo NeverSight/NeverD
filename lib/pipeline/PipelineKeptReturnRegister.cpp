@@ -1,53 +1,83 @@
-//===- X64KeptReturnRegister.cpp - RAX a callee never writes -------------===//
+//===- PipelineKeptReturnRegister.cpp - Preserved return registers ------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Read the caller's own value where it reads RAX after a call to a callee
-/// that never writes RAX.
+/// Read the caller's own value after a call that leaves it intact.
 //===----------------------------------------------------------------------===//
 
-#include "../PipelineReturnModelingDetail.h"
+#include "PipelineReturnModelingDetail.h"
 
 #include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
 namespace neverd {
 
 namespace {
-/// The value RAX holds at a point of one function, where one definition
+/// An ARM bx lr leaves R0 intact. The lifter can
+/// also emit the instruction's PC update. Inspect the whole low-level
+/// body, before dead writes can disappear. A void signature alone says
+/// nothing about the bytes a caller can still read.
+bool isBareARMReturn(const LowFunc &Func, const TargetRegInfo &TRI) {
+  if (Func.AnalysisOnly || Func.Blocks.size() != 1)
+    return false;
+  const auto &Block = Func.Blocks.front();
+  if (Block.StartAddr != Func.Entry || !Block.Succs.empty() ||
+      !Block.ExceptionalSuccs.empty() || Block.Ops.empty())
+    return false;
+  const auto &Ret = Block.Ops.back();
+  if (Ret.Opcode != NdOp::RETURN || Ret.Addr != Func.Entry ||
+      Ret.NumInputs != 1 ||
+      Ret.Inputs[0] != NdVar::reg(TRI.LinkRegister, TRI.FullRegWidth))
+    return false;
+  for (const LowOp &Op : llvm::ArrayRef(Block.Ops).drop_back())
+    if (Op.Opcode != NdOp::COPY || Op.Addr != Func.Entry ||
+        Op.Output != NdVar::reg(TRI.ProgramCounter, TRI.FullRegWidth) ||
+        Op.NumInputs != 1 || !Op.Inputs[0].isConst())
+      return false;
+  return true;
+}
+
+/// The value the return register holds at a point, where one definition
 /// reaches that point on every path.
 class ValueOfReturnRegister {
 public:
-  ValueOfReturnRegister(const MedFunc &Func, const TargetRegInfo &TRI)
-      : Func(Func), TRI(TRI) {
-    for (size_t I = 0; I < Func.Blocks.size(); ++I)
-      IndexOf.emplace(Func.Blocks[I].Id, I);
-  }
+  ValueOfReturnRegister(const MedFunc &Func, const TargetRegInfo &TRI,
+                        const std::set<va_t> &BareReturns)
+      : Func(Func), TRI(TRI), BareReturns(BareReturns) {}
 
   /// Whether \p Op is a call the register keeps its value across: one
-  /// whose callee's summary shows it never writes RAX, made by platform
+  /// whose ARM body is a bare return, or whose x64 summary shows it
+  /// never writes RAX. On x64 this applies to calls made by platform
   /// code or by Go code of the register ABI, whose first argument RAX
   /// holds.  A Go write barrier returns its buffer space in a register of
   /// its own, which the lift hands back as the result, and code of Go's
   /// stack ABI returns in stack slots nothing models yet: the output of a
   /// call under either contract stays as it is.
   bool keptAcross(const MedOp &Op) const {
+    if (TRI.TheArch == Arch::ARM)
+      return Op.Opcode == NdOp::CALL && !Op.IsTailCall && !Op.SourceCallHint &&
+             !Op.DoesNotReturn && Op.NumInputs && Op.Inputs[0].isConst() &&
+             Op.RegisterContract == CallRegisterContract::Platform &&
+             BareReturns.contains(Op.Inputs[0].ConstVal);
     return (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
            !Op.SourceCallHint &&
            (Op.RegisterContract == CallRegisterContract::Platform ||
@@ -73,6 +103,9 @@ public:
   /// while the call still defined it), where the function was entered with
   /// it, and where a callee left it and nothing names that.
   std::optional<MedVar> before(size_t Block, size_t Index) {
+    if (IndexOf.empty())
+      for (size_t I = 0; I < Func.Blocks.size(); ++I)
+        IndexOf.emplace(Func.Blocks[I].Id, I);
     Visits = 0;
     State.assign(Func.Blocks.size(), {});
     return scan(Block, Index);
@@ -147,6 +180,7 @@ private:
 
   const MedFunc &Func;
   const TargetRegInfo &TRI;
+  const std::set<va_t> &BareReturns;
   std::map<int, size_t> IndexOf;
   std::vector<BlockState> State;
   size_t Visits = 0;
@@ -159,27 +193,33 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
   // that never writes it hands that argument back, which the return
   // contracts settle (ReturnedValue::Incoming), and the lift already gives
   // such a call no output where the callee writes no vector register.
-  if (Img.Arch != Arch::X64)
+  if (Img.Arch != Arch::X64 && Img.Arch != Arch::ARM)
     return;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  std::set<va_t> BareReturns;
+  if (Img.Arch == Arch::ARM) {
+    for (const auto &Body : Result.LowFuncs)
+      if (isBareARMReturn(Body, TRI) && !Img.functionHasBytePatch(Body.Entry) &&
+          !Img.findImportStubAt(Body.Entry))
+        BareReturns.insert(Body.Entry);
+    if (BareReturns.empty())
+      return;
+  }
   for (MedFunc &MF : Result.MedFuncs) {
     struct Site {
       size_t Block, Index;
       MedVar Given;
     };
     std::vector<Site> Sites;
-    {
-      const ValueOfReturnRegister Values(MF, TRI);
-      for (size_t B = 0; B < MF.Blocks.size(); ++B)
-        for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I)
-          if (const MedOp &Op = MF.Blocks[B].Ops[I]; Values.keptAcross(Op))
-            if (const std::optional<MedVar> Given = Values.givenBy(Op))
-              Sites.push_back({B, I, *Given});
-    }
+    ValueOfReturnRegister Values(MF, TRI, BareReturns);
+    for (size_t B = 0; B < MF.Blocks.size(); ++B)
+      for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I)
+        if (const MedOp &Op = MF.Blocks[B].Ops[I]; Values.keptAcross(Op))
+          if (const std::optional<MedVar> Given = Values.givenBy(Op))
+            Sites.push_back({B, I, *Given});
     if (Sites.empty())
       continue;
     // What each such call gave is the value the register held before it.
-    ValueOfReturnRegister Values(MF, TRI);
     MedValueMap<MedVar> Kept;
     for (const Site &S : Sites)
       if (const std::optional<MedVar> Before = Values.before(S.Block, S.Index))

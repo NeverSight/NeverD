@@ -2857,8 +2857,16 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     if (S.Kind == StmtKind::SEHTry)
       NextTryLeaveTargets = tryLeaveTargets(Stmts, I);
     writeStmt(S, Indent);
+    // The source call can name this unit's _Noreturn definition through
+    // a PLT stub. Its C declaration precludes a fallthrough result even
+    // though the machine call retains its interposable target.
+    const HighExpr *Call = stmtCallExpr(S);
+    const HighFunc *Definition =
+        Call && Opts.TheArch == Arch::ARM && Opts.Format == BinaryFormat::ELF
+            ? calledDefinition(*Call)
+            : nullptr;
     AfterNoReturn =
-        isNoReturnCallStmt(S) ||
+        (Definition && Definition->DoesNotReturn) || isNoReturnCallStmt(S) ||
         stmtAlwaysExit(
             [this](const HighStmt &Stmt) { return stmtHiddenFromC(Stmt); },
             [this](const HighStmt &Exit) { return isFallthroughTryExit(Exit); },

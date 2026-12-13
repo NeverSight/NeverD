@@ -231,6 +231,54 @@ TEST(HighCSourceCalls, RuntimeHeaderOwnsItsEnumerationDefinitions) {
   }
 }
 
+TEST(HighCSourceCalls, ARMFallthroughUsesOnlyTheEmittedDefinition) {
+  for (const auto &[Target, NoReturn] :
+       {std::pair{0x2000, true}, std::pair{0x1800, true},
+        std::pair{0x2000, false}}) {
+    SCOPED_TRACE(Target);
+    SCOPED_TRACE(NoReturn);
+    HighFunc Callee;
+    Callee.Name = "fail";
+    Callee.Entry = 0x2000;
+    Callee.ReturnType = NdType::makeVoid();
+    Callee.DoesNotReturn = NoReturn;
+    HighStmt End;
+    End.Kind = NoReturn ? StmtKind::Call : StmtKind::Return;
+    if (NoReturn) {
+      End.CallExpr = HighExpr::makeCall("abort", 0x3000, {});
+      End.CallExpr->DoesNotReturn = true;
+    }
+    Callee.Body.push_back(std::move(End));
+
+    HighFunc Caller;
+    Caller.Name = "caller";
+    Caller.Entry = 0x1000;
+    Caller.ReturnType = NdType::makeInt(4, false);
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(Callee.Name, Target, {});
+    Caller.Body.push_back(std::move(Call));
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeConst(7, 4);
+    Caller.Body.push_back(std::move(Return));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::ARM;
+    Options.Format = BinaryFormat::ELF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({Caller, Callee}, OS, Options));
+    OS.flush();
+    const bool SameDefinition = Target == Callee.Entry;
+    EXPECT_NE(Source.find(SameDefinition ? "    fail();" : "    fail_1800();"),
+              std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("    return 7;") == std::string::npos,
+              SameDefinition && NoReturn)
+        << Source;
+  }
+}
+
 TEST(HighCSourceCalls, AViewOfAVoidCallThatNeverReturnsIsTheCall) {
   // `return luaL_error(L, msg);` reads the result of a call its definition
   // declares void and that never returns.  `v = (uint32_t)(fail())` is no

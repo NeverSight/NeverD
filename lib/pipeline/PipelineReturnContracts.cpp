@@ -1816,8 +1816,16 @@ private:
     // The program's prototype of a definition is resolveFunction's, which
     // refuses one an alias the linker folded with it contradicts (KeClearEvent
     // and KeResetEvent): the name alone does not choose between them.
-    if (!Img.functionHasBytePatch(Func.Entry))
+    if (!Img.functionHasBytePatch(Func.Entry)) {
+      // ARM PLT stubs may be lifted as anonymous functions. The final
+      // load into pc can address the slot through ip, without a constant
+      // operand for callAddressOf. Use the loader's exact stub identity.
+      if (Img.Arch == Arch::ARM && Img.Format == BinaryFormat::ELF)
+        if (const Import *Stub = Img.findImportStubAt(Func.Entry))
+          if (auto None = namedNoValue(Stub->Name))
+            return None;
       return namedNoValue(Func.Name, /*ByProgramPrototype=*/false);
+    }
     return std::nullopt;
   }
 
