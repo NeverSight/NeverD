@@ -15,6 +15,11 @@
 namespace neverd {
 
 struct LowFunc;
+struct TargetRegInfo;
+
+/// Instructions that read a byte of the high return register in LowIR,
+/// before register copies can take another register's SSA name.
+std::set<va_t> integerHighWordReads(const LowFunc &F, const TargetRegInfo &TRI);
 
 /// An observation belongs to one physical call. No prototype or rewritten
 /// transfer can supply it. Bit I denotes the I-th ARM core argument word.

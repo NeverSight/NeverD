@@ -53,6 +53,11 @@ struct BinaryImage;
 class MedEntryStackOffsets;
 class ValuesLeftByCalls;
 
+/// Local ARM printf wrappers whose register save area feeds a verified
+/// UCRT vfprintf call through a local va_list forwarder.
+std::set<va_t> armPrintfForwarders(llvm::ArrayRef<MedFunc> Funcs,
+                                   const BinaryImage &Image);
+
 /// Whether an operation prevents recovering an earlier ABI value: where it
 /// ends a later call's argument setup (endsCallArgumentSetup), as call
 /// argument collection in MedToHigh has it too. Memory queries must retain

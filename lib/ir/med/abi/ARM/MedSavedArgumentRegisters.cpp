@@ -28,6 +28,7 @@
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
@@ -655,6 +656,68 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     }
     return false;
   };
+  const auto RestoredAtJoin = [&](const MedOp &Op) {
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+        Op.Output.Kind != MedVar::Reg || Op.Inputs[0].Kind != MedVar::Reg ||
+        Op.Output.RegOff != Op.Inputs[0].RegOff ||
+        Op.Output.Size != TRI.PointerSize || InArgumentRegister(Op.Output) ||
+        (!TRI.isStackPointer(Op.Output.RegOff) &&
+         !TRI.isCalleeSaveReg(Op.Output.RegOff)))
+      return false;
+    if (!OpReads(Op.Output))
+      return true;
+    // A restored SP can feed a loop PHI that independently proves the
+    // same offset even when querying the copy as a new root hits a
+    // cycle. Each PHI's users are checked by the normal frame walk.
+    const auto Found = Reads.find(valueKey(Op.Output));
+    return Found != Reads.end() &&
+           llvm::all_of(Found->second, [&](const Read &R) {
+             return R.Phi && R.Phi->Output.Kind == MedVar::Reg &&
+                    R.Phi->Output.RegOff == Op.Output.RegOff &&
+                    FrameOffset(R.Phi->Output) == FrameOffset(Op.Inputs[0]);
+           });
+  };
+  // A private word overwritten before the entry block can even call
+  // out does not escape with a later address of the same object. A
+  // throw helper often reserves its exception object by pushing r3,
+  // passes sp in r0 and stores the real value before calling the CRT.
+  const auto ReplacedInEntry = [&](const Saved &S) {
+    const auto &Entry = Func.Blocks.front();
+    if (S.Saves.size() != 1 || TRI.isReturnReg(S.Register) ||
+        !Entry.ExceptionalSuccs.empty() || !Entry.ExceptionalPreds.empty() ||
+        !Entry.Preds.empty() || !HandlerReads.empty())
+      return false;
+    const auto [Begin, End] = S.Slots.front();
+    if (End > 0 || Begin >= End)
+      return false;
+    bool Seen = false;
+    for (const auto &Op : Entry.Ops) {
+      if (isCall(Op) || Op.Opcode == NdOp::INTRINSIC ||
+          Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::RETURN ||
+          Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::BRANCH)
+        return false;
+      if (&Op == S.Saves.front()) {
+        Seen = true;
+        continue;
+      }
+      if (!Seen)
+        continue;
+      if (Op.Opcode == NdOp::LOAD)
+        return false;
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        if (const auto At = FrameOffset(Op.Inputs[0]);
+            At && *At <= Begin && *At + Op.Inputs[1].Size >= End)
+          return true;
+    }
+    return false;
+  };
+  for (const auto &S : Stored)
+    if (ReplacedInEntry(S)) {
+      Dropped.insert(S.Saves.front());
+      Result.insert(S.Register);
+    }
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis)
       for (const auto &[Pred, Arg] : Phi.Args)
@@ -668,6 +731,11 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
         if (!FrameOffset(Op.Inputs[I]))
           continue;
         if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0)
+          continue;
+        // SSA names the unwinder's restored frame registers with
+        // copies at handler entry. A copy with no observer, including
+        // through its PHIs, does not expose an address.
+        if (RestoredAtJoin(Op))
           continue;
         // Thumb ADDS updates NZCV while adjusting the frame pointer.
         // An unread flag carries no address out of the frame. Check
@@ -828,6 +896,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   // writes before it reads.  A handler the unwinder enters knows what each
   // block it guards had written when it began, as the exception may strike
   // before any of its stores; a block no edge reaches knows of no write.
+  size_t WorkRemaining = limits::ir::kSourceEntrySpillWork;
   const auto OverwrittenBeforeRead = [&](const MedOp *Save, int64_t Begin,
                                          int64_t End) {
     const int64_t Width = End - Begin;
@@ -856,6 +925,9 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     const auto Walk = [&](size_t B, uint32_t Mask,
                           bool Check) -> std::optional<uint32_t> {
       const MedBlock &Block = Func.Blocks[B];
+      if (Block.Ops.size() >= WorkRemaining)
+        return std::nullopt;
+      WorkRemaining -= Block.Ops.size() + 1;
       for (size_t I = B == 0 ? First : 0; I < Block.Ops.size(); ++I) {
         const MedOp &Op = Block.Ops[I];
         if (Check)
@@ -905,7 +977,10 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
     };
     while (!Work.empty()) {
       const size_t B = Work.pop_back_val();
-      const uint32_t Out = *Walk(B, In[B], /*Check=*/false);
+      const auto Mask = Walk(B, In[B], /*Check=*/false);
+      if (!Mask)
+        return false;
+      const uint32_t Out = *Mask;
       for (const int Succ : Func.Blocks[B].Succs)
         Meet(Succ, Out);
       for (const ExceptionalEdge &Edge : Func.Blocks[B].ExceptionalSuccs)
@@ -918,10 +993,12 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
   };
 
   // A register is only saved where no load that reads anything takes a byte
-  // of its slots, or, saved once in the entry block, none takes a byte it
-  // has not seen overwritten.
+  // of its slots, or every save in the entry block is overwritten
+  // before the first corresponding read. An overlap between two saves
+  // is safe only if the later save passes its own proof as well.
   for (const Saved &S : Stored) {
-    if (S.Register == TRI.IntReturnReg && MayReturnIncoming(S.Register))
+    if (Result.count(S.Register) ||
+        (S.Register == TRI.IntReturnReg && MayReturnIncoming(S.Register)))
       continue;
     // A handler run out of line reads a slot of its own.
     const bool HandlerReadsIt =
@@ -937,10 +1014,15 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
                    return Load.Begin < Slot.second && Slot.first < Load.End;
                  });
     });
-    if ((Unread && !HandlerReadsIt) ||
-        (S.Saves.size() == 1 &&
-         OverwrittenBeforeRead(S.Saves.front(), S.Slots.front().first,
-                               S.Slots.front().second))) {
+    const auto Unobserved = [&] {
+      for (size_t I = 0; I < S.Saves.size(); ++I) {
+        const auto [Begin, End] = S.Slots[I];
+        if (!OverwrittenBeforeRead(S.Saves[I], Begin, End))
+          return false;
+      }
+      return true;
+    };
+    if ((Unread && !HandlerReadsIt) || Unobserved()) {
       Result.insert(S.Register);
       Dropped.insert(S.Saves.begin(), S.Saves.end());
     }

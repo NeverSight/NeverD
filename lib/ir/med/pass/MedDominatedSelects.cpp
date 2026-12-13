@@ -19,7 +19,6 @@
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
-#include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -380,20 +379,7 @@ public:
 
   /// The blocks that read each value: an operation's, or a PHI's own.
   void indexReads() {
-    if (Components.empty()) {
-      std::vector<std::vector<size_t>> Successors(Func.Blocks.size());
-      for (size_t I = 0; I < Func.Blocks.size(); ++I) {
-        const auto Add = [&](int Id) {
-          if (const auto Found = IndexOfId.find(Id); Found != IndexOfId.end())
-            Successors[I].push_back(Found->second);
-        };
-        for (int Id : Func.Blocks[I].Succs)
-          Add(Id);
-        for (const ExceptionalEdge &Edge : Func.Blocks[I].ExceptionalSuccs)
-          Add(Edge.BlockId);
-      }
-      Components = stronglyConnectedComponents(Successors);
-    }
+    LiveIn.clear();
     ReadsIn.clear();
     for (size_t I = 0; I < Func.Blocks.size(); ++I) {
       const MedBlock &Block = Func.Blocks[I];
@@ -404,15 +390,81 @@ public:
         if (!llvm::is_contained(Blocks, I))
           Blocks.push_back(I);
       };
-      for (const PhiNode &Phi : Block.Phis)
+      for (const PhiNode &Phi : Block.Phis) {
         for (const auto &[Pred, Arg] : Phi.Args)
           Note(Arg);
+        if (Phi.ExceptionalEntry)
+          Note(*Phi.ExceptionalEntry);
+      }
       for (size_t K = I == 0 ? EntrySeeds : 0; K < Block.Ops.size(); ++K) {
         const MedOp &Op = Block.Ops[K];
         for (unsigned N = 0; N < Op.NumInputs; ++N)
           Note(Op.Inputs[N]);
       }
     }
+  }
+
+  // Re-entering a loop does not necessarily read the old value. Trace
+  // each reader backwards to the first definition on each path. A PHI
+  // reads its backedge before any PHI in the block replaces its output.
+  // Cache the result across arms. Exhaustion keeps the original walk.
+  bool mayReadOnEntry(const Definition &Key, size_t At) const {
+    const auto Reads = ReadsIn.find(Key);
+    if (Reads == ReadsIn.end())
+      return false;
+    auto [It, Inserted] = LiveIn.try_emplace(Key);
+    auto &Live = It->second;
+    if (Inserted) {
+      const auto ReadsKey = [&](const MedVar &V) {
+        return !V.isConst() && definitionKey(V) == Key;
+      };
+      const auto Kills = [&](const MedVar &V) {
+        return V.Size && ReadsKey(V) &&
+               (V.Kind == MedVar::Temp ||
+                (V.Kind == MedVar::Reg && V.TheArch == Arch::ARM &&
+                 V.Size == getTargetRegInfo(Arch::ARM).FullRegWidth));
+      };
+      const auto DefinedFirst = [&](const MedBlock &Block) {
+        if (!Block.ExceptionalSuccs.empty())
+          return false;
+        for (const auto &Phi : Block.Phis) {
+          if (Phi.ExceptionalEntry && ReadsKey(*Phi.ExceptionalEntry))
+            return false;
+          for (const auto &[Pred, Arg] : Phi.Args)
+            if (ReadsKey(Arg))
+              return false;
+        }
+        for (const auto &Phi : Block.Phis)
+          if (Kills(Phi.Output))
+            return true;
+        for (const auto &Op : Block.Ops) {
+          for (unsigned I = 0; I < Op.NumInputs; ++I)
+            if (ReadsKey(Op.Inputs[I]))
+              return false;
+          if (Kills(Op.Output))
+            return true;
+        }
+        return false;
+      };
+      llvm::SmallVector<size_t, 8> Pending(Reads->second.begin(),
+                                           Reads->second.end());
+      llvm::DenseSet<size_t> Seen;
+      Live.emplace();
+      while (!Pending.empty()) {
+        const size_t B = Pending.pop_back_val();
+        if (!Seen.insert(B).second)
+          continue;
+        if (Seen.size() > limits::ir::kUnobservedArmWalkBlocks) {
+          Live.reset();
+          break;
+        }
+        if (DefinedFirst(Func.Blocks[B]))
+          continue;
+        Live->push_back(B);
+        llvm::append_range(Pending, Predecessors[B]);
+      }
+    }
+    return !Live || llvm::is_contained(*Live, At);
   }
 
   /// Whether \p Op belongs to the entry prefix of identity copies that SSA
@@ -556,8 +608,6 @@ public:
       /// The values that carry the value on this way: what a block defines
       /// carries it on one way into the block and not on another.
       llvm::SmallVector<Definition, 8> Carried;
-      /// The blocks this way has walked, where it checked each read.
-      llvm::SmallVector<size_t, 8> Walked;
     };
     // Ways already walked, by block, predecessor, registers, facts and
     // carriers.
@@ -601,8 +651,6 @@ public:
       if (++Steps > limits::ir::kUnobservedArmWalkBlocks)
         return false;
       const size_t B = W.Block;
-      if (!llvm::is_contained(W.Walked, B))
-        W.Walked.push_back(B);
       const MedBlock &Block = Func.Blocks[B];
       if (!Block.ExceptionalSuccs.empty())
         return false;
@@ -759,16 +807,9 @@ public:
           Next.push_back({Succ, std::nullopt});
       }
       for (const auto &[Succ, Branch] : Next) {
-        // A reader already visited on this path can run again only if it
-        // and the successor are in the same strongly connected component.
         if (W.Registers.empty() &&
             llvm::none_of(W.Carried, [&](const Definition &Key) {
-              const auto Reads = ReadsIn.find(Key);
-              return Reads != ReadsIn.end() &&
-                     llvm::any_of(Reads->second, [&](size_t Reader) {
-                       return Components[Reader] == Components[Succ] ||
-                              !llvm::is_contained(W.Walked, Reader);
-                     });
+              return mayReadOnEntry(Key, Succ);
             }))
           continue;
         Way Into;
@@ -776,7 +817,6 @@ public:
         Into.Pred = B;
         Into.Registers = W.Registers;
         Into.Carried = W.Carried;
-        Into.Walked = W.Walked;
         // A fact of one pass round a loop need not hold on the next.
         if (Order[Succ] > Order[B]) {
           Into.Facts = W.Facts;
@@ -1089,7 +1129,10 @@ private:
   llvm::DenseMap<int, llvm::SmallVector<Fact, 2>> Facts;
   /// The blocks that read each value (indexReads).
   llvm::DenseMap<Definition, llvm::SmallVector<size_t, 2>> ReadsIn;
-  std::vector<size_t> Components;
+  std::vector<llvm::SmallVector<size_t, 4>> Predecessors;
+  mutable llvm::DenseMap<Definition,
+                         std::optional<llvm::SmallVector<size_t, 2>>>
+      LiveIn;
   /// Whether the dominators were built, once they were asked for.
   std::optional<bool> Dominators;
 
@@ -1333,7 +1376,7 @@ private:
     std::vector<size_t> Rpo(PostOrder.rbegin(), PostOrder.rend());
     for (size_t I = 0; I < Rpo.size(); ++I)
       Order[Rpo[I]] = static_cast<int>(I);
-    std::vector<llvm::SmallVector<size_t, 4>> Predecessors(N);
+    Predecessors.resize(N);
     for (size_t I : Rpo)
       for (size_t Succ : Successors(I))
         Predecessors[Succ].push_back(I);

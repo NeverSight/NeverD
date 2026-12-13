@@ -958,6 +958,96 @@ TEST(ARM32_SavedRegisters, AFrameAJumpOutOfAFinallyUnwindsWithTakesNoArgument) {
 // join is a frame address the analysis knows, but where no op takes one the
 // address goes nowhere, and r1's home, which nothing loads, takes no
 // argument.  A load through the last join takes the frame somewhere.
+// push {r0,r1}; push {r7,lr}; bl allocate; ldr r0,[sp,#12].
+// The unwind record accounts for the extra word allocated by the helper.
+// Without that word the load aliases r1 instead of the saved r0.
+TEST(ARM32_SavedRegisters, ACheckedPrologueCallAllocatesOneWord) {
+  constexpr va_t Entry = 0x401000;
+  const auto Call = thumbBL(Entry + 4, Entry + 18);
+  for (bool Proven : {false, true}) {
+    SCOPED_TRACE(Proven);
+    std::vector<uint8_t> Code = {0x03, 0xB4, 0x80, 0xB5};
+    Code.insert(Code.end(), Call.begin(), Call.end());
+    Code.insert(Code.end(), {0x03, 0x98, 0x01, 0xB0, 0x80, 0xBC, 0x5D, 0xF8,
+                             0x0C, 0xFB, 0x81, 0xB0, 0x70, 0x47});
+    BinaryImage Img =
+        thumbImage(std::move(Code), {{Entry, "k"}, {Entry + 18, "allocate"}});
+    ExceptionFunction EH;
+    EH.CodeRange = {Entry, Entry + 18};
+    EH.Encoding = ExceptionEncoding::ARM32Unpacked;
+    EH.ParseStatus = ExceptionParseStatus::Complete;
+    EH.Kind = RuntimeFunctionKind::Primary;
+    EH.PrologueSize = 8;
+    EH.GSCookie.emplace();
+    EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
+    EH.GSCookie->CookieOffset = -20;
+    EH.UnwindOperations.emplace_back().Kind =
+        UnwindOperationKind::AllocateStack;
+    EH.UnwindOperations.back().StackOffset = Proven ? 20 : 16;
+    EH.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
+    Img.ExceptionMetadata.Functions.push_back(std::move(EH));
+    Img.ExceptionMetadata.rebuildIndex();
+    NullDebugContext Debug;
+    const auto C = thumbHighC(Img, Debug);
+    const auto Body = definitionOf(C, "k");
+    ASSERT_FALSE(Body.empty()) << C;
+    EXPECT_EQ(Body.find("arg1") == std::string::npos, Proven) << Body;
+  }
+}
+
+TEST(ARM32_SavedRegisters, EveryHomeMustBeOverwrittenBeforeItsFirstRead) {
+  const auto &TRI = getTargetRegInfo(Arch::ARM);
+  const auto Reg = [](int Id, uint64_t Offset, int Version = 0) {
+    MedVar V;
+    V.Kind = MedVar::Reg;
+    V.Id = Id;
+    V.RegOff = Offset;
+    V.SSAVer = Version;
+    V.Size = 4;
+    V.TheArch = Arch::ARM;
+    return V;
+  };
+  const auto Word = [](uint64_t Value) { return MedVar::makeConst(Value, 4); };
+  for (int ReadFirst : {-1, 0, 1}) {
+    SCOPED_TRACE(ReadFirst);
+    MedFunc F;
+    F.Entry = 0x1000;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    const auto Add = [&](NdOp Code, MedVar Output,
+                         std::initializer_list<MedVar> Inputs) {
+      auto &Op = B.Ops.emplace_back();
+      Op.Opcode = Code;
+      Op.Output = Output;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+    };
+    const auto SP = Reg(13, TRI.StackPointer);
+    const auto R1 = Reg(1, armreg::R1);
+    const MedVar Slots[] = {Reg(11, armreg::R11, 1), Reg(7, armreg::R7, 1)};
+    Add(NdOp::COPY, SP, {SP});
+    Add(NdOp::COPY, R1, {R1});
+    for (int I : {0, 1}) {
+      Add(NdOp::INT_SUB, Slots[I], {SP, Word(4 + 16 * I)});
+      Add(NdOp::STORE, {}, {Slots[I], R1});
+    }
+    for (int I : {0, 1}) {
+      if (ReadFirst != I)
+        Add(NdOp::STORE, {}, {Slots[I], Word(41)});
+      const auto Read = Reg(2, armreg::R2, I + 1);
+      Add(NdOp::LOAD, Read, {Slots[I]});
+      Add(NdOp::STORE, {}, {Word(0x5000), Read});
+    }
+    Add(NdOp::RETURN, {}, {});
+    const auto Dropped =
+        med_calling_conv_detail::dropOnlySavedArgumentRegisters(
+            F, Arch::ARM, BinaryFormat::COFF,
+            TRI.integerParamRegs(BinaryFormat::COFF), nullptr, nullptr);
+    EXPECT_EQ(Dropped.contains(armreg::R1), ReadFirst == -1);
+  }
+}
+
 TEST(ARM32_SavedRegisters, FramePointerJoinsOnlyEachOtherReadLeaveAHomeUnread) {
   const TargetRegInfo &TRI = getTargetRegInfo(Arch::ARM);
   const auto Reg = [](int Id, int Version, uint64_t Offset) {

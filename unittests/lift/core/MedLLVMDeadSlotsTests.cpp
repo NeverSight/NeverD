@@ -211,6 +211,27 @@ TEST_F(MedLLVMDeadSlots, RemovesOnlyTheSeedOverwrittenBeforeEveryRead) {
   EXPECT_EQ(Returned->getReturnValue(), Builder.getInt32(41));
 }
 
+TEST_F(MedLLVMDeadSlots, AnExceptionMarkerMayPrecedeThePrivateSlot) {
+  // Lowering a protected entry adds a marker before the first machine
+  // block. The slot and seed are still local to that block.
+  auto *Body = llvm::BasicBlock::Create(Context, "protected", Function);
+  Builder.CreateBr(Body);
+  Builder.SetInsertPoint(Body);
+  auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
+  auto *Initial = neverd::llvm_source_unknown::createEntrySeed(
+      Builder, Builder.getInt32Ty());
+  llvm::WeakTrackingVH InitialHandle(Initial);
+  auto *Seed = Builder.CreateStore(Initial, Slot);
+  llvm::WeakTrackingVH SeedHandle(Seed);
+  Builder.CreateStore(Builder.getInt32(41), Slot);
+  Builder.CreateRet(Builder.CreateLoad(Builder.getInt32Ty(), Slot));
+
+  neverd::discardOverwrittenMedLLVMSeeds({Seed});
+  EXPECT_EQ(SeedHandle, nullptr);
+  EXPECT_EQ(InitialHandle, nullptr);
+  EXPECT_EQ(Slot->getNumUses(), 2u);
+}
+
 TEST_F(MedLLVMDeadSlots, PreservesASeedObservedBeforeTheStoreInTheSameBlock) {
   auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
   auto *Seed = Builder.CreateStore(Builder.getInt32(11), Slot);

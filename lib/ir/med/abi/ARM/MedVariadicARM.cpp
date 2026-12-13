@@ -10,9 +10,182 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../MedABIPassDetail.h"
 #include "../MedVariadicDetail.h"
 
+#include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
+
+#include "llvm/ADT/STLExtras.h"
+
+#include <cstdint>
+#include <map>
+#include <set>
+
 namespace neverd {
+namespace {
+// MSVC's printf stub saves all four words (including the named format)
+// at SP-16..SP-4 and passes SP-12 as a va_list to a local _vfprintf_l.
+// Prove the two transfers independently. Only plain word copies, including
+// unescaped stack homes, can move the format and the anonymous arguments.
+bool forwardsPrintArguments(const MedFunc &F, const BinaryImage &Image,
+                            const MedCallInfo &Sink, bool Wrapper) {
+  if (!F.CompleteLiftCoverage || F.AnalysisOnly || F.SkippedSSA ||
+      !F.UnsafeIndirectBranchAddresses.empty() || F.Blocks.size() != 1 ||
+      F.SourceParametersBound || F.SourceTypeHint || F.Params.size() != 4 ||
+      Image.functionHasBytePatch(F.Entry))
+    return false;
+  const auto &B = F.Blocks.front();
+  if (B.StartAddr != F.Entry || !B.Succs.empty() || !B.Phis.empty() ||
+      !B.ExceptionalSuccs.empty() || Sink.BlockId != B.Id || Sink.OpIdx < 0 ||
+      Sink.Args.size() != (Wrapper ? 4u : 5u))
+    return false;
+  constexpr int64_t Word = sizeof(uint32_t);
+  constexpr int64_t FirstUnnamed = -3 * Word;
+  enum class Origin { Other, Format, Second, Third, Fourth, List };
+  const auto Entry = [&](uint64_t Reg) {
+    if (Wrapper) {
+      switch (Reg) {
+      case armreg::R0:
+        return Origin::Format;
+      case armreg::R1:
+        return Origin::Second;
+      case armreg::R2:
+        return Origin::Third;
+      case armreg::R3:
+        return Origin::Fourth;
+      }
+    } else {
+      if (Reg == armreg::R1)
+        return Origin::Format;
+      if (Reg == armreg::R3)
+        return Origin::List;
+    }
+    return Origin::Other;
+  };
+  MedDefSiteIndex Defs(F);
+  MedValueMap<Origin> Values;
+  std::map<int64_t, Origin> Homes;
+  const auto Stack = [&](const MedVar &V) {
+    return Defs.entryStackOffset(V, Arch::ARM, BinaryFormat::COFF, F.EntryKind);
+  };
+  const auto From = [&](const MedVar &V) {
+    if (V.isConst())
+      return Origin::Other;
+    if (auto It = Values.find(medValueKey(V)); It != Values.end())
+      return It->second;
+    if ((V.Kind == MedVar::Reg && !V.SSAVer) || V.Kind == MedVar::Param)
+      return Entry(V.RegOff);
+    if (Wrapper && Stack(V) == FirstUnnamed)
+      return Origin::List;
+    return Origin::Other;
+  };
+  bool Passed = false;
+  size_t Calls = 0;
+  for (size_t I = 0; I < B.Ops.size(); ++I) {
+    const auto &Op = B.Ops[I];
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !Op.IntrinsicOutputs.empty())
+      return false;
+    Origin Value = Origin::Other;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+      if (Calls >= F.CallInfos.size())
+        return false;
+      const auto &Call = F.CallInfos[Calls++];
+      if (Call.BlockId != B.Id || Call.OpIdx != static_cast<int>(I) ||
+          Call.SourceCallHint || !Op.NumInputs || Op.IsTailCall ||
+          (Op.Opcode == NdOp::INDIR_CALL) != Call.IsIndirect ||
+          (Op.Inputs[0].isConst() &&
+           Op.Inputs[0].ConstVal != Call.TargetAddr) ||
+          (!Call.IsIndirect && !Op.Inputs[0].isConst()))
+        return false;
+      if (&Call == &Sink) {
+        const size_t Format = Wrapper ? 1 : 2;
+        for (size_t K = 0; K < Call.Args.size(); ++K)
+          if (From(Call.Args[K]) != (K == Format ? Origin::Format
+                                     : K + 1 == Call.Args.size()
+                                         ? Origin::List
+                                         : Origin::Other))
+            return false;
+        if (Wrapper && (Homes[FirstUnnamed] != Origin::Second ||
+                        Homes[FirstUnnamed + Word] != Origin::Third ||
+                        Homes[-Word] != Origin::Fourth))
+          return false;
+        Passed = true;
+      } else {
+        // The only other call obtains stdout or the CRT option word.
+        if (Passed || !llvm::all_of(Call.Args, [](const MedVar &V) {
+              return V.isConst();
+            }))
+          return false;
+        if (Wrapper) {
+          const auto *Import = Image.findImportAt(Call.TargetAddr);
+          if (!Import || !coff_loader::isUCRTStdioProvider(Import->Module) ||
+              Import->Name != "__acrt_iob_func")
+            return false;
+        } else if (Call.IsIndirect || !Call.Args.empty())
+          return false;
+      }
+    } else if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2) {
+      const auto At = Stack(Op.Inputs[0]);
+      if (!At || *At >= 0 || *At % Word || Op.Inputs[1].Size != Word)
+        return false;
+      Homes[*At] = From(Op.Inputs[1]);
+    } else if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1) {
+      if (const auto At = Stack(Op.Inputs[0])) {
+        if (*At >= 0 || *At % Word || Op.Output.Size != Word)
+          return false;
+        Value = Homes[*At];
+      } else if (From(Op.Inputs[0]) != Origin::Other)
+        return false;
+    } else if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+               Op.Inputs[0].Size == Word && Op.Output.Size == Word) {
+      Value = From(Op.Inputs[0]);
+    } else {
+      for (unsigned K = 0; K < Op.NumInputs; ++K)
+        if (From(Op.Inputs[K]) != Origin::Other)
+          return false;
+    }
+    if (Op.Output.Size) {
+      if (Value == Origin::Other && Wrapper && Stack(Op.Output) == FirstUnnamed)
+        Value = Origin::List;
+      Values[medValueKey(Op.Output)] = Value;
+    }
+  }
+  return Passed && Calls == F.CallInfos.size();
+}
+} // namespace
+
+std::set<va_t> armPrintfForwarders(llvm::ArrayRef<MedFunc> Funcs,
+                                   const BinaryImage &Image) {
+  std::set<va_t> Helpers, Wrappers;
+  for (const auto &F : Funcs) {
+    if (F.CallInfos.empty() || F.Blocks.size() != 1)
+      continue;
+    const auto &Call = F.CallInfos.back();
+    if (Call.TargetName != "__stdio_common_vfprintf")
+      continue;
+    const auto *Import = Image.findImportAt(Call.TargetAddr);
+    if (Import && Import->Name == Call.TargetName &&
+        coff_loader::isUCRTStdioProvider(Import->Module) &&
+        forwardsPrintArguments(F, Image, Call, false))
+      Helpers.insert(F.Entry);
+  }
+  if (!Helpers.empty())
+    for (const auto &F : Funcs) {
+      if (!F.IsVariadic || F.VariadicFirstRegister != 0 || F.CallInfos.empty())
+        continue;
+      const auto &Call = F.CallInfos.back();
+      if (!Call.IsIndirect && Helpers.contains(Call.TargetAddr) &&
+          forwardsPrintArguments(F, Image, Call, true))
+        Wrappers.insert(F.Entry);
+    }
+  return Wrappers;
+}
+
 namespace med_variadic_detail {
 
 /// R0-R3 spilled with R3 just below the entry stack pointer.

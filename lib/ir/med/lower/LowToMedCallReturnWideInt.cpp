@@ -110,6 +110,20 @@ void LowToMedConverter::modelKnownWideCallReturns(MedFunc &Func) {
   }
 }
 
+std::set<va_t> integerHighWordReads(const LowFunc &F,
+                                    const TargetRegInfo &TRI) {
+  std::set<va_t> Reads;
+  const uint64_t High = TRI.IntReturnReg2;
+  for (const LowBlock &Block : F.Blocks)
+    for (const LowOp &Op : Block.Ops)
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I].isReg() &&
+            Op.Inputs[I].Offset < High + TRI.PointerSize &&
+            High < Op.Inputs[I].Offset + Op.Inputs[I].Size)
+          Reads.insert(Op.Addr);
+  return Reads;
+}
+
 std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func) {
   return armUnreadHighResultSites(Func, [](const LowOp &) { return false; });
 }
@@ -169,6 +183,16 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           break;
         }
 
+  // After propagation a saved argument can be named R1 again. Only a
+  // physical read at the consuming instruction proves a new high half.
+  std::optional<std::set<va_t>> HighReads;
+  const auto readsHigh = [&](va_t At) {
+    if (TheArch != Arch::ARM || !ForceI64Callees || !SourceLow)
+      return true;
+    if (!HighReads)
+      HighReads.emplace(integerHighWordReads(*SourceLow, TRI));
+    return HighReads->contains(At);
+  };
   std::optional<std::set<va_t>> UnreadHighResults;
   int HiId = -1;
   uint16_t HiBest = 0;
@@ -330,7 +354,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
             continue;
           if (!RedefLo && In.RegOff == LoReg)
             ReadLo = true;
-          if (!RedefHi && In.RegOff == HiReg)
+          if (!RedefHi && In.RegOff == HiReg && readsHigh(Nx.Addr))
             ReadHi = true;
         }
         if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == LoReg)
