@@ -335,7 +335,7 @@ public:
       // discard both owner and content, not merely the edge-class cache.
       const auto ArgKey = MedLLVMEmitter::addressProvenanceVarKey(Arg);
       Emitter.PhiRecurrenceCacheFor = Emitter.CurMedFunc;
-      Emitter.PhiRecurrenceCache[std::make_tuple(&Phi, PredId, ArgKey)] = false;
+      Emitter.PhiRecurrenceCache[std::make_pair(&Phi, ArgKey)] = false;
       Emitter.SelfRecurrenceCacheFor = Emitter.CurMedFunc;
       Emitter.SelfRecurrenceCache[&Phi] = false;
       Emitter.StableOffsetCacheFor = Emitter.CurMedFunc;
@@ -14435,6 +14435,45 @@ TEST(MachOLLVMDataPointerBoundary, ReusesCompletedPhiRecurrenceProof) {
   const auto Work = MedLLVMProvenanceTestPeer::addressProvenanceWork(Emitter);
   EXPECT_LE(std::get<1>(Work), 1U)
       << "a completed recurrence proof must be reused";
+}
+
+TEST(MachOLLVMDataPointerBoundary,
+     ReusesRecurrenceForTheSameValueOnlyOnProvenEdges) {
+  BinaryImage Image = makeSpilledConstTableImage(Arch::AArch64);
+  MedFunc Func = makeRecurrentConstTableLookup(Arch::AArch64);
+  auto &Phi = Func.Blocks[1].Phis.front();
+  // Two latches carry the same SSA value back to the loop header.
+  Func.Blocks[2].Succs.push_back(3);
+  MedBlock Latch;
+  Latch.Id = 3;
+  Latch.StartAddr = Func.Blocks[2].EndAddr;
+  Latch.EndAddr = Latch.StartAddr + 4;
+  Latch.Preds = {2};
+  Latch.Succs = {1};
+  auto &Back = Func.Blocks[2].Ops.back();
+  Latch.Ops.push_back(Back);
+  Back.Opcode = NdOp::COND_BR;
+  Back.Addr = Latch.StartAddr - 4;
+  Back.addInput(Func.Params.front());
+  Func.Blocks[1].Preds.push_back(3);
+  Phi.Args.emplace_back(3, Phi.Args[1].second);
+  Func.Blocks.push_back(std::move(Latch));
+
+  const auto &Loop = Func.Blocks[1].Phis.front();
+  const auto &Carried = Loop.Args[1].second;
+  MedLLVMEmitter Emitter;
+  MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+      Emitter, Func, Image, Arch::AArch64, BinaryFormat::MachO);
+  for (int Pred : {2, 3})
+    ASSERT_TRUE(MedLLVMProvenanceTestPeer::edgeIsProven(Emitter, Loop, Pred));
+  MedLLVMProvenanceTestPeer::resetAddressProvenanceWork(Emitter);
+  for (int Pred : {2, 3})
+    EXPECT_TRUE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(Emitter, Loop,
+                                                               Pred, Carried));
+  EXPECT_FALSE(MedLLVMProvenanceTestPeer::incomingIsRecurrent(Emitter, Loop, 9,
+                                                              Carried));
+  const auto Work = MedLLVMProvenanceTestPeer::addressProvenanceWork(Emitter);
+  EXPECT_EQ(std::get<1>(Work), 1u);
 }
 
 TEST(MachOLLVMDataPointerBoundary, RecurrenceQueriesVisitSharedDagsOnce) {
