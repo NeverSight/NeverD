@@ -13,6 +13,7 @@
 
 #include "../ResourceLimits.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -117,14 +118,18 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Controls->addWidget(Filter, 1);
   PlanMenu = new QToolButton(this);
   PlanMenu->setText(tr("Edit Plan"));
+  PlanMenu->setIcon(icon("extensions_tasks"));
+  PlanMenu->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   PlanMenu->setPopupMode(QToolButton::InstantPopup);
   setupPlanMenu();
   Controls->addWidget(PlanMenu);
   auto *Settings = new QPushButton(tr("Input options…"), this);
+  styleCommandButton(*Settings, "options");
   connect(Settings, &QPushButton::clicked, this,
           &ObjectInspectorView::changeOptions);
   Controls->addWidget(Settings);
   Cancel = new QPushButton(tr("Cancel"), this);
+  styleCommandButton(*Cancel, "cancel");
   Controls->addWidget(Cancel);
   Layout->addLayout(Controls);
 
@@ -212,6 +217,12 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Extract->hide();
   connect(Extract, &QPushButton::clicked, this,
           &ObjectInspectorView::extractMember);
+  styleCommandButton(*Previous, isRightToLeft() ? "forward" : "back");
+  styleCommandButton(*Next, isRightToLeft() ? "back" : "forward");
+  styleCommandButton(*ShowEncoding, "bytes");
+  styleCommandButton(*ShowTarget, "hex");
+  styleCommandButton(*Disassemble, "jump_disassembly");
+  styleCommandButton(*Extract, "file_produce");
   for (auto *Button : {Previous, Next})
     Footer->addWidget(Button);
   Footer->addWidget(Status, 1);

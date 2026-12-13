@@ -54,6 +54,88 @@ std::vector<uint8_t> sequence(uint16_t Size, uint8_t First) {
   return Bytes;
 }
 
+TEST(NdOpEmulatorWideMemory, X86PermutesEachLaneBeforeOverwritingTheSource) {
+  auto Image = imageWithSegment(
+      0x4000, 64, SegmentFlags::Readable | SegmentFlags::Writable);
+  NdOpEmulator Emulator(Image);
+  Emulator.setStrictMode(true);
+  constexpr uint64_t Left = 0x100, Right = 0x200;
+  auto Run = [&](Intrinsic Id, std::vector<uint8_t> B, int Immediate = -1) {
+    const uint16_t Width = B.size();
+    Emulator.setRegisterBytes(Left, sequence(Width, 0));
+    Emulator.setRegisterBytes(Right, B);
+    LowOp Op;
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output = NdVar::reg(Left, Width);
+    Op.addInput(NdVar::cst(static_cast<uint64_t>(Id), 2));
+    Op.addInput(Op.Output);
+    Op.addInput(NdVar::reg(Right, Width));
+    if (Immediate >= 0)
+      Op.addInput(NdVar::cst(Immediate, 1));
+    EXPECT_TRUE(Emulator.step(Op));
+    EXPECT_FALSE(Emulator.skips().any());
+    return Emulator.getRegisterBytes(Left).value_or(std::vector<uint8_t>());
+  };
+  using Bytes = std::vector<uint8_t>;
+  EXPECT_EQ(Run(Intrinsic::Unpcklps, sequence(16, 16)),
+            (Bytes{0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23}));
+  EXPECT_EQ(
+      Run(Intrinsic::Unpckhps, sequence(16, 16)),
+      (Bytes{8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31}));
+  EXPECT_EQ(Run(Intrinsic::Unpcklpd, sequence(16, 16)),
+            (Bytes{0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23}));
+  EXPECT_EQ(
+      Run(Intrinsic::Unpckhpd, sequence(16, 16)),
+      (Bytes{8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31}));
+  EXPECT_EQ(
+      Run(Intrinsic::Shufps, sequence(16, 16), 0x1b),
+      (Bytes{12, 13, 14, 15, 8, 9, 10, 11, 20, 21, 22, 23, 16, 17, 18, 19}));
+  EXPECT_EQ(Run(Intrinsic::Palignr, sequence(16, 16), 14),
+            (Bytes{30, 31, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}));
+  EXPECT_EQ(Run(Intrinsic::Palignr, sequence(16, 16), 32), Bytes(16, 0));
+  Bytes Mask(64, 0x8f);
+  for (unsigned I = 0; I < 64; I += 16)
+    Mask[I] = 0x7f;
+  Bytes Expected(64, 0);
+  Expected[0] = 15;
+  Expected[16] = 31;
+  Expected[32] = 47;
+  Expected[48] = 63;
+  EXPECT_EQ(Run(Intrinsic::Pshufb, Mask), Expected);
+  ASSERT_TRUE(Emulator.step(store(0x4000, Left, 64)));
+  ASSERT_TRUE(Emulator.step(load(0x4000, Right, 64)));
+  EXPECT_EQ(Emulator.getRegisterBytes(Right), Expected);
+}
+
+TEST(NdOpEmulatorWideMemory, X86ShuffleRejectsMissingBytesAndMalformedShapes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  NdOpEmulator Emulator(Image);
+  Emulator.setStrictMode(true);
+  LowOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output = NdVar::reg(0x100, 16);
+  Op.addInput(NdVar::cst(static_cast<uint64_t>(Intrinsic::Pshufb), 2));
+  Op.addInput(Op.Output);
+  Op.addInput(NdVar::tmp(0x200, 16));
+  const auto Before = sequence(16, 0x40);
+  Emulator.setRegisterBytes(0x100, Before);
+  Emulator.setRegister(0x200, 1);
+  EXPECT_FALSE(Emulator.step(Op));
+  Emulator.setRegisterBytes(0x200, Before);
+  Op.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  EXPECT_FALSE(Emulator.step(Op));
+  Op.MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  Op.Inputs[2].Size = 8;
+  EXPECT_FALSE(Emulator.step(Op));
+  Op.Inputs[2].Size = 16;
+  Op.Inputs[0].Offset = static_cast<uint64_t>(Intrinsic::Palignr);
+  EXPECT_FALSE(Emulator.step(Op));
+  Op.addInput(NdVar::cst(256, 1));
+  EXPECT_FALSE(Emulator.step(Op));
+  EXPECT_EQ(Emulator.getRegisterBytes(0x100), Before);
+}
+
 TEST(NdOpEmulatorWideMemory, StoresAndReloads16_32_64BytesExactly) {
   constexpr uint64_t Base = 0x4000;
   BinaryImage Image = imageWithSegment(

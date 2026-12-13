@@ -1184,7 +1184,9 @@ Return; **Reset** always takes a click.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
-focus frame. Standalone buttons such as **Browse…** keep a thin outline.
+focus frame. In Binary comparison the commands for a function pair appear
+once a comparison is available and wrap in groups as the pane narrows.
+Standalone buttons such as **Browse…** and **Close** keep a thin outline.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.

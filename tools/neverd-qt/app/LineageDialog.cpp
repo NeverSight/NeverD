@@ -21,6 +21,7 @@
 #include "ModelessDialog.h"
 #include "ScreenRoom.h"
 #include "ShrinkableRow.h"
+#include "WorkbenchStyle.h"
 
 #include <QCloseEvent>
 #include <QComboBox>
@@ -104,15 +105,12 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Save = button(tr("&Save graph…"), "lineageSave", this);
   OptionsButton = button(tr("Resource settings…"), "lineageOptions", this);
   Cancel = button(tr("Cancel"), "lineageCancel", this);
-  Open->setIcon(icon("lineage"));
-  Save->setIcon(icon("save"));
-  OptionsButton->setIcon(icon("options"));
-  Cancel->setIcon(icon("cancel"));
-  Actions->addWidget(Add);
-  for (auto *B : {Open, Save, OptionsButton, Cancel}) {
-    B->setFlat(true);
+  styleCommandButton(*Open, "lineage");
+  styleCommandButton(*Save, "save");
+  styleCommandButton(*OptionsButton, "options");
+  styleCommandButton(*Cancel, "cancel");
+  for (auto *B : {Add, Open, Save, OptionsButton, Cancel})
     Actions->addWidget(B);
-  }
   Root->addLayout(Actions);
   Summary =
       label(tr("Add saved comparisons between releases to trace functions, "
@@ -145,6 +143,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   // The command under a list spans it, as the list's foot: at its own width
   // it left the pane looking empty, and the user asked for this back.
   Rename = button(tr("Edit &label / branch…"), "lineageMetadata", Left);
+  styleCommandButton(*Rename, "rename");
   LeftLayout->addWidget(Rename);
   Tabs = new QTabWidget(Split);
   Tabs->setObjectName("lineageTabs");
@@ -166,6 +165,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
       FunctionPane);
   FL->addWidget(Functions, 1);
   Trace = button(tr("&Trace selected function"), "lineageTrace", FunctionPane);
+  styleCommandButton(*Trace, "xrefs");
   FL->addWidget(Trace);
   Tabs->addTab(FunctionPane, icon("functions"), tr("Functions"));
   auto *TracePane = new QWidget(Tabs);
@@ -214,6 +214,9 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   auto *Fit = button(tr("Fit"), "lineageGraphFit", SourcesPane);
   auto *ZoomIn = button(tr("Zoom in"), "lineageGraphZoomIn", SourcesPane);
   auto *ZoomOut = button(tr("Zoom out"), "lineageGraphZoomOut", SourcesPane);
+  styleCommandButton(*Fit, "zoom_fit");
+  styleCommandButton(*ZoomIn, "zoom_in");
+  styleCommandButton(*ZoomOut, "zoom_out");
   for (auto *B : {Fit, ZoomIn, ZoomOut})
     GraphActions->addWidget(B);
   SL->addLayout(GraphActions);
@@ -239,6 +242,8 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
                    SourcesPane);
   Export =
       button(tr("Export original report…"), "lineageExportSource", SourcesPane);
+  styleCommandButton(*Inspect, "view_details");
+  styleCommandButton(*Export, "file_produce");
   SourceActions->addWidget(Inspect);
   SourceActions->addWidget(Export);
   SL->addLayout(SourceActions);
@@ -257,6 +262,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   CL->addWidget(Conflicts, 1);
   Members = button(tr("Inspect conflict &members…"), "lineageConflictMembers",
                    ConflictPane);
+  styleCommandButton(*Members, "view_details");
   CL->addWidget(Members);
   Tabs->addTab(ConflictPane, icon("message_warning"), tr("Conflicts"));
   auto *ReviewPane = new QWidget(Tabs);

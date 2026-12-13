@@ -92,7 +92,7 @@ In logical pixels, which Qt scales for the screen.
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
 | Corners | 3 for fields, push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
-| Push button | Padding 4 by 14, or 4 by 9 on flat commands; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
+| Push button | Padding 4 by 14, 4 by 9 on flat commands, 4 by 4 in the inspector and comparison pair strips; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
@@ -566,10 +566,19 @@ rules below do, not from taste.
 
 - Let only the main action carry a solid fill at rest. In Plugin manager,
   keep **Import plugin…** in the accent. Pair the other commands with themed
-  icons and keep their translated verbs. Set those push buttons flat before
-  layout; let the row wrap. Do not turn off keyboard focus or make them
-  tool buttons. A separate **Browse…** or **Close** keeps `ButtonBorder` on
-  the window surface, even when it has an icon.
+  icons and keep their translated verbs. Use `styleCommandButton` from
+  `WorkbenchStyle.h` for a flat push button with a themed icon. Keep the
+  button's role, focus policy and menu. In a button box, style individual
+  actions such as **Next page**, not the whole footer: **Close** keeps
+  `ButtonBorder`, as does a standalone **Browse…**.
+- Check the commands that appear only after a comparison completes, in the
+  version graph's inner tabs and on a second Object Inspector page. Let the
+  icon use horizontal padding in dense rows, not the height of the target.
+  Keep the comparison groups together, the page count readable and the
+  release grid's full-width hit areas. Mirror Previous and Next in RTL.
+  At small fonts an icon can set the height of the whole row. Give paired
+  actions the same icon metrics, as in the region inspector, and verify
+  the gutter to the next pane without changing its spacing.
 - `pushButtonFace` in `WorkbenchStyle.cpp` paints the feedback. Keep a flat
   command transparent at rest and when disabled. High contrast retains the
   target outline and uses `ButtonHoverBorder` under the pointer. Use

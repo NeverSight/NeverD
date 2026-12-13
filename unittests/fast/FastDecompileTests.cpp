@@ -383,11 +383,16 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
     ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
     ASSERT_EQ(A.Instructions.size(), 2u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    const auto Actual = A.Ops[A.Instructions.front()];
+    const auto &Insn = A.Instructions.front();
+    if (K == 3)
+      EXPECT_NE(Insn.Template, 0u);
+    if (K == 2)
+      EXPECT_EQ(Insn.Template, 0u);
+    const auto Actual = A.Ops[Insn];
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I)
-      EXPECT_EQ(Actual[I].expand(), Expected[I].expand());
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[I]), Expected[I].expand());
   }
 }
 
@@ -769,6 +774,8 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
   const libc::NoReturnTargetIndex NoReturn(Image);
   fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
   fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  fast::X64Templates::Table Table;
+  Cached.shareTemplates(Table);
   size_t Budget = Code.size() * 2;
   Plain.setReadBudget(&Budget, nullptr);
   for (bool Reverse : {false, true}) {
@@ -790,7 +797,8 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
         const auto Expected = B.Ops[B.Instructions[J]];
         ASSERT_EQ(Actual.size(), Expected.size());
         for (size_t K = 0; K < Actual.size(); ++K)
-          EXPECT_EQ(Actual[K].expand(), Expected[K].expand());
+          EXPECT_EQ(A.Ops.expand(A.Instructions[J], Actual[K]),
+                    Expected[K].expand());
       }
     }
   }
@@ -2997,7 +3005,7 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops[First][0].expand(), Wide);
   EXPECT_EQ(Ops[First][1].expand(), Atomic);
   // A register stack adjustment affects only the selected operation.
-  Ops[Middle].back().Inputs[2] = NdVar::reg(40, 8);
+  Ops.edit(Middle).back().Inputs[2] = NdVar::reg(40, 8);
   const LowOp Renamed = Ops[Middle].back().expand();
   EXPECT_EQ(Renamed.Inputs[2], NdVar::reg(40, 8));
   EXPECT_EQ(Ops[Middle].front().expand(), Wide);
@@ -4750,6 +4758,51 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
   EXPECT_NE(Text.find("rcx + 8"), std::string::npos) << Text;
   EXPECT_NE(Text.find("goto *"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
+}
+
+TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
+  // Three identical comparisons. Only the last carry reaches setb.
+  constexpr uint8_t Code[] = {0x83, 0xf9, 7,    0x83, 0xf9, 7,    0x83, 0xf9,
+                              7,    0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3};
+  const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Image.Entry};
+  fast::ExploredFunction A, B;
+  {
+    fast::X64Templates::Table Table;
+    fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
+    Reader.shareTemplates(Table);
+    Reader.explore(Image.Entry, A);
+  }
+  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+  size_t Budget = std::size(Code);
+  Plain.setReadBudget(&Budget, nullptr);
+  Plain.explore(Image.Entry, B);
+  ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+  ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+  ASSERT_EQ(A.Instructions.size(), 6u);
+  ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+  EXPECT_EQ(A.Ops.size(), B.Ops.size());
+  const auto &First = A.Instructions[1], &Last = A.Instructions[2];
+  ASSERT_NE(First.Template, 0u);
+  EXPECT_EQ(Last.Template, First.Template);
+  EXPECT_EQ(A.Ops[First].data(), A.Ops[Last].data());
+  EXPECT_NE(A.Ops.offset(First), A.Ops.offset(Last));
+  std::vector<bool> Seen(A.Ops.size());
+  for (size_t I = 0; I < A.Instructions.size(); ++I) {
+    const auto &Insn = A.Instructions[I];
+    const auto Actual = A.Ops[Insn];
+    const auto Expected = B.Ops[B.Instructions[I]];
+    ASSERT_EQ(Actual.size(), Expected.size());
+    for (size_t K = 0; K < Actual.size(); ++K) {
+      const size_t At = A.Ops.offset(Insn) + K;
+      ASSERT_LT(At, Seen.size());
+      EXPECT_FALSE(Seen[At]);
+      Seen[At] = true;
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[K]), Expected[K].expand());
+    }
+  }
 }
 
 TEST(FastDecompile, PE64KeepsAFarJumpInAssemblyAtItsInstruction) {

@@ -36,6 +36,7 @@
 #include "LocalTypesView.h"
 #include "MainWindow.h"
 #include "MapPromptDialog.h"
+#include "ModelScanDialog.h"
 #include "NativeWindowStates.h"
 #include "NavigationBand.h"
 #include "ObjectInspectorView.h"
@@ -3933,6 +3934,29 @@ private slots:
     view.show();
     QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
     QVERIFY(!previous->isVisible() && !next->isVisible());
+    for (const auto *button : {previous, next}) {
+      QVERIFY(button->isFlat());
+      QVERIFY(!button->icon().isNull());
+    }
+  }
+
+  void modelScanSeparatesPageActionsFromClose() {
+    ModelScanDialog dialog(QString::fromLocal8Bit(TEST_WORKER), nullptr);
+    auto *footer = dialog.findChild<QDialogButtonBox *>();
+    auto *scan = dialog.findChild<QPushButton *>("runModelScan");
+    QVERIFY(footer && scan && scan->isDefault());
+    auto *close = footer->button(QDialogButtonBox::Close);
+    QVERIFY(close && !close->isFlat());
+    int actions = 0;
+    for (auto *button : footer->buttons()) {
+      if (footer->buttonRole(button) != QDialogButtonBox::ActionRole)
+        continue;
+      auto *command = qobject_cast<QPushButton *>(button);
+      QVERIFY(command && command->isFlat());
+      QVERIFY(!command->icon().isNull() && !command->text().isEmpty());
+      ++actions;
+    }
+    QCOMPARE(actions, 3);
   }
 
   void commandButtonsExposeTheirKeys_data() {

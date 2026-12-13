@@ -1,0 +1,97 @@
+"""Exercise neverd-fast-check against small generated x64 ELF images."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+
+def executable(code: bytes, writable: bool = False) -> bytes:
+    """An executable entry with a separate optional zero-filled data page."""
+    base = 0x400000
+    header = struct.pack(
+        "<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 62, 1, base + 0x1000,
+        64, 0, 0, 64, 56, 1 + writable, 0, 0, 0,
+    )
+    size = 0x1000 + len(code)
+    text = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, size, size, 0x1000)
+    data = b""
+    if writable:
+        data = struct.pack(
+            "<IIQQQQQQ", 1, 6, 0x2000, base + 0x2000, base + 0x2000,
+            0x1000, 0x1000, 0x1000,
+        )
+    image = (header + text + data).ljust(0x1000, b"\0") + code
+    return image.ljust(0x3000, b"\0") if writable else image
+
+
+CHECKER = os.environ.get("NEVERD_FAST_CHECK") or shutil.which("neverd-fast-check")
+
+
+@unittest.skipUnless(CHECKER, "set NEVERD_FAST_CHECK to the built checker")
+class FastCheckTests(unittest.TestCase):
+    def check(self, source, *options, writable=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "block-fixture.elf"
+            image.write_bytes(executable(bytes.fromhex(source) + b"\xc3", writable))
+            result = subprocess.run(
+                [CHECKER, "--only", "401000", "--trials", "2", *options, image],
+                check=True, text=True, stdout=subprocess.PIPE,
+            ).stdout
+        self.assertIn("functions evaluated 1, refused 0; blocks 1,", result)
+        self.assertIn("mismatching blocks 0", result)
+        return result
+
+    def test_values(self):
+        # Every fixture ends in a return appended by check().
+        for code in [
+            "0f1007 0f1106 488b4608",  # Store a vector and read its high half.
+            "0f1007 0f14c0 0f1106",  # Interleave the low lanes in place.
+            "88cc 0fb6c4",  # Overwrite and read AH.
+            "488b07 488b00",  # Read through a pointer.
+            "65488b0425 30000000",  # Thread-local load.
+            "f0480fc107 488b07",  # Atomic add, then reload.
+            "f0480fb10f 488b07",  # Compare-exchange, then reload.
+            "488b07 f0480fb10f 488b07",  # Successful compare-exchange.
+            "f30f1007 f30f584704 f30f1106",  # Scalar float add and store.
+            "0f2ec1 0f92c0 0fb6c0",  # Compare, then read carry.
+            "0f2ec1 0f9ac0 0fb6c0",  # Compare, then read unordered parity.
+            "0f2807 0f2906",  # Aligned vector load and store.
+            "31d2 89c8 bb07000000 f7f3",  # Unsigned division by seven.
+            "660fdcc1 0f1107",  # Saturating addition of unsigned byte lanes.
+        ]:
+            with self.subTest(code=code):
+                result = self.check(code)
+                self.assertRegex(result, r"checked 1, skipped 0; values compared [1-9]")
+
+    def test_supplemental_memory_is_separate(self):
+        chain = "488b05 f90f0000 488b00"  # Follow a zero word in writable data.
+        self.assertIn("checked 0, skipped 1", self.check(chain, "--image-only", writable=True))
+        result = self.check(chain, writable=True)
+        self.assertIn("checked with supplemental memory 1", result)
+        self.assertIn("of which tested with mutable globals 1", result)
+        # Reading a byte first fixes its value for the rest of the trial.
+        partial = "8a0d fa0f0000 488b05 f30f0000 488b00"
+        self.assertIn("checked 0, skipped 1", self.check(partial, writable=True))
+
+    def test_unmodeled_effects_are_visible(self):
+        for code in [
+            "488b0425 00000000",  # Null read.
+            "31d231c9f7f1",  # Zero divisor.
+            "cc",  # Debug trap.
+            "0f31",  # Timestamp.
+            "488907 0f31",  # An earlier store does not hide a later skip.
+        ]:
+            with self.subTest(code=code):
+                result = self.check(code)
+                self.assertIn("checked 0, skipped 1", result)
+                self.assertIn("skipped 1: ", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

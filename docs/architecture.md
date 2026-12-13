@@ -17385,6 +17385,13 @@ A concurrent reader of a slot still being filled can try the next slot
 or decode locally. A standalone explorer keeps its own table. Bounded
 foreground requests do not allocate one.
 
+An exact hit in a shared table can refer directly to the stored operations.
+Each instruction keeps its own address and independent liveness bits. The
+walk keeps the table alive, and LowIR replay restores the occurrence PC.
+A changed displacement or an instruction-pointer-relative operand needs
+a private copy. The register stack pass edits only owned operations since
+shared scalar templates never name stack registers.
+
 `X64Templates` compares
 up to eight bytes, including immediates. A complete encoding of six bytes
 or more can refer to the instruction pointer, so the worker checks decoded

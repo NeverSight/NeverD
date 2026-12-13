@@ -340,34 +340,35 @@ bool NdOpEmulator::executeWideArith(const LowOp &Op) {
 }
 
 bool NdOpEmulator::executeFloatArith(const LowOp &Op) {
-  if (Op.Opcode == NdOp::FLOAT_LESS) {
-    if (Op.NumInputs < 2 || Op.Output.Size != 1 ||
-        Op.Inputs[0].Size != Op.Inputs[1].Size ||
-        (Op.Inputs[0].Size != sizeof(float) &&
-         Op.Inputs[0].Size != sizeof(double)))
+  if (Op.Opcode == NdOp::FLOAT_LESS || Op.Opcode == NdOp::FLOAT_LESSEQUAL ||
+      Op.Opcode == NdOp::FLOAT_ISNAN) {
+    const bool Unary = Op.Opcode == NdOp::FLOAT_ISNAN;
+    if (Op.NumInputs != (Unary ? 1 : 2) || Op.Output.Size != 1 ||
+        (!Op.Output.isReg() && !Op.Output.isTemp()))
       return false;
+    const unsigned Width = Op.Inputs[0].Size;
+    if (Width != 4 && Width != 8)
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I].Size != Width ||
+          !knownOperandBytes(Op.Inputs[I], 0, Width))
+        return false;
 
-    const uint64_t A = readOperand(Op.Inputs[0]);
-    const uint64_t B = readOperand(Op.Inputs[1]);
-    bool Result = false;
-    if (Op.Inputs[0].Size == sizeof(float)) {
-      const uint32_t LeftBits = static_cast<uint32_t>(A);
-      const uint32_t RightBits = static_cast<uint32_t>(B);
-      const auto IsNaN = [](uint32_t Bits) {
-        return (Bits & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000) &&
-               (Bits & UINT32_C(0x007fffff)) != 0;
-      };
-      if (!IsNaN(LeftBits) && !IsNaN(RightBits))
-        Result =
-            std::bit_cast<float>(LeftBits) < std::bit_cast<float>(RightBits);
-    } else {
-      const auto IsNaN = [](uint64_t Bits) {
-        return (Bits & UINT64_C(0x7ff0000000000000)) ==
-                   UINT64_C(0x7ff0000000000000) &&
-               (Bits & UINT64_C(0x000fffffffffffff)) != 0;
-      };
-      if (!IsNaN(A) && !IsNaN(B))
-        Result = std::bit_cast<double>(A) < std::bit_cast<double>(B);
+    // Compare target bits directly so a signaling NaN never enters host
+    // arithmetic and the host's denormal mode cannot change the predicate.
+    const auto &Format =
+        Width == 4 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
+    const auto Read = [&](unsigned I) {
+      return llvm::APFloat(Format,
+                           llvm::APInt(Width * 8, readOperand(Op.Inputs[I])));
+    };
+    const auto Left = Read(0);
+    bool Result = Left.isNaN();
+    if (!Unary) {
+      const auto Relation = Left.compare(Read(1));
+      Result = Relation == llvm::APFloat::cmpLessThan ||
+               (Op.Opcode == NdOp::FLOAT_LESSEQUAL &&
+                Relation == llvm::APFloat::cmpEqual);
     }
     writeOutput(Op.Output, Result ? 1 : 0);
     return true;

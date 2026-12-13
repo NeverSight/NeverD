@@ -358,6 +358,13 @@ private slots:
                              Timeout);
     QCOMPARE(Failures.size(), 2);
     QVERIFY(Commands->isVisible());
+    const auto PairButtons = Commands->findChildren<QPushButton *>();
+    QVERIFY(!PairButtons.isEmpty());
+    for (const auto *Button : PairButtons) {
+      QVERIFY2(Button->isFlat(), qPrintable(Button->text()));
+      QVERIFY(!Button->icon().isNull());
+      QVERIFY(!Button->text().isEmpty());
+    }
     // With a comparison to review, Return in its filter starts no other.
     // Compare gives up the key and keeps the accent: it is still the
     // window's main action, and no window is left without one.

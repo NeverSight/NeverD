@@ -511,7 +511,7 @@ std::vector<WalkOp> &WalkOperations::start(ExploredInstruction &Insn,
   if (!Previous.empty() &&
       Previous.size() + Count >
           std::max(limits::kWalkChunkOperations, Previous.capacity())) {
-    const size_t Base = size();
+    const size_t Base = storedSize();
     if (++Current == Chunks.size())
       Chunks.emplace_back();
     Chunk &Next = Chunks[Current];
@@ -624,6 +624,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
 
   if (!Templates.enabled())
     Templates.enable(Image, InstructionBudget);
+  const bool Share = Function.Ops.bind(Templates.published());
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     const size_t PendingAtStart = Pending.size();
@@ -739,7 +740,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           Function.Ops.appendTemplate(Insn, *Control.Ops);
-          WalkOp &Last = Function.Ops[Insn].back();
+          WalkOp &Last = Function.Ops.edit(Insn).back();
           if (Last.Opcode == NdOp::RETURN) {
             Insn.Leaves = Transfer::Return;
             break;
@@ -776,9 +777,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          Function.Ops.appendTemplate(Insn, Slot->Ops);
-          if (Slot->Field.Bytes)
-            Slot->rebind(Function.Ops[Insn], Cur + Insn.Size, Delta);
+          if (!Share || !Function.Ops.use(Insn, *Slot, Delta)) {
+            Function.Ops.appendTemplate(Insn, Slot->Ops);
+            if (Slot->Field.Bytes)
+              Slot->rebind(Function.Ops.edit(Insn), Cur + Insn.Size, Delta);
+          }
           AfterCall = false;
           Cur += Insn.Size;
           continue;
@@ -1247,7 +1250,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               To, getTargetRegInfo(Image.Arch).addressRegisterBytes());
           if (From.GuardsNext) {
             From.Target = To;
-            Function.Ops[From].back().Inputs[0] = Destination;
+            Function.Ops.edit(From).back().Inputs[0] = Destination;
           } else {
             // What calls, or leaves on its own, leads nowhere else.
             if (From.Calls || (From.Leaves != Transfer::None && !From.Threaded))

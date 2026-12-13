@@ -17,6 +17,7 @@
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "ScreenRoom.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
 
@@ -141,6 +142,9 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   Control->setChecked(true);
   Cancel = new QPushButton(tr("Cancel"), Top);
   Cancel->setObjectName("flowCancel");
+  styleCommandButton(*Forward, "xrefs_from");
+  styleCommandButton(*ArgumentAccesses, "view_details");
+  styleCommandButton(*Cancel, "cancel");
   for (auto *B : {Backward, Forward, ArgumentAccesses})
     Actions->addWidget(B);
   Actions->addWidget(Control);
