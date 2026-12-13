@@ -181,7 +181,7 @@ void materializeX64RecordCallSites(
 void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result);
 
 /// After binding float and record results, keep the caller's value where
-/// a callee preserves RAX (x86-64 register summary) or R0 (ARM bare return).
+/// a callee preserves RAX (x86-64 register summary) or R0 (ARM leaf).
 void keepCallersValueInReturnRegister(const BinaryImage &Img,
                                       PipelineResult &Result);
 

@@ -32,27 +32,49 @@
 namespace neverd {
 
 namespace {
-/// An ARM bx lr leaves R0 intact. The lifter can
-/// also emit the instruction's PC update. Inspect the whole low-level
-/// body, before dead writes can disappear. A void signature alone says
-/// nothing about the bytes a caller can still read.
-bool isBareARMReturn(const LowFunc &Func, const TargetRegInfo &TRI) {
-  if (Func.AnalysisOnly || Func.Blocks.size() != 1)
+/// A straight-line ARM leaf can set up a frame for its caller and still
+/// return with R0 intact. Inspect the complete lift before dead writes can
+/// disappear. A void signature alone says nothing about the bytes kept.
+bool armLeafKeepsR0(const LowFunc &Func, const TargetRegInfo &TRI) {
+  if (Func.AnalysisOnly || !Func.hasCompleteLiftCoverage() ||
+      Func.Blocks.size() != 1 || !Func.UnsafeIndirectBranchAddresses.empty())
     return false;
   const auto &Block = Func.Blocks.front();
   if (Block.StartAddr != Func.Entry || !Block.Succs.empty() ||
       !Block.ExceptionalSuccs.empty() || Block.Ops.empty())
     return false;
   const auto &Ret = Block.Ops.back();
-  if (Ret.Opcode != NdOp::RETURN || Ret.Addr != Func.Entry ||
-      Ret.NumInputs != 1 ||
+  if (Ret.Opcode != NdOp::RETURN || Ret.NumInputs != 1 ||
       Ret.Inputs[0] != NdVar::reg(TRI.LinkRegister, TRI.FullRegWidth))
     return false;
-  for (const LowOp &Op : llvm::ArrayRef(Block.Ops).drop_back())
-    if (Op.Opcode != NdOp::COPY || Op.Addr != Func.Entry ||
-        Op.Output != NdVar::reg(TRI.ProgramCounter, TRI.FullRegWidth) ||
-        Op.NumInputs != 1 || !Op.Inputs[0].isConst())
+  for (const LowOp &Op : llvm::ArrayRef(Block.Ops).drop_back()) {
+    // Only effects explicit in the one output or in memory. A call or
+    // intrinsic may write registers even when it has no scalar output.
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_LEFT:
+    case NdOp::LOAD:
+    case NdOp::STORE:
+      break;
+    default:
       return false;
+    }
+    const auto &Out = Op.Output;
+    if (!Out.isReg())
+      continue;
+    // Admit only whole register writes. LR must still name this caller.
+    if (Out.Size != TRI.FullRegWidth || Out.Offset % TRI.FullRegWidth ||
+        Out.Offset == TRI.IntReturnReg || Out.Offset == TRI.LinkRegister)
+      return false;
+    if (Out.Offset == TRI.ProgramCounter &&
+        (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+         !Op.Inputs[0].isConst()))
+      return false;
+  }
   return true;
 }
 
@@ -61,11 +83,11 @@ bool isBareARMReturn(const LowFunc &Func, const TargetRegInfo &TRI) {
 class ValueOfReturnRegister {
 public:
   ValueOfReturnRegister(const MedFunc &Func, const TargetRegInfo &TRI,
-                        const std::set<va_t> &BareReturns)
-      : Func(Func), TRI(TRI), BareReturns(BareReturns) {}
+                        const std::set<va_t> &PreservingLeaves)
+      : Func(Func), TRI(TRI), PreservingLeaves(PreservingLeaves) {}
 
   /// Whether \p Op is a call the register keeps its value across: one
-  /// whose ARM body is a bare return, or whose x64 summary shows it
+  /// whose ARM leaf keeps R0, or whose x64 summary shows it
   /// never writes RAX. On x64 this applies to calls made by platform
   /// code or by Go code of the register ABI, whose first argument RAX
   /// holds.  A Go write barrier returns its buffer space in a register of
@@ -77,7 +99,7 @@ public:
       return Op.Opcode == NdOp::CALL && !Op.IsTailCall && !Op.SourceCallHint &&
              !Op.DoesNotReturn && Op.NumInputs && Op.Inputs[0].isConst() &&
              Op.RegisterContract == CallRegisterContract::Platform &&
-             BareReturns.contains(Op.Inputs[0].ConstVal);
+             PreservingLeaves.contains(Op.Inputs[0].ConstVal);
     return (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
            !Op.SourceCallHint &&
            (Op.RegisterContract == CallRegisterContract::Platform ||
@@ -180,7 +202,7 @@ private:
 
   const MedFunc &Func;
   const TargetRegInfo &TRI;
-  const std::set<va_t> &BareReturns;
+  const std::set<va_t> &PreservingLeaves;
   std::map<int, size_t> IndexOf;
   std::vector<BlockState> State;
   size_t Visits = 0;
@@ -196,13 +218,13 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
   if (Img.Arch != Arch::X64 && Img.Arch != Arch::ARM)
     return;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  std::set<va_t> BareReturns;
+  std::set<va_t> PreservingLeaves;
   if (Img.Arch == Arch::ARM) {
     for (const auto &Body : Result.LowFuncs)
-      if (isBareARMReturn(Body, TRI) && !Img.functionHasBytePatch(Body.Entry) &&
+      if (armLeafKeepsR0(Body, TRI) && !Img.functionHasBytePatch(Body.Entry) &&
           !Img.findImportStubAt(Body.Entry))
-        BareReturns.insert(Body.Entry);
-    if (BareReturns.empty())
+        PreservingLeaves.insert(Body.Entry);
+    if (PreservingLeaves.empty())
       return;
   }
   for (MedFunc &MF : Result.MedFuncs) {
@@ -211,7 +233,7 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
       MedVar Given;
     };
     std::vector<Site> Sites;
-    ValueOfReturnRegister Values(MF, TRI, BareReturns);
+    ValueOfReturnRegister Values(MF, TRI, PreservingLeaves);
     for (size_t B = 0; B < MF.Blocks.size(); ++B)
       for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I)
         if (const MedOp &Op = MF.Blocks[B].Ops[I]; Values.keptAcross(Op))

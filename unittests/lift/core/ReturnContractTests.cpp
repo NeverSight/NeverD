@@ -2324,9 +2324,20 @@ TEST(ReturnContracts, ACallToARoutineDeclaredVoidHandsBackNoValue) {
 }
 
 TEST(ReturnContracts, ARMBareReturnKeepsTheCallersWord) {
-  enum class Shape { Bare, Writes, DifferentTarget, Indirect, OtherLink };
-  for (Shape S : {Shape::Bare, Shape::Writes, Shape::DifferentTarget,
-                  Shape::Indirect, Shape::OtherLink}) {
+  enum class Shape {
+    Bare,
+    FrameHelper,
+    Writes,
+    PartialWrite,
+    Calls,
+    Truncated,
+    DifferentTarget,
+    Indirect,
+    OtherLink
+  };
+  for (Shape S : {Shape::Bare, Shape::FrameHelper, Shape::Writes,
+                  Shape::PartialWrite, Shape::Calls, Shape::Truncated,
+                  Shape::DifferentTarget, Shape::Indirect, Shape::OtherLink}) {
     SCOPED_TRACE(static_cast<int>(S));
     BinaryImage Image;
     Image.Arch = Arch::ARM;
@@ -2352,9 +2363,38 @@ TEST(ReturnContracts, ARMBareReturnKeepsTheCallersWord) {
         S == Shape::Writes ? TRI.IntReturnReg : TRI.ProgramCounter, 4);
     Set.addInput(NdVar::cst(Body.Entry + 4, 4));
     Block.Ops.push_back(Set);
+    if (S == Shape::FrameHelper || S == Shape::PartialWrite ||
+        S == Shape::Calls || S == Shape::Truncated) {
+      LowOp Adjust;
+      Adjust.Addr = Body.Entry;
+      Adjust.Opcode = NdOp::INT_SUB;
+      Adjust.Output = NdVar::reg(TRI.StackPointer, 4);
+      Adjust.addInput(Adjust.Output);
+      Adjust.addInput(NdVar::cst(4, 4));
+      Block.Ops.push_back(Adjust);
+      LowOp Store;
+      Store.Addr = Body.Entry + 2;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(Adjust.Output);
+      Store.addInput(NdVar::reg(TRI.LinkRegister, 4));
+      Block.Ops.push_back(Store);
+      if (S == Shape::PartialWrite) {
+        Set.Output = NdVar::reg(TRI.IntReturnReg + 1, 1);
+        Set.Inputs[0] = NdVar::cst(0, 1);
+        Block.Ops.push_back(Set);
+      }
+      if (S == Shape::Calls) {
+        LowOp Call;
+        Call.Opcode = NdOp::CALL;
+        Call.addInput(NdVar::cst(CallerEntry, 4));
+        Block.Ops.push_back(Call);
+      }
+      if (S == Shape::Truncated)
+        Body.TruncatedPathAddresses.push_back(Body.Entry + 2);
+    }
     LowOp Ret;
     Ret.Opcode = NdOp::RETURN;
-    Ret.Addr = Body.Entry;
+    Ret.Addr = Block.Ops.size() == 1 ? Body.Entry : Body.Entry + 4;
     Ret.addInput(NdVar::reg(
         S == Shape::OtherLink ? TRI.IntReturnReg : TRI.LinkRegister, 4));
     Block.Ops.push_back(Ret);
@@ -2367,8 +2407,9 @@ TEST(ReturnContracts, ARMBareReturnKeepsTheCallersWord) {
     const auto &Ops = Result.MedFuncs[0].Blocks[0].Ops;
     ASSERT_EQ(Ops.size(), 3u);
     EXPECT_EQ(Ops[1].Opcode, Kind);
-    EXPECT_EQ(Ops[1].Output.Size, S == Shape::Bare ? 0 : 4);
-    EXPECT_EQ(Ops[2].Inputs[1], S == Shape::Bare ? Before : After);
+    const bool Kept = S == Shape::Bare || S == Shape::FrameHelper;
+    EXPECT_EQ(Ops[1].Output.Size, Kept ? 0 : 4);
+    EXPECT_EQ(Ops[2].Inputs[1], Kept ? Before : After);
   }
 }
 
