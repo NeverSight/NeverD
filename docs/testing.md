@@ -16815,7 +16815,12 @@ through a forwarded frame read.
 sides of the lift boundary. A masked or bounded switch index can exclude a
 default edge into non-code, but a bypassing predecessor, wider register read,
 different loop exit or unbounded input must retain the failure. Likewise a
-nearby text start may prompt a callee proof, not substitute for it. Run the
+nearby text start may prompt a callee proof, not substitute for it.
+The local-call cases include a second entry reached by a conditional transfer,
+a loop-carried mask, a callee-saved index and two different constant inputs
+tested against one conditional mask. The negative controls change one call,
+remove the nonzero edge, alter an early exit, expose the address or clobber
+a tracked register. Retain the failure for those inputs. Run the
 jump-table, libc and no-return tests alongside these cases. See the
 [arm64 Linux checklist](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md#check-a-failed-lift-against-the-owning-entry)
 for paired Image/ELF and three-backend checks.

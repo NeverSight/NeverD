@@ -246,6 +246,10 @@ struct AArch64LinuxKernelMetadata {
   /// an actual call target without promoting internal labels to functions.
   std::vector<std::pair<va_t, uint64_t>> EmbeddedData;
   std::vector<va_t> EmbeddedTextStarts;
+  /// One bit per text start: only a single local text symbol, no aliases.
+  /// Local linkage alone does not rule out an indirect reference.
+  std::vector<bool> LocalTextStarts;
+  std::optional<va_t> LinkedTextBase;
   /// Kernel linker reservations and section boundaries establish addresses
   /// without establishing the presence of file-backed bytes.
   struct LinkerAddress {

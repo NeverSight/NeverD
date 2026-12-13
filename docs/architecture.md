@@ -23554,6 +23554,23 @@ of the symbols with the expected zero padding. A span of distinct addresses
 following the token index takes precedence over an apparent table of
 aliases in the padding before the names.
 
+A failed guard in a kernel-local function can require caller evidence.
+The loader records which embedded text starts have exactly one local symbol
+and keeps the linked text base separate from the mapped base. For a linked
+ELF the stated definition and global/weak exports supply the binding instead.
+Neither local binding nor the end of a function proves an argument range.
+
+LowIR checks the live image for competing entries and address references,
+including patch transfers and relative pointers. Only a decoded FDE's exact
+initial-location field counts as unwind evidence rather than an escape.
+Nested caller builds cannot borrow the result being proved. An input to a
+leading conditional transfer that changes only NZCV contributes the full
+caller domain of that forwarding entry. The proof uses either immediate
+values or bit positions from a masked, nonzero RBIT/CLZ input. For a chain
+of equality exits it rules out each remaining difference on every path,
+without turning a delay call into a terminal. This decision precedes both
+C pipelines and does not require an LLVM optimization pass.
+
 For a one-word direct branch, a callback record naming the exact executable
 entry of `alt_cb_patch_nops` with zero replacement length supplies the NOP
 arm. Strip the callback flag, not the capability. The callback itself is
