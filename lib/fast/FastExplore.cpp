@@ -282,18 +282,37 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
     return false;
   if (NoReturnReads)
     NoReturnReads->insert(Target);
-  const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
-  if (New) {
-    bool Never = NoReturn.contains(Image, Target) ||
-                 (AlsoNeverReturn && AlsoNeverReturn->count(Target));
+  const auto FromImage = [&] {
+    bool Never = NoReturn.contains(Image, Target);
     // A stub paired with its slot by its jump calls what the slot holds:
     // the routine the slot's name binds it to, whichever module defines it.
     if (!Never && StubSlots)
       if (const auto Slot = StubSlots->find(Target); Slot != StubSlots->end())
         Never = (NeverReturningStubs && NeverReturningStubs->count(Target)) ||
                 neverReturnsThrough(Slot->second);
-    Answer->second = Never;
+    return Never;
+  };
+  if (SharedReturns) {
+    const auto It = SharedReturns->Index.find(Target);
+    if (It != SharedReturns->Index.end()) {
+      if (AlsoNeverReturn && AlsoNeverReturn->contains(Target))
+        return true;
+      // No other data is published with the answer. Concurrent first
+      // queries compute the same result from the immutable image.
+      auto &Slot = SharedReturns->Answers[It->second];
+      const auto Known = Slot.load(std::memory_order_relaxed);
+      if (Known != ReturnCache::Unknown)
+        return Known == ReturnCache::Never;
+      const bool Never = FromImage();
+      Slot.store(Never ? ReturnCache::Never : ReturnCache::Unproved,
+                 std::memory_order_relaxed);
+      return Never;
+    }
   }
+  const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
+  if (New)
+    Answer->second =
+        FromImage() || (AlsoNeverReturn && AlsoNeverReturn->contains(Target));
   return Answer->second;
 }
 
@@ -511,7 +530,7 @@ std::vector<WalkOp> &WalkOperations::start(ExploredInstruction &Insn,
   if (!Previous.empty() &&
       Previous.size() + Count >
           std::max(limits::kWalkChunkOperations, Previous.capacity())) {
-    const size_t Base = size();
+    const size_t Base = storedSize();
     if (++Current == Chunks.size())
       Chunks.emplace_back();
     Chunk &Next = Chunks[Current];
@@ -624,6 +643,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
 
   if (!Templates.enabled())
     Templates.enable(Image, InstructionBudget);
+  const bool Share = Function.Ops.bind(Templates.published());
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     const size_t PendingAtStart = Pending.size();
@@ -739,7 +759,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           Function.Ops.appendTemplate(Insn, *Control.Ops);
-          WalkOp &Last = Function.Ops[Insn].back();
+          WalkOp &Last = Function.Ops.edit(Insn).back();
           if (Last.Opcode == NdOp::RETURN) {
             Insn.Leaves = Transfer::Return;
             break;
@@ -776,9 +796,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          Function.Ops.appendTemplate(Insn, Slot->Ops);
-          if (Slot->Field.Bytes)
-            Slot->rebind(Function.Ops[Insn], Cur + Insn.Size, Delta);
+          if (!Share || !Function.Ops.use(Insn, *Slot, Delta)) {
+            Function.Ops.appendTemplate(Insn, Slot->Ops);
+            if (Slot->Field.Bytes)
+              Slot->rebind(Function.Ops.edit(Insn), Cur + Insn.Size, Delta);
+          }
           AfterCall = false;
           Cur += Insn.Size;
           continue;
@@ -1247,7 +1269,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               To, getTargetRegInfo(Image.Arch).addressRegisterBytes());
           if (From.GuardsNext) {
             From.Target = To;
-            Function.Ops[From].back().Inputs[0] = Destination;
+            Function.Ops.edit(From).back().Inputs[0] = Destination;
           } else {
             // What calls, or leaves on its own, leads nowhere else.
             if (From.Calls || (From.Leaves != Transfer::None && !From.Threaded))

@@ -3176,6 +3176,18 @@ Mit Vorzeichen: %4</translation>
         <translation>Darstellungsvorschau</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>Darstellung</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>Pseudocode</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>Öffnen von Dateien</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>Allgemeine Optionen</translation>
     </message>

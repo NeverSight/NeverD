@@ -22,6 +22,7 @@
 #ifndef NEVERD_IR_LOW_NDOP_EMULATOR_H
 #define NEVERD_IR_LOW_NDOP_EMULATOR_H
 
+#include "neverd/Limits.h"
 #include "neverd/ir/X86/X86LegacySegments.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
@@ -304,6 +305,16 @@ public:
   /// Enable/disable collection of LOAD records during emulation.
   void setLoadCollect(bool Enable) { CollectLoads = Enable; }
 
+  /// Bound distinct write starts for a single path, including initial
+  /// memory supplied by stores. Zero forbids writes. The limit survives
+  /// reset. Changing it cannot discard a previously committed write.
+  bool setStoreLimit(uint16_t Entries) {
+    if (Entries < MemStore.size())
+      return false;
+    StoreLimit = Entries;
+    return true;
+  }
+
   /// Retrieve the collected LOAD records (valid after run/computeTarget).
   const std::vector<LoadRecord> &getLoadRecords() const { return LoadLog; }
 
@@ -354,6 +365,7 @@ private:
   uint32_t MXCSR = 0x1f80;
   bool MXCSRKnown = true;
   bool CollectLoads = false;
+  uint16_t StoreLimit = limits::kMaxEmulatorStoreEntries;
   std::vector<LoadRecord> LoadLog;
   std::map<NdMemoryAddressSpace, uint64_t> MemoryAddressSpaceBases;
   std::optional<uint8_t> X86CurrentPrivilegeLevel;

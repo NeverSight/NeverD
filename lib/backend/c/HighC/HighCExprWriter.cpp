@@ -2840,10 +2840,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (CName && (isUnconditionalTrapIntrinsic(E.IntrinsicId, Code) ||
                     llvm::StringRef(CName) == "__builtin_debugtrap"))
         return std::string(CName) + "()";
-      if (!CName)
-        return Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64
-                   ? "__asm { " + Instruction + " }"
-                   : "__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")";
+      if (!CName) {
+        if (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64)
+          return "__asm { " + Instruction + " }";
+        std::string Asm =
+            "__asm__ volatile(\"" + Instruction + "\" ::: \"memory\")";
+        // The C compiler cannot infer the terminal edge from inline asm.
+        if (E.IntrinsicId == Intrinsic::ArmUdf && E.DoesNotReturn)
+          return "({ " + Asm + "; __builtin_unreachable(); })";
+        return Asm;
+      }
     }
 
     if (isAArch64AddressMemoryIntrinsic(E.IntrinsicId) &&

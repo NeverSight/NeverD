@@ -24,6 +24,7 @@
 #include "neverd/loader/ExceptionPersonality.h"
 #include "neverd/loader/ExceptionWindowsEH.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
@@ -234,6 +235,23 @@ TEST(ARMSourceFrames, FormattedForwardingReadsOnlyTheProvenArgumentWords) {
       Call.OpIdx = Block.Ops.size();
       Block.Ops.push_back(op(NdOp::CALL, none(), {Word(0x1400)}));
     }
+    // A selection keeps only the outer caller. The omitted bodies prove
+    // exactly the same optional words, without changing any supplied value.
+    std::vector<MedFunc> Selected{Outer};
+    const auto Support = llvm::ArrayRef<MedFunc>(Funcs).drop_back();
+    med_calling_conv_detail::bindARMOmittedPrintWords(Image, Selected, Support);
+    const bool Optional =
+        S == Shape::Forward || S == Shape::Extra || S == Shape::Plain;
+    const auto Padding = MedVar::makeConst(0, sizeof(uint32_t),
+                                           ConstantAddressProvenance::Scalar);
+    EXPECT_EQ(Selected.front().CallInfos.front().Args[2],
+              Optional ? Padding : Left);
+    EXPECT_EQ(Selected.front().CallInfos.back().Args[2], Word(91));
+    Selected.front() = Outer;
+    med_calling_conv_detail::bindARMOmittedPrintWords(Image, Selected,
+                                                      Support.drop_back());
+    EXPECT_EQ(Selected.front().CallInfos.front().Args[2], Left);
+
     med_calling_conv_detail::boundARMSourcePrintCalls(Image, Funcs);
     finalizeVariadicCallees(Funcs, Image.Arch, Image.Format, {}, &Image);
     ASSERT_GE(Use.Args.size(), 4u);

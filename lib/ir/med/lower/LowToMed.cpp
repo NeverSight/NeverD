@@ -34,6 +34,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/RuntimeRoutineIntrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
@@ -1996,11 +1997,13 @@ MedFunc LowToMedConverter::convertFunction(
                                     MOp.Opcode == NdOp::INDIR_CALL ||
                                     MOp.Opcode == NdOp::RETURN);
       if (MOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
-          LOp.Inputs[0].isConst() &&
-          LOp.Inputs[0].Offset == unsigned(Intrinsic::Brk) &&
+          LOp.Inputs[0].isConst() && LOp.Inputs[1].isConst() &&
+          canMarkTerminalTrap(static_cast<Intrinsic>(LOp.Inputs[0].Offset),
+                              LOp.Inputs[1].Offset) &&
           BoundaryIndex < LB.InstructionBoundaries.size()) {
         const auto &Boundary = LB.InstructionBoundaries[BoundaryIndex];
-        if (Boundary.FirstOp == LowOpIndex)
+        if (Boundary.FirstOp <= LowOpIndex &&
+            LowOpIndex - Boundary.FirstOp + 1 == Boundary.OpCount)
           MOp.DoesNotReturn = isUnconditionalNoReturn(Boundary);
       }
       if (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) {

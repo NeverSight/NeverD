@@ -11,6 +11,7 @@
 #include "CodeView.h"
 #include "DevicePixels.h"
 #include "DisassemblyView.h"
+#include "Icons.h"
 #include "ListingView.h"
 #include "MainWindow.h"
 #include "SettingsKeys.h"
@@ -25,12 +26,16 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QIcon>
+#include <QLabel>
 #include <QPainter>
 #include <QPixmap>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStyle>
 #include <QStyleHints>
+#include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
 
@@ -220,10 +225,30 @@ QComboBox *themeSelector(QFormLayout &form, ListingSample &sample) {
   return combo;
 }
 
-bool accepted(QDialog &dialog, QFormLayout &form) {
+// Space related settings more closely than sections. The headings are
+// labels, not extra stops in the keyboard path through the dialog.
+QVBoxLayout *optionSection(QDialog &dialog, const QString &glyph,
+                           const QString &title) {
+  auto *section = new QVBoxLayout;
+  section->setSpacing(config::kWorkbenchStyleDialogSpacing);
+  auto *heading = new QHBoxLayout;
+  auto *mark = new QLabel(&dialog);
+  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+  mark->setPixmap(icon(glyph).pixmap(side, side));
+  auto *label = new QLabel(title, &dialog);
+  auto font = label->font();
+  font.setWeight(QFont::DemiBold);
+  label->setFont(font);
+  heading->addWidget(mark);
+  heading->addWidget(label, 1);
+  section->addLayout(heading);
+  return section;
+}
+
+bool accepted(QDialog &dialog, QVBoxLayout &layout) {
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-  form.addRow(buttons);
+  layout.addWidget(buttons);
   QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog,
                    &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog,
@@ -244,15 +269,25 @@ void MainWindow::chooseFont() {
   auto *grid = qobject_cast<QGridLayout *>(dialog.layout());
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
+    const int originalHeight = grid->sizeHint().height();
     auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+    // Keep room for the style name and Qt's own writing-system sample
+    // when the picker is narrowed.
+    sample->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     const int row = grid->rowCount();
     grid->removeWidget(buttons);
-    grid->addWidget(sample, row, 0, 1, -1);
+    // Qt packs the font fields against the lists below them.
+    grid->setVerticalSpacing(config::kWorkbenchStyleDialogSpacing / 2);
+    auto *preview =
+        optionSection(dialog, QStringLiteral("font"), sample->accessibleName());
+    preview->addWidget(sample);
+    grid->addLayout(preview, row, 0, 1, -1);
     grid->setRowMinimumHeight(row + 1, config::kWorkbenchStyleDialogSpacing);
     grid->addWidget(buttons, row + 2, 0, 1, -1);
+    // Grow by the actual extra height so the lists keep their visible rows.
+    const int extraHeight = grid->sizeHint().height() - originalHeight;
     dialog.resize(config::kWorkbenchStyleFontDialogSize +
-                  QSize(0, sample->sizeHint().height() +
-                               config::kWorkbenchStyleDialogSpacing));
+                  QSize(0, extraHeight));
     connect(&dialog, &QFontDialog::currentFontChanged, sample,
             &ListingSample::setCodeFont);
   }
@@ -263,40 +298,65 @@ void MainWindow::chooseFont() {
 void MainWindow::chooseTheme() {
   QDialog dialog(commandWindow());
   dialog.setWindowTitle(tr("Colors"));
-  auto *form = new QFormLayout(&dialog);
+  auto *layout = new QVBoxLayout(&dialog);
+  layout->setSpacing(config::kWorkbenchStyleDialogMargin);
+  auto *form = new QFormLayout;
+  layout->addLayout(form);
   auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
   auto *theme = themeSelector(*form, *sample);
-  form->addRow(sample);
-  if (accepted(dialog, *form))
+  auto *preview =
+      optionSection(dialog, QStringLiteral("colors"), sample->accessibleName());
+  preview->addWidget(sample);
+  layout->addLayout(preview);
+  if (accepted(dialog, *layout))
     Theme::instance().setChoice(selectedTheme(*theme));
 }
 
 void MainWindow::showOptions() {
   QDialog dialog(commandWindow());
   dialog.setWindowTitle(tr("General options"));
-  auto *form = new QFormLayout(&dialog);
+  auto *layout = new QVBoxLayout(&dialog);
+  layout->setSpacing(config::kWorkbenchStyleDialogMargin);
+  // The dialog frame sets its own minimum for the title. Keep enough room
+  // for the translated checkboxes when a small screen limits the opening size.
+  layout->setSizeConstraint(QLayout::SetMinimumSize);
+  auto *appearance =
+      optionSection(dialog, QStringLiteral("options"), tr("Appearance"));
+  layout->addLayout(appearance);
+  auto *form = new QFormLayout;
+  appearance->addLayout(form);
+  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+  auto *theme = themeSelector(*form, *sample);
+
   auto *bytes = new QSpinBox(&dialog);
   bytes->setRange(0, ::neverd::limits::gui::kMainWindowMaxOpcodeBytes);
   bytes->setValue(disassembly_->listing()->opcodeBytes());
-  form->addRow(tr("Number of opcode bytes:"), bytes);
-  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
-  auto *theme = themeSelector(*form, *sample);
+  auto *label = new QLabel(tr("Number of opcode bytes:"), &dialog);
+  label->setBuddy(bytes);
   auto *prefixes =
       new QCheckBox(tr("Show segment:address line prefixes"), &dialog);
   prefixes->setObjectName(QStringLiteral("optionsShowPrefixes"));
   prefixes->setChecked(disassembly_->listing()->showsPrefixes());
-  form->addRow(prefixes);
-  form->addRow(sample);
+  auto *columns = new QHBoxLayout;
+  columns->setSpacing(config::kWorkbenchStyleDialogMargin);
+  columns->addWidget(bytes);
+  columns->addWidget(prefixes, 1);
+  form->addRow(label, columns);
+  appearance->addWidget(sample);
   const auto updateSample = [=] {
     sample->setColumns(prefixes->isChecked(), bytes->value());
   };
   connect(prefixes, &QCheckBox::toggled, sample, updateSample);
   connect(bytes, &QSpinBox::valueChanged, sample, updateSample);
+
+  auto *pseudocode =
+      optionSection(dialog, QStringLiteral("pseudocode"), tr("Pseudocode"));
+  layout->addLayout(pseudocode);
   auto *symbolic =
       new QCheckBox(tr("Symbolic simplification for every function"), &dialog);
   symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
   symbolic->setChecked(SourceDefaults::instance().symbolic());
-  form->addRow(symbolic);
+  pseudocode->addWidget(symbolic);
   // What each start begins with; the pseudocode windows' Fast toggle changes
   // the mode for the session.
   auto *fast = new QCheckBox(tr("Start in fast pseudocode"), &dialog);
@@ -305,7 +365,11 @@ void MainWindow::showOptions() {
                       "the pseudocode windows; their Fast button changes it "
                       "until the workbench closes"));
   fast->setChecked(SourceDefaults::startsFast());
-  form->addRow(fast);
+  pseudocode->addWidget(fast);
+
+  auto *opening =
+      optionSection(dialog, QStringLiteral("open"), tr("Opening files"));
+  layout->addLayout(opening);
   auto *signatures = new QCheckBox(
       tr("Automatically apply bundled signatures when opening a file"),
       &dialog);
@@ -313,7 +377,7 @@ void MainWindow::showOptions() {
   signatures->setToolTip(
       tr("Match signatures from the signature folder beside the executable."));
   signatures->setChecked(QSettings().value(settings::AutoSignatures).toBool());
-  form->addRow(signatures);
+  opening->addWidget(signatures);
   auto *newInstance =
       new QCheckBox(tr("Open other files in a new instance"), &dialog);
   newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
@@ -322,8 +386,9 @@ void MainWindow::showOptions() {
                              "replacing it"));
   newInstance->setChecked(
       QSettings().value(settings::OpenInNewInstance, true).toBool());
-  form->addRow(newInstance);
-  if (!accepted(dialog, *form))
+  opening->addWidget(newInstance);
+
+  if (!accepted(dialog, *layout))
     return;
   QSettings().setValue(OpcodeBytesKey, bytes->value());
   disassembly_->listing()->setOpcodeBytes(bytes->value());

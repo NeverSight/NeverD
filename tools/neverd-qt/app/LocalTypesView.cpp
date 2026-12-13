@@ -12,6 +12,7 @@
 #include "ShrinkableRow.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -284,9 +285,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
       ::neverd::limits::gui_config::kLocalTypesViewMinimumPaneWidth);
   auto *leftLayout = new QVBoxLayout(left);
   leftLayout->setContentsMargins(4, 4, 4, 4);
-  filter_ = new QLineEdit(left);
+  filter_ = makeFilterEdit(left);
   filter_->setObjectName(QStringLiteral("localTypesFilter"));
-  filter_->setClearButtonEnabled(true);
   filter_->installEventFilter(this);
   leftLayout->addWidget(filter_);
   auto *filterRow = new QWidget(left);

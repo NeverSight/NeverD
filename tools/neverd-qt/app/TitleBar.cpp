@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "DevicePixels.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -162,14 +163,7 @@ protected:
             : start;
     const double middle = height() / 2.0;
     const QColor ink = titleText(window_);
-    painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(ink, 1.2));
-    const QRectF lens(left + 0.5, middle - 5.5, 8, 8);
-    painter.drawEllipse(lens);
-    painter.drawLine(
-        QPointF(lens.right() - 1.2, lens.bottom() - 1.2),
-        QPointF(left + ::neverd::limits::gui_config::kTitleBarLensSize - 0.5,
-                middle + 5.5));
+    paintSearchLens(painter, left, middle, ink);
     painter.setPen(ink);
     const int nameWidth = metrics.horizontalAdvance(name);
     const double nameLeft =

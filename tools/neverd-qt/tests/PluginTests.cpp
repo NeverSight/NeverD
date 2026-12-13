@@ -433,6 +433,25 @@ raise SystemExit(run(handler))
     QVERIFY(initial.contains("workbench-explorer"));
     QVERIFY(initial.contains("Enabled on startup: Yes"));
     QVERIFY(initial.contains("Activation: Active"));
+    // Restyling the metadata must not rebuild the selectable transcript.
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    details->selectAll();
+    const auto selection = details->textCursor().selectedText();
+    for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      theme.apply();
+      QCOMPARE(details->textCursor().selectedText(), selection);
+      const auto metadata = details->extraSelections();
+      QVERIFY(!metadata.isEmpty());
+      QVERIFY(metadata.first().cursor.selectedText().contains("ID:"));
+      for (const auto &span : metadata) {
+        QCOMPARE(span.format.foreground().color(),
+                 theme.chrome("SecondaryText"));
+        QVERIFY(!span.cursor.selectedText().contains("Activation:"));
+      }
+    }
     QVERIFY(remove->isEnabled() && location->isEnabled() &&
             toggle->isEnabled());
     filter->setText("no_such_plugin_123");

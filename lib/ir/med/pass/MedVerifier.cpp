@@ -17,6 +17,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -240,11 +241,12 @@ bool verifyMedFunc(const MedFunc &Func, const char *PassName) {
       if (Op.DoesNotReturn && Op.Opcode != NdOp::CALL &&
           Op.Opcode != NdOp::INDIR_CALL &&
           !(hasValidMedIntrinsicId(Op) && Op.NumInputs == 2 &&
-            Op.Inputs[0].ConstVal == unsigned(Intrinsic::Brk) &&
-            Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal <= UINT16_MAX &&
+            Op.Inputs[1].isConst() &&
+            canMarkTerminalTrap(static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
+                                Op.Inputs[1].ConstVal) &&
             Op.Output.Size == 0 && Op.IntrinsicOutputs.empty()))
-        Err("no-return marker requires a call or a terminal AArch64 BRK",
-            Blk.Id, Op.Addr);
+        Err("no-return marker requires a call or a terminal trap", Blk.Id,
+            Op.Addr);
       if (Op.IsTailCall && Op.Opcode != NdOp::CALL &&
           Op.Opcode != NdOp::INDIR_CALL && Op.Opcode != NdOp::RETURN)
         Err("tail-transfer marker is attached to a non-transfer operation",

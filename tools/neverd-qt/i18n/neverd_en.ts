@@ -3176,6 +3176,18 @@ Signed: %4</translation>
         <translation>Appearance preview</translation>
     </message>
     <message>
+        <source>Appearance</source>
+        <translation>Appearance</translation>
+    </message>
+    <message>
+        <source>Pseudocode</source>
+        <translation>Pseudocode</translation>
+    </message>
+    <message>
+        <source>Opening files</source>
+        <translation>Opening files</translation>
+    </message>
+    <message>
         <source>General options</source>
         <translation>General options</translation>
     </message>

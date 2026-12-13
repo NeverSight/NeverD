@@ -69,6 +69,7 @@
 #include "UnwindInfoDialog.h"
 #include "WindowActivation.h"
 #include "WindowFrame.h"
+#include "WorkbenchStyle.h"
 #include "X87CapabilitiesDialog.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -577,7 +578,7 @@ private:
 
 /// Keep "Unassigned" in the model for search and accessibility, without
 /// repeating the same word down the shortcut column.
-class UnassignedKeyDelegate final : public QStyledItemDelegate {
+class ShortcutDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
   using QStyledItemDelegate::QStyledItemDelegate;
@@ -586,7 +587,10 @@ protected:
   void initStyleOption(QStyleOptionViewItem *option,
                        const QModelIndex &index) const override {
     QStyledItemDelegate::initStyleOption(option, index);
-    if (index.data(UnassignedRole).toBool()) {
+    if (index.column() == 2) {
+      option->palette.setColor(QPalette::Text,
+                               Theme::instance().chrome("SecondaryText"));
+    } else if (index.data(UnassignedRole).toBool()) {
       option->text = QStringLiteral("—");
       option->palette.setColor(
           QPalette::Text, option->palette.color(QPalette::PlaceholderText));
@@ -5285,16 +5289,10 @@ void MainWindow::showShortcuts() {
   dialog->resize(::neverd::limits::gui_config::kShortcutsDialogSize);
   dialog->setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(dialog);
-  auto *note = new QLabel(
-      tr("List commands take priority while their list has focus."), dialog);
-  note->setWordWrap(true);
-  note->setProperty("statusLine", true);
-  layout->addWidget(note);
-  auto *filter = new QLineEdit(dialog);
+  auto *filter = makeFilterEdit(dialog);
   filter->setObjectName(QStringLiteral("shortcutsFilter"));
   filter->setPlaceholderText(tr("Filter by action, shortcut or scope"));
   filter->setAccessibleName(filter->placeholderText());
-  filter->setClearButtonEnabled(true);
   auto *assigned = new QCheckBox(tr("Assigned only"), dialog);
   assigned->setObjectName(QStringLiteral("shortcutsAssignedOnly"));
   auto *filters = new QHBoxLayout;
@@ -5306,7 +5304,7 @@ void MainWindow::showShortcuts() {
   tree->setHeaderLabels({tr("Action"), tr("Shortcut"), tr("Scope")});
   tree->setRootIsDecorated(false);
   tree->setUniformRowHeights(true);
-  tree->setItemDelegateForColumn(1, new UnassignedKeyDelegate(tree));
+  tree->setItemDelegate(new ShortcutDelegate(tree));
   // An entry without an icon keeps the icon's room, so every name lines up.
   const int iconSize =
       tree->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, tree);
@@ -5323,7 +5321,7 @@ void MainWindow::showShortcuts() {
     item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
     if (hint.isEmpty()) {
       item->setToolTip(1, item->text(1));
-      item->setData(1, UnassignedKeyDelegate::UnassignedRole, true);
+      item->setData(1, ShortcutDelegate::UnassignedRole, true);
     }
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
@@ -5370,8 +5368,13 @@ void MainWindow::showShortcuts() {
   count->setProperty("statusLine", true);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  auto *note = new QLabel(
+      tr("List commands take priority while their list has focus."), dialog);
+  note->setWordWrap(true);
+  note->setProperty("statusLine", true);
   auto *footer = new QHBoxLayout;
-  footer->addWidget(count, 1);
+  footer->addWidget(note, 1);
+  footer->addWidget(count);
   footer->addWidget(buttons);
   layout->addLayout(footer);
 
@@ -5384,7 +5387,7 @@ void MainWindow::showShortcuts() {
       auto *item = tree->topLevelItem(row);
       const bool matches =
           (!assigned->isChecked() ||
-           !item->data(1, UnassignedKeyDelegate::UnassignedRole).toBool()) &&
+           !item->data(1, ShortcutDelegate::UnassignedRole).toBool()) &&
           matchesCommand(words, item->data(1, Qt::UserRole).toString());
       item->setHidden(!matches);
       visible += matches;
@@ -5419,10 +5422,9 @@ void MainWindow::showCommandPalette() {
                         : size.width(),
                  size.height());
   auto *layout = new QVBoxLayout(dialog);
-  auto *filter = new QLineEdit(dialog);
+  auto *filter = makeFilterEdit(dialog);
   filter->setPlaceholderText(tr("Type a command"));
   filter->setAccessibleName(dialog->windowTitle());
-  filter->setClearButtonEnabled(true);
   filter->installEventFilter(dialog);
   auto *list = dialog->commands;
   activateOnReturn(*list);

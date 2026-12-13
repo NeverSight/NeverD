@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -152,7 +153,8 @@ ComparisonRegionsDialog::ComparisonRegionsDialog(ComparisonSession &S,
   for (const auto &[Name, Side] :
        {std::pair{tr("Inspect primary function"), "primary"},
         {tr("Inspect secondary function"), "secondary"}}) {
-    auto *Button = new QPushButton(Name, AnchorPane);
+    // Give both sides the same icon metrics even at small font sizes.
+    auto *Button = new QPushButton(icon("jump_function"), Name, AnchorPane);
     const bool Primary = QLatin1String(Side) == QLatin1String("primary");
     Button->setObjectName(Primary ? "regionInspectPrimary"
                                   : "regionInspectSecondary");
@@ -160,6 +162,8 @@ ComparisonRegionsDialog::ComparisonRegionsDialog(ComparisonSession &S,
     // main action, as OK is a chooser's.
     if (Primary)
       showAsMainAction(*Button);
+    else
+      Button->setFlat(true);
     Navigation->addWidget(Button);
     connect(Button, &QPushButton::clicked, this, [this, Side] {
       const auto Address = anchorFunction(Side);
@@ -169,6 +173,7 @@ ComparisonRegionsDialog::ComparisonRegionsDialog(ComparisonSession &S,
   }
   CallContext = new QPushButton(tr("Call context…"), AnchorPane);
   CallContext->setObjectName("regionCallContext");
+  styleCommandButton(*CallContext, "xrefs");
   auto *CallMenu = new QMenu(CallContext);
   CallContext->setMenu(CallMenu);
   for (const auto &[Name, Side] :

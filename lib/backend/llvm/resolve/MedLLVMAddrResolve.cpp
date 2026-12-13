@@ -4668,6 +4668,50 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
            TRI.isSubRegOf(B.RegOff, B.Size, A.RegOff, A.Size);
   };
 
+  using ActiveSet = llvm::DenseSet<Key, NegativeSlotKeyInfo<Key, 0>>;
+  constexpr int MaxDepth = ::neverd::limits::backend::
+      kMedLLVMAddrResolveMedLLVMEmitterPhiIncomingIsRecurrentImplProveRecurrenceDepthLimit;
+
+  // A nested PHI requires every feasible arm to preserve the pointer.
+  // One simple path of PHIs past the depth limit therefore rules out
+  // all proofs, including the alias and rematerialization retries. Stop
+  // before any possible target, definition (a base identity), or cycle.
+  // Prefer a wide successor to find such a path cheaply. Missing one
+  // only sends the input through the usual reach and recurrence proofs.
+  auto exceedsPhiDepth = [&](const auto &Targets) {
+    ActiveSet Visited;
+    const MedVar *Current = &Arg;
+    for (int Depth = 0; Depth <= MaxDepth; ++Depth) {
+      if (Current->isConst() || Targets.count(keyOf(*Current)) ||
+          !Visited.insert(keyOf(*Current)).second)
+        return false;
+      const PhiNode *Nested = lookupPhi(*Current);
+      if (!Nested || lookupDef(*Current) || Nested == &Phi ||
+          isSubregisterAlias(Nested->Output, Phi.Output))
+        return false;
+
+      Current = nullptr;
+      size_t Largest = 0;
+      for (const auto &[Pred, Input] : Nested->Args) {
+        if (Input.isConst() || Targets.count(keyOf(Input)) ||
+            Visited.count(keyOf(Input)))
+          continue;
+        const PhiNode *Next = lookupPhi(Input);
+        if (!Next || Next->Args.size() <= Largest ||
+            classifyPhiIncomingEdge(*Nested, Pred) !=
+                PhiEdgeFeasibility::ProvenFeasible)
+          continue;
+        Largest = Next->Args.size();
+        Current = &Input;
+        if (Largest >= Phi.Args.size())
+          break;
+      }
+      if (!Current)
+        return false;
+    }
+    return true;
+  };
+
   // Every proof below that can accept this arm reaches the PHI, or a
   // register-view alias of it, from Arg along the edges walked here: PHI
   // arguments, pointer-preserving inputs, frame reloads' stores, both
@@ -4682,6 +4726,8 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
         for (const PhiNode &Other : Block.Phis)
           if (isSubregisterAlias(Other.Output, Phi.Output))
             Targets.insert(keyOf(Other.Output));
+    if (exceedsPhiDepth(Targets))
+      return false;
     std::vector<MedVar> Work{Arg};
     std::unordered_set<Key, ProofKeyHash> Seen;
     while (!Work.empty()) {
@@ -4843,7 +4889,6 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
   // Backtrack one active path. Copying a tree of all ancestors for every
   // recursive edge makes a bounded proof spend most of its time allocating
   // and freeing path nodes on large, reconvergent SSA graphs.
-  using ActiveSet = llvm::DenseSet<Key, NegativeSlotKeyInfo<Key, 0>>;
   ActiveSet Active;
   struct LeavePath {
     ActiveSet &Active;
@@ -4862,10 +4907,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
       PointerEdges.clear();
       PointerAnchors.clear();
     }
-    if (!consume() ||
-        Depth >
-            ::neverd::limits::backend::
-                kMedLLVMAddrResolveMedLLVMEmitterPhiIncomingIsRecurrentImplProveRecurrenceDepthLimit)
+    if (!consume() || Depth > MaxDepth)
       return {};
     const RecurrenceKey MemoKey{addressProvenanceVarKey(Start), Depth,
                                 DirectPhiConstant};

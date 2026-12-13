@@ -16,6 +16,8 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "PluginServices.h"
+#include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
 #include <QDesktopServices>
@@ -57,6 +59,16 @@ QString activationText(PluginJobs &Jobs, const QString &Id) {
     }
   return PluginManagerDialog::tr("Inactive");
 }
+
+// Recolor just the secondary runs. A theme change should not clear a
+// selection or scroll a long manifest back to the top.
+void styleMetadata(QPlainTextEdit &Details,
+                   QList<QTextEdit::ExtraSelection> Spans) {
+  const auto Ink = Theme::instance().chrome("SecondaryText");
+  for (auto &Span : Spans)
+    Span.format.setForeground(Ink);
+  Details.setExtraSelections(Spans);
+}
 } // namespace
 
 PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
@@ -93,11 +105,10 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   }
   Layout->addWidget(Commands);
 
-  Filter = new QLineEdit(this);
+  Filter = makeFilterEdit(this);
   Filter->setObjectName(QStringLiteral("pluginManagerFilter"));
   Filter->setPlaceholderText(tr("Filter by plugin name, ID or path"));
   Filter->setAccessibleName(tr("Filter plugins"));
-  Filter->setClearButtonEnabled(true);
   Layout->addWidget(Filter);
   auto *Splitter = new QSplitter(Qt::Vertical, this);
   Plugins = new QTreeWidget(Splitter);
@@ -118,6 +129,8 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));
   Details->setAccessibleName(tr("Selected plugin details"));
   Details->setReadOnly(true);
+  connect(&Theme::instance(), &Theme::changed, this,
+          [this] { styleMetadata(*Details, Details->extraSelections()); });
   Details->setPlaceholderText(tr("Select a plugin to see its manifest, "
                                  "activation and diagnostics."));
   Splitter->setStretchFactor(0, 1);
@@ -245,6 +258,7 @@ void PluginManagerDialog::selectPlugin() {
   Uninstall->setToolTip(tr("Remove the saved registration. Plugin files and "
                            "task artifacts are kept."));
   Location->setEnabled(!Id.isEmpty());
+  Details->setExtraSelections({});
   Details->clear();
   Details->setVisible(!Id.isEmpty());
   if (Id.isEmpty())
@@ -276,13 +290,18 @@ void PluginManagerDialog::selectPlugin() {
     QTextCursor Cursor(Details->document());
     QTextCharFormat Heading;
     Heading.setFontWeight(QFont::DemiBold);
+    Heading.setProperty(QTextFormat::FontSizeAdjustment, 1);
     Cursor.insertText(tr("Plugin: %1").arg(Installation.Name), Heading);
-    QStringList Lines{
+    const int VersionStart = Cursor.position();
+    Cursor.insertText(
         Sep + tr("Version: %1").arg(leftToRight(Installation.Version)) + Sep +
             tr("ID: %1").arg(leftToRight(Id)),
+        QTextCharFormat{});
+    const int VersionEnd = Cursor.position();
+    QStringList Lines{
         tr("Enabled on startup: %1")
-                .arg(Installation.Enabled ? tr("Yes") : tr("No")) +
-            Sep + tr("Activation: %1").arg(Plugins->currentItem()->text(3))};
+            .arg(Installation.Enabled ? tr("Yes") : tr("No")) +
+        Sep + tr("Activation: %1").arg(Plugins->currentItem()->text(3))};
     if (!Installation.Diagnostic.isEmpty())
       Lines.append(tr("Diagnostic: %1").arg(Installation.Diagnostic));
     if (Stopping)
@@ -292,18 +311,35 @@ void PluginManagerDialog::selectPlugin() {
     if (Installation.Bundled)
       Lines.last() += Sep + tr("Source: Bundled with NeverD");
     Lines.append(tr("Manifest: %1").arg(leftToRight(Installation.Path)));
+    Cursor.insertText(QLatin1Char('\n') + Lines.join(QLatin1Char('\n')));
+    const int MetadataStart = Cursor.position();
+    QStringList Metadata;
     if (const auto Owner = Jobs.componentOwner(Id))
       if (const auto Snapshot = Jobs.host().snapshot(*Owner))
-        Lines.append(tr("Component generation: %1").arg(Snapshot->Id) + Sep +
-                     tr("Registrations: %1; active invocations: %2")
-                         .arg(Snapshot->Registrations)
-                         .arg(Snapshot->Invocations));
+        Metadata.append(tr("Component generation: %1").arg(Snapshot->Id) + Sep +
+                        tr("Registrations: %1; active invocations: %2")
+                            .arg(Snapshot->Registrations)
+                            .arg(Snapshot->Invocations));
     if (const auto Descriptor = Jobs.plugin(Id))
-      Lines.append(tr("Declared read services: %1")
-                       .arg(Descriptor->queries.isEmpty()
-                                ? QStringLiteral("—")
-                                : Descriptor->queries.join(", ")));
-    Cursor.insertText(Lines.join(QLatin1Char('\n')), QTextCharFormat{});
+      Metadata.append(tr("Declared read services: %1")
+                          .arg(Descriptor->queries.isEmpty()
+                                   ? QStringLiteral("—")
+                                   : Descriptor->queries.join(", ")));
+    if (!Metadata.isEmpty())
+      Cursor.insertText(QStringLiteral("\n\n") +
+                        Metadata.join(QLatin1Char('\n')));
+
+    const auto Span = [&](int Start, int End) {
+      QTextEdit::ExtraSelection Selection;
+      Selection.cursor = Cursor;
+      Selection.cursor.setPosition(Start);
+      Selection.cursor.setPosition(End, QTextCursor::KeepAnchor);
+      return Selection;
+    };
+    QList<QTextEdit::ExtraSelection> Spans{Span(VersionStart, VersionEnd)};
+    if (!Metadata.isEmpty())
+      Spans.append(Span(MetadataStart, Cursor.position()));
+    styleMetadata(*Details, Spans);
     Details->moveCursor(QTextCursor::Start);
     break;
   }

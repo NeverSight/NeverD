@@ -482,6 +482,38 @@ private slots:
     }
   }
 
+  void quickFilterLeavesTheLeadingEdgeForSearchAndTheTrailingEdgeForClear() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    list.resize(380, 240);
+    list.show();
+    list.focusFilter();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    auto *edit = list.findChild<QLineEdit *>("chooserFilter");
+    QVERIFY(edit && edit->isVisible());
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      list.setLayoutDirection(direction);
+      const bool rtl = edit->isRightToLeft();
+      const auto margins = edit->textMargins();
+      const int leading = rtl ? margins.right() : margins.left();
+      QVERIFY(leading >= ::neverd::limits::gui_config::kTitleBarLensSize);
+      QCOMPARE(rtl ? margins.left() : margins.right(), 0);
+      edit->setText("example");
+      auto *clear = edit->findChild<QToolButton *>();
+      QTRY_VERIFY(clear && clear->isVisible());
+      QCOMPARE(clear->geometry().center().x() < edit->width() / 2, rtl);
+      // The lens is part of the editor, not a tool button or a dead spot.
+      const QPoint lens(rtl ? edit->width() - leading / 2 : leading / 2,
+                        edit->height() / 2);
+      QVERIFY(!edit->childAt(lens));
+      QTest::mouseClick(edit, Qt::LeftButton, {}, lens);
+      QCOMPARE(edit->text(), QStringLiteral("example"));
+      QTest::mouseClick(clear, Qt::LeftButton);
+      QVERIFY(edit->text().isEmpty());
+    }
+  }
+
   void menusAndButtonOrderAreOwned() {
     Theme::instance().apply();
     QMenuBar bar;

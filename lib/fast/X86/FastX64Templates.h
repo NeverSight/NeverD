@@ -74,8 +74,9 @@ public:
     }
   };
 
-  using Bucket = std::array<Entry, limits::kX64TemplateWays>;
-  using Table = std::unique_ptr<Bucket[]>;
+  static constexpr size_t Slots =
+      (size_t{1} << limits::kX64TemplateIndexBits) * limits::kX64TemplateWays;
+  using Table = std::shared_ptr<Entry[]>;
 
   // The owner initializes shared storage under the walk storage lock.
   // A standalone explorer allocates its own table on its first walk.
@@ -85,10 +86,13 @@ public:
       return;
     Table &Storage = Shared ? *Shared : Local;
     if (!Storage)
-      Storage = std::make_unique<Bucket[]>(size_t{1}
-                                           << limits::kX64TemplateIndexBits);
+      Storage = std::make_unique<Entry[]>(Slots);
     Entries = Storage.get();
+    if (Shared)
+      Published = Storage;
   }
+  /// Only workers of the same reading can retain operations by reference.
+  const Table &published() const { return Published; }
   bool enabled() const { return Entries != nullptr; }
 
   /// Each plain transfer opcode has one lift. Its only variable operand
@@ -183,7 +187,10 @@ public:
     const uint64_t Key = Word & (UINT64_MAX >> (64 - 8 * (Bytes + Rex)));
     const uint32_t Mixed = static_cast<uint32_t>(Key) * 0x9e3779b9u ^
                            static_cast<uint32_t>(Key >> 32) * 0x85ebca77u;
-    Bucket &Choices = Entries[Mixed >> (32 - limits::kX64TemplateIndexBits)];
+    const size_t Start = (Mixed >> (32 - limits::kX64TemplateIndexBits)) *
+                         limits::kX64TemplateWays;
+    llvm::MutableArrayRef<Entry> Choices(Entries + Start,
+                                         limits::kX64TemplateWays);
     Vacant = nullptr;
     for (Entry &Slot : Choices) {
       // No reader waits for a lift. Only a published entry can be
@@ -327,8 +334,8 @@ private:
     return Field;
   }
 
-  Table Local;
-  Bucket *Entries = nullptr;
+  Table Local, Published;
+  Entry *Entries = nullptr;
   std::vector<WalkOp> Return, Call, Jump8, Jump32;
   std::array<std::vector<WalkOp>, 16> Conditional8, Conditional32;
 };

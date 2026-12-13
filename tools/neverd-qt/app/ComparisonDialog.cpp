@@ -28,6 +28,7 @@
 #include "ModelessDialog.h"
 #include "ScreenRoom.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -518,9 +519,8 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Filters->addWidget(Side);
   Filters->addWidget(Kind, 1);
   InventoryLayout->addLayout(Filters);
-  Search = new QLineEdit(Inventory);
+  Search = makeFilterEdit(Inventory);
   Search->setObjectName("comparisonSearch");
-  Search->setClearButtonEnabled(true);
   Search->setPlaceholderText(tr("Filter by name or address"));
   Search->setAccessibleName(tr("Filter functions"));
   InventoryLayout->addWidget(Search);
@@ -577,9 +577,9 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Unmatch = new QPushButton(tr("Unmatch"), Details);
   Remap = new QPushButton(tr("Pair with…"), Details);
   Remap->setObjectName("comparisonPairWith");
-  Undo = new QPushButton(icon("undo"), tr("Undo"), Details);
+  Undo = new QPushButton(tr("Undo"), Details);
   Undo->setObjectName("comparisonUndo");
-  Redo = new QPushButton(icon("redo"), tr("Redo"), Details);
+  Redo = new QPushButton(tr("Redo"), Details);
   Redo->setObjectName("comparisonRedo");
   Impact = new QPushButton(tr("Call paths…"), Details);
   Impact->setObjectName("comparisonImpactReview");
@@ -645,6 +645,17 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
                                          ? PrimaryAddress
                                          : SecondaryAddress);
   });
+  styleCommandButton(*Counterpart, "jump");
+  styleCommandButton(*Confirm, "signatures");
+  styleCommandButton(*Unmatch, "undefine");
+  styleCommandButton(*Remap, "link");
+  styleCommandButton(*Undo, "undo");
+  styleCommandButton(*Redo, "redo");
+  styleCommandButton(*Impact, "graph");
+  styleCommandButton(*RetryDetail, "refresh");
+  styleCommandButton(*Changes, "compare");
+  styleCommandButton(*Reviews, "comment");
+  styleCommandButton(*Validate, "extensions_tasks");
   Edits->addWidget(group(PairCommands, {Counterpart}));
   Edits->addWidget(group(PairCommands, {Confirm, Unmatch, Remap}));
   Edits->addWidget(group(PairCommands, {Undo, Redo}));

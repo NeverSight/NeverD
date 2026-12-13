@@ -273,17 +273,19 @@ bool NdOpEmulator::executeWideArith(const LowOp &Op) {
 
   // Do not silently truncate an unimplemented wide arithmetic opcode to its
   // low host word.  These operations are required by the x86 double-width
-  // MUL/IMUL and RDX:RAX DIV/IDIV families.  Every operand and the result
-  // must have the same width: accepting a narrower divisor or output here
-  // would make the operation look successful after silently truncating it.
+  // MUL/IMUL and RDX:RAX DIV/IDIV families. Only an unsigned shift count
+  // may be narrower than the result. ToAPInt zero-extends that count.
+  const bool Shift = Op.Opcode == NdOp::INT_LEFT ||
+                     Op.Opcode == NdOp::INT_RIGHT ||
+                     Op.Opcode == NdOp::INT_ASHR;
   const bool IsSupportedWide =
-      Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_DIV ||
+      Shift || Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_DIV ||
       Op.Opcode == NdOp::INT_SDIV || Op.Opcode == NdOp::INT_REM ||
-      Op.Opcode == NdOp::INT_SREM || Op.Opcode == NdOp::INT_LEFT ||
-      Op.Opcode == NdOp::INT_RIGHT || Op.Opcode == NdOp::INT_ASHR;
+      Op.Opcode == NdOp::INT_SREM;
   if (!IsSupportedWide || Op.Output.Size == 0 ||
-      Op.Inputs[0].Size != Op.Output.Size ||
-      Op.Inputs[1].Size != Op.Output.Size)
+      Op.Inputs[0].Size != Op.Output.Size || !Op.Inputs[1].Size ||
+      Op.Inputs[1].Size > Op.Output.Size ||
+      (!Shift && Op.Inputs[1].Size != Op.Output.Size))
     return false;
 
   const unsigned BitWidth = static_cast<unsigned>(Op.Output.Size) * 8;
@@ -340,34 +342,35 @@ bool NdOpEmulator::executeWideArith(const LowOp &Op) {
 }
 
 bool NdOpEmulator::executeFloatArith(const LowOp &Op) {
-  if (Op.Opcode == NdOp::FLOAT_LESS) {
-    if (Op.NumInputs < 2 || Op.Output.Size != 1 ||
-        Op.Inputs[0].Size != Op.Inputs[1].Size ||
-        (Op.Inputs[0].Size != sizeof(float) &&
-         Op.Inputs[0].Size != sizeof(double)))
+  if (Op.Opcode == NdOp::FLOAT_LESS || Op.Opcode == NdOp::FLOAT_LESSEQUAL ||
+      Op.Opcode == NdOp::FLOAT_ISNAN) {
+    const bool Unary = Op.Opcode == NdOp::FLOAT_ISNAN;
+    if (Op.NumInputs != (Unary ? 1 : 2) || Op.Output.Size != 1 ||
+        (!Op.Output.isReg() && !Op.Output.isTemp()))
       return false;
+    const unsigned Width = Op.Inputs[0].Size;
+    if (Width != 4 && Width != 8)
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I].Size != Width ||
+          !knownOperandBytes(Op.Inputs[I], 0, Width))
+        return false;
 
-    const uint64_t A = readOperand(Op.Inputs[0]);
-    const uint64_t B = readOperand(Op.Inputs[1]);
-    bool Result = false;
-    if (Op.Inputs[0].Size == sizeof(float)) {
-      const uint32_t LeftBits = static_cast<uint32_t>(A);
-      const uint32_t RightBits = static_cast<uint32_t>(B);
-      const auto IsNaN = [](uint32_t Bits) {
-        return (Bits & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000) &&
-               (Bits & UINT32_C(0x007fffff)) != 0;
-      };
-      if (!IsNaN(LeftBits) && !IsNaN(RightBits))
-        Result =
-            std::bit_cast<float>(LeftBits) < std::bit_cast<float>(RightBits);
-    } else {
-      const auto IsNaN = [](uint64_t Bits) {
-        return (Bits & UINT64_C(0x7ff0000000000000)) ==
-                   UINT64_C(0x7ff0000000000000) &&
-               (Bits & UINT64_C(0x000fffffffffffff)) != 0;
-      };
-      if (!IsNaN(A) && !IsNaN(B))
-        Result = std::bit_cast<double>(A) < std::bit_cast<double>(B);
+    // Compare target bits directly so a signaling NaN never enters host
+    // arithmetic and the host's denormal mode cannot change the predicate.
+    const auto &Format =
+        Width == 4 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
+    const auto Read = [&](unsigned I) {
+      return llvm::APFloat(Format,
+                           llvm::APInt(Width * 8, readOperand(Op.Inputs[I])));
+    };
+    const auto Left = Read(0);
+    bool Result = Left.isNaN();
+    if (!Unary) {
+      const auto Relation = Left.compare(Read(1));
+      Result = Relation == llvm::APFloat::cmpLessThan ||
+               (Op.Opcode == NdOp::FLOAT_LESSEQUAL &&
+                Relation == llvm::APFloat::cmpEqual);
     }
     writeOutput(Op.Output, Result ? 1 : 0);
     return true;
@@ -1090,6 +1093,38 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
     return storeMemoryBytes(*Address, readOperandBytes(Op.Inputs[2]));
   }
 
+  if (Id == Intrinsic::X86LockedAnd || Id == Intrinsic::X86LockedOr ||
+      Id == Intrinsic::X86LockedXor) {
+    // Use the strict, single-threaded memory model. Publish the flags
+    // only after the write succeeds.
+    const auto Shape = x86SystemStateLowShape(Op, Img.Arch);
+    if (!strictMode() || Img.Arch != Arch::X64 ||
+        !x86SystemStateShapeIsValid(Id, Shape) ||
+        !knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size) ||
+        !knownOperandBytes(Op.Inputs[2], 0, Op.Inputs[2].Size))
+      return false;
+    const unsigned Width = Op.Inputs[2].Size;
+    const auto Address = resolveMemoryAddress(Op, readOperand(Op.Inputs[1]));
+    if (!Address || !isX86CanonicalMemoryRange(*Address, Width))
+      return false;
+    const auto Before = loadMemory(*Address, Width);
+    if (!Before)
+      return false;
+    const uint64_t Input =
+        readOperand(Op.Inputs[2]) & llvm::maskTrailingOnes<uint64_t>(Width * 8);
+    const uint64_t After = Id == Intrinsic::X86LockedAnd  ? *Before & Input
+                           : Id == Intrinsic::X86LockedOr ? *Before | Input
+                                                          : *Before ^ Input;
+    if (!storeMemory(*Address, Width, After))
+      return false;
+    if (CollectLoads && LoadLog.size() < limits::kMaxLoadRecords)
+      LoadLog.push_back({*Address, static_cast<uint16_t>(Width)});
+    const uint32_t Parity = !(std::popcount(static_cast<uint8_t>(After)) & 1);
+    const uint32_t Sign = (After >> (Width * 8 - 1)) & 1;
+    writeOutput(Op.Output, Parity | (uint32_t(After == 0) << 8) | (Sign << 16));
+    return true;
+  }
+
   if (Id == Intrinsic::X86DirectStore || Id == Intrinsic::X86DirectStore64B) {
     const auto Shape = x86SystemStateLowShape(Op, Img.Arch);
     const auto IsKnownScalar = [&](const NdVar &Value) {
@@ -1214,8 +1249,7 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
 
     // Reserve the store slot before reading or exposing any architectural
     // result.  CMPccXADD performs a write even when its condition is false.
-    if (!MemStore.contains(*Address) &&
-        static_cast<int>(MemStore.size()) >= limits::kMaxEmulatorStoreEntries) {
+    if (!MemStore.contains(*Address) && MemStore.size() >= StoreLimit) {
       ++Skips.DroppedStores;
       return false;
     }
@@ -1985,8 +2019,7 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
       if (!StoreStart)
         return true;
       UpdatedStarts[*StoreStart] = 0;
-      if (static_cast<int>(UpdatedStarts.size()) >
-          limits::kMaxEmulatorStoreEntries) {
+      if (UpdatedStarts.size() > StoreLimit) {
         ++Skips.DroppedStores;
         return false;
       }
@@ -2757,8 +2790,7 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
     for (unsigned I = 0; I < ElementBytes; ++I)
       UpdatedBytes[Address + I] = static_cast<uint8_t>(Value >> (I * 8));
   }
-  if (static_cast<int>(UpdatedStore.size()) >
-      limits::kMaxEmulatorStoreEntries) {
+  if (UpdatedStore.size() > StoreLimit) {
     ++Skips.DroppedStores;
     return !strictMode();
   }

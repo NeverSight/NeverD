@@ -197,6 +197,14 @@ private slots:
         QVERIFY2(!Button->isDefault(), qPrintable(Button->text()));
         QCOMPARE(Button->property("mainAction").toBool(), Button == Add);
       }
+    for (const char *Name :
+         {"lineageGraphFit", "lineageGraphZoomIn", "lineageGraphZoomOut",
+          "lineageInspectSource", "lineageExportSource",
+          "lineageReleaseAddParent", "lineageReleaseRemoveParent"}) {
+      const auto *Button = View.findChild<QPushButton *>(Name);
+      QVERIFY2(Button && Button->isFlat(), Name);
+      QVERIFY2(!Button->icon().isNull() && !Button->text().isEmpty(), Name);
+    }
     // The command at the foot of a list spans the list, and the releases'
     // four commands fill its width in two columns.  An audit once gave them
     // their own widths; the panes then looked empty, and the user asked for

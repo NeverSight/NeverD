@@ -9,6 +9,8 @@
 
 #include "ModelScanDialog.h"
 
+#include "WorkbenchStyle.h"
+
 #include "neverd/model/Limits.h"
 
 #include <QDialogButtonBox>
@@ -68,6 +70,7 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
     for (bool Directory : {false, true}) {
       auto *Browse =
           new QPushButton(Directory ? tr("Folder…") : tr("File…"), this);
+      styleCommandButton(*Browse, Directory ? "folder" : "file");
       Browse->setAutoDefault(false);
       Row->addWidget(Browse);
       connect(Browse, &QPushButton::clicked, this, [this, Line, Directory] {
@@ -109,9 +112,11 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   Run->setObjectName("runModelScan");
   Run->setDefault(true);
   Cancel = new QPushButton(tr("Cancel scan"), this);
+  styleCommandButton(*Cancel, "cancel");
   Controls->addWidget(Run);
   Controls->addWidget(Cancel);
   Rebuild = new QPushButton(tr("Rebuild GGUF…"), this);
+  styleCommandButton(*Rebuild, "package");
   Rebuild->setAutoDefault(false);
   Controls->addWidget(Rebuild);
   connect(Rebuild, &QPushButton::clicked, this, [this] {
@@ -161,6 +166,9 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
       Footer->addButton(tr("Previous page"), QDialogButtonBox::ActionRole);
   Next = Footer->addButton(tr("Next page"), QDialogButtonBox::ActionRole);
   Save = Footer->addButton(tr("Export report…"), QDialogButtonBox::ActionRole);
+  styleCommandButton(*Previous, isRightToLeft() ? "forward" : "back");
+  styleCommandButton(*Next, isRightToLeft() ? "back" : "forward");
+  styleCommandButton(*Save, "file_produce");
   connect(Footer, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(Run, &QPushButton::clicked, this, [this] {
     Offset = 0;

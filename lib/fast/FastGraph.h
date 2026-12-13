@@ -84,9 +84,10 @@ struct FunctionGraph {
 
   /// Cuts \p Function into blocks. \p CaseTargets lists, for each computed
   /// jump that has cases, its instruction address and the addresses its
-  /// cases start at.
+  /// cases start at. A checker can isolate gaps to test the complete
+  /// instructions on either side without executing the gap.
   void build(const ExploredFunction &Function,
-             llvm::ArrayRef<JumpCases> CaseTargets);
+             llvm::ArrayRef<JumpCases> CaseTargets, bool SplitGaps = false);
 
   /// The order an evaluation reads the blocks in, each after its
   /// predecessors but for those whose edges close loops.
