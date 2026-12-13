@@ -25482,6 +25482,10 @@ index after a declared failure, rejected admission, another connection, FD reuse
 and `dup3` replacement, including unchanged cursors after mismatches. Android's
 `MismatchKeepsConnectionIdentityAcrossFDReuse` exercises the same owner through
 named sends and variadic raw writes at O0/O2 with all relocation variants.
+`ConnectRetryOnlyReplacesErrnoOnFailure` checks Bionic's thread-local errno
+when a new socket reuses a refused socket's descriptor. A missing or mismatched
+peer leaves the call pending and preserves errno, a timeout replaces it, and
+a successful retry preserves it through the next pending connect.
 `ExhaustedSendKeepsNamedAndRawResultsPending` checks both wrappers when a
 short write consumes the last supplied bytes. Linux tests also check a request
 with one byte remaining, retrying that byte and reporting the bound connection
