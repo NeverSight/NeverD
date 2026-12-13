@@ -17059,49 +17059,56 @@ some name of the same library in the image spells them and the header
 library does not declare the routine to take something off, since a linker
 may bind a stdcall call to a name that spells none; or else what the header
 library that describes the image declares: its parameters in whole words
-where it is stdcall, nothing where the caller takes them. A function that
-leaves by a jump through an import's slot, or for an import's stub, takes
-off what the import does. A call that nothing says this of, of an import none of
-these declares, through a pointer, or of a function of the image whose
-returns disagree, leaves the stack pointer marked with the call: an address
-made after it lies above its offset by what the call took off, and frame
-slots made after different such calls lie an unknown distance apart. A
-call moves the stack pointer around a loop, which is then checked to bring
-it back. Each return, join of paths and loop needs the stack pointer in one
-place, which says what the calls took off, whole words and never less than
-nothing; and a call the caller follows at once by releasing exactly the
-words it listed for it took off nothing, since the caller would release
-them twice otherwise. A jump or a run into another function's entry says
-nothing of it:
-the walk may take an entry within the function, as of its epilogue, for
-another function's, and code reaches such an entry with its frame in
-place. The function is read again with
-those amounts and left out where they contradict each other or leave a call
-unknown, as they do in a function that restores its stack pointer from a
-frame register, or where the stack pointer is no known stack address at
-the call, as after the frame is aligned. A function left out because a
-return found the stack pointer moved, as a routine that makes its caller's
-frame does, moves its callers' stack pointer by what is not known; one that
-runs into such a function is still taken to return for it. If an entire round
-only loses cleanup amounts and the next one restores exactly those amounts,
-the current summaries keep the unknown effects they were read with. A
-change to another callee, a nonreturning call or an x87 result still
-triggers the usual propagation. The entries of
-a jump table of addresses are read by the loader's reader of 32-bit PE
-table slots (`readImmutablePE32JumpTableTarget`), which proves the slot's
-relocation and the bytes it names. Every return has to find the
-stack pointer where the function started, so a count that was wrong leaves
-the function out instead of moving its frame under the text. That holds of
-a function that keeps its stack pointer by counting. One that restores it
-from a frame register before it returns passes the test whatever its
-callees took off: there a callee nothing is known of that does take words
-off, as a function of another image that returns a structure in memory
-takes the address of the result off, leaves the slots named by the stack
-pointer after that call four bytes low until the stack pointer is restored.
-A function that aligns its stack pointer, as a compiler's `main` does, is
-left out: its return restores the stack pointer from a slot of the aligned
-frame, which the route does not follow. A function is first read before
-what its callees take off is known; it is read again when that changes.
+where it is stdcall, nothing where the caller takes them. A jump through
+an import slot or to its stub forwards the cleanup of the import.
+
+For an indirect call with unknown cleanup, the evaluator first checks
+whether every continuation overwrites the entire stack pointer before
+reading any part of it. An independent restore from the frame register
+makes the amount immaterial. The listing retains the call and says why the
+amount is unused. Another call, a gap, an unresolved edge or a partial
+write cannot prove this property. A nonreturning call has no outgoing
+stack to recover.
+
+Otherwise a stack address carries both an offset and the last call of
+unknown effect in its chain. A return, join or loop constrains the
+difference between two cumulative cleanup amounts. The evaluator solves
+single unknowns and zero sums first. If these rules stall, it closes
+the bounds on pairs of cumulative amounts for up to
+`kMaxCoupledStackCalls` unknowns. Each cleanup lies between zero and the
+largest whole-word return immediate. Only matching lower and upper bounds
+give a new cleanup fact. The evaluator retries with each such fact.
+
+A contradictory system still fails. A feasible but ambiguous system may
+produce a partial listing. Each unresolved call gets a note, and an
+address relative to its outgoing stack pointer uses
+`__stack_after_call` with the call site and a byte displacement. These
+addresses cannot name fixed frame slots. The listing retains potentially
+aliased stores and saves. An aligned stack with no entry-relative offset
+can start such a chain, but cannot prove a return or join. When a direct
+jump or fallthrough reaches another entry with an unknown stack argument
+area, the listing retains the transfer and its live registers. It supplies
+no inferred arguments. A conditional branch with an unresolved fallthrough
+still fails. Summaries and checks require a unique amount for every
+observable cleanup.
+
+When a return cannot locate its stack pointer relative to entry, the
+callee supplies no cleanup fact. Its caller can still retain a symbolic
+position. A proven nonzero displacement can change the caller's frame
+and rules out that fallback. If an entire round only loses cleanup amounts
+and the next one restores exactly those amounts, the summaries retain
+the unknown effects they were read with. A change to another callee, a
+nonreturning call or an x87 result still triggers the usual propagation.
+
+The loader reads entries of 32-bit PE jump tables through
+`readImmutablePE32JumpTableTarget`, which proves the relocation and the
+bytes it names. Every return must find the stack pointer at its entry
+position. An incorrect cleanup fails this test when the function counts
+back to its initial position. Restoring the stack pointer from a frame
+register only verifies the final position. An incorrect signature can
+still shift stack accesses between the call and the restore. An
+untracked save slot in an aligned frame cannot establish the position
+at return. The evaluator revisits callers when a callee's cleanup changes.
 
 Compilers pass the arguments of a function whose every call they see in
 `eax`, `edx` and `ecx`, and not all in the same order: a function takes

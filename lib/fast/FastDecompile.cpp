@@ -125,11 +125,9 @@ struct Summary {
   /// nothing is known of, or one the walk did not follow.
   std::vector<va_t> SlotTails;
   bool UnknownTail = false;
-  /// Where a callee may take its arguments: it was left out because a
-  /// return found the stack pointer elsewhere than where it started, so a
-  /// call of it moves the stack pointer by what is not known. A function
-  /// that jumps or runs into it is still taken to return for it.
-  bool MovesStack = false;
+  /// Either failure leaves the cleanup of a call unknown. Only a
+  /// proven displacement rules out a symbolic cleanup in its caller.
+  ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   /// It returns a value on the register stack.
   bool ReturnsOnStack = false;
   /// Where a function may return a value of two registers: the calls
@@ -389,6 +387,9 @@ public:
   void walk(std::string &Text) const;
 
   const ExploredFunction &function() const { return Function; }
+  bool needsPartialListingNote() const {
+    return !Function.Gaps.empty() || !Body.Unknowns.empty();
+  }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
   uint64_t seenOperations() const { return Evaluator.seenOperations(); }
@@ -438,9 +439,7 @@ private:
   /// from that may hold a constant there; false when there are none new.
   bool assume(Value Destination);
   bool WalkFailed = false;
-  /// The last reading failed because a return found the stack pointer
-  /// elsewhere than where the function started.
-  bool MovedStack = false;
+  ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   /// The function returns a value on the register stack, as its reading
   /// of that stack found.
   bool ReturnsOnStack = false;
@@ -452,7 +451,7 @@ private:
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
                   const Refused *Known) {
-  MovedStack = false;
+  FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
   // Code that only gives its caller the address it was called from, in a
   // register a call otherwise keeps: every call of it is read as that, and
@@ -502,8 +501,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
         break;
       }
     }
-    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal)) {
-      MovedStack = Evaluator.movedStackPointer();
+    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
+                            Use == Purpose::Listing)) {
+      FailedReturn = Evaluator.returnStackFailure();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {
@@ -1851,7 +1851,9 @@ void Worker::stackEffect(Summary &Out, bool Read) const {
   // And one left out because a return found the stack pointer moved, as
   // a routine that sets up its caller's frame does, takes off what is not
   // known from a call of it.
-  Out.MovesStack = Registers.CalleesMayTakeArguments && !Read && MovedStack;
+  Out.FailedReturn = Registers.CalleesMayTakeArguments && !Read
+                         ? FailedReturn
+                         : ReturnStackFailure::None;
   Out.ReturnsOnStack = ReturnsOnStack;
   // The computed jumps the reading found to leave the function: through an
   // import's slot, or to a destination it computes.
@@ -2995,9 +2997,10 @@ llvm::Error run(const BinaryImage &Image,
         }
       }
       for (size_t I = 0; I < Count; ++I) {
-        const int Now = Summaries[I].MovesStack ? Unknown
-                        : Takes[I] == None      ? 0
-                                                : Takes[I];
+        const int Now = Summaries[I].FailedReturn != ReturnStackFailure::None
+                            ? Unknown
+                        : Takes[I] == None ? 0
+                                           : Takes[I];
         const int Before = Facts.Pops.lookup(Entries[I]);
         if (Now == Before)
           continue;
@@ -3044,8 +3047,10 @@ llvm::Error run(const BinaryImage &Image,
         llvm::all_of(RejectedPops, [&](const auto &Old) {
           return Facts.Pops.lookup(Old.first) == Old.second;
         })) {
-      for (const auto &Old : RejectedPops)
+      for (const auto &Old : RejectedPops) {
         Facts.Pops[Old.first] = CallFacts::UnknownPops;
+        Facts.UnbalancedStack.insert(Old.first);
+      }
       break;
     }
     if (LostPops.size() == Moved.size())
@@ -3887,6 +3892,8 @@ llvm::Error run(const BinaryImage &Image,
   Calls.reserve(Count);
   for (size_t I = 0; I < Count; ++I) {
     Summary &S = Summaries[I];
+    if (S.FailedReturn == ReturnStackFailure::Displaced)
+      Facts.UnbalancedStack.insert(Entries[I]);
     const bool CanRefine =
         S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
     const bool CheckVoid =
@@ -3974,7 +3981,7 @@ llvm::Error run(const BinaryImage &Image,
               AssemblyExits.fetch_add(1, std::memory_order_relaxed);
             if (First && (W.hasRuntimeJump() || W.function().AssemblyExit))
               RuntimeJumps.fetch_add(1, std::memory_order_relaxed);
-            if (First && !W.function().Gaps.empty())
+            if (First && W.needsPartialListingNote())
               Partial.fetch_add(1, std::memory_order_relaxed);
             Insns += W.function().Instructions.size() -
                      W.function().MissingInstructions;

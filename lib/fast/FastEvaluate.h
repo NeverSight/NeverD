@@ -131,6 +131,10 @@ struct Statement {
   bool ResultRead = false;
   /// Whether running it changes memory, which ends its memory order.
   bool ChangesMemory = false;
+  /// A cleanup amount can be known, immaterial because the caller
+  /// replaces the pointer first, or symbolic in a partial listing.
+  enum class Cleanup : uint8_t { Known, Unused, Symbolic };
+  Cleanup PrintedCleanup = Cleanup::Known;
   /// For a statement with a register snapshot: the argument positions
   /// whose cell the block wrote before it and after any earlier call, and
   /// those it neither wrote nor lost to an earlier call, which hold what
@@ -284,11 +288,21 @@ struct UnknownStackEffect {
   /// The number of the call of unknown effect the stack pointer was made
   /// after where this one was made, or zero.
   uint32_t Before = 0;
+  /// The call statement and the offset used as zero for addresses
+  /// relative to its outgoing stack pointer.
+  uint32_t Statement = NoStatement;
+  int64_t Offset = 0;
+  /// False if the incoming pointer had no offset from the entry stack.
+  /// This chain cannot provide an equation for a return or a join.
+  bool Based = true;
 };
 
 /// Two ways to one place of the stack pointer: the sum, over the calls of
 /// unknown effect by number, of what each took off times its count is Sum.
 struct StackEquation {
+  /// The same sum as a difference of two cumulative cleanup amounts.
+  uint32_t Left = 0;
+  uint32_t Right = 0;
   int64_t Sum = 0;
   llvm::SmallVector<std::pair<uint32_t, int32_t>, 4> Terms;
 };
@@ -379,6 +393,10 @@ struct Assumptions {
   bool empty() const { return Cells == 0 && Slots.empty(); }
 };
 
+/// A return may lack an entry-relative address or provably use a
+/// different one. Both prevent an ordinary cleanup summary.
+enum class ReturnStackFailure : uint8_t { None, Unplaced, Displaced };
+
 /// Evaluates the blocks of functions of one image. One for each worker.
 class BlockEvaluator {
 public:
@@ -408,24 +426,22 @@ public:
   /// The constants the last evaluation took cells to hold around loops on
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
-  /// Whether the last evaluation failed because a return of the function
-  /// found the stack pointer elsewhere than where the function started:
-  /// what the function does to its caller's stack pointer is then not
-  /// what its returns take off.
-  bool movedStackPointer() const { return MovedStackPointer; }
+  ReturnStackFailure returnStackFailure() const { return FailedReturn; }
 
   /// Evaluates every reachable block of \p Function into \p Body, in the
   /// graph's order. Where a callee nothing is known of may take its
   /// arguments off the stack (RegisterModel::CalleesMayTakeArguments), what
   /// each such call took off is found anew from the places the function's
   /// returns, joins and loops need the stack pointer in, and the
-  /// evaluation fails where one is left unknown: each evaluation may walk
-  /// other paths, as past a call later found never to return. \p Facts, when
+  /// evaluation requires a unique solution except in a partial listing.
+  /// Each evaluation may walk different paths, as past a call later
+  /// found never to return. \p Facts, when
   /// given, says which registers known callees write; any other call writes
   /// every cell the convention does not preserve. False with \p Why set when
   /// the function has an operation the route does not take.
   bool evaluate(const ExploredFunction &Function, const FunctionGraph &Graph,
-                const CallFacts *Facts, FunctionBody &Body, std::string &Why);
+                const CallFacts *Facts, FunctionBody &Body, std::string &Why,
+                bool Listing = false);
 
   /// The addresses of the slots the loader binds to imports. A transfer
   /// whose destination was read from one goes through that slot, whether
@@ -710,6 +726,11 @@ private:
   /// Whether the instruction right after \p Insn adds \p Bytes to the
   /// stack pointer.
   bool releasedNext(const ExploredInstruction &Insn, uint64_t Bytes) const;
+  /// Every path from the instruction after this call replaces the stack
+  /// pointer before reading it. Cache the answer at block entries only
+  /// when the question crosses a block boundary.
+  bool replacesStackBeforeUse();
+  std::vector<uint8_t> ResetsStack;
   /// By operation of the function: nonzero when markUnseen found that
   /// nothing reads its result.
   std::vector<uint8_t> Unseen;
@@ -749,7 +770,9 @@ private:
   /// callee nothing is known of: what it took off the stack, as found from
   /// the function's own returns, joins and loops.
   llvm::DenseMap<va_t, int32_t> TookOff;
-  bool MovedStackPointer = false;
+  ReturnStackFailure FailedReturn = ReturnStackFailure::None;
+  bool AllowSymbolicStack = false;
+  bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself
   /// (RegisterModel::TouchesFloatingEnvironment).
   uint8_t FloatingTouched = 0;
@@ -778,6 +801,9 @@ private:
   /// the body, into TookOff. False with Refusal set where no amounts
   /// satisfy them; \p Found is set where one is found.
   bool solveStackEffects(bool &Found);
+  /// Close the bounds on differences of cumulative cleanup amounts.
+  bool solveCoupledEffects(bool &Found);
+  bool listUnknownEffects();
   /// What a computed jump asked to be assumed; the cells of it still
   /// assumed in the evaluation under way, and those it found not to hold.
   const Assumptions *Given = nullptr;

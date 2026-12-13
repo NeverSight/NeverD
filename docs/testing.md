@@ -16599,11 +16599,18 @@ describes the image, and a slot name without bytes trusted only from a
 library whose names spell them and where the headers do not contradict it;
 what a call nothing says that of took off, found from a return, from paths
 that meet and from a loop, through an import's slot, a stub and a pointer;
-and the functions left out where nothing places the stack pointer after
-such a call, as a jump or a run into another function's entry does not,
-where the calls would have to take off less than nothing, and where a call
-reaches a routine that returns with the stack pointer moved; and a function
-of 32-bit structured exception handling whose `__finally` body, which it
+and a frame restore on every continuation, including a split where one
+path reads the stack first. Tests separate full resets from partial
+register writes, checks of a combined return amount from guesses about
+individual calls, and call-relative addresses from fixed frame slots.
+A dynamically aligned stack needs an independent restore before return.
+The listing retains uncertain accesses with a note and the strict walk
+rejects them. A transfer to another entry preserves the target without
+inferring a call contract. Tests also cover unknown runtime targets,
+contradictory cleanup and recursive callees. Two identical callers check
+the difference between an unplaced return and a known displacement.
+
+The suite also covers a function of 32-bit structured exception handling whose `__finally` body, which it
 calls itself, and a filter lie among its code, read without walking either
 as a path of its own; one whose `__except` body puts back the stack pointer
 the function saved and calls a routine nothing is known of, read with the

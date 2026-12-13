@@ -740,6 +740,21 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return constant(N, Parent == PrecLowest);
   case ValueKind::Stack: {
     const int64_t Offset = Values.stackOffset(V);
+    if (const uint32_t After = Values.stackAfter(V)) {
+      const auto &Call = Body->Unknowns[After - 1];
+      const int64_t Delta = Offset - Call.Offset;
+      if (Delta)
+        Out->push_back('(');
+      Out->append("__stack_after_call(0x");
+      hex(Call.At);
+      Out->push_back(')');
+      if (Delta) {
+        Out->append(Delta < 0 ? " - " : " + ");
+        decimal(Delta < 0 ? -static_cast<uint64_t>(Delta) : Delta);
+        Out->push_back(')');
+      }
+      return typed(N.Size, PrecPrimary);
+    }
     const auto Slot = SlotBytes.find(Offset);
     if (Slot != SlotBytes.end() && Slot->second.Array) {
       // The address of bytes of an array of slots that overlap.
@@ -2334,6 +2349,11 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     Out->push_back(';');
     if (S.NeverReturns)
       Out->append(" // does not return");
+    else if (S.PrintedCleanup == Statement::Cleanup::Unused)
+      Out->append(
+          " // stack cleanup unknown, stack pointer replaced before use");
+    else if (S.PrintedCleanup == Statement::Cleanup::Symbolic)
+      Out->append(" // stack cleanup unknown, stack pointer kept symbolic");
     Out->push_back('\n');
     Others();
     break;
@@ -3292,6 +3312,10 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append(Function->Gaps.find(End->Address)->second.Reason);
             Out->append(". Further path not followed.\n");
           }
+        } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
+          Out->append("goto ");
+          callee(*End);
+          Out->append("; // stack cleanup unknown, transfer not followed\n");
         } else if (End->Jump == JumpKind::Tail) {
           if (!Flow->returnsNothing())
             Out->append("return ");
@@ -3454,7 +3478,8 @@ void FunctionPrinter::findProtector() {
   Survivor.assign(Blocks, NoBlock);
   Omitted.assign(Blocks, 0);
   Protected = false;
-  if (!Registers.ProtectorFailure || Graph->Entry == NoBlock)
+  if (!Body->Unknowns.empty() || !Registers.ProtectorFailure ||
+      Graph->Entry == NoBlock)
     return;
   // The guard is as wide as an address.
   const unsigned Guard = Registers.AddressBytes;
@@ -3641,6 +3666,9 @@ void FunctionPrinter::findProtector() {
 void FunctionPrinter::findSaves(FunctionFlow &Fl) {
   const size_t Nodes = Values.size();
   Saves.assign(Body->Statements.size(), 0);
+  // An access relative to a call can alias a saved register.
+  if (!Body->Unknowns.empty())
+    return;
   // What something reads: a statement, a register a later block reads,
   // or a value that is itself read.
   Used.assign(Nodes, 0);

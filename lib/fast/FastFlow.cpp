@@ -711,7 +711,7 @@ void FunctionFlow::secondResultsRead(
     }
   };
   const auto Unread = [&](const Statement &S) {
-    if (S.Space != 0 || !Values.isStack(S.A))
+    if (!Body.Unknowns.empty() || S.Space != 0 || !Values.isStack(S.A))
       return false;
     if (!Frames)
       ReadFrame();
@@ -910,6 +910,8 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
                              llvm::ArrayRef<Assumptions::Slot> Slots) {
   if (Slots.empty())
     return true;
+  if (!Body.Unknowns.empty())
+    return false;
   const unsigned Word = Registers.AddressBytes;
   const auto Holds = [&](Value V, const Assumptions::Slot &Slot) {
     const ValueNode &N = Values.node(V);
@@ -1484,7 +1486,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     computeLiveness(Graph, Body);
     Again =
         (Registers.PushesUnreadArguments || Registers.ListsStackArguments) &&
-        UnreadStore.empty() && findUnreadStores(Graph, Body);
+        Body.Unknowns.empty() && UnreadStore.empty() &&
+        findUnreadStores(Graph, Body);
   }
   Analyzed = true;
   // Where the facts of the functions of the image are still to come, what

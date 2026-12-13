@@ -145,7 +145,12 @@ public:
     const unsigned Shift = 64 - Nodes[V].Size * 8;
     return static_cast<int64_t>(constantBits(V) << Shift) >> Shift;
   }
-  bool isStack(Value V) const { return Nodes[V].Kind == ValueKind::Stack; }
+  /// The evaluator can compare addresses relative to the same call. Only
+  /// a fixed offset from entry can name a frame slot elsewhere.
+  bool isStackRelative(Value V) const {
+    return Nodes[V].Kind == ValueKind::Stack;
+  }
+  bool isStack(Value V) const { return isStackRelative(V) && !stackAfter(V); }
   int64_t stackOffset(Value V) const {
     return static_cast<int64_t>(constantBits(V));
   }
