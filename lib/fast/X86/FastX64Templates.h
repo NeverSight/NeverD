@@ -29,15 +29,15 @@ namespace neverd::fast {
 
 /// One explorer uses one decoder configuration and one immutable image.
 /// Only successful integer fallthroughs enter the scalar table. No instruction
-/// of four bytes or less in the families below has room for an IP-relative
+/// of five bytes or less in the families below has room for an IP-relative
 /// address (a ModRM byte and a disp32 after the opcode). None depends on
 /// the x87 stack or consumes a following instruction.
 class X64Templates {
 public:
   struct Entry {
-    uint32_t Bytes = 0;
-    uint32_t Mask = 0;
-    uint32_t Challenger = 0;
+    uint64_t Bytes = 0;
+    uint64_t Mask = 0;
+    uint64_t Challenger = 0;
     uint16_t Size = 0;
     std::vector<WalkOp> Ops;
   };
@@ -103,10 +103,25 @@ public:
 
   /// The index is only a hint. A hit compares the entire encoding, including
   /// prefixes, immediates and displacement. Shorter tails use the decoder.
-  Entry &slot(uint32_t Word) {
-    // Include the ModRM byte of common register forms, with or without REX.
-    const uint32_t Prefix = (Word & 0xf0) == 0x40 ? 0x00ffffff : 0x0000ffff;
-    const uint32_t Mixed = (Word & Prefix) * 0x9e3779b9u;
+  static constexpr unsigned ScalarBytes = 5;
+  Entry &slot(uint64_t Word) {
+    // The same base register often accesses many fields. Mix in a short
+    // displacement (also past a SIB), or the immediate of a register
+    // operation. Avoid hashing the instruction after a push or pop.
+    const bool Rex = (Word & 0xf0) == 0x40;
+    const uint32_t Body = static_cast<uint32_t>(Word >> (Rex ? 8 : 0));
+    const uint8_t Opcode = Body;
+    const uint8_t ModRM = Body >> 8;
+    unsigned Bytes = 2;
+    if ((Opcode & 0xf0) == 0x50)
+      Bytes = 1;
+    else if (Opcode == 0x83 || Opcode == 0x0f)
+      Bytes = 3;
+    else if ((ModRM & 0xc0) == 0x40 || (ModRM & 0xc0) == 0x80)
+      Bytes = 3 + ((ModRM & 7) == 4);
+    const uint64_t Key = Word & (UINT64_MAX >> (64 - 8 * (Bytes + Rex)));
+    const uint32_t Mixed = static_cast<uint32_t>(Key) * 0x9e3779b9u ^
+                           static_cast<uint32_t>(Key >> 32) * 0x85ebca77u;
     return Entries[Mixed >> (32 - limits::kX64TemplateIndexBits)];
   }
 
@@ -124,9 +139,9 @@ public:
            Overlaps(Image.DataAddressRelocOperands);
   }
 
-  static void remember(Entry &Slot, uint32_t Word, const DecodedInsn &DI,
+  static void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
                        llvm::ArrayRef<WalkOp> Ops) {
-    if (DI.Size > sizeof(Word) || Ops.empty() ||
+    if (DI.Size > ScalarBytes || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps)
       return;
     switch (DI.Id) {
@@ -154,8 +169,8 @@ public:
     }
     // A stream of different field offsets should not keep replacing a
     // common instruction or copying operations that are never used again.
-    const uint32_t Mask = UINT32_MAX >> ((sizeof(Word) - DI.Size) * 8);
-    const uint32_t Bytes = Word & Mask;
+    const uint64_t Mask = UINT64_MAX >> ((sizeof(Word) - DI.Size) * 8);
+    const uint64_t Bytes = Word & Mask;
     if (Slot.Size && Slot.Challenger != Bytes) {
       Slot.Challenger = Bytes;
       return;

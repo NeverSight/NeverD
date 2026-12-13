@@ -17329,7 +17329,8 @@ LowIR operations for the emulator.
 An unbudgeted x64 walk can reuse an integer fallthrough already decoded
 and lifted by the same worker on the same image. `X64Templates` requires
 a full byte match. An IP-relative operand would take these opcodes past
-four bytes. A hit uses the new instruction address
+five bytes. The index accounts for frequent stack displacements and short
+immediates. A hit uses the new instruction address
 on every operation. Relocations, instructions that need out-of-line inputs,
 and reads near the end of a function or code range use the decoder.
 The table size and maximum operations per entry live in `fast/Limits.h`.

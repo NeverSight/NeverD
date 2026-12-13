@@ -251,11 +251,14 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
   // The first two loads share a prefix and differ in the displacement.
   // A third repeats the first bytes at another address, and the last
   // has an unresolved relocation on its displacement.
-  // The final two additions exercise temporary values and flag outputs.
-  constexpr uint8_t Code[] = {0x48, 0x8b, 0x41, 0x18, 0xc3, 0x48, 0x8b, 0x41,
-                              0x28, 0xc3, 0x48, 0x8b, 0x41, 0x18, 0xc3, 0x48,
-                              0x8b, 0x41, 0x18, 0xc3, 0x48, 0x83, 0xc1, 7,
-                              0xc3, 0x48, 0x83, 0xc1, 7,    0xc3};
+  // Two additions exercise temporary values and flag outputs. The last
+  // inputs differ only in byte five of a stack displacement or immediate.
+  constexpr uint8_t Code[] = {
+      0x48, 0x8b, 0x41, 0x18, 0xc3, 0x48, 0x8b, 0x41, 0x28, 0xc3, 0x48, 0x8b,
+      0x41, 0x18, 0xc3, 0x48, 0x8b, 0x41, 0x18, 0xc3, 0x48, 0x83, 0xc1, 7,
+      0xc3, 0x48, 0x83, 0xc1, 7,    0xc3, 0x48, 0x8b, 0x44, 0x24, 8,    0xc3,
+      0x48, 0x8b, 0x44, 0x24, 16,   0xc3, 0xb8, 1,    0,    0,    0,    0xc3,
+      0xb8, 1,    0,    0,    1,    0xc3, 0xb8, 1,    0,    0,    0,    0xc3};
   constexpr va_t Entry = 0x401000;
   BinaryImage Image;
   Image.Arch = Arch::X64;
@@ -267,20 +270,23 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(Code), std::end(Code));
   Image.UnappliedCodeRelocations.emplace(Entry + 18, 1);
+  Image.UnappliedCodeRelocations.emplace(Entry + 58, 1);
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
-  const va_t Entries[] = {Entry,      Entry + 5,  Entry + 10,
-                          Entry + 15, Entry + 20, Entry + 25};
+  const va_t Entries[] = {Entry,      Entry + 5,  Entry + 10, Entry + 15,
+                          Entry + 20, Entry + 25, Entry + 30, Entry + 36,
+                          Entry + 42, Entry + 48, Entry + 54};
   fast::FunctionExplorer Reused(Image, Entries, Owners, NoReturn);
   fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
   size_t Budget = std::size(Code);
   Plain.setReadBudget(&Budget, nullptr);
-  for (unsigned K : {0, 2, 1, 0, 3, 2, 1, 2, 0, 4, 5, 4}) {
+  for (unsigned K :
+       {0, 2, 1, 0, 3, 2, 1, 2, 0, 4, 5, 4, 6, 7, 6, 8, 9, 8, 10}) {
     fast::ExploredFunction A, B;
     Reused.explore(Entries[K], A);
     Plain.explore(Entries[K], B);
     EXPECT_EQ(A.Refusal, B.Refusal);
-    if (K == 3) {
+    if (K == 3 || K == 10) {
       EXPECT_NE(A.Refusal.find("unresolved relocation"), std::string::npos);
       continue;
     }

@@ -674,9 +674,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                       hex(FollowedAt) + " governs");
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
       X64Templates::Control Control;
+      const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
       if (Templates.enabled()) {
-        const va_t Limit = std::min({CodeLimit, CodeEnd, Boundary});
-        Control = Templates.control(BytesHere, Limit - Cur, Cur);
+        Control = Templates.control(BytesHere, Available, Cur);
         if (Control.Ops && !Control.Ops->empty() &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
@@ -711,10 +711,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         }
       }
       X64Templates::Entry *Slot = nullptr;
-      uint32_t Word = 0;
-      if (Templates.enabled() && CodeLimit - Cur >= sizeof(Word) &&
-          CodeEnd - Cur >= sizeof(Word) && Boundary - Cur >= sizeof(Word)) {
-        Word = llvm::support::endian::read32le(BytesHere);
+      uint64_t Word = 0;
+      if (Templates.enabled() && Available >= X64Templates::ScalarBytes) {
+        Word = llvm::support::endian::read32le(BytesHere) |
+               (uint64_t(BytesHere[4]) << 32);
         Slot = &Templates.slot(Word);
         if (Slot->Size && (Word & Slot->Mask) == Slot->Bytes &&
             !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
