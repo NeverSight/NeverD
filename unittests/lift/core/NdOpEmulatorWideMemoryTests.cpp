@@ -77,6 +77,16 @@ TEST(NdOpEmulatorWideMemory, X86PermutesEachLaneBeforeOverwritingTheSource) {
     return Emulator.getRegisterBytes(Left).value_or(std::vector<uint8_t>());
   };
   using Bytes = std::vector<uint8_t>;
+  // PERMD takes indices first. The low bits select the source word.
+  Bytes Words;
+  for (unsigned I = 0; I != 8; ++I) {
+    const auto Word = sequence(4, I % 2 ? 48 : 32);
+    Words.insert(Words.end(), Word.begin(), Word.end());
+  }
+  EXPECT_EQ(Run(Intrinsic::Permd, sequence(32, 32)), Words);
+  Bytes Halves = sequence(16, 48);
+  Halves.resize(32, 0);
+  EXPECT_EQ(Run(Intrinsic::Perm2f128, sequence(32, 32), 0x83), Halves);
   EXPECT_EQ(Run(Intrinsic::Unpcklps, sequence(16, 16)),
             (Bytes{0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23}));
   EXPECT_EQ(
@@ -107,6 +117,37 @@ TEST(NdOpEmulatorWideMemory, X86PermutesEachLaneBeforeOverwritingTheSource) {
   EXPECT_EQ(Emulator.getRegisterBytes(Right), Expected);
 }
 
+TEST(NdOpEmulatorWideMemory, X86LockedLogicCommitsBeforePublishingFlags) {
+  auto Image = imageWithSegment(
+      0x4000, 8, SegmentFlags::Readable | SegmentFlags::Writable, 0);
+  NdOpEmulator Emulator(Image);
+  Emulator.setStrictMode(true);
+  LowOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.Output = NdVar::tmp(TmpBase, 4);
+  Op.addInput(NdVar::cst(static_cast<uint64_t>(Intrinsic::X86LockedOr), 2));
+  Op.addInput(NdVar::cst(0x4000, 8));
+  Op.addInput(NdVar::cst(0x80, 1));
+  EXPECT_FALSE(Emulator.step(Op));
+  Op.MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+  EXPECT_FALSE(Emulator.step(Op));
+  ASSERT_TRUE(Emulator.setX86LinearAddressBits(48));
+  ASSERT_TRUE(Emulator.setStoreLimit(0));
+  EXPECT_FALSE(Emulator.step(Op));
+  EXPECT_FALSE(Emulator.getRegister(TmpBase));
+  ASSERT_TRUE(Emulator.setStoreLimit(1));
+  ASSERT_TRUE(Emulator.step(Op));
+  EXPECT_EQ(Emulator.getRegister(TmpBase), 0x10000u);
+  ASSERT_TRUE(Emulator.step(load(0x4000, 0x100, 1)));
+  EXPECT_EQ(Emulator.getRegister(0x100), 0x80u);
+  Op.Inputs[0] = NdVar::cst(static_cast<uint64_t>(Intrinsic::X86LockedXor), 2);
+  ASSERT_TRUE(Emulator.step(Op));
+  EXPECT_EQ(Emulator.getRegister(TmpBase), 0x101u);
+  Op.Inputs[1] = NdVar::cst(0x4008, 8);
+  EXPECT_FALSE(Emulator.step(Op));
+  EXPECT_EQ(Emulator.getRegister(TmpBase), 0x101u);
+}
+
 TEST(NdOpEmulatorWideMemory, X86ShuffleRejectsMissingBytesAndMalformedShapes) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
@@ -123,6 +164,9 @@ TEST(NdOpEmulatorWideMemory, X86ShuffleRejectsMissingBytesAndMalformedShapes) {
   Emulator.setRegister(0x200, 1);
   EXPECT_FALSE(Emulator.step(Op));
   Emulator.setRegisterBytes(0x200, Before);
+  Op.Inputs[0] = NdVar::cst(static_cast<uint64_t>(Intrinsic::Permd), 2);
+  EXPECT_FALSE(Emulator.step(Op));
+  Op.Inputs[0] = NdVar::cst(static_cast<uint64_t>(Intrinsic::Pshufb), 2);
   Op.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
   EXPECT_FALSE(Emulator.step(Op));
   Op.MemoryAddressSpace = NdMemoryAddressSpace::Default;

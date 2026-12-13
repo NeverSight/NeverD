@@ -290,6 +290,8 @@ private:
                      const Statement &S, uint32_t Index, uint64_t &Compared);
   void recordWrite(uint64_t Address, unsigned Width, uint64_t Bits,
                    uint32_t Order);
+  bool checkWriteBack(uint64_t Address, uint16_t Width, uint64_t Updated,
+                      uint64_t &Compared);
   bool checkAtomic(const LowOp &Op, const Statement &S, uint32_t Index,
                    uint64_t &Compared);
   uint64_t havoc(uint32_t Statement, uint32_t Cell) const {
@@ -849,7 +851,10 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
                         Which == Intrinsic::X86RepStosState;
   const bool Control =
       Which == Intrinsic::Ldmxcsr || Which == Intrinsic::Stmxcsr;
-  if (!FP && !Hint && !Pure && !Division && !Transfer && !Control &&
+  const bool Locked = Which == Intrinsic::X86LockedAnd ||
+                      Which == Intrinsic::X86LockedOr ||
+                      Which == Intrinsic::X86LockedXor;
+  if (!FP && !Hint && !Pure && !Division && !Transfer && !Control && !Locked &&
       Which != Intrinsic::RequireAligned)
     return std::string("unsupported intrinsic ") + intrinsicName(Which);
   if (isX86FPStateMemoryIntrinsic(Which)) {
@@ -889,6 +894,27 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
     ++Next;
     return {};
   }
+  std::optional<uint64_t> LockedAddress;
+  uint64_t Updated = 0;
+  if (Locked) {
+    if (!x86SystemStateShapeIsValid(Which,
+                                    x86SystemStateLowShape(Op, Image.Arch)) ||
+        !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, Op.Inputs[2].Size))
+      return "an unavailable atomic memory operand";
+    const auto Offset = operand(Op.Inputs[1]);
+    const auto Data = operand(Op.Inputs[2]);
+    if (Offset)
+      LockedAddress = linear(*Offset, Op.MemoryAddressSpace);
+    if (!LockedAddress || !Data)
+      return "an unavailable atomic input";
+    const auto Before =
+        memoryRead(*LockedAddress, Op.Inputs[2].Size, Statements[Next].Order);
+    if (!Before)
+      return "an unknown word before an atomic operation";
+    Updated = Which == Intrinsic::X86LockedAnd  ? *Before & *Data
+              : Which == Intrinsic::X86LockedOr ? *Before | *Data
+                                                : *Before ^ *Data;
+  }
   if (Control && (Op.NumInputs != 2 ||
                   (Which == Intrinsic::Ldmxcsr &&
                    !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, 4))))
@@ -897,6 +923,12 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
     return Division
                ? "an unproved division precondition"
                : std::string("the emulator rejects ") + intrinsicName(Which);
+  if (LockedAddress) {
+    if (!checkWriteBack(*LockedAddress, Op.Inputs[2].Size, Updated, Compared))
+      return "an unavailable atomic write";
+    recordWrite(*LockedAddress, Op.Inputs[2].Size, Updated,
+                Statements[Next].Order);
+  }
   if (Which == Intrinsic::Stmxcsr) {
     const auto Offset = operand(Op.Inputs[1]);
     const auto Address =
@@ -956,12 +988,24 @@ bool BlockCheck::checkAtomic(const LowOp &Op, const Statement &S,
     return false;
   }
   ++Compared;
+  if (!checkWriteBack(*Address, Width, Updated, Compared))
+    return false;
+  auto &DataOut = Results[{Index, 0}];
+  for (unsigned I = 0; I < Width; ++I)
+    DataOut.push_back(static_cast<uint8_t>(*Old >> (I * 8)));
+  if (Store)
+    recordWrite(*Address, Width, Updated, S.Order);
+  return true;
+}
+
+bool BlockCheck::checkWriteBack(uint64_t Address, uint16_t Width,
+                                uint64_t Updated, uint64_t &Compared) {
   LowOp Read;
   Read.Opcode = NdOp::LOAD;
   // The lifter allocates temporaries at multiples of TmpStride.
   static_assert(TmpStride > 1);
   Read.Output = NdVar::tmp(TmpBase + 1, Width);
-  Read.addInput(NdVar::cst(*Address, 8));
+  Read.addInput(NdVar::cst(Address, 8));
   if (!Emulator.step(Read) || Emulator.skips().any())
     return false;
   if (operand(Read.Output) != Updated) {
@@ -969,13 +1013,6 @@ bool BlockCheck::checkAtomic(const LowOp &Op, const Statement &S,
     return false;
   }
   ++Compared;
-  auto &DataOut = Results[{Index, 0}];
-  for (unsigned I = 0; I < Width; ++I) {
-    DataOut.push_back(static_cast<uint8_t>(*Old >> (I * 8)));
-    if (Store)
-      Written[*Address + I].emplace_back(
-          S.Order, static_cast<uint8_t>(Updated >> (I * 8)));
-  }
   return true;
 }
 

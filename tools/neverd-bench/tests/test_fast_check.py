@@ -77,6 +77,8 @@ class FastCheckTests(unittest.TestCase):
             "488b07 488b00",  # Read through a pointer.
             "65488b0425 30000000",  # Thread-local load.
             "f0480fc107 488b07",  # Atomic add, then reload.
+            "f048830f01 488b07",  # Atomic OR, then reload.
+            "f048832700 0f94c0 488b07",  # Atomic AND, then use ZF and reload.
             "f0480fb10f 488b07",  # Compare-exchange, then reload.
             "488b07 f0480fb10f 488b07",  # Successful compare-exchange.
             "f30f1007 f30f584704 f30f1106",  # Scalar float add and store.

@@ -656,13 +656,32 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
 
-// These shuffles copy bits within 128-bit lanes. Take both inputs before
-// committing a legacy two-address operation, including a self shuffle.
+// Take both inputs before writing the result, including a self shuffle.
+// PERMD and PERM2F128 can read across 128-bit lane boundaries.
 static std::vector<uint8_t> shuffleX86Lanes(Intrinsic Id,
                                             llvm::ArrayRef<uint8_t> Left,
                                             llvm::ArrayRef<uint8_t> Right,
                                             unsigned Immediate) {
   std::vector<uint8_t> Result(Left.size());
+  if (Id == Intrinsic::Permd) {
+    // LowIR carries the index vector first. Each little-endian dword
+    // selects a source word by its low bits.
+    const unsigned Mask = Left.size() / 4 - 1;
+    for (unsigned I = 0; I < Result.size(); I += 4)
+      std::copy_n(Right.begin() + 4 * (Left[I] & Mask), 4, Result.begin() + I);
+    return Result;
+  }
+  if (Id == Intrinsic::Perm2f128) {
+    for (unsigned Half = 0; Half < 2; ++Half) {
+      const unsigned Field = Immediate >> (4 * Half);
+      if (!(Field & 8)) {
+        const auto Source = Field & 2 ? Right : Left;
+        std::copy_n(Source.begin() + 16 * (Field & 1), 16,
+                    Result.begin() + 16 * Half);
+      }
+    }
+    return Result;
+  }
   for (unsigned Lane = 0; Lane < Result.size(); Lane += 16) {
     const auto A = Left.slice(Lane, 16);
     const auto B = Right.slice(Lane, 16);
@@ -735,10 +754,16 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
     case Intrinsic::Unpckhpd:
     case Intrinsic::Pshufb:
     case Intrinsic::Palignr:
+    case Intrinsic::Permd:
+    case Intrinsic::Perm2f128:
     case Intrinsic::Shufps: {
-      const bool HasImmediate =
-          Id == Intrinsic::Palignr || Id == Intrinsic::Shufps;
+      const bool HasImmediate = Id == Intrinsic::Palignr ||
+                                Id == Intrinsic::Shufps ||
+                                Id == Intrinsic::Perm2f128;
       const unsigned Width = Op.Output.Size;
+      if ((Id == Intrinsic::Permd && Width == 16) ||
+          (Id == Intrinsic::Perm2f128 && Width != 32))
+        return false;
       if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
           Op.MemoryOrdering != NdMemoryOrdering::None ||
@@ -1132,6 +1157,7 @@ bool NdOpEmulator::stepWithState(
       case X86SystemStateKind::ShadowTokenCarry:
       case X86SystemStateKind::ShadowSave:
         return executeIntrinsic(Op);
+      case X86SystemStateKind::LockedLogic:
       case X86SystemStateKind::Enqueue:
       case X86SystemStateKind::DirectStore:
       case X86SystemStateKind::DirectStore64B:

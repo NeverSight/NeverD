@@ -1091,6 +1091,38 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
     return storeMemoryBytes(*Address, readOperandBytes(Op.Inputs[2]));
   }
 
+  if (Id == Intrinsic::X86LockedAnd || Id == Intrinsic::X86LockedOr ||
+      Id == Intrinsic::X86LockedXor) {
+    // Use the strict, single-threaded memory model. Publish the flags
+    // only after the write succeeds.
+    const auto Shape = x86SystemStateLowShape(Op, Img.Arch);
+    if (!strictMode() || Img.Arch != Arch::X64 ||
+        !x86SystemStateShapeIsValid(Id, Shape) ||
+        !knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size) ||
+        !knownOperandBytes(Op.Inputs[2], 0, Op.Inputs[2].Size))
+      return false;
+    const unsigned Width = Op.Inputs[2].Size;
+    const auto Address = resolveMemoryAddress(Op, readOperand(Op.Inputs[1]));
+    if (!Address || !isX86CanonicalMemoryRange(*Address, Width))
+      return false;
+    const auto Before = loadMemory(*Address, Width);
+    if (!Before)
+      return false;
+    const uint64_t Input =
+        readOperand(Op.Inputs[2]) & llvm::maskTrailingOnes<uint64_t>(Width * 8);
+    const uint64_t After = Id == Intrinsic::X86LockedAnd  ? *Before & Input
+                           : Id == Intrinsic::X86LockedOr ? *Before | Input
+                                                          : *Before ^ Input;
+    if (!storeMemory(*Address, Width, After))
+      return false;
+    if (CollectLoads && LoadLog.size() < limits::kMaxLoadRecords)
+      LoadLog.push_back({*Address, static_cast<uint16_t>(Width)});
+    const uint32_t Parity = !(std::popcount(static_cast<uint8_t>(After)) & 1);
+    const uint32_t Sign = (After >> (Width * 8 - 1)) & 1;
+    writeOutput(Op.Output, Parity | (uint32_t(After == 0) << 8) | (Sign << 16));
+    return true;
+  }
+
   if (Id == Intrinsic::X86DirectStore || Id == Intrinsic::X86DirectStore64B) {
     const auto Shape = x86SystemStateLowShape(Op, Img.Arch);
     const auto IsKnownScalar = [&](const NdVar &Value) {
