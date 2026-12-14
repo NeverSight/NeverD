@@ -127,6 +127,7 @@ def run(executable):
         binary.write_bytes(b"mock input")
         client = clients.enter_context(Client(executable))
         assert client.call("metadata")["error"]["code"] == "not_loaded"
+        assert "prepare_fast_view" in client.hello["capabilities"]
         # The ways a file can be loaded, listed before it is opened: what the
         # engine reads the file as, then the binary file any file is.
         assert "identify" in client.hello["capabilities"]

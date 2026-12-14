@@ -15207,7 +15207,7 @@ private slots:
     QVERIFY(list->currentItem()
                 ->data(Qt::AccessibleDescriptionRole)
                 .toString()
-                .contains(path));
+                .contains(QDir::toNativeSeparators(path)));
 
     // Cancelling the picker leaves both the history and the selection alone.
     QTest::keyClick(list, Qt::Key_Return);
