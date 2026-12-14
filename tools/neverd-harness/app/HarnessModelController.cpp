@@ -1,0 +1,633 @@
+//===- HarnessModelController.cpp - Desktop AI actions ----------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Capture run configuration and route asynchronous updates by project
+/// identity.
+//===----------------------------------------------------------------------===//
+#include "HarnessController.h"
+#include "models/Credentials.h"
+#include "models/ModelContextLookup.h"
+#include "platform/AppPaths.h"
+#include "project/MemoryStore.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFutureWatcher>
+#include <QPair>
+#include <QUuid>
+#include <QtConcurrentRun>
+#include <algorithm>
+
+namespace neverd::harness {
+QVariantMap HarnessController::modelSettings() const {
+  auto value = Profile.toJson();
+  value.remove("credentialId");
+  value["hasKey"] = !Profile.CredentialId.isEmpty();
+  return value.toVariantMap();
+}
+bool HarnessController::running() const {
+  const auto *runtime = Runtimes.value(activeSession());
+  return runtime && runtime->running();
+}
+QVariantList HarnessController::progress() const {
+  const auto *runtime = Runtimes.value(activeSession());
+  return runtime ? runtime->progress() : QVariantList{};
+}
+QVariantMap HarnessController::contextUsage() const {
+  if (const auto *runtime = Runtimes.value(activeSession()))
+    return runtime->contextUsage();
+  const auto *project = findProject(ActiveId);
+  if (!project)
+    return {};
+  QJsonObject saved;
+  QString error;
+  ContextUsage usage;
+  if (!ProjectStore::readJson(
+          QDir(ProjectStore::sessionDirectory(*project, activeSession().Id))
+              .filePath("router/context.json"),
+          saved, error, true) ||
+      saved["profile"] != Profile.identity() ||
+      !usage.restore(saved["usage"].toObject()))
+    return {};
+  return usage.toJson(Profile).toVariantMap();
+}
+bool HarnessController::updateModelSettings(const QVariantMap &settings,
+                                          const QString &key, bool clearKey,
+                                          const QString &mcpPath) {
+  if (credentialBusy()) {
+    emit operationError(tr("Accessing the system credential store. Wait a "
+                           "moment, then save again."));
+    return false;
+  }
+  QString error;
+  auto config = QJsonObject::fromVariantMap(settings);
+  config["credentialId"] = clearKey ? "" : Profile.CredentialId;
+  auto candidate = ModelProfile::fromJson(config, error);
+  if (!candidate || !candidate->validate(error) ||
+      !Credentials::validateKey(key, error) ||
+      !keyMayTravel(*candidate, key, clearKey, error)) {
+    emit operationError(error);
+    return false;
+  }
+  if (key.isEmpty())
+    return commitModelSettings(*candidate, mcpPath, {});
+  auto *watcher = new QFutureWatcher<QPair<QString, QString>>(this);
+  ++CredentialJobs;
+  emit credentialChanged();
+  connect(watcher, &QFutureWatcher<QPair<QString, QString>>::finished, this,
+          [this, watcher, candidate = *candidate, mcpPath, key]() mutable {
+            const auto result = watcher->result();
+            watcher->deleteLater();
+            --CredentialJobs;
+            if (!result.second.isEmpty()) {
+              emit credentialChanged();
+              emit operationError(result.second);
+              return;
+            }
+            candidate.CredentialId = result.first;
+            commitModelSettings(candidate, mcpPath, key);
+            emit credentialChanged();
+          });
+  watcher->setFuture(QtConcurrent::run([directory = DataDirectory, key] {
+    QPair<QString, QString> result;
+    Credentials(directory).store(key, result.first, result.second);
+    return result;
+  }));
+  return true;
+}
+
+// A saved key belongs to the server it was saved for; a key in the form is
+// typed for the form's server. Either travels only over HTTPS, or over plain
+// HTTP to this computer.
+bool HarnessController::keyMayTravel(const ModelProfile &candidate,
+                                   const QString &key, bool clearKey,
+                                   QString &error) const {
+  const bool savedKey =
+      key.isEmpty() && !clearKey && !Profile.CredentialId.isEmpty();
+  if (savedKey &&
+      !ModelProfile::sameServer(Profile.BaseUrl, candidate.BaseUrl)) {
+    error = tr("The API URL now names a different server. Enter the API key "
+               "for that server, or remove the saved key.");
+    return false;
+  }
+  if ((savedKey || !key.isEmpty()) && !candidate.carriesKeysSafely()) {
+    error = tr("An API key is sent only over HTTPS, or over HTTP to this "
+               "computer. Use an HTTPS address for a remote server.");
+    return false;
+  }
+  return true;
+}
+
+bool HarnessController::commitModelSettings(const ModelProfile &profile,
+                                          const QString &mcpPath,
+                                          const QString &newKey) {
+  cancelModelContext();
+  StartupContextExpiry = QDeadlineTimer();
+  const auto old = Profile;
+  Learner.cancel();
+  const auto oldMcp = McpPath;
+  Profile = profile;
+  McpPath =
+      mcpPath.trimmed().isEmpty() ? QString{} : localPath(mcpPath.trimmed());
+  QString error;
+  if (!saveSettings(error)) {
+    Profile = old;
+    McpPath = oldMcp;
+    if (!newKey.isEmpty())
+      removeCredential(profile.CredentialId);
+    emit operationError(error);
+    return false;
+  }
+  if (!newKey.isEmpty() || Profile.CredentialId.isEmpty()) {
+    CachedCredentialId = Profile.CredentialId;
+    CachedKey = newKey;
+    CredentialError.clear();
+  }
+  if (!old.CredentialId.isEmpty() && old.CredentialId != Profile.CredentialId)
+    removeCredential(old.CredentialId);
+  emit settingsChanged();
+  emit credentialChanged();
+  emit modelSettingsSaved();
+  return true;
+}
+
+QString HarnessController::credentialStatus() const {
+  return credentialBusy() ? tr("Accessing the system credential store.")
+                          : CredentialError;
+}
+
+bool HarnessController::readModelKey(QString &key, QString &error) const {
+  key.clear();
+  if (Profile.CredentialId.isEmpty())
+    return true;
+  if (CachedCredentialId != Profile.CredentialId ||
+      !CredentialError.isEmpty()) {
+    error = credentialBusy()
+                ? tr("The API key is still being read. Try again in a moment.")
+                : CredentialError;
+    if (error.isEmpty())
+      error = tr("The API key is not ready. Reload it from the system "
+                 "keychain in model settings.");
+    return false;
+  }
+  key = CachedKey;
+  return true;
+}
+
+void HarnessController::reloadCredential() {
+  if (credentialBusy())
+    return;
+  CachedCredentialId.clear();
+  CachedKey.clear();
+  CredentialError.clear();
+  if (Profile.CredentialId.isEmpty()) {
+    refreshModelContext();
+    emit credentialChanged();
+    return;
+  }
+  const auto id = Profile.CredentialId;
+  auto *watcher = new QFutureWatcher<QPair<QString, QString>>(this);
+  ++CredentialJobs;
+  emit credentialChanged();
+  connect(watcher, &QFutureWatcher<QPair<QString, QString>>::finished, this,
+          [this, watcher, id] {
+            const auto result = watcher->result();
+            watcher->deleteLater();
+            --CredentialJobs;
+            CachedCredentialId = id;
+            CachedKey = result.first;
+            CredentialError = result.second;
+            refreshModelContext();
+            emit credentialChanged();
+          });
+  watcher->setFuture(QtConcurrent::run([directory = DataDirectory, id] {
+    QPair<QString, QString> result;
+    Credentials(directory).read(id, result.first, result.second);
+    return result;
+  }));
+}
+
+void HarnessController::removeCredential(const QString &id) {
+  auto *watcher = new QFutureWatcher<bool>(this);
+  ++CredentialJobs;
+  emit credentialChanged();
+  connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+    const bool removed = watcher->result();
+    watcher->deleteLater();
+    --CredentialJobs;
+    if (!removed)
+      emit operationError(tr("Settings were updated, but the old credential "
+                             "could not be removed. Check the permissions of "
+                             "the system credential store."));
+    emit credentialChanged();
+  });
+  watcher->setFuture(QtConcurrent::run([directory = DataDirectory, id] {
+    return Credentials(directory).remove(id);
+  }));
+}
+std::optional<ModelProfile>
+HarnessController::connectionProfile(const QVariantMap &settings,
+                                     QString &secret, bool clearKey,
+                                     QString &error) const {
+  auto config = QJsonObject::fromVariantMap(settings);
+  config["credentialId"] = clearKey ? "" : Profile.CredentialId;
+  auto profile = ModelProfile::fromJson(config, error);
+  if (!profile || !profile->validate(error) ||
+      !Credentials::validateKey(secret, error) ||
+      !keyMayTravel(*profile, secret, clearKey, error) ||
+      (secret.isEmpty() && !clearKey && !readModelKey(secret, error)))
+    return std::nullopt;
+  return profile;
+}
+
+void HarnessController::requestModelContext(int requestId,
+                                            const QVariantMap &settings,
+                                            const QString &key, bool clearKey) {
+  if (requestId <= 0)
+    return;
+  QString error, secret = key;
+  const auto profile = connectionProfile(settings, secret, clearKey, error);
+  if (!profile) {
+    cancelModelContext();
+    emit modelContextResolved(requestId, 0, error);
+    return;
+  }
+  // Opening settings at launch can race the refresh of the saved profile.
+  // Join that request or consume its recent result once, including a miss.
+  if (Profile.FollowModelContext && key.isEmpty() && !clearKey &&
+      profile->Protocol == Profile.Protocol &&
+      profile->Model == Profile.Model &&
+      profile->endpoint() == Profile.endpoint() &&
+      profile->AnthropicVersion == Profile.AnthropicVersion) {
+    if (ContextLookup && !ContextRequestId) {
+      ContextRequestId = requestId;
+      return;
+    }
+    if (!StartupContextExpiry.hasExpired()) {
+      StartupContextExpiry = QDeadlineTimer();
+      emit modelContextResolved(requestId, StartupContextTokens, {});
+      return;
+    }
+  }
+  cancelModelContext();
+  startModelContext(requestId, *profile, secret);
+}
+
+void HarnessController::refreshModelContext() {
+  // Both desktop frontends load a saved profile. Existing runs keep their
+  // own snapshot while new runs pick up a refreshed window.
+  QString error, key;
+  if (!Profile.FollowModelContext || ContextLookup ||
+      !Profile.validate(error) || !readModelKey(key, error))
+    return;
+  startModelContext(0, Profile, key);
+}
+
+void HarnessController::startModelContext(int requestId,
+                                          const ModelProfile &profile,
+                                          const QString &key) {
+  StartupContextExpiry = QDeadlineTimer();
+  auto *lookup = new ModelContextLookup(this);
+  ContextLookup = lookup;
+  ContextRequestId = requestId;
+  connect(lookup, &ModelContextLookup::resolved, this,
+          [this, lookup, refresh = requestId == 0](int tokens) {
+            lookup->deleteLater();
+            ContextLookup = nullptr;
+            if (ContextRequestId)
+              emit modelContextResolved(ContextRequestId, tokens, {});
+            else {
+              StartupContextTokens = tokens;
+              StartupContextExpiry.setRemainingTime(
+                  model_limits::kStartupContextReuseMs);
+            }
+            if (!refresh)
+              return;
+            // Keep the last confirmed value if the server cannot be reached.
+            if (tokens <= Profile.OutputTokens ||
+                tokens == Profile.ContextTokens)
+              return;
+            const auto previous = Profile.ContextTokens;
+            Profile.ContextTokens = tokens;
+            QString error;
+            if (!saveSettings(error)) {
+              Profile.ContextTokens = previous;
+              emit operationError(error);
+              return;
+            }
+            emit settingsChanged();
+            emit runChanged();
+          });
+  lookup->start(profile, key);
+}
+
+void HarnessController::cancelModelContext() {
+  if (!ContextLookup)
+    return;
+  ContextLookup->cancel();
+  ContextLookup->deleteLater();
+  ContextLookup = nullptr;
+}
+
+void HarnessController::testConnection(const QVariantMap &settings,
+                                       const QString &key, bool clearKey) {
+  if (TestClient)
+    return;
+  QString error, secret = key;
+  auto profile = connectionProfile(settings, secret, clearKey, error);
+  if (!profile) {
+    ConnectionStatus = error;
+    emit connectionChanged();
+    return;
+  }
+  profile->OutputTokens = std::min(profile->OutputTokens,
+                                   model_limits::kConnectionTestOutputTokens);
+  TestClient = new ModelClient(this);
+  connect(
+      TestClient, &ModelClient::finished, this, [this](const ModelTurn &turn) {
+        ConnectionStatus = turn.Error.isEmpty()
+                               ? tr("Connected · %1").arg(turn.Text.left(120))
+                               : turn.Error;
+        TestClient->deleteLater();
+        TestClient.clear();
+        emit connectionChanged();
+      });
+  ConnectionStatus = tr("Contacting the model.");
+  emit connectionChanged();
+  TestClient->start(*profile, secret, "Reply briefly.",
+                    {ProviderCodec::message("user", "Reply with OK.")}, {});
+}
+void HarnessController::cancelConnectionTest() {
+  if (TestClient)
+    TestClient->cancel();
+}
+QString HarnessController::resolveMcp() const {
+  return McpPath.isEmpty() ? QString{} : findMcpExecutable(GuiPath, McpPath);
+}
+QJsonArray HarnessController::sharedMemoryFor(const Project &project) {
+  QJsonArray shared;
+  QString error;
+  if (Sharing)
+    for (const auto &other : Projects)
+      if (other.Id != project.Id)
+        for (const auto &object : other.Objects) {
+          bool match = false;
+          for (const auto &own : project.Objects)
+            if (own.Sha256 == object.Sha256)
+              match = true;
+          if (!match)
+            continue;
+          QJsonArray records;
+          if (!MemoryStore::read(other, object.Id, records, error)) {
+            emit notice(error);
+            continue;
+          }
+          for (const auto &record : records) {
+            auto entry = record.toObject();
+            entry["sha256"] = object.Sha256;
+            entry["sourceProject"] = other.Name;
+            shared.append(entry);
+          }
+        }
+  return shared;
+}
+bool HarnessController::sendRequest(const QString &objectId) {
+  return submitRequest(objectId, "queue");
+}
+bool HarnessController::beginRequest(const SessionKey &session,
+                                     const QString &prompt,
+                                     const QString &objectId, bool goalRound,
+                                     const QJsonObject &input) {
+  const auto *project = findProject(session.ProjectId);
+  const auto *existing = Runtimes.value(session);
+  if (!project || WritingProjects.contains(session.ProjectId) ||
+      (existing && (existing->running() || existing->reviewPending())))
+    return false;
+  if (!objectId.isEmpty() && !findObject(*project, objectId))
+    return false;
+  QString error, key;
+  if (!input.isEmpty() && !EvidenceStore::validateBindings(
+                              *project, input["context"].toArray(), error)) {
+    emit operationError(error);
+    return false;
+  }
+  if (!Profile.validate(error) || !readModelKey(key, error)) {
+    emit operationError(error);
+    return false;
+  }
+  const auto goalId = goalRound ? Goals.value(session).Id : QString{};
+  const auto messageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  auto conversation = Conversations.value(session);
+  auto messages = conversation["messages"].toArray();
+  if (!input.isEmpty()) {
+    const auto captured = ConversationInput::fromJson(input, error);
+    if (!captured) {
+      emit operationError(error);
+      return false;
+    }
+    messages.append(captured->message());
+    auto pending = conversation["pendingInputs"].toArray();
+    pending.removeFirst();
+    conversation["pendingInputs"] = pending;
+  }
+  if (goalRound && Goals.value(session).Rounds == 0)
+    messages.append(QJsonObject{
+        {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"role", "user"},
+        {"text", Goals.value(session).Objective},
+        {"status", "saved"},
+        {"objectId", ""},
+        {"goalId", goalId},
+        {"createdAt",
+         QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}});
+  messages.append(QJsonObject{
+      {"id", messageId},
+      {"role", "assistant"},
+      {"text", ""},
+      {"status", "running"},
+      {"objectId", objectId},
+      {"goalId", goalId},
+      {"goalRound", goalRound ? Goals.value(session).Rounds + 1 : 0},
+      {"createdAt",
+       QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}});
+  conversation["messages"] = messages;
+  if (!commitConversation(session, conversation))
+    return false;
+  auto *runtime = Runtimes.value(session);
+  if (!runtime) {
+    runtime = new ResearchRuntime(this);
+    Runtimes.insert(session, runtime);
+  }
+  runtime->disconnect(this);
+  connect(runtime, &ResearchRuntime::memorySource, this,
+          [this, session](const QJsonObject &source) {
+            queueMemory(session.ProjectId, source);
+          });
+  connect(runtime, &ResearchRuntime::artifactsChanged, this,
+          &HarnessController::reviewChanged);
+  connect(runtime, &ResearchRuntime::executionRow, this,
+          [this, session](const QString &runId, qsizetype index,
+                          const QJsonObject &record) {
+            if (session == activeSession())
+              emit executionRow(runId, index, record);
+          });
+  connect(runtime, &ResearchRuntime::changed, this, [this, session, goalId] {
+    if (!goalId.isEmpty())
+      goalRunChanged(session, goalId);
+    if (session == activeSession())
+      emit runChanged();
+  });
+  connect(runtime, &ResearchRuntime::textDelta, this,
+          [this, session, messageId](const QString &text) {
+            updateAnswer(session, messageId, text, "running", true);
+          });
+  connect(runtime, &ResearchRuntime::steeringApplied, this,
+          [this, session](const QString &inputId) {
+            auto value = Conversations.value(session);
+            auto messages = value["messages"].toArray();
+            for (qsizetype i = 0; i < messages.size(); ++i) {
+              auto message = messages[i].toObject();
+              if (message["id"] == inputId) {
+                message["status"] = "saved";
+                messages[i] = message;
+              }
+            }
+            value["messages"] = messages;
+            commitConversation(session, value);
+          });
+  connect(runtime, &ResearchRuntime::finished, this,
+          [this, runtime, session, messageId,
+           goalId](const QString &text, const QString &error, bool cancelled) {
+            auto current = Conversations.value(session);
+            auto pendingMessages = current["messages"].toArray();
+            for (qsizetype i = 0; i < pendingMessages.size(); ++i) {
+              auto message = pendingMessages[i].toObject();
+              if (message["status"] == "pending") {
+                message["status"] = "interrupted";
+                pendingMessages[i] = message;
+              }
+            }
+            current["messages"] = pendingMessages;
+            commitConversation(session, current);
+            QString display = text;
+            if (!error.isEmpty()) {
+              const auto conversation = Conversations.value(session);
+              if (display.isEmpty())
+                for (const auto &entry : conversation["messages"].toArray())
+                  if (entry.toObject()["id"] == messageId)
+                    display = entry.toObject()["text"].toString();
+              display += "\n\n" + error;
+            }
+            const auto reviewError = runtime->reviewError();
+            const auto interruption = error.isEmpty() ? reviewError : error;
+            updateAnswer(session, messageId, display, runtime->resultStatus(),
+                         false);
+            QString storageError;
+            if (const auto *target = findProject(session.ProjectId))
+              if (!ProjectStore::saveConversation(*target,
+                                                  Conversations.value(session),
+                                                  storageError, session.Id))
+                emit operationError(storageError);
+            DirtyRuns.remove(session);
+            if (cancelled || !interruption.isEmpty())
+              setQueuePaused(session, true);
+            emit workspaceChanged();
+            if (session == activeSession())
+              emit runChanged();
+            if (session.ProjectId == ActiveId)
+              refreshFiles();
+            if (!goalId.isEmpty())
+              goalRunFinished(session, goalId, interruption, cancelled);
+            emit runFinished(session.ProjectId, text, error, cancelled,
+                             reviewError);
+            scheduleMemory();
+            if (!cancelled && interruption.isEmpty())
+              QTimer::singleShot(
+                  0, this, [this, session] { dispatchQueuedInput(session); });
+          });
+  const auto shared = sharedMemoryFor(*project);
+  ResearchRunOptions options;
+  options.SessionId = session.Id;
+  options.OutputSchema = HeadlessOutputSchema;
+  options.UseAnalysisRole = UseAnalysisRole;
+  options.EagerTools = EagerTools;
+  options.ReviewAllGaps = ReviewAllGaps;
+  options.UserPrompt = goalRound ? Goals.value(session).Objective
+                                 : input["text"].toString(prompt);
+  options.UseMemory = UseMemory;
+  options.GenerateMemory = GenerateMemory;
+  options.GuiAttachment = WorkbenchAttachment;
+  options.WorkerPath = resolveWorker();
+  options.ImportObject = objectImportFor(session);
+  if (goalRound) {
+    const auto &goal = Goals[session];
+    options.Budget = GoalBudgets.value(session);
+    options.Goal = {{"id", goal.Id},
+                    {"objective", goal.Objective},
+                    {"summary", goal.Summary},
+                    {"nextStep", goal.NextStep},
+                    {"round", goal.Rounds + 1}};
+  }
+  foregroundStarted();
+  if (!runtime->start(*project, Profile, key, resolveMcp(), prompt, objectId,
+                      shared, error, options)) {
+    updateAnswer(session, messageId, error, "failed", false);
+    emit operationError(error);
+    return false;
+  }
+  conversation = Conversations.value(session);
+  messages = conversation["messages"].toArray();
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    auto message = messages[i].toObject();
+    if (message["id"] == messageId) {
+      message["runId"] = runtime->runId();
+      messages[i] = message;
+    }
+  }
+  conversation["messages"] = messages;
+  if (!commitConversation(session, conversation)) {
+    runtime->cancel();
+    return false;
+  }
+  emit workspaceChanged();
+  if (session == activeSession()) {
+    emit messagesChanged();
+    emit runChanged();
+  }
+  return true;
+}
+void HarnessController::updateAnswer(const SessionKey &session,
+                                     const QString &messageId,
+                                     const QString &text, const QString &status,
+                                     bool append) {
+  auto conversation = Conversations.value(session);
+  auto messages = conversation["messages"].toArray();
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    auto message = messages[i].toObject();
+    if (message["id"] != messageId)
+      continue;
+    message["text"] = append ? message["text"].toString() + text : text;
+    message["status"] = status;
+    messages[i] = message;
+    break;
+  }
+  conversation["messages"] = messages;
+  Conversations[session] = conversation;
+  if (session == activeSession()) {
+    if (!StreamTimer.isActive())
+      StreamTimer.start();
+  }
+  DirtyRuns.insert(session);
+  if (!RunSaveTimer.isActive())
+    RunSaveTimer.start();
+}
+void HarnessController::cancelRun() {
+  setQueuePaused(activeSession(), true);
+  pauseSessionGoal(activeSession());
+  if (auto *runtime = Runtimes.value(activeSession()))
+    runtime->cancel();
+}
+} // namespace neverd::harness

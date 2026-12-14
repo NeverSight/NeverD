@@ -1,0 +1,27 @@
+//===- GoalState.h - Persisted project objective ----------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Goal progress is independent of a single model turn and its context usage.
+//===----------------------------------------------------------------------===//
+#ifndef NEVERD_TOOLS_HARNESS_PROJECT_GOALSTATE_H
+#define NEVERD_TOOLS_HARNESS_PROJECT_GOALSTATE_H
+#include "ProjectStore.h"
+
+namespace neverd::harness {
+struct GoalState {
+  QString Id, Objective, Status = "none", Summary, NextStep, Evidence, Error;
+  QString CreatedAt, UpdatedAt;
+  qint64 TokenBudget = 0, UsedTokens = 0, PendingTokens = 0;
+  int Rounds = 0, RoundLimit = 0;
+  bool Estimated = false;
+  QJsonObject toJson() const;
+  bool save(const Project &project, QString &error,
+            const QString &sessionId = {});
+  static bool load(const Project &project, GoalState &goal, QString &error,
+                   const QString &sessionId = {});
+};
+} // namespace neverd::harness
+#endif // NEVERD_TOOLS_HARNESS_PROJECT_GOALSTATE_H

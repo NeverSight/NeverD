@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
+<!-- i18n-source: 01afa414a1dbd25c2d6a5da72ca013dfa04b9edf8b3c4d8a7db917a589afa08f -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -29,7 +29,7 @@
 | [MIPS 解析](mips.md) | MIPS32/64 ELF プロファイル、遅延スロット、整数 ABI、検証、TP-Link ファームウェアの例 |
 | [テスト](testing.md) | テストスイート、生成 fixture、Unicorn ラウンドトリップ、増分コマンド |
 | [デスクトップワークベンチ](gui.md) | 従来の逆アセンブラ風レイアウト、独立ワーカー、プロジェクトデータベース、多言語対応、MCP 接続 |
-| [NeverD Agent](../../tools/neverd-agent/README.md) | プロジェクト会話、モデルプロトコル、解析の委任、移植可能なメモリと GUI チャットプラグイン |
+| [NeverD Harness](../../tools/neverd-harness/README.md) | プロジェクト会話、モデルプロトコル、解析の委任、移植可能なメモリと GUI チャットプラグイン |
 | [解析イメージのセクション](analysis-sections.md) | C ABI、ワーカー、CLI、ワークベンチによるコードとデータの追加、ネイティブ表示とプロジェクトへの保存 |
 | [ライブラリ認識](library-recognition.md) | 証拠に基づく STL、ATL/MFC、COM、libc の識別、プロファイル、元に戻せる C コードの折りたたみ |
 | [デスクトップ検証記録](gui-qualification.md) | GUI の実測証拠、パッケージの境界、残るプラットフォーム検証 |

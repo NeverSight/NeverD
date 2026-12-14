@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | الاستخدام | سطر الأوامر | تطبيق Qt |
 | --- | --- | --- |
 | تحليل ملف ثنائي | `neverd` | `neverd-qt` |
-| العمل مع مشاريع Agent | `neverd-agent` | `neverd-agent-qt` |
+| العمل مع مشاريع Harness | `neverd-harness` | `neverd-harness-qt` |
 
-تضيف Windows الامتداد `.exe` إلى كل اسم. وعلى macOS افتح `bin/neverd-qt.app` أو `bin/neverd-agent-qt.app` في مجلد البناء؛ وفي الحزمتين الجاهزتين `NeverD.app` و`NeverD Agent.app` يكون العامل داخل الحزمة، ويبقى أمرا CLI في `bin/`. وتُوزَّع على Windows حزمة ZIP وعلى Linux أرشيف tar.xz، وتوفّر Debian وUbuntu أيضًا حزمة `.deb` اختيارية، وتوفّر Arch Linux حزمة `.pkg.tar.zst` أصلية. وعلى Linux شغّل `build-gui/bin/neverd-qt FILE` أو استخدم مدخل سطح المكتب المثبّت.
+تضيف Windows الامتداد `.exe` إلى كل اسم. وعلى macOS افتح `bin/neverd-qt.app` أو `bin/neverd-harness-qt.app` في مجلد البناء؛ وفي الحزمتين الجاهزتين `NeverD.app` و`NeverD Harness.app` يكون العامل داخل الحزمة، ويبقى أمرا CLI في `bin/`. وتُوزَّع على Windows حزمة ZIP وعلى Linux أرشيف tar.xz، وتوفّر Debian وUbuntu أيضًا حزمة `.deb` اختيارية، وتوفّر Arch Linux حزمة `.pkg.tar.zst` أصلية. وعلى Linux شغّل `build-gui/bin/neverd-qt FILE` أو استخدم مدخل سطح المكتب المثبّت.
 
 يتطلب البناء C++20 وCMake 3.24+ وQt 6.12+ (الوحدات Core وGui وWidgets وNetwork وSvg وSql مع مشغّل SQLite الخاص بها وConcurrent وLinguistTools، إضافة إلى ترويستي GuiPrivate وWidgetsPrivate) وPython 3.10+ للاختبارات ومهايئ MCP. وينزّل أول إعداد nlohmann/json 3.11.3 وKDDockWidgets 2.4.1 مع التحقق من بصمات SHA-256 المثبّتة. وتثبّت CI المكتبية Qt 6.12.0؛ وللاطلاع على تصحيحات الأمان المطلوبة راجع [دليل التحزيم](../../tools/neverd-qt/PACKAGING.md#qt-baseline)، ووزّع إصدار Qt نفسه الذي جُمّعت به الترويسات الخاصة. وعلى Windows اضبط `NEVERD_ENGINE_LIBRARY` على DLL وقت التشغيل و`NEVERD_ENGINE_IMPLIB` على مكتبة الاستيراد `.lib` الخاصة بها. ويمكن بناء العامل وحده دون Qt عبر `NEVERD_BUILD_WORKER=ON` أو بإعداد `tools/neverd-worker` بصورة مستقلة.
 

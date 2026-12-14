@@ -46,7 +46,7 @@ jobs:
           echo "$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}/bin" >> "$GITHUB_PATH"
           if [ '${{ runner.os }}' = Linux ]; then
             sudo apt-get update
-            # libsecret-1-dev: NeverD Agent keeps model credentials in the
+            # libsecret-1-dev: NeverD Harness keeps model credentials in the
             # desktop keyring.
             sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
               libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
@@ -89,7 +89,7 @@ jobs:
             -DNEVERD_ENGINE_LIBRARY="$GITHUB_WORKSPACE/build-fixture/bin/${{ matrix.library }}" \
             -DNEVERD_ENGINE_IMPLIB="$GITHUB_WORKSPACE/build-fixture/bin/neverd_fixture.lib" \
             -DNEVERD_GUI_CI_DIAGNOSTICS=${{ runner.os != 'Linux' && 'ON' || 'OFF' }} \
-            -DNEVERD_BUILD_AGENT=ON \
+            -DNEVERD_BUILD_HARNESS=ON \
             -DNEVERD_WORKER_REAL_ENGINE_TESTS=OFF
           python scripts/build.py build-gui --parallel 3
           cp "build-fixture/bin/${{ matrix.library }}" build-gui/bin/
@@ -157,9 +157,9 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python scripts/check_gui_i18n.py --check-sources
-          python scripts/check_agent_i18n.py --check-sources
-          python scripts/check_agent_qml_text.py
-          python -m unittest scripts.tests.test_check_agent_qml_text -v
+          python scripts/check_harness_i18n.py --check-sources
+          python scripts/check_harness_qml_text.py
+          python -m unittest scripts.tests.test_check_harness_qml_text -v
           python scripts/check_gui_icons.py
           python -m unittest discover -s tools/neverd-qt/benchmarks/tests -p test_startup_bench.py -v
           if [ '${{ runner.os }}' != Linux ]; then

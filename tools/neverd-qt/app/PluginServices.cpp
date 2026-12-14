@@ -30,7 +30,7 @@ namespace neverd::gui {
 namespace {
 constexpr auto InstalledPluginsKey = "guiPlugins/installed";
 constexpr auto EnabledPluginsKey = "guiPlugins/enabled";
-constexpr auto AgentPluginId = "neverd.agent-ui";
+constexpr auto HarnessPluginId = "neverd.harness-ui";
 
 QString pluginKey(const char *Group, const QString &Id) {
   return QLatin1String(Group) + QLatin1Char('/') + Id;
@@ -149,7 +149,7 @@ void PluginServices::savePlugin(const QString &Id) {
                  2);
 }
 
-void PluginServices::restorePlugins(const QString &BundledAgentManifest) {
+void PluginServices::restorePlugins(const QString &BundledHarnessManifest) {
   if (PluginsRestored)
     return;
   QSettings Settings;
@@ -157,15 +157,31 @@ void PluginServices::restorePlugins(const QString &BundledAgentManifest) {
   const auto Ids = Settings.childKeys();
   Settings.endGroup();
   std::vector<neverd::plugin::InstallationRecord> Records, Bundled;
-  const auto AgentId = QString::fromLatin1(AgentPluginId);
+  const auto HarnessId = QString::fromLatin1(HarnessPluginId);
+  const auto oldId = QStringLiteral("neverd.agent-ui");
+  if (!BundledHarnessManifest.isEmpty()) {
+    // Keep an explicit disablement and the floating panel's placement.
+    const auto inherit = [&](const QString &key, const QString &oldKey) {
+      if (!Settings.contains(key) && Settings.contains(oldKey))
+        Settings.setValue(key, Settings.value(oldKey));
+    };
+    inherit(pluginKey(EnabledPluginsKey, HarnessId),
+            pluginKey(EnabledPluginsKey, oldId));
+    const QString oldGroup = QStringLiteral("guiPlugins/neverd.agent-ui/");
+    Settings.beginGroup(oldGroup);
+    const auto keys = Settings.childKeys();
+    Settings.endGroup();
+    for (const auto &key : keys)
+      inherit(QStringLiteral("guiPlugins/neverd.harness-ui/") + key, oldGroup + key);
+  }
   const auto enabled = [&](const QString &Id) {
     return Settings.value(pluginKey(EnabledPluginsKey, Id), true).toBool();
   };
-  if (!BundledAgentManifest.isEmpty())
+  if (!BundledHarnessManifest.isEmpty())
     Bundled.push_back(
-        {AgentPluginId, manifestPath(BundledAgentManifest), enabled(AgentId)});
+        {HarnessPluginId, manifestPath(BundledHarnessManifest), enabled(HarnessId)});
   for (const auto &Id : Ids) {
-    if (!BundledAgentManifest.isEmpty() && Id == AgentId)
+    if (!BundledHarnessManifest.isEmpty() && (Id == HarnessId || Id == oldId))
       continue;
     Records.push_back(
         {Id.toStdString(),

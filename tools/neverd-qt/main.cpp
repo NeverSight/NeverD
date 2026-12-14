@@ -46,10 +46,10 @@
 using namespace neverd::gui;
 
 namespace {
-QString bundledAgentManifest([[maybe_unused]] const QDir &ProgramDirectory) {
-#ifdef NEVERD_GUI_BUNDLES_AGENT
+QString bundledHarnessManifest([[maybe_unused]] const QDir &ProgramDirectory) {
+#ifdef NEVERD_GUI_BUNDLES_HARNESS
   return QDir::cleanPath(ProgramDirectory.absoluteFilePath(
-      QStringLiteral(NEVERD_BUNDLED_AGENT_PACKAGE_DIR "/plugin.json")));
+      QStringLiteral(NEVERD_BUNDLED_HARNESS_PACKAGE_DIR "/plugin.json")));
 #endif
   return {};
 }
@@ -377,8 +377,8 @@ int main(int argc, char **argv) {
   if (startupMetrics)
     startupMetrics->record("services_created_ms");
 
-  const auto agentManifest = bundledAgentManifest(programDirectory);
-  MainWindow window(session, mcp, broker, agentManifest);
+  const auto harnessManifest = bundledHarnessManifest(programDirectory);
+  MainWindow window(session, mcp, broker, harnessManifest);
   for (const auto &path : parser.values(QStringLiteral("process-plugin"))) {
     QString error;
     if (!window.analysisPlugins()->installPlugin(
@@ -470,7 +470,7 @@ int main(int argc, char **argv) {
         parser.isSet(QStringLiteral("capture"))
             ? parser.value(QStringLiteral("capture-delay")).toInt() + 1000
             : SmokeDelayMs,
-        &app, [&window, &session, &agentManifest] {
+        &app, [&window, &session, &harnessManifest] {
           auto *functions =
               window.findChild<QWidget *>(QStringLiteral("functionsList"));
           if (!functions || !functions->isVisible() ||
@@ -479,10 +479,10 @@ int main(int argc, char **argv) {
             QCoreApplication::exit(3);
             return;
           }
-          if (!agentManifest.isEmpty() &&
+          if (!harnessManifest.isEmpty() &&
               !session.pluginServices().jobs().catalog().component(
-                  "neverd.agent-ui")) {
-            qCritical("The bundled NeverD Agent plugin did not activate.");
+                  "neverd.harness-ui")) {
+            qCritical("The bundled NeverD Harness plugin did not activate.");
             QCoreApplication::exit(4);
             return;
           }

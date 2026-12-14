@@ -48,7 +48,7 @@ class AnalysisPlugins final : public QWidget {
 public:
   AnalysisPlugins(Session &session, ActionRegistry &actions,
                   QWidget *parent = nullptr,
-                  const QString &bundledAgentManifest = {},
+                  const QString &bundledHarnessManifest = {},
                   GuiPluginUiHost *nativeUi = nullptr);
   PluginJobs &jobs() { return jobs_; }
   /// Register a manifest and remember it for subsequent workbench launches.

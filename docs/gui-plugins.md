@@ -107,11 +107,11 @@ component requires the workbench.
   the workbench before replacing a loaded module binary.
 
 The desktop distribution supplies the
-[NeverD Agent floating chat plugin](../tools/neverd-agent/README.md#chat-in-neverd-gui).
+[NeverD Harness floating chat plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui).
 On Windows and Linux, find its module and `plugin.json` in
-`bin/plugins/neverd-agent-ui/`. The workbench resolves `plugins/` from the
+`bin/plugins/neverd-harness-ui/`. The workbench resolves `plugins/` from the
 executable's directory. On macOS, find the package in
-`Contents/PlugIns/neverd-agent-ui/` inside the workbench bundle.
+`Contents/PlugIns/neverd-harness-ui/` inside the workbench bundle.
 The workbench registers its manifest from the current installation and enables
 it on first use. The plugin manager shows it as bundled and keeps changes to
 its enabled setting across launches and upgrades. For users who imported an

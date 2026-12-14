@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | 用途 | 命令行 | Qt 应用 |
 | --- | --- | --- |
 | 分析二进制文件 | `neverd` | `neverd-qt` |
-| 处理 Agent 项目 | `neverd-agent` | `neverd-agent-qt` |
+| 处理 Harness 项目 | `neverd-harness` | `neverd-harness-qt` |
 
-在 Windows 上，每个名称都带 `.exe`。在 macOS 上，请打开构建目录中的 `bin/neverd-qt.app` 或 `bin/neverd-agent-qt.app`；打包后的 `NeverD.app` 和 `NeverD Agent.app` 把工作进程放在应用包内，两个 CLI 命令位于 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 压缩包，Debian 和 Ubuntu 另有可选的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，运行 `build-gui/bin/neverd-qt FILE`，或使用已安装的桌面入口。
+在 Windows 上，每个名称都带 `.exe`。在 macOS 上，请打开构建目录中的 `bin/neverd-qt.app` 或 `bin/neverd-harness-qt.app`；打包后的 `NeverD.app` 和 `NeverD Harness.app` 把工作进程放在应用包内，两个 CLI 命令位于 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 压缩包，Debian 和 Ubuntu 另有可选的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，运行 `build-gui/bin/neverd-qt FILE`，或使用已安装的桌面入口。
 
 构建需要 C++20、CMake 3.24+、Qt 6.12+（Core、Gui、Widgets、Network、Svg、带 SQLite 驱动的 Sql、Concurrent 和 LinguistTools，外加 GuiPrivate 与 WidgetsPrivate 头文件），测试和 MCP 适配器还需要 Python 3.10+。首次配置时会按固定的 SHA-256 摘要下载 nlohmann/json 3.11.3 和 KDDockWidgets 2.4.1。桌面 CI 固定使用 Qt 6.12.0；所需的安全补丁见[打包指南](../../tools/neverd-qt/PACKAGING.md#qt-baseline)，发布时须附带编译私有头文件所用的那个 Qt 构建。在 Windows 上，请把 `NEVERD_ENGINE_LIBRARY` 设为运行时 DLL，把 `NEVERD_ENGINE_IMPLIB` 设为对应的导入库 `.lib`。也可以不依赖 Qt 单独构建工作进程：使用 `NEVERD_BUILD_WORKER=ON`，或单独配置 `tools/neverd-worker`。
 

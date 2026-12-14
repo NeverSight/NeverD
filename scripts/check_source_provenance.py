@@ -296,7 +296,7 @@ class Allowance:
 
 ALLOWED: tuple[Allowance, ...] = (
     Allowance(
-        path="tools/neverd-agent/tests/MemoryTests.cpp",
+        path="tools/neverd-harness/tests/MemoryTests.cpp",
         rule="private-path",
         reason=(
             "Synthetic Windows and Unix home paths test memory redaction, "

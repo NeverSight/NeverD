@@ -1,6 +1,6 @@
 **Langues**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: b1f5bce783be882457c7f732548a75901aeb5239f9251bda62de3a15225e68b2 -->
+<!-- i18n-source: 01afa414a1dbd25c2d6a5da72ca013dfa04b9edf8b3c4d8a7db917a589afa08f -->
 
 [← Projet NeverD](project.md)
 
@@ -29,7 +29,7 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | [Analyse MIPS](mips.md) | Profils ELF MIPS32/64, delay slots, ABI entier, validation et exemple de firmware TP-Link |
 | [Tests](testing.md) | Suites, fixtures générées, allers-retours Unicorn et commandes incrémentales |
 | [Atelier de bureau](gui.md) | Disposition de désassembleur classique, worker séparé, bases de projet, localisation et connexions MCP |
-| [NeverD Agent](../../tools/neverd-agent/README.md) | Conversations par projet, protocoles de modèles, analyse déléguée, mémoire portable et plugin de discussion graphique |
+| [NeverD Harness](../../tools/neverd-harness/README.md) | Conversations par projet, protocoles de modèles, analyse déléguée, mémoire portable et plugin de discussion graphique |
 | [Sections de l’image d’analyse](analysis-sections.md) | Ajout de code et de données matérialisés via l’ABI C, le worker, la CLI et l’atelier ; vues natives et persistance du projet |
 | [Reconnaissance des bibliothèques](library-recognition.md) | Identités STL, ATL/MFC, COM et libc étayées, profils et repliage réversible du code C |
 | [Validation du bureau](gui-qualification.md) | Mesures GUI, limites du packaging et validations de plateforme restantes |

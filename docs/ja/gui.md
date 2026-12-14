@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | 用途 | コマンドライン | Qt アプリケーション |
 | --- | --- | --- |
 | バイナリを解析する | `neverd` | `neverd-qt` |
-| Agent プロジェクトを扱う | `neverd-agent` | `neverd-agent-qt` |
+| Harness プロジェクトを扱う | `neverd-harness` | `neverd-harness-qt` |
 
-Windows では各名前に `.exe` が付きます。macOS ではビルドディレクトリの `bin/neverd-qt.app` または `bin/neverd-agent-qt.app` を開きます。パッケージ化された `NeverD.app` と `NeverD Agent.app` はワーカーをバンドル内に持ち、2 つの CLI コマンドは `bin/` に置かれます。Windows には ZIP、Linux には tar.xz アーカイブを提供し、Debian と Ubuntu にはオプションの `.deb`、Arch Linux にはネイティブの `.pkg.tar.zst` もあります。Linux では `build-gui/bin/neverd-qt FILE` を実行するか、インストールされたデスクトップエントリを使います。
+Windows では各名前に `.exe` が付きます。macOS ではビルドディレクトリの `bin/neverd-qt.app` または `bin/neverd-harness-qt.app` を開きます。パッケージ化された `NeverD.app` と `NeverD Harness.app` はワーカーをバンドル内に持ち、2 つの CLI コマンドは `bin/` に置かれます。Windows には ZIP、Linux には tar.xz アーカイブを提供し、Debian と Ubuntu にはオプションの `.deb`、Arch Linux にはネイティブの `.pkg.tar.zst` もあります。Linux では `build-gui/bin/neverd-qt FILE` を実行するか、インストールされたデスクトップエントリを使います。
 
 ビルドには C++20、CMake 3.24 以降、Qt 6.12 以降（Core、Gui、Widgets、Network、Svg、SQLite ドライバー付きの Sql、Concurrent、LinguistTools、および GuiPrivate と WidgetsPrivate のヘッダー）が必要で、テストと MCP アダプターには Python 3.10 以降も必要です。初回の構成では、固定した SHA-256 ダイジェストに照らして nlohmann/json 3.11.3 と KDDockWidgets 2.4.1 をダウンロードします。デスクトップ CI は Qt 6.12.0 に固定されています。必要なセキュリティパッチは[パッケージングガイド](../../tools/neverd-qt/PACKAGING.md#qt-baseline)を参照してください。配布物には、プライベートヘッダーのコンパイルに使った Qt ビルドそのものを同梱します。Windows では `NEVERD_ENGINE_LIBRARY` にランタイム DLL、`NEVERD_ENGINE_IMPLIB` にそのインポート `.lib` を設定します。ワーカーだけを Qt なしでビルドすることもでき、`NEVERD_BUILD_WORKER=ON` を使うか、`tools/neverd-worker` を単体で構成します。
 

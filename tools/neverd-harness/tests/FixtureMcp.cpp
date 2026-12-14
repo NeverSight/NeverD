@@ -1,0 +1,331 @@
+//===- FixtureMcp.cpp - Disposable snapshot transport fixture -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QtEndian>
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+namespace {
+int nativeFixture(QFile &input, QFile &output) {
+  auto send = [&](QJsonObject value) {
+    const auto bytes = QJsonDocument(value).toJson(QJsonDocument::Compact);
+    QByteArray frame(4, '\0');
+    qToBigEndian<quint32>(bytes.size(), frame.data());
+    output.write(frame + bytes);
+    output.flush();
+  };
+  send({{"type", "hello"},
+        {"protocol_major", 1},
+        {"capabilities",
+         QJsonArray{"annotation_set", "history", "save", "resolve"}}});
+  QString path, mode, hash;
+  bool saved = false;
+  while (!input.atEnd()) {
+    const auto header = input.read(4);
+    if (header.size() != 4)
+      return 0;
+    const auto size = qFromBigEndian<quint32>(header.constData());
+    QByteArray body;
+    while (body.size() < size) {
+      const auto part = input.read(size - body.size());
+      if (part.isEmpty())
+        return 0;
+      body += part;
+    }
+    const auto request = QJsonDocument::fromJson(body).object();
+    const auto operation = request["operation"].toString();
+    QJsonObject result{{"type", "response"},
+                       {"protocol_major", 1},
+                       {"request_id", request["request_id"]},
+                       {"revision", "1"},
+                       {"project_id", "fixture"},
+                       {"status", "ok"}};
+    QJsonObject payload;
+    if (operation == "open") {
+      auto progress = result;
+      progress["status"] = "progress";
+      send(progress);
+      path = request["payload"].toObject()["path"].toString();
+      QFile file(path);
+      file.open(QIODevice::ReadOnly);
+      const auto bytes = file.readAll();
+      mode = QString::fromUtf8(bytes);
+      hash = QString::fromLatin1(
+          QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+      payload = {{"sha256", hash}};
+    } else if (operation == "resolve")
+      payload = {{"address", "0x1000"}, {"name", "Fixture"}, {"comment", ""}};
+    else if (operation == "history") {
+      if (saved) {
+        result["status"] = "error";
+        result["error"] = QJsonObject{{"message", "Injected receipt failure"}};
+      } else
+        payload = {{"source_sha256", hash},
+                   {"cursor", 0},
+                   {"total", 0},
+                   {"available", true}};
+    } else if (operation == "annotation_set") {
+      QFile marker(path + ".accepted");
+      marker.open(QIODevice::Append);
+      marker.write("accepted\n");
+      marker.close();
+      if (mode == "lost_write")
+        return 0;
+    } else if (operation == "save") {
+      saved = true;
+      payload = {{"saved", true}};
+    }
+    result["payload"] = payload;
+    send(result);
+  }
+  return 0;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  QCoreApplication app(argc, argv);
+#ifdef Q_OS_WIN
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+#endif
+  QFile input, output;
+  input.open(stdin, QIODevice::ReadOnly | QIODevice::Unbuffered);
+  output.open(stdout, QIODevice::WriteOnly | QIODevice::Unbuffered);
+  if (!app.arguments().contains("--file"))
+    return nativeFixture(input, output);
+  const QString content = QString(600000, QChar(0x7ed3)) + " snapshot end";
+  bool created = false;
+  while (!input.atEnd()) {
+    const auto request = QJsonDocument::fromJson(input.readLine()).object();
+    if (!request.contains("id"))
+      continue;
+    const auto method = request["method"].toString();
+    QJsonObject result;
+    if (method == "initialize")
+      result = {{"protocolVersion", "2025-06-18"}};
+    else if (method == "tools/list") {
+      QJsonArray tools;
+      const bool sourceOnly =
+          app.arguments().value(app.arguments().indexOf("--file") + 1)
+              .endsWith("source-only.bin");
+      for (const auto *name :
+           {"read_cfg", "read_file_bytes", "read_decompilation", "list_xrefs",
+            "list_imports", "find_string_references", "list_call_tree"}) {
+        QJsonObject tool{{"name", name},
+                         {"annotations", QJsonObject{{"readOnlyHint", true}}}};
+        if (sourceOnly && tool["name"] == "read_decompilation") {
+          const QJsonObject representation{{"type", "string"},
+                                           {"enum", QJsonArray{"source", "c"}}};
+          tool["inputSchema"] =
+              QJsonObject{{"type", "object"},
+                          {"properties", QJsonObject{{"representation", representation}}}};
+        }
+        tools.append(tool);
+      }
+      result = {{"tools", tools}};
+    } else if (method == "tools/call" &&
+               request["params"].toObject()["name"] == "read_file_bytes") {
+      const auto args = request["params"].toObject()["arguments"].toObject();
+      QFile object(
+          app.arguments().value(app.arguments().indexOf("--file") + 1));
+      bool ok;
+      auto offset = args["file_offset"].toString().toLongLong(&ok, 16);
+      if (!ok || !object.open(QIODevice::ReadOnly) || !object.seek(offset))
+        return 2;
+      const auto data = object.read(args["size"].toInt());
+      const auto text =
+          QJsonDocument(QJsonObject{{"data", QString::fromLatin1(data.toHex())},
+                                    {"revision", "1"}})
+              .toJson(QJsonDocument::Compact);
+      result = {{"content",
+                 QJsonArray{QJsonObject{{"type", "text"},
+                                        {"text", QString::fromUtf8(text)}}}}};
+    } else if (method == "tools/call" &&
+               request["params"].toObject()["name"] == "read_decompilation") {
+      const auto args = request["params"].toObject()["arguments"].toObject();
+      const auto requested = args["address"].toString();
+      const auto inputPath =
+          app.arguments().value(app.arguments().indexOf("--file") + 1);
+      const bool countReads = inputPath.endsWith("source-count.bin");
+      if (countReads) {
+        QFile reads(inputPath + ".reads");
+        if (!reads.open(QIODevice::WriteOnly | QIODevice::Append) ||
+            reads.write("read\n") != 5)
+          return 7;
+      }
+      const bool brief = requested == "brief_fixture" || requested == "0x1100";
+      const int prelude = countReads && brief ? 2 : 0;
+      const auto body = QString("int transform(int x) {\n") +
+                        QString("  /* implementation */\n")
+                            .repeated(requested == "brief_fixture" ? 0 : 12) +
+                        "  return x + 37;\n}";
+      const auto address = requested.startsWith("0x")     ? requested
+                           : requested == "stale_fixture" ? "0x2000"
+                                                          : "0x1000";
+      if ((requested == "0x1100" || requested == "0x3000") &&
+          args["expected_revision"] != "function-r1")
+        return 5;
+      const auto header =
+          QJsonDocument(
+              QJsonObject{
+                  {"address", address},
+                  {"revision",
+                   requested == "0x3000" ? "function-r2" : "function-r1"},
+                  {"representation", "c"},
+                  {"offset", prelude},
+                  {"prelude_lines", prelude},
+                  {"total_lines", brief ? prelude + body.count('\n') + 1 : 56},
+                  {"next_offset", brief ? QJsonValue() : QJsonValue(50)},
+                  {"complete", brief}})
+              .toJson(QJsonDocument::Compact);
+      const auto text = QString::fromUtf8(header) + '\n' + body;
+      result = {{"content",
+                 QJsonArray{QJsonObject{{"type", "text"}, {"text", text}}}}};
+    } else if (method == "tools/call" && request["params"].toObject()["name"] ==
+                                             "find_string_references") {
+      const auto args = request["params"].toObject()["arguments"].toObject();
+      const auto filter = args["filter"].toString();
+      if ((filter == "trace" || filter == "missing" || filter == "stale") &&
+          args["expected_revision"] != "strings-r1")
+        return 4;
+      QJsonArray rows;
+      if (filter != "missing")
+        rows.append(QJsonArray{"0x1020", "fixture", "offset", "TRACE_MODE",
+                               QJsonValue(), "0x1000"});
+      if (filter == "anchors")
+        rows.append(QJsonArray{"0x1110", "display", "offset", "TRACE_MODE",
+                               QJsonValue(), "0x1100"});
+      const bool hasMore = filter == "trace";
+      if (hasMore)
+        rows.append(QJsonArray{"0x1030", "fixture", "offset", "trace help",
+                               QJsonValue(), "0x1000"});
+      const auto text =
+          QJsonDocument(
+              QJsonObject{
+                  {"revision", filter == "anchors" ? "function-r1"
+                               : filter == "stale" ? "strings-r2"
+                                                   : "strings-r1"},
+                  {"complete", !hasMore},
+                  {"total", rows.size() + int(hasMore)},
+                  {"offset", args["offset"].toInteger()},
+                  {"next_offset",
+                   hasMore ? QJsonValue(rows.size()) : QJsonValue()},
+                  {"columns", QJsonArray{"address", "function", "kind", "text",
+                                         "via", "function_address"}},
+                  {"rows", rows}})
+              .toJson(QJsonDocument::Compact);
+      result = {{"content",
+                 QJsonArray{QJsonObject{{"type", "text"},
+                                        {"text", QString::fromUtf8(text)}}}}};
+    } else if (method == "tools/call" &&
+               request["params"].toObject()["name"] == "list_imports") {
+      const auto args = request["params"].toObject()["arguments"].toObject();
+      const auto offset = args["offset"].toInteger();
+      const auto text = QJsonDocument(QJsonObject{{"revision", "imports-r1"},
+                                                  {"complete", true},
+                                                  {"total", 0},
+                                                  {"offset", offset},
+                                                  {"next_offset", QJsonValue()},
+                                                  {"modules", QJsonObject{}}})
+                            .toJson(QJsonDocument::Compact);
+      result = {{"content",
+                 QJsonArray{QJsonObject{{"type", "text"},
+                                        {"text", QString::fromUtf8(text)}}}}};
+    } else if (method == "tools/call" &&
+               request["params"].toObject()["name"] == "list_call_tree") {
+      const auto args = request["params"].toObject()["arguments"].toObject();
+      const auto entry = args["function"].toString();
+      if (args["max_depth"].toInt() != 1 ||
+          (entry != "0x1000" && entry != "0x1100"))
+        return 6;
+      const auto header = QJsonDocument(QJsonObject{{"revision", "function-r1"},
+                                                    {"direction", "callees"},
+                                                    {"complete", true}})
+                              .toJson(QJsonDocument::Compact);
+      result = {{"content", QJsonArray{QJsonObject{
+                                {"type", "text"},
+                                {"text", QString::fromUtf8(header) +
+                                             "\n  display (0x1100)"}}}}};
+    } else if (method == "tools/call" &&
+               request["params"].toObject()["name"] == "list_xrefs") {
+      const auto args = request["params"].toObject()["arguments"].toObject();
+      const auto address = args["address"].toString();
+      if (args["expected_revision"] != "function-r1" ||
+          args["direction"] != "to" ||
+          (address != "0x1000" && address != "0x1100" && address != "0x2000"))
+        return 3;
+      const auto revision = address == "0x2000" ? "function-r2" : "function-r1";
+      const auto text =
+          QJsonDocument(
+              QJsonObject{{"revision", revision},
+                          {"complete", true},
+                          {"columns", QJsonArray{"from", "kind", "location"}},
+                          {"rows", QJsonArray{QJsonValue(QJsonArray{
+                                       "0x1010", "call", "caller"})}}})
+              .toJson(QJsonDocument::Compact);
+      result = {{"content",
+                 QJsonArray{QJsonObject{{"type", "text"},
+                                        {"text", QString::fromUtf8(text)}}}}};
+    } else if (method == "tools/call") {
+      created = true;
+      result = {{"structuredContent",
+                 QJsonObject{{"resource_uri", "neverd://result/1"},
+                             {"revision", "r1"},
+                             {"total_characters", content.size()}}},
+                {"content", QJsonArray{QJsonObject{{"type", "resource_link"},
+                                                   {"uri", "neverd://result/1"},
+                                                   {"name", "snapshot"}}}}};
+    } else if (method == "resources/read") {
+      if (!created) {
+        output.write(
+            QJsonDocument(
+                QJsonObject{
+                    {"jsonrpc", "2.0"},
+                    {"id", request["id"]},
+                    {"error",
+                     QJsonObject{
+                         {"code", -32000},
+                         {"message",
+                          "Snapshot does not belong to this process."}}}})
+                .toJson(QJsonDocument::Compact) +
+            '\n');
+        output.flush();
+        continue;
+      }
+      const QUrlQuery query(
+          QUrl(request["params"].toObject()["uri"].toString()));
+      const auto offset = query.queryItemValue("offset").toLongLong();
+      const auto text = content.mid(offset, 32768);
+      const auto next = offset + text.size();
+      const QJsonObject page{{"offset", offset},
+                             {"total_characters", content.size()},
+                             {"revision", "r1"},
+                             {"text", text},
+                             {"complete", next == content.size()},
+                             {"next_offset", next}};
+      result = {{"contents",
+                 QJsonArray{QJsonObject{
+                     {"text", QString::fromUtf8(QJsonDocument(page).toJson(
+                                  QJsonDocument::Compact))}}}}};
+    }
+    output.write(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"},
+                                           {"id", request["id"]},
+                                           {"result", result}})
+                     .toJson(QJsonDocument::Compact) +
+                 '\n');
+    output.flush();
+  }
+  return 0;
+}

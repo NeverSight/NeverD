@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | Назначение | Командная строка | Приложение Qt |
 | --- | --- | --- |
 | Анализ двоичного файла | `neverd` | `neverd-qt` |
-| Работа с проектами Agent | `neverd-agent` | `neverd-agent-qt` |
+| Работа с проектами Harness | `neverd-harness` | `neverd-harness-qt` |
 
-В Windows к каждому имени добавляется `.exe`. В macOS откройте `bin/neverd-qt.app` или `bin/neverd-agent-qt.app` в каталоге сборки; готовые пакеты `NeverD.app` и `NeverD Agent.app` содержат рабочий процесс внутри бандла, а две команды CLI лежат в `bin/`. Для Windows выпускается ZIP, для Linux — архив tar.xz; для Debian и Ubuntu есть и необязательный `.deb`, для Arch Linux — нативный `.pkg.tar.zst`. В Linux запустите `build-gui/bin/neverd-qt FILE` или воспользуйтесь установленным ярлыком рабочего стола.
+В Windows к каждому имени добавляется `.exe`. В macOS откройте `bin/neverd-qt.app` или `bin/neverd-harness-qt.app` в каталоге сборки; готовые пакеты `NeverD.app` и `NeverD Harness.app` содержат рабочий процесс внутри бандла, а две команды CLI лежат в `bin/`. Для Windows выпускается ZIP, для Linux — архив tar.xz; для Debian и Ubuntu есть и необязательный `.deb`, для Arch Linux — нативный `.pkg.tar.zst`. В Linux запустите `build-gui/bin/neverd-qt FILE` или воспользуйтесь установленным ярлыком рабочего стола.
 
 Для сборки нужны C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql с драйвером SQLite, Concurrent и LinguistTools, а также заголовки GuiPrivate и WidgetsPrivate) и Python 3.10+ для тестов и адаптера MCP. При первой настройке загружаются nlohmann/json 3.11.3 и KDDockWidgets 2.4.1 с проверкой по закреплённым дайджестам SHA-256. CI настольной части закрепляет Qt 6.12.0; необходимые исправления безопасности см. в [руководстве по упаковке](../../tools/neverd-qt/PACKAGING.md#qt-baseline), и поставляйте ту же сборку Qt, которой компилировались закрытые заголовки. В Windows задайте `NEVERD_ENGINE_LIBRARY` — DLL времени выполнения, а `NEVERD_ENGINE_IMPLIB` — её библиотеку импорта `.lib`. Один только рабочий процесс собирается без Qt с `NEVERD_BUILD_WORKER=ON` или отдельной настройкой `tools/neverd-worker`.
 

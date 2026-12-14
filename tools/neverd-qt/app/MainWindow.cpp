@@ -611,7 +611,7 @@ protected:
 
 MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
                        GuiSessionBroker &broker,
-                       const QString &bundledAgentManifest)
+                       const QString &bundledHarnessManifest)
     : KDDockWidgets::QtWidgets::MainWindow(QStringLiteral("NeverDMainWindow")),
       session_(session), mcp_(mcp), broker_(broker), actions_(this) {
   instance_ = this;
@@ -637,7 +637,7 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
           navigate(*parsed);
       });
   plugins_ = new AnalysisPlugins(session_, actions_, nullptr,
-                                 bundledAgentManifest, pluginUi_);
+                                 bundledHarnessManifest, pluginUi_);
   plugins_->setSelectionProvider(
       [this, last = QJsonObject{}, epoch = quint64{}]() mutable {
         if (epoch != session_.epoch()) {
@@ -7006,7 +7006,7 @@ void MainWindow::toggleFocusMode() {
     functions->revealAddress(*function);
   focusSidebar_ =
       new FocusSidebar(*floating, *area, *functions, tr("Functions"));
-  // Plugin views, such as the Agent's Ask Agent button and conversation,
+  // Plugin views, such as the Harness's Ask Harness button and conversation,
   // stay with the person in the workspace that covers the workbench.
   pluginUi_->lendViews(*floating, [this,
                                    workspace = QPointer<QWidget>(floating),

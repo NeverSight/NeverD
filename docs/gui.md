@@ -43,17 +43,17 @@ ctest --test-dir build-gui --output-on-failure
 | Use | Command line | Qt application |
 | --- | --- | --- |
 | Analyze a binary | `neverd` | `neverd-qt` |
-| Work with Agent projects | `neverd-agent` | `neverd-agent-qt` |
+| Work with Harness projects | `neverd-harness` | `neverd-harness-qt` |
 
 Windows adds `.exe` to each name. The two CLI programs can be invoked from a
 terminal, script or another process.
-On macOS, open `bin/neverd-qt.app` or `bin/neverd-agent-qt.app`
+On macOS, open `bin/neverd-qt.app` or `bin/neverd-harness-qt.app`
 in the build directory. To pass a file from Terminal, run
 `open build-gui/bin/neverd-qt.app --args FILE`.
-The two public command-line programs are `bin/neverd` and `bin/neverd-agent`.
+The two public command-line programs are `bin/neverd` and `bin/neverd-harness`.
 The development bundle uses the matching `bin/neverd-worker`. Finder shows
-one application each for Workbench and Agent, both with the NeverD icon.
-Open the packaged `NeverD.app` or `NeverD Agent.app` at the root of the
+one application each for Workbench and Harness, both with the NeverD icon.
+Open the packaged `NeverD.app` or `NeverD Harness.app` at the root of the
 distribution. The two CLI commands are in its `bin/` directory.
 The portable macOS app carries its worker inside the bundle.
 
@@ -62,7 +62,7 @@ and open the Qt program from its `bin/` directory. Debian and Ubuntu also
 support an optional `.deb`, and Arch Linux a native `.pkg.tar.zst`.
 On Windows, Explorer reads the icon embedded in each GUI executable. On Linux,
 run `build-gui/bin/neverd-qt FILE` or use the installed desktop entry. The
-install registers icons for the `neverd-qt` and `neverd-agent-qt` filenames in
+install registers icons for the `neverd-qt` and `neverd-harness-qt` filenames in
 the shared MIME database and icon theme. For a private prefix, its `bin` must
 be on `PATH` for menu launches and its `share` on `XDG_DATA_DIRS` for desktop
 integration. GNOME Files can also show the icon on a local build when its

@@ -71,7 +71,7 @@ class MainWindow final : public KDDockWidgets::QtWidgets::MainWindow {
 public:
   MainWindow(Session &session, McpConnectionManager &mcp,
              GuiSessionBroker &broker,
-             const QString &bundledAgentManifest = {});
+             const QString &bundledHarnessManifest = {});
   ~MainWindow() override;
 
   void openFile(const QString &path);

@@ -1,0 +1,1490 @@
+# NeverD Harness
+
+`neverd-harness` is the command-line Harness. Run `neverd-harness --help` for
+its commands. Both the Qt window and the workbench chat plugin start this
+same executable to access projects and conversations.
+
+[`neverd-harness-qt`](../neverd-harness-qt) opens the Qt Quick desktop workspace.
+On macOS, double-click `bin/neverd-harness-qt.app` in the build tree or the
+packaged `NeverD Harness.app` in Finder. Windows builds
+`neverd-harness-qt.exe` and Linux installs a `neverd-harness-qt` desktop entry.
+All three use the NeverD logo. To open the built Mac window with a project,
+run `open build-harness/bin/neverd-harness-qt.app --args --project /path/to/project`.
+
+The desktop workspace starts each request in a single conversation. That
+conversation can work across the project's objects directly. When an
+independent check would help, it can call `spawn_subagent` for a focused
+subtask. The CLI, side chat and workbench panel share this execution model.
+
+## Upgrading
+
+New installations use `~/.nd_harness` for user data and `.nd-harness` in each
+project. If the corresponding new directory is absent, Harness continues to
+use the existing `~/.nd_agent` or `.nd-agent` directory in place. An explicit
+data directory takes priority over `NEVERD_HARNESS_HOME`, followed by the
+legacy `NEVERD_AGENT_HOME` override. Keep the bundled plugin in
+`bin/plugins/neverd-harness-ui` on Windows and Linux. The workbench carries
+over the previous plugin's enabled state and preferences.
+
+## Built-in research tools
+
+The CLI and desktop conversations share the following built-in tools.
+
+| Tool | Inputs and result |
+| --- | --- |
+| `search_project_files` | An optional filename glob (such as `*.md`) lists matching paths recursively. Add a case-sensitive, literal `query` for matching UTF-8 lines with one-based line and column. Pass `next_offset` as `offset` to continue. Content search reads files up to 256 KiB and skips binary files. Search skips links and the `.git` and `.nd-harness` directories. |
+| `read_file_bytes` | `file_offset` is a 0x-prefixed offset into the original file. Read 1–4096 bytes per call, including unmapped headers and trailing data. The result contains hex `data`, `bytes_read`, `eof` and `next_file_offset`. |
+| `inspect_binary` | `view` selects `headers`, `sections`, `segments`, `exports` or `relocations` from the ND loader. PE headers include the declared subsystem and any readable TLS callback table with each entry and its source slot. Table views support `filter`, `offset`, `limit` and `expected_revision`. Section records include `va`, `file_off`, `file_sz` and `flags`. |
+| `inspect_function` | `address` selects one function by name or virtual address. `addresses.entries` selects up to eight. Each context includes a short pseudocode preview and incoming references or direct callees from the same analysis revision, with saved evidence IDs. |
+| `run_python` | Supply Python `code`, optional `inputs`, an optional `evidence_id` and optional named `sources`. The script receives `inputs`, `evidence` and `sources` as data. Print results, or use `save_as` and `check` to save and validate JSON for later calls. |
+
+The conversation can use the selected or sole object directly and choose
+an in-scope object with `object_id`. Binary queries return evidence IDs.
+
+`spawn_subagent` takes a nonblank `task` and an optional `object_id`.
+An omitted ID inherits a bound or selected object, or uses a sole object.
+Without a default object, the subtask stays at project scope. An explicit
+ID can narrow the scope. A child cannot expand beyond the caller's scope.
+Each subtask starts with a fresh transcript and returns its result to the
+caller. The primary conversation owns the final answer, plan and goal.
+There is no automatic fan-out when a project contains multiple objects.
+
+`inspect_function` retains the requested pseudocode page and reference page
+as separate evidence. Use `read_evidence` with the relevant part's ID to read
+its saved page without querying ND again. The pseudocode preview covers up to
+10 lines and 1,200 UTF-16 code units of a page of up to 50 lines. A grouped
+read includes a complete body when it fits on that page within 1,200 code
+units. To read past that page, call `read_decompilation` with the returned
+function address, use `next_offset` as `offset`, and pin `expected_revision`
+to the returned revision. A later `read_decompilation` in the same model tool
+batch can reuse a complete matching source page from a grouped
+`inspect_function`. The tool returns the original evidence receipt. Reuse
+requires the same object and session, a compatible revision and page range,
+and no intervening engine request. Attached workbench sessions read the
+current revision through MCP. Incoming reference pages contain up to 12 rows.
+An unavailable reference page carries an error while the saved
+pseudocode stays available.
+
+Use `views.entries` to include `disassembly`, `cfg`, `signature`, `stack`,
+`variables` or `unwind` in the same function context. Each view is recorded
+at the pseudocode's revision and can be opened by its evidence ID. An
+unavailable view carries its own error.
+
+### Tool discovery
+
+Project and object conversations start with common analysis and delivery tools.
+The native worker makes `inspect_binary_overview` and `search` available from
+the first request. An explicitly requested capability can also load its tool
+with the first request.
+`tool_search` searches additional tools by name or specialty. Its result lists
+matching names, and the next model request includes their input definitions.
+Definitions stay visible for the run while their exact registrations remain
+available. Tool discovery uses the same Harness execution loop on Responses,
+Messages and Chat Completions. The execution trace records searches and the
+tools sent with each request. Use `neverd-harness run --eager-tools` to compare
+with a run that supplies every available tool from the first request.
+
+The Harness states shared object selection and pagination conventions once in
+the instructions. Individual tool descriptions cover their own input units,
+cursor types and exceptions. A field with a self-explanatory name needs no
+duplicate description. Its type, bounds, choices and meaningful defaults
+still reach the model. The provider adapters share this definition in both
+discovery modes. The registry keeps the original validation rules.
+
+For example, take the ID returned by `read_file_bytes(file_offset="0x0", size=4)`
+and pass it to `run_python` with this code:
+
+```python
+import hashlib
+data = bytes.fromhex(evidence["data"])
+print(len(data), hashlib.sha256(data).hexdigest())
+```
+
+An object-bound calculation saves its source, arguments, input evidence ID,
+object hash and output. Project-level calculations also appear in the run
+trace. A direct evidence input must fit one complete, successful saved page.
+For a larger result, use `read_evidence` and pass the desired values in `inputs`.
+
+### Reusing calculations
+
+Each invocation starts a fresh interpreter. Use `sources` to load several
+complete saved records from the same object without copying their contents
+into the model request. Each key takes one record or an ordered list. A
+reference can be an evidence ID, a single-record label such as `R2`, or a
+saved name such as `@morning`. JSON arrays and objects become Python data and
+other text remains a string. The existing `evidence_id` input is available
+separately as `evidence` and defaults to `None`.
+
+For example, send these three argument objects in order to `run_python`.
+
+```jsonl
+{"code":"print(json.dumps([3, 5]))","save_as":"morning","check":{"count":2}}
+{"code":"print(json.dumps([7]))","save_as":"evening"}
+{"sources":{"batches":["@morning","@evening"]},"code":"print(json.dumps([sum(batch) for batch in sources['batches']]))","check":{"count":2}}
+```
+
+The final call prints `[8, 7]`. To compare an independently calculated value
+with a previous record, use `"sources":{"reference":"@morning"}` and
+`"check":{"equals":"reference"}`. A count checks the top-level array length
+or object key count. Equality compares the parsed JSON values. These checks
+test the specified properties only. Validate the calculation independently.
+
+- With `save_as` or `check`, print exactly one JSON array or object. A named
+  save returns a compact receipt with its type, count and reference. Use
+  `read_evidence` to inspect the full data. No script, file or interpreter
+  state is loaded from a reference.
+- Names start with an ASCII letter and can include letters, digits, dots,
+  underscores and hyphens. Each name is immutable within the current agent
+  and task. Names survive context compaction. For a later task, use the
+  durable evidence ID in the same project and object version. The stored
+  computation records the resolved source IDs in their original order.
+- Missing, failed or incomplete records, duplicate IDs within one list,
+  mixed objects and conflicting known revisions or sessions fail before
+  execution. A failed check publishes no result and leaves the name free.
+  Combined inputs use the existing state size limit. Reduce larger collections
+  in batches. The usual sandbox limits still apply.
+- Separate calculations can support different findings. When a required
+  field, open question or unfinished task already needs review, the runtime
+  can include previous calculation references and failed checks as hints.
+  A failed check remains a tool error and supplies no evidence. Neither the
+  number of intermediate results nor an earlier tool error can trigger a
+  review on its own.
+- A revision that loses a previously supported required field receives one
+  correction request identifying the missing JSON pointer. The agent must
+  bind the revised finding explicitly. An older citation is never transferred
+  to a new claim based on matching text alone. A repeated gap can still be
+  reported as partial.
+
+### Python environment
+
+Python calculations use the bundled Monty interpreter. It implements a Python
+subset with loops, functions and modules including `json` and `hashlib`.
+Use `bytes([0, 128, 255])` for immutable bytes and `bytearray(data)` for a
+mutable buffer. `int.from_bytes(data, "little", signed=True)` decodes a
+signed little-endian integer. The defaults are big-endian and unsigned.
+Latin-1 supports round trips for all 256 byte values. The sandbox exposes
+the ASCII constants from Python's `string` module. Its `struct` subset
+supports positional `calcsize`, `unpack` and `unpack_from`, with explicit
+standard layout prefixes `<`, `>`, `!` or `=`. Supported codes are
+`x ? b B h H i I l L q Q f d`, including repeat counts. Offsets can be
+negative. Unsupported layouts, invalid lengths and out-of-range offsets
+produce an error. Native alignment and packing are outside this subset.
+Each call has a fresh interpreter, a ten-second wall limit, a 64 MiB
+guest-memory budget and a 48 KiB combined output limit. Host paths, network,
+external commands and installed Python packages are unavailable in the guest.
+Timeouts, memory failures and oversized output have distinct error codes.
+After repeated script failures, the receipt includes cumulative calls, errors,
+timeouts and elapsed milliseconds for this direction. The next tool call
+remains available. A new user direction starts a fresh tally.
+
+## Build and run
+
+The normal desktop distribution installs Harness with ND GUI, CLI and analysis
+helpers in the same product directory. On Windows/Linux, the executables share
+`<prefix>/bin` and one Qt runtime. On macOS, the two applications are separate
+`.app` bundles under the same installation prefix; Harness discovers the adjacent
+workbench bundle's helpers. The CLI and the Qt frontend share the installation.
+
+With the GUI enabled, build `neverd-desktop` and install that build once. See the
+[desktop packaging recipe](../neverd-qt/PACKAGING.md). This builds the enabled
+applications, worker, MCP and plugin-host CLI together. The standalone build
+below builds the Harness window and CLI together. To build only the CLI, use
+the commands below with a Qt kit that supplies Core, Concurrent, Network and
+LinguistTools.
+
+```sh
+cmake -S tools/neverd-harness -B build-harness-cli -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+python scripts/build.py build-harness-cli --target neverd-harness
+```
+
+Requires Qt 6.12+ Core, Gui, Quick, QuickControls2, Svg, Concurrent and Network, a C++20
+compiler, and CMake 3.24+. Tests additionally require Qt Test. The application
+can be built independently of LLVM and the engine. Use a developer shell on
+Windows and set `CMAKE_PREFIX_PATH` to the desired Qt installation.
+
+Building the sandbox from source uses Python 3.8+, Git and Rust/Cargo 1.98+
+with the Rust target for each requested architecture. The build verifies the
+upstream archive by SHA-256, applies the local bytes, codec and module patch in the build
+directory and uses the upstream Cargo lockfile. For offline builds, place
+`monty-1bb51277758cd3b957baff77345b3bd39a3f0c1c.tar.gz` in
+`NEVERD_HARNESS_MONTY_OFFLINE_DIR` and populate the Cargo cache first.
+To reuse a trusted build for the same target, set `NEVERD_HARNESS_MONTY_PREBUILT_DIR`
+to its directory containing the interpreter and matching `monty.cdx.json`.
+Keep `neverd-harness-python` beside `neverd-harness` in the installed product.
+
+```sh
+cmake -S tools/neverd-harness-qt -B build-harness -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+python scripts/build.py build-harness --target neverd-harness-qt NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests --parallel 4
+ctest --test-dir build-harness -R '^NeverDHarness\.' --output-on-failure
+cmake --install build-harness --prefix harness-release
+```
+
+On Windows, also build `NeverDHarnessFrameTests` to run native resize-hit and
+maximize/restore checks. Unix standalone builds need Qt Gui private development
+headers for the workbench's existing Wayland frame adapter. Linux also requires
+pkg-config, libsecret development files (`libsecret-1-dev` on Debian/Ubuntu) and
+OpenSSL Crypto development files (`libssl-dev`, used by NPH). Its desktop session
+must provide an unlocked Secret Service, such as GNOME Keyring or a compatible
+KDE service. macOS uses the SDK's Security and CoreFoundation frameworks.
+
+The repository's build entry point refreshes its dependency snapshots for both
+standalone targets.
+`NEVERD_BUILD_HARNESS` defaults to `AUTO` for desktop builds: the Harness is built
+with the workbench when its dependencies are present, and configuration names
+the missing one otherwise (on Linux, the libsecret development files). `ON`
+requires the Harness and `OFF` builds the workbench alone. Its standalone source entry point always builds
+Harness. All included components use the build's shared runtime output and
+installation prefix.
+
+Qt deployment is part of the install step. Distribute the installed directory,
+including Qt libraries, plugins and QML imports, rather than copying the exe
+alone. The application uses the existing NeverD logo and its own consistently
+stroked, monochrome Qt Quick vector action glyphs (`../neverd-harness-qt/ui/Icon.qml`). No external
+agent source code or runtime is embedded.
+
+Open **Workspace settings** with **Ctrl+,** or launch
+`neverd-harness-qt --show-workspace-settings`. Use the search box to filter the
+left navigation and select **Appearance**. Language and theme each default
+to **Follow NeverD**. The desktop app reads the workbench's `ui/language` and
+`appearance/theme` at startup and when its window becomes active. Choose
+**Follow system** to use the desktop's preferred supported language (English
+if none match) or its color scheme and contrast. You can also choose one of
+the eleven languages by its native name and a light, dark or high contrast
+theme. Arabic mirrors the window, dialogs and menus.
+
+The interface, conversation and code sizes each accept a desktop-derived
+default or 11–28 logical pixels. **Save settings** applies the choices immediately
+and stores them in `appearance.json` in the Harness data directory, shared by
+its projects. **Restore defaults** resets the appearance fields when you save.
+The workbench and its floating panel keep their own settings. **General** holds
+the model, approval and workbench path options. **Memory** controls recall,
+organization and sharing. Use the back arrow or **Esc** to leave without saving
+preference edits. Archive actions take effect immediately.
+
+The desktop app passes its language to its CLI for progress and errors.
+Translation catalogs live in `i18n/`. Model instructions stay English and ask
+for replies in the language of the user's latest message.
+
+The Harness keeps the workbench's colors, window frame and window controls, and
+takes its shapes from a conversation application. Every color in `../neverd-harness-qt/ui/Theme.qml`
+is a role of the workbench's `ChromeColors.def` (Visual Studio Code Dark+,
+Light+ and the high contrast themes), read through
+`HarnessAppearance::chromeColor`. There are no color literals, gradients, blur
+or translucent panels.
+
+The window is two columns. The side list takes the window's fill: the
+application's name on the strip that moves the window, the two ways to begin,
+the projects with their objects and conversations, and settings at its foot.
+The main view sits under a strip with the project name and conversation title,
+its commands and the window's controls. The right pane is a card in the
+conversation's ground and starts hidden. Project rows have separate disclosure
+arrows and folder icons. A shaded row marks the current conversation.
+
+Messages share a reading column up to 800 logical pixels wide. Questions sit
+in a bubble on the trailing edge and replies use the full column. Hover or
+focus a message to see its time and actions. The input grows from two lines
+to eight and groups the current scope and model beside the send button.
+
+Controls use the bundled Noto families at a minimum of 14 logical pixels.
+Chat text is a step larger. Mixed Chinese and Latin text uses the bundled CJK
+fallback even in Markdown. Inline and fenced code use JetBrains Mono NL.
+The Windows build uses FreeType grayscale rendering when available unless
+you explicitly select a Qt platform backend.
+
+Compaction behavior was compared with the local Codex source at revision
+`95e1d5993` (`core/src/compact.rs`): exact earlier user messages and a checkpoint
+can coexist in the replacement context. Harness additionally preserves complete
+recent native tool exchanges and excludes that retained suffix from summary
+input. This is an independent implementation for the three supported protocols.
+OpenAI's [native compaction](https://developers.openai.com/api/docs/guides/compaction)
+also supports opaque server-produced items; choosing a Responses-compatible URL
+does not establish that the provider implements that endpoint, so this version
+does not silently invoke it on a custom provider.
+
+Long tasks can also take a checkpoint before the capacity threshold when
+repeated input is expensive. For two consecutive measured requests the loop
+estimates uncached replay as
+`max(0, min(previous input, current input) - max(opening input, cached input))`.
+This assumes a shared prefix. It excludes the initial request, cache hits and
+newly appended input. A missing or invalid cache counter contributes nothing
+to this estimate. All input still counts toward capacity.
+
+An optional checkpoint needs at least one input allowance of accumulated
+uncached replay and at least a quarter of an allowance in the latest overlap.
+A new user direction or installed checkpoint starts a new accounting period.
+The loop retains the current request and at least the most recent complete
+exchange. A pending submission repair, review or explicit goal token budget
+prevents this optional request. If the checkpoint is unusable the loop keeps
+the original history and suppresses further optional attempts for the same
+direction. The ordinary capacity check remains active.
+
+When the provider reports a cached history, the optional checkpoint limits
+recent native exchanges to the smaller of their normal budget and one
+checkpoint output allowance beyond the fixed input. The latest exchange stays
+whole if it fits the normal budget. This limits the history that becomes
+uncached when the new checkpoint replaces the old prefix. Capacity-triggered
+checkpoints keep the normal retention budget.
+
+For native layout checks, `--capture output.png --capture-size 1024x768` controls
+logical window size without changing saved user settings. Captures wait for text
+layout and effect textures to settle; this delay does not affect normal startup.
+
+```sh
+neverd-harness-qt --data-dir /path/to/agent-data
+neverd-harness-qt --project /path/to/research
+```
+
+`--data-dir` overrides the default `<user home>/.nd_harness` and supports portable
+installations. `--show-panel files|progress|memory|chat` opens a sidebar view. The
+optional `--capture <png>` takes a native Qt capture and exits, for isolated UI
+verification. Use a disposable data directory for testing.
+`--show-settings` opens model configuration directly.
+
+## Chat in NeverD GUI
+
+The desktop installation supplies and enables the **NeverD Harness** native GUI
+plugin on first use. Its enabled setting is managed in
+**Plugins → Plugin manager…**. The **Ask Harness** button sits above the
+command line in the bottom-right corner. A card explains it on first use.
+Click the button, choose **Plugins → NeverD Harness → Open NeverD Harness**
+or press **Ctrl+Alt+I** (**⌘⌥I** on macOS) to open the conversation; the
+shortcut also brings the keyboard back to an open conversation. The
+conversation stays open until closed with its × button, **Esc**, the button or
+the shortcut, and closing returns the keyboard to the view that had it.
+
+Drag the conversation by its title, as VS Code moves its quick input, and
+resize it from any edge; it opens where it was left, keeping its distance from
+the bottom-right corner when the workbench resizes. Double-click the title to
+put it back beside the button. Drag the button to move it; let go at the side
+and it docks there as its mark alone. Its context menu docks, undocks, resets
+the position or hides the button. **Plugins → NeverD Harness → Show Ask Harness
+button** brings a hidden button back, and the shortcut keeps working while it
+is hidden. A new conversation offers first questions about the current
+function. Use **Stop** to cancel an answer.
+
+Open an analysis object and send a question with **Enter**. **Shift+Enter**
+inserts a new line. **Attach current selection** adds
+the captured function, address and selection to the input. The plugin uses the
+model settings and system credentials configured in the standalone Harness.
+Use **Settings** in the panel to open that configuration. Opening the panel
+starts `neverd-harness serve --stdio` to read saved messages. Saved
+execution records and evidence are available in this read-only view. Sending a
+message loads the model settings and connects the analysis tools to the current
+workbench session through the bundled worker and its local query bridge. Clicking an address evidence
+link navigates in the current workbench.
+
+While a response is running, its bubble shows the latest tool action. Expand
+**Execution** to see the recorded tool names, analysis objects, addresses,
+completion states and elapsed times. Activate a tool row with evidence to
+navigate to its address.
+
+Hiding the panel keeps the conversation and active request. Switching projects
+or disabling the plugin closes that project's connection and cancels its run.
+Workbench conversations are stored per project/input under
+`~/.nd_harness/workbench`. Set `NEVERD_HARNESS_HOME` before launching the workbench
+and standalone Harness to use a different shared data location. The workbench
+panel has read access to the active analysis and can provide written suggestions
+for engineering changes.
+
+## Harness CLI
+
+`neverd-harness` owns the Harness runtime, project locks, model settings,
+credentials and conversation persistence. Both desktop frontends start it as a
+child process and use its versioned JSON protocol over standard streams. The
+standalone window requests a project workspace, and the workbench plugin binds
+the current ND session. The executables can use the same installed CLI and
+Harness data directory.
+
+Run a question in an existing Harness project using the configured model profile.
+An optional `--object ID` restricts the analysis scope.
+
+```sh
+neverd-harness run --project /path/to/research --prompt "Summarize the entry points"
+neverd-harness run --project /path/to/research --prompt "Return the requested JSON" --output-schema /path/to/schema.json
+```
+
+The standalone Harness, the workbench plugin and headless `run` share the same
+research and delivery rules. NeverD writes its role instructions, goal
+continuations, memory guidance and built-in tool descriptions in English.
+Requests and memory excerpts keep their original language. Replies follow
+the user's language and format preferences and default to Chinese.
+The role prompt describes the current scope,
+permissions and evidence requirements. The model chooses the investigation
+order. Tool definitions describe their own arguments and pagination. The
+model uses `submit_result` internally after doing the checks and
+creating any requested artifacts. The chat renders the answer summary and the
+individual findings with their citations. Each finding links to successful,
+complete evidence obtained or read in the active task. A bounded claim of no
+matches needs the search scope and an empty, complete filtered result from the
+first page. Unresolved details are included in the visible answer. Citation
+validation checks provenance and search coverage. Establishing the claim
+itself still requires interpreting the tool output.
+
+The model sees a compact copy of each tool receipt. When a URL is exactly
+`nd-evidence://` followed by the record ID, the ID is sufficient. The live
+workbench's `nd_query` also supplies the URL for clickable chat links. Grouped
+string results keep per-filter IDs, cursors, errors and row indices. The top
+level ID list is omitted only when the successful filters reproduce it in
+order. The audit log retains the original receipts.
+An empty, completed search page can carry a `search_hint` in the model's
+copy. The hint reminds the model of the search scope. Evidence validation still
+requires a complete scoped search before accepting a claim of no matches.
+
+For chat, the submission tool asks for `answer`, `findings` and `unresolved`.
+`--output-schema` adds a local JSON Schema draft 7 document to the same task.
+The submission then requires `value`, `findings` and `unresolved`.
+The public tool takes a single `result` object. If a structured call supplies
+exactly those three properties at the top level, the Harness wraps them for
+dispatch. The original request stays in the audit and conversation history.
+This normalization adds no fields to the answer and all evidence checks still
+apply. Mixed or extra top-level properties do not qualify.
+
+For structured answers the English instructions ask the model to keep literal
+values and the caller's vocabulary. Where the caller leaves the spelling of
+machine-readable categories open, the default guidance is one concise
+`lower_snake_case` label per category. The runtime never rewrites category names.
+
+When the caller directly declares a required top-level `evidence_urls` array,
+ND leaves the index out of the draft schema. ND fills it from verified finding
+IDs in first-citation order, then checks the original schema, including array
+length and uniqueness. An explicit index still goes through the same checks.
+Optional fields and standalone schemas with their own reference scope retain
+their declared requirements. The model binds evidence to a field with a JSON
+pointer. For a nonempty list, each item takes its own pointer such as
+`/items/0` or `/items/1`. A finding can cite the list itself when it is
+empty. The tool description illustrates index bindings with a required
+array from the embedded schema when available. Explanatory items also
+need citations. A corrected submission must retain the valid findings
+from the preceding attempt. The runtime still accepts recorded submissions
+that project an array from `field` and `item` and checks any matching values
+supplied in both places. Both forms require evidence for each finding. The CLI
+writes the validated value to stdout. When it contains an `evidence_urls`
+array, the CLI includes the citations from the accepted findings.
+
+In `submit_result`, use a record's `research_source` in
+`findings[].evidence_ids`. A single record gets a label such as `R2`.
+If a receipt contains multiple records, use the labels on the individual
+results, such as `R3.1` and `R3.2`. The runtime assigns these labels in
+receipt order, starting with the complete primary record when present.
+Repeated IDs reuse their first label. Failed entries consume no number.
+The audit receipt records the mapping in `evidence_refs`.
+
+`read_evidence` and the optional `evidence_id` in `run_python` accept the
+same single-record labels. A note in `update_evidence_notes` can refer to
+an individual record or a whole group such as `R3`. A citation or a read
+using only a multi-record group fails with a diagnostic.
+
+Labels belong to the current agent and run. Bare evidence IDs and exact
+`nd-evidence://` links remain valid. The runtime resolves each citation,
+removes duplicates in first-citation order and verifies that each record
+is available in this task. Saved findings use canonical IDs.
+
+For example, when `R2` identifies the sole record supporting a count, a
+structured submission can use this draft.
+
+```json
+{
+  "value": {"count": 37},
+  "findings": [{"field": "/count", "claim": "The count is 37", "evidence_ids": ["R2"]}],
+  "unresolved": []
+}
+```
+
+A direct JSON reply remains supported for
+a task without research reads. After validating the submission envelope, the
+runtime reports independent finding, schema, citation and note errors together.
+It keeps the tools available and never publishes a rejected draft. An empty
+`note_ids` list is equivalent to omitting it. The run trace records accepted
+findings and gaps in `result_submitted`, and schema checks in `answer_validation`.
+
+If a completed model turn contains malformed tool arguments, the codec
+rejects the whole batch before dispatch. Once per user direction the Harness
+can ask for fresh arguments. The rejected calls stay in the audit trace and
+are never replayed or copied into model history. A second malformed batch
+uses normal failure handling. This correction does not apply to provider
+errors, incomplete streams or duplicate call IDs.
+
+For research with an output schema, the runtime also checks which requested
+facts have evidence. It follows explicit `required` properties, local JSON
+pointer references and individual list items. The generated `evidence_urls`
+array is excluded. Use a JSON pointer in each finding's `field`. A null
+requires an explicit null at the same pointer in cited structured evidence.
+The runtime records `field_status` as `observed_null` or `unresolved`
+independently of the cited observation. A scoped
+`not_observed` finding documents an empty search. Its `scope` names the view
+and filter. A missing scope and a missing search record are reported separately
+so a correction can reuse valid evidence. The finding can support an empty
+collection. A scoped search miss alone leaves a scalar (including `false`) or
+individual list item unverified. Cite a separate observation to establish that
+value. Required values that remain unknown still belong in `unresolved`.
+For classifications, give each distinct supported category one name and keep
+the underlying observations in its claim. Explain the derivation of compound
+values and record any uncertain components.
+
+Submit after inspecting the results of any reads. The final tool batch may
+contain successful `update_evidence_notes` calls followed by `submit_result`.
+An earlier failed update, a pending read, or an action following the submission
+prevents acceptance. A finding describing the entire generated citation index
+must account for each URL exactly once through its evidence IDs.
+
+The runtime checks the schema, evidence IDs, field bindings, investigation
+notes and the current plan on submission. A request for follow-up returns
+`accepted: false`, `status: needs_evidence` and a `review_reason` to the
+same agent. The next model turn can examine the result and choose a tool.
+
+| Reason | When the runtime asks for more evidence |
+| --- | --- |
+| `open_questions` | Questions remain open in the investigation notes. |
+| `missing_binding` | A required fact lacks evidence, including an unexplained null. |
+| `cited_continuation` | An unresolved field or a finding without a field cites an unfinished preview or page. |
+| `unresolved_field` | A required unknown has a cited view and another unassigned page in the same object and revision. |
+| `unresolved_required` | A required field remains unknown in a research submission even though no page suggests a specific read. |
+| `unfinished_plan` | A plan saved in this user direction has pending steps, active work or unanswered questions. |
+| `no_findings` | A draft has gaps and no findings, or a lead remains for an empty draft. |
+| `all_gaps` | The CLI's wider review mode finds another missing field or a gap with an indirect lead. |
+
+When required fields lack evidence, the runtime checks their citations first.
+The default review leaves covered fields alone when the only remaining issue
+is a free-text gap. For example, a supported invoice total with a note that
+paper copies were unavailable can be delivered immediately. If the model
+records that limitation in `unresolved`, the receipt preserves it as
+`partial / remaining_gaps`. A missing required total still triggers review.
+An open question in the notes also triggers review.
+Use `--review-all-gaps` to include indirect leads and covered fields.
+Each linked lead carries the record label and the relevant field pointers.
+A later cursor keeps links to earlier pages of the same object, address,
+revision and representation. Saved previews and pages use separate cursors.
+The first gap between observed ranges remains open even after a jump to the
+final page. When a C page offers `body_offset`, that offset can be used to
+read past plain declarations. `next_offset` still advances sequentially.
+Neither cursor implies that any skipped lines have been read.
+
+On acceptance, `unresolved_fields` lists required nulls without a witness
+when the list is nonempty. The schema validation event reports its scope
+and the number of such fields. A valid JSON shape alone cannot establish
+that a requested fact was found. The caller's structured value stays intact.
+
+Use `not_observed` only to report a complete filtered search with zero
+matches. For unknown values, describe the observations in the findings and
+record the gap in `unresolved`. An unknown null remains unresolved until
+the runtime verifies a literal null at the requested field.
+
+Use `submit_result` for final delivery. Progress can be reported with the
+optional `update_research_plan` tool. A plan written during this request
+also applies to plain text replies. Reading an older plan does not activate
+it. The runtime checks for unfinished steps when the model tries to finish.
+It never uses the number of steps to measure progress. A required unknown
+or an unresolved draft with no findings can also trigger review without a plan.
+
+If work cannot proceed, the submission may set `result.blocker` to
+`missing_input`, `permission`, `scope` or `tool_unavailable` and explain the
+reason in `unresolved`. This returns a partial result without asking the
+agent to cross that boundary. These fields belong to the submission envelope.
+The caller's `result.value` schema is unchanged.
+
+After requesting a review, the runtime evaluates a new draft afresh when a
+distinct operation succeeds. For example, reading another document counts
+even if the same checklist item is still active. For this purpose the runtime
+remembers a digest of the tool name and arguments per user direction. A retry
+with the same arguments, a failed call, tool discovery, plan or note edits,
+goal reports and submission attempts do not reset the review. This check
+cannot tell whether a different request produced a more useful answer.
+
+Resubmitting unfinished work without a new check returns one `needs_action`
+reminder. Repeating it then delivers `partial` with `stop_reason: no_progress`.
+These checks run on submission. They do not interrupt ongoing tool calls.
+Other partial outcomes distinguish `blocked`, `remaining_gaps` and
+`review_interrupted`. A goal cannot be marked completed by a round whose
+final submission is partial. The CLI exit code alone does not indicate
+completion of the research objective.
+
+Before continuing a review, the agent saves an eligible partial report in
+`result_checkpoint` in the run's `events.jsonl`. It must have a cited finding,
+pass the schema, citation and note checks, and leave only nulls at any
+required fields that lack support. A later accepted submission supersedes it.
+If the follow-up model request fails, the agent checks the saved citations
+and the notes linked to the checkpoint again. It delivers the saved report once with
+`status: partial` and a separate `review_error` in `result_submitted`. Newly
+added notes and changes to unlinked observations stay in the trace.
+Cancellation, new user directions, changed or withdrawn supporting notes,
+and unreadable evidence prevent automatic recovery.
+
+For a recovered report, `neverd-harness run` exits with code 0 and prints
+the review warning to stderr. With `--output-schema`, stdout contains only
+the validated JSON value. Without an eligible report, a model error exits
+with code 1 and structured stdout stays empty. Chat history marks the
+recovered answer as partial, shows the interruption, and pauses queued work.
+Recovery does not repeat model requests or tool calls.
+
+The headless CLI passes the original question through verbatim. The diagnostic
+`--empty-analysis-role` option omits the conversation and subtask instructions.
+The checkpoint worker always has its own instructions.
+
+The conversation can query a registered object directly with `list_functions`,
+`read_decompilation`, `list_imports`, `list_strings`, `find_string_references` and
+`list_xrefs` where supported by the MCP service. Each takes an `object_id` and
+returns paged engine evidence. If the ID is omitted, the current or sole
+object is used.
+`list_strings` and `find_string_references` also accept `filters` with a `terms`
+array of 1 to 32 nonblank strings. Omit the single `filter` in this form.
+The model sees the nested constraints in the tool schema during eager and
+on-demand discovery. The runtime validates the whole list, coalesces exact
+duplicates in first-seen order and processes groups of eight on one object
+and revision. Longer lists share the original eight-query row allowance.
+Each filter has its own page metadata and saved evidence, including
+complete searches with zero matches. `row_indices` point into the shared
+`rows` array. Use the corresponding single `filter`, `next_offset`, and
+revision to continue that search. A failed query stays visible on its own
+entry and makes the combined result incomplete. Other valid entries remain
+available. A malformed request or a list over the limit runs no queries.
+
+`find_string_references` returns the use-site address and, when ND resolved it,
+the owning `function_address`. Pass those entries in `inspect_function` as
+`addresses.entries` to fetch several short function contexts in one analysis
+revision. Choose `references: "callees"` for direct callees when the MCP service
+supports it. The group records each preview and relation with saved evidence
+and reports entries whose context was unavailable. Continue a source page by
+using its saved evidence or its address, revision, and next offset.
+
+During a multi-step investigation, the model can optionally record facts and
+open questions with `update_evidence_notes`. The tool advertises a single
+`notes` object. Each finding has a stable `id`, its `claim`, the `answers`
+it addresses and its `sources` from tool receipts. Findings update by ID.
+`withdraw` removes named IDs and `questions` replaces the open question list.
+The runtime still accepts the legacy `changes` JSON text in older calls.
+Working notes can be corrected or withdrawn. The model submits only the
+conclusions it wants to report. The runtime adds `note_ids` to the audited
+findings when one note matches the claim and shares evidence. For a reworded
+claim it requires unambiguous evidence for each destination listed in the
+note's `answers`. A list item can support its containing field. Notes sharing
+a destination can still be distinguished when their sources differ.
+
+Unmatched or ambiguous notes remain in the run log. The submission receipt
+lists their IDs in `unlinked_note_ids`. They add no claims or citations to
+the report and cannot satisfy missing field evidence. Open questions still
+enter evidence review. Older callers can supply explicit `note_ids`. Each
+must be active, share a cited record and describe an observation. A scoped
+search miss cannot carry these links.
+
+After an analysis object's MCP session advertises its tools, subsequent model
+requests expose the ND actions supported by that session. Discovery uses the
+already-needed object connection. A multi-object project can still offer an
+action when another in-scope object supports it or awaits discovery.
+Once discovery resolves the in-scope decompilers, their advertised source and
+IR representations constrain the model's choices. Grouped function previews
+share the captured object and revision in model context. Their complete
+results and evidence remain in the execution record.
+
+`serve --stdio` reads and writes newline-delimited UTF-8 JSON objects. A client
+starts with `{"command":"initialize","protocol":1,"mode":"workspace"}` or
+`mode:"workbench"` with a captured `context` object. Workspace clients may
+include a `project` path. The CLI publishes a versioned `ready` event and
+session state. Both modes use `invoke` with a positive `id`, a `method`,
+and an `arguments` array. Workspace methods are in
+`client/WorkspaceProtocol.def`. Workbench methods include `prepare` with an
+attachment credential, `send` with text and the captured context, and `stop`.
+Responses carry the request ID and a result or error. Workspace state,
+transcript updates and workbench tool execution arrive as events. Keep stdin
+open while receiving events. Closing it cancels active work and closes the
+session.
+
+A workspace client that presents approval requests can set
+`interactiveObjectApprovals: true` in `initialize`. It receives pending
+requests in `analysisObjectApprovals`, scoped by `projectId` and `sideChatId`,
+and calls `resolveAnalysisObjectApproval`
+with the request ID and a boolean decision. The terminal `run` command reports
+that interactive approval is unavailable when a new object requires it.
+
+## First use
+
+1. Create a named project in a chosen directory, or open a directory containing
+   `.nd-harness/project.json`. A project directory holds notes, scripts and reports.
+2. Click **+** next to **Analysis objects** or right-click the project name to
+   add files. Files stay in place. SHA-256 calculation runs outside the UI thread.
+3. Open **Workspace settings → General → Configure model**
+   (`Ctrl+,` opens the workspace settings) or run `neverd-harness-qt --show-settings`.
+   Select the protocol, API URL, model ID, key, context and output limits, and
+   an optional external MCP executable. Enable **Follow model context limit**
+   to query the server. To set the window yourself, choose **64K**, **128K**, **256K**,
+   **512K** or **1M** to fill the context field in multiples of 1,024 tokens.
+   **1M** fills in 1,048,576. For a server that accepts exactly 1,000,000,
+   enter `1000000` manually. The output limit is independent. Presets do not
+   query the provider. **Test connection** sends a short model request without
+   project data. Save to use the settings for new tasks.
+4. Enter a project-wide or object-specific request and press **Enter**.
+   Use **Shift+Enter** for a new line in either a main conversation or side chat.
+   The model can use registered tools, delegate analysis, and write reports.
+   **Stop** cancels the current conversation's task tree.
+5. Use the top-right sidebar button, or a project/object context menu, to open
+   files, progress or object memory. The sidebar starts hidden. The × at its
+   outer edge hides the entire panel and preserves the open tabs. With several
+   tabs, use the × on the selected tab to close just that page. An earlier
+   navigation request cannot reopen a panel you just dismissed. File views
+   always follow the active project; there is no second project selector.
+   The speech-bubble button opens **Side chat**; the **Goal** button above the
+   main conversation opens persistent objective execution.
+6. To use **Open in ND GUI**, configure the workbench executable in settings.
+   Otherwise the app checks its own executable directory and `PATH`. macOS
+   settings also accept an `.app` bundle. GUI, MCP and write-worker discovery
+   share the same installation resolver, including `Contents/MacOS`, adjacent
+   release/build bundles and the CMake installation's `bin` directory. An explicit
+   MCP executable takes precedence; its matching write worker must be beside it.
+   Executable settings also accept local file URLs or an installation directory.
+   Launch uses explicit argument arrays.
+
+Project and object menus are available through right click, the visible `···`
+button, and the menu key. `Ctrl+N` creates a project, `Ctrl+O` opens one,
+`Ctrl+,` opens settings, and `Ctrl+B` toggles the right sidebar. Shortcut hints
+use Qt's native display format, including Command symbols on macOS.
+
+File and folder selection uses the operating system's native dialogs where
+available, including project directories, analysis objects, executable selection
+and memory import/export. Qt supplies its standard fallback on platforms without
+native dialog support.
+
+## Project conversations
+
+Expand a project to see **Analysis objects** and **Conversations**. Fold either
+group independently. Click **+** beside **Conversations** to start with an empty
+history. The first question supplies the title. The list shows the newest
+conversations first. Click a title to resume that discussion. The project
+remembers the last selection across restarts.
+
+Conversations in a project share the registered objects, files and enabled
+long-term memory. Each keeps its own messages, draft, attachments, pending
+inputs, model context, plan, goal and side chats. Switching conversations saves
+the draft and leaves running requests in their original conversations. A rotating
+ring indicates an analysis in progress. A clock indicates a pending approval.
+To branch with the current history, use [Side chat](#side-conversations).
+
+Right-click a conversation or open its **⋯** menu to archive or delete it.
+Finish or stop ongoing analysis in the conversation and its side chats first.
+**Workspace settings → Archived conversations** lists archives from all open
+projects. Search by title or project name, then restore the conversation to
+its original project or delete it. Each project keeps at least one visible
+conversation. Removing the last one starts an empty conversation.
+
+Deletion requires confirmation. It removes the conversation and its side
+chats, drafts, queued input, model context, research plan and goal history.
+Project files, objects, shared memory, evidence and audit logs remain. Logs may
+still contain text from the conversation. Archiving or deleting the original
+conversation can require the version 2 session index. Older builds that only
+read version 1 cannot open projects using that index.
+
+Projects created before this feature keep their original conversation and side
+chats in place. The standalone workspace and headless project runs use the
+project's selected conversation. The workbench keeps its own separate chat.
+
+## Storage and ownership
+
+```text
+<user home>/.nd_harness/          # global application directory
+  config.json                 # projects, appearance, model profile, key reference
+  credentials/<uuid>.key      # Windows DPAPI data; legacy Unix files migrate
+  catalog.json                # rebuildable object fingerprint index
+  harness.log
+
+<project>/.nd-harness/           # project-local authoritative state
+  project.json                # project ID, objects, file references, hashes
+  sessions.json               # conversation IDs, archives and active selection
+  router/conversation.json    # first conversation, status and draft
+  router/context.json         # first conversation's model history
+  router/memory.json          # shared project decisions/preferences/procedures
+  router/goal.json            # first conversation's current objective
+  goals/<goal-id>.json        # previous goals archived when replaced
+  side-chats.json             # first conversation's branches and selection
+  sessions/<session-id>/      # additional main conversations and side chats
+    router/conversation.json  # messages, draft and queue
+    router/context.json       # independent model history
+    router/goal.json          # optional goal for a main conversation
+    side-chats.json           # branches of this main conversation
+  objects/<object-id>/
+    memory.json               # this project's memory for this object
+    context.json              # legacy object transcript, left untouched
+  runs/<run-id>/events.jsonl   # model-visible requests, tool results and receipts
+  memory/sources/<agent-id>.json # redacted completed exchange and extraction status
+
+<project>/reports/            # new Markdown artifacts, unique filenames
+```
+
+Project IDs and object IDs are UUIDs independent of runtime ownership tokens.
+An object receives a separate local ID in every project, even when its file hash
+is identical. Paths inside a project are stored relatively so moving the whole
+project preserves those references; external paths remain absolute. Missing
+external files are not silently rebound to another file with the same name.
+Foreign absolute paths remain intact on reopening and saving a project on
+another OS. Right-click an object and choose **Relocate file…** to select its new
+location. A background SHA-256 check must match the original object; a different
+binary/version is refused. A successful rebind preserves the object ID, memory,
+conversations and evidence references, retires cached analysis processes, and
+updates side chats. Rebinding is refused while that project is analyzing or
+applying changes, including if work starts while the file is being hashed.
+
+Right-click a project and choose **Remove project…** to take it off the list.
+By itself, removing forgets the project and deletes nothing: its folder and
+the `.nd-harness` state in it stay where they are, and **Open project…** brings
+the project back with its conversation and memory. A draft that was not saved
+yet is written first. A project that is analyzing or applying changes is not
+removed until it stops.
+
+The sheet that confirms a removal has a check box, never on by itself, that
+also deletes the Harness's records of the project: the `.nd-harness` folder with
+its conversation, memory and evidence. That cannot be undone. Nothing else in
+the project's folder is deleted, and the folder itself stays. Records are
+deleted only under the project's own lock, so a folder another Harness has open
+keeps everything; a link standing in place of `.nd-harness` is not followed; and
+when something of the records remains, the project still leaves the list and
+a message names the folder.
+
+A listed folder that does not open when the application starts (moved,
+deleted, or on a drive that is away) keeps a quieter row in the side list, and
+its tool tip gives the folder and the reason. A click on the row tries it
+again, and its menu removes it from the list. Nothing is written into a folder
+that is gone.
+
+State uses versioned UTF-8 JSON and `QSaveFile` replacement. Malformed state is
+reported without resetting it. A data-directory lock and retained project locks
+prevent two desktop instances from overwriting the same loaded project. These
+locks do not turn all project updates into a multi-file transaction.
+
+Memory keeps the existing version-1 manual records and adds optional structured
+automatic records. Each generated entry has a stable topic key, category,
+original quote, run/session identity and captured evidence identities. Project
+memory lives in `router/memory.json`; object memory remains bound to the exact
+SHA-256 in `objects/<id>/memory.json`. Export/import includes automatic records
+and their portable attribution, without exporting the source conversation or
+source evidence files. Opening imported evidence requires its source project;
+the original quote and IDs remain readable offline. Import checks the exact file
+hash, deduplicates identical IDs and refuses changed contents under the same ID
+without changing destination memory. Different-version import is unsupported.
+
+### Long-term memory
+
+**Workspace settings → Memory** has separate **Recall saved memory during analysis** and
+**Organize long-term memory automatically when idle** controls. Both start enabled for this local Harness;
+global sharing remains off. Generation uses the configured model/protocol/key
+and incurs separate API usage. Disabling generation keeps existing notes and
+pending local sources; disabling use affects subsequent runs, including their
+memory tools and initial index. It does not erase content the model already saw
+in an existing conversation. Conversation compaction is independent of memory.
+
+Successful project and object tasks save a redacted completed exchange; failed
+or cancelled tasks do not contribute. Subtasks contribute through the object
+task's final answer and captured evidence, rather than each creating duplicate
+extractions. Side chats contribute only their new exchange, not inherited
+history. After 15 seconds without foreground analysis, a cancellable background
+request proposes reusable notes. A new foreground request cancels maintenance
+and retains its source for a later idle period. Pending work also resumes on
+reopening the project. Provider/validation failures retain a failed source and
+do not automatically retry it; the organize button in the memory view explicitly retries failed work.
+
+Extraction may return no notes. It separates preferences, research procedures,
+binary findings and hypotheses. Preferences must quote the user request;
+findings must reference successful, complete ND evidence captured in that run.
+Quote/evidence checks establish attribution, not truth: a model can still draw
+an incorrect inference from real evidence. All automatic discoveries remain
+historical leads requiring current ND verification. Exact duplicates are
+ignored; different text under the same topic key is marked **Conflict needs confirmation** and
+excluded from automatic recall until the user edits/confirms a version. The
+other versions remain visible as superseded notes.
+
+At task start, deterministic lexical/API/CJK matching injects a small relevant
+index, rather than entire conversation histories. `search_memory` retrieves
+matching records and `read_memory` returns a selected note with its attribution.
+Project decisions are available within that project; object notes are restricted
+by object identity, with optional same-hash shared notes. This first version
+does not use embeddings, semantic similarity deduplication or automatic proof
+of contradictions under different topic keys.
+
+Open the **Memory** sidebar to inspect project/object notes, view source quotes and
+ND evidence, add/edit/confirm or forget notes, import/export object notes and
+run maintenance immediately. Forgetting removes the record and stores local
+topic/text exclusion keys, preventing an in-flight extraction or later import
+from silently reinstating that same note. Existing raw run logs and completed
+source packets are diagnostic history, not deleted by forgetting a note.
+Credentials are redacted before completed exchanges enter memory storage; never
+intentionally put secrets into notes or exports. Review an export before sharing.
+
+The background-extraction and independent use/generation controls follow the
+documented [Codex memory behavior](https://learn.chatgpt.com/docs/customization/memories).
+This is an independent implementation using the existing NeverD model client,
+project persistence and evidence store; it does not read Codex private memories
+or copy a Codex runtime/storage format.
+
+**Global sharing** defaults off. Enabling it builds an index of objects in
+successfully bound projects and displays matching memories from other projects
+read-only. The source file is read when the view is refreshed; the index never
+substitutes for the source memory. Disabling sharing hides those references and
+empties the derived index; imported local records remain. Project conversations
+are never included. This milestone uses JSON for the small, rebuildable catalog;
+there is no full-disk scan or remote synchronization.
+
+## Adding dependencies during analysis
+
+When a task needs a local dependency, the Harness can call `add_analysis_object`
+with its path, source object and reason. A filename resolves next to the source
+binary, or under the project directory if there is no source object. For a file
+elsewhere, provide its full local path. The tool returns the registered object
+ID so the same task can use the ordinary ND analysis tools on that dependency.
+Network paths (`\\host\share`, `//host/share` or a `file://` URL with a host)
+are refused before any file call, because resolving one already makes Windows
+authenticate to that host; the same rule holds for `read_project_file`, which
+also refuses absolute paths and `..` steps, and for file links in answers.
+
+In **Workspace settings → General → Analysis objects added by AI**, **Require approval each time** is the default. The request
+appears just above the initiating conversation's composer with the resolved file
+path, destination project, dependency source and reason. While the request
+waits, users can edit drafts, queue messages, browse history and switch projects.
+Choosing **Allow once** registers the file in that project. Declining resumes
+the task with the existing objects. **Allow automatically** is an explicit application-wide
+setting that approves Harness-requested additions automatically. Files stay in their
+original locations and are opened for read-only analysis. Registration records
+the file hash and the execution record shows the tool outcome.
+
+The project workspace provides this action to the main and side chats. It applies
+to the standalone Harness's projects, including analyses started from its CLI.
+
+## Model configuration and execution
+
+Supported protocols are **OpenAI Responses**, **Anthropic Messages** and
+**OpenAI-compatible Chat Completions**. API roots ending in `/v1` and complete
+endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
+For providers with a different root convention, enter the complete endpoint.
+Chat's output field is selectable (`max_completion_tokens` or `max_tokens`), and
+the Anthropic version header is configurable. No automatic model substitution,
+HTTP redirect with credentials, or tool-effect retry is performed.
+A saved API key belongs to the server it was saved for: when the URL names a
+different server (scheme, host or port), saving or testing asks for that
+server's key instead of sending the saved one. A key travels only over HTTPS,
+or over plain HTTP to this computer (`localhost` or a loopback address); a
+self-hosted service elsewhere without a key may still use HTTP.
+The model timeout measures inactivity for both investigations and context
+compaction. Text, reasoning and tool arguments extend an active SSE stream.
+Heartbeat events do not extend it. A non-streaming successful response
+extends the timeout as its body arrives.
+**Follow model context limit** starts enabled for a new model configuration.
+Existing configurations keep their manual limit until you opt in. The settings
+page looks up the selected model on the configured server. It displays the
+reported token count when available. A preset or an edit to the numeric field
+switches back to manual mode. If neither endpoint reports a usable limit, the
+form offers manual selection and keeps the previous number when available.
+The per-response output setting always stays independent.
+
+The CLI requests metadata with `GET` on the API root's `models` and
+`models/{id}` endpoints, trying the model detail first for Messages. The two
+requests share an eight-second deadline and the existing credential and
+redirect policy. The lookup sends no prompt, project content or test generation.
+It accepts explicit context sizes such as `context_length`, `max_model_len`
+and `context_window`. If a provider also advertises a lower routing limit,
+that limit takes precedence. With only `max_input_tokens`, Harness reserves
+output inside that window. Output-only fields such as `max_tokens` do not
+establish a context limit.
+
+Saving stores `followModelContext` and the numeric `contextTokens` together.
+When following is enabled, both desktop clients refresh the saved limit when
+the profile loads. While waiting or offline, runs can still use the last
+confirmed number. A new limit applies to subsequent runs. Running tasks retain
+their original budgets.
+
+Optional reasoning effort maps to Responses `reasoning.effort`, Chat
+`reasoning_effort`, or Messages `output_config.effort`. Empty leaves the server
+default unchanged.
+
+Windows keys are encrypted with current-user DPAPI. macOS uses
+[Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
+Linux uses [libsecret / Secret Service](https://gnome.pages.gitlab.gnome.org/libsecret/libsecret-c-examples.html).
+New Unix credentials are never written to plaintext files. On first read, an old
+Unix credential file is migrated under the same UUID and removed only after the
+native keyring write succeeds. A locked/unavailable service produces an explicit
+error; it does not select a weaker storage method. Credentials are user/machine
+local and are not part of portable project or memory exports.
+
+Keyring I/O runs off the GUI thread. Startup loads the configured key into the
+controller's private session cache; each analysis captures that value. If a key
+is changed outside the app or the keyring needs unlocking, use **Reload key from system keychain**
+in model settings. The settings UI never reads the stored secret into a text
+field. Saving a replacement first stores the new secret, commits the configuration
+reference, then removes the old credential. A failed settings commit keeps the
+previous profile and cleans up the new secret. The dialog closes only after a
+successful commit. Close waits for pending credential operations; cancel an OS
+unlock prompt if you do not want to complete it. Secrets are absent from project
+data, model message bodies and run logs.
+
+Each run captures its model configuration and key. Changes apply to subsequent
+runs. Each project, object and subtask accounts for its own current context.
+The meter displays the last provider input plus output, including cached input;
+it is not cumulative billing. New messages/tool results use a byte-based delta
+estimate calibrated to that measurement, explicitly labelled approximate.
+Missing usage and a newly compacted context use an uncalibrated estimate.
+This is not an exact provider tokenizer. Output space is reserved separately.
+
+At 80% of the remaining input allowance, the loop creates a semantic checkpoint
+using the configured model and protocol. Checkpoint turns cannot execute tools.
+This works with Responses, Messages and Chat Completions without requiring a
+provider-specific compaction endpoint. It runs before a model step, after the
+entire preceding tool batch (including delegated work) has completed.
+If the last call is a rejected `submit_result` with `invalid_result`, the
+loop can defer proactive compaction for one correction. It requires measured
+usage and room for the entire output allowance plus the context margin.
+`context_compaction_deferred` records that decision. A repeated rejection
+cannot defer again until a successful compaction or new user direction.
+The exact
+current question, canonical system/object identity, and a budgeted suffix of
+recent complete exchanges remain in the next input. This can retain several
+recent turns or in-progress tool batches, rather than only the final exchange.
+The retention budget reserves space for the summary output. A separate portion
+keeps recent earlier user requests verbatim, marked as historical requests;
+the current request and its accepted corrections remain exact. Only the older
+prefix and prior checkpoint are sent to the summarizer. Retained native tool
+evidence is not summarized again. The checkpoint
+preserves objectives, constraints, object IDs/hashes, evidenced facts/addresses,
+report paths, failed attempts and unfinished work. Native exchanges keep their
+signed blocks. The plain-text transcript omits opaque reasoning.
+Actual edit receipts, pending proposals and uncertain writes stay distinct in
+the checkpoint. Compaction statistics record the retained turns, tool batches,
+user requests and summary-request count only after successful installation.
+
+The runtime reuses the native prefix when the last measured cache hit covers
+more than the initial input for this direction and more than half the last
+input. The older prefix and checkpoint instruction must fit in a single
+bounded request. That request preserves the system instructions, tool
+definitions, tool choice and reasoning effort. The checkpoint instruction
+follows the original messages. The agent rejects tool calls before dispatch,
+even if the provider returns one. Cache hits depend on the provider. The
+audit records the request and the actual provider usage.
+
+For a cold or oversized history the runtime summarizes a plain-text
+transcript in bounded segments with an independent instruction and no tool
+definitions. This path uses low reasoning effort when the profile explicitly
+sets an effort. Both paths measure the idle timeout from meaningful stream
+progress and preserve the caller's effort for subsequent analysis.
+Checkpoint text and reasoning share the output budget. With explicit effort
+the initial allowance aims for half the available summary budget, bounded
+between 4,096 and 16,384 tokens and capped by the available budget.
+Profiles without explicit reasoning control keep the existing 4,096-token
+target. Both paths respect the same model output and input limits.
+A checkpoint replaces the earlier state with an objective and short lists
+of facts, evidence references, open questions and immediate next steps.
+The visible JSON has a soft target of 2,048 tokens or the initial completion
+allowance, whichever is smaller. A larger retry allowance does not increase
+this target. If the previous checkpoint exceeds the target by the local
+byte estimate, the next request includes its estimated size and names any
+list larger than half the target. The loop never slices accepted evidence
+to meet this target or requests an extra turn just to shorten a valid reply.
+
+The runtime permits one correction per segment.
+A malformed checkpoint can be generated again. An idle timeout reduces the
+source segment. If the provider explicitly reports output exhaustion, the
+retry halves the source segment and uses available summary headroom within
+the profile's output limit and one eighth of its input allowance. Subsequent
+segments of this compaction keep that larger allowance because each includes
+the preceding checkpoint. A new compaction starts with the normal allowance.
+Truncated data is discarded. This never
+replays tools or retries unrelated provider errors. These operations retain
+the caller's run deadline and token budget.
+Intermediate summaries are private to the
+compaction, not streamed as an answer. Only a complete, useful checkpoint is
+atomically persisted and installed. Failure/cancellation retains the prior
+checkpoint and evidence. A request/system/tool schema that alone cannot fit,
+or a non-reducing summary, fails clearly instead of repeatedly compacting or
+silently dropping history. Summary calls contribute to request statistics and
+provider usage. Defaults live in `models/ModelProfile.h`.
+
+Context format v2 saves checkpoints and usage next to native groups; v1 histories
+remain readable. Original conversation and run JSONL records are not compacted.
+The audit includes summary requests, responses and before/after estimates.
+Reopening restores the checkpoint and usage calibration. The
+visible checkpoint survives a provider change, which resets usage calibration.
+
+The composer ring shows **current context tokens / compaction threshold**, not
+cumulative billed usage. Hover for occupied tokens and the remaining distance
+to compression; click pins the popup. The threshold is 80% of the configured
+context window after reserving output tokens. Provider measurements calibrate
+local estimates; estimated counts are labelled. Compression resets the current
+occupancy; it does not reset cumulative goal usage. Main and side conversations
+have separate rings.
+
+### Progress and token usage
+
+In a conversation, Harness displays public model updates as they arrive,
+including text sent alongside tool calls. The local status line reports the
+current step, tool results, failed calls and saved evidence records even if
+the model only requests tools. It stays separate from the answer and does
+not expose private reasoning. Expanding the execution log reads the records
+again only when they change or the task finishes.
+
+The ring measures the current context against the compaction trigger.
+The separate total counts input (including cached input) and output across
+all calls in a question and its subtasks. Estimated usage is marked with ≈.
+Ordinary questions have no cumulative token ceiling. Long runs may incur
+additional API costs. You can stop them from the conversation.
+The model's context window, output limit per response, request timeout
+and automatic compaction still apply. A persistent goal keeps its own
+explicit token and round limits, shared by all of its subtasks.
+
+## Investigation interactions
+
+The right sidebar starts hidden. Its view menu opens **Research log**, **Function evidence**
+and **Change review**, in addition to files, object progress, memory and side chat.
+
+- **Execution records:** expand a reply's execution row to inspect actual tool
+  requests, results, object/delegation identity, duration and skipped calls.
+  Completed records are read from the saved run JSONL after restarting.
+- **Follow-ups:** sending while busy queues a captured request for the next
+  turn. The adjacent menu can instead supplement the current task. An active
+  tool finishes before applying that direction; announced but unstarted calls
+  receive explicit skipped results so provider histories retain valid pairing.
+  Accepted corrections are retained through compression. Switching object scope
+  requires a queued turn. Stop pauses dispatch; reopening never sends pending
+  requests automatically. Main and side drafts/queues remain independent.
+- **Context references:** use **+** or `@` to attach a registered object or
+  function/address. File previews, evidence and selected text can be captured
+  too. Chips show the exact captured data and can be removed. Enqueue freezes
+  those references; later draft edits cannot change them. Dispatch rejects
+  removed or changed object identities. Selected text can also seed a new side
+  conversation with the main-history snapshot.
+- **Evidence:** ND queries persist object/hash/run/query/revision identity and
+  their text under `.nd-harness/evidence/<id>/`. Large process-local MCP snapshot
+  URIs are paged into local files while the producing process is alive. Partial
+  capture remains explicitly partial. Historical evidence never resolves an old
+  resource serial against a replacement process. Open evidence links in answers
+  or execution records; the inspector can request C, disassembly, xrefs or CFG
+  directly. These are ND's results, not model-generated source. CFG currently
+  uses the native textual result. **Open in the NeverD workbench** opens the corresponding
+  object; the current GUI launch protocol does not expose an address jump.
+- **Research steps:** `read_research_plan` / `update_research_plan` maintain
+  per-conversation steps, outcomes, evidence links and unresolved questions.
+  The main goal is displayed separately. Completed steps without ND evidence
+  are labelled accordingly; a model-reported step is not a proof. Steps alone
+  never launch another request. Side plans have their own session directory.
+- During an investigation, evidence receipts get short references local to the
+  run. `update_evidence_notes` can record and revise findings and questions when
+  a longer investigation needs them. An accepted `submit_result` ends the task
+  once prior tool calls have finished. A reply without research reads can use
+  the ordinary response path.
+
+### Reviewed ND changes
+
+`propose_change` generates a persisted review item for a symbol name, address
+comment, function declaration or local C types. It captures the actual ND
+before-value, proposed value, rationale and optional saved evidence IDs. Type
+proposals also list affected `type_names`; only these declarations are shown
+in the review. The full rendered library's hash is retained for drift checking,
+without copying the system-header library into each review item. Proposing
+does **not** change the ND project.
+
+**Apply change** is an explicit user action. It requires idle analysis, side chats
+and inspector jobs for every open Harness project referencing that source path.
+Cached read-only engines are retired before starting a separate writer. The
+client rechecks the binary fingerprint and before-value, uses the existing ND
+worker revision/writer lock, saves staged changes, and records the engine's
+history receipt. `neverd-worker` is resolved beside the configured MCP or GUI,
+beside Harness, then through `PATH`; it must have its matching engine library.
+If a GUI holds the writable project lock, close that analysis session first.
+This version does not attach to a live writable GUI session.
+
+**Undo this change** requires the current history head, cursor, total and source hash
+to match the recorded receipt exactly. It never searches backwards for a similar
+entry or undoes an intervening command. ND history currently has no persistent
+command UUID; this is a state-matching undo contract, not proof of command
+identity after an externally reconstructed identical history. A conflicting
+undo keeps the item's applied status and records the reason. Use ND's own
+history UI for more complex histories.
+
+Write intent is persisted before submitting a mutation. Lost acknowledgements
+remain `uncertain`; a confirmed save without a history receipt remains
+`applied_unverified`. Neither is automatically retried or reported as unchanged.
+Applying and undoing comments both include a durable save. Worker exit releases
+the writer before the UI reports completion. The original input binary is not
+patched; these commands modify ND project metadata and type declarations.
+
+## Side conversations
+
+Opening a new side conversation captures the main conversation at that moment.
+It inherits the existing checkpoint, completed model/tool exchanges and visible
+history. A main turn still in progress is captured as public evidence: completed
+tool results remain available, pending calls are labelled pending, and unmatched
+native calls are not replayed. Creating a side conversation sends no model request.
+Inherited messages are initially collapsed under **Inherited from the main conversation** and can be
+expanded for inspection.
+
+After that fork, each side conversation has its own draft, transcript, context,
+compaction and runtime. Later main messages do not silently update an existing
+side conversation; use **+** to branch from the latest main context. Main and side
+requests can run at the same time. The history selector restores earlier side
+conversations, including after restarting the app. **Quote** explicitly copies an
+answer into the main draft without sending it or changing the main model history.
+
+Side conversations share their project's registered analysis objects, report
+folder and long-term object memories. Their model contexts and usage are separate;
+they do not inherit running tool handles or the main goal scheduler. Run records
+include the session ID, and the copied transcript records its fork timestamp.
+
+## Persistent goals
+
+Use **Goal** to enter an objective, cumulative token budget and maximum number of
+rounds. Each round uses the existing project analysis runtime and main context.
+Before the final answer, the model reports progress through `report_goal_progress`:
+`continue` requires a concrete next step, `completed` requires evidence for the
+whole objective, and `blocked` records why progress needs attention. A successful
+`continue` round schedules the next one automatically. A final answer alone does
+not mark a goal complete or create an unbounded retry loop.
+
+**Pause** cancels the current task tree and prevents another round. Manual main
+requests also stop automatic continuation. Completion, a blocked/missing progress
+report, a model/tool failure, or a token/round limit stops execution with a visible
+status. Editing/resuming preserves accumulated usage and round counts. Closing
+the app preserves progress; interrupted goals always require explicit resume on
+reopen. No background scheduler is installed.
+
+The goal's usage is cumulative input plus output across the main task, delegated
+tasks and compaction requests. It differs from the ring's current-context size.
+Before a request, the runtime reserves estimated input plus permitted output
+from the shared goal budget. It settles with provider usage when available.
+Missing usage is labelled estimated; interrupted requests conservatively retain
+their reservations rather than resetting the allowance. Actual tokenizer counts
+can differ from the admission estimate, so this is not an exact billing cap.
+Persisted pending reservations are also charged conservatively after interruption.
+Goal completion is an evidenced model progress report, not automatic proof of
+binary-analysis correctness; the recorded findings and tool receipts remain
+available for review.
+
+## Execution and analysis boundaries
+
+Failed/cancelled turns preserve the question, completed tool results and visible
+failure summary. Announced calls without results receive explicit interruption
+results; these do not establish whether a tool effect completed and must not be
+replayed automatically. An explicit continuation can reuse the evidence already
+obtained. Invalid saved context is reported without replacing it.
+Changing provider identity uses previous visible question/answer pairs rather
+than forwarding opaque continuation data to another provider.
+
+The project conversation and its subtasks have no model-call count
+limit. Request counts are progress statistics, including compaction requests;
+they never disable tools, force a final answer or stop a task. Obsolete
+`maxSteps` settings in older configuration files are ignored and are omitted
+when settings are next saved. Context compaction and user cancellation remain
+available. Goal token usage and reservations remain shared across all contexts.
+
+Ordinary tool calls execute in order. Calls marked concurrent can overlap
+within a batch. Results enter the conversation in the original call order.
+`maxAgents` counts the primary conversation and starting or active subtasks.
+Set it to 1 or set `maxDepth` to 0 for strictly single-agent operation.
+The primary conversation queues excess independent tasks. A nested task
+with no slot available returns control to its caller to avoid deadlock.
+Multiple subtasks can work on the same object without sharing transcripts.
+Cancelling stops model requests and propagates through NPH to children.
+An engine computation already in progress may finish after cancellation.
+
+Completed project and side conversations persist. Subtask evidence stays
+in the run log. Existing object transcripts remain on disk and are not
+loaded by new subtasks. Per-object long-term memory remains separate.
+
+ND analysis uses one read-only `neverd-worker` process per object in a
+project runtime. The worker is found beside the configured GUI or Harness, or
+on `PATH`, and uses its matching engine library. The native catalog and
+`neverd-mcp` share query schemas, argument validation and result formatting.
+Object identity is verified before process start and when the worker opens
+the image. The bundled Ask Harness uses the same tools against the attached
+workbench session. An explicit external MCP path selects that provider.
+Project file reads are scoped to ordinary UTF-8 project files, outside private
+state; reports create new files. Shared object memory follows the opt-in hash
+index. Private conversations are not shared between projects.
+
+## Implementation boundaries
+
+- `HarnessCli.cpp` owns the command entry point, shared protocol handshake and
+  standard-stream transport. `bridge/` binds the workspace and workbench
+  session modes to the runtime. `client/WorkspaceClient.*` exposes the CLI's
+  workspace state to QML, and both frontends use `client/HarnessProcess.*`.
+- `project/ProjectStore.*` owns persistent schemas, validation, binary identity
+  and memory exchange. It has no QML or model-provider dependency.
+  `GoalState.*` owns persisted objective validation and interrupted-run recovery.
+- `platform/AppPaths.*` resolves user directories and executables.
+  `../neverd-harness-qt/platform/HarnessWindowFrame.*` adapts Qt Quick input to the same QWindow-only platform
+  frame sources used by the ND workbench. Caption metrics and chrome colors
+  also come from the workbench's definitions; no GUI widgets or analysis
+  services are linked. No platform shell commands or developer-specific paths
+  are used.
+- `models/` owns endpoint/profile validation, credentials, streaming codecs and
+  asynchronous HTTP. Only complete successful model turns dispatch tools.
+- `runtime/NphTools.*` consumes the existing `neverd_tools` library and captures
+  exact tool registrations per model step. NPH retains validation, owner
+  activation, cancellation, retirement and receipts.
+  Text limits are published in tool schemas; report/delegation parameters use
+  an explicit 65,536-character limit instead of the legacy short-field default.
+  ND query arguments are native JSON objects, validated as objects by NPH and
+  against the selected tool's schema by ND. Results use explicitly open object
+  schemas because each discovered ND service owns its nested payload contract.
+- `runtime/HarnessLoop.*` owns one model context and complete-turn persistence.
+  `ResearchRuntime.*` owns conversation scope, optional subtasks and
+  run evidence. `McpSession.*` is the asynchronous object-bound ND transport.
+- `app/HarnessController.*` and `HarnessModelController.*` route asynchronous
+  replies by project and conversation IDs. Switching projects or conversations
+  flushes the old draft before changing context.
+  `SideChat.*` and `HarnessSideChatController.*` own forked conversations;
+  `HarnessGoalController.*` owns goal transitions and round scheduling. Both reuse
+  the same runtime, provider support and NPH tools.
+- `../neverd-harness-qt/ui/` contains the project sidebar, conversation and optional tool views.
+  It paints its own caption, minimize/maximize/close controls, frame and shadow.
+  The window manager still performs native movement, resizing and window-state
+  transitions. Edge dragging from a maximized window restores it for resizing,
+  matching the workbench. Workbench color roles and the bundled Noto fonts
+  provide normal text; JetBrains Mono is reserved for code.
+  OS-level desktop acrylic is not enabled. Font license notices are included
+  in installed products.
+
+Model selection per object, automatic semantic consolidation across different
+topic keys, and attaching to an existing GUI analysis session remain future
+work. Analysis queries are read-only; ND edits follow the existing change-review
+flow. No engine, IR pass or analysis semantics are reimplemented here.
+The current Harness registers its workspace actions and ND MCP adapter; it does
+not yet discover external process-plugin catalogs automatically.
+
+The floating chat uses rounded message bubbles and keeps quick questions in
+reach by folding the welcome text in a short window. Headings, lists, emphasis,
+links, fenced/inline code and tables use Qt's GitHub Markdown parser. In the
+standalone workspace, use the copy icon on a code block to copy just its
+contents. The right-click menu in the workspace also offers selection, code
+block and original Markdown copying. Streaming updates are coalesced within the
+changed message; scrolling back does not intentionally follow the tail. `.md`
+and `.markdown` project files use the same renderer; other text stays plain.
+Raw HTML is treated as text; images appear as labels without automatic resource
+loads. Clicked web links open the browser; existing text-file links within the
+current project open in the preview. Code is selectable/wrapped, without syntax
+highlighting in this version.
+
+Everything else the window shows is plain text: a project's name comes from a
+file, a path or a function's name from a binary, a summary from a model, and
+none of it is laid out as markup. Qt Quick would read a label left to its
+default as styled text when the text looks like markup, and fetch the image it
+names; so every `Label` and `Text` states `textFormat: Text.PlainText`
+(`scripts/check_harness_qml_text.py`), an `Image` takes a literal path in the
+application's resources, and the window's QML engine answers any request with
+an error instead of a connection (`../neverd-harness-qt/platform/OfflineQml.h`). The window reaches
+no machine; model requests are made by `neverd-harness`.
+
+A right click or the menu key in a text input offers Undo, Redo, Cut, Copy,
+Paste and Select all in the Harness's own menu (`../neverd-harness-qt/ui/EditMenu.qml`). From Qt 6.9
+Qt Quick Controls gives every text input a context menu of its own, in the
+style's look and with Qt's words; each input names the Harness's menu as its
+`ContextMenu.menu` instead, which the same check requires.
+
+The current executable opens the original file in ND GUI; it does not attach
+the Harness's conversation or memory to an existing GUI analysis session. The
+file pane is a manual-refresh UTF-8 preview (up to 256 KiB), not an editor.
+Object hashes are checked when starting an analysis process; changed files are
+refused and must be registered explicitly as another object/version.
+
+## Verification
+
+Orchestration tests cover ordinary runs exceeding four million tokens,
+independent tasks with and without an object, five requests sharing two
+subtask slots, out-of-order completion, queued cancellation, continued
+tool use beyond the former 32-call limit, compatibility with obsolete `maxSteps`
+settings, and preservation of completed tool results after interruption. Only
+explicitly concurrent tool registrations overlap;
+ordinary tool calls keep their ordering barriers. Audit-write failure prevents
+the next invocation even when a concurrent batch is being admitted.
+
+On 2026-11-08, the configured Responses model answered a Windows-message research
+planning question in 8.72 seconds (two model requests, no object delegation). A
+subsequent read-only check of `user32!GetMessageW` to
+`win32u!NtUserGetMessage` completed in 43.70 seconds, with both object analysts
+starting together, 14 model requests and 19 tool calls without tool errors. This
+qualification established only that bounded static chain. These timings
+describe the earlier qualification build. Ordinary questions now track usage
+without a cumulative token or request count limit. Explicit goals retain their
+configured budgets.
+
+`NeverDHarness.Workspace` covers Unicode/space-containing paths, project reopen
+and relocation, independent per-project object IDs, export/import provenance,
+deduplication, mismatched-file and conflicting-record refusal, and malformed
+project admission. Native window captures verify QML startup and rendering.
+`NeverDHarness.WindowFrame` checks the absence of a native caption while retaining
+the OS resize style, edge/corner hit tests (including maximized edges), and actual
+maximize/restore/minimize transitions on Windows.
+`NeverDHarness.Models` checks fragmented SSE, complete tool arguments, provider
+continuations, encrypted credential round trips, actual local HTTP through NPH,
+context persistence, cancellation and cross-project asynchronous updates. It also
+forces pre-turn and in-task compaction, bounded summary requests, failed/empty
+and cancelled summaries, checkpoint resume, whole tool-batch boundaries, native
+prefix reuse, rejection of checkpoint tool calls and provider/cache token
+accounting. `NeverDHarness.Markdown` exercises real document
+structure, tables, code copying, incomplete fences and literal HTML/image labels.
+`NeverDHarness.Offline` listens on a local port and checks that a label whose
+text names an image there makes a connection under Qt's defaults, none as
+plain text, and none in an engine with the window's network access.
+`NeverDHarnessLiveRunner` is an explicit integration-test executable (not installed
+with the product). It reads JSON from stdin so credentials need not be placed in
+command-line arguments or fixture files. It drives the same controller and
+runtime as the GUI. `tests/fixtures/message_codec.c` supplies a small PE library
+with checkable parser/checksum semantics for real ND/model acceptance.
+Workspace tests additionally cover bundle/helper discovery, executable admission,
+foreign absolute-path preservation, and hash-checked object relocation while
+switching projects. Credential tests cover deferred settings commit, reload and
+failed-commit cleanup. On macOS/Linux, native keyring integration tests require
+an unlocked test-user keyring and explicit `NEVERD_HARNESS_KEYRING_TESTS=1`; otherwise
+only those native integration cases are skipped. They use synthetic secrets and
+remove their own UUID entries, including after assertion failures.
+
+Windows is the initially exercised platform; macOS/Linux packaging and
+compositor behavior need native verification before release claims.
+
+### Live qualification, 2026-11-07
+
+DeepSeek's authenticated model listing confirmed `deepseek-flash` as
+DeepSeek-V4.1-Flash. Real runs used the compiled `message_codec.dll` fixture,
+without giving the model its source or executing the DLL:
+
+| Protocol | Task | Observed run time | Result |
+|---|---|---:|---|
+| Responses | Packet parser, independent checksum subtask, saved reports and project summary | 151.89 s | Completed; 3 agent contexts, no tool errors |
+| Messages | Checksum analysis through the object analyst and ND | 64.34 s | Completed; no tool errors |
+| Chat Completions | Checksum analysis through the object analyst and ND | 58.20 s | Completed; no tool errors |
+
+These are different tasks, not a controlled performance comparison. All three
+use DeepSeek's compatible endpoints; live OpenAI/Anthropic accounts have not
+been qualified. The run logs and generated reports were kept with the author's
+qualification records. Checksum arithmetic, zero-length
+behavior, five error categories and successful returns 1/2 match the fixture.
+The reports' inferred business names (for example calling byte 2 a version)
+are not established by the machine code. Model/tool round trips remain more
+numerous than necessary; this qualification establishes a working analysis
+path, not optimal agent efficiency.
+
+The runs exposed and corrected two adapter/host issues: ND arguments were
+double-encoded as JSON strings, causing repeated type errors, and long report
+text hit an undisclosed 4096-unit host limit. ND arguments now travel as native
+objects and text bounds are explicit. Output truncation also preserves its
+reason and usage, with no partial tool dispatch.
+
+The local Chinese-MSVC/CMake/Ninja setup additionally exhibited zero recorded
+header dependencies (`ninja -t deps`), allowing old object layouts to survive
+header edits. A complete fresh build removed the observed access violation and
+passed the 17 focused Harness/Tools checks. Header dependency tracking in that
+local toolchain still needs repair; use a complete rebuild for header changes,
+and do not treat a no-op incremental build there as verification. The delivered
+executable was checked byte-for-byte against the freshly built executable.
+
+The 2026-11-07 Markdown/context build uses the Visual Studio 2022 generator
+instead of that Ninja configuration. With a multi-config build, pass
+`--config Release` to `scripts/build.py` and `cmake --install`.
+
+### Context compaction acceptance (2026-11-07)
+
+An isolated copy of the earlier `message_codec.dll` analysis was replayed through
+DeepSeek Flash with a deliberately smaller 20,000-token context and 2,048-token
+output reserve. Automatic compaction reduced the local input estimate from
+16,390 to 2,465 tokens. Two bounded summary requests and one ordinary continuation
+completed in 22.7 seconds, with no tool calls or repeated binary analysis.
+The result retained the object hash, `ValidatePacket @0x180001030`, the conditions
+for -4/-5, unconfirmed business fields and the existing report path. The final
+provider reported 2,041 input + 851 output tokens; these are distinct from the
+before/after local estimates. This checks useful continuation, not mathematically
+lossless summarization. Original transcripts remain available for verification.
+
+The regular user's DeepSeek context setting remains unchanged; only this
+acceptance project used the small test window.
