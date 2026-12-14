@@ -70,7 +70,11 @@ struct ExploredInstruction {
   va_t Target = InvalidVA;
   /// Its operations occupy one contiguous part of a chunk. For an
   /// immutable template First indexes the separate evaluation bits.
-  uint32_t Chunk = 0;
+  union {
+    uint32_t Chunk = 0;
+    /// Shared lifts have no chunk. Keep their signed disp8/disp32 here.
+    int32_t Displacement;
+  };
   uint32_t First = 0;
   uint32_t Count = 0;
   uint16_t Size = 0;
@@ -116,9 +120,14 @@ struct ExploredInstruction {
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
-  /// One-based scalar template index. These read-only operations have no
-  /// occurrence-specific operands. Their PC comes from Address above.
+  /// One-based scalar template index. The operations stay immutable.
+  /// Address and Displacement supply any site-specific constants.
   uint16_t Template = 0;
+
+  bool fallsThrough() const {
+    return !CallNeverReturns && !FallsIntoEntry &&
+           (Leaves == Transfer::None || Leaves == Transfer::ConditionalJump);
+  }
 };
 // Every instruction a walk reads is one of these, copied and sorted:
 // the flags above share a byte to make room for the chunk index.
@@ -144,16 +153,13 @@ public:
     }
     return Templates != nullptr;
   }
-  /// Retain an exact scalar lift. Rebinding a PC or displacement always
-  /// requires a private copy. The table outlives any worker that reads it.
+  /// Retain a shared scalar lift. No two occurrences share evaluation bits.
   bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
            int64_t Delta) {
     static_assert(X64Templates::Slots <= UINT16_MAX);
-    if (SharedSize > UINT32_MAX ||
-        (Slot.Field.Bytes &&
-         (Slot.Field.Relative || Slot.Ops[Slot.Field.Add].Inputs[1].Offset !=
-                                     static_cast<uint64_t>(Delta))))
+    if (SharedSize > UINT32_MAX)
       return false;
+    Insn.Displacement = static_cast<int32_t>(Delta);
     Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
     Insn.First = static_cast<uint32_t>(SharedSize);
     Insn.Count = static_cast<uint32_t>(Slot.Ops.size());
@@ -166,11 +172,25 @@ public:
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
-  /// Restore the occurrence PC when replaying shared operations as LowIR.
+  /// Only the verified COPY of the next PC and INT_ADD of the
+  /// displacement can bind a constant in a shared lift.
+  static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
+    assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
+    const bool PC = Op.Bind == WalkOp::Binding::NextPC;
+    NdVar V = Op.Inputs[PC ? 0 : 1];
+    V.Offset = PC ? Insn.Address + Insn.Size
+                  : static_cast<uint64_t>(Insn.Displacement);
+    return V;
+  }
+  /// Restore the occurrence PC and operands when replaying as LowIR.
   LowOp expand(const ExploredInstruction &Insn, const WalkOp &Op) const {
     LowOp Copy = Op.expand();
-    if (Insn.Template)
+    if (Insn.Template) {
       Copy.Addr = Insn.Address;
+      if (Op.Bind != WalkOp::Binding::None)
+        Copy.Inputs[Op.Bind == WalkOp::Binding::NextPC ? 0 : 1] =
+            boundInput(Insn, Op);
+    }
     return Copy;
   }
   llvm::MutableArrayRef<WalkOp> edit(const ExploredInstruction &Insn) {
@@ -245,6 +265,8 @@ struct ExploredFunction {
   /// this nor overlapping instruction streams are used in summaries.
   bool AssemblyExit = false;
   bool OverlappingEntry = false;
+  /// Distinct instruction starts reached on different paths share bytes.
+  bool OverlappingStreams = false;
   size_t MissingInstructions = 0;
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
@@ -289,6 +311,8 @@ struct ExploredFunction {
   llvm::DenseSet<va_t> MissingStackInputs;
   /// Why the function is left out. Partial listings keep reasons in Gaps.
   std::string Refusal;
+  /// The original failure when the listing stops at a shared continuation.
+  std::string SharedFailure;
   /// The reader can display an exact assembly leaf even when the lifter
   /// cannot assign a calling convention to the machine interaction.
   struct AssemblyLeaf {
@@ -320,6 +344,7 @@ struct ExploredFunction {
     RuntimeNotes.clear();
     AssemblyExit = false;
     OverlappingEntry = false;
+    OverlappingStreams = false;
     MissingInstructions = 0;
     ExceptionEntries.clear();
     FrameEntries.clear();
@@ -334,6 +359,7 @@ struct ExploredFunction {
     Floating = false;
     Intrinsics = false;
     Refusal.clear();
+    SharedFailure.clear();
     Assembly.reset();
     Unread = InvalidVA;
     UnreadWhy.clear();
@@ -463,7 +489,12 @@ public:
 
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
-  void setListing(bool Enabled) { Listing = Enabled; }
+  void setListing(bool Enabled, bool StopAtSharedBoundary = false) {
+    Listing = Enabled;
+    StopAtSharedCode = StopAtSharedBoundary;
+    ReachedSharedCode = false;
+  }
+  bool reachedSharedCode() const { return ReachedSharedCode; }
 
   /// Walks the function at \p Entry into \p Function, replacing what it held.
   void explore(va_t Entry, ExploredFunction &Function);
@@ -494,11 +525,12 @@ public:
     return Target >= Current && Target < EntryBoundary;
   }
 
-private:
-  void walk(ExploredFunction &Function);
   /// Whether \p Address starts another function: an entry of the image that
   /// is neither this function's own nor a part the image gives to it.
   bool startsAnotherFunction(va_t Address);
+
+private:
+  void walk(ExploredFunction &Function);
   /// Whether a known entry belongs to another function.
   bool separateEntry(va_t Address);
   /// Whether this walk has already started an instruction at \p Address.
@@ -531,6 +563,8 @@ private:
   std::vector<LowOp> Lifted;
   bool Ready = false;
   bool Listing = false;
+  bool StopAtSharedCode = false;
+  bool ReachedSharedCode = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.
   bool ModeByAddress = false;

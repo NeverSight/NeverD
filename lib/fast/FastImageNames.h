@@ -26,13 +26,15 @@
 
 namespace neverd::fast {
 
+/// Points into a stable listing or the index's own spelling storage.
+using ListedNames = llvm::DenseMap<va_t, const std::string *>;
+
 /// The names an image gives addresses. Built once, read by every worker.
 struct ImageNames {
-  explicit ImageNames(const llvm::DenseMap<va_t, std::string> &Functions)
-      : Functions(Functions) {}
+  explicit ImageNames(const ListedNames &Functions) : Functions(Functions) {}
 
   /// Function names from the unchanged inventory.
-  const llvm::DenseMap<va_t, std::string> &Functions;
+  const ListedNames &Functions;
   /// Import slots and the stubs that jump through them.
   llvm::DenseMap<va_t, std::string> Imports;
   /// A listed body may prove to be an import thunk in the first pass.
@@ -51,7 +53,7 @@ struct ImageNames {
     if (!isAddressKey(Address))
       return nullptr;
     const auto Found = Functions.find(Address);
-    return Found == Functions.end() ? nullptr : &Found->second;
+    return Found == Functions.end() ? nullptr : Found->second;
   }
   /// The stubs of imports, ascending: a jump to one leaves the function
   /// whether or not the stub is one of the functions written.

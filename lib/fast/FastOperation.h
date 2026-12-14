@@ -30,6 +30,9 @@ struct WalkOp {
   NdMemoryOrdering MemoryOrdering;
   NdMemoryAddressSpace MemoryAddressSpace;
   uint8_t NumInputs;
+  /// Two constants in a shared address computation can vary by site.
+  enum class Binding : uint8_t { None, NextPC, Displacement };
+  Binding Bind = Binding::None;
   va_t Addr;
   int Seq;
   bool ConsumesX87Argument;

@@ -34,7 +34,7 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 inline constexpr size_t kRetainedWalkChunks = 4;
 
 /// One table of short integer lifts per reading. The 32-bit decoder uses
-/// a smaller table for exact encodings only. A second slot keeps
+/// a smaller table. A second slot keeps
 /// a hash collision from excluding a common encoding for the entire read.
 inline constexpr unsigned kX86TemplateIndexBits = 10;
 inline constexpr unsigned kX64TemplateIndexBits = 14;
@@ -52,6 +52,10 @@ inline constexpr size_t kMinScalarLivenessOps = 3;
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
 inline constexpr size_t kMaxLinearFrameSlots = 128;
+
+/// Keep at most one exceptionally large listing across argument rounds.
+/// Smaller bodies can share their worker's storage with the next function.
+inline constexpr size_t kLargeListingInstructions = size_t{1} << 16;
 
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;

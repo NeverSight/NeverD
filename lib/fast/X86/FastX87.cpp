@@ -362,12 +362,14 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       const bool Input = Calls && Consumes(Insn);
       // A consumer's proof may depend only on other proved consumers.
       // In particular a recursive call cannot supply its own evidence.
-      if (TakesInput && Calls && !Input) {
+      // In a listing an already consumed input cannot cross a later
+      // call on an empty stack. This is never evidence for callers.
+      if (TakesInput && Calls && !Input && (!Listing || Holds != 0)) {
         Why = "its x87 input crosses an unproved call at " + hex(Insn.Address);
         return false;
       }
       const bool Conditional = Insn.Leaves == Transfer::ConditionalJump;
-      if (Listing && Input && !Holds && (Insn.Calls || Conditional)) {
+      if (Listing && Input && !Holds) {
         // Keep the transfer, but never pass a stale register value.
         Function.MissingStackInputs.insert(Insn.Address);
       } else if (Calls && Holds != static_cast<int>(Input)) {

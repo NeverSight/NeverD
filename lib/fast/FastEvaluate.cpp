@@ -21,6 +21,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -338,8 +339,10 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
 bool BlockEvaluator::startsAnother(va_t Address) const {
   if (Address == Function->Entry || !isAddressKey(Address))
     return false;
-  return (FunctionEntries && FunctionEntries->count(Address)) ||
-         std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
+  return ImportSlots &&
+         (ImportSlots->Functions.count(Address) ||
+          std::binary_search(ImportSlots->ImportStubs.begin(),
+                             ImportSlots->ImportStubs.end(), Address));
 }
 
 void BlockEvaluator::noteRead(uint32_t Cell) {
@@ -1445,6 +1448,35 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
   }
 }
 
+// The listing may encounter a shared epilogue with a different incoming
+// frame. Stop that path at the actual near RET. Never turn it into a C
+// return or use it to infer a cleanup. A straight-line body with a broken
+// stack still fails as a whole.
+bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn) {
+  if (!AllowSymbolicStack || !FixedImage || FixedImage->Arch != Arch::X86 ||
+      FixedImage->Format != BinaryFormat::COFF ||
+      Insn.Leaves != Transfer::Return || Insn.FallsIntoEntry ||
+      (Insn.Size != 1 && Insn.Size != 3))
+    return false;
+  if (Insn.Address >= Function->Entry && !Function->OverlappingStreams &&
+      !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
+        const Block &B = Graph->Blocks[Id];
+        const auto &Last = Function->Instructions[B.First + B.Count - 1];
+        return Last.Leaves == Transfer::ConditionalJump || B.CaseCount;
+      }))
+    return false;
+  const auto Bytes = unrelocatedBytes(*FixedImage, FixedRelocations,
+                                      Insn.Address, Insn.Size, true);
+  const uint64_t Encoding =
+      Insn.Size == 1 ? 0xc3 : 0xc2 | (uint64_t(Insn.Pops) << 8);
+  if (!Bytes || *Bytes != Encoding)
+    return false;
+  const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
+  Body->Statements[Id].Jump = JumpKind::Runtime;
+  Body->UnverifiedReturn = true;
+  return true;
+}
+
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   InstructionAt = Insn.Address;
@@ -1475,9 +1507,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                     " at " + hex(Insn.Address) + " has " +
                     std::to_string(Op.NumInputs) + " inputs");
       Value In[3] = {NoValue, NoValue, NoValue};
-      for (uint8_t I = 0; I < Op.NumInputs; ++I)
-        if ((In[I] = read(Op.Inputs[I])) == NoValue)
+      if (Op.Bind == WalkOp::Binding::None) {
+        for (uint8_t I = 0; I < Op.NumInputs; ++I)
+          if ((In[I] = read(Op.Inputs[I])) == NoValue)
+            return false;
+      } else {
+        const bool PC = Op.Bind == WalkOp::Binding::NextPC;
+        if (!PC && (In[0] = read(Op.Inputs[0])) == NoValue)
           return false;
+        In[PC ? 0 : 1] = read(WalkOperations::boundInput(Insn, Op));
+      }
       if (Op.NumInputs == 2)
         level(Op, In[0], In[1]);
       if (!write(Op.Output, Values.operation(Op.Opcode, Op.Output.Size, In[0],
@@ -1699,6 +1738,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Insn.Leaves == Transfer::Jump && Insn.LeavesFunction) {
         const uint32_t Id = addStatement(StatementKind::TailCall, Insn.Address);
         Body->Statements[Id].Target = Insn.Target;
+        Body->Statements[Id].MissingStackInput =
+            Function->MissingStackInputs.contains(Insn.Address);
         snapshotArguments(Body->Statements[Id]);
         if (Registers.ListsStackArguments)
           listStackArguments(Id, /*Leaves=*/true);
@@ -1938,8 +1979,14 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         // After a call of unknown effect the return says what the calls
         // on the way to it took off.
         if (basedStack(Top) && Values.stackAfter(Top)) {
+          // No nonnegative cleanup can move a position above entry
+          // back down to it. Do not impose that impossible equation.
+          if (Values.stackOffset(Top) > 0 && keepMachineReturn(Insn))
+            break;
           equate(Top, Values.stack(0, Registers.AddressBytes));
         } else if (!Values.isStack(Top) || Values.stackOffset(Top) != 0) {
+          if (keepMachineReturn(Insn))
+            break;
           FailedReturn = Values.isStack(Top) ? ReturnStackFailure::Displaced
                                              : ReturnStackFailure::Unplaced;
           return fail("the stack pointer at the return at " +

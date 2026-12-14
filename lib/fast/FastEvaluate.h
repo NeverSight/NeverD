@@ -317,6 +317,9 @@ struct FunctionBody {
   /// a register where it starts, as a value; NoValue where it has none.
   Value Module = NoValue;
   bool LeavesOutSigning = false;
+  /// A path ends at a machine return whose destination is not proved
+  /// to be the caller. Such an exit supplies no return value or ABI.
+  bool UnverifiedReturn = false;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
   /// An intrinsic was read as plain operations, which may be floating.
@@ -339,6 +342,7 @@ struct FunctionBody {
     Unknowns.clear();
     Equations.clear();
     LeavesOutSigning = false;
+    UnverifiedReturn = false;
     LeavesOutChecks = false;
     ReadIntrinsics = false;
     ReadSecondResults = false;
@@ -485,15 +489,6 @@ public:
     TableImage = Image;
     TableBegin = Begin;
     TableEnd = End;
-  }
-
-  /// The entries of the image's functions, by address, and the stubs of
-  /// its imports, ascending: a jump to the constant address of one leaves
-  /// the function.
-  void setOtherFunctions(const llvm::DenseMap<va_t, std::string> *Entries,
-                         llvm::ArrayRef<va_t> Stubs) {
-    FunctionEntries = Entries;
-    ImportStubs = Stubs;
   }
 
 private:
@@ -657,8 +652,6 @@ private:
   llvm::ArrayRef<va_t> LiteralRelocations;
   const BinaryImage *FixedImage = nullptr;
   llvm::ArrayRef<va_t> FixedRelocations;
-  const llvm::DenseMap<va_t, std::string> *FunctionEntries = nullptr;
-  llvm::ArrayRef<va_t> ImportStubs;
   /// Whether \p Address starts a function other than the one evaluated.
   bool startsAnother(va_t Address) const;
   /// By cell: its argument position plus one, or zero.
@@ -774,6 +767,7 @@ private:
   llvm::DenseMap<va_t, int32_t> TookOff;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   bool AllowSymbolicStack = false;
+  bool keepMachineReturn(const ExploredInstruction &Insn);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself
   /// (RegisterModel::TouchesFloatingEnvironment).

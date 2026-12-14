@@ -33,7 +33,7 @@ namespace neverd::fast {
 /// Its workers share scalar lifts. Control transfers stay with the worker.
 /// Only successful integer fallthroughs enter the scalar table. A plain
 /// entry matches all bytes and excludes instruction-pointer operands.
-/// On x64 a single memory access can match through the ModRM and SIB and
+/// A single memory access can match through the ModRM and SIB and
 /// rebind its displacement and next PC. Neither form uses the x87 stack.
 class X64Templates {
 public:
@@ -69,8 +69,11 @@ public:
     void rebind(llvm::MutableArrayRef<WalkOp> Copy, va_t Next,
                 int64_t Delta) const {
       Copy[Field.Add].Inputs[1].Offset = static_cast<uint64_t>(Delta);
-      if (Field.Relative)
+      Copy[Field.Add].Bind = WalkOp::Binding::None;
+      if (Field.Relative) {
         Copy.front().Inputs[0].Offset = Next;
+        Copy.front().Bind = WalkOp::Binding::None;
+      }
     }
   };
 
@@ -96,7 +99,9 @@ public:
   void enable(const BinaryImage &Image, const size_t *Budget,
               Table *Shared = nullptr) {
     if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) || Budget ||
-        Image.IsRelocatable)
+        Image.IsRelocatable || !Image.I386GOTPCFields.empty() ||
+        !Image.AmbiguousI386GOTPCFields.empty() ||
+        !Image.AmbiguousI386GOTOFFFields.empty())
       return;
     const bool Wide = Image.Arch == Arch::X64;
     Table &Owner = Shared ? *Shared : Local;
@@ -224,20 +229,6 @@ public:
     return nullptr;
   }
 
-  /// The loader can give identical fields different meanings at different
-  /// sites. Leave those instructions to the ordinary relocation reader.
-  static bool hasFields(const BinaryImage &Image, va_t At, unsigned Size) {
-    const auto Overlaps = [&](const auto &Fields) {
-      if (Fields.empty() || At > Fields.rbegin()->first ||
-          At + Size <= Fields.begin()->first)
-        return false;
-      const auto It = Fields.lower_bound(At);
-      return It != Fields.end() && It->first - At < Size;
-    };
-    return Overlaps(Image.CodeAddressRelocOperands) ||
-           Overlaps(Image.DataAddressRelocOperands);
-  }
-
   void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
                 llvm::ArrayRef<WalkOp> Ops) const {
     if (DI.Size > sizeof(Word) || Ops.empty() ||
@@ -272,8 +263,7 @@ public:
     default:
       return;
     }
-    const Displacement Field =
-        Cache->Wide ? displacement(Word, DI, Ops) : Displacement{};
+    const Displacement Field = displacement(Word, DI, Ops, Cache->Wide);
     const unsigned Matched = DI.Size - Field.Bytes;
     // Starting at six bytes, the same encoding can use a different PC.
     // Only the verified memory form knows how to move such an operand.
@@ -302,6 +292,11 @@ public:
     Slot.Size = DI.Size;
     Slot.Field = Field;
     Slot.Ops.assign(Ops.begin(), Ops.end());
+    if (Field.Bytes) {
+      Slot.Ops[Field.Add].Bind = WalkOp::Binding::Displacement;
+      if (Field.Relative)
+        Slot.Ops.front().Bind = WalkOp::Binding::NextPC;
+    }
     Slot.Status.store(Entry::Ready, std::memory_order_release);
   }
 
@@ -319,8 +314,8 @@ private:
   // updates. The latter can build the address twice, once for each access.
   // Only rebind a trailing displacement with one address addition.
   static Displacement displacement(uint64_t Word, const DecodedInsn &DI,
-                                   llvm::ArrayRef<WalkOp> Ops) {
-    const bool Rex = (Word & 0xf0) == 0x40;
+                                   llvm::ArrayRef<WalkOp> Ops, bool Wide) {
+    const bool Rex = Wide && (Word & 0xf0) == 0x40;
     const uint8_t Opcode = Word >> (Rex ? 8 : 0);
     const bool Extend =
         Opcode == 0x0f && (DI.Id == X86_INS_MOVZX || DI.Id == X86_INS_MOVSX);
@@ -333,6 +328,8 @@ private:
       return {};
     const bool Relative = (X.modrm & 0xc7) == 5;
     if (Relative) {
+      if (!Wide)
+        return {};
       const WalkOp &Base = Ops.front();
       if (Base.Opcode != NdOp::COPY || Base.NumInputs != 1 ||
           Base.Inputs[0] != NdVar::address(DI.Addr + DI.Size, 8))
@@ -344,7 +341,8 @@ private:
       const WalkOp &Op = Ops[I];
       if (Op.Opcode == NdOp::INT_ADD && Op.Output.isTemp() &&
           Op.NumInputs == 2 && Op.Inputs[0] == Op.Output &&
-          Op.Inputs[1] == NdVar::scalar(static_cast<uint64_t>(X.disp), 8)) {
+          Op.Inputs[1] ==
+              NdVar::scalar(static_cast<uint64_t>(X.disp), Wide ? 8 : 4)) {
         if (Field.Bytes)
           return {};
         Field = {Bytes, static_cast<uint8_t>(I), Relative};

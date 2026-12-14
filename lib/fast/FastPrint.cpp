@@ -3060,7 +3060,7 @@ void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
       Out->append("goto ");
       if (const auto Known = Names.Functions.find(End ? End->Target : 0);
           End && Known != Names.Functions.end()) {
-        Out->append(Known->second);
+        Out->append(*Known->second);
       } else {
         Out->append("sub_");
         hex(End ? End->Target : 0);
@@ -3250,7 +3250,14 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
       indent();
       Out->append("    goto *");
       value(End.A, PrecUnary);
-      Out->append("; // runtime target, not followed\n");
+      Out->append("; // runtime target, not followed");
+      if (const auto Gap = Function->Gaps.find(End.Address);
+          Gap != Function->Gaps.end()) {
+        Out->append(" (");
+        Out->append(Gap->second.Reason);
+        Out->push_back(')');
+      }
+      Out->push_back('\n');
     }
     UseAssigned = false;
     Assigned.clear();
@@ -3347,11 +3354,37 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
           mark(End->Address);
         indent();
         if (End->Kind == StatementKind::Gap) {
-          if (const auto Raw = Function->RuntimeNotes.find(End->Address);
-              Raw != Function->RuntimeNotes.end()) {
+          const auto &Last = Function->Instructions[G.First + G.Count - 1];
+          if (Last.Leaves == Transfer::Return) {
+            Out->append("__asm__(\"ret");
+            if (Last.Size == 3) {
+              Out->push_back(' ');
+              Out->append(std::to_string(Last.Pops));
+            }
+            Out->append("\"); // Incomplete path. Stack pointer at RET does "
+                        "not establish a return to the caller.\n");
+          } else if (const auto Raw = Function->RuntimeNotes.find(End->Address);
+                     Raw != Function->RuntimeNotes.end()) {
             Out->append(Raw->second);
             Out->push_back('\n');
           } else {
+            // A shared suffix has no decoded instruction at its boundary.
+            // A direct jump to it may be the only instruction in the
+            // listing. Anchor the transfer, never the missing destination.
+            if (!Last.Size && !Function->SharedFailure.empty())
+              for (uint32_t Pred : Graph->preds(G)) {
+                const Block &From = Graph->Blocks[Pred];
+                const auto &Jump =
+                    Function->Instructions[From.First + From.Count - 1];
+                if (Jump.Leaves != Transfer::Jump || !Jump.Size ||
+                    Jump.Target != End->Address)
+                  continue;
+                mark(Jump.Address);
+                Out->append("goto *0x");
+                hex(Jump.Target);
+                Out->append("; ");
+                break;
+              }
             Out->append("// Incomplete path, ");
             Out->append(Function->Gaps.find(End->Address)->second.Reason);
             Out->append(". Further path not followed.\n");
@@ -3655,7 +3688,7 @@ void FunctionPrinter::findProtector() {
     // Or the routine of the image itself that stands in for it.
     const auto Own = Names.Functions.find(Statements.front().Target);
     return Registers.ProtectorFailureOwn && Own != Names.Functions.end() &&
-           Own->second == Registers.ProtectorFailureOwn;
+           *Own->second == Registers.ProtectorFailureOwn;
   };
   // Every other statement and every register carried out of a block must
   // leave the slot alone.
@@ -4648,10 +4681,18 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();
+  if (!F.SharedFailure.empty()) {
+    Text.append("    // Could not follow all shared code.\n    // ");
+    Text.append(F.SharedFailure);
+    Text.push_back('\n');
+  }
+  if (F.OverlappingStreams)
+    Text.append("    // Overlapping instruction streams. Each path follows "
+                "its own instruction boundaries.\n");
   if (F.OverlappingEntry)
     Text.append("    // Another listed entry starts inside a store immediate. "
                 "Both instruction streams are shown separately.\n");
-  if (!F.Gaps.empty())
+  if (Body->UnverifiedReturn || !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
   if (Unprototyped)

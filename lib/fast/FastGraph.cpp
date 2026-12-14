@@ -18,17 +18,6 @@
 using namespace neverd;
 using namespace neverd::fast;
 
-namespace {
-
-/// Whether control can pass from \p I to the instruction after it.
-bool fallsThrough(const ExploredInstruction &I) {
-  if (I.CallNeverReturns || I.FallsIntoEntry)
-    return false;
-  return I.Leaves == Transfer::None || I.Leaves == Transfer::ConditionalJump;
-}
-
-} // namespace
-
 void FunctionGraph::build(const ExploredFunction &Function,
                           llvm::ArrayRef<JumpCases> CaseTargets,
                           bool SplitGaps) {
@@ -81,10 +70,10 @@ void FunctionGraph::build(const ExploredFunction &Function,
     if (Insn.Leaves != Transfer::None || Insn.CallNeverReturns ||
         Insn.FallsIntoEntry || End != Next)
       Leader[I + 1] = 1;
-    // The walk admitted two differently prefixed instructions with
-    // one common end. Their shared successor starts its own block.
-    if (End > Next && I + 2 < N)
-      Leader[I + 2] = 1;
+    // Another stream may have any number of starts inside this
+    // instruction. Its fallthrough belongs to the actual end address.
+    if (End > Next && Insn.fallsThrough())
+      Mark(End);
   }
 
   for (uint32_t I = 0; I < N;) {
@@ -119,12 +108,13 @@ void FunctionGraph::build(const ExploredFunction &Function,
     const ExploredInstruction &Last = Instructions[LastIndex];
     if (B.Taken != NoBlock)
       B.Taken = BlockOf[B.Taken];
-    if (fallsThrough(Last) && LastIndex + 1 < N) {
+    if (Last.fallsThrough() && LastIndex + 1 < N) {
       const va_t End = Last.Address + Last.Size;
-      const uint32_t Next =
-          LastIndex + 1 + (End > Instructions[LastIndex + 1].Address);
-      if (Next < N && End == Instructions[Next].Address)
-        B.Next = BlockOf[Next];
+      const va_t Next = Instructions[LastIndex + 1].Address;
+      if (End == Next)
+        B.Next = BlockOf[LastIndex + 1];
+      else if (End > Next)
+        B.Next = BlockAt(End);
     }
     if (Last.Leaves == Transfer::IndirectJump)
       for (const auto &[Jump, Targets] : CaseTargets)

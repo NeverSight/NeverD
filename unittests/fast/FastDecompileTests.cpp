@@ -20,6 +20,7 @@
 #include "../../lib/fast/FastWalk.h"
 #include "FastTestImage.h"
 
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
@@ -423,9 +424,9 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   }
 }
 
-TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
-  // INC and DEC are standalone instructions here. Only the second load
-  // repeats the first displacement without an outstanding relocation.
+TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
+  // INC and DEC are standalone instructions here. The third load shares
+  // its address computation but has a different displacement.
   constexpr uint8_t Code[] = {0x40, 0x8b, 0x45, 4,    0x48, 0xc3, 0x40, 0x8b,
                               0x45, 4,    0x48, 0xc3, 0x40, 0x8b, 0x45, 8,
                               0x48, 0xc3, 0x40, 0x8b, 0x45, 4,    0x48, 0xc3};
@@ -461,7 +462,7 @@ TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
     ASSERT_EQ(A.Instructions.size(), 4u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
     EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
-    EXPECT_EQ(A.Instructions[1].Template != 0, K == 1);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K != 0);
     for (size_t I = 0; I < A.Instructions.size(); ++I) {
       const auto &Insn = A.Instructions[I];
       const auto Actual = A.Ops[Insn];
@@ -471,6 +472,74 @@ TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
         EXPECT_EQ(A.Ops.expand(Insn, Actual[J]), Expected[J].expand());
     }
   }
+}
+
+TEST(FastDecompile, RelocationCursorCanSeekBackAcrossBothInventories) {
+  BinaryImage Image;
+  Image.CodeAddressRelocOperands[0x1004] = {};
+  Image.CodeAddressRelocOperands[0x100a] = {};
+  Image.DataAddressRelocOperands[0x1006] = {};
+  Image.DataAddressRelocOperands[0x100c] = {};
+  InstructionRelocationCursor Fields(Image);
+  for (va_t At : {0x1000, 0x1004, 0x1005, 0x100d, 0x100f, 0x1006, 0x1000,
+                  0x1009, 0x100c, 0x1002, 0x1005}) {
+    for (unsigned Size : {1, 2, 4, 5}) {
+      bool Expected = false;
+      for (va_t I = At; I < At + Size; ++I)
+        Expected |= Image.CodeAddressRelocOperands.count(I) ||
+                    Image.DataAddressRelocOperands.count(I);
+      EXPECT_EQ(Fields.hasAddressField(At, Size), Expected);
+    }
+  }
+}
+
+TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
+  const auto Compare = [](Arch A, bool Fixed, std::vector<uint8_t> Code) {
+    constexpr va_t Entry = 0x401000;
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Bits = A == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+    Image.Format = BinaryFormat::COFF;
+    Image.LoadsAtLinkAddress = Fixed;
+    Image.Base = 0x400000;
+    Image.Entry = Entry;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const va_t Entries[] = {Entry};
+    const ExecutableCodeOwnerIndex Owners(Image);
+    const libc::NoReturnTargetIndex NoReturn(Image);
+    fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    fast::X64Templates::Table Table;
+    Cached.shareTemplates(Table);
+    size_t Budget = Code.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    fast::ExploredFunction X, Y;
+    Cached.explore(Entry, X);
+    Plain.explore(Entry, Y);
+    ASSERT_TRUE(X.Refusal.empty()) << X.Refusal;
+    ASSERT_TRUE(Y.Refusal.empty()) << Y.Refusal;
+    ASSERT_EQ(X.Instructions.size(), 3u);
+    ASSERT_EQ(Y.Instructions.size(), X.Instructions.size());
+    EXPECT_EQ(X.Instructions[1].Template != 0, !Fixed);
+    for (size_t I = 0; I < X.Instructions.size(); ++I) {
+      const auto &Insn = X.Instructions[I];
+      auto Actual = X.Ops[Insn], Expected = Y.Ops[Y.Instructions[I]];
+      ASSERT_EQ(Actual.size(), Expected.size());
+      for (size_t J = 0; J < Actual.size(); ++J)
+        EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+    }
+  };
+  // A positive displacement followed by a negative one with a different PC.
+  Compare(
+      Arch::X64, false,
+      {0x48, 0x8b, 5, 4, 0, 0, 0, 0x48, 0x8b, 5, 0xf2, 0xff, 0xff, 0xff, 0xc3});
+  // Leave enough bytes at the second load for a complete lookup key.
+  Compare(Arch::X86, false, {0x8b, 0x41, 4, 0x8b, 0x41, 0xf0, 0xc3, 0xcc});
+  // In a fixed image 0x401000 is an address, even without a relocation.
+  Compare(Arch::X86, true,
+          {0x8b, 0x81, 4, 0, 0, 0, 0x8b, 0x81, 0, 0x10, 0x40, 0, 0xc3});
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
@@ -2394,6 +2463,19 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
   Error = fast::fastDecompileFunction(Image, Listed, AddOne + 1, Output);
   EXPECT_NE(llvm::toString(std::move(Error)).find("no listed function"),
             std::string::npos);
+}
+
+TEST(FastDecompile, ReaderKeepsNamesAfterTheInputListChanges) {
+  const auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  Listed.front().second = "nd_fixture_42";
+  fast::FastViewReader Reader(Image, Listed);
+  Listed.front().second = "nd_fixture_43";
+  auto Single = Reader.read(AddOne);
+  ASSERT_TRUE(bool(Single)) << llvm::toString(Single.takeError());
+  ASSERT_TRUE(Single->has_value());
+  EXPECT_NE((**Single).Text.find("nd_fixture_42"), std::string::npos);
+  EXPECT_EQ((**Single).Text.find("nd_fixture_43"), std::string::npos);
 }
 
 TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
