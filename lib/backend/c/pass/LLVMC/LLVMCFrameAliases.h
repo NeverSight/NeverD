@@ -11,6 +11,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -37,7 +38,13 @@ inline const llvm::AllocaInst *asAlloca(const llvm::Value *V) {
 
 // Dead value cleanup may remove pure computations, never an observable
 // instruction or a CFG edge. Unordered atomic loads are retained explicitly.
+// A read of the frame or return address is pure too: the entry frame pointer
+// a save stores goes with the save when nothing reads it.
 inline bool canDropDeadFrameValue(const llvm::Instruction &Inst) {
+  if (const auto *Read = llvm::dyn_cast<llvm::IntrinsicInst>(&Inst))
+    if (Read->getIntrinsicID() == llvm::Intrinsic::frameaddress ||
+        Read->getIntrinsicID() == llvm::Intrinsic::returnaddress)
+      return true;
   if (Inst.isTerminator() || Inst.mayHaveSideEffects() ||
       llvm::isa<llvm::CallBase>(Inst))
     return false;

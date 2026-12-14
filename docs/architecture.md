@@ -14879,6 +14879,11 @@ a context's: a function that only stores the RBP or x29 it was entered with
 keeps its caller's frame, as Go's `mcall`, `gosave` and `morestack` do in
 `gobuf.bp`, and HighC reads it as `__builtin_frame_address(1)`: the value
 the compiled prologue saved, whatever the caller keeps in the register.
+LLVM C stores the same value wherever a store of that entry frame pointer
+stays because something may read it, on x86 as on AArch64: Go 1.16 and
+earlier pointer wrappers publish the address of their saved RBP in the
+panic's `argp`, and that save read as missing machine state and trapped on
+every call.
 A function that hands that frame pointer back keeps its caller's frame the
 same way (`isCallerFrameEntry`): Go's `runtime.getfp` is `mov rax, rbp;
 ret`, from which `getcallerfp` and `traceStack` walk the frames. The return
