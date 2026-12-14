@@ -319,6 +319,7 @@ A polished main screen says little about the rest. Defects collect in the window
 - Read captures at their own size. A sheet scaled to fit loses hairlines and offsets of a few pixels, which are what the audit is for.
 
 **Measure, then look.**
+- Test a result list wide, split, narrow and wide again with a row selected. Check that the value people came to read is visible, not just its metadata. Try a sort, keyboard navigation and Copy while space is tight.
 - Save each window's widget tree beside its picture: class, name, rectangle, text, enabled, default, font, alignment, layout margins. A question about every window is then a query: which button is the default as each window opens, which buttons are wider than their labels need, which headings are centered, which windows set a font of their own, which controls on one row differ in height, whose margins are the outliers.
 - Find touching controls in the widget dumps: two faces (push buttons, fields, combo boxes, spin boxes, tool buttons that are on) side by side or stacked with at most a pixel between, a face within a pixel of a tab bar, a list's headings or a bare hairline, and a label within a few pixels of a face. Discard faces beside a splitter that already has a gutter and content a scroll area clips. States that appear only while something runs (a list's Cancel during a search) need a capture of their own.
 - Numbers find candidates and the picture decides. A measured outlier can be deliberate, so read the code, its comments and the tests that pin a layout before changing it.

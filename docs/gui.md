@@ -700,6 +700,7 @@ means every known function was attempted, not that every string or semantic
 effect was recovered; the button then reads **Scan all functions** again and
 stays unavailable until the analysis changes.
 
+If the scan report no longer fits between the buttons it moves below them.
 **Conditions…**, at the end of the row, is available once a row is chosen. It
 shows that row's full text and bytes, required block-entry memory and
 register values, and links to initializers, the block, observation and data.
@@ -930,6 +931,13 @@ slot that holds its address. The list opens with its filter ready; the filter
 matches the text, the function or the address, and every column but
 Disassembly sorts. Enter goes to the instruction. In this list and in
 Strings, Ctrl+X lists the references to the selected string.
+
+In **Strings**, **String references** and **Computed strings**, the text
+stays in view as you narrow the pane. Other columns give way as needed;
+the sort column has priority, then the address. Hover over the text to see
+the fields that no longer fit. Widen the pane to bring them back. **Copy**
+still includes every column. Strings and String references center the
+encoding under **Type** so that a `C` reads separately from a hex length.
 
 **Hex View-1** follows the disassembly cursor; while it is the active view, a
 jump (G or `g` on the command line) moves it and keeps it in front. Its

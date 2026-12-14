@@ -7512,6 +7512,13 @@ must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
 The shared frame tests separately exercise native edge gestures.
+`stringTypesReadAsMetadata` checks the encoding column's alignment, width
+and color. `stringListsKeepTheirTextInView` resizes Strings, String
+references and Computed strings from a wide pane to a narrow split and back,
+checking the text, the hidden fields in its tooltip, the sort column and
+what Copy and navigation take from the selected row.
+`narrowStringListNavigatesByTheVisibleCell` checks that jumping to an
+offscreen row and using the arrow keys still work with the address hidden.
 `quickStartMinimizesAndReopens` covers the startup greeting and in-workbench
 window on every platform: Minimize must keep the application responsive and
 File > Quick start must restore the same window at its previous size.

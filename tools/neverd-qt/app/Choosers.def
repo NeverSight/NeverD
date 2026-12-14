@@ -68,7 +68,7 @@ NEVERD_CHOOSER_COLUMN(Strings, "address",
 NEVERD_CHOOSER_COLUMN(Strings, "length",
                       QT_TRANSLATE_NOOP("Choosers", "Length"), Hex, "length")
 NEVERD_CHOOSER_COLUMN(Strings, "type", QT_TRANSLATE_NOOP("Choosers", "Type"),
-                      Text, "type")
+                      Encoding, "type")
 NEVERD_CHOOSER_COLUMN(Strings, "text", QT_TRANSLATE_NOOP("Choosers", "String"),
                       Literal, "text")
 
@@ -161,7 +161,7 @@ NEVERD_CHOOSER_COLUMN(StringReferences, "function",
 NEVERD_CHOOSER_COLUMN(StringReferences, "disasm",
                       QT_TRANSLATE_NOOP("Choosers", "Disassembly"), Text, "")
 NEVERD_CHOOSER_COLUMN(StringReferences, "type",
-                      QT_TRANSLATE_NOOP("Choosers", "Type"), Text, "type")
+                      QT_TRANSLATE_NOOP("Choosers", "Type"), Encoding, "type")
 NEVERD_CHOOSER_COLUMN(StringReferences, "text",
                       QT_TRANSLATE_NOOP("Choosers", "String"), Literal, "text")
 
