@@ -547,6 +547,11 @@ TEST(MedConstantDivision, XLessTenTimesItsQuotientIsTheRemainder) {
   B.op(NdOp::INT_ADD, T2, {Rdx3, T1});
   B.op(NdOp::SUBBYTES, T3, {T2, number(0, 8)});
   B.op(NdOp::INT_SUB, Eax1, {Edi, T3});
+  // A function LowToMed kept without SSA names a register's versions
+  // without one definition each: it stays as it is.
+  MedFunc Unversioned = B.Func;
+  Unversioned.SkippedSSA = true;
+  EXPECT_FALSE(neverd::recoverConstantDivisions(Unversioned));
   EXPECT_TRUE(neverd::recoverConstantDivisions(B.Func));
   expectDivision(B.def(Eax1), NdOp::INT_REM, Edi, 10);
   expectDivision(B.def(Edx1), NdOp::INT_DIV, Edi, 10);

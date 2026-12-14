@@ -111,8 +111,9 @@ std::optional<Division> prove(const Form &A, const llvm::APInt &Low,
 /// INT_SDIV, INT_REM or INT_SREM of the value; a value wider than the
 /// dividend extends the operation's result, which a new temporary from
 /// \p NewTempId holds (by default, one past every temporary \p Func
-/// names).  Returns whether any operation changed; the ones the old
-/// computation leaves unread remain for dead code elimination.
+/// names).  A function LowToMed kept without SSA is left as it is.
+/// Returns whether any operation changed; the ones the old computation
+/// leaves unread remain for dead code elimination.
 bool recoverConstantDivisions(MedFunc &Func,
                               llvm::function_ref<int()> NewTempId = nullptr);
 

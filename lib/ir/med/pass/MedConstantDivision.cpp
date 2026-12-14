@@ -1040,6 +1040,9 @@ struct Rewrite {
 
 bool recoverConstantDivisions(MedFunc &Func,
                               llvm::function_ref<int()> NewTempId) {
+  // Without SSA a value has no one definition to read.
+  if (Func.SkippedSSA)
+    return false;
   llvm::DenseMap<VarKey, const MedOp *> Defs;
   bool Candidates = false;
   for (const MedBlock &Block : Func.Blocks)
