@@ -3865,19 +3865,44 @@ private slots:
     const auto ui = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
     const auto fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     const auto code = Theme::defaultCodeFont();
-    QCOMPARE(QApplication::font().pointSizeF(), ui.pointSizeF());
-    QCOMPARE(QApplication::font().pixelSize(), ui.pixelSize());
-    QCOMPARE(code.pointSizeF(), ui.pointSizeF());
-    QCOMPARE(code.pixelSize(), ui.pixelSize());
+    const auto reading = QApplication::font();
+#ifdef Q_OS_WIN
+    QCOMPARE(QFontInfo(reading).pixelSize(),
+             std::max(13, QFontInfo(ui).pixelSize()));
+    QVERIFY(QFontInfo(reading).weight() >= QFont::DemiBold);
+    QCOMPARE(QFontInfo(code).weight(), QFont::Bold);
+    QCOMPARE(code.hintingPreference(), QFont::PreferNoHinting);
+#else
+    QCOMPARE(reading.pointSizeF(), ui.pointSizeF());
+    QCOMPARE(reading.pixelSize(), ui.pixelSize());
+#endif
+    QCOMPARE(code.pointSizeF(), reading.pointSizeF());
+    QCOMPARE(code.pixelSize(), reading.pixelSize());
     QLineEdit field("Address or expression");
     field.ensurePolished();
-    QCOMPARE(QFontInfo(field.font()).pixelSize(), QFontInfo(ui).pixelSize());
+    QCOMPARE(QFontInfo(field.font()).pixelSize(),
+             QFontInfo(reading).pixelSize());
     qInfo() << "Platform font sizes: UI" << ui.pointSizeF() << "pt /"
             << QFontInfo(ui).pixelSize() << "px; code" << code.pointSizeF()
             << "pt /" << QFontInfo(code).pixelSize() << "px; system fixed font"
             << fixed.pointSizeF() << "pt; screen DPI"
             << QGuiApplication::primaryScreen()->logicalDotsPerInch() << "DPR"
             << QGuiApplication::primaryScreen()->devicePixelRatio();
+  }
+
+  void startupFontOverrideLeavesSavedChoiceIntact() {
+    auto &theme = Theme::instance();
+    const auto original = theme.codeFont();
+    const auto restore = qScopeGuard([&] { theme.setCodeFont(original); });
+    QFont custom = original;
+    custom.setPointSize(17);
+    custom.setBold(true);
+    theme.setCodeFont(custom);
+    const auto saved = QSettings().value("appearance/codeFont");
+    theme.startWithDefaultCodeFont();
+    theme.apply();
+    QCOMPARE(theme.codeFont(), Theme::defaultCodeFont());
+    QCOMPARE(QSettings().value("appearance/codeFont"), saved);
   }
 
   void codeFontZoomPreservesFractionalAndPixelSizes_data() {
@@ -3908,7 +3933,7 @@ private slots:
     theme.zoomCodeFont(-1);
     QCOMPARE(theme.codeFont().pointSizeF(), initial);
     theme.resetCodeFontSize();
-    const auto defaults = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    const auto defaults = Theme::defaultCodeFont();
     QCOMPARE(theme.codeFont().pointSizeF(), defaults.pointSizeF());
     QCOMPARE(theme.codeFont().pixelSize(), defaults.pixelSize());
     QCOMPARE(theme.codeFont().family(), chosen.family());

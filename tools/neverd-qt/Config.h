@@ -100,6 +100,7 @@ inline constexpr qreal kStyledTextGridTolerance = 0.01;
 inline constexpr int kStyledTextFormatsKept = 64;
 
 // tools/neverd-qt/app/Theme.cpp
+inline constexpr int kWindowsMinimumReadingPixels = 13;
 inline constexpr int kThemeMinimumCodePointSize = 6;
 inline constexpr int kThemeMaximumCodePointSize = 48;
 

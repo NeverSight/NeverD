@@ -83,6 +83,9 @@ void configureOptions(QCommandLineParser &parser) {
       QStringLiteral("NeverD interactive disassembler and decompiler"));
   parser.addHelpOption();
   parser.addVersionOption();
+  parser.addOption({QStringLiteral("default-code-font"),
+                    QStringLiteral("Use the bundled code font for this window "
+                                   "without replacing the saved font")});
   parser.addOption(
       {{QStringLiteral("process-plugin"), QStringLiteral("plugin")},
        QStringLiteral("Load an external GUI plugin manifest; repeatable"),
@@ -222,7 +225,18 @@ int main(int argc, char **argv) {
   } else {
     gnome::prepareModalDialogs();
     WindowFrame::prepareNativeWindows();
+#if defined(Q_OS_WIN) && QT_CONFIG(freetype)
+    // Choose grayscale glyph rendering before Qt creates the Windows
+    // platform plugin. Do not pass the choice to child applications.
+    const bool selectFreeType = !qEnvironmentVariableIsSet("QT_QPA_PLATFORM");
+    if (selectFreeType)
+      qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
+#endif
     application = std::make_unique<QApplication>(argc, argv);
+#if defined(Q_OS_WIN) && QT_CONFIG(freetype)
+    if (selectFreeType)
+      qunsetenv("QT_QPA_PLATFORM");
+#endif
     QApplication::setDesktopFileName(QStringLiteral("neverd-qt"));
   }
   QCoreApplication &app = *application;
@@ -345,6 +359,8 @@ int main(int argc, char **argv) {
       }
     }
   }
+  if (parser.isSet(QStringLiteral("default-code-font")))
+    Theme::instance().startWithDefaultCodeFont();
   Theme::instance().apply();
 
   Session session(QFileInfo(worker).absoluteFilePath());
