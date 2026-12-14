@@ -456,8 +456,32 @@ int answerLayoutPrompts(
     auto *modal = QApplication::activeModalWidget();
     if (auto *input = qobject_cast<QInputDialog *>(modal)) {
       ++prompts;
+      const auto close = qScopeGuard([&] {
+        if (input->isVisible())
+          input->reject();
+      });
+      auto *field = input->findChild<QLineEdit *>();
+      auto *box = input->findChild<QDialogButtonBox *>();
+      QVERIFY(field && box);
+      auto *ok = box->button(QDialogButtonBox::Ok);
+      const auto original = input->textValue();
+      QCOMPARE(input->okButtonText(), original.isEmpty()
+                                          ? MainWindow::tr("Save")
+                                          : MainWindow::tr("Rename"));
+      QVERIFY(field->isClearButtonEnabled());
+      QVERIFY(!ok->isEnabled());
+      input->setTextValue("  " + original + "  ");
+      QVERIFY(!ok->isEnabled());
       input->setTextValue(name);
-      input->accept();
+      QVERIFY(ok->isEnabled());
+      if (!original.isEmpty()) {
+        auto *label = input->findChild<QLabel *>("layoutOriginalName");
+        QVERIFY(label && label->isVisible());
+        QCOMPARE(label->accessibleName(), original);
+        QCOMPARE(field->accessibleDescription(), original);
+      }
+      QTest::keyClick(field, Qt::Key_Return);
+      QVERIFY(!input->isVisible());
     } else if (auto *box = qobject_cast<QMessageBox *>(modal)) {
       ++prompts;
       if (auto *button = box->button(reply))
@@ -2681,10 +2705,8 @@ private slots:
     QVERIFY(dock);
     dock->setFloating(true);
     auto *owner = assembly->window();
-    owner->activateWindow();
     QVERIFY(QTest::qWaitForWindowExposed(owner));
-    QTRY_VERIFY(owner->isActiveWindow());
-    QTRY_COMPARE(QGuiApplication::focusWindow(), owner->windowHandle());
+    QVERIFY(activateTestWindow(owner));
     assembly->focusContent();
     QTRY_VERIFY(assembly->listing()->hasFocus());
     const bool calculator = ActionId(command) == ActionId::ViewCalculator;
@@ -2709,6 +2731,32 @@ private slots:
         input->accept();
       } else {
         inspect.stop();
+        const auto id = ActionId(command);
+        if (id == ActionId::SearchText || id == ActionId::SearchBytes ||
+            id == ActionId::SearchImmediate || id == ActionId::JumpLink) {
+          auto *input = qobject_cast<QInputDialog *>(dialog);
+          auto *field = dialog->findChild<QLineEdit *>();
+          auto *box = dialog->findChild<QDialogButtonBox *>();
+          QVERIFY(input && field && box);
+          QCOMPARE(input->okButtonText(), id == ActionId::JumpLink
+                                              ? JumpDialog::tr("Jump")
+                                              : MainWindow::tr("Search"));
+          QVERIFY(field->isClearButtonEnabled());
+          auto *ok = box->button(QDialogButtonBox::Ok);
+          field->setText("   ");
+          QVERIFY(!ok->isEnabled());
+          field->setText("42");
+          QVERIFY(ok->isEnabled());
+          if (id != ActionId::SearchText) {
+            auto *hint = dialog->findChild<QLabel *>("commandInputHint");
+            QVERIFY(hint && hint->isVisible() && !hint->text().isEmpty());
+            QCOMPARE(field->accessibleDescription(), hint->text());
+          }
+          field->clear();
+          QVERIFY(!ok->isEnabled());
+          QTest::keyClick(field, Qt::Key_Escape);
+          QVERIFY(!dialog->isVisible());
+        }
         if (calculator) {
           auto *result = dialog->findChild<QLabel *>("calculatorValueDecimal");
           QVERIFY(result);

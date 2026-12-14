@@ -8,6 +8,7 @@
 /// Keep named pane arrangements separate from the auto-saved desktop.
 //===----------------------------------------------------------------------===//
 #include "../Config.h"
+#include "CommandInput.h"
 #include "Icons.h"
 #include "MainWindow.h"
 #include "SingleLineText.h"
@@ -15,9 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QInputDialog>
 #include <QJsonDocument>
-#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSaveFile>
@@ -131,10 +130,17 @@ void MainWindow::saveWorkspaceAs(const QString &rename) {
   const auto title =
       rename.isEmpty() ? tr("Save layout")
                        : actions_.menu(QStringLiteral("LayoutRename"))->title();
-  const auto name =
-      QInputDialog::getText(commandWindow(), title, tr("Layout name:"),
-                            QLineEdit::Normal, rename)
-          .trimmed();
+  const auto prompt =
+      rename.isEmpty()
+          ? CommandPrompt{title, tr("Layout name:"), QStringLiteral("save"),
+                          tr("Save"), tr("Pane arrangement only")}
+          : CommandPrompt{title,
+                          tr("New name:"),
+                          QStringLiteral("rename"),
+                          tr("Rename"),
+                          {},
+                          true};
+  const auto name = commandInput(commandWindow(), prompt, rename).trimmed();
   if (name.isEmpty() || name == rename)
     return;
   auto layouts = readLayouts(layoutPath());

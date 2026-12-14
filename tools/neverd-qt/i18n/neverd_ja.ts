@@ -3076,8 +3076,8 @@ Double-click to go to the declaration.</source>
         <translation>文字列：</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>16 進バイト列（例：48 8B 05）：</translation>
+        <source>Hex bytes:</source>
+        <translation>16 進バイト列：</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3698,8 +3698,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>命令: %1、実行前の SP: %2、実行後の SP: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>整数（10 進数または 0x 付きの 16 進数、負数可）:</translation>
+        <source>Integer:</source>
+        <translation>整数：</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3786,8 +3786,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>リンクへジャンプ</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>リンク (neverd:// または ida://):</translation>
+        <source>Link:</source>
+        <translation>リンク：</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4038,6 +4038,26 @@ After:
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>配列が %1 を超えています。要素のサイズまたは数を減らしてください。</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>検索</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>ペインの配置のみ</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>例：%1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 または %2</translation>
     </message>
 </context>
 <context>

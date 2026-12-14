@@ -3076,8 +3076,8 @@ Double-click to go to the declaration.</source>
         <translation>字串：</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>十六進位位元組（例如 48 8B 05）：</translation>
+        <source>Hex bytes:</source>
+        <translation>十六進位位元組：</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3698,8 +3698,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>指令：%1；執行前 SP：%2；執行後 SP：%3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>整數（十進位或 0x 十六進位；允許負數）：</translation>
+        <source>Integer:</source>
+        <translation>整數：</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3786,8 +3786,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>跳至連結</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>連結（neverd:// 或 ida://）：</translation>
+        <source>Link:</source>
+        <translation>連結：</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4038,6 +4038,26 @@ After:
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>陣列大小超過 %1。請縮小元素大小或減少元素數量。</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>搜尋</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>僅儲存窗格配置</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>例如 %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 或 %2</translation>
     </message>
 </context>
 <context>

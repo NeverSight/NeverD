@@ -3088,8 +3088,8 @@ Double-click to go to the declaration.</source>
         <translation>Строка:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Шестнадцатеричные байты (например, 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Байты (hex):</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3710,8 +3710,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Инструкция: %1; SP до: %2; SP после: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Целое число (десятичное или шестнадцатеричное с 0x; допустимы отрицательные):</translation>
+        <source>Integer:</source>
+        <translation>Целое число:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3798,8 +3798,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Переход по ссылке</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Ссылка (neverd:// или ida://):</translation>
+        <source>Link:</source>
+        <translation>Ссылка:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4050,6 +4050,26 @@ After:
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>Размер массива превышает %1. Уменьшите размер или число элементов.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Найти</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Только расположение панелей</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>Например, %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 или %2</translation>
     </message>
 </context>
 <context>

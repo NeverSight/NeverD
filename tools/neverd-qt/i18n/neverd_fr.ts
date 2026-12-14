@@ -3082,8 +3082,8 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Chaîne :</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Octets hexadécimaux (p. ex. 48 8B 05) :</translation>
+        <source>Hex bytes:</source>
+        <translation>Octets hexadécimaux :</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3704,8 +3704,8 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Instruction : %1 ; SP avant : %2 ; SP après : %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Entier (décimal ou hexadécimal avec 0x ; valeurs négatives autorisées) :</translation>
+        <source>Integer:</source>
+        <translation>Entier :</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3792,8 +3792,8 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Aller au lien</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Lien (neverd:// ou ida://) :</translation>
+        <source>Link:</source>
+        <translation>Lien :</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4044,6 +4044,26 @@ Après :
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>Le tableau dépasse %1. Réduisez la taille ou le nombre d’éléments.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Rechercher</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Disposition des volets uniquement</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>Ex. : %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 ou %2</translation>
     </message>
 </context>
 <context>

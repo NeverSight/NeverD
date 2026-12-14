@@ -7,6 +7,7 @@
 #include "BidiText.h"
 #include "ChooserView.h"
 #include "CodeView.h"
+#include "CommandInput.h"
 #include "ComparisonDialog.h"
 #include "ConnectionsDialog.h"
 #include "DialogReturnKey.h"
@@ -269,30 +270,18 @@ protected:
   }
 };
 
-// Keep Qt's text editor, label buddy, default buttons and input handling.
 // Put the target beside the label and the secondary controls beside the
 // buttons rather than taking another line from the editor.
 QHBoxLayout *annotationRows(QInputDialog &dialog, const QString &caption,
                             const QString &glyph, const QString &target,
                             bool isAddress) {
-  dialog.setLabelText(caption);
+  auto *heading = inputHeading(dialog, caption, glyph);
   auto *layout = qobject_cast<QBoxLayout *>(dialog.layout());
-  auto *label =
-      dialog.findChild<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
-  if (!layout || !label || !buttons || layout->indexOf(label) < 0 ||
-      layout->indexOf(buttons) < 0) {
+  if (!heading || !buttons || layout->indexOf(buttons) < 0) {
     dialog.setLabelText(caption + QLatin1Char(' ') + target);
     return nullptr;
   }
-
-  layout->removeWidget(label);
-  auto *heading = new QHBoxLayout;
-  auto *symbol = new QLabel(&dialog);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  symbol->setPixmap(icon(glyph).pixmap(side, side));
-  heading->addWidget(symbol);
-  heading->addWidget(label);
   heading->addStretch();
   auto *location = new QLabel(target, &dialog);
   location->setObjectName(QStringLiteral("annotationTarget"));
@@ -304,7 +293,6 @@ QHBoxLayout *annotationRows(QInputDialog &dialog, const QString &caption,
     location->setTextInteractionFlags(Qt::TextSelectableByMouse);
   }
   heading->addWidget(location);
-  layout->insertLayout(0, heading);
 
   layout->removeWidget(buttons);
   // The translated action and its keyboard hint must still fit at minimum
@@ -2032,12 +2020,15 @@ QString MainWindow::startWorkbench(const QStringList &arguments) const {
 void MainWindow::jumpToLink() {
   // A link on the clipboard, as one pasted from a chat, is offered.
   const QString clipboard = QApplication::clipboard()->text().trimmed();
-  bool accepted = false;
-  const QString text = QInputDialog::getText(
-      commandWindow(), tr("Jump to link"), tr("Link (neverd:// or ida://):"),
-      QLineEdit::Normal, looksLikeDeepLink(clipboard) ? clipboard : QString(),
-      &accepted);
-  if (!accepted || text.trimmed().isEmpty())
+  const auto text =
+      commandInput(commandWindow(),
+                   {tr("Jump to link"), tr("Link:"), QStringLiteral("link"),
+                    JumpDialog::tr("Jump"),
+                    tr("%1 or %2")
+                        .arg(leftToRight(QStringLiteral("neverd://")),
+                             leftToRight(QStringLiteral("ida://")))},
+                   looksLikeDeepLink(clipboard) ? clipboard : QString());
+  if (text.trimmed().isEmpty())
     return;
   const ParsedLink parsed = parseDeepLink(text);
   if (!parsed.link) {
@@ -4592,20 +4583,26 @@ void MainWindow::searchBinary(const QString &kind, bool again) {
                   : kind == QLatin1String("immediate") ? lastImmediateSearch_
                                                        : lastByteSearch_;
   if (!again || last.isEmpty()) {
-    bool ok = false;
-    const auto text = QInputDialog::getText(
-        commandWindow(),
-        kind == QLatin1String("text")        ? tr("Text search")
-        : kind == QLatin1String("immediate") ? tr("Immediate search")
-                                             : tr("Binary search"),
-        kind == QLatin1String("text") ? tr("String:")
-        : kind == QLatin1String("immediate")
-            ? tr("Integer (decimal or 0x hex; negative allowed):")
-            : tr("Hex bytes (e.g. 48 8B 05):"),
-        QLineEdit::Normal, last, &ok);
-    if (!ok || text.trimmed().isEmpty())
+    const auto prompt = [&]() -> CommandPrompt {
+      if (kind == QLatin1String("text"))
+        return {tr("Text search"),
+                tr("String:"),
+                QStringLiteral("search_text"),
+                tr("Search"),
+                {}};
+      if (kind == QLatin1String("immediate"))
+        return {
+            tr("Immediate search"), tr("Integer:"),
+            QStringLiteral("search_bytes"), tr("Search"),
+            tr("e.g. %1").arg(leftToRight(QStringLiteral("42 · -1 · 0x2A")))};
+      return {tr("Binary search"), tr("Hex bytes:"),
+              QStringLiteral("search_bytes"), tr("Search"),
+              tr("e.g. %1").arg(leftToRight(QStringLiteral("48 8B 05")))};
+    };
+    const auto text = commandInput(commandWindow(), prompt(), last).trimmed();
+    if (text.isEmpty())
       return;
-    last = text.trimmed();
+    last = text;
   }
   const auto pattern = last;
   const bool backward = !searchDown_;

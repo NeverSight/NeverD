@@ -3076,8 +3076,8 @@ Double-click to go to the declaration.</source>
         <translation>문자열:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>16진수 바이트 (예: 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>16진수 바이트:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3698,8 +3698,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>명령어: %1, 실행 전 SP: %2, 실행 후 SP: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>정수(10진수 또는 0x 16진수, 음수 허용):</translation>
+        <source>Integer:</source>
+        <translation>정수:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3786,8 +3786,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>링크로 이동</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>링크 (neverd:// 또는 ida://):</translation>
+        <source>Link:</source>
+        <translation>링크:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4038,6 +4038,26 @@ After:
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>배열이 %1 한도를 초과합니다. 요소 크기나 개수를 줄이세요.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>검색</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>창 배치만 저장</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>예: %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 또는 %2</translation>
     </message>
 </context>
 <context>

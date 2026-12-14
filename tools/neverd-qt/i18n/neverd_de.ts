@@ -3082,8 +3082,8 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Zeichenkette:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Hex-Bytes (z. B. 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Hex-Bytes:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3704,8 +3704,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Anweisung: %1; SP davor: %2; SP danach: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Ganzzahl (dezimal oder 0x-hexadezimal; negative Werte erlaubt):</translation>
+        <source>Integer:</source>
+        <translation>Ganzzahl:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3792,8 +3792,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Zu Link springen</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Link (neverd:// oder ida://):</translation>
+        <source>Link:</source>
+        <translation>Link:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4044,6 +4044,26 @@ Nachher:
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>Das Array überschreitet %1. Verringern Sie die Elementgröße oder die Anzahl.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Suchen</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Speichern</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Nur Fensteranordnung</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>z. B. %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 oder %2</translation>
     </message>
 </context>
 <context>
