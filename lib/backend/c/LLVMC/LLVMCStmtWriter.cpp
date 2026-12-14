@@ -8277,8 +8277,11 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
         return *Literal;
       }
   const llvm::BasicBlock *BB = Call.getParent();
-  if (const llvm::PHINode *Phi = joinPhiForCallArg(Arg, BB))
-    return DeferredUnknownFlags.count(Phi) ? valueStr(Phi) : getName(Phi);
+  if (const llvm::PHINode *Phi = joinPhiForCallArg(Arg, BB)) {
+    checkJoinCallRead(*Phi);
+    return DeferredUnknownFlags.count(Phi) ? deferredValueText(Phi)
+                                           : getName(Phi);
+  }
   if (const llvm::LoadInst *ArgLoad =
           llvm::dyn_cast<llvm::LoadInst>(peelCastFreeze(Arg))) {
     if (auto It = SelectUseText.find(ArgLoad); It != SelectUseText.end())

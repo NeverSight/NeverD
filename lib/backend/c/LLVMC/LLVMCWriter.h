@@ -732,6 +732,9 @@ public:
   deferredInstructionAssignment(const llvm::Instruction &Inst) const;
   void buildAvailabilityFlow(const llvm::Function &Fn);
   bool deferredValueAvailable(const llvm::Value *Value);
+  /// A read of \p Value, one of DeferredUnknownFlags, that every bit of it
+  /// reaches: its name where it is available, else its availability guard.
+  std::string deferredValueText(const llvm::Value *Value);
   static std::optional<unsigned>
   deferredUnknownLowBit(const llvm::Value *Value);
   static bool isDeferredUnknownInput(const llvm::Value *Value);
@@ -1002,6 +1005,11 @@ public:
   /// traps on every call. Run once the deferred values are known, before
   /// any statement is written.
   void collectObservedKnownBits(llvm::Function &Fn);
+  /// The call argument \p Phi stands for (joinPhiForCallArg) reads every bit
+  /// of it, though no reader names it. Refuses the function when that read
+  /// observes a bit of missing state collectObservedKnownBits printed as a
+  /// constant; the join's own read keeps its guard (deferredValueText).
+  void checkJoinCallRead(const llvm::PHINode &Phi);
   std::string renderInlineImpl(const llvm::Instruction &Inst);
   std::optional<std::string> unknownBitwiseText(const llvm::BinaryOperator &Op);
   /// \p Call as C; as a \p Statement, whose value nothing reads.
@@ -1482,6 +1490,8 @@ public:
   /// The constant bits missing state holds where its readers observe it
   /// (collectObservedKnownBits).
   std::map<const llvm::Value *, llvm::APInt> ObservedKnownBits;
+  /// Joins checkJoinCallRead has checked.
+  std::set<const llvm::PHINode *> CheckedJoinCallReads;
   /// Complete lane assemblies are pure transports. Spell their scalar
   /// elements at each consumer, preserving any deferred availability guards.
   llvm::DenseMap<const llvm::InsertElementInst *,

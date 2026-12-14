@@ -14250,7 +14250,11 @@ that traps (`LLVMCWriter::collectObservedKnownBits`). The answer is the least
 fixed point over the readers within reach, so values that only feed each
 other around a join observe nothing: a dead partial-register merge carried
 around a loop (the SIL byte merged into RSI in Go 1.26.5's
-`runtime.traceAdvance.func4`) no longer traps on its first iteration.
+`runtime.traceAdvance.func4`) no longer traps on its first iteration. A
+join LLVM C passes in place of a call argument (`joinPhiForCallArg`) is read
+in full though no instruction names it: that read keeps the join's guard
+(`deferredValueText`), and a function whose printed constants the read would
+contradict is refused (`checkJoinCallRead`).
 The analysis runs once the deferred values are known, before any statement
 is written; LLVM's
 DemandedBits crashed on a loop's swapped joins in the bundled LLVM. Examples

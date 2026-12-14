@@ -69,7 +69,6 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
-#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -3092,6 +3091,7 @@ static bool observesEveryBit(const llvm::Use &Use, const llvm::Function &Fn,
 /// when its own readers observe \p Kept: a truncation the low bits, a mask
 /// the bits it keeps, a constant shift the bits it moves into \p Kept, a
 /// carry those up to the highest of \p Kept, and the others all of \p Kept.
+/// \p Use is one observesEveryBit follows.
 static llvm::APInt keptOperandBits(const llvm::Instruction &Reader,
                                    const llvm::Use &Use,
                                    const llvm::APInt &Kept, unsigned Width) {
@@ -3123,62 +3123,79 @@ static llvm::APInt keptOperandBits(const llvm::Instruction &Reader,
 }
 
 /// The bits of \p Root its readers in \p Fn observe, by what each keeps of
-/// it (keptOperandBits). Every bit where a reader is one this does not
-/// follow (a call, a store, a compare) or lies past \p Depth readers. The
-/// answer is the least fixed point over the readers within reach: values
-/// that only feed each other around a join observe nothing more, so a dead
-/// copy of missing state through a partial-register merge is not a read.
-static llvm::APInt observedBitsOf(const llvm::Value &Root,
-                                  const llvm::Function &Fn, unsigned Depth) {
-  // Each reader within reach of Root, in order of first reach, with the
-  // bits it observes: every bit for an unfollowed reader or one too far.
-  llvm::MapVector<const llvm::Value *, llvm::APInt> Observed;
-  llvm::SmallVector<unsigned, 32> Distance;
-  Observed.insert({&Root, llvm::APInt()});
-  Distance.push_back(0);
+/// it (keptOperandBits). Every bit of a value one of whose readers is not
+/// followed (a call, a store, a compare), of \p ReadInFull, which a reader
+/// no instruction names reads, and of one \p Depth readers away. The answer
+/// is the least fixed point over the values within reach: values that only
+/// feed each other around a join observe nothing more, so a dead copy of
+/// missing state through a partial-register merge is not a read. Observed
+/// bits only grow, so the walk ends once every bit of \p Root is observed.
+static llvm::APInt observedBitsOf(const llvm::Instruction &Root,
+                                  const llvm::Function &Fn, unsigned Depth,
+                                  const llvm::PHINode *ReadInFull = nullptr) {
+  // Each value within reach of Root, in order of first reach, with its
+  // distance from Root and the bits its readers are known to observe so far.
+  // Each is an integer instruction of Fn: a reader that is not one observes
+  // every bit, and readers of such a value are not followed.
+  struct Reach {
+    unsigned Distance;
+    llvm::APInt Bits;
+  };
+  llvm::MapVector<const llvm::Instruction *, Reach> Observed;
+  // Values whose observed bits grew, so the values they read observe more.
+  llvm::SmallVector<const llvm::Instruction *, 16> Grown;
+  Observed.insert(
+      {&Root, {0, llvm::APInt::getZero(Root.getType()->getIntegerBitWidth())}});
   for (size_t I = 0; I < Observed.size(); ++I) {
-    const llvm::Value *V = (Observed.begin() + I)->first;
+    const llvm::Instruction *V = (Observed.begin() + I)->first;
+    const unsigned Distance = (Observed.begin() + I)->second.Distance;
     const unsigned Width = V->getType()->getIntegerBitWidth();
-    bool Every = Distance[I] >= Depth;
-    for (const llvm::Use &Use : V->uses()) {
-      if (Every)
-        break;
-      if (ignoresIntegerOperand(Use, Fn))
-        continue;
-      if (observesEveryBit(Use, Fn, Width)) {
-        Every = true;
-        break;
-      }
-      if (Observed.insert({Use.getUser(), llvm::APInt()}).second)
-        Distance.push_back(Distance[I] + 1);
-    }
-    (Observed.begin() + I)->second =
-        Every ? llvm::APInt::getAllOnes(Width) : llvm::APInt::getZero(Width);
-  }
-  // Readers only grow what they observe, so this ends.
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (auto It = Observed.rbegin(); It != Observed.rend(); ++It) {
-      llvm::APInt &Bits = It->second;
-      if (Bits.isAllOnes())
-        continue;
-      llvm::APInt Next = Bits;
-      for (const llvm::Use &Use : It->first->uses()) {
+    if (Distance >= Depth || V == ReadInFull ||
+        llvm::any_of(V->uses(), [&](const llvm::Use &Use) {
+          return !ignoresIntegerOperand(Use, Fn) &&
+                 observesEveryBit(Use, Fn, Width);
+        })) {
+      if (V == &Root)
+        return llvm::APInt::getAllOnes(Width);
+      (Observed.begin() + I)->second.Bits.setAllBits();
+      Grown.push_back(V);
+    } else {
+      for (const llvm::Use &Use : V->uses()) {
         if (ignoresIntegerOperand(Use, Fn))
           continue;
         const auto *Reader = llvm::cast<llvm::Instruction>(Use.getUser());
-        Next |= keptOperandBits(*Reader, Use, Observed.find(Reader)->second,
-                                Bits.getBitWidth());
-        if (Next.isAllOnes())
-          break;
+        Observed.insert(
+            {Reader,
+             {Distance + 1,
+              llvm::APInt::getZero(Reader->getType()->getIntegerBitWidth())}});
       }
-      if (Next != Bits) {
-        Bits = Next;
-        Changed = true;
+    }
+    while (!Grown.empty()) {
+      const llvm::Instruction *Reader = Grown.pop_back_val();
+      const llvm::APInt Kept = Observed.find(Reader)->second.Bits;
+      for (const llvm::Use &Use : Reader->operands()) {
+        const auto *Operand = llvm::dyn_cast<llvm::Instruction>(Use.get());
+        const auto It = Operand ? Observed.find(Operand) : Observed.end();
+        if (It == Observed.end() || It->second.Bits.isAllOnes() ||
+            ignoresIntegerOperand(Use, Fn))
+          continue;
+        // A reader that observes every bit makes the operand observe every
+        // bit when its own turn comes.
+        const unsigned OperandWidth = It->second.Bits.getBitWidth();
+        if (observesEveryBit(Use, Fn, OperandWidth))
+          continue;
+        llvm::APInt Next =
+            It->second.Bits | keptOperandBits(*Reader, Use, Kept, OperandWidth);
+        if (Next == It->second.Bits)
+          continue;
+        if (Operand == &Root && Next.isAllOnes())
+          return Next;
+        It->second.Bits = std::move(Next);
+        Grown.push_back(Operand);
       }
     }
   }
-  return Observed.find(&Root)->second;
+  return Observed.find(&Root)->second.Bits;
 }
 
 void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
@@ -3202,9 +3219,33 @@ void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
     InlineCache.clear();
 }
 
+void LLVMCWriter::checkJoinCallRead(const llvm::PHINode &Phi) {
+  if (ObservedKnownBits.empty() || !CheckedJoinCallReads.insert(&Phi).second)
+    return;
+  const bool Guarded = DeferredUnknownFlags.count(&Phi);
+  const llvm::Function &Fn = *Phi.getFunction();
+  const llvm::DataLayout &Layout = Fn.getParent()->getDataLayout();
+  for (const auto &[Value, Printed] : ObservedKnownBits) {
+    // The join's own read keeps its guard. Behind that guard, state that is
+    // never available leaves the join's flag unset wherever it arrives.
+    if (Value == &Phi || (Guarded && !DeferredUnknownFlags.count(Value)))
+      continue;
+    const auto &Root = llvm::cast<llvm::Instruction>(*Value);
+    const llvm::APInt Observed = observedBitsOf(
+        Root, Fn, limits::backend::kLLVMCObservedMissingStateReaderDepth, &Phi);
+    const llvm::KnownBits Known = llvm::computeKnownBits(&Root, Layout);
+    if ((Observed & ~(Known.Zero | Known.One)).isZero() &&
+        (Known.One & Observed) == Printed)
+      continue;
+    throw std::runtime_error(
+        "a call reads missing machine state through a join no reader names");
+  }
+}
+
 void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   DeferredUnknownFlags.clear();
   ObservedKnownBits.clear();
+  CheckedJoinCallReads.clear();
   ReadingDeferredPayload = false;
   AvailabilityFlow.reset();
   AvailabilityPoints.clear();

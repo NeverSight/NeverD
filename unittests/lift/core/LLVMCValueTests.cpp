@@ -12143,3 +12143,92 @@ int main(void) {
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Program, {Level});
 }
+
+TEST(LLVMCValues, APartialMergeThatOnlyFeedsItsLoopsReadsNoMissingState) {
+  // A byte merged into a register whose upper bytes were never recovered,
+  // carried around two loops and joined with the state a call leaves, reads
+  // nothing unless a reader of the merge does: here only a compare of the
+  // merged word observes the missing bytes.
+  using namespace llvm;
+  for (bool Compared : {false, true}) {
+    SCOPED_TRACE(Compared);
+    LLVMContext Context;
+    Module M("dead-merge-cycle", Context);
+    M.setDataLayout("e-p:64:64");
+    auto *I8 = Type::getInt8Ty(Context);
+    auto *I64 = Type::getInt64Ty(Context);
+    auto *Ptr = PointerType::getUnqual(Context);
+    auto *Flush = Function::Create(
+        FunctionType::get(Type::getVoidTy(Context), {Ptr}, false),
+        GlobalValue::ExternalLinkage, "flush", M);
+    auto *F = Function::Create(FunctionType::get(I64, {Ptr, I64}, false),
+                               GlobalValue::ExternalLinkage, "walk", M);
+    auto *Entry = BasicBlock::Create(Context, "entry", F);
+    auto *Outer = BasicBlock::Create(Context, "outer", F);
+    auto *Inner = BasicBlock::Create(Context, "inner", F);
+    auto *Merge = BasicBlock::Create(Context, "merge", F);
+    auto *Call = BasicBlock::Create(Context, "call", F);
+    auto *Join = BasicBlock::Create(Context, "join", F);
+    auto *Exit = BasicBlock::Create(Context, "exit", F);
+    IRBuilder<> B(Entry);
+    auto *Missing = neverd::llvm_source_unknown::createEntrySeed(B, I64);
+    B.CreateBr(Outer);
+    B.SetInsertPoint(Outer);
+    auto *OuterIndex = B.CreatePHI(I64, 2, "outer.index");
+    auto *OuterRegister = B.CreatePHI(I64, 2, "outer.register");
+    B.CreateBr(Inner);
+    B.SetInsertPoint(Inner);
+    auto *Index = B.CreatePHI(I64, 2, "index");
+    auto *Register = B.CreatePHI(I64, 2, "register");
+    auto *Byte = B.CreateLoad(I8, B.CreateGEP(I8, F->getArg(0), Index), "byte");
+    B.CreateCondBr(B.CreateICmpEQ(Byte, B.getInt8(0)), Call, Merge);
+    B.SetInsertPoint(Merge);
+    auto *Merged = B.CreateOr(B.CreateAnd(Register, B.getInt64(-256)),
+                              B.CreateZExt(Byte, I64), "merged");
+    auto *Next = B.CreateAdd(Index, B.getInt64(1), "next");
+    Value *More = B.CreateICmpULT(Next, F->getArg(1));
+    if (Compared)
+      More = B.CreateAnd(More, B.CreateICmpNE(Merged, B.getInt64(0)));
+    B.CreateCondBr(More, Inner, Join);
+    B.SetInsertPoint(Call);
+    B.CreateCall(Flush, {F->getArg(0)});
+    auto *After = neverd::llvm_source_unknown::create(B, I64);
+    auto *Skip = B.CreateAdd(Index, B.getInt64(1), "skip");
+    B.CreateBr(Join);
+    B.SetInsertPoint(Join);
+    auto *JoinIndex = B.CreatePHI(I64, 2, "join.index");
+    auto *JoinRegister = B.CreatePHI(I64, 2, "join.register");
+    B.CreateCondBr(B.CreateICmpULT(JoinIndex, F->getArg(1)), Outer, Exit);
+    B.SetInsertPoint(Exit);
+    B.CreateRet(JoinIndex);
+    OuterIndex->addIncoming(B.getInt64(0), Entry);
+    OuterIndex->addIncoming(JoinIndex, Join);
+    OuterRegister->addIncoming(Missing, Entry);
+    OuterRegister->addIncoming(JoinRegister, Join);
+    Index->addIncoming(OuterIndex, Outer);
+    Index->addIncoming(Next, Merge);
+    Register->addIncoming(OuterRegister, Outer);
+    Register->addIncoming(Merged, Merge);
+    JoinIndex->addIncoming(Next, Merge);
+    JoinIndex->addIncoming(Skip, Call);
+    JoinRegister->addIncoming(Merged, Merge);
+    JoinRegister->addIncoming(After, Call);
+    ASSERT_FALSE(verifyModule(M, &errs()));
+    neverd::CEmitterOptions Options;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    raw_string_ostream OS(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+    EXPECT_EQ(Source.find("no recovered machine state") != std::string::npos,
+              Compared)
+        << Source;
+    if (!Compared)
+      for (StringRef Level : {"-O0", "-O2"})
+        compileAndRun(Source + "void flush(void *bytes) { (void)bytes; }\n"
+                               "int main(void) {\n"
+                               "  unsigned char bytes[] = {1, 0, 3, 4};\n"
+                               "  return walk(bytes, 4) != 4;\n"
+                               "}\n",
+                      Level, {}, true);
+  }
+}
