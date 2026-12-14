@@ -295,7 +295,7 @@ llvm::ArrayRef<uint8_t> nextEncodedName(llvm::ArrayRef<uint8_t> Bytes,
   return Encoded;
 }
 
-bool expandName(llvm::ArrayRef<uint8_t> Encoded, const Tokens &Dictionary,
+bool expandName(llvm::ArrayRef<uint8_t> Encoded, const auto &Dictionary,
                 KernelName &Name) {
   for (uint8_t Token : Encoded) {
     if (Name.size() + Dictionary[Token].size() > KernelNameLength)
@@ -1346,13 +1346,47 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
   return RelativeBase + Word;
 }
 
+KernelTextNames::KernelTextNames(const KernelSymbols &Symbols)
+    : Extended(Symbols.ExtendedNameLengths) {
+  for (size_t I = 0; I < Dictionary.size(); ++I)
+    Dictionary[I] = Symbols.Tokens[I].str();
+}
+
+void KernelTextNames::append(va_t Limit, llvm::ArrayRef<uint8_t> Group) {
+  Encoded.insert(Encoded.end(), Group.begin(), Group.end());
+  Ends.push_back({Limit, Encoded.size()});
+}
+
+bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
+                               llvm::StringRef Name) const {
+  const auto [Limit, End] = Ends[Index];
+  // The following label rules out a crossing, not padding before it.
+  // A final label without an upper bound cannot establish an interval.
+  if (Length &&
+      (Limit <= Address || Limit == InvalidVA || Length > Limit - Address))
+    return false;
+  size_t Pos = Index ? Ends[Index - 1].End : 0;
+  const auto Bytes = llvm::ArrayRef(Encoded).take_front(End);
+  while (Pos < End) {
+    const auto EncodedName = nextEncodedName(Bytes, Pos, Extended);
+    KernelName Spelling;
+    if (expandName(EncodedName, Dictionary, Spelling) &&
+        llvm::StringRef("TtWw").contains(Spelling.front()) &&
+        llvm::StringRef(Spelling).drop_front() == Name)
+      return true;
+  }
+  return false;
+}
+
 void KernelSymbols::forEachAddress(
-    llvm::function_ref<void(va_t, va_t, KernelAddressKind)> Visit) const {
+    llvm::function_ref<void(va_t, va_t, KernelAddressKind,
+                            llvm::ArrayRef<uint8_t>)>
+        Visit) const {
   const size_t Count = count();
   size_t Pos = 0;
   for (size_t I = 0; I < Count;) {
     const va_t Start = linkedAddress(I);
-    const size_t First = I;
+    const size_t First = I, Group = Pos;
     KernelAddressKind Kind = KernelAddressKind::Other;
     do {
       for (uint8_t Token : nextEncodedName(Names, Pos, ExtendedNameLengths)) {
@@ -1379,7 +1413,8 @@ void KernelSymbols::forEachAddress(
     // A shared address may also be a public entry or an alias.
     if (Kind == KernelAddressKind::LocalText && I != First + 1)
       Kind = KernelAddressKind::Text;
-    Visit(ImageBase + (Start - LinkText), End, Kind);
+    Visit(ImageBase + (Start - LinkText), End, Kind,
+          Names.slice(Group, Pos - Group));
   }
 }
 

@@ -16,8 +16,10 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/StringRef.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -25,6 +27,9 @@
 namespace neverd {
 
 struct BinaryImage;
+namespace linux_arm64 {
+struct KernelTextNames;
+} // namespace linux_arm64
 
 /// A callback record keeps the CPU capability in the lower 15 bits.
 inline constexpr uint16_t kAArch64LinuxAlternativeCallback = 1u << 15;
@@ -249,6 +254,13 @@ struct AArch64LinuxKernelMetadata {
   /// One bit per text start: only a single local text symbol, no aliases.
   /// Local linkage alone does not rule out an indirect reference.
   std::vector<bool> LocalTextStarts;
+  /// Compressed spellings of the admitted starts. Text labels are not
+  /// function symbols and do not authorize automatic names.
+  std::shared_ptr<const linux_arm64::KernelTextNames> EmbeddedTextNames;
+  /// Check an exact text spelling at Address. A nonzero Length must
+  /// also fit before the next symbol; this does not prove a function end.
+  bool supportsTextLabel(va_t Address, llvm::StringRef Name,
+                         uint64_t Length = 0) const;
   std::optional<va_t> LinkedTextBase;
   /// Kernel linker reservations and section boundaries establish addresses
   /// without establishing the presence of file-backed bytes.
