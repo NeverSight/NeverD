@@ -33,6 +33,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <cassert>
@@ -4735,8 +4736,8 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
             Targets.insert(keyOf(Other.Output));
     if (exceedsPhiDepth(Targets))
       return false;
-    std::vector<MedVar> Work{Arg};
-    std::unordered_set<Key, ProofKeyHash> Seen;
+    llvm::SmallVector<MedVar> Work{Arg};
+    ActiveSet Seen;
     while (!Work.empty()) {
       if (Seen.size() >=
           ::neverd::limits::backend::kMaxPointerRecurrenceReachNodes)
