@@ -283,6 +283,10 @@ struct ExploredFunction {
   /// operation of a vector register; one is an intrinsic.
   bool Floating = false;
   bool Intrinsics = false;
+  /// The first stack register supplies a proven floating argument.
+  bool TakesStackInput = false;
+  /// Listing only. Transfers missing a proved floating argument.
+  llvm::DenseSet<va_t> MissingStackInputs;
   /// Why the function is left out. Partial listings keep reasons in Gaps.
   std::string Refusal;
   /// The reader can display an exact assembly leaf even when the lifter
@@ -325,6 +329,8 @@ struct ExploredFunction {
     PushedArgumentBytesKnown = true;
     LandingFromCallsOnly = false;
     UsesUnfollowed = false;
+    TakesStackInput = false;
+    MissingStackInputs.clear();
     Floating = false;
     Intrinsics = false;
     Refusal.clear();

@@ -17,8 +17,9 @@
 /// each instruction pushes and pops, and by one for a call of a function
 /// that returns a value on the stack: one known to, or one after which the
 /// instructions that follow read or pop more than the empty stack holds.
-/// Where paths meet the stack must hold as many values on each; a call is
-/// made with the stack empty, as the convention has it; no instruction reads
+/// Where paths meet the stack must hold as many values on each. A call
+/// normally sees an empty stack. A direct call can instead pass one value
+/// to a proven consumer on 32-bit Windows. No instruction reads
 /// a register the stack does not hold, pops more than it holds or pushes a
 /// ninth value; and the function leaves with the stack empty or holding its
 /// result. Otherwise the function is left out, and the reason says where.
@@ -99,6 +100,9 @@ struct StackUse {
 StackUse stackUse(const ExploredFunction &Function,
                   const ExploredInstruction &Insn) {
   StackUse Use;
+  // FNINIT empties the stack without naming any of its registers.
+  if (!Function.UsesUnfollowed && !Insn.Intrinsic)
+    return Use;
   constexpr int Half = StackRegisters / 2;
   Use.Pops =
       ((Insn.StackOut - Insn.StackIn + Half) & (StackRegisters - 1)) - Half;
@@ -134,9 +138,10 @@ StackUse stackUse(const ExploredFunction &Function,
 /// more than the empty stack holds, as they do after a call of a function
 /// that returns a floating value; otherwise none. \p Seen marks the blocks
 /// followed with \p Stamp.
+template <typename ConsumesInput>
 int leftByCall(const ExploredFunction &Function, const FunctionGraph &Graph,
                uint32_t From, uint32_t Call, std::vector<uint32_t> &Seen,
-               uint32_t Stamp) {
+               uint32_t Stamp, ConsumesInput Consumes) {
   struct Path {
     uint32_t Block, First;
     int Holds;
@@ -153,8 +158,12 @@ int leftByCall(const ExploredFunction &Function, const FunctionGraph &Graph,
     for (uint32_t I = First; I != B.First + B.Count && !Ends; ++I) {
       const ExploredInstruction &Insn = Function.Instructions[I];
       Ends = Insn.Calls || Insn.LeavesFunction || Insn.FallsIntoEntry;
-      if (Ends)
+      if (Ends) {
+        // Passing a value to a proved consumer is itself a read of ST0.
+        if (!Holds && Consumes(Insn))
+          return 1;
         break;
+      }
       const StackUse Use = stackUse(Function, Insn);
       Ends = Use.Empties || Use.Partial;
       if (Ends)
@@ -207,9 +216,25 @@ std::string neverd::fast::x87StackName(unsigned Slot) {
 
 bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
                                   const FunctionGraph &Graph,
-                                  const CallFacts *Facts, bool &ReturnsOnStack,
+                                  const CallFacts *Facts, bool CanTakeInput,
+                                  bool Listing, bool &ReturnsOnStack,
                                   std::string &Why) {
+  bool &TakesInput = Function.TakesStackInput;
+  TakesInput = false;
+  Function.MissingStackInputs.clear();
   ReturnsOnStack = false;
+  const auto Consumes = [&](const ExploredInstruction &Insn) {
+    if (!Facts || Facts->StackInputs.empty())
+      return false;
+    const bool Direct = Insn.Calls || Insn.LeavesFunction;
+    if (Direct &&
+        (Insn.Target == InvalidVA || !Facts->StackInputs.contains(Insn.Target)))
+      return false;
+    if (Insn.FallsIntoEntry &&
+        !Facts->StackInputs.contains(Insn.Address + Insn.Size))
+      return false;
+    return Direct || Insn.FallsIntoEntry;
+  };
   // Whether what the instruction calls, or jumps to as a call, returns a
   // value on the stack.
   const auto Pushes = [&](const ExploredInstruction &Insn) {
@@ -225,20 +250,48 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
   // value on it.
   const bool Named = Function.UsesUnfollowed;
   if (!Named && (!Facts || (Facts->StackResults.empty() &&
-                            Facts->SlotStackResults.empty())))
+                            Facts->SlotStackResults.empty() &&
+                            Facts->StackInputs.empty())))
     return true;
   if (!Named && llvm::none_of(Function.Instructions,
                               [&](const ExploredInstruction &Insn) {
                                 return (Insn.Calls || Insn.LeavesFunction ||
                                         Insn.FallsIntoEntry) &&
-                                       Pushes(Insn);
+                                       (Pushes(Insn) || Consumes(Insn));
                               }))
     return true;
+  // Reading ST0 before any push requires one incoming value, including
+  // when the first operation duplicates it before a later pop.
+  // A direct tail dispatcher may forward it when every exit consumes
+  // the same input. Check the entire walk at that depth before publishing.
+  if (CanTakeInput && Graph.Entry != NoBlock) {
+    const Block &Entry = Graph.Blocks[Graph.Entry];
+    for (uint32_t I = Entry.First; I < Entry.First + Entry.Count; ++I) {
+      const auto &Insn = Function.Instructions[I];
+      if (Insn.Gap)
+        break;
+      if (Insn.Calls || Insn.LeavesFunction || Insn.FallsIntoEntry) {
+        TakesInput =
+            Consumes(Insn) && (Insn.Leaves != Transfer::ConditionalJump ||
+                               (Insn.LeavesFunction && Insn.FallsIntoEntry));
+        break;
+      }
+      const StackUse Use = stackUse(Function, Insn);
+      if (Use.Partial || Use.Empties)
+        break;
+      if (Use.Deepest >= 0 || Use.Pops) {
+        TakesInput = Use.Deepest == 0;
+        break;
+      }
+    }
+  }
   // The values the stack holds where each block starts, or -1 where no
   // path has reached it yet.
   std::vector<int8_t> Start(Graph.Blocks.size(), -1);
   // The blocks leftByCall followed, for each call it looked past.
-  std::vector<uint32_t> Seen(Named ? Graph.Blocks.size() : 0, 0);
+  const bool CheckStackAfterCalls =
+      Named || (Facts && !Facts->StackInputs.empty());
+  std::vector<uint32_t> Seen(CheckStackAfterCalls ? Graph.Blocks.size() : 0, 0);
   uint32_t Stamp = 0;
   // How the function leaves: -1 not yet, then the values it leaves with.
   int Leaves = -1;
@@ -257,16 +310,15 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
   for (uint32_t Id : Graph.Order) {
     const Block &B = Graph.Blocks[Id];
     if (Start[Id] < 0) {
-      // A block paths start at: the entry, or where unwinding enters, both
-      // with the stack empty.
+      // An unwinding entry always starts with an empty stack.
       if (Id != Graph.Entry && !B.ExceptionEntry)
         continue;
-      Start[Id] = 0;
+      Start[Id] = Id == Graph.Entry && TakesInput;
     }
     int Holds = Start[Id];
     for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
       ExploredInstruction &Insn = Function.Instructions[I];
-      const StackUse Use = Named ? stackUse(Function, Insn) : StackUse();
+      const StackUse Use = stackUse(Function, Insn);
       if (Use.Partial) {
         Why = "it uses the MMX registers, which are x87's, at " +
               hex(Insn.Address);
@@ -307,16 +359,35 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
         }
       const bool Calls =
           Insn.Calls || Insn.LeavesFunction || Insn.FallsIntoEntry;
-      if (Calls && Holds != 0) {
+      const bool Input = Calls && Consumes(Insn);
+      // A consumer's proof may depend only on other proved consumers.
+      // In particular a recursive call cannot supply its own evidence.
+      if (TakesInput && Calls && !Input) {
+        Why = "its x87 input crosses an unproved call at " + hex(Insn.Address);
+        return false;
+      }
+      const bool Conditional = Insn.Leaves == Transfer::ConditionalJump;
+      if (Listing && Input && !Holds && (Insn.Calls || Conditional)) {
+        // Keep the transfer, but never pass a stale register value.
+        Function.MissingStackInputs.insert(Insn.Address);
+      } else if (Calls && Holds != static_cast<int>(Input)) {
         Why = "the x87 stack holds " + values(Holds) + " at the call at " +
               hex(Insn.Address);
         return false;
       }
-      Holds = After;
-      if (Calls && Pushes(Insn))
+      if (Input && Conditional && Insn.LeavesFunction != Insn.FallsIntoEntry) {
+        // Only the external arm consumes ST0. The local successor still
+        // sees the stack as it was before the branch.
+        if (!Leave(0, Insn.Address))
+          return false;
+        continue;
+      }
+      Holds = Input ? 0 : After;
+      if (!Input && Calls && Pushes(Insn))
         ++Holds;
-      else if (Named && Insn.Calls && !Insn.LeavesFunction)
-        Holds += leftByCall(Function, Graph, Id, I, Seen, ++Stamp);
+      else if (!Input && CheckStackAfterCalls && Insn.Calls &&
+               !Insn.LeavesFunction)
+        Holds += leftByCall(Function, Graph, Id, I, Seen, ++Stamp, Consumes);
       // Where the function leaves: a return, or a jump or a run into
       // another function, which returns for it.
       if ((Insn.Leaves == Transfer::Return ||
@@ -344,6 +415,10 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
     for (uint32_t K = B.FirstCase; K != B.FirstCase + B.CaseCount; ++K)
       if (!Reach(Graph.Cases[K]))
         return false;
+  }
+  if (TakesInput && Leaves != 0) {
+    Why = "its entry reads an x87 argument without a balanced return";
+    return false;
   }
   if (Leaves > 1) {
     Why = "it leaves with the x87 stack holding " + values(Leaves);

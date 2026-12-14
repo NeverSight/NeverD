@@ -20,6 +20,7 @@
 #include "../../lib/fast/FastWalk.h"
 #include "FastTestImage.h"
 
+#include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
 #include "neverd/ir/low/LowIR.h"
@@ -3432,6 +3433,81 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
   ASSERT_NE(Rewritten, Output.Functions.end());
   EXPECT_EQ(Rewritten->Lines.size(), 2u);
   EXPECT_EQ(Rewritten->Instructions.size(), 4u);
+}
+
+TEST(FastDecompile, PreservesNavigationAcrossCompactAndFullWidthPages) {
+  fast::FastViewPages Pages;
+  const auto Compare = [&](const BinaryImage &Image, const auto &Names) {
+    fast::FastDecompileOutput Whole;
+    ASSERT_FALSE(
+        static_cast<bool>(fast::fastDecompileFunctions(Image, Names, Whole)));
+    ASSERT_FALSE(static_cast<bool>(Pages.read(Image, Names)));
+    ASSERT_EQ(Whole.Functions.size(), Pages.Output.Functions.size());
+    ASSERT_EQ(Whole.Functions.size(), Pages.Maps.size());
+    EXPECT_EQ(Whole.Heading, Pages.Output.Heading);
+    for (size_t I = 0; I < Whole.Functions.size(); ++I) {
+      const auto &Want = Whole.Functions[I];
+      const auto &Got = Pages.Output.Functions[I];
+      EXPECT_EQ(Want.Entry, Got.Entry);
+      EXPECT_EQ(Want.Text, Got.Text);
+      EXPECT_EQ(Want.LeftOut, Got.LeftOut);
+      std::vector<std::pair<uint32_t, va_t>> Anchors;
+      Pages.forEachLine(I, 0, SIZE_MAX, [&](uint32_t Line, va_t Address) {
+        Anchors.emplace_back(Line, Address);
+      });
+      EXPECT_EQ(Anchors, Want.Lines);
+      for (const auto &[Line, Address] : Want.Lines) {
+        size_t Matches = 0;
+        Pages.forEachLine(I, Line, size_t(Line) + 1,
+                          [&](uint32_t Row, va_t At) {
+                            ++Matches;
+                            EXPECT_EQ(Row, Line);
+                            EXPECT_EQ(At, Address);
+                          });
+        EXPECT_EQ(Matches, 1u);
+      }
+      std::vector<std::pair<va_t, uint32_t>> Positions;
+      Pages.forEachInstruction(I, [&](va_t Address, uint32_t Line) {
+        Positions.emplace_back(Address, Line);
+      });
+      EXPECT_EQ(Positions, Want.Instructions);
+      if (!Pages.Maps[I].Positions.empty()) {
+        EXPECT_TRUE(Got.Instructions.empty());
+        EXPECT_TRUE(Got.Lines.empty());
+      }
+    }
+  };
+  Compare(fixtureImage(), fixtureFunctions());
+  EXPECT_TRUE(llvm::any_of(
+      Pages.Maps, [](const auto &Map) { return !Map.Positions.empty(); }));
+  // A backward jump to a distant return tests both the origin and the
+  // first span that cannot fit in a short map.
+  constexpr va_t Start = 0x140001000;
+  for (uint32_t Span : {uint32_t(UINT16_MAX), uint32_t(UINT16_MAX) + 1}) {
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = Start - 0x1000;
+    Image.Entry = Start + Span;
+    uint8_t Jump[] = {0xe9, 0, 0, 0, 0};
+    writeLE<uint32_t>(Jump + 1, 0u - Span - sizeof(Jump));
+    const uint8_t Return[] = {0xc3};
+    const auto RX = SegmentFlags::Readable | SegmentFlags::Executable;
+    fasttest::mapBytes(Image, ".text", Start, RX, Return, Return + 1);
+    fasttest::mapBytes(Image, ".text", Image.Entry, RX, Jump,
+                       Jump + sizeof(Jump));
+    const std::vector<std::pair<va_t, std::string>> Names = {
+        {Image.Entry, "nd_fixture_21"}};
+    Compare(Image, Names);
+    ASSERT_EQ(Pages.Maps.size(), 1u);
+    ASSERT_TRUE(Pages.Output.Functions[0].LeftOut.empty())
+        << Pages.Output.Functions[0].LeftOut;
+    EXPECT_EQ(Pages.Maps.front().Positions.size() - Pages.Maps.front().Anchors,
+              Span == UINT16_MAX ? 2u : 0u);
+    if (Span == UINT16_MAX)
+      EXPECT_EQ(Pages.Maps.front().Base, Start);
+  }
 }
 
 TEST(FastDecompile, PlacesInstructionsByAddressAcrossASharedReturn) {

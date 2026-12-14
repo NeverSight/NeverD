@@ -178,6 +178,8 @@ struct CallFacts {
   llvm::function_ref<bool(va_t)> Later;
 
   FunctionDependencies *Dependencies = nullptr;
+  /// Direct callees whose entry consumes the top floating stack value.
+  llvm::DenseSet<va_t> StackInputs;
 
   const CalleeFacts *find(va_t Target, bool ThroughSlot) const {
     if (!isAddressKey(Target))

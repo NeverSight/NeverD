@@ -16,6 +16,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/fast/FastViewPages.h"
 #include "neverd/sdk/NeverDCAPISession.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -46,7 +47,7 @@ struct FastFunctionsView {
   /// The entries and names it was read for.
   std::vector<std::pair<va_t, std::string>> Listed;
   std::optional<fast::FastViewReader> Reader;
-  fast::FastDecompileOutput Output;
+  fast::FastViewPages Pages;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;
   /// By entry, the function's place in Output.Functions.

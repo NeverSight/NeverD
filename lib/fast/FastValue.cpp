@@ -794,15 +794,14 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   if (A == NoValue)
     return Generic();
   const unsigned ASize = Nodes[A].Size;
+  if (Opcode == NdOp::COPY)
+    return ASize == Size ? A : Generic();
   const std::optional<uint64_t> KA = asConstant(A);
   const std::optional<uint64_t> KB =
       B == NoValue ? std::nullopt : asConstant(B);
   const uint64_t Ones = maskOf(Size);
 
   switch (Opcode) {
-  case NdOp::COPY:
-    return ASize == Size ? A : Generic();
-
   case NdOp::FLOAT_EQUAL:
   case NdOp::FLOAT_NOTEQUAL:
   case NdOp::FLOAT_LESS:

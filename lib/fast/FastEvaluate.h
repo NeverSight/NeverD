@@ -110,9 +110,11 @@ struct Statement {
   uint8_t Size = 0;
   /// The memory address space of a store.
   uint8_t Space = 0;
-  bool ThroughSlot = false;
+  bool ThroughSlot : 1 = false;
   /// The live module register proved the named veneer binding.
-  bool BoundModuleImport = false;
+  bool BoundModuleImport : 1 = false;
+  /// This listing has no value to pass for the floating stack argument.
+  bool MissingStackInput : 1 = false;
   /// A call where the convention passes arguments on the stack: how many
   /// words of them the call lists. Their values follow the stack pointer
   /// among the statement's operands, the one at the stack pointer first.

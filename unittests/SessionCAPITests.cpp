@@ -3985,7 +3985,11 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   const auto *View = neverd::sdk::toSession(Session)->FastView.get();
   ASSERT_TRUE(View);
   EXPECT_TRUE(View->Complete);
-  const auto *Read = View->Output.Functions.data();
+  const auto *Read = View->Pages.Output.Functions.data();
+  const auto Index = View->ByEntry.find(Entry);
+  ASSERT_NE(Index, View->ByEntry.end());
+  ASSERT_LT(Index->second, View->Pages.Maps.size());
+  EXPECT_FALSE(View->Pages.Maps[Index->second].Positions.empty());
   // The bounded page, which needs the whole read without it
   // (BoundedFastMissLeavesTheWholeImageReadAvailable), is paged from what
   // was read, as the whole read's page is.
@@ -4001,7 +4005,7 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   // Asked again, the view answers as it is, not read a second time.
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
-  EXPECT_EQ(View->Output.Functions.data(), Read);
+  EXPECT_EQ(View->Pages.Output.Functions.data(), Read);
   // A new name is read again, ahead of the page that shows it.
   const std::string Name = takeString(neverd_func_name(Session, 0));
   ASSERT_EQ(neverd_rename_func(Session, Name.c_str(), "renamed_entry"), 0);

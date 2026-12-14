@@ -56,6 +56,12 @@ inline constexpr size_t kMaxLinearFrameSlots = 128;
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
+/// Amortize dispatching independent index builds on large inventories.
+inline constexpr size_t kMinParallelIndexFunctions = 256;
+
+/// Adjacent callers inspected together when a pass changes callee facts.
+inline constexpr size_t kCallersPerPiece = 256;
+
 /// The bytes of data one worker looks through at a time for the words that
 /// hold a function's entry; a multiple of any address's width.
 inline constexpr size_t kDataScanPieceBytes = size_t{1} << 20;

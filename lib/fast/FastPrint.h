@@ -332,7 +332,7 @@ private:
   /// The name of the frame slot at \p Offset from the entry stack pointer.
   void slot(int64_t Offset);
   void statement(const Statement &S, uint32_t Index);
-  void symbolicTransfer(const Statement &S);
+  void followingTransfer(const Statement &S);
   void callee(const Statement &S);
   void arguments(const Statement &S);
   void label(uint32_t Block);

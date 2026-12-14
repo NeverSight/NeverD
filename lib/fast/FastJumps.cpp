@@ -1576,6 +1576,17 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         size_t Work = 0;
         if (Image.Format == BinaryFormat::COFF && Registers.AddressBytes == 8) {
           Target = readImmutablePE64JumpTableTarget(Image, At);
+        } else if (Image.Format == BinaryFormat::COFF &&
+                   Image.Arch == Arch::X86 && Image.Bits == Bitness::Bits32 &&
+                   Image.LoadsAtLinkAddress && !Image.IsRelocatable &&
+                   Image.BaseRelocations.empty() && At <= UINT32_MAX - 3) {
+          // A fixed image needs no HIGHLOW record. The raw word is only
+          // a branch destination, never a callable identity or a constant
+          // to preserve when rebasing.
+          size_t Remaining = fast::limits::kMaxTableEntryReadWork;
+          const auto Case = readImmutableBranchScalar(Image, At, 4, &Remaining);
+          if (Case && readImmutableCodeBytes(Image, *Case, 1))
+            Target = *Case;
         } else if (const std::optional<va_t> Pointer =
                        readImmutableImageCodePointer(Image, At)) {
           Target = *Pointer;
