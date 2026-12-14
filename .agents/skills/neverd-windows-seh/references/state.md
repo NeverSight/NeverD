@@ -3,6 +3,33 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Normal Win32 finally results and reserved words (2026-12-14)
+
+At `6e54a9c61b`, an ordinary call of a registration finally can
+supply the cloned EAX word to its continuation. Each returning path
+must give a defined 32-bit SSA result. Keep exceptional and local
+unwind invocations separate. For entry reservations a later escape
+is harmless only after a proved complete overwrite before exposure.
+Check `*RegistrationFinallyReturnsTheClonedWord*` and
+`*EntryWordMayEscapeOnlyAfterACompleteOverwrite*`.
+
+Against `0886569abd`, 96 of 1,536 Windows outputs changed. Both
+optimization modes lost 12 false inputs and recovered 12 results.
+For 12 DLLs, the LLVM C functions and original Win32 DLLs agreed in
+Wine on return and 64-bit writeback in 9,216 comparisons across O0
+and O2, including 3,072 caught exceptions. Six original throw
+prefixes under emulation overwrote the reserved word before any
+read for 256 ECX values each. This checks the argument storage up
+to the call site, not the C++ exception dispatch.
+
+Of 2,930 sites, 2,187 remain open including 24 of the priority 101.
+The current local WinEH check on those 2,187 finds 88 direct,
+1,021 conditional, 957 behind earlier stops, 42 EH, four without an
+SSA edge and 75 without verified IR. No whole-program reachability
+claim follows. The 48 required ARM32 guards and 88 standalone
+outputs match. All 67 parent-transfer verification failures remain.
+The local suites ran 12,068 tests with 60 skips and no failures.
+
 ## Register tail transfers (2026-12-14)
 
 At `b482059c7a` the two C writers use the incoming register directly
