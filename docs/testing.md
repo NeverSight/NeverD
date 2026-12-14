@@ -16893,10 +16893,13 @@ callback joins with and without a post-call w2 write. Kallsyms checks
 versioned scheduler signatures, the masked preemption argument at the
 RCU call site, text-only BUG/WARN evidence and the boot clearing loop
 in Images without an allocation size. The same group compares split and
-mixed EFI permissions with the flat file layout. Non-EFI fixtures vary
-the linker aliases, init mapping and text-only mapping calls. They check
-that slices, unknown call arguments and contradictory bounds stay flat,
-and that a number in read-only data cannot create a mid-function entry.
+mixed EFI permissions with the flat file layout. The EFI strings fixture
+requires both linker bounds, excludes neighboring bytes in executable
+text and checks that strings in a separate data segment appear only once.
+Non-EFI fixtures vary the linker aliases, init mapping and text-only
+mapping calls. They check that slices, unknown call arguments and
+contradictory bounds stay flat, and that a number in read-only data
+cannot create a mid-function entry.
 Plain C export and both LLVM C optimization settings exercise addresses
 in those mappings. `NeverDNativeBufferTests` checks the boot branch that
 resembles COFF machine zero. The Kallsyms group also covers relocated absolute slots,
