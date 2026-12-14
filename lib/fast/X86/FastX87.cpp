@@ -219,6 +219,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
                                   const CallFacts *Facts, bool CanTakeInput,
                                   bool Listing, bool &ReturnsOnStack,
                                   std::string &Why) {
+  Function.UnprovedStackAt = InvalidVA;
   bool &TakesInput = Function.TakesStackInput;
   TakesInput = false;
   Function.MissingStackInputs.clear();
@@ -322,6 +323,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       if (Use.Partial) {
         Why = "it uses the MMX registers, which are x87's, at " +
               hex(Insn.Address);
+        Function.UnprovedStackAt = Insn.Address;
         return false;
       }
       // An empty register read, or the stack popped past its bottom or
@@ -329,17 +331,20 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       if (Use.Deepest >= Holds) {
         Why = "it reads the x87 register stack where it holds " +
               Holding(Holds) + ", at " + hex(Insn.Address);
+        Function.UnprovedStackAt = Insn.Address;
         return false;
       }
       const int After = Use.Empties ? 0 : Holds - Use.Pops;
       if (After < 0) {
         Why = "it pops the x87 register stack where it holds " +
               Holding(Holds) + ", at " + hex(Insn.Address);
+        Function.UnprovedStackAt = Insn.Address;
         return false;
       }
       if (After > StackRegisters) {
         Why = "it pushes a ninth value on the x87 register stack, at " +
               hex(Insn.Address);
+        Function.UnprovedStackAt = Insn.Address;
         return false;
       }
       // The names the instruction's operations give, moved to this top,
@@ -366,6 +371,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       // call on an empty stack. This is never evidence for callers.
       if (TakesInput && Calls && !Input && (!Listing || Holds != 0)) {
         Why = "its x87 input crosses an unproved call at " + hex(Insn.Address);
+        Function.UnprovedStackAt = Insn.Address;
         return false;
       }
       const bool Conditional = Insn.Leaves == Transfer::ConditionalJump;
@@ -375,6 +381,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       } else if (Calls && Holds != static_cast<int>(Input)) {
         Why = "the x87 stack holds " + values(Holds) + " at the call at " +
               hex(Insn.Address);
+        Function.UnprovedStackAt = Insn.Address;
         return false;
       }
       if (Input && Conditional && Insn.LeavesFunction != Insn.FallsIntoEntry) {
@@ -407,6 +414,12 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       }
       if (Start[Next] == Holds)
         return true;
+      const auto &First = Function.Instructions[Graph.Blocks[Next].First];
+      // A terminal diagnostic reads no register. No stack depth flows
+      // beyond it, so its incoming paths need not agree on a top.
+      if (Listing && First.Gap && First.Leaves == Transfer::Stop)
+        return true;
+      Function.UnprovedStackAt = First.Address;
       Why = "the x87 stack holds " + std::to_string(Start[Next]) + " and " +
             std::to_string(Holds) + " values where paths meet at " +
             hex(Function.Instructions[Graph.Blocks[Next].First].Address);

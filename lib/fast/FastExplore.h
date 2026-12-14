@@ -314,6 +314,9 @@ struct ExploredFunction {
   std::string Refusal;
   /// The original failure when the listing stops at a shared continuation.
   std::string SharedFailure;
+  /// An instruction whose stack inputs or continuation could not be
+  /// established. A partial listing can stop before it on a separate arm.
+  va_t UnprovedStackAt = InvalidVA;
   /// The reader can display an exact assembly leaf even when the lifter
   /// cannot assign a calling convention to the machine interaction.
   struct AssemblyLeaf {
@@ -361,6 +364,7 @@ struct ExploredFunction {
     Intrinsics = false;
     Refusal.clear();
     SharedFailure.clear();
+    UnprovedStackAt = InvalidVA;
     Assembly.reset();
     Unread = InvalidVA;
     UnreadWhy.clear();
@@ -490,9 +494,11 @@ public:
 
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
-  void setListing(bool Enabled, bool StopAtSharedBoundary = false) {
+  void setListing(bool Enabled, bool StopAtSharedBoundary = false,
+                  va_t Before = InvalidVA) {
     Listing = Enabled;
     StopAtSharedCode = StopAtSharedBoundary;
+    StopBeforeStackUse = Before;
     ReachedSharedCode = false;
   }
   bool reachedSharedCode() const { return ReachedSharedCode; }
@@ -565,6 +571,7 @@ private:
   bool Ready = false;
   bool Listing = false;
   bool StopAtSharedCode = false;
+  va_t StopBeforeStackUse = InvalidVA;
   bool ReachedSharedCode = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.

@@ -754,6 +754,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           break;
         return Refuse(std::move(Why));
       }
+      if (Cur == StopBeforeStackUse &&
+          EndPath("unproved stack state at " + hex(Cur)))
+        break;
       if (StopAtSharedCode && Shared &&
           EndPath("shared continuation at " + hex(Cur)))
         break;

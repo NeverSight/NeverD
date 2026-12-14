@@ -1465,16 +1465,30 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
 
 // The listing may encounter a shared epilogue with a different incoming
 // frame. Stop that path at the actual near RET. Never turn it into a C
-// return or use it to infer a cleanup. A straight-line body with a broken
-// stack still fails as a whole.
-bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn) {
+// return or use it to infer a cleanup. A fragment can also unwind its
+// incoming frame without having established one in this entry.
+bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
+                                       Value Top) {
   if (!AllowSymbolicStack || !FixedImage || FixedImage->Arch != Arch::X86 ||
       FixedImage->Format != BinaryFormat::COFF ||
       Insn.Leaves != Transfer::Return || Insn.FallsIntoEntry ||
       (Insn.Size != 1 && Insn.Size != 3))
     return false;
+  // A frame teardown such as LEAVE has popped one word from the
+  // incoming EBP. This proves the source of ESP, not the return address.
+  const auto UsesIncomingFrame = [&] {
+    const ValueNode &Add = Values.node(Top);
+    if (Add.Kind != ValueKind::Operation || Add.Opcode != NdOp::INT_ADD ||
+        Add.Size != Registers.AddressBytes ||
+        Values.asConstant(Add.B) != Registers.AddressBytes)
+      return false;
+    const ValueNode &Frame = Values.node(Add.A);
+    return Frame.Kind == ValueKind::Entry && Frame.B == Graph->Entry &&
+           Frame.A == Registers.FramePointer;
+  };
   if (Insn.Address >= Function->Entry && !Function->OverlappingStreams &&
-      !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
+      !UsesIncomingFrame() && !Body->UnverifiedReturn &&
+      !llvm::any_of(Graph->Order, [&](uint32_t Id) {
         const Block &B = Graph->Blocks[Id];
         const auto &Last = Function->Instructions[B.First + B.Count - 1];
         return Last.Leaves == Transfer::ConditionalJump || B.CaseCount;
@@ -1999,11 +2013,11 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (basedStack(Top) && Values.stackAfter(Top)) {
           // No nonnegative cleanup can move a position above entry
           // back down to it. Do not impose that impossible equation.
-          if (Values.stackOffset(Top) > 0 && keepMachineReturn(Insn))
+          if (Values.stackOffset(Top) > 0 && keepMachineReturn(Insn, Top))
             break;
           equate(Top, Values.stack(0, Registers.AddressBytes));
         } else if (!Values.isStack(Top) || Values.stackOffset(Top) != 0) {
-          if (keepMachineReturn(Insn))
+          if (keepMachineReturn(Insn, Top))
             break;
           FailedReturn = Values.isStack(Top) ? ReturnStackFailure::Displaced
                                              : ReturnStackFailure::Unplaced;
@@ -2537,6 +2551,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   DroppedCells = 0;
   NothingLeft = false;
   FailedReturn = ReturnStackFailure::None;
+  UnbalancedCallAt = InvalidVA;
   AllowSymbolicStack = Listing;
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
@@ -2604,9 +2619,11 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
       const auto Open = llvm::find_if(B.Unknowns, [&](const auto &Call) {
         return !TookOff.count(Call.At);
       });
-      Why = "what the call at " +
-            hex(Open != B.Unknowns.end() ? Open->At : B.Unknowns.front().At) +
-            " takes off the stack is not known";
+      const va_t At =
+          UnbalancedCallAt != InvalidVA
+              ? UnbalancedCallAt
+              : (Open != B.Unknowns.end() ? Open->At : B.Unknowns.front().At);
+      Why = "what the call at " + hex(At) + " takes off the stack is not known";
       return false;
     }
   }
@@ -2746,8 +2763,10 @@ bool BlockEvaluator::listUnknownEffects() {
   for (const auto &Call : Body->Unknowns) {
     Statement &S = Body->Statements[Call.Statement];
     if (S.A == NoValue && !S.ThroughSlot && Facts &&
-        Facts->UnbalancedStack.contains(S.Target))
+        Facts->UnbalancedStack.contains(S.Target)) {
+      UnbalancedCallAt = Call.At;
       return false;
+    }
     S.PrintedCleanup = Statement::Cleanup::Symbolic;
   }
   return true;

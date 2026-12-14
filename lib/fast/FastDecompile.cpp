@@ -468,19 +468,45 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   Explorer.setListing(Use == Purpose::Listing);
   if (readBody(Entry, Facts, Use, Known))
     return true;
-  // If another entry's interior cannot be evaluated in this frame,
-  // preserve the local paths and the original diagnostic. The retry
-  // can neither supply facts to callers nor change a successful walk.
-  if (Use != Purpose::Listing || !Explorer.reachedSharedCode() ||
-      Function.Refusal.empty() || Function.Assembly)
+  // A single listing-only retry can cut off foreign code, or stop
+  // before a stack failure on a separate arm. Rebuild the graph from
+  // the entry so unreachable instructions cannot become navigation marks.
+  if (Use != Purpose::Listing || Function.Refusal.empty() || Function.Assembly)
     return false;
+  const bool Shared = Explorer.reachedSharedCode();
+  const va_t Before = Shared ? InvalidVA : Function.UnprovedStackAt;
+  if (!Shared) {
+    if (Before == InvalidVA || Image.Arch != Arch::X86 ||
+        Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
+      return false;
+    const Block &Start = Graph.Blocks[Graph.Entry];
+    const uint32_t Index = Function.indexOf(Before);
+    if (Index == UINT32_MAX ||
+        (Index >= Start.First && Index - Start.First < Start.Count))
+      return false;
+  }
   auto Why = std::move(Function.Refusal);
-  Explorer.setListing(true, /*StopAtSharedBoundary=*/true);
-  if (!readBody(Entry, Facts, Use, Known)) {
+  Explorer.setListing(true, Shared, Before);
+  // A diagnostic alone is not a recovered arm. Require another exit
+  // in the rebuilt body, not just a branch into the omitted instruction.
+  const auto HasIndependentExit = [&] {
+    return llvm::any_of(Body.Statements, [](const Statement &S) {
+      return S.Kind == StatementKind::Return ||
+             S.Kind == StatementKind::TailCall ||
+             S.Kind == StatementKind::RunsInto ||
+             S.Kind == StatementKind::Stop ||
+             S.Kind == StatementKind::ComputedJump;
+    });
+  };
+  if (!readBody(Entry, Facts, Use, Known) ||
+      (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentExit()))) {
     Function.Refusal = std::move(Why);
     return false;
   }
-  Function.SharedFailure = std::move(Why);
+  if (Shared)
+    Function.SharedFailure = std::move(Why);
+  else
+    Function.Gaps.find(Before)->second.Reason = std::move(Why);
   return true;
 }
 
@@ -539,6 +565,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
                             Use == Purpose::Listing)) {
       FailedReturn = Evaluator.returnStackFailure();
+      Function.UnprovedStackAt = Evaluator.unbalancedCallAt();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {

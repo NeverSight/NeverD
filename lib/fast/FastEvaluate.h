@@ -433,6 +433,7 @@ public:
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
   ReturnStackFailure returnStackFailure() const { return FailedReturn; }
+  va_t unbalancedCallAt() const { return UnbalancedCallAt; }
 
   /// Evaluates every reachable block of \p Function into \p Body, in the
   /// graph's order. Where a callee nothing is known of may take its
@@ -766,8 +767,9 @@ private:
   /// the function's own returns, joins and loops.
   llvm::DenseMap<va_t, int32_t> TookOff;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
+  va_t UnbalancedCallAt = InvalidVA;
   bool AllowSymbolicStack = false;
-  bool keepMachineReturn(const ExploredInstruction &Insn);
+  bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself
   /// (RegisterModel::TouchesFloatingEnvironment).
