@@ -4241,11 +4241,16 @@ private slots:
     reply(1);
     QTRY_COMPARE(sent.size(), 3);
     QCOMPARE(sent.at(2), QStringLiteral("decompile"));
+    // A later discovery heartbeat can repeat the already-unblocked state
+    // while the owner is looking for the page. Only a miss needs a replica.
+    analysis.setSnapshotBlocked(false);
+    QVERIFY(!analysis.replicaStarted());
     reply(2, {{"status", "error"},
               {"error",
                QJsonObject{{"code", "not_kept"}, {"message", "not kept"}}}});
     QTRY_COMPARE(sent.size(), 4);
     QCOMPARE(sent.at(3), QStringLiteral("kept_renders"));
+    QTRY_VERIFY(analysis.replicaStarted());
   }
 
   void aPageTheOwnerGaveStartsNoReplicaAfterAChange() {
@@ -4305,6 +4310,8 @@ private slots:
     read();
     QTRY_COMPARE(sent.size(), 5);
     QCOMPARE(sent.at(4), QStringLiteral("decompile"));
+    analysis.setSnapshotBlocked(false);
+    QVERIFY(!analysis.replicaStarted());
     QTest::qWait(20);
     QVERIFY(!sent.contains(QStringLiteral("analysis_snapshot")));
   }
