@@ -10,7 +10,9 @@
 
 #include "ScriptRecoveryDialog.h"
 
+#include "FilePathEdit.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/analysis/PythonVersions.h"
 
@@ -32,6 +34,7 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTextBlock>
+#include <QToolButton>
 #include <QVBoxLayout>
 using namespace neverd::gui;
 namespace {
@@ -58,13 +61,16 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   auto *Layout = new QVBoxLayout(this);
   auto *Inputs = new QFormLayout;
   auto *FileRow = new QHBoxLayout;
-  Path = new QLineEdit(this);
+  const auto Prompt =
+      Python ? tr("Open Python artifact") : tr("Open Lua artifact");
+  Path = new FilePathEdit(tr("Browse…"), Prompt, this);
   Path->setObjectName(Prefix + QStringLiteral("Path"));
-  Browse = new QPushButton(tr("Browse…"), this);
   FileRow->addWidget(Path);
-  FileRow->addWidget(Browse);
   if (Python) {
+    // A file and a PyInstaller directory are separate choices.
+    Path->Browse->setIcon(icon("file"));
     Directory = new QPushButton(tr("Folder…"), this);
+    styleCommandButton(*Directory, "folder");
     Directory->setAutoDefault(false);
     FileRow->addWidget(Directory);
     connect(Directory, &QPushButton::clicked, this, [this] {
@@ -108,6 +114,7 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   Recover->setObjectName(Prefix + QStringLiteral("Recover"));
   Cancel = new QPushButton(tr("Cancel"), this);
   Cancel->setObjectName(Prefix + QStringLiteral("Cancel"));
+  styleCommandButton(*Cancel, "cancel");
   Recover->setDefault(true);
   Run->addWidget(Recover);
   Run->addWidget(Cancel);
@@ -171,11 +178,10 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
     Exports->addWidget(Button);
   }
   Layout->addLayout(Exports);
-  for (auto *Button : {Browse, Cancel, Copy, Save, SaveReport})
+  for (auto *Button : {Cancel, Copy, Save, SaveReport})
     Button->setAutoDefault(false);
-  connect(Browse, &QPushButton::clicked, this, [this] {
-    auto F = QFileDialog::getOpenFileName(
-        this, Python ? tr("Open Python artifact") : tr("Open Lua artifact"));
+  connect(Path->Browse, &QToolButton::clicked, this, [this, Prompt] {
+    auto F = QFileDialog::getOpenFileName(this, Prompt);
     if (!F.isEmpty())
       Path->setText(F);
   });
@@ -289,7 +295,6 @@ void ScriptRecoveryDialog::clearReport() {
 }
 void ScriptRecoveryDialog::updateActions() {
   bool Idle = Active.isEmpty();
-  Browse->setEnabled(Idle);
   if (Directory)
     Directory->setEnabled(Idle);
   if (Components)
@@ -306,6 +311,7 @@ void ScriptRecoveryDialog::updateActions() {
   Cancel->setEnabled(!Idle);
   bool Has = Prototypes->currentIndex() >= 0;
   Prototypes->setEnabled(Has);
+  Prototypes->setVisible(Has);
   auto Row =
       Report["functions"].toArray().at(Prototypes->currentIndex()).toObject();
   Copy->setEnabled(Has && Row["source"].isString());

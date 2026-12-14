@@ -9,6 +9,9 @@
 
 #include "ModelScanDialog.h"
 
+#include "FilePathEdit.h"
+#include "Icons.h"
+#include "Language.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/model/Limits.h"
@@ -31,6 +34,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <limits>
@@ -64,25 +68,30 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   auto *Form = new QFormLayout;
   L->addLayout(Form);
   auto inputRow = [&](const QString &Title) {
-    auto *Line = new QLineEdit(this);
+    const auto Target = withoutMnemonic(Title);
+    const auto FilePrompt = tr("Select model file");
+    auto *Line = new FilePathEdit(tr("File…"), FilePrompt, this);
+    Line->Browse->setIcon(icon("file"));
+    Line->Browse->setAccessibleName(Target + ": " + FilePrompt);
+    auto *Folder = new QPushButton(tr("Folder…"), this);
+    styleCommandButton(*Folder, "folder");
+    Folder->setAutoDefault(false);
+    const auto FolderPrompt = tr("Select model package");
+    Folder->setAccessibleName(Target + ": " + FolderPrompt);
     auto *Row = new QHBoxLayout;
     Row->addWidget(Line, 1);
-    for (bool Directory : {false, true}) {
-      auto *Browse =
-          new QPushButton(Directory ? tr("Folder…") : tr("File…"), this);
-      styleCommandButton(*Browse, Directory ? "folder" : "file");
-      Browse->setAutoDefault(false);
-      Row->addWidget(Browse);
-      connect(Browse, &QPushButton::clicked, this, [this, Line, Directory] {
-        auto P =
-            Directory
-                ? QFileDialog::getExistingDirectory(this,
-                                                    tr("Select model package"))
-                : QFileDialog::getOpenFileName(this, tr("Select model file"));
-        if (!P.isEmpty())
-          Line->setText(P);
-      });
-    }
+    Row->addWidget(Folder);
+    connect(Line->Browse, &QToolButton::clicked, this,
+            [this, Line, FilePrompt] {
+              const auto Path = QFileDialog::getOpenFileName(this, FilePrompt);
+              if (!Path.isEmpty())
+                Line->setText(Path);
+            });
+    connect(Folder, &QPushButton::clicked, this, [this, Line, FolderPrompt] {
+      const auto Path = QFileDialog::getExistingDirectory(this, FolderPrompt);
+      if (!Path.isEmpty())
+        Line->setText(Path);
+    });
     auto *Label = new QLabel(Title, this);
     Label->setBuddy(Line);
     Form->addRow(Label, Row);
@@ -91,12 +100,12 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   Input = inputRow(tr("&Model"));
   Input->setObjectName("modelPath");
   Baseline = inputRow(tr("&Baseline (optional)"));
+  Baseline->setObjectName("modelBaseline");
   OptionsJSON = new QLineEdit(this);
   OptionsJSON->setObjectName("modelOptionsJSON");
   Form->addRow(tr("Advanced options (JSON)"), OptionsJSON);
-  Search = new QLineEdit(this);
+  Search = makeFilterEdit(this);
   Search->setObjectName("modelSearch");
-  Search->setClearButtonEnabled(true);
   Scope = new QLineEdit(this);
   Scope->setObjectName("modelGraphScope");
   Form->addRow(tr("Search tensors or operators"), Search);

@@ -85,6 +85,7 @@ private slots:
       QCOMPARE(Report, cli(File, Profile));
       QCOMPARE(Report["status"].toString(), "reconstructed_source");
       QVERIFY(Prototypes->count() > 1);
+      QVERIFY(Prototypes->isVisible());
       Prototypes->setCurrentIndex(1);
       auto Fn = Report["functions"].toArray().at(1).toObject();
       QCOMPARE(Source->toPlainText(), Fn["source"].toString());
@@ -132,6 +133,7 @@ private slots:
     Run->click();
     QTRY_VERIFY(Run->isEnabled());
     QCOMPARE(Prototypes->count(), 0);
+    QVERIFY(!Prototypes->isVisible());
     QVERIFY(!Copy->isEnabled());
   }
   void closeAndReopenWorker() {

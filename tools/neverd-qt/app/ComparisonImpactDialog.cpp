@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
 
@@ -102,6 +103,7 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
   showAsMainAction(*Trace);
   Cancel = new QPushButton(tr("Cancel"), this);
   Cancel->setObjectName("impactCancel");
+  styleCommandButton(*Cancel, "cancel");
   Options->addWidget(Side, 0, 0);
   Options->addWidget(Seed, 0, 1, 1, 3);
   Options->addWidget(Trace, 0, 4);
@@ -138,6 +140,7 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
   TopLayout->addWidget(FunctionTable, 1);
   Inspect = new QPushButton(tr("Inspect original function"), Top);
   Inspect->setObjectName("impactInspect");
+  styleCommandButton(*Inspect, "jump_function");
   TopLayout->addWidget(Inspect, 0, Qt::AlignLeft);
   auto *Bottom = new QWidget(Split);
   auto *BottomLayout = new QVBoxLayout(Bottom);

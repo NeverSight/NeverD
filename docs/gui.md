@@ -206,6 +206,13 @@ worker never links the test engine.
 **File → Offline package review** opens a separate modeless evidence workbench.
 Preview/capture a local file or directory, select a manifest/lock file or an
 available tar/tgz/zip member, and optionally select captured registry declarations.
+For a loose manifest, archive controls stay out of the way. Choose an archive
+in **Container** to show **Inspect archive** and **Manifest member**.
+In a short window, scroll the form and findings; the review file commands,
+**Stop worker** and status stay at the bottom. The filter has a clear button.
+Return there does not open the file chooser. When no findings match, the
+details clear and **No results** appears over the table. Clear the filter
+to see the findings again.
 The table keeps evidence, binding, confidence and analyst disposition separate.
 Review files contain fixed assertions and opaque IDs; loading previews them and
 explicit restoration verifies the whole chain against the same assessment.
@@ -1200,8 +1207,9 @@ GNOME would toggle the box; Space toggles it. Alt+P, Alt+O, Return thus states
 that a function does not return.
 A window of tools has no default button, because Return there belongs to
 the field or list it is typed in: MCP connections, the plugin manager, the
-shortcut list, x87 support, Unwind information, Offline package review, the
-version comparison graph and Binary comparison's review windows. Return acts in
+shortcut list, x87 support, Unwind information, Inspect JVM classes and JARs,
+Offline package review, the version comparison graph and Binary comparison's
+review windows. Return acts in
 the control that holds the focus and presses a button only while that button
 holds it. The button in the accent color is the window's main action, as the
 default button is a dialog's (**Import plugin…**, **Connect**, **Trace**,
@@ -1212,16 +1220,28 @@ Return; **Reset** always takes a click.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
-focus frame. In Instruction inspector, **Copy** and **Copy JSON** also use
-this style. Only the main action has a solid blue fill.
+focus frame. **Copy** and **Copy JSON** in Instruction inspector, **Copy** in
+IR reference, **Reload** in x87 support and **Refresh** in Unwind information
+also use this style. In Binary comparison's source view, **Reload source**
+acts on both panes; each **Show instruction** belongs to the pane above it.
 
-In a dark form, boxes you can type in are darker than the panel. A drop-down
-that only offers a choice is slightly lighter. The field with focus has a
-blue edge, even when the pointer moves to another field.
+In Dark+, boxes you can type in are darker than the panel and drop-downs
+that only offer a choice are lighter. In Light+, the typing surface is white
+and the choices slightly shaded. Moving the pointer changes the edge of a
+field, not the value or the fill. The focused field keeps its own edge.
+Both high contrast themes keep the black or white background and mark
+controls with outlines. **System** follows the desktop.
 
-In Binary comparison use the folder at the end of either path to choose
-a file. With the folder focused, Return opens the chooser rather than
-starting a comparison. Commands for a function pair appear once a
+To choose a file, use the icon at the end of the path or press Tab from
+the field and then Return. This opens the file chooser, not the primary
+action. This works in Binary comparison, the Lua, Python and JVM windows,
+the section file field and each command icon field in plugin menu settings.
+The Lua, Python and JVM result selectors appear when there are results to
+choose from. In Python and in the model and baseline fields of Model
+Security Scan, use the file icon for one file and **Folder…** for a
+directory. These controls also work with the keyboard.
+
+In Binary comparison, commands for a function pair appear once a
 comparison is available and wrap in groups as the pane narrows.
 Widen the window to show more of each function name and both instructions.
 Drag an instruction column edge to choose your own width. On a narrow screen,

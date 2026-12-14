@@ -538,6 +538,9 @@ private slots:
       auto *representation =
           view.findChild<QComboBox *>("comparisonSourceRepresentation");
       QVERIFY(primary && secondary && first && representation);
+      auto *reload = view.findChild<QPushButton *>("comparisonSourceReload");
+      QVERIFY(reload && reload->isFlat() && !reload->icon().isNull());
+      QVERIFY(primary->isFlat() && !primary->icon().isNull());
       QCOMPARE(at(&view, secondary).left() - at(&view, first).right() - 1,
                gutter);
       QVERIFY(at(&view, secondary).left() - at(&view, primary).right() - 1 >=
@@ -4072,8 +4075,8 @@ private slots:
       int glyph = 0;
       for (int y = arrow.top(); y <= arrow.bottom(); ++y)
         for (int x = arrow.left(); x <= arrow.right(); ++x)
-          glyph +=
-              pixel(combo, {x, y}) != theme.chrome(QStringLiteral("Input"));
+          glyph += pixel(combo, {x, y}) !=
+                   theme.chrome(QStringLiteral("ChoiceField"));
       QVERIFY(glyph > 4);
 
       // Text fields type in the code font; read-only text reads as content.

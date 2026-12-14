@@ -102,6 +102,7 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(Inspect->isEnabled(), 15000);
     QCOMPARE(Tabs->currentWidget(), Evidence);
     QVERIFY(Evidence->toPlainText().contains(JarName));
+    QCOMPARE(Results->isVisible(), Results->count() > 0);
     QCOMPARE(Evidence->document()->defaultFont().styleStrategy(),
              Evidence->font().styleStrategy());
     auto Inventory = cli(Path, {"--inventory"});
@@ -126,6 +127,7 @@ private slots:
     Run->click();
     QVERIFY(!Run->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
+    QVERIFY(Results->isVisible());
     auto Expected = cli(
         Path, {"--component=" + QString::number(Variant), "--method=" + Key});
     QVERIFY(!Expected.isEmpty());

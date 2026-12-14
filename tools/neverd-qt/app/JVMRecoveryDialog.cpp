@@ -11,7 +11,10 @@
 #include "JVMRecoveryDialog.h"
 
 #include "../Config.h"
+#include "DialogReturnKey.h"
+#include "FilePathEdit.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/analysis/JVMVersions.h"
 
@@ -42,6 +45,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -213,13 +217,10 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   setWindowTitle(tr("Inspect JVM classes and JARs"));
   auto *Layout = new QVBoxLayout(this);
   auto *Form = new QFormLayout;
-  auto *Files = new QHBoxLayout;
-  Path = new QLineEdit;
+  const auto Prompt = tr("Open JVM artifact");
+  Path = new FilePathEdit(tr("Browse…"), Prompt, this);
   Path->setObjectName("jvmPath");
-  Browse = new QPushButton(tr("Browse…"));
-  Files->addWidget(Path);
-  Files->addWidget(Browse);
-  Form->addRow(tr("Artifact"), Files);
+  Form->addRow(tr("Artifact"), Path);
   auto *Profile = new QHBoxLayout;
   Release = new QComboBox;
   Release->setObjectName("jvmRelease");
@@ -237,6 +238,8 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   auto *DepRow = new QHBoxLayout;
   Deps = new QPushButton(tr("Local dependencies…"));
   Clear = new QPushButton(tr("Clear"));
+  styleCommandButton(*Deps, "package");
+  styleCommandButton(*Clear, "output_clear");
   auto *DepNames = new QLabel;
   DepNames->setTextFormat(Qt::PlainText);
   DepNames->setWordWrap(true);
@@ -257,6 +260,9 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   Analyze = new QPushButton(tr("Analyze selection"));
   Analyze->setObjectName("jvmAnalyze");
   Cancel = new QPushButton(tr("Cancel"));
+  showAsMainAction(*Inspect);
+  styleCommandButton(*Analyze, "pseudocode");
+  styleCommandButton(*Cancel, "cancel");
   Controls->addWidget(Inspect);
   Controls->addWidget(Analyze);
   Controls->addWidget(Cancel);
@@ -317,8 +323,10 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
     Actions->addWidget(B);
   }
   Layout->addLayout(Actions);
-  connect(Browse, &QPushButton::clicked, this, [this] {
-    auto P = QFileDialog::getOpenFileName(this, tr("Open JVM artifact"));
+  // Return in an editor must not start a job or open a dependency picker.
+  leaveWithoutDefaultButton(*this);
+  connect(Path->Browse, &QToolButton::clicked, this, [this, Prompt] {
+    auto P = QFileDialog::getOpenFileName(this, Prompt);
     if (!P.isEmpty())
       Path->setText(P);
   });
@@ -595,7 +603,6 @@ void JVMRecoveryDialog::updateActions() {
   Inspect->setEnabled(Can);
   Analyze->setEnabled(Can);
   Cancel->setEnabled(!Idle);
-  Browse->setEnabled(Idle);
   Deps->setEnabled(Idle);
   Clear->setEnabled(Idle);
   Path->setEnabled(Idle);
@@ -603,6 +610,7 @@ void JVMRecoveryDialog::updateActions() {
   Preview->setEnabled(Idle && Release->currentData().toInt() >= 12);
   Classes->setEnabled(Idle);
   Methods->setEnabled(Idle);
+  Results->setVisible(Results->count() > 0);
   Export->setEnabled(!Report.isEmpty());
 }
 void JVMRecoveryDialog::updateViewActions() {

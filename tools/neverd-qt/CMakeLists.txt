@@ -63,17 +63,16 @@ target_include_directories(neverd_gui_core PUBLIC
 target_compile_features(neverd_gui_core PUBLIC cxx_std_20)
 target_link_libraries(neverd_gui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network neverd_plugin_protocol)
 
-# Offline package presentation and local journals; all analysis stays in the
-# shared worker/C API owner. No LLVM or input runtime enters this target.
+# Offline package data, session and local journals. The dialog belongs to
+# the workbench so it can use the shared controls without a reverse link.
 add_library(neverd_gui_web STATIC
-  web/ReviewJournal.cpp web/PackageSession.cpp web/FindingModel.cpp
-  web/PackageReviewDialog.cpp)
-target_link_libraries(neverd_gui_web PUBLIC neverd_gui_core Qt6::Widgets)
+  web/ReviewJournal.cpp web/PackageSession.cpp web/FindingModel.cpp)
+target_link_libraries(neverd_gui_web PUBLIC neverd_gui_core)
 
 # The workbench: views, windows and the command set.
 file(GLOB NEVERD_GUI_APP_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/app/*.cpp")
-add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES})
+add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp)
 target_include_directories(neverd_gui_app PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/app"
   # Listing roles and address classes are shared with the worker, and

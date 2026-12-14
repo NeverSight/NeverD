@@ -33,6 +33,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QtEndian>
 
 using namespace neverd::gui;
@@ -107,7 +108,12 @@ private slots:
     const auto field = [&](const char *name) {
       return dialog->findChild<QLineEdit *>(QString::fromLatin1(name));
     };
-    field("sectionFile")->setText(bytes);
+    auto *path = field("sectionFile");
+    QVERIFY(path);
+    auto *browse = path->findChild<QToolButton *>();
+    QVERIFY(browse && !browse->icon().isNull());
+    QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
+    path->setText(bytes);
     field("sectionName")->setText(QStringLiteral(".from_dialog"));
     field("sectionFunction")->setText(QStringLiteral("dialog_returns_42"));
     // Reject overlap and keep the same dialog editable for correction.

@@ -7520,15 +7520,36 @@ must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
 The shared frame tests separately exercise native edge gestures.
-`darkFieldsDistinguishTypingFromChoosing` samples rendered fields, including
-editable and noneditable combos, and checks that focus changes the edge,
-not the fill. `secondaryButtonsRestOnTheWindow` checks unfilled buttons and
-neutral feedback. `inspectorCopyCommandsLeaveTheAccentToClose` checks the
+`fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
+and both kinds of combo across all four palettes. It checks that hover and
+focus change the edge, not the fill. Ordinary themes distinguish typing from
+choosing by depth; high contrast keeps the canvas and checks the outlines.
+`secondaryButtonsRestOnTheWindow` checks unfilled buttons and neutral feedback. `inspectorCopyCommandsLeaveTheAccentToClose` checks the
 two flat commands beside Close. In `NeverDGuiComparison`,
 `browseStaysInsideThePathAndKeyboardReachable` checks text clearance in
 both layout directions and Return on each file chooser button.
-`primaryActionGivesPressFeedbackWithoutLosingContrast` checks the pressed
-face and the enabled label contrast across the three primary states.
+`artifactPathKeepsItsOwnPicker` checks Tab, Return and keypad Enter on
+the same control in Lua, Python and JVM windows, including a disabled
+path and no empty result selector. The three recovery suites cover the
+populated selectors. `NeverDGuiPlugins` exercises the icon field in a table
+cell and `NeverDGuiAnalysisSections` the section file field beside OK.
+The IR reference, x87 and Unwind information tests check that Copy,
+Reload and Refresh stay secondary to Close. The model dialog checks Tab
+from each path to its own file picker. Check on Cocoa too: an offscreen
+pass does not establish native tab order.
+When `NeverDGuiWebReview` is enabled, `archiveFieldsRemainUsableInAShortWindow`
+expands Offline package review at 640 × 480 in both layout directions. It
+checks the field heights, scrollable results, fixed footer and return to a
+loose manifest. `theWindowKeepsTheWorkbenchsManners` checks the one accent,
+the secondary commands and Clear and Return in the filter.
+`filteringKeepsTheReportInPlace` checks the initial selection with a filter
+already set, in both layout directions. A populated report must fit the
+default window. Filtering it to zero rows clears the details without
+adding a placeholder row or discarding the chosen disposition.
+`primaryActionGivesPressFeedbackWithoutLosingContrast` checks the rendered
+normal, hover and pressed states, including high contrast outlines and
+the label on each fill. `highContrastFollowsTheDesktop` also switches the
+palette under System without changing the desktop itself.
 `stringTypesReadAsMetadata` checks the encoding column's alignment, width
 and color. `stringListsKeepTheirTextInView` resizes Strings, String
 references and Computed strings from a wide pane to a narrow split and back,

@@ -228,6 +228,12 @@ private slots:
       QVERIFY2(Clicks == 0, Name);
       QStringList Accented;
       for (const auto *Button : Review->findChildren<QPushButton *>()) {
+        const auto Command = Button->objectName();
+        if (Command == "reviewNewDraft" || Command == "reviewRefresh" ||
+            Command == "impactInspect" || Command == "impactCancel" ||
+            Command == "validationCancel")
+          QVERIFY2(Button->isFlat() && !Button->icon().isNull(),
+                   qPrintable(Command));
         QVERIFY2(!Button->isDefault() && !Button->autoDefault(),
                  qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(Name),
                                                          Button->text())));

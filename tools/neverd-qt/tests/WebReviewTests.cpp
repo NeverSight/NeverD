@@ -30,17 +30,22 @@
 #include <QFileDialog>
 #include <QFontInfo>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolButton>
 
 using namespace neverd::gui::web;
 
@@ -366,6 +371,104 @@ private slots:
     QVERIFY(Dialog->close());
   }
 
+  void archiveFieldsRemainUsableInAShortWindow() {
+    PackageReviewDialog Dialog(QString::fromLocal8Bit(TEST_WEB_WORKER));
+    Dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    Dialog.resize(640, 480);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    auto *Container = Dialog.findChild<QComboBox *>("packageContainer");
+    auto *Member = Dialog.findChild<QComboBox *>("packageMember");
+    auto *Extract = Dialog.findChild<QPushButton *>("packageExtract");
+    auto *Registry = Dialog.findChild<QGroupBox *>("packageRegistry");
+    auto *Original = Dialog.findChild<QComboBox *>("packageRegistryOriginal");
+    auto *Table = Dialog.findChild<QTableView *>("packageFindings");
+    auto *Save = Dialog.findChild<QPushButton *>("packageSave");
+    QVERIFY(Container && Member && Extract && Registry && Original && Table &&
+            Save);
+    for (auto Direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      Dialog.setLayoutDirection(Direction);
+      Container->setCurrentIndex(1);
+      Registry->setChecked(true);
+      QTRY_VERIFY(Original->isVisible());
+      QVERIFY(Member->isVisible() && Extract->isVisible());
+      // With everything in a single fixed-height column, a combo box
+      // could shrink to a hairline or disappear altogether.
+      for (auto *Box : {Container, Member, Original})
+        QTRY_VERIFY(Box->height() >= Box->sizeHint().height());
+      QVERIFY(Table->viewport()->height() >=
+              Table->verticalHeader()->defaultSectionSize());
+      auto *Scroll = Dialog.findChild<QScrollArea *>();
+      QVERIFY(Scroll && Scroll->verticalScrollBar()->maximum() > 0);
+      const auto SaveAt = Save->mapTo(&Dialog, QPoint());
+      Scroll->verticalScrollBar()->setValue(
+          Scroll->verticalScrollBar()->maximum());
+      QTRY_VERIFY(!Table->visibleRegion().isEmpty());
+      // A wrapped label must not push the last row and the horizontal
+      // scroll bar beyond the bottom of the scrollable body.
+      QVERIFY(
+          Table->mapTo(Scroll->viewport(), QPoint(0, Table->height())).y() <=
+          Scroll->viewport()->height());
+      QCOMPARE(Save->mapTo(&Dialog, QPoint()), SaveAt);
+      QVERIFY(Dialog.rect().contains(QRect(SaveAt, Save->size())));
+      Container->setCurrentIndex(0);
+      QVERIFY(!Member->isVisible() && !Extract->isVisible());
+      Registry->setChecked(false);
+      QVERIFY(!Original->isVisible());
+    }
+    Dialog.resize(1100, 780);
+    QTRY_COMPARE(
+        Dialog.findChild<QScrollArea *>()->verticalScrollBar()->maximum(), 0);
+  }
+
+  void filteringKeepsTheReportInPlace_data() {
+    QTest::addColumn<Qt::LayoutDirection>("direction");
+    QTest::newRow("ltr") << Qt::LeftToRight;
+    QTest::newRow("rtl") << Qt::RightToLeft;
+  }
+
+  void filteringKeepsTheReportInPlace() {
+    QFETCH(Qt::LayoutDirection, direction);
+    PackageReviewDialog Dialog(QString::fromLocal8Bit(TEST_WEB_WORKER));
+    Dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    Dialog.setLayoutDirection(direction);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    auto *Model = Dialog.findChild<FindingModel *>();
+    auto *Table = Dialog.findChild<QTableView *>("packageFindings");
+    auto *Search = Dialog.findChild<QLineEdit *>("packageFindingFilter");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("packageFindingDetails");
+    auto *Disposition = Dialog.findChild<QComboBox *>("packageDisposition");
+    auto *Scroll = Dialog.findChild<QScrollArea *>();
+    QVERIFY(Model && Table && Search && Details && Disposition && Scroll);
+    auto *Empty = Table->viewport()->findChild<QLabel *>();
+    QVERIFY(Empty && !Empty->isVisible());
+    QVERIFY(!Details->isVisible() && !Disposition->isVisible());
+    Search->setText(QStringLiteral("manifest"));
+    Model->setRows(
+        {QJsonObject{{"kind", "metadata"}}, QJsonObject{{"kind", "manifest"}}});
+    QCOMPARE(Table->model()->rowCount(), 1);
+    QTRY_COMPARE(Table->currentIndex(), Table->model()->index(0, 0));
+    QVERIFY(Table->selectionModel()->isRowSelected(0));
+    QTRY_VERIFY(Details->isVisible() && Disposition->isVisible());
+    QVERIFY(Details->toPlainText().contains("manifest"));
+    QVERIFY(!Table->currentIndex()
+                 .data(Qt::DecorationRole)
+                 .value<QIcon>()
+                 .isNull());
+    QTRY_COMPARE(Scroll->verticalScrollBar()->maximum(), 0);
+    Disposition->setCurrentIndex(1);
+    Search->setText(QStringLiteral("absent"));
+    QTRY_VERIFY(Empty->isVisible());
+    QCOMPARE(Table->model()->rowCount(), 0);
+    QVERIFY(Details->isVisible() && Details->toPlainText().isEmpty());
+    QVERIFY(Disposition->isVisible());
+    QCOMPARE(Disposition->currentIndex(), 1);
+    Search->clear();
+    QTRY_VERIFY(!Empty->isVisible());
+    QCOMPARE(Table->model()->rowCount(), 2);
+  }
+
   void theWindowKeepsTheWorkbenchsManners() {
     // "Preview file…" was the window's default by Qt's choice of its first
     // push button, so Return in the finding filter opened a file chooser.
@@ -395,6 +498,13 @@ private slots:
     QTest::qWait(100);
     QVERIFY(!Opened);
     QVERIFY(Dialog->isVisible());
+    QVERIFY(Filter->isClearButtonEnabled());
+    QVERIFY(!Filter->textMargins().isNull());
+    Filter->setText(QStringLiteral("example"));
+    auto *Clear = Filter->findChild<QToolButton *>();
+    QTRY_VERIFY(Clear && Clear->isVisible());
+    QTest::mouseClick(Clear, Qt::LeftButton);
+    QVERIFY(Filter->text().isEmpty());
     // No button is the default.  The step every review starts with wears
     // the accent all the same: no window is left in one color.
     QStringList Accented;
@@ -403,6 +513,9 @@ private slots:
                qPrintable(Button->text()));
       if (Button->property("mainAction").toBool())
         Accented.append(Button->text());
+      else
+        QVERIFY2(Button->isFlat() && !Button->icon().isNull(),
+                 qPrintable(Button->text()));
     }
     QCOMPARE(Accented, QStringList{QStringLiteral("Preview file…")});
     QCOMPARE(QFontInfo(Dialog->font()).pointSizeF(),

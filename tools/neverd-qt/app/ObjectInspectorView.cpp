@@ -110,11 +110,10 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Slices->setAccessibleName(tr("Architecture slice"));
   Slices->hide();
   Controls->addWidget(Slices);
-  Filter = new QLineEdit(this);
+  Filter = makeFilterEdit(this);
   Filter->setObjectName(QStringLiteral("objectFilter"));
   Filter->setAccessibleName(tr("Filter fields"));
   Filter->setPlaceholderText(tr("Filter fields and press Enter"));
-  Filter->setClearButtonEnabled(true);
   Controls->addWidget(Filter, 1);
   PlanMenu = new QToolButton(this);
   PlanMenu->setText(tr("Edit Plan"));
@@ -138,11 +137,10 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   auto *Sidebar = new QWidget(Split);
   auto *SidebarLayout = new QVBoxLayout(Sidebar);
   SidebarLayout->setContentsMargins(0, 0, 0, 0);
-  StructureFilter = new QLineEdit(Sidebar);
+  StructureFilter = makeFilterEdit(Sidebar);
   StructureFilter->setObjectName(QStringLiteral("objectStructureFilter"));
   StructureFilter->setAccessibleName(tr("Filter structure tables"));
   StructureFilter->setPlaceholderText(tr("Filter tables"));
-  StructureFilter->setClearButtonEnabled(true);
   SidebarLayout->addWidget(StructureFilter);
   Structure = new QTreeWidget(Sidebar);
   Structure->setObjectName(QStringLiteral("objectStructure"));

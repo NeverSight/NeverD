@@ -21,6 +21,7 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QTreeWidget>
 
 class ModelScanDialogTests final : public QObject {
@@ -53,6 +54,22 @@ private slots:
     auto *Details = Dialog.findChild<QPlainTextEdit *>();
     auto *Sample = Dialog.findChild<QSpinBox *>("scaleSampleKiB");
     QVERIFY(Path && Run && Tree && Details && Sample);
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    auto *Baseline = Dialog.findChild<QLineEdit *>("modelBaseline");
+    QVERIFY(Baseline);
+    QString FirstName;
+    for (auto *Field : {Path, Baseline}) {
+      auto *Picker = Field->findChild<QToolButton *>();
+      QVERIFY(Picker && !Picker->icon().isNull());
+      const auto Name = Picker->accessibleName();
+      QVERIFY(!Name.isEmpty() && !Name.contains('&'));
+      QVERIFY(Name != FirstName);
+      FirstName = Name;
+      Field->setFocus();
+      QTest::keyClick(Field, Qt::Key_Tab);
+      QCOMPARE(Dialog.focusWidget(), Picker);
+    }
+    QVERIFY(Run->isDefault());
     QCOMPARE(Sample->value(), 0);
     Path->setText(Root.path());
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);

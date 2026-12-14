@@ -1554,6 +1554,9 @@ private slots:
     auto *Tabs = View.findChild<QTabWidget *>("lineageTabs");
     auto *Add = View.findChild<QPushButton *>("lineageReleaseAdd");
     QVERIFY(Versions && Releases && Tabs && Add);
+    auto *Search = View.findChild<QLineEdit *>("lineageReleaseSearch");
+    QVERIFY(Search && Search->isClearButtonEnabled());
+    QVERIFY(!Search->textMargins().isNull());
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Versions->rows().size() == 3,
                              Timeout);
     Tabs->setCurrentWidget(View.findChild<QWidget *>("lineageReleaseView"));

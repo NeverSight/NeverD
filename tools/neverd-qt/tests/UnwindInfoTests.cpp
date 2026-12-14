@@ -168,6 +168,9 @@ private slots:
     QTest::qWait(50);
     QCOMPARE(H.requests().size(), 1);
     QVERIFY(Dialog.isVisible());
+    const auto *refresh =
+        Dialog.findChild<QPushButton *>(unwind_info::kRefreshObject);
+    QVERIFY(refresh && refresh->isFlat() && !refresh->icon().isNull());
     // No button is the default; Close wears the accent, not Refresh.
     QStringList Accented;
     for (const auto *Button : Dialog.findChildren<QPushButton *>()) {

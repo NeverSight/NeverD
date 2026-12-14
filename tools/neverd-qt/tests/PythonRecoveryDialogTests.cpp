@@ -108,6 +108,7 @@ private slots:
                  .object(),
              Selected);
     QVERIFY(Functions->count() > 1);
+    QVERIFY(Functions->isVisible());
     Functions->setCurrentIndex(1);
     auto Fn = Selected["functions"].toArray().at(1).toObject();
     auto Text = Fn["source"].toString();

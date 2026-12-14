@@ -22,6 +22,7 @@
 #include "ComparisonSourceView.h"
 #include "ComparisonValidationDialog.h"
 #include "DialogReturnKey.h"
+#include "FilePathEdit.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -57,7 +58,6 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QStyle>
 #include <QTabWidget>
 #include <QTableView>
 #include <QToolButton>
@@ -235,44 +235,6 @@ private:
   QList<Column> Columns;
 };
 
-/// Keep Browse in the path it acts on. A real tab stop lets Return on the
-/// folder open the chooser without taking the dialog's default action.
-class InputPath final : public QLineEdit {
-public:
-  explicit InputPath(QWidget *Parent)
-      : QLineEdit(Parent), Browse(new QToolButton(this)) {
-    Browse->setIcon(icon("open"));
-    Browse->setCursor(Qt::ArrowCursor);
-    Browse->setFocusPolicy(Qt::TabFocus);
-  }
-
-  QToolButton *const Browse;
-
-protected:
-  void resizeEvent(QResizeEvent *Event) override {
-    QLineEdit::resizeEvent(Event);
-    placeButton();
-  }
-
-  void changeEvent(QEvent *Event) override {
-    QLineEdit::changeEvent(Event);
-    if (Event->type() == QEvent::LayoutDirectionChange)
-      placeButton();
-  }
-
-private:
-  void placeButton() {
-    const int Edge =
-        style()->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, this);
-    const int Side = height() - 2 * Edge;
-    const QRect Box(width() - Side - Edge, Edge, Side, Side);
-    Browse->setGeometry(QStyle::visualRect(layoutDirection(), rect(), Box));
-    const int Room = Side + Edge;
-    setTextMargins(isRightToLeft() ? Room : 0, 0, isRightToLeft() ? 0 : Room,
-                   0);
-  }
-};
-
 QString changeList(const QJsonArray &Rows) {
   QStringList Text;
   for (const auto &V : Rows)
@@ -308,7 +270,8 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   for (int I = 0; I < 2; ++I) {
     const auto Name = I ? tr("Secondary") : tr("Primary");
     auto *Label = new QLabel(Name, this);
-    auto *Path = new InputPath(this);
+    const auto Prompt = tr("Select %1 input").arg(Name);
+    auto *Path = new FilePathEdit(tr("Browse…"), Prompt, this);
     Paths[I] = Path;
     Path->setObjectName(I ? "comparisonSecondary" : "comparisonPrimary");
     Path->setPlaceholderText(I ? tr("New binary or saved project")
@@ -317,10 +280,6 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
         tr("Select a binary or an NDDB saved project. Saved projects use their "
            "stored load settings and a private working copy."));
     Label->setBuddy(Path);
-    auto *Browse = Path->Browse;
-    Browse->setText(tr("Browse…"));
-    Browse->setAccessibleName(tr("Select %1 input").arg(Name));
-    Browse->setToolTip(Browse->accessibleName());
     Loaders[I] = new QComboBox(this);
     Loaders[I]->setObjectName(I ? "secondaryLoader" : "primaryLoader");
     Loaders[I]->addItem(tr("Auto format"), "");
@@ -337,9 +296,9 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
     Inputs->addWidget(Path, I, 1);
     Inputs->addWidget(Loaders[I], I, 2);
     Inputs->addWidget(Bases[I], I, 3);
-    connect(Browse, &QToolButton::clicked, this, [this, Path, Name] {
-      const auto Selected = QFileDialog::getOpenFileName(
-          this, tr("Select %1 input").arg(Name), Path->text());
+    connect(Path->Browse, &QToolButton::clicked, this, [this, Path, Prompt] {
+      const auto Selected =
+          QFileDialog::getOpenFileName(this, Prompt, Path->text());
       if (!Selected.isEmpty())
         Path->setText(Selected);
     });

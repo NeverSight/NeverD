@@ -15,6 +15,7 @@
 #include "Icons.h"
 #include "QueryService.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 #include "X87CapabilitiesModel.h"
 
 #include <QComboBox>
@@ -80,11 +81,10 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
     ++Position;
   }
   Layout->addLayout(Dimensions);
-  auto *Search = new QLineEdit(this);
+  auto *Search = makeFilterEdit(this);
   Search->setObjectName("x87Filter");
   Search->setPlaceholderText(tr("Filter instructions, operands or support…"));
   Search->setAccessibleName(tr("Filter x87 instructions"));
-  Search->setClearButtonEnabled(true);
   Layout->addWidget(Search);
   Status = new QLabel(this);
   Status->setObjectName("x87Status");
@@ -132,6 +132,7 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   Reload = Buttons->addButton(tr("&Reload"), QDialogButtonBox::ActionRole);
   Reload->setObjectName("x87Reload");
+  styleCommandButton(*Reload, "refresh");
   Reload->setEnabled(false);
   connect(Reload, &QPushButton::clicked, this, &X87CapabilitiesDialog::refresh);
   connect(Buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

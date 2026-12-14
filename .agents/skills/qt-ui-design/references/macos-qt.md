@@ -98,6 +98,13 @@ actual event modifiers before adding platform-specific key swaps.
 
 ## Cocoa and Retina validation
 
+In a path field, actually press Tab from the editor on Cocoa and inspect
+the dialog's focus widget. Offscreen Qt reached a `Qt::TabFocus` child
+that Cocoa skipped. Give the embedded picker `Qt::StrongFocus`, keep its
+purpose accessible, and verify Return and keypad Enter on the icon trigger
+only that picker. Calling `setFocus()` on the icon bypasses the very
+transition being tested. Do not change every toolbar's focus policy.
+
 - Give main-window geometry one owner. NeverD's application settings restore
   it at startup; automatic global/project desktop restoration only arranges
   panes. KDDockWidgets' default `LayoutSaver` temporarily unmaximizes, applies
