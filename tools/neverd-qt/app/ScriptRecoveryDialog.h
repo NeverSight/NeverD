@@ -35,6 +35,7 @@ signals:
   void nativeReady(const QString &File);
 
 private:
+  bool event(QEvent *Event) override;
   int selectedComponent() const;
   void resetComponents();
   bool Python;
@@ -55,6 +56,7 @@ private:
   QLabel *Status;
   QPlainTextEdit *Source, *Evidence;
   QListWidget *Mappings;
+  QWidget *SourceActions;
   QPushButton *Recover, *Cancel, *Copy, *Save, *SaveReport;
 };
 } // namespace neverd::gui

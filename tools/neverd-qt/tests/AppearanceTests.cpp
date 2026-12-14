@@ -243,6 +243,17 @@ private slots:
     auto *results = dialog->findChild<QComboBox *>(
         prefix + (jvm ? "Results" : "Prototypes"));
     QVERIFY(results && !results->count() && !results->isVisible());
+    if (!jvm) {
+      // The first view gives the unused export row back to the editor.
+      for (auto *suffix : {"Copy", "ExportSource", "ExportReport"}) {
+        auto *action = dialog->findChild<QPushButton *>(prefix + suffix);
+        QVERIFY(action && !action->isVisible());
+      }
+      if (prefix == "python") {
+        auto *native = dialog->findChild<QPushButton *>("pythonNative");
+        QVERIFY(native && !native->isVisible());
+      }
+    }
 
     // The embedded button, not the window's primary action, owns Return.
     QVERIFY(QObject::disconnect(browse, &QToolButton::clicked, dialog.get(),

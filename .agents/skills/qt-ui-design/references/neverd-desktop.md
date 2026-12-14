@@ -620,6 +620,15 @@ rules below do, not from taste.
 - Hide an empty result picker, not the inputs that produce the results.
   Check the Lua, Python and JVM windows before the first result, after a
   result arrives and when the input changes. Keep diagnostics visible.
+- In Python and Lua, show Copy source and Export source as one group with
+  the function or prototype picker. Export report belongs to the whole
+  result, even without a source row. Show the Python native command only
+  for a native component. Use flat `styleCommandButton` commands, not a
+  second primary action. Tab from Copy to Export source must not change
+  the default. Keep the high contrast outlines and the themed icons.
+  Change selection within one report: text → metadata → original bytes
+  → text. Only text can be copied; bytes can still be saved. Check the
+  same open window when System changes theme and after clearing the path.
 - Use an unfilled secondary button on the actual surface, as in
   [VS Code Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json).
   Do not tint either its label or the hover fill with the primary color.
@@ -692,7 +701,13 @@ rules below do, not from taste.
   each disables in place. Group a row of commands by what they act on, with
   a wider gap between groups than within one, at their natural widths in a
   `FlowLayout` that wraps a group whole; a grid stretched them to its columns
-  and scattered them.
+  and scattered them. For a result footer, give the last item
+  `Qt::AlignTrailing` in the flow. It can take a line of its own without
+  breaking up the pair at the leading edge. Check the full labels at
+  narrow widths in German and the mirrored edges in Arabic. A flow's
+  minimum height is one row. For a short, resizable dialog, check
+  `totalMinimumHeightForWidth()` with the frame and both rows present:
+  the input above can shrink even when the footer itself looks correct.
 - Give a window at most one default action, and only while it is the next
   step. Qt makes a dialog's first push button its default and then each
   button the keyboard reaches, so Binary comparison drew Browse in the accent

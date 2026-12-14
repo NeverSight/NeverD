@@ -7537,6 +7537,17 @@ The IR reference, x87 and Unwind information tests check that Copy,
 Reload and Refresh stay secondary to Close. The model dialog checks Tab
 from each path to its own file picker. Check on Cocoa too: an offscreen
 pass does not establish native tab order.
+
+For the Python and Lua footer, `artifactPathKeepsItsOwnPicker` checks
+that no export commands appear before a result. The Lua dialog test
+`commandsWrapByScope` clears and restores the selection, wraps a long
+report label and widens the window in both layout directions. The Python
+dialog tests check the secondary buttons, native component and path reset.
+`NeverDGuiUnits` checks the trailing edge with one row and with several.
+When reviewing themes, switch between text, metadata and byte-only rows
+without reloading. Verify Copy and Export source separately; Export report
+must remain available.
+
 When `NeverDGuiWebReview` is enabled, `archiveFieldsRemainUsableInAShortWindow`
 expands Offline package review at 640 × 480 in both layout directions. It
 checks the field heights, scrollable results, fixed footer and return to a

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.28"
+  version: "1.29"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep tool commands and status reachable in short windows. Check the expanded form and filtered results across all themes."
+  changelog: "Group export commands by scope. Check selection changes and narrow windows in both reading directions and every theme."
 ---
 # Qt UI Design
 
@@ -258,6 +258,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 
 **Command rows.**
 - Group commands by what they act on, in the order of use. Keep a group close and leave a wider gap between groups. Prefer the gap to a separator line.
+- In a result footer, keep actions on the current item together below the content. Put the action on the entire report at the trailing edge, even when it wraps. Switch items without reloading: a report may still be exportable when there is no text to copy. Check the empty state, keyboard focus and long translations in light, dark, both high contrast themes and System.
 - In a row of many commands, let each take its natural width and let the row wrap, a group whole. A grid that stretches a row of commands to its columns scatters them and hides the grouping; a row that cannot wrap is clipped by a long translation or a narrow window.
 - One command, or a small block of them, at the foot of a list may span the list. It reads as the list's foot, as a footer button does; cut down to its label it leaves the pane looking empty. Leave such a layout as its window has it.
 - Keyboard order follows the visual order.

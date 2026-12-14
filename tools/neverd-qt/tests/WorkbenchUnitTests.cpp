@@ -723,6 +723,20 @@ private slots:
                           : widgets[i]->geometry().left() >
                                 widgets[i - 1]->geometry().right());
     QVERIFY(flow->heightForWidth(wide) < wrapped);
+    // An explicitly trailing command holds its edge also on a row of its
+    // own. The other items still start at the leading edge.
+    QVERIFY(flow->setAlignment(widgets.back(), Qt::AlignTrailing));
+    for (int width : {narrow, wide}) {
+      layOut(width);
+      QCOMPARE(RightToLeft ? widgets.back()->geometry().left()
+                           : width - 1 - widgets.back()->geometry().right(),
+               0);
+      QCOMPARE(RightToLeft ? width - 1 - combo->geometry().right()
+                           : combo->geometry().left(),
+               0);
+    }
+    QVERIFY(flow->setAlignment(widgets.back(), {}));
+    layOut(wide);
     // A hidden widget takes no place: the one after it moves over by its
     // width.
     const int leading = RightToLeft ? widgets[2]->geometry().right()

@@ -118,6 +118,11 @@ int FlowLayout::arrange(const QRect &rect, bool place) const {
       const int center = y + (row.height - 1) / 2;
       for (QLayoutItem *item : row.items) {
         const QSize hint = item->sizeHint();
+        // Only the last item can take up the spare space before it.
+        // Keep it at the trailing edge even when it wraps to its own row.
+        if (item == row.items.back() &&
+            item->alignment().testFlag(Qt::AlignTrailing))
+          left = area.right() + 1 - hint.width();
         const QRect logical(QPoint(left, center - (hint.height() - 1) / 2),
                             hint);
         const auto direction = parentWidget()

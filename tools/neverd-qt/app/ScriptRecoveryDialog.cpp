@@ -11,6 +11,7 @@
 #include "ScriptRecoveryDialog.h"
 
 #include "FilePathEdit.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "WorkbenchStyle.h"
 
@@ -19,6 +20,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -59,6 +61,8 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   const QString Prefix =
       Python ? QStringLiteral("python") : QStringLiteral("lua");
   auto *Layout = new QVBoxLayout(this);
+  // The frame fits the title; also leave room for the widest command group.
+  Layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
   auto *Inputs = new QFormLayout;
   auto *FileRow = new QHBoxLayout;
   const auto Prompt =
@@ -151,16 +155,25 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   Panes->setStretchFactor(0, 3);
   Panes->setStretchFactor(1, 1);
   Layout->addWidget(Panes, 1);
-  auto *Exports = new QHBoxLayout;
-  Copy = new QPushButton(icon("copy"), tr("Copy source"), this);
+
+  // Keep both actions on the current source together below the editor.
+  // The report covers the whole artifact and can take a row of its own.
+  auto *Exports = new FlowLayout;
+  SourceActions = new QWidget(this);
+  auto *Pair = new QHBoxLayout(SourceActions);
+  Pair->setContentsMargins(0, 0, 0, 0);
+  Copy = new QPushButton(tr("Copy source"), SourceActions);
   Copy->setObjectName(Prefix + QStringLiteral("Copy"));
-  Save = new QPushButton(icon("save"), tr("Export source…"), this);
-  SaveReport =
-      new QPushButton(icon("file_produce"), tr("Export report…"), this);
+  styleCommandButton(*Copy, "copy");
+  Save = new QPushButton(tr("Export source…"), SourceActions);
+  Save->setObjectName(Prefix + QStringLiteral("ExportSource"));
+  styleCommandButton(*Save, "save");
+  Pair->addWidget(Copy);
+  Pair->addWidget(Save);
+  Exports->addWidget(SourceActions);
   if (Python) {
-    Native = new QPushButton(icon("file_load"), tr("Open in native analysis…"),
-                             this);
-    Native->setFlat(true);
+    Native = new QPushButton(tr("Open in native analysis…"), this);
+    styleCommandButton(*Native, "file_load");
     Native->setObjectName("pythonNative");
     Native->setAutoDefault(false);
     Exports->addWidget(Native);
@@ -172,11 +185,11 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
         openNative(File);
     });
   }
-  Exports->addStretch();
-  for (auto *Button : {Copy, Save, SaveReport}) {
-    Button->setFlat(true);
-    Exports->addWidget(Button);
-  }
+  SaveReport = new QPushButton(tr("Export report…"), this);
+  SaveReport->setObjectName(Prefix + QStringLiteral("ExportReport"));
+  styleCommandButton(*SaveReport, "file_produce");
+  Exports->addWidget(SaveReport);
+  Exports->setAlignment(SaveReport, Qt::AlignTrailing);
   Layout->addLayout(Exports);
   for (auto *Button : {Cancel, Copy, Save, SaveReport})
     Button->setAutoDefault(false);
@@ -220,8 +233,10 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
     }
   });
   connect(Copy, &QPushButton::clicked, this, [this] {
-    auto Row =
-        Report["functions"].toArray().at(Prototypes->currentIndex()).toObject();
+    const auto Row = Report.value("functions")
+                         .toArray()
+                         .at(Prototypes->currentIndex())
+                         .toObject();
     QApplication::clipboard()->setText(Row["source"].toString());
   });
   auto Export = [this](bool Manifest) {
@@ -258,6 +273,23 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   resize(860, 560);
   Client.start(Worker);
 }
+
+bool ScriptRecoveryDialog::event(QEvent *Event) {
+  // Other events, notably DeferredDelete, can destroy this dialog.
+  if (Event->type() != QEvent::Show && Event->type() != QEvent::Resize &&
+      Event->type() != QEvent::LayoutRequest)
+    return QDialog::event(Event);
+  const bool Handled = QDialog::event(Event);
+  if (isVisible()) {
+    // A one-row minimum lets a wrapped footer squeeze the input fields.
+    const int Needed = std::max(minimumSizeHint().height(),
+                                layout()->totalMinimumHeightForWidth(width()));
+    if (minimumHeight() != Needed)
+      setMinimumHeight(Needed);
+  }
+  return Handled;
+}
+
 void ScriptRecoveryDialog::resetComponents() {
   if (!Components)
     return;
@@ -274,7 +306,7 @@ bool ScriptRecoveryDialog::openNative(const QString &File) {
   if (!Native || !Native->isEnabled() || File.isEmpty())
     return false;
   const int Id = std::max(0, selectedComponent());
-  const auto Row = Report["components"].toArray().at(Id).toObject();
+  const auto Row = Report.value("components").toArray().at(Id).toObject();
   NativeDestination = File;
   Active = Client.request("python_export_native",
                           {{"path", Path->text()},
@@ -294,17 +326,21 @@ void ScriptRecoveryDialog::clearReport() {
   Evidence->clear();
 }
 void ScriptRecoveryDialog::updateActions() {
+  // Read optional fields with value(): inserting a null key would make an
+  // empty report look exportable, even before the first result.
   bool Idle = Active.isEmpty();
   if (Directory)
     Directory->setEnabled(Idle);
   if (Components)
     Components->setEnabled(Idle && Components->count() > 1);
-  if (Native)
-    Native->setEnabled(Ready && Idle &&
-                       Report["components"]
-                               .toArray()
-                               .at(std::max(0, selectedComponent()))
-                               .toObject()["backend"] == "native");
+  if (Native) {
+    const bool IsNative = Report.value("components")
+                              .toArray()
+                              .at(std::max(0, selectedComponent()))
+                              .toObject()["backend"] == "native";
+    Native->setVisible(IsNative);
+    Native->setEnabled(Ready && Idle && IsNative);
+  }
   Path->setEnabled(Idle);
   Profile->setEnabled(Idle);
   Recover->setEnabled(Ready && Idle && !Path->text().isEmpty());
@@ -312,12 +348,17 @@ void ScriptRecoveryDialog::updateActions() {
   bool Has = Prototypes->currentIndex() >= 0;
   Prototypes->setEnabled(Has);
   Prototypes->setVisible(Has);
-  auto Row =
-      Report["functions"].toArray().at(Prototypes->currentIndex()).toObject();
+  SourceActions->setVisible(Has);
+  const auto Row = Report.value("functions")
+                       .toArray()
+                       .at(Prototypes->currentIndex())
+                       .toObject();
   Copy->setEnabled(Has && Row["source"].isString());
   Save->setEnabled(
       Has && (Row["source"].isString() || Row["source_base64"].isString()));
-  SaveReport->setEnabled(!Report.isEmpty());
+  const bool HasReport = !Report.isEmpty();
+  SaveReport->setVisible(HasReport);
+  SaveReport->setEnabled(HasReport);
 }
 void ScriptRecoveryDialog::start() {
   if (!Ready || !Active.isEmpty() || Path->text().isEmpty())
@@ -373,7 +414,7 @@ void ScriptRecoveryDialog::receive(const QJsonObject &M) {
     int Selected = selectedComponent();
     QSignalBlocker Block(Components);
     resetComponents();
-    for (auto V : Report["components"].toArray()) {
+    for (auto V : Report.value("components").toArray()) {
       auto C = V.toObject();
       auto Id = C["id"].toInt();
       Components->addItem(
@@ -384,12 +425,14 @@ void ScriptRecoveryDialog::receive(const QJsonObject &M) {
     }
     Components->setCurrentIndex(std::max(0, Components->findData(Selected)));
   }
+  // Populate the selector before updating the source and its commands.
+  QSignalBlocker Block(Prototypes);
   int Root = -1;
-  auto Functions = Report["functions"].toArray();
+  auto Functions = Report.value("functions").toArray();
   for (auto Item : Functions) {
     auto F = Item.toObject();
     int Id = F["id"].toInt();
-    if (Report["root"].isDouble() && Id == Report["root"].toInt())
+    if (Report.value("root").isDouble() && Id == Report.value("root").toInt())
       Root = Prototypes->count();
     auto Name = F["name"].toString();
     Prototypes->addItem(
@@ -398,13 +441,12 @@ void ScriptRecoveryDialog::receive(const QJsonObject &M) {
   }
   Prototypes->setCurrentIndex(Root >= 0 ? Root : Functions.isEmpty() ? -1 : 0);
   select(Prototypes->currentIndex());
-  updateActions();
 }
 void ScriptRecoveryDialog::select(int Index) {
   Source->clear();
   Mappings->clear();
-  auto Row = Report["functions"].toArray().at(Index).toObject();
-  auto E = Report["evidence"].toObject();
+  const auto Row = Report.value("functions").toArray().at(Index).toObject();
+  auto E = Report.value("evidence").toObject();
   QJsonObject Details = Report;
   Details.remove("functions");
   auto Metadata = Row;
@@ -416,7 +458,7 @@ void ScriptRecoveryDialog::select(int Index) {
       QJsonDocument(Details).toJson(QJsonDocument::Indented));
   QStringList State;
   for (auto Text :
-       {E["dialect"].toString(), Report["status"].toString(),
+       {E["dialect"].toString(), Report.value("status").toString(),
         Row["status"].toString(), diagnostics(Report), diagnostics(Row)})
     if (!Text.isEmpty() && !State.contains(Text))
       State << Text;
@@ -433,12 +475,16 @@ void ScriptRecoveryDialog::select(int Index) {
     if (I.contains("original_line"))
       Item->setToolTip(tr("Original line %1").arg(I["original_line"].toInt()));
   }
+  // A different function may have only bytes, or no source at all.
+  updateActions();
 }
 bool ScriptRecoveryDialog::exportFile(const QString &File, bool Manifest) {
   if (Report.isEmpty() || (!Manifest && Prototypes->currentIndex() < 0))
     return false;
-  auto Row =
-      Report["functions"].toArray().at(Prototypes->currentIndex()).toObject();
+  const auto Row = Report.value("functions")
+                       .toArray()
+                       .at(Prototypes->currentIndex())
+                       .toObject();
   if (!Manifest && !Row["source"].isString() &&
       !Row["source_base64"].isString())
     return false;

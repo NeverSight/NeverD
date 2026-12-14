@@ -136,6 +136,64 @@ private slots:
     QVERIFY(!Prototypes->isVisible());
     QVERIFY(!Copy->isEnabled());
   }
+  void commandsWrapByScope() {
+    QTemporaryDir Temp;
+    const auto File = Temp.filePath("label.lua");
+    QVERIFY(write(File, "return 'hello'\n"));
+    ScriptRecoveryDialog Dialog(TEST_LUA_WORKER);
+    Dialog.show();
+    auto *Run = Dialog.findChild<QPushButton *>("luaRecover");
+    auto *Copy = Dialog.findChild<QPushButton *>("luaCopy");
+    auto *Save = Dialog.findChild<QPushButton *>("luaExportSource");
+    auto *Report = Dialog.findChild<QPushButton *>("luaExportReport");
+    QVERIFY(Run && Copy && Save && Report);
+    QVERIFY(!Copy->isVisible() && !Save->isVisible() && !Report->isVisible());
+    auto *Path = Dialog.findChild<QLineEdit *>("luaPath");
+    Path->setText(File);
+    QTRY_VERIFY(Run->isEnabled());
+    Run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(Report->isVisible(), 15000);
+    QVERIFY(Copy->isVisible() && Save->isVisible());
+    // Selection, not just arrival of a report, controls the source pair.
+    auto *Picker = Dialog.findChild<QComboBox *>("luaPrototypes");
+    QVERIFY(Picker && Picker->currentIndex() >= 0);
+    const auto Index = Picker->currentIndex();
+    Picker->setCurrentIndex(-1);
+    QVERIFY(!Copy->isEnabled() && !Save->isEnabled());
+    QVERIFY(Report->isVisible() && Report->isEnabled());
+    Picker->setCurrentIndex(Index);
+    QVERIFY(Copy->isEnabled() && Save->isEnabled());
+    // Stand in for a long translation. The report can take a row of
+    // its own; the two actions on this source stay together.
+    Report->setText(
+        QStringLiteral("Export a complete report for all functions…"));
+    auto rect = [&](QPushButton *Button) {
+      return QRect(Button->mapTo(&Dialog, QPoint()), Button->size());
+    };
+    for (auto Direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      Dialog.setLayoutDirection(Direction);
+      Dialog.resize(460, Dialog.minimumHeight());
+      QTRY_VERIFY(rect(Report).top() > rect(Save).bottom());
+      QTRY_VERIFY(Path->height() >= Path->sizeHint().height());
+      // The pair has its own layout. A direction change posts its layout
+      // request even if wrapping the outer row did not resize the pair.
+      QTRY_COMPARE(rect(Copy).left() < rect(Save).left(),
+                   Direction == Qt::LeftToRight);
+      QCOMPARE(rect(Copy).center().y(), rect(Save).center().y());
+      QVERIFY(!rect(Copy).intersects(rect(Save)));
+      for (auto *Button : {Copy, Save, Report}) {
+        QVERIFY(Button->width() >= Button->sizeHint().width());
+        QVERIFY(Dialog.rect().contains(rect(Button)));
+      }
+      Dialog.resize(1050, 560);
+      QTRY_COMPARE(rect(Report).center().y(), rect(Copy).center().y());
+      QCOMPARE(rect(Copy).left() < rect(Save).left(),
+               Direction == Qt::LeftToRight);
+      QCOMPARE(rect(Save).left() < rect(Report).left(),
+               Direction == Qt::LeftToRight);
+    }
+  }
+
   void closeAndReopenWorker() {
     QTemporaryDir Temp;
     QString File = Temp.filePath("test.lua");
