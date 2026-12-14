@@ -3,6 +3,40 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Direct paths and the Win32 floating result (2026-12-13)
+
+At `2da49fdaf1`, the 2,652 open observations include 358 with a direct
+path from the generated function entry. All 51 open priority candidates
+are in this set. For each observation, isolate the enclosing function,
+keep its traps, retain static filters with the used attribute and compile
+for the image's Windows target with Clang 23 and async exceptions. At
+O0 and O2 all 716 units passed LLVM verification and reached llvm.trap
+along unconditional edges given normal returns from earlier calls.
+
+The corresponding compiled prefixes reached UD2 on x86 and x64 and BRK
+on ARM64 in Unicorn. Of the 358, 324 needed no earlier external call.
+These include 12 filters supplied with frame storage and 12 writes to
+simulated FS memory. The other 34 assumed returning callees. At 12 sites
+two arguments trap. Mark each one separately with a distinct stop to
+check which Clang evaluates first. In the original images Wine reached
+36 associated instructions and 24 enclosing entries only. It missed
+196 sites and did not exercise the 102 ARM64 sites. Preserve these
+distinctions when counting actual paths.
+
+Keep the six optimized Win32 xcpt4 SquareDouble results open. The last
+FLD leaves its result in an x87 slot while the default RET operand names
+EAX. A local trial preserving this extension passed isolated tests with
+recording callees, including NaN and signed zero. With real UCRT imports
+both C views still disagreed with the original instruction sequence on
+finite inputs under Wine at O0 and O2. Check XMM0 at both calls to
+`_libm_sse2_log_precise` and `_libm_sse2_exp_precise` before removing the
+diagnostic. The unmodified overflow test stopped before the return.
+
+Separately, the 67 raw WinEH units covering 189 sites still failed on
+Clang 23. Clang 21 gave the same invalid parent branch in 63 units and
+rejected SEH on ARM32 for the other four. The 309 parent transfers have
+303 distinct function and destination pairs within these units.
+
 ## Win32 CPU query restores (2026-12-13)
 
 At `bf2eaa8b18`, the first EBX restore in two CPUID sequences
