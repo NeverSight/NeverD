@@ -1,11 +1,11 @@
 # Desktop distribution
 
-GUI, Agent and their analysis helpers belong to one installed desktop product.
+GUI, Harness and their analysis helpers belong to one installed desktop product.
 The GUI's standalone build and the repository build with GUI enabled include
-Agent by default. The `neverd-desktop` target builds GUI, Agent when enabled,
+Harness by default. The `neverd-desktop` target builds GUI, Harness when enabled,
 worker, MCP, the plugin-host CLI and the engine CLI when available. One install puts
 the Windows/Linux executables together in `<prefix>/bin`, sharing the selected
-Qt runtime and plugins. Agent stays a separate executable and does not link the
+Qt runtime and plugins. Harness stays a separate executable and does not link the
 GUI or analysis engine.
 
 Before packaging, initialize the pinned packs with `git submodule update --init
@@ -16,22 +16,23 @@ but exclude the checkout metadata, generators and test corpus. Verify
 bundle's resources and uses relative links from `Contents/MacOS` and `bin`.
 Automatic application on open is opt-in under **Options → General**.
 
-Agent-enabled installs include `bin/neverd-agent`, which serves both the
-standalone Agent window and the native chat plugin. On Windows and Linux the
-plugin module and `plugin.json` are in `bin/plugins/neverd-agent-ui/`. The
+Harness-enabled installs include `bin/neverd-harness`, which serves both the
+standalone Harness window and the native chat plugin. On Windows and Linux the
+plugin module and `plugin.json` are in `bin/plugins/neverd-harness-ui/`. The
 workbench resolves `plugins/` beside its executable. On macOS the package is in the
-workbench bundle's `Contents/PlugIns/neverd-agent-ui/`. The workbench registers
+workbench bundle's `Contents/PlugIns/neverd-harness-ui/`. The workbench registers
 and enables the bundled package on first use. The plugin manager can disable
 it and retains that preference when the installation moves or is upgraded.
 
 When upgrading a manually staged installation, install into a fresh prefix
-and replace the previous distribution as a unit. Earlier releases named the
-workbench `neverd-gui`, the Agent window `neverd-agent` and its CLI
-`neverd-agent-cli`. Point shell scripts at `neverd-agent` and desktop
-shortcuts at `neverd-qt` or `neverd-agent-qt`. On Windows and Linux, users
+and replace the previous distribution as a unit. Older builds used
+`neverd-gui` for the workbench and `neverd-agent-qt` for the desktop window.
+The former `neverd-agent` CLI was called `neverd-agent-cli` in early builds.
+Point shell scripts at `neverd-harness` and desktop
+shortcuts at `neverd-qt` or `neverd-harness-qt`. On Windows and Linux, users
 who registered the `neverd://` handler can run `neverd-qt --register-link-handler`
-to record the new executable path. Project files and Agent data use the same
-locations across the rename.
+to record the new executable path. Harness reuses
+[existing data directories](../neverd-harness/README.md#upgrading).
 
 NeverD embeds zlib and its core acceleration libraries. The CLI, worker and MCP
 server share `libneverd`; Qt libraries and required plugins ship dynamically
@@ -86,10 +87,10 @@ python3 scripts/build.py build-gui --target neverd-desktop-archive --parallel 4
 
 The archive target writes `dist/neverd-<version>-windows-<arch>.zip` on Windows
 and `dist/neverd-<version>-linux-<arch>.tar.xz` on Linux. Extract the whole
-directory. Run `bin/neverd` or `bin/neverd-agent` in a terminal, or open
-`bin/neverd-qt` or `bin/neverd-agent-qt` for the corresponding window.
-Windows executables have the `.exe` extension. Agent entries are included when
-Agent is enabled. The archive includes the deployed runtime, file icons and
+directory. Run `bin/neverd` or `bin/neverd-harness` in a terminal, or open
+`bin/neverd-qt` or `bin/neverd-harness-qt` for the corresponding window.
+Windows executables have the `.exe` extension. Harness entries are included when
+Harness is enabled. The archive includes the deployed runtime, file icons and
 the dependency audit. To inspect just that payload before compression, run
 `cmake --install build-gui --component NeverDDesktop --prefix /path/to/stage`.
 
@@ -115,9 +116,9 @@ the separately configured interpreter for process plugins. An unresolved Python
 runtime dependency stops packaging. MSVC builds install the selected compiler's
 redistributable libraries; the Python archive's bundled older VC runtime does
 not overwrite them.
-Agent additionally needs Qt Quick, QuickControls2 and its platform credential
-dependencies listed in the [Agent build guide](../neverd-agent/README.md#build-and-run).
-`NEVERD_BUILD_AGENT` is `AUTO` by default: the Agent is built when its
+Harness additionally needs Qt Quick, QuickControls2 and its platform credential
+dependencies listed in the [Harness build guide](../neverd-harness/README.md#build-and-run).
+`NEVERD_BUILD_HARNESS` is `AUTO` by default: the Harness is built when its
 dependencies are present, and configuration says which one is missing
 otherwise. Pass `ON` to require it, or `OFF` for a workbench-only desktop
 product; the enabled component set determines the install and runtime audit.
@@ -175,28 +176,28 @@ the platform's signing and release qualification process.
 
 ## macOS development bundle
 
-The macOS build puts `neverd-qt.app` and `neverd-agent-qt.app` in `bin/`
+The macOS build puts `neverd-qt.app` and `neverd-harness-qt.app` in `bin/`
 beside the command-line programs and helpers. Each build application has
 its own Finder icon. To create a joint distribution under `build-gui/dist/NeverD`,
 build `neverd-desktop` and run
 `cmake --install build-gui --component NeverDDesktop --prefix "$PWD/build-gui/dist/NeverD"`.
 For an SDK build, set `NEVERD_DESKTOP_CLI` to the matching engine CLI.
 
-A joint CMake install with Agent enabled places `NeverD Agent.app` and
+A joint CMake install with Harness enabled places `NeverD Harness.app` and
 `NeverD.app` under the same prefix, with helpers in `bin` and the chat
-plugin inside the workbench bundle. The public `bin/neverd-agent` loads Qt
-from `NeverD Agent.app/Contents/Frameworks`. The engine CLI, worker and MCP
+plugin inside the workbench bundle. The public `bin/neverd-harness` loads Qt
+from `NeverD Harness.app/Contents/Frameworks`. The engine CLI, worker and MCP
 load the shared engine from `NeverD.app/Contents/Frameworks`. Its Python
 plugin SDK lives in `NeverD.app/Contents/Resources/sdk/python`. Move the whole directory
 together. The distribution audit checks the installed files for embedded build
 paths and records runtime dependencies relative to the application.
 From the new prefix, run
-`bin/neverd-agent --help` and `codesign --verify --deep --strict "NeverD Agent.app"`
+`bin/neverd-harness --help` and `codesign --verify --deep --strict "NeverD Harness.app"`
 to check the CLI and its bundled runtime.
 
 The helper below produces the separate
-`NeverD.app` bundle. For an Agent-enabled build it includes the chat plugin and
-Agent CLI in the bundle. Place the separately deployed `NeverD Agent.app`
+`NeverD.app` bundle. For an Harness-enabled build it includes the chat plugin and
+Harness CLI in the bundle. Place the separately deployed `NeverD Harness.app`
 beside `NeverD.app` to open model settings from the chat panel. Each application
 has its own bundle-local Qt deployment and requires native qualification.
 

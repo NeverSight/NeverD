@@ -1,0 +1,165 @@
+//===- ResearchRuntime.h - Project and object orchestration -----*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// One conversation with optional, explicitly requested subagents.
+//===----------------------------------------------------------------------===//
+#ifndef NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H
+#define NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H
+#include "HarnessLoop.h"
+#include "AnalysisSession.h"
+#include "ExecutionTrace.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QPointer>
+#include <QSet>
+#include <QStringList>
+#include <QVariantList>
+#include <functional>
+#include <optional>
+
+namespace neverd::harness {
+using RequestObjectImport = std::function<void(
+    const QString &sourceId, const QString &path, const QString &reason,
+    std::shared_ptr<plugin::ActionCall> call,
+    std::function<void(const AnalysisObject &)> imported)>;
+
+struct ResearchRunOptions {
+  QString SessionId;
+  bool SideConversation = false;
+  std::shared_ptr<RunBudget> Budget;
+  QJsonObject Goal;
+  QString WorkerPath;
+  QString GuiAttachment;
+  QString UserPrompt;
+  RequestObjectImport ImportObject;
+  std::shared_ptr<const AnswerSchema> OutputSchema;
+  bool UseAnalysisRole = true;
+  bool EagerTools = false;
+  bool ReviewAllGaps = false;
+  bool UseMemory = true;
+  bool GenerateMemory = false;
+};
+class ResearchRuntime final : public QObject {
+  Q_OBJECT
+public:
+  explicit ResearchRuntime(QObject *parent = nullptr);
+  bool start(const Project &project, const ModelProfile &profile, QString key,
+             QString mcp, const QString &prompt, const QString &objectId,
+             QJsonArray sharedMemory, QString &error,
+             ResearchRunOptions options = {});
+  void cancel();
+  void retireEngines();
+  QString selectedObjectId() const { return SelectedId; }
+  bool reviewPending() const { return PendingReviews != 0; }
+  bool steer(const QString &inputId, const QString &text, QString &error,
+             const QString &userText = {});
+  bool running() const { return Running; }
+  QString resultStatus() const { return Root ? Root->status() : QString{}; }
+  QString reviewError() const {
+    return resultStatus() == "partial" ? Root->reviewError() : QString{};
+  }
+  QVariantList progress() const;
+  QVariantMap contextUsage() const;
+  QString runId() const { return RunId; }
+  QJsonObject goalReport() const { return GoalReport; }
+  QVariantList execution() const { return Trace.rows(); }
+  QJsonObject forkContext(const QString &visibleAnswer) const {
+    return Root ? Root->forkContext(visibleAnswer) : QJsonObject{};
+  }
+signals:
+  void changed();
+  void executionRow(const QString &runId, qsizetype index,
+                    const QJsonObject &record);
+  void textDelta(const QString &text);
+  void steeringApplied(const QString &inputId);
+  void artifactsChanged();
+  void memorySource(const QJsonObject &source);
+  void finished(const QString &text, const QString &error, bool cancelled);
+
+private:
+  using Call = std::shared_ptr<plugin::ActionCall>;
+  HarnessLoop *node(const AnalysisObject *object, int depth, QString label,
+                    const QString &prompt, Call parent = {});
+  void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
+                 QString &error);
+  void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
+                         QString &error);
+  void drainSubtasks();
+  void configureBuiltins(HarnessLoop *loop, const QString &bound, QString &error);
+  void runScript(const HarnessLoop &loop, const QString &bound, Call call);
+  const AnalysisObject *objectForTool(const QString &bound,
+                                      const QString &requested,
+                                      QString &error) const;
+  bool objectInScope(const QString &bound, const QString &id) const;
+  bool analysisToolsAvailable(const QString &bound,
+                              const QStringList &tools) const;
+  void queryObject(const AnalysisObject &target, Call call, const QString &tool,
+                   const QJsonObject &arguments);
+  void queryEngine(AnalysisSession *engine, const AnalysisObject &target,
+                   Call call, const QString &tool, const QJsonObject &arguments,
+                   AnalysisSession::Done done);
+  void queryStringFilters(const AnalysisObject &target, Call call,
+                          const QString &tool, QStringList terms,
+                          const QJsonObject &arguments);
+  void inspectFunctions(
+      const AnalysisObject &target, Call call, QStringList entries,
+      const QString &revision, const QString &references, bool grouped,
+      const QStringList &views,
+      std::function<void(AnalysisSession *, const QJsonObject &)> recordGroup);
+  void queryFunctionContext(AnalysisSession *engine,
+                            const AnalysisObject &target, Call call,
+                            const QString &address, const QString &revision,
+                            const QString &references, bool showShortBody,
+                            const QStringList &views,
+                            AnalysisSession::Done done);
+  void queryFunctionViews(AnalysisSession *engine, const AnalysisObject &target,
+                          Call call, QStringList views, QJsonObject context,
+                          AnalysisSession::Done done);
+  void withEngine(const AnalysisObject &object, Call call,
+                  std::function<void(AnalysisSession *)> ready);
+  bool audit(QJsonObject event, QString &error);
+  static void reply(Call call, QJsonObject result);
+  Project ProjectValue;
+  ModelProfile Profile;
+  QString Key, McpPath, WorkerPath, RunId, SelectedId;
+  QString GuiAttachment;
+  RequestObjectImport ImportObject;
+  QString SessionId, ContextDirectory, UserPrompt;
+  bool SideConversation = false;
+  QJsonObject Goal, GoalReport;
+  QJsonArray SharedMemory;
+  QJsonArray MemoryEvidence;
+  bool UseMemory = true, GenerateMemory = false;
+  bool UseAnalysisRole = true;
+  bool EagerTools = false;
+  bool ReviewAllGaps = false;
+  std::shared_ptr<RunBudget> Budget;
+  QList<HarnessLoop *> Nodes;
+  QHash<HarnessLoop *, QVariantMap> Labels;
+  QHash<QString, AnalysisSession *> Engines;
+  QHash<QString, QList<std::function<void(AnalysisSession *)>>> EngineWaiters;
+  QHash<QString, QList<Call>> EngineCalls;
+  QSet<QString> DependencyObjects;
+  struct Subtask {
+    std::optional<AnalysisObject> Object;
+    QString Task;
+    int Depth;
+    Call Parent;
+  };
+  QList<Subtask> Subtasks;
+  int StartingNodes = 0;
+  QPointer<HarnessLoop> Root;
+  QFile AuditFile;
+  ExecutionTrace Trace;
+  int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
+  QElapsedTimer Clock;
+  bool Running = false;
+  bool Cancelling = false;
+  int PendingReviews = 0;
+};
+} // namespace neverd::harness
+#endif // NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H

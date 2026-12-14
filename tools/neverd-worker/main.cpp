@@ -5,6 +5,7 @@
 #include "LoadProgress.h"
 #include "Protocol.h"
 #include "ResourceLimits.h"
+#include "ToolQueries.h"
 #include "UnwindQuery.h"
 #include "WebEngine.h"
 
@@ -392,6 +393,7 @@ Json hello() {
               {"max_frame_bytes", MaxFrameBytes},
               {"capabilities",
                {"metadata",
+                "analysis_tools_open",
                 "analysis_sections",
                 "analysis_section_add",
                 "analysis_section_remove",
@@ -412,6 +414,8 @@ Json hello() {
                 "functions",
                 "disasm",
                 "bytes",
+                "file_bytes",
+                "binary_layout",
                 "decompile",
                 "signatures_load",
                 "cfg",
@@ -684,6 +688,7 @@ void executeLoop(State &state, Transport &transport) {
   try {
     Engine engine;
     WebEngine web;
+    ToolQueries tools;
     while (true) {
       std::shared_ptr<Request> request;
       {
@@ -802,7 +807,9 @@ void executeLoop(State &state, Transport &transport) {
                             request->cancelled)
             : scriptOperation(op) ? recoverScript(op, input, request->cancelled)
             : webRequest          ? Engine::Reply{web.execute(op, input), {}}
-                                  : engine.executeResponse(op, input);
+                                  : ToolQueries::handles(op)
+                                      ? Engine::Reply{tools.execute(engine, op, input), {}}
+                                      : engine.executeResponse(op, input);
         encodedPayload = std::move(reply.encoded);
         result = response(value, revision(), project(), "ok",
                           std::move(reply.value));

@@ -12,8 +12,13 @@
 
 #include "common/transport/Json.h"
 
+#include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -183,12 +188,62 @@ void session(const std::string &Binary, const std::string &Input) {
           "initialize");
   Server.send({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
   Server.send(request(2, "tools/list"));
-  require(Server.receive()["result"]["tools"].size() == 13, "thirteen tools");
+  const auto Tools = Server.receive()["result"]["tools"];
+  require(std::any_of(Tools.begin(), Tools.end(),
+                      [](const auto &Tool) {
+                        return Tool["name"] == "read_stack_frame";
+                      }),
+          "the external catalog includes stack frames");
 
   const auto Metadata = neverd::transport::parseJson(
       text(call(Server, 3, "project_metadata", Json::object())));
   require(Metadata.contains("revision") && Metadata.contains("sha256"),
           "metadata: " + Metadata.dump());
+  std::ifstream raw(Input, std::ios::binary);
+  unsigned char signature[4]{};
+  raw.read(reinterpret_cast<char *>(signature), sizeof(signature));
+  const auto bytes = neverd::transport::parseJson(text(call(
+      Server, 11, "read_file_bytes", {{"file_offset", "0x0"}, {"size", 4}})));
+  std::ostringstream expected;
+  expected << std::hex << std::setfill('0');
+  for (auto byte : signature)
+    expected << std::setw(2) << unsigned(byte);
+  require(raw.good() && bytes.at("data") == expected.str() &&
+              bytes.at("bytes_read") == 4 && !bytes.at("eof").get<bool>(),
+          "original file signature: " + bytes.dump());
+  const auto size = std::filesystem::file_size(Input);
+  std::ostringstream last;
+  last << "0x" << std::hex << size - 1;
+  const auto tail = neverd::transport::parseJson(
+      text(call(Server, 12, "read_file_bytes",
+                {{"file_offset", last.str()}, {"size", 32}})));
+  require(tail.at("bytes_read") == 1 && tail.at("eof") == true &&
+              tail.at("next_file_offset").is_null(),
+          "partial EOF read: " + tail.dump());
+  std::ostringstream end;
+  end << "0x" << std::hex << size;
+  const auto eof = neverd::transport::parseJson(
+      text(call(Server, 15, "read_file_bytes", {{"file_offset", end.str()}})));
+  require(eof.at("bytes_read") == 0 && eof.at("eof") == true,
+          "exact EOF: " + eof.dump());
+  require(call(Server, 16, "read_file_bytes",
+               {{"file_offset", "0xffffffffffffffff"}})
+                  .at("isError") == true,
+          "offset past EOF");
+  const auto headers = neverd::transport::parseJson(
+      text(call(Server, 13, "inspect_binary", {{"view", "headers"}})));
+  require(headers.at("headers").is_object() && !headers.at("headers").empty(),
+          "structured headers");
+  for (const auto *view : {"sections", "segments", "exports", "relocations"}) {
+    const auto table = neverd::transport::parseJson(text(
+        call(Server, 14, "inspect_binary", {{"view", view}, {"limit", 1}})));
+    require(table.at("view") == view && table.at("items").is_array() &&
+                table.at("items").size() <= 1,
+            "bounded layout page: " + table.dump());
+    if (std::string(view) == "sections")
+      require(table.at("items").at(0).contains("file_off"),
+              "section on-disk offset");
+  }
   const auto Functions = neverd::transport::parseJson(
       text(call(Server, 4, "list_functions", {{"filter", "main"}})));
   require(Functions["columns"][0] == "address" && !Functions["rows"].empty(),

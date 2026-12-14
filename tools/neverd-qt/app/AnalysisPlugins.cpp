@@ -124,7 +124,7 @@ protected:
 
 AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
                                  QWidget *parent,
-                                 const QString &bundledAgentManifest,
+                                 const QString &bundledHarnessManifest,
                                  GuiPluginUiHost *nativeUi)
     : QWidget(parent), session_(session), actions_(actions),
       services_(session.pluginServices()), jobs_(services_.jobs()),
@@ -295,7 +295,7 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   timer->setInterval(kRefreshIntervalMs);
   connect(timer, &QTimer::timeout, this, &AnalysisPlugins::refreshJobs);
   timer->start();
-  services_.restorePlugins(bundledAgentManifest);
+  services_.restorePlugins(bundledHarnessManifest);
   rebuildActions();
   refreshContext();
   refreshJobs();

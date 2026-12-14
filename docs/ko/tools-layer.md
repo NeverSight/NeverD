@@ -6,10 +6,10 @@
 
 > 이 문서는 [영문 가이드](../tools-layer.md)를 요약한 것입니다. 아키텍처, 등록과 호출 규칙, 작업 기록, 헤드리스 프로토콜, 검증 명령을 담고 있으며, 이어 호출·취소·종료의 자세한 동작은 영문 가이드에 남아 있습니다.
 
-`neverd_tools`는 NPH 위에 놓인 C++20 라이브러리입니다. 도구를 검색하고, 소비자 단계를 고정하고, 정확한 동작 등록을 호출하고, 작업 기록을 보관하고, 명시적인 후속 호출을 라우팅합니다. Qt, Agent, 모델 클라이언트, 분석 엔진에는 의존하지 않으며, 실행 가능한 소비자는 `neverd-plugin-host tools`입니다.
+`neverd_tools`는 NPH 위에 놓인 C++20 라이브러리입니다. 도구를 검색하고, 소비자 단계를 고정하고, 정확한 동작 등록을 호출하고, 작업 기록을 보관하고, 명시적인 후속 호출을 라우팅합니다. Qt, Agent, 모델 클라이언트, 분석 엔진에는 의존하지 않으며, `neverd-plugin-host tools`와 `neverd-harness`가 레지스트리를 사용합니다.
 
 ```text
-headless JSON-lines caller / future GUI, Agent or MCP consumer
+headless JSON-lines caller / NeverD Harness
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations

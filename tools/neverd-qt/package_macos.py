@@ -75,7 +75,7 @@ def copy_dependency(origin: Path, relative: Path, frameworks: Path, origins: set
         return
     if ".framework" in str(relative):
         framework_name = relative.parts[0]
-        origin_framework = Path(str(origin).split(".framework/", 1)[0] + ".framework")
+        origin_framework = Path(origin.as_posix().split(".framework/", 1)[0] + ".framework")
         shutil.copytree(origin_framework, frameworks / framework_name, symlinks=True, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("Headers", "*.prl", "_CodeSignature", "__pycache__",
                                                       "site-packages", "test", "tests"))
@@ -89,7 +89,7 @@ def copy_dependency(origin: Path, relative: Path, frameworks: Path, origins: set
                                  ("Resources", "Versions/Current/Resources")):
                 link = copied_framework / name
                 if not os.path.lexists(link):
-                    link.symlink_to(target)
+                    link.symlink_to(Path(target), target_is_directory=(link.parent / target).is_dir())
     else:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(origin, destination)
@@ -305,33 +305,41 @@ def workbench_input(build: Path) -> Path:
     raise FileNotFoundError(f"No Qt workbench executable in {build}")
 
 
-def agent_inputs(build: Path, bundle: Path) -> list[tuple[str, Path, Path]]:
-    """Resolve the Agent artifacts from an enabled desktop build."""
+def harness_inputs(build: Path, bundle: Path) -> list[tuple[str, Path, Path]]:
+    """Resolve the Harness artifacts from an enabled desktop build."""
     cache = build / "CMakeCache.txt"
-    # NEVERD_AGENT_ENABLED records the build's decision; caches written before
-    # NEVERD_BUILD_AGENT took AUTO kept it as a boolean option.
+    # NEVERD_HARNESS_ENABLED records the build's decision; caches written before
+    # NEVERD_BUILD_HARNESS took AUTO kept it as a boolean option.
     if not cache.is_file():
         return []
     options = cache.read_text(encoding="utf-8")
     if not re.search(
-            r"^(?:NEVERD_AGENT_ENABLED:INTERNAL|NEVERD_BUILD_AGENT:BOOL)=(?:ON|TRUE|1)$",
+            r"^(?:NEVERD_HARNESS_ENABLED:INTERNAL|NEVERD_BUILD_HARNESS:BOOL)=(?:ON|TRUE|1)$",
             options, flags=re.MULTILINE | re.IGNORECASE):
         return []
-    desktop = build / "tools/neverd-qt" if "CMAKE_PROJECT_NAME:STATIC=NeverD" in options.splitlines() else build
-    package = build / "bin/neverd-qt.app/Contents/PlugIns/neverd-agent-ui"
+    joint = "CMAKE_PROJECT_NAME:STATIC=NeverD" in options.splitlines()
+    desktop = build / "tools/neverd-qt" if joint else build
+    core = build / "tools/neverd-harness" if joint else build / "harness-qt/harness"
+    notices = bundle / "Contents/Resources/licenses/monty"
+    package = build / "bin/neverd-qt.app/Contents/PlugIns/neverd-harness-ui"
     if not package.is_dir():
-        package = desktop / "agent-ui"
+        package = desktop / "harness-ui"
     manifest = package / "plugin.json"
     declaration = json.loads(manifest.read_text(encoding="utf-8"))
     library = declaration["components"][0]["entry"]["library"]
     if not library or Path(library).name != library or library in (".", ".."):
-        raise RuntimeError("Invalid bundled Agent module filename")
-    directory = bundle / "Contents/PlugIns/neverd-agent-ui"
+        raise RuntimeError("Invalid bundled Harness module filename")
+    directory = bundle / "Contents/PlugIns/neverd-harness-ui"
     return [
-        ("neverd-agent", build / "bin/neverd-agent",
-         bundle / "Contents/MacOS/neverd-agent"),
-        ("Agent plugin manifest", manifest, directory / manifest.name),
-        ("Agent GUI module", package / library, directory / library),
+        ("neverd-harness", build / "bin/neverd-harness",
+         bundle / "Contents/MacOS/neverd-harness"),
+        ("Harness plugin manifest", manifest, directory / manifest.name),
+        ("Harness GUI module", package / library, directory / library),
+        ("neverd-harness-python", build / "bin/neverd-harness-python",
+         bundle / "Contents/MacOS/neverd-harness-python"),
+        ("Monty dependency manifest", core / "harness-python/monty.cdx.json", notices / "monty.cdx.json"),
+        ("Monty license", Path(__file__).resolve().parents[1] / "neverd-harness/runtime/Monty-LICENSE.txt",
+         notices / "Monty-LICENSE.txt"),
     ]
 
 
@@ -372,14 +380,14 @@ def main() -> None:
         parser.error("--qt-platform-plugin must be a regular Mach-O plugin")
     source = Path(__file__).resolve().parent
     macos, frameworks, resources = (bundle / "Contents" / name for name in ("MacOS", "Frameworks", "Resources"))
-    agent = agent_inputs(args.build_dir, bundle)
+    harness = harness_inputs(args.build_dir, bundle)
     for directory in (macos, frameworks, resources):
         directory.mkdir(parents=True)
     inputs = [("neverd-qt", workbench_input(args.build_dir), macos / "NeverD")]
     inputs.extend((name, args.build_dir / "bin" / name, macos / name)
                   for name in ENGINE_HOSTS)
     inputs.append(("libneverd.dylib", args.engine, frameworks / "libneverd.dylib"))
-    inputs.extend(agent)
+    inputs.extend(harness)
     for name, origin, copied in inputs:
         copied.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(origin, copied)
@@ -417,8 +425,8 @@ def main() -> None:
     # Qt 6.8 does not support -no-codesign. Any deployment-time signatures
     # are regenerated after dependency repairs by the signing steps below.
     executables = [macos / host for host in ENGINE_HOSTS]
-    if agent:
-        executables.append(macos / "neverd-agent")
+    if harness:
+        executables.append(macos / "neverd-harness")
     run(args.qt_dir / "bin/macdeployqt", bundle,
         *("-executable=" + str(executable) for executable in executables), "-libpath=" + str(args.qt_dir / "lib"),
         "-libpath=" + str(frameworks))

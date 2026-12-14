@@ -40,7 +40,7 @@ public:
   explicit PluginServices(Session &Session);
   ~PluginServices() override;
   PluginJobs &jobs() { return Jobs; }
-  void restorePlugins(const QString &BundledAgentManifest = {});
+  void restorePlugins(const QString &BundledHarnessManifest = {});
   QList<PluginInstallation> pluginInstallations() const;
   bool installPlugin(const QString &Path, QString &Error);
   bool setPluginEnabled(const QString &Id, bool Enabled, QString &Error);

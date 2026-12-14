@@ -6,10 +6,10 @@
 
 > このページは[英語版ガイド](../tools-layer.md)の要約です。アーキテクチャ、登録と呼び出しのルール、操作の記録、ヘッドレスのプロトコル、検証コマンドを掲載しています。継続、キャンセル、シャットダウンの詳細な動作は英語版ガイドを参照してください。
 
-`neverd_tools` は、NPH の上に置かれた C++20 のライブラリです。ツールの検出、利用側のステップの固定、正確なアクション登録の呼び出し、操作記録の保持、明示的な後続呼び出しのルーティングを行います。Qt、Agent、モデルクライアント、解析エンジンには依存せず、実行可能な利用側は `neverd-plugin-host tools` です。
+`neverd_tools` は、NPH の上に置かれた C++20 のライブラリです。ツールの検出、利用側のステップの固定、正確なアクション登録の呼び出し、操作記録の保持、明示的な後続呼び出しのルーティングを行います。Qt、Agent、モデルクライアント、解析エンジンには依存せず、`neverd-plugin-host tools` と `neverd-harness` がレジストリを利用します。
 
 ```text
-headless JSON-lines caller / future GUI, Agent or MCP consumer
+headless JSON-lines caller / NeverD Harness
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations

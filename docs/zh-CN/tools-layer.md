@@ -6,10 +6,10 @@
 
 > 本页是[英文指南](../tools-layer.md)的精简版，保留架构、注册与调用规则、操作记录、无界面协议和验证命令；续接调用、取消和关闭的详细语义请见英文指南。
 
-`neverd_tools` 是位于 NPH 之上的 C++20 库。它发现工具、冻结使用方的步骤、调用精确的动作注册、保留操作记录，并路由显式的后续调用。它不依赖 Qt、Agent、模型客户端或分析引擎，其可执行的使用方是 `neverd-plugin-host tools`。
+`neverd_tools` 是位于 NPH 之上的 C++20 库。它发现工具、冻结使用方的步骤、调用精确的动作注册、保留操作记录，并路由显式的后续调用。它不依赖 Qt、Agent、模型客户端或分析引擎。`neverd-plugin-host tools` 和 `neverd-harness` 都使用该注册表。
 
 ```text
-headless JSON-lines caller / future GUI, Agent or MCP consumer
+headless JSON-lines caller / NeverD Harness
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations

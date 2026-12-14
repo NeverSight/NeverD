@@ -16,8 +16,8 @@ def system_layout(archive, root):
     product = opt / "neverd"
     (opt / archive.name.removesuffix(".tar.xz")).rename(product)
     commands = ["neverd", "neverd-qt", "neverd-mcp"]
-    if (product / "bin/neverd-agent-qt").is_file():
-        commands.extend(["neverd-agent", "neverd-agent-qt"])
+    if (product / "bin/neverd-harness-qt").is_file():
+        commands.extend(["neverd-harness", "neverd-harness-qt"])
     public_files = [Path("bin") / command for command in commands]
     for desktop in (product / "share/applications").glob("neverd-*.desktop"):
         name = desktop.stem

@@ -6,10 +6,10 @@
 
 > Diese Seite fasst den [englischen Leitfaden](../tools-layer.md) zusammen. Sie enthält die Architektur, die Regeln für Registrierung und Aufruf, das Vorgangsprotokoll, das Protokoll für den Betrieb ohne Oberfläche und die Prüfbefehle; die ausführliche Semantik von Fortsetzungen, Abbruch und Beenden steht im englischen Leitfaden.
 
-`neverd_tools` ist eine C++20-Bibliothek oberhalb von NPH. Sie erkennt Tools, friert einen Verbraucherschritt ein, ruft exakte Aktionsregistrierungen auf, behält Vorgangsprotokolle und leitet ausdrückliche Folgeaufrufe weiter. Sie hängt weder von Qt noch von einem Agent, einem Modell-Client oder der Analyse-Engine ab, und ihr ausführbarer Verbraucher ist `neverd-plugin-host tools`.
+`neverd_tools` ist eine C++20-Bibliothek oberhalb von NPH. Sie erkennt Tools, friert einen Verbraucherschritt ein, ruft exakte Aktionsregistrierungen auf, behält Vorgangsprotokolle und leitet ausdrückliche Folgeaufrufe weiter. Sie hängt weder von Qt noch von einem Agent, einem Modell-Client oder der Analyse-Engine ab, und die Programme `neverd-plugin-host tools` und `neverd-harness` nutzen die Registrierung.
 
 ```text
-headless JSON-lines caller / future GUI, Agent or MCP consumer
+headless JSON-lines caller / NeverD Harness
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations

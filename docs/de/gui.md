@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | Verwendung | Befehlszeile | Qt-Anwendung |
 | --- | --- | --- |
 | Eine Binärdatei analysieren | `neverd` | `neverd-qt` |
-| Mit Agent-Projekten arbeiten | `neverd-agent` | `neverd-agent-qt` |
+| Mit Harness-Projekten arbeiten | `neverd-harness` | `neverd-harness-qt` |
 
-Unter Windows erhält jeder Name die Endung `.exe`. Öffnen Sie unter macOS `bin/neverd-qt.app` oder `bin/neverd-agent-qt.app` im Build-Verzeichnis; die paketierten `NeverD.app` und `NeverD Agent.app` tragen ihren Worker im Bundle und behalten die beiden CLI-Befehle in `bin/`. Für Windows gibt es ein ZIP, für Linux ein tar.xz-Archiv; Debian und Ubuntu erhalten zusätzlich ein optionales `.deb`, Arch Linux ein natives `.pkg.tar.zst`. Führen Sie unter Linux `build-gui/bin/neverd-qt FILE` aus oder nutzen Sie den installierten Desktop-Eintrag.
+Unter Windows erhält jeder Name die Endung `.exe`. Öffnen Sie unter macOS `bin/neverd-qt.app` oder `bin/neverd-harness-qt.app` im Build-Verzeichnis; die paketierten `NeverD.app` und `NeverD Harness.app` tragen ihren Worker im Bundle und behalten die beiden CLI-Befehle in `bin/`. Für Windows gibt es ein ZIP, für Linux ein tar.xz-Archiv; Debian und Ubuntu erhalten zusätzlich ein optionales `.deb`, Arch Linux ein natives `.pkg.tar.zst`. Führen Sie unter Linux `build-gui/bin/neverd-qt FILE` aus oder nutzen Sie den installierten Desktop-Eintrag.
 
 Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql mit SQLite-Treiber, Concurrent und LinguistTools sowie die Header GuiPrivate und WidgetsPrivate) und für Tests und den MCP-Adapter Python 3.10+. Die erste Konfiguration lädt nlohmann/json 3.11.3 und KDDockWidgets 2.4.1 gegen fest vorgegebene SHA-256-Prüfsummen herunter. Die Desktop-CI pinnt Qt 6.12.0; die erforderlichen Sicherheitspatches stehen im [Paketierungsleitfaden](../../tools/neverd-qt/PACKAGING.md#qt-baseline), und ausgeliefert wird genau der Qt-Build, mit dem die privaten Header kompiliert wurden. Setzen Sie unter Windows `NEVERD_ENGINE_LIBRARY` auf die Laufzeit-DLL und `NEVERD_ENGINE_IMPLIB` auf die zugehörige Importbibliothek `.lib`. Der Worker allein lässt sich ohne Qt mit `NEVERD_BUILD_WORKER=ON` oder durch eigenständiges Konfigurieren von `tools/neverd-worker` bauen.
 

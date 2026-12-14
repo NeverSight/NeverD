@@ -25,6 +25,7 @@
 #include <vector>
 
 namespace neverd::binmcp {
+using binary_tools::member;
 namespace {
 /// How long requests must pause before idle analysis starts, so that a
 /// client's burst of reads does not queue behind it.

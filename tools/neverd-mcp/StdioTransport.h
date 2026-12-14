@@ -17,8 +17,12 @@
 #include <functional>
 #include <string_view>
 
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 class Backend;
+}
+
+namespace neverd::binmcp {
+using binary_tools::Backend;
 class Server;
 
 /// Reads at most \p Size bytes into \p Into; 0 at the end of the input.

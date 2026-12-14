@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | Usage | Ligne de commande | Application Qt |
 | --- | --- | --- |
 | Analyser un binaire | `neverd` | `neverd-qt` |
-| Travailler avec des projets Agent | `neverd-agent` | `neverd-agent-qt` |
+| Travailler avec des projets Harness | `neverd-harness` | `neverd-harness-qt` |
 
-Sous Windows, chaque nom prend l’extension `.exe`. Sous macOS, ouvrez `bin/neverd-qt.app` ou `bin/neverd-agent-qt.app` dans le répertoire de compilation ; les `NeverD.app` et `NeverD Agent.app` empaquetés embarquent leur worker dans le bundle et gardent les deux commandes CLI dans `bin/`. Windows est livré avec une archive ZIP et Linux avec une archive tar.xz ; Debian et Ubuntu disposent aussi d’un `.deb` facultatif, et Arch Linux d’un `.pkg.tar.zst` natif. Sous Linux, exécutez `build-gui/bin/neverd-qt FILE` ou utilisez l’entrée de bureau installée.
+Sous Windows, chaque nom prend l’extension `.exe`. Sous macOS, ouvrez `bin/neverd-qt.app` ou `bin/neverd-harness-qt.app` dans le répertoire de compilation ; les `NeverD.app` et `NeverD Harness.app` empaquetés embarquent leur worker dans le bundle et gardent les deux commandes CLI dans `bin/`. Windows est livré avec une archive ZIP et Linux avec une archive tar.xz ; Debian et Ubuntu disposent aussi d’un `.deb` facultatif, et Arch Linux d’un `.pkg.tar.zst` natif. Sous Linux, exécutez `build-gui/bin/neverd-qt FILE` ou utilisez l’entrée de bureau installée.
 
 La compilation exige C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql avec son pilote SQLite, Concurrent et LinguistTools, plus les en-têtes GuiPrivate et WidgetsPrivate) et Python 3.10+ pour les tests et l’adaptateur MCP. La première configuration télécharge nlohmann/json 3.11.3 et KDDockWidgets 2.4.1 en vérifiant des empreintes SHA-256 figées. La CI de bureau épingle Qt 6.12.0 ; consultez le [guide d’empaquetage](../../tools/neverd-qt/PACKAGING.md#qt-baseline) pour les correctifs de sécurité requis, et livrez le build Qt exact qui a servi à compiler les en-têtes privés. Sous Windows, définissez `NEVERD_ENGINE_LIBRARY` sur la DLL d’exécution et `NEVERD_ENGINE_IMPLIB` sur sa bibliothèque d’import `.lib`. Le worker seul se compile sans Qt avec `NEVERD_BUILD_WORKER=ON` ou en configurant `tools/neverd-worker` de façon autonome.
 

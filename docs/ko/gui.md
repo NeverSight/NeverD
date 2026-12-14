@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | 용도 | 명령줄 | Qt 애플리케이션 |
 | --- | --- | --- |
 | 바이너리 분석 | `neverd` | `neverd-qt` |
-| Agent 프로젝트 작업 | `neverd-agent` | `neverd-agent-qt` |
+| Harness 프로젝트 작업 | `neverd-harness` | `neverd-harness-qt` |
 
-Windows에서는 각 이름에 `.exe`가 붙습니다. macOS에서는 빌드 디렉터리의 `bin/neverd-qt.app` 또는 `bin/neverd-agent-qt.app`을 엽니다. 패키징된 `NeverD.app`과 `NeverD Agent.app`은 워커를 번들 안에 담고 CLI 명령 두 개는 `bin/`에 둡니다. Windows용으로는 ZIP, Linux용으로는 tar.xz 아카이브를 제공하며, Debian과 Ubuntu용 선택 사항인 `.deb`, Arch Linux용 네이티브 `.pkg.tar.zst`도 있습니다. Linux에서는 `build-gui/bin/neverd-qt FILE`을 실행하거나 설치된 데스크톱 항목을 사용합니다.
+Windows에서는 각 이름에 `.exe`가 붙습니다. macOS에서는 빌드 디렉터리의 `bin/neverd-qt.app` 또는 `bin/neverd-harness-qt.app`을 엽니다. 패키징된 `NeverD.app`과 `NeverD Harness.app`은 워커를 번들 안에 담고 CLI 명령 두 개는 `bin/`에 둡니다. Windows용으로는 ZIP, Linux용으로는 tar.xz 아카이브를 제공하며, Debian과 Ubuntu용 선택 사항인 `.deb`, Arch Linux용 네이티브 `.pkg.tar.zst`도 있습니다. Linux에서는 `build-gui/bin/neverd-qt FILE`을 실행하거나 설치된 데스크톱 항목을 사용합니다.
 
 빌드에는 C++20, CMake 3.24 이상, Qt 6.12 이상(Core, Gui, Widgets, Network, Svg, SQLite 드라이버가 포함된 Sql, Concurrent, LinguistTools, 그리고 GuiPrivate와 WidgetsPrivate 헤더)이 필요하고, 테스트와 MCP 어댑터에는 Python 3.10 이상도 필요합니다. 처음 구성할 때 고정된 SHA-256 다이제스트에 맞춰 nlohmann/json 3.11.3과 KDDockWidgets 2.4.1을 내려받습니다. 데스크톱 CI는 Qt 6.12.0으로 고정되어 있습니다. 필요한 보안 패치는 [패키징 가이드](../../tools/neverd-qt/PACKAGING.md#qt-baseline)를 참고하고, 배포물에는 비공개 헤더를 컴파일할 때 쓴 바로 그 Qt 빌드를 포함하세요. Windows에서는 `NEVERD_ENGINE_LIBRARY`를 런타임 DLL로, `NEVERD_ENGINE_IMPLIB`를 그 임포트 `.lib`로 설정합니다. 워커만 Qt 없이 빌드할 수도 있으며, `NEVERD_BUILD_WORKER=ON`을 쓰거나 `tools/neverd-worker`를 단독으로 구성합니다.
 

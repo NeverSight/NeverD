@@ -1,0 +1,138 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import NeverD.Harness
+
+TextEdit {
+    id: view
+    property string source: ""
+    property bool markdown: true
+    property bool streaming: false
+    property bool ready: false
+    signal linkRequested(string link)
+    property bool canReference: false
+    property bool canAskSide: false
+    signal referenceRequested(string text)
+    signal sideQuestionRequested(string text)
+    readOnly: true
+    selectByMouse: true
+    persistentSelection: true
+    wrapMode: TextEdit.Wrap
+    color: Theme.text
+    selectedTextColor: Theme.selectionText
+    selectionColor: Theme.selection
+    readonly property real codePointSize: Theme.codePointSize
+    font.pointSize: markdown ? Theme.bodyPointSize : codePointSize
+    font.hintingPreference: Font.PreferNoHinting
+    textFormat: TextEdit.RichText
+    Accessible.role: Accessible.StaticText
+    function layoutPanels() {
+        if (ready) panels.model = renderer.codePanels()
+    }
+    function refresh() {
+        const first = selectionStart
+        const last = selectionEnd
+        renderer.render(source, markdown, Theme.text, Theme.code, Theme.link, Theme.border, view.font, codePointSize)
+        Qt.callLater(view.layoutPanels)
+        if (last > first) select(Math.min(first, length), Math.min(last, length))
+    }
+    function schedule() {
+        if (!ready) return
+        if (streaming) {
+            if (!renderTimer.running) renderTimer.start()
+        } else {
+            renderTimer.stop()
+            refresh()
+        }
+    }
+    function copyMessage() { renderer.copySource() }
+    onSourceChanged: schedule()
+    onFontChanged: schedule()
+    onCodePointSizeChanged: schedule()
+    onWidthChanged: if (ready) Qt.callLater(view.layoutPanels)
+    onContentHeightChanged: if (ready) Qt.callLater(view.layoutPanels)
+    onMarkdownChanged: schedule()
+    onStreamingChanged: schedule()
+    Component.onCompleted: { ready = true; refresh() }
+    onLinkActivated: link => linkRequested(link)
+    MarkdownDocument { id: renderer; document: view.textDocument }
+    Repeater {
+        id: panels
+        delegate: Item {
+            id: panel
+            required property var modelData
+            x: modelData.bounds.x
+            y: modelData.bounds.y + 3
+            width: modelData.bounds.width
+            height: Math.max(0, modelData.bounds.height - 6)
+            z: -1
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radius
+                color: Theme.code
+                border.width: 1
+                border.color: Theme.softLine
+            }
+            Label {
+                anchors.left: parent.left
+                anchors.leftMargin: 14
+                anchors.right: parent.right
+                anchors.rightMargin: 42
+                height: panel.modelData.headerHeight
+                textFormat: Text.PlainText
+                text: panel.modelData.language
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+                font.family: "JetBrains Mono NL"
+                font.pointSize: Theme.smallPointSize
+                color: Theme.secondary
+            }
+            Rectangle {
+                y: panel.modelData.headerHeight
+                width: parent.width
+                height: 1
+                color: Theme.softLine
+            }
+        }
+    }
+    // Only the button sits above the editor so dragging over code still
+    // selects text and the normal context menu remains available.
+    Repeater {
+        model: panels.model
+        delegate: ActionButton {
+            id: copyCode
+            required property var modelData
+            x: view.LayoutMirroring.enabled ? 6 : view.width - width - 6
+            y: modelData.bounds.y + 3 + (modelData.headerHeight - height) / 2
+            width: 30
+            height: 28
+            z: 1
+            glyph: copied.running ? "check" : "copy"
+            hint: qsTr("Copy code block")
+            onClicked: {
+                renderer.copyCodeAt(modelData.position)
+                copied.restart()
+            }
+            Timer { id: copied; interval: 1400 }
+        }
+    }
+    Timer { id: renderTimer; interval: 100; onTriggered: view.refresh() }
+    Connections { target: Theme; function onModeChanged() { Qt.callLater(view.refresh) } }
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        onClicked: mouse => {
+            messageMenu.codePosition = view.positionAt(mouse.x, mouse.y)
+            messageMenu.popup()
+        }
+    }
+    ThemedMenu {
+        id: messageMenu
+        property int codePosition: 0
+        ThemedMenuItem { text: qsTr("Copy selected text"); enabled: view.selectedText.length > 0; onTriggered: view.copy() }
+        ThemedMenuItem { text: qsTr("Copy code block"); enabled: renderer.hasCodeAt(messageMenu.codePosition); onTriggered: renderer.copyCodeAt(messageMenu.codePosition) }
+        ThemedMenuItem { text: qsTr("Copy original text"); onTriggered: view.copyMessage() }
+        ThemedSeparator { visible: view.canReference || view.canAskSide }
+        ThemedMenuItem { visible: view.canReference; text: qsTr("Attach as reference"); enabled: view.selectedText.length > 0; onTriggered: view.referenceRequested(view.selectedText.replace(/\u2029/g, "\n")) }
+        ThemedMenuItem { visible: view.canAskSide; text: qsTr("Follow up in side chat"); enabled: view.selectedText.length > 0; onTriggered: view.sideQuestionRequested(view.selectedText.replace(/\u2029/g, "\n")) }
+    }
+}

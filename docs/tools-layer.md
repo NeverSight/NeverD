@@ -4,9 +4,9 @@
 
 `neverd_tools` is an implemented C++20 library above NPH. It discovers tools,
 freezes a consumer step, invokes exact action registrations, retains operation
-records and routes explicit follow-up calls. It does not depend on Qt, an Agent,
-a model client or the analysis engine. The executable consumer is
-`neverd-plugin-host tools`.
+records and routes explicit follow-up calls. It does not depend on Qt, an agent,
+a model client or the analysis engine. `neverd-plugin-host tools` and
+`neverd-harness` consume the registry.
 
 Its process actions also use NPH's [versioned services and owned events](plugin-host.md#services-and-events).
 The same manifest declarations and Python helper calls work in the ordinary CLI
@@ -14,7 +14,7 @@ and GUI. Event frames can interleave with command receipts; the shared helper
 demultiplexes them without replacing Tools' operation ledger or command adapter.
 
 ```text
-headless JSON-lines caller / future GUI, Agent or MCP consumer
+headless JSON-lines caller / NeverD Harness
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations
@@ -51,6 +51,12 @@ saved intent, activation and cleanup diagnostics use NPH installation snapshots.
 | External provider | Optional tools.json catalog referencing ordinary manifest actions; structured data and declared command extensions |
 | Project adapter | CLI reads through the existing worker; explicitly enabled rename commands use the existing revision/journal implementation |
 | Future consumers | The same library can be embedded in GUI or exposed through an Agent/MCP adapter |
+
+Agent's analysis actions use the native read-only worker. The worker and the
+external MCP server use the same binary query definitions and dispatch in
+`tools/common/binary`. Tool discovery in the Agent selects which registered
+definitions the model sees after `resolve` and uses the same exact action
+registration for invocation.
 
 The GUI task pane does not yet discover Tools catalogs or provide a Tools
 manager. Agent/model clients, prompt construction, model authorization UI and

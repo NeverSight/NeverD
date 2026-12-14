@@ -1,0 +1,170 @@
+//===- HarnessLoop.h - Stateful model and tool loop ---------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Independent agent context with shared token accounting and NPH dispatch.
+//===----------------------------------------------------------------------===//
+#ifndef NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
+#define NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
+#include "ContextUsage.h"
+#include "EvidenceReview.h"
+#include "NphTools.h"
+#include "models/ModelClient.h"
+#include "project/ResearchPlan.h"
+
+#include <QByteArray>
+#include <QMap>
+#include <QPair>
+#include <QSet>
+#include <QStringList>
+#include <memory>
+
+namespace neverd::harness {
+class AnswerSchema;
+struct RunBudget {
+  int Steps = 0, Active = 0;
+  // Ordinary conversations account for usage without a cumulative ceiling.
+  // Only an explicitly configured goal supplies a positive token limit.
+  qint64 TokenLimit = 0, Tokens = 0, Reserved = 0;
+  bool Estimated = false, LimitReached = false;
+};
+class HarnessLoop final : public QObject {
+  Q_OBJECT
+public:
+  HarnessLoop(QString projectId, QString id, ModelProfile profile, QString key,
+            std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
+  void start(QString system, QString prompt, QString sessionPath);
+  void cancel();
+  bool steer(const QString &inputId, const QString &text);
+  NphTools &tools() { return Tools; }
+  QString id() const { return Id; }
+  QString requestText() const { return Prompt; }
+  QString status() const { return Status; }
+  QString activity() const { return Activity; }
+  int steps() const { return Steps; }
+  bool running() const { return Running; }
+  QJsonObject forkContext(const QString &visibleAnswer) const;
+  QVariantMap contextUsage() const {
+    return Usage.toJson(Profile).toVariantMap();
+  }
+  // A failed audit write stops before the next model request/tool effect.
+  std::function<bool(const QJsonObject &, QString &)> Audit;
+  std::shared_ptr<const AnswerSchema> OutputSchema;
+  bool ReviewAllGaps = false;
+  std::function<QJsonObject(const QString &)> ReadResultEvidence;
+  std::function<QJsonArray()> DecompilationRepresentations;
+  QString submitResult(const plugin::Json &result, QJsonObject &response);
+  QJsonObject submittedResult() const { return SubmittedResult; }
+  QString reviewError() const {
+    return SubmittedResult.value("review_error").toString();
+  }
+  bool updateInvestigation(const QJsonObject &changes, QString &error);
+  void recordPlan(const QJsonObject &plan);
+  QString resolveEvidence(const QString &reference, QString &error) const;
+  bool hasScriptResult(const QString &name) const {
+    return SavedScripts.contains(name);
+  }
+  QJsonObject investigation() const { return Notes.snapshot(); }
+  QJsonArray evidenceIds() const {
+    return QJsonArray::fromStringList(ObservedEvidence.values());
+  }
+signals:
+  void changed();
+  void textDelta(const QString &text);
+  void steeringApplied(const QString &inputId);
+  void finished(const QString &text, const QString &error, bool cancelled);
+
+private:
+  void next();
+  QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
+                     const QJsonArray &current) const;
+  bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
+  void settleRequest(const ModelTurn &turn);
+  void beginCompaction(bool forReplay);
+  void keepHistory(const QString &reason);
+  void compactNext();
+  void sendCheckpoint(ModelProfile profile, const QString &system,
+                      const QJsonArray &input, const QJsonArray &tools);
+  void acceptCompaction(const ModelTurn &turn);
+  bool persist(const QString &answer, const QJsonArray &items, QString &error);
+  QJsonObject contextSnapshot(const QString &answer,
+                              const QJsonArray &items) const;
+  void describeResearchTools();
+  void describeDecompilationRepresentations();
+  void recordOperation(const ModelToolCall &call);
+  void invokeNext();
+  void finishText(const QString &text);
+  void finishModelFailure(const QString &text, const QString &error);
+  void deliverSubmission();
+  QJsonArray withInvestigation(QJsonArray history) const;
+  QString requestInstructions() const;
+  bool applySteering();
+  void complete(QString text, QString error = {});
+  bool audit(QJsonObject event);
+  QString Id, Key, System, Prompt, SessionPath, Status, Activity, Answer;
+  ModelProfile Profile;
+  std::shared_ptr<RunBudget> Budget;
+  ModelClient Client;
+  QString StreamedText;
+  NphTools Tools;
+  QJsonArray PastGroups, History, Current, VisibleTools;
+  QList<ModelToolCall> Calls;
+  QList<QJsonObject> Results;
+  QSet<qsizetype> FinishedCalls;
+  qsizetype NextCall = 0;
+  int InFlightCalls = 0;
+  bool SerialCallActive = false;
+  QList<QPair<QString, QString>> PendingSteers;
+  ContextUsage Usage;
+  QString Checkpoint, CompactSource, CompactSummary;
+  QString CompactRetryReason;
+  QJsonArray RetainedGroups, RetainedCurrent;
+  QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
+  qsizetype CompactOffset = 0, CompactEnd = 0;
+  qsizetype CompactRetryLimit = 0;
+  bool CompactOutputLimited = false;
+  qint64 CompactBeforeEstimate = 0;
+  qint64 RequestReservation = 0, RequestEstimate = 0;
+  int Steps = 0, CompactRequests = 0;
+  // One direction in this loop only. Shared goal accounting is independent.
+  qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
+  bool ReplayCheckpoint = false, ReplayDeclined = false;
+  struct ScriptProgress {
+    int Calls = 0, Failures = 0, Timeouts = 0;
+    qint64 Milliseconds = 0;
+    QMap<QString, QString> Unused;
+    bool FailedCheck = false;
+  } Scripts;
+  // Aliases live as long as the loop, including across context checkpoints.
+  QMap<QString, QString> SavedScripts;
+  bool Running = false, Cancelling = false, Completing = false;
+  bool RequestSent = false;
+  bool RequestedAnswerCorrection = false;
+  bool RequestedArgumentCorrection = false;
+  bool PendingSubmissionRepair = false, DeferredForRepair = false;
+  // A review only applies until the next distinct successful operation.
+  // Call IDs and plan edits do not identify work.
+  QSet<QByteArray> CompletedCalls;
+  struct SubmissionReview {
+    QString Reason;
+    bool Reminded = false;
+  } PendingReview;
+  QStringList PendingWork, BlockedWork;
+  InvestigationNotes Notes;
+  EvidenceReview Review;
+  QSet<QString> ObservedEvidence;
+  struct ReviewCheckpoint {
+    QJsonObject Receipt;
+    QString Answer;
+    QStringList EvidenceIds;
+    QJsonArray Findings;
+    bool RequestedBindingRepair = false;
+  };
+  ReviewCheckpoint Candidate;
+  QJsonObject SubmittedResult;
+  QString SubmittedAnswer;
+};
+} // namespace neverd::harness
+#endif // NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H

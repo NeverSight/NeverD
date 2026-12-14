@@ -156,6 +156,17 @@ int cancellationRequested(void *context) {
   return probe && probe();
 }
 
+std::string hexBytes(const unsigned char *bytes, std::size_t count) {
+  constexpr char digits[] = "0123456789abcdef";
+  std::string text;
+  text.reserve(count * 2);
+  for (std::size_t i = 0; i < count; ++i) {
+    text += digits[bytes[i] >> 4];
+    text += digits[bytes[i] & 15];
+  }
+  return text;
+}
+
 std::vector<unsigned char> sectionBytes(const std::string &hex) {
   if (hex.empty() || hex.size() % 2 || hex.size() / 2 > MaxAnalysisSectionBytes)
     throw Error("invalid_request", "Invalid analysis section byte count");
@@ -6531,6 +6542,15 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     ::neverd::limits::worker::
                         kEngineExecuteImplFunctionsSortSortStringFieldMax);
     const bool descending = p.value("descending", false);
+    constexpr auto MaxSize = std::numeric_limits<std::size_t>::max();
+    const auto minSize = sizeField(p, "min_size", 0, MaxSize);
+    const auto maxSize = sizeField(p, "max_size", MaxSize, MaxSize);
+    const auto category = stringField(p, "category");
+    if (minSize > maxSize)
+      throw Error("invalid_request", "Minimum function size exceeds maximum");
+    if (!category.empty() && category != "regular" && category != "library" &&
+        category != "thunk" && category != "exported")
+      throw Error("invalid_request", "Unknown function category");
     if (p.contains("from") && sort != "address")
       throw Error("invalid_request",
                   "Function navigation requires address order");
@@ -6593,11 +6613,25 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     key += '\0';
     key += descending ? 'd' : 'a';
     key += '\0';
+    key += category + ':' + std::to_string(minSize) + ':' +
+           std::to_string(maxSize);
+    key += '\0';
     key += std::to_string(listingView.generation());
     if (key != functionOrderKey_) {
       functionOrder_.clear();
       for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto &row = rows[i];
+        const auto size = row.value("size", std::uint64_t{0});
+        if (size < minSize || size > maxSize)
+          continue;
+        if (!category.empty()) {
+          const bool accepted =
+              category == "regular"
+                  ? !row.value("library", false) && !row.value("thunk", false)
+                  : row.value(category, false);
+          if (!accepted)
+            continue;
+        }
         // The filter matches the name, the engine's name, the name as it
         // reads demangled or the address.
         const auto matches = [&](const char *field) {
@@ -7085,6 +7119,71 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       throw Error("local_types_failed", error());
     return Json{{"language", options.value("language", "c")},
                 {"source", reply}};
+  }
+  if (operation == "file_bytes") {
+    const auto offset = parseAddress(stringField(p, "file_offset"));
+    const auto size = sizeField(
+        p, "size",
+        ::neverd::limits::worker::
+            kEngineExecuteImplBytesSizeSizeSizeFieldDefault,
+        ::neverd::limits::worker::kEngineExecuteImplBytesSizeSizeSizeFieldMax);
+    if (!size || offset > loadedSize_)
+      throw Error(
+          "invalid_request",
+          "Size must be positive and the file offset must be within the input");
+    const auto path = utf8Path(ownedString(neverd_session_file_path(session_)));
+    const auto checkInput = [&] {
+      std::error_code ec;
+      if (fs::file_size(path, ec) != loadedSize_ || ec ||
+          fs::last_write_time(path, ec) != loadedTime_ || ec)
+        throw Error("input_changed", "The original input changed; reopen it");
+    };
+    checkInput();
+    std::ifstream input(path, std::ios::binary);
+    const auto count = std::min<std::uintmax_t>(size, loadedSize_ - offset);
+    std::vector<unsigned char> buffer(count);
+    if (!input.seekg(static_cast<std::streamoff>(offset)) ||
+        (count && !input.read(reinterpret_cast<char *>(buffer.data()),
+                              static_cast<std::streamsize>(count))))
+      throw Error("read_failed",
+                  "Cannot read the requested original-file range");
+    checkInput();
+    const auto end = offset + count;
+    return {{"file_offset", hexAddress(offset)},
+            {"file_size", hexAddress(loadedSize_)},
+            {"requested_size", size},
+            {"bytes_read", count},
+            {"encoding", "hex"},
+            {"data", hexBytes(buffer.data(), buffer.size())},
+            {"eof", end == loadedSize_},
+            {"next_file_offset",
+             end < loadedSize_ ? Json(hexAddress(end)) : Json(nullptr)}};
+  }
+  if (operation == "binary_layout") {
+    const auto view = stringField(p, "view");
+    SessionJsonFunction query = nullptr;
+    if (view == "headers")
+      query = headersFunction();
+    else if (view == "sections")
+      query = neverd_sections_json;
+    else if (view == "segments")
+      query = neverd_segments_json;
+    else if (view == "exports")
+      query = neverd_exports_json;
+    else if (view == "relocations")
+      query = engineSymbol<SessionJsonFunction>("neverd_relocs_json");
+    else
+      throw Error("invalid_request", "Unknown binary layout view");
+    if (!query)
+      throw Error("unsupported",
+                  "The loaded engine does not expose this layout view");
+    auto data = backendJson(query(session_), true);
+    if (view == "headers")
+      return {{"view", view}, {"headers", std::move(data)}};
+    auto result =
+        page(data, p, {"name", "segment", "type", "symbol", "module"});
+    result["view"] = view;
+    return result;
   }
   if (operation == "strings")
     return listing().strings(p);
@@ -7910,12 +8009,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     std::vector<unsigned char> buffer(size);
     const int count = neverd_read_bytes(session_, address, buffer.data(),
                                         static_cast<int>(size));
-    std::string data;
-    constexpr char digits[] = "0123456789abcdef";
-    for (int i = 0; i < count; ++i) {
-      data += digits[buffer[i] >> 4];
-      data += digits[buffer[i] & 15];
-    }
+    const auto data =
+        hexBytes(buffer.data(), count > 0 ? std::size_t(count) : 0);
     // The bytes as text in an encoding, one cell per byte, for a hex view.
     Json cells;
     if (p.contains("text_encoding")) {

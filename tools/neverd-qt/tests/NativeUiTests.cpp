@@ -126,7 +126,7 @@ QString prepareInspector(const QString &dir, const QString &id) {
   return path;
 }
 
-#ifdef TEST_AGENT_UI
+#ifdef TEST_HARNESS_UI
 class ModelServer final : public QObject {
 public:
   ModelServer() {
@@ -265,14 +265,14 @@ private slots:
     QVERIFY(jobs.catalog().component("fixture.two"));
   }
 
-#ifdef TEST_AGENT_UI
-  void bundledAgentDefaultsOnAndPreservesSavedDisablement() {
-    const ScopedTestSettings settingsDirectory("BundledAgent");
+#ifdef TEST_HARNESS_UI
+  void bundledHarnessDefaultsOnAndPreservesSavedDisablement() {
+    const ScopedTestSettings settingsDirectory("BundledHarness");
     QVERIFY(settingsDirectory.isValid());
-    constexpr auto id = "neverd.agent-ui";
-    constexpr auto pathKey = "guiPlugins/installed/neverd.agent-ui";
-    constexpr auto enabledKey = "guiPlugins/enabled/neverd.agent-ui";
-    const auto manifest = QStringLiteral(TEST_AGENT_UI);
+    constexpr auto id = "neverd.harness-ui";
+    constexpr auto pathKey = "guiPlugins/installed/neverd.harness-ui";
+    constexpr auto enabledKey = "guiPlugins/enabled/neverd.harness-ui";
+    const auto manifest = QStringLiteral(TEST_HARNESS_UI);
     const auto oldManifest = settingsDirectory.filePath("old/plugin.json");
 
     const auto check = [&](bool expectedEnabled, bool toggleEnabled) {
@@ -289,7 +289,7 @@ private slots:
       QCOMPARE(agent.Path, manifest);
       QVERIFY(agent.Bundled);
       QCOMPARE(agent.Enabled, expectedEnabled);
-      QCOMPARE(bool(window.findChild<QAbstractButton *>("NeverDAgentLauncher")),
+      QCOMPARE(bool(window.findChild<QAbstractButton *>("NeverDHarnessLauncher")),
                expectedEnabled);
 
       PluginManagerDialog manager(services);
@@ -305,7 +305,7 @@ private slots:
         QVERIFY(toggle && toggle->isEnabled());
         toggle->click();
         QTRY_COMPARE(
-            bool(window.findChild<QAbstractButton *>("NeverDAgentLauncher")),
+            bool(window.findChild<QAbstractButton *>("NeverDHarnessLauncher")),
             !expectedEnabled);
         QCOMPARE(QSettings().value(enabledKey, true).toBool(),
                  !expectedEnabled);
@@ -314,6 +314,13 @@ private slots:
 
     check(true, false);
     QVERIFY(!QSettings().contains(pathKey));
+    QSettings().setValue("guiPlugins/enabled/neverd.agent-ui", false);
+    QSettings().setValue("guiPlugins/neverd.agent-ui/launcherVisible", false);
+    check(false, false);
+    QVERIFY(!QSettings()
+                 .value("guiPlugins/neverd.harness-ui/launcherVisible", true)
+                 .toBool());
+    QSettings().setValue("guiPlugins/neverd.harness-ui/launcherVisible", true);
     QSettings().setValue(pathKey, oldManifest);
     QSettings().setValue(enabledKey, true);
     check(true, true);
@@ -323,11 +330,11 @@ private slots:
   }
 
   void agentVisibilityIsExplicitAndRestorable() {
-    const ScopedTestSettings settings("AgentVisibility");
+    const ScopedTestSettings settings("HarnessVisibility");
     QVERIFY(settings.isValid());
-    constexpr auto id = "neverd.agent-ui";
-    constexpr auto hintId = "NeverDAgentLauncherHint";
-    const auto manifest = QStringLiteral(TEST_AGENT_UI);
+    constexpr auto id = "neverd.harness-ui";
+    constexpr auto hintId = "NeverDHarnessLauncherHint";
+    const auto manifest = QStringLiteral(TEST_HARNESS_UI);
     const auto action = [](const QList<QAction *> &actions, const char *name) {
       for (auto *entry : actions)
         if (entry->objectName() == QLatin1String(name))
@@ -344,22 +351,22 @@ private slots:
       AnalysisPlugins plugins(session, registry, nullptr, manifest, &host);
       window.resize(1000, 700);
       window.show();
-      auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-      auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
-      auto *prompt = window.findChild<QPlainTextEdit *>("NeverDAgentPrompt");
+      auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+      auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+      auto *prompt = window.findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
       QVERIFY(ball && panel && prompt);
       QVERIFY(ball->isVisible() && panel->isHidden());
-      QVERIFY(!window.findChild<QToolButton *>("NeverDAgentPin"));
+      QVERIFY(!window.findChild<QToolButton *>("NeverDHarnessPin"));
 
       const auto menuActions = [&]() -> QList<QAction *> {
         for (auto *entry : plugins.menu()->actions())
           if (auto *menu = entry->menu();
-              menu && menu->title() == "NeverD Agent")
+              menu && menu->title() == "NeverD Harness")
             return menu->actions();
         return {};
       };
-      auto *toggle = action(menuActions(), "NeverDAgentLauncherVisibility");
-      auto *open = action(menuActions(), "NeverDAgentOpenChat");
+      auto *toggle = action(menuActions(), "NeverDHarnessLauncherVisibility");
+      auto *open = action(menuActions(), "NeverDHarnessOpenChat");
       QVERIFY(toggle && toggle->isChecked() && open);
       QCOMPARE(open->shortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+I")));
 
@@ -375,9 +382,9 @@ private slots:
       // Without a binary, the composer says to open one where the context
       // chip would be, and Send waits for it.
       auto *chip =
-          panel->findChild<QAbstractButton *>("NeverDAgentIncludeContext");
-      auto *noBinary = panel->findChild<QLabel *>("NeverDAgentNoBinary");
-      auto *send = panel->findChild<QPushButton *>("NeverDAgentSend");
+          panel->findChild<QAbstractButton *>("NeverDHarnessIncludeContext");
+      auto *noBinary = panel->findChild<QLabel *>("NeverDHarnessNoBinary");
+      auto *send = panel->findChild<QPushButton *>("NeverDHarnessSend");
       QVERIFY(chip && noBinary && send);
       QVERIFY(noBinary->isVisible() && !chip->isVisible());
       prompt->setPlainText("A question");
@@ -427,7 +434,7 @@ private slots:
       QVERIFY(ball->isHidden() && panel->isHidden());
       QVERIFY(!toggle->isChecked());
       auto *hint = window.findChild<QMessageBox *>(hintId);
-      QVERIFY(hint && hint->text().contains("Show Ask Agent button"));
+      QVERIFY(hint && hint->text().contains("Show Ask Harness button"));
       hint->accept();
       QTRY_VERIFY(!window.findChild<QMessageBox *>(hintId));
       window.activateWindow();
@@ -456,19 +463,19 @@ private slots:
     QWidget window;
     GuiPluginUiHost host(
         window, session, [&] { return window.rect(); }, [](const auto &) {});
-    QSettings().setValue("guiPlugins/enabled/neverd.agent-ui", true);
+    QSettings().setValue("guiPlugins/enabled/neverd.harness-ui", true);
     session.pluginServices().restorePlugins(manifest);
-    auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
     QVERIFY(ball && ball->isHidden() && panel && panel->isHidden());
     const auto actions = host.menuActions(id);
     QCOMPARE(actions.size(), 2);
-    action(actions, "NeverDAgentLauncherVisibility")->trigger();
+    action(actions, "NeverDHarnessLauncherVisibility")->trigger();
     QVERIFY(!ball->isHidden() && panel->isHidden());
   }
 
   void launcherDragsWithoutClickingAndKeepsPanelInBounds() {
-    const ScopedTestSettings settings("AgentLauncherDrag");
+    const ScopedTestSettings settings("HarnessLauncherDrag");
     QVERIFY(settings.isValid());
     Session session(QStringLiteral(TEST_WORKER));
     auto &jobs = session.pluginServices().jobs();
@@ -478,12 +485,12 @@ private slots:
     window.resize(1000, 700);
     window.show();
     QString error;
-    QVERIFY2(jobs.install(QStringLiteral(TEST_AGENT_UI), error),
+    QVERIFY2(jobs.install(QStringLiteral(TEST_HARNESS_UI), error),
              qPrintable(error));
     neverd::plugin::Diagnostic diagnostic;
-    QVERIFY(jobs.catalog().setEnabled("neverd.agent-ui", true, diagnostic));
-    auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
+    QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", true, diagnostic));
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
     QVERIFY(ball && panel);
     QTRY_VERIFY(ball->geometry().right() > 900 && ball->isVisible());
     // The labelled button: wider than tall.
@@ -537,7 +544,7 @@ private slots:
   }
 
   void conversationMovesResizesAndRemembersItsPlace() {
-    const ScopedTestSettings settings("AgentChatPlace");
+    const ScopedTestSettings settings("HarnessChatPlace");
     QVERIFY(settings.isValid());
     const auto open = [&](Session &session, QWidget &window,
                           GuiPluginUiHost &) -> QWidget * {
@@ -545,14 +552,14 @@ private slots:
       window.resize(1000, 700);
       window.show();
       QString error;
-      jobs.install(QStringLiteral(TEST_AGENT_UI), error);
+      jobs.install(QStringLiteral(TEST_HARNESS_UI), error);
       neverd::plugin::Diagnostic diagnostic;
-      jobs.catalog().setEnabled("neverd.agent-ui", true, diagnostic);
-      auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
+      jobs.catalog().setEnabled("neverd.harness-ui", true, diagnostic);
+      auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
       if (!ball)
         return nullptr;
       ball->click();
-      return window.findChild<QWidget *>("NeverDAgentChat");
+      return window.findChild<QWidget *>("NeverDHarnessChat");
     };
     // Press on the title, move once by delta and let go.
     const auto dragTitle = [](QWidget &title, QPoint delta) {
@@ -578,7 +585,7 @@ private slots:
       // middle: 199 of the 520 free pixels before it, and the middle down.
       QTRY_VERIFY(panel->isVisible() && restsIn(window, *panel));
       QCOMPARE(panel->pos(), QPoint(199, 70));
-      auto *title = panel->findChild<QWidget *>("NeverDAgentTitleBar");
+      auto *title = panel->findChild<QWidget *>("NeverDHarnessTitleBar");
       QVERIFY(title);
       const QRect before = panel->geometry();
       // The title moves the window.
@@ -617,12 +624,12 @@ private slots:
       QTRY_COMPARE(panel->geometry(), moved);
       // A double click on its title puts it back where it opens at its
       // first size and forgets the place.
-      auto *title = panel->findChild<QWidget *>("NeverDAgentTitleBar");
+      auto *title = panel->findChild<QWidget *>("NeverDHarnessTitleBar");
       QTest::mouseDClick(title, Qt::LeftButton, Qt::NoModifier,
                          QPoint(title->width() / 2, title->height() / 2));
       QTRY_VERIFY(panel->size() == QSize(480, 560) && restsIn(window, *panel));
-      QVERIFY(!QSettings().contains("guiPlugins/neverd.agent-ui/chatPlace"));
-      QVERIFY(!QSettings().contains("guiPlugins/neverd.agent-ui/chatSize"));
+      QVERIFY(!QSettings().contains("guiPlugins/neverd.harness-ui/chatPlace"));
+      QVERIFY(!QSettings().contains("guiPlugins/neverd.harness-ui/chatSize"));
       // Away from there it stands where it is let go; near it, it snaps
       // back and keeps that place while the workbench resizes.
       const QPoint rest = panel->pos();
@@ -645,7 +652,7 @@ private slots:
   // where lines start at the right.
   void conversationOpensAtTheGoldenSection() {
     QFETCH(bool, mirrored);
-    const ScopedTestSettings settings("AgentChatRest");
+    const ScopedTestSettings settings("HarnessChatRest");
     QVERIFY(settings.isValid());
     const auto direction = QGuiApplication::layoutDirection();
     const auto restore = qScopeGuard(
@@ -660,13 +667,13 @@ private slots:
     window.show();
     QString error;
     QVERIFY2(session.pluginServices().jobs().install(
-                 QStringLiteral(TEST_AGENT_UI), error),
+                 QStringLiteral(TEST_HARNESS_UI), error),
              qPrintable(error));
     neverd::plugin::Diagnostic diagnostic;
     QVERIFY(session.pluginServices().jobs().catalog().setEnabled(
-        "neverd.agent-ui", true, diagnostic));
-    auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
+        "neverd.harness-ui", true, diagnostic));
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
     QVERIFY(ball && panel);
     QTRY_VERIFY(ball->isVisible());
     ball->click();
@@ -680,7 +687,7 @@ private slots:
   // they were, shown or hidden, its window takes the plugins' shortcuts, and
   // they come back when it is returned or destroyed.
   void viewsGoWhereTheHostLendsThem() {
-    const ScopedTestSettings settings("AgentLentViews");
+    const ScopedTestSettings settings("HarnessLentViews");
     QVERIFY(settings.isValid());
     Session session(QStringLiteral(TEST_WORKER));
     QWidget window;
@@ -688,12 +695,12 @@ private slots:
         window, session, [&] { return window.rect(); }, [](const auto &) {});
     ActionRegistry registry;
     AnalysisPlugins plugins(session, registry, nullptr,
-                            QStringLiteral(TEST_AGENT_UI), &host);
+                            QStringLiteral(TEST_HARNESS_UI), &host);
     window.resize(1000, 700);
     window.show();
-    auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
-    auto *prompt = window.findChild<QPlainTextEdit *>("NeverDAgentPrompt");
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+    auto *prompt = window.findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
     QVERIFY(ball && panel && prompt);
     QTRY_VERIFY(ball->isVisible() && panel->isHidden());
 
@@ -745,11 +752,11 @@ private slots:
     QVERIFY(panel->isHidden());
   }
 
-  // In focus mode, F pressed three times, the Ask Agent button and the
+  // In focus mode, F pressed three times, the Ask Harness button and the
   // conversation are in the workspace that covers the workbench, clear of
   // its command line, and they come back with the workbench.
-  void askAgentFollowsFocusMode() {
-    const ScopedTestSettings settings("AgentFocusMode");
+  void askHarnessFollowsFocusMode() {
+    const ScopedTestSettings settings("HarnessFocusMode");
     QVERIFY(settings.isValid());
     QSettings().setValue(settings::OpenInNewInstance, false);
     static const bool docking = (configureDocking(), true);
@@ -761,7 +768,7 @@ private slots:
     Session session(QStringLiteral(TEST_WORKER));
     McpConnectionManager mcp;
     GuiSessionBroker broker;
-    MainWindow window(session, mcp, broker, QStringLiteral(TEST_AGENT_UI));
+    MainWindow window(session, mcp, broker, QStringLiteral(TEST_HARNESS_UI));
     window.setLayoutPath(directory.filePath("layout.json"));
     window.resize(1400, 900);
     window.initializeLayout();
@@ -775,9 +782,9 @@ private slots:
     loads.start(10);
     window.openFile(binary);
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 7000);
-    auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
-    auto *prompt = window.findChild<QPlainTextEdit *>("NeverDAgentPrompt");
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+    auto *prompt = window.findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
     QVERIFY(ball && panel && prompt);
     QTRY_VERIFY(ball->isVisible() && panel->isHidden());
 
@@ -817,18 +824,29 @@ private slots:
     QTRY_VERIFY(window.rect().contains(panel->geometry()));
   }
 
-  void agentChatUsesTheLiveWorkbenchAndReopensAfterHiding() {
+  void harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding() {
+    ScopedTestSettings settings("harness-chat");
+    QVERIFY(settings.isValid());
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      Theme::instance().apply();
+    }
+    const auto capture = [&](QWidget *widget, const QString &name) {
+      if (!captures.isEmpty())
+        QVERIFY(widget->grab().save(QDir(captures).filePath(name + ".png")));
+    };
     ModelServer model;
     QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const auto priorHome = qgetenv("NEVERD_AGENT_HOME");
-    qputenv("NEVERD_AGENT_HOME", dir.path().toUtf8());
+    const auto priorHome = qgetenv("NEVERD_HARNESS_HOME");
+    qputenv("NEVERD_HARNESS_HOME", dir.path().toUtf8());
     const auto restoreHome = qScopeGuard([&] {
       if (priorHome.isNull())
-        qunsetenv("NEVERD_AGENT_HOME");
+        qunsetenv("NEVERD_HARNESS_HOME");
       else
-        qputenv("NEVERD_AGENT_HOME", priorHome);
+        qputenv("NEVERD_HARNESS_HOME", priorHome);
     });
     const QJsonObject profile{
         {"protocol", "responses"},
@@ -868,13 +886,13 @@ private slots:
     });
     session.pluginServices().refreshContext();
     QString error;
-    QVERIFY2(jobs.install(QStringLiteral(TEST_AGENT_UI), error),
+    QVERIFY2(jobs.install(QStringLiteral(TEST_HARNESS_UI), error),
              qPrintable(error));
     neverd::plugin::Diagnostic diagnostic;
-    QVERIFY(jobs.catalog().setEnabled("neverd.agent-ui", true, diagnostic));
-    QTRY_VERIFY(window.findChild<QAbstractButton *>("NeverDAgentLauncher"));
-    auto *ball = window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *panel = window.findChild<QWidget *>("NeverDAgentChat");
+    QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", true, diagnostic));
+    QTRY_VERIFY(window.findChild<QAbstractButton *>("NeverDHarnessLauncher"));
+    auto *ball = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
     QVERIFY(panel);
     QVERIFY(!panel->isVisible());
     // The button is a toggle that follows the conversation.
@@ -882,28 +900,30 @@ private slots:
     ball->click();
     QTRY_VERIFY(panel->isVisible());
     QVERIFY(ball->isChecked());
-    auto *status = panel->findChild<QLabel *>("NeverDAgentStatus");
+    auto *status = panel->findChild<QLabel *>("NeverDHarnessStatus");
     QVERIFY(status);
     QTRY_VERIFY(status->text().isEmpty());
     QVERIFY(!QFileInfo::exists(dir.filePath("workbench")));
     QCOMPARE(model.Requests.size(), 0);
     QVERIFY(window.rect().contains(panel->geometry()));
     QVERIFY(!panel->geometry().intersects(ball->geometry()));
+    capture(panel, "welcome");
     window.resize(520, 410);
     QTRY_VERIFY(window.rect().contains(panel->geometry()));
     QVERIFY(panel->height() > 0);
+    capture(panel, "compact");
     window.resize(1000, 700);
 
-    auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDAgentPrompt");
-    auto *send = panel->findChild<QPushButton *>("NeverDAgentSend");
+    auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *send = panel->findChild<QPushButton *>("NeverDHarnessSend");
     QVERIFY(prompt && send);
     // With a binary, the composer names what a question takes along.
     auto *chip =
-        panel->findChild<QAbstractButton *>("NeverDAgentIncludeContext");
+        panel->findChild<QAbstractButton *>("NeverDHarnessIncludeContext");
     QVERIFY(chip && chip->isCheckable() && chip->isChecked());
     QTRY_VERIFY(
         chip->isVisible() &&
-        !panel->findChild<QLabel *>("NeverDAgentNoBinary")->isVisible());
+        !panel->findChild<QLabel *>("NeverDHarnessNoBinary")->isVisible());
     // A question is prose: the prompt types in the interface font, though the
     // workbench types its text fields in the code font.
     {
@@ -953,10 +973,10 @@ private slots:
     QVERIFY(!ball->isChecked());
     model.respond(0, call("list_objects", "objects"));
     QTRY_COMPARE(model.Requests.size(), 2);
-    auto *latest = panel->findChild<QLabel *>("NeverDAgentExecutionLatest");
+    auto *latest = panel->findChild<QLabel *>("NeverDHarnessExecutionLatest");
     auto *execution =
-        panel->findChild<QToolButton *>("NeverDAgentExecutionToggle");
-    auto *rows = panel->findChild<QTreeWidget *>("NeverDAgentExecutionRows");
+        panel->findChild<QToolButton *>("NeverDHarnessExecutionToggle");
+    auto *rows = panel->findChild<QTreeWidget *>("NeverDHarnessExecutionRows");
     QVERIFY(latest && execution && rows);
     QTRY_VERIFY(latest->text().contains("list_objects"));
     ball->click();
@@ -971,7 +991,7 @@ private slots:
     QCOMPARE(objects.size(), 1);
     const auto id = objects.first().toObject().value("id").toString();
     QVERIFY(!id.isEmpty());
-    model.respond(1, call("delegate_object", "delegate",
+    model.respond(1, call("spawn_subagent", "delegate",
                           {{"object_id", id}, {"task", "Read the listing"}}));
     QTRY_COMPARE(model.Requests.size(), 3);
     QTRY_COMPARE(rows->topLevelItemCount(), 2);
@@ -983,20 +1003,41 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 4, 10000);
     const auto listing = outputFor(model.Requests.at(3), "listing");
     const auto link = listing.value("evidence_url").toString();
-    QVERIFY2(!link.isEmpty(), QJsonDocument(listing).toJson().constData());
+    const auto evidence = listing.value("evidence_id").toString();
+    QVERIFY2(!evidence.isEmpty(), QJsonDocument(listing).toJson().constData());
+    QCOMPARE(link, QStringLiteral("nd-evidence://") + evidence);
     QTRY_COMPARE(rows->topLevelItemCount(), 3);
     QTRY_VERIFY(rows->topLevelItem(2)->text(1).startsWith("Done"));
     QVERIFY(rows->topLevelItem(2)->text(0).contains("read_disassembly"));
     QVERIFY(rows->topLevelItem(2)->text(0).contains(address));
-    model.respond(3, answer(QString("Read the [listing](%1).").arg(link)));
+    // Both the object and the project submit their evidence-backed replies.
+    const auto submit = [&](const QString &callId, const QString &text) {
+      const QJsonObject finding{{"claim", "Read the current instruction"},
+                                {"evidence_ids", QJsonArray{evidence}}};
+      const QJsonObject result{{"answer", text},
+                               {"findings", QJsonArray{finding}},
+                               {"unresolved", QJsonArray{}}};
+      return call("submit_result", callId, {{"result", result}});
+    };
+    model.respond(3, submit("object-result",
+                            QString("Read the [listing](%1).").arg(link)));
     QTRY_COMPARE(model.Requests.size(), 5);
+    const auto delegated = outputFor(model.Requests.at(4), "delegate");
+    QVERIFY(delegated["evidence_ids"].toArray().contains(evidence));
     const auto result =
-        QString("Verified the [listing](%1).").arg(link) +
+        QString("Verified the [listing](%1).\n\n"
+                "**Selection**\n\nThe two rows are adjacent. Each contains "
+                "one `nop` instruction.\n\n"
+                "**所选范围**\n\n这两行共占 2 个字节。点击上面的链接，可以回到"
+                "工作台中的原始位置。\n\n"
+                "**Addresses**\n\n`0xffff800012340000`  ·  first row\n\n"
+                "`0xffff800012340001`  ·  second row.")
+            .arg(link) +
         QStringLiteral("\n\nMore listing details.").repeated(24);
-    model.respond(4, answer(result));
+    model.respond(4, submit("project-result", result));
     const auto replyText = [&] {
-      auto *reply = panel->findChild<QWidget *>("NeverDAgentReply");
-      return reply ? reply->findChild<QTextBrowser *>("NeverDAgentMessageText")
+      auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
+      return reply ? reply->findChild<QTextBrowser *>("NeverDHarnessMessageText")
                    : nullptr;
     };
     QTRY_VERIFY(replyText() &&
@@ -1004,14 +1045,19 @@ private slots:
     QVERIFY(!panel->isVisible());
     ball->click();
     QVERIFY(panel->isVisible());
-    const auto *user = panel->findChild<QWidget *>("NeverDAgentUserMessage");
+    const auto *user = panel->findChild<QWidget *>("NeverDHarnessUserMessage");
     QVERIFY(user && user->geometry().left() >
                         replyText()->parentWidget()->geometry().left());
-    auto *history = panel->findChild<QScrollArea *>("NeverDAgentTranscript");
+    auto *history = panel->findChild<QScrollArea *>("NeverDHarnessTranscript");
     QVERIFY(history);
     auto *scroll = history->verticalScrollBar();
     QTRY_VERIFY(scroll->maximum() > 0);
     QTRY_COMPARE(scroll->value(), scroll->maximum());
+    if (!captures.isEmpty()) {
+      scroll->setValue(0);
+      capture(panel, "chat");
+      scroll->setValue(scroll->maximum());
+    }
     QVERIFY(rows->isVisible());
     emit rows->itemActivated(rows->topLevelItem(2), 0);
     QTRY_COMPARE(navigated, address);
@@ -1020,36 +1066,40 @@ private slots:
     QTRY_COMPARE(navigated, address);
 
     QPointer<QWidget> oldPanel(panel);
-    QVERIFY(jobs.catalog().setEnabled("neverd.agent-ui", false, diagnostic));
+    QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", false, diagnostic));
     QTRY_VERIFY(oldPanel.isNull());
-    QVERIFY(!window.findChild<QAbstractButton *>("NeverDAgentLauncher"));
+    QVERIFY(!window.findChild<QAbstractButton *>("NeverDHarnessLauncher"));
 
     // Opening a saved conversation does not read the model configuration.
     QVERIFY(write(configPath, QByteArray("invalid model configuration")));
-    QTRY_VERIFY(!jobs.catalog().retiring("neverd.agent-ui"));
-    QVERIFY(jobs.catalog().setEnabled("neverd.agent-ui", true, diagnostic));
+    QTRY_VERIFY(!jobs.catalog().retiring("neverd.harness-ui"));
+    QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", true, diagnostic));
     auto *reopenedBall =
-        window.findChild<QAbstractButton *>("NeverDAgentLauncher");
-    auto *reopened = window.findChild<QWidget *>("NeverDAgentChat");
+        window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *reopened = window.findChild<QWidget *>("NeverDHarnessChat");
     QVERIFY(reopenedBall && reopened);
     reopenedBall->click();
     QTRY_VERIFY(reopened->isVisible());
-    QTRY_VERIFY(reopened->findChild<QWidget *>("NeverDAgentReply"));
-    auto *previousReply = reopened->findChild<QWidget *>("NeverDAgentReply");
+    QTRY_VERIFY(reopened->findChild<QWidget *>("NeverDHarnessReply"));
+    auto *previousReply = reopened->findChild<QWidget *>("NeverDHarnessReply");
     auto *savedText =
-        previousReply->findChild<QTextBrowser *>("NeverDAgentMessageText");
+        previousReply->findChild<QTextBrowser *>("NeverDHarnessMessageText");
     QVERIFY(savedText &&
             savedText->toPlainText().contains("Verified the listing."));
     QCOMPARE(model.Requests.size(), 5);
     QVERIFY(reopened->isVisible());
     auto *savedExecution =
-        previousReply->findChild<QToolButton *>("NeverDAgentExecutionToggle");
+        previousReply->findChild<QToolButton *>("NeverDHarnessExecutionToggle");
     auto *savedRows =
-        previousReply->findChild<QTreeWidget *>("NeverDAgentExecutionRows");
+        previousReply->findChild<QTreeWidget *>("NeverDHarnessExecutionRows");
     QVERIFY(savedExecution && savedRows);
     QCOMPARE(savedRows->topLevelItemCount(), 0);
     savedExecution->click();
-    QTRY_COMPARE(savedRows->topLevelItemCount(), 3);
+    QTRY_COMPARE(savedRows->topLevelItemCount(), 5);
+    for (int row : {3, 4}) {
+      QVERIFY(savedRows->topLevelItem(row)->text(0).contains("submit_result"));
+      QVERIFY(savedRows->topLevelItem(row)->text(1).startsWith("Done"));
+    }
     QVERIFY(savedRows->topLevelItem(2)->text(0).contains("read_disassembly"));
     navigated.clear();
     emit savedRows->itemActivated(savedRows->topLevelItem(2), 0);
@@ -1058,8 +1108,8 @@ private slots:
 
     QVERIFY(write(configPath, config));
     auto *reopenedPrompt =
-        reopened->findChild<QPlainTextEdit *>("NeverDAgentPrompt");
-    auto *reopenedSend = reopened->findChild<QPushButton *>("NeverDAgentSend");
+        reopened->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *reopenedSend = reopened->findChild<QPushButton *>("NeverDHarnessSend");
     QVERIFY(reopenedPrompt && reopenedSend);
     reopenedPrompt->setPlainText("Continue");
     QTest::keyClick(reopenedPrompt, Qt::Key_Enter, Qt::KeypadModifier);

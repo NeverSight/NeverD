@@ -31,6 +31,17 @@ public-domain dedication are preserved in
 `share/neverd/licenses/sqlite`. Loadable extensions are disabled. The GUI writer
 continues to use Qt SQL's driver and Qt's distributed notices.
 
+## Monty
+
+NeverD Harness ships a native build of Pydantic's Monty interpreter for local
+calculations, pinned to upstream bytearray work at commit
+`1bb51277758cd3b957baff77345b3bd39a3f0c1c`. NeverD's patch adds immutable
+byte-iterable construction and integer decoding. The MIT license and
+build-generated CycloneDX component inventory, with source, patch and executable
+hashes, are installed under `share/neverd-harness/licenses/monty`.
+[Pinned Monty source](https://github.com/pydantic/monty/tree/1bb51277758cd3b957baff77345b3bd39a3f0c1c) and
+[license](tools/neverd-harness/runtime/Monty-LICENSE.txt).
+
 ## Capstone
 
 NeverD links the Capstone fork at the exact submodule revision recorded by its
@@ -38,6 +49,13 @@ source commit. The Windows Web product includes the original license set and
 contributor credits from `third_party/capstone/LICENSES` and `CREDITS.TXT` under
 `share/neverd/licenses/capstone`; the product receipt records that source
 revision. The fork's original license and component notices remain applicable.
+
+## JSON Schema Validator
+
+NeverD Harness uses the MIT-licensed Modern C++ JSON Schema Validator 2.3.0
+for structured headless output. The build pins the archive by SHA-256 and
+installs its upstream license under share/neverd/licenses/json-schema-validator.
+[Upstream source and notice](https://github.com/pboettch/json-schema-validator/tree/2.3.0)
 
 ## nlohmann JSON
 

@@ -23,6 +23,9 @@ if(NOT TARGET neverd_shared)
   endif()
 endif()
 
+if(NOT TARGET neverd_binary_queries)
+  add_subdirectory(../common/binary binary-queries)
+endif()
 add_library(neverd_worker_protocol STATIC Protocol.cpp)
 target_compile_features(neverd_worker_protocol PUBLIC cxx_std_20)
 target_link_libraries(neverd_worker_protocol PUBLIC neverd_tool_json)
@@ -41,11 +44,15 @@ target_link_libraries(neverd_worker_format PUBLIC neverd_worker_protocol)
 target_include_directories(neverd_worker_format PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 target_link_libraries(neverd_worker_graph PUBLIC neverd_worker_protocol)
 # The engine the worker serves, which neverd-mcp also runs in its own process.
-add_library(neverd_worker_engine STATIC Engine.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp ProjectHistory.cpp Contributions.cpp)
+set(_worker_engine_sources Engine.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
+  PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp
+  LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp
+  ProjectHistory.cpp Contributions.cpp ToolQueries.cpp ../common/binary/EngineBackend.cpp)
+add_library(neverd_worker_engine STATIC ${_worker_engine_sources})
 target_compile_features(neverd_worker_engine PUBLIC cxx_std_20)
 target_include_directories(neverd_worker_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 # The C ABI is the only engine dependency. Never add LLVM to this target.
-target_link_libraries(neverd_worker_engine PUBLIC neverd_worker_graph neverd_worker_format neverd_tool_web neverd_shared Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(neverd_worker_engine PUBLIC neverd_worker_graph neverd_worker_format neverd_tool_web neverd_binary_queries neverd_shared Threads::Threads ${CMAKE_DL_LIBS})
 add_executable(neverd-worker main.cpp)
 target_link_libraries(neverd-worker PRIVATE neverd_worker_engine)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDWorkerAllocator.cmake")
@@ -115,7 +122,7 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
   endif()
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
-    add_executable(neverd-worker-test-server main.cpp Engine.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp ProjectHistory.cpp Contributions.cpp tests/mock_engine.cpp)
+    add_executable(neverd-worker-test-server main.cpp ${_worker_engine_sources} tests/mock_engine.cpp)
     set_target_properties(neverd-worker-test-server PROPERTIES ENABLE_EXPORTS ON)
     add_test(NAME NeverDWorkerComputedStrings
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/computed_strings_test.py"
@@ -140,7 +147,7 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
     target_compile_features(neverd-worker-test-server PRIVATE cxx_std_20)
     target_compile_definitions(neverd-worker-test-server PRIVATE NEVERD_EXPORTS)
     target_include_directories(neverd-worker-test-server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
-    target_link_libraries(neverd-worker-test-server PRIVATE neverd_worker_graph neverd_worker_format neverd_tool_web Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_libraries(neverd-worker-test-server PRIVATE neverd_worker_graph neverd_worker_format neverd_tool_web neverd_binary_queries Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME NeverDWorkerTransport
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/transport_test.py"
                 "$<TARGET_FILE:neverd-worker-test-server>")
@@ -164,12 +171,12 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       PROPERTY TIMEOUT)
     set_tests_properties(NeverDWorkerUnwindQuery PROPERTIES
       TIMEOUT "${_neverd_worker_transport_timeout}")
-    add_executable(neverd-worker-discovery-test-server main.cpp Engine.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp ProjectHistory.cpp Contributions.cpp tests/mock_engine.cpp)
+    add_executable(neverd-worker-discovery-test-server main.cpp ${_worker_engine_sources} tests/mock_engine.cpp)
     set_target_properties(neverd-worker-discovery-test-server PROPERTIES ENABLE_EXPORTS ON)
     target_compile_features(neverd-worker-discovery-test-server PRIVATE cxx_std_20)
     target_compile_definitions(neverd-worker-discovery-test-server PRIVATE NEVERD_EXPORTS NEVERD_TEST_STEPPED_DISCOVERY)
     target_include_directories(neverd-worker-discovery-test-server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
-    target_link_libraries(neverd-worker-discovery-test-server PRIVATE neverd_worker_graph neverd_worker_format neverd_tool_web Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_libraries(neverd-worker-discovery-test-server PRIVATE neverd_worker_graph neverd_worker_format neverd_tool_web neverd_binary_queries Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME NeverDWorkerDiscoveryReady
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_ready_test.py"
               "$<TARGET_FILE:neverd-worker-discovery-test-server>")

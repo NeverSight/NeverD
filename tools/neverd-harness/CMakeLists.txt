@@ -1,0 +1,155 @@
+cmake_minimum_required(VERSION 3.24)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  project(NeverDHarness VERSION 0.1.0 LANGUAGES CXX)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  include(CTest)
+endif()
+
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent Network LinguistTools)
+qt_standard_project_setup(REQUIRES 6.12)
+
+if(NOT TARGET neverd_tools)
+  add_subdirectory("../../lib/tools" nd-tools)
+endif()
+if(NOT TARGET neverd_tool_json)
+  add_subdirectory("../common/transport" nd-transport)
+endif()
+if(NOT TARGET neverd_binary_queries)
+  add_subdirectory("../common/binary" nd-binary-queries)
+endif()
+
+include(FetchContent)
+FetchContent_Declare(neverd_answer_schema
+  URL https://codeload.github.com/pboettch/json-schema-validator/tar.gz/refs/tags/2.3.0
+  URL_HASH SHA256=2c00b50023c7d557cdaa71c0777f5bcff996c4efd7a539e58beaa4219fa2a5e1
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+set(JSON_VALIDATOR_BUILD_TESTS OFF)
+set(JSON_VALIDATOR_BUILD_EXAMPLES OFF)
+set(JSON_VALIDATOR_INSTALL OFF)
+set(JSON_VALIDATOR_SHARED_LIBS OFF)
+FetchContent_MakeAvailable(neverd_answer_schema)
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
+install(FILES "${neverd_answer_schema_SOURCE_DIR}/LICENSE"
+  DESTINATION share/neverd/licenses/json-schema-validator)
+
+set(NEVERD_HARNESS_SOURCES
+  project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
+  platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
+  models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
+  models/ModelContextLookup.cpp
+  runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
+  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
+set(NEVERD_HARNESS_CONTROLLERS app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
+  app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
+# The CLI owns the runtime. Direct unit tests reuse the private build objects.
+add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
+target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
+target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+# Languages.def: the workbench's interface languages are the Harness's too.
+target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
+target_link_libraries(neverd-harness-objects PUBLIC Qt6::Core Qt6::Concurrent Qt6::Network neverd_tools neverd_binary_queries nlohmann_json_schema_validator::validator)
+if(WIN32)
+  target_link_libraries(neverd-harness-objects PUBLIC crypt32)
+elseif(APPLE)
+  target_sources(neverd-harness-objects PRIVATE platform/KeyringMac.cpp)
+  target_link_libraries(neverd-harness-objects PUBLIC "-framework Security" "-framework CoreFoundation")
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(HARNESS_SECRET REQUIRED IMPORTED_TARGET libsecret-1)
+  target_sources(neverd-harness-objects PRIVATE platform/KeyringUnix.cpp)
+  target_link_libraries(neverd-harness-objects PUBLIC PkgConfig::HARNESS_SECRET)
+endif()
+if(MSVC)
+  target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
+endif()
+qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
+  bridge/HarnessWorkspace.cpp)
+target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
+include(runtime/Monty.cmake)
+set_target_properties(neverd-harness PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  # QtConcurrent::run uses QtCore at runtime. An unused framework linked only
+  # by the external CLI is outside macdeployqt's bundle signing traversal.
+  target_link_options(neverd-harness PRIVATE "LINKER:-dead_strip_dylibs")
+endif()
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  # A CLI-only install uses the Qt kit selected at configure time.
+  set_property(TARGET neverd-harness PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)
+elseif(APPLE)
+  set_property(TARGET neverd-harness PROPERTY INSTALL_RPATH
+    "@loader_path/../NeverD Harness.app/Contents/Frameworks")
+endif()
+if(MSVC)
+  target_compile_options(neverd-harness PRIVATE /utf-8 /W4)
+endif()
+install(TARGETS neverd-harness RUNTIME DESTINATION bin)
+
+# The CLI and desktop clients use one catalog for each language.
+add_library(neverd-harness-translations OBJECT)
+target_link_libraries(neverd-harness-translations PRIVATE Qt6::Core)
+file(GLOB harness_catalogs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")
+set(harness_qt_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-qt")
+qt_add_translations(neverd-harness-translations TS_FILES ${harness_catalogs}
+  SOURCE_TARGETS neverd-harness neverd-harness-objects
+  SOURCES client "${harness_qt_dir}/main.cpp" "${harness_qt_dir}/app"
+    "${harness_qt_dir}/platform" "${harness_qt_dir}/ui"
+  RESOURCE_PREFIX /i18n
+  LUPDATE_TARGET neverd-harness_lupdate LRELEASE_TARGET neverd-harness_lrelease)
+target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
+
+if(BUILD_TESTING)
+  find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
+  add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
+  set_tests_properties(NeverDHarness.CommandLine PROPERTIES
+    LABELS "NeverDHarness" PASS_REGULAR_EXPRESSION "serve --stdio or run")
+  qt_add_executable(NeverDHarnessFixtureMcp tests/FixtureMcp.cpp)
+  target_link_libraries(NeverDHarnessFixtureMcp PRIVATE Qt6::Core)
+  qt_add_executable(NeverDHarnessChangeReviewTests tests/ChangeReviewTests.cpp)
+  target_link_libraries(NeverDHarnessChangeReviewTests PRIVATE neverd-harness-objects Qt6::Test)
+  add_test(NAME NeverDHarness.ChangeReview COMMAND NeverDHarnessChangeReviewTests)
+  set_tests_properties(NeverDHarness.ChangeReview PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  qt_add_executable(NeverDHarnessTests tests/ProjectStoreTests.cpp)
+  target_compile_features(NeverDHarnessTests PRIVATE cxx_std_20)
+  target_include_directories(NeverDHarnessTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(NeverDHarnessTests PRIVATE neverd-harness-objects Qt6::Test)
+  if(WIN32)
+    target_link_libraries(NeverDHarnessTests PRIVATE crypt32)
+  endif()
+  if(MSVC)
+    target_compile_options(NeverDHarnessTests PRIVATE /utf-8)
+  endif()
+  add_test(NAME NeverDHarness.Workspace COMMAND NeverDHarnessTests)
+  set_tests_properties(NeverDHarness.Workspace PROPERTIES LABELS "NeverDHarness")
+  foreach(_target NeverDHarnessModelTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests NeverDHarnessLiveRunner)
+    if(_target STREQUAL "NeverDHarnessModelTests")
+      set(_source tests/ModelTests.cpp)
+    elseif(_target STREQUAL "NeverDHarnessInteractionTests")
+      set(_source tests/InteractionTests.cpp)
+    elseif(_target STREQUAL "NeverDHarnessMemoryTests")
+      set(_source tests/MemoryTests.cpp)
+    else()
+      set(_source tests/LiveRunner.cpp)
+    endif()
+    qt_add_executable(${_target} ${_source})
+    target_compile_features(${_target} PRIVATE cxx_std_20)
+    target_include_directories(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(${_target} PRIVATE neverd-harness-objects Qt6::Test)
+    if(WIN32)
+      target_link_libraries(${_target} PRIVATE crypt32)
+    endif()
+    if(MSVC)
+      target_compile_options(${_target} PRIVATE /utf-8)
+    endif()
+  endforeach()
+  add_test(NAME NeverDHarness.Models COMMAND NeverDHarnessModelTests)
+  add_dependencies(NeverDHarnessModelTests NeverDHarnessFixtureMcp neverd-harness-python-runtime)
+  add_test(NAME NeverDHarness.Interactions COMMAND NeverDHarnessInteractionTests)
+  add_test(NAME NeverDHarness.Memories COMMAND NeverDHarnessMemoryTests)
+  set_tests_properties(NeverDHarness.Memories PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
+  target_sources(NeverDHarnessInteractionTests PRIVATE
+    client/HarnessProcess.cpp client/WorkspaceClient.cpp)
+  target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
+  add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
+  set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
+  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
+endif()
