@@ -125,6 +125,12 @@ QJsonObject findMatches(const QString &directory, const QString &glob,
               : page(false);
 }
 
+QString scriptTimeout() {
+  return QStringLiteral("Python exceeded its wall-time limit. "
+                        "This call had %1 seconds. The task can continue.")
+      .arg(kScriptSeconds);
+}
+
 class ScriptProcess final : public QObject {
 public:
   ScriptProcess(QObject *owner, Done done)
@@ -188,20 +194,24 @@ public:
                         {"cancelled", Cancelled}});
               } else if (status != QProcess::NormalExit || exitCode) {
                 const auto message = QString::fromUtf8(Errors).trimmed();
-                finish({{"error", QStringLiteral("Python failed: ") + message},
-                        {"error_code", message.contains("MemoryError")
-                                           ? "python_memory"
-                                           : "python_failed"}});
+                // The runtime enforces the same wall-time limit as the timer
+                // below and may report it first.
+                if (message.contains("feed time limit exceeded"))
+                  finish({{"error", scriptTimeout()},
+                          {"error_code", "python_timeout"},
+                          {"cancelled", false}});
+                else
+                  finish(
+                      {{"error", QStringLiteral("Python failed: ") + message},
+                       {"error_code", message.contains("MemoryError")
+                                          ? "python_memory"
+                                          : "python_failed"}});
               } else
                 finish({{"stdout", QString::fromUtf8(Output)},
                         {"exit_code", exitCode}});
             });
-    QTimer::singleShot(kScriptSeconds * 1000, this, [this] {
-      stop("python_timeout",
-           QStringLiteral("Python exceeded its wall-time limit. "
-                          "This call had %1 seconds. The task can continue.")
-               .arg(kScriptSeconds));
-    });
+    QTimer::singleShot(kScriptSeconds * 1000, this,
+                       [this] { stop("python_timeout", scriptTimeout()); });
     Process.start(helper,
                   {"--max-memory", QString::number(kScriptMemoryMiB) + "MB",
                    "--max-feed-duration", QString::number(kScriptSeconds),
