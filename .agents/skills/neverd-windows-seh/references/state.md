@@ -3,6 +3,44 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 stream arguments and outlined finally exits (2026-12-13)
+
+At `81ac076605`, a direct Win32 call can keep its older pushed words
+across a proven UCRT `__acrt_iob_func(1)` lookup when the result
+reuses the index slot. Recheck
+`MedABIPass.Win32StreamLookupPreservesOnlyOuterPushedWords`. The 24
+original calls observed under Wine had a stream, format, zero and the
+address of the argument list. Each of the 96 changed C outputs recovers
+three operands. An isolated Win32 harness checked the first call with a
+recording callee at O0 and O2. The observed formats used no conversions.
+This does not test arbitrary variadic forwarding. All 24 whole-image
+lifts still refuse incomplete native exception lowering on both builds.
+
+The 2,930 open observations included 101 with a candidate entry chain
+and a direct local path. Of those, 48 recovered arguments, 26 other
+associated instruction addresses were reached, six reached the routine
+only and 21 were unobserved. Of the 2,786 still open, Wine reached
+720 associated addresses and 428 enclosing entries only, missed 1,385
+and did not test 253 ARM64 observations. These are counts of diagnostic
+occurrences. Neither an instruction hit nor a miss decides whether a
+generated trap executes. Keep the 48 required ARM32 guards separate.
+
+At `fc9e2e5729`, run `scripts/check_windows_seh_parent_edges.py` with
+LLVM opt on the isolated named WinEH units. All 67 raw units still fail
+Clang's outlined finally transfer. The checker verified 309 parent edges
+in separate analysis copies covering 189 sites, including 24 required
+guards. Do not infer unreachability from a missing optimized edge.
+The local unoptimized paths have 108 earlier stops, 51 conditional
+paths and 30 direct paths. A parent transfer must be followed using the
+reported frame and label. None of these results certifies native exits.
+
+At `a63fe1a4c3`, the PHI reachability walk uses an inline worklist and
+the existing dense key set. Both ARM Lua interpreter outputs were
+identical in six alternating pairs. The CPU medians changed by
+-0.23% and -2.48% with mixed short controls under concurrent load.
+The preceding CI run 49216494406 stopped in Linux dependency installation
+after the Microsoft package repository returned HTTP 403.
+
 ## Win32 arguments across an image store (2026-12-13)
 
 At `345ff8aafc`, the stack scan can cross a complete ordinary write to
