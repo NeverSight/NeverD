@@ -88,7 +88,10 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
   if (Opts.TheArch == Arch::ARM)
     return 0;
   const auto &FrameType = Filter.Params[1].Type;
-  if (CurrentFunc->FrameSize <= 0 || !FrameType ||
+  // A Win64 leaf can use its caller's home slots without adjusting RSP.
+  // Require the same per-filter proof, including an explicit zero offset.
+  if (CurrentFunc->FrameSize < 0 ||
+      (!CurrentFunc->FrameSize && Opts.TheArch != Arch::X64) || !FrameType ||
       (FrameType->Kind != NdTypeKind::Ptr &&
        (FrameType->Kind != NdTypeKind::Int ||
         FrameType->Size != TRI.PointerSize)))

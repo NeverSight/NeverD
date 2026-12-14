@@ -120,6 +120,20 @@ TEST(HighCParamUsage, FilterNeedsBothTheRightRegistersAndAProvenFrameBase) {
     EXPECT_EQ(Writer.sehFilterFrameOffset(Clause), -0x20);
     Parent.FrameSize = 0x10;
     EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+    // A leaf using only caller-provided home slots has a zero-sized
+    // allocation. Only an explicit zero displacement proves that entry SP
+    // is the establisher. The reference must still have backing storage.
+    if (Target == Arch::X64) {
+      Parent.FrameSize = 0;
+      Parent.FrameHeadroom = 0x18;
+      EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+      Parent.SEHTerminationFrameBytes.clear();
+      EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+      Parent.SEHTerminationFrameBytes[Filter.Entry] = 0;
+      EXPECT_EQ(Writer.sehFilterFrameOffset(Clause), 0);
+      Parent.FrameHeadroom = 0;
+      EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+    }
     Parent.FrameSize = 0x70;
     Filter.Params.back().RegOff = Registers[0];
     EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
