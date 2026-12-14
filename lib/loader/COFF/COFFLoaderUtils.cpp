@@ -1603,8 +1603,10 @@ void recordRelocatedPointerRunsInCode(BinaryImage &Img) {
   recordDataInCode(Img, Starts);
 }
 
-void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
-                       uint64_t /*ImageBase*/) {
+namespace {
+template <typename Visit>
+void visitTLSCallbacks(const COFFObjectFile &Obj, const BinaryImage &Img,
+                       PETLSCallbackTable &Table, Visit &&OnEntry) {
   bool Is64 = (Obj.getPE32PlusHeader() != nullptr);
   uint32_t PtrSize = getPointerSize(Is64);
 
@@ -1617,6 +1619,7 @@ void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
       CallbackTableVA = TLS->AddressOfCallBacks;
   }
 
+  Table.Address = CallbackTableVA;
   if (CallbackTableVA == 0)
     return;
 
@@ -1627,22 +1630,37 @@ void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
   if (TableOff >= TableSeg->Data.size())
     return;
 
-  [[maybe_unused]] size_t Added = 0;
-  auto Existing = Img.getSymbolAddresses();
   size_t MaxCallbacks = (TableSeg->Data.size() - TableOff) / PtrSize;
+  bool ValidEntries = true;
   for (size_t I = 0; I < MaxCallbacks; ++I) {
     if (I > (InvalidVA - CallbackTableVA) / PtrSize)
       break;
-    const uint8_t *P = Img.readVA(CallbackTableVA + I * PtrSize, PtrSize);
+    const va_t Slot = CallbackTableVA + I * PtrSize;
+    const uint8_t *P = Img.readVA(Slot, PtrSize);
     if (!P)
       break;
     uint64_t RawAddr = readPtr(P, Is64);
-    if (RawAddr == 0)
+    if (RawAddr == 0) {
+      Table.Complete = ValidEntries;
       break;
+    }
     uint64_t Addr = normalizeCodeAddress(RawAddr, Img.Arch, Img.Mode);
+    ValidEntries &= OnEntry(Slot, Addr);
+  }
+}
+} // namespace
+
+void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
+                       uint64_t /*ImageBase*/) {
+  PETLSCallbackTable Table{};
+  [[maybe_unused]] size_t Added = 0;
+  std::optional<std::set<va_t>> Existing;
+  visitTLSCallbacks(Obj, Img, Table, [&](va_t, va_t Addr) {
     if (!Img.recordRuntimeFunction(Addr))
-      continue;
-    if (Existing.insert(Addr).second) {
+      return false;
+    if (!Existing)
+      Existing = Img.getSymbolAddresses();
+    if (Existing->insert(Addr).second) {
       Symbol S;
       S.Name = (kTLSCallbackPrefix + llvm::utohexstr(Addr)).str();
       S.Addr = Addr;
@@ -1650,9 +1668,35 @@ void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
       Img.Symbols.push_back(std::move(S));
       ++Added;
     }
-  }
+    return true;
+  });
   LLVM_DEBUG(llvm::dbgs() << "coff: TLS directory found " << Added
                           << " callbacks\n");
+}
+
+std::optional<PETLSCallbackTable>
+readPETLSCallbackTable(const BinaryImage &Img) {
+  const auto &Original = Img.BytePatchOriginal ? *Img.BytePatchOriginal : Img;
+  if (!Original.DynInfo.PESubsystem || Original.Raw.empty())
+    return std::nullopt;
+  const llvm::StringRef Bytes(
+      reinterpret_cast<const char *>(Original.Raw.data()), Original.Raw.size());
+  auto Obj =
+      COFFObjectFile::create(llvm::MemoryBufferRef(Bytes, "<loaded-pe>"));
+  if (!Obj) {
+    llvm::consumeError(Obj.takeError());
+    return std::nullopt;
+  }
+  PETLSCallbackTable Table{};
+  visitTLSCallbacks(**Obj, Original, Table, [&](va_t Slot, va_t Addr) {
+    if (!Original.isRuntimeFunctionAt(Addr))
+      return false;
+    Table.Entries.emplace_back(Slot, Addr);
+    return true;
+  });
+  if (!Table.Address)
+    return std::nullopt;
+  return Table;
 }
 
 namespace {

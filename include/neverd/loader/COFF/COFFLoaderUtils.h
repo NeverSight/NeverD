@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -218,6 +219,18 @@ void parseDelayImports(const llvm::object::COFFObjectFile &Obj,
 /// metadata.  Handles both PE32 and PE32+.
 void parseTLSDirectory(const llvm::object::COFFObjectFile &Obj,
                        BinaryImage &Img, uint64_t ImageBase);
+
+struct PETLSCallbackTable {
+  va_t Address = 0;
+  /// Each pair is the table slot and its normalized executable entry.
+  std::vector<std::pair<va_t, va_t>> Entries;
+  bool Complete = false;
+};
+
+/// Describe the callbacks from the original loaded PE and their table slots.
+/// An unavailable raw image or absent table yields no table evidence.
+std::optional<PETLSCallbackTable>
+readPETLSCallbackTable(const BinaryImage &Img);
 
 /// A file-backed linker data contribution merged into an executable PE section.
 struct LinkerDataRange {

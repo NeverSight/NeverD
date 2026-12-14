@@ -3526,6 +3526,52 @@ std::string makePE64(std::string_view Code) {
   return Bytes;
 }
 
+TEST_F(SessionCAPITest, PEHeadersDistinguishMissingAndPartialCallbackTables) {
+  for (const auto State : {"absent", "complete", "partial"}) {
+    SCOPED_TRACE(State);
+    const std::string_view Kind(State);
+    auto Image = makePE32(std::string("\xc3", 1), std::string(48, '\0'), {});
+    if (Kind != "absent") {
+      // The fixture's read-only section holds the TLS directory and table.
+      constexpr size_t TLSDirectory = 0x58 + 96 + 9 * 8;
+      constexpr size_t Data = 0x400;
+      llvm::support::endian::write32le(Image.data() + TLSDirectory, 0x2000);
+      llvm::support::endian::write32le(Image.data() + TLSDirectory + 4, 24);
+      llvm::support::endian::write32le(Image.data() + Data + 12, 0x402020);
+      llvm::support::endian::write32le(Image.data() + Data + 32, 0x401000);
+      if (Kind == "partial")
+        llvm::support::endian::write32le(Image.data() + Data + 36, 0x402000);
+    }
+    const auto File = write(std::string(State) + ".exe", Image);
+    ASSERT_EQ(neverd_session_load(Session, File.c_str()), 1)
+        << takeString(neverd_last_error(Session));
+    auto Headers = llvm::json::parse(takeString(neverd_headers_json(Session)));
+    ASSERT_TRUE(static_cast<bool>(Headers))
+        << llvm::toString(Headers.takeError());
+    ASSERT_NE(Headers->getAsObject(), nullptr);
+    const auto *PE = Headers->getAsObject()->getObject("pe");
+    ASSERT_NE(PE, nullptr);
+    EXPECT_EQ(PE->getInteger("subsystem"), 3);
+    EXPECT_EQ(PE->getString("subsystem_source"), "pe_optional_header");
+    EXPECT_EQ(PE->getString("subsystem_name"), "windows_console");
+    if (Kind == "absent") {
+      EXPECT_EQ(PE->get("tls_callback_table"), nullptr);
+      continue;
+    }
+    const auto *Table = PE->getObject("tls_callback_table");
+    ASSERT_NE(Table, nullptr);
+    EXPECT_EQ(Table->getString("address"), "0x402020");
+    EXPECT_EQ(Table->getBoolean("complete"), Kind == "complete");
+    const auto *Callbacks = Table->getArray("callbacks");
+    ASSERT_NE(Callbacks, nullptr);
+    ASSERT_EQ(Callbacks->size(), 1u);
+    const auto *Callback = Callbacks->front().getAsObject();
+    ASSERT_NE(Callback, nullptr);
+    EXPECT_EQ(Callback->getString("slot"), "0x402020");
+    EXPECT_EQ(Callback->getString("entry"), "0x401000");
+  }
+}
+
 TEST_F(SessionCAPITest, RelocatedImmediatesAreOffsetsAndNumbersAreNot) {
   // push 0x402000; mov dword ptr [esp], 0x402000; mov eax, 0x402006; ret
   using namespace std::string_view_literals;
