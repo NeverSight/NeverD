@@ -10,6 +10,7 @@
 #include "LocalDataReference.h"
 #include "X86/X86ImportReference.h"
 
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/RichHeader.h"
@@ -518,6 +519,28 @@ SignatureDB::loadFiles(const std::vector<std::filesystem::path> &PatFiles) {
   return llvm::Error::success();
 }
 
+// Only standalone, instruction-aligned literal bodies claim a single kernel
+// entry here. Leave reference, wildcard and multi-entry patterns to their
+// existing matchers; none of them can promote an embedded label.
+static bool isKernelLiteral(const StoredModule &Mod) {
+  return Mod.PublicNameCount && !Mod.ReferenceCount && !Mod.RequireCaller &&
+         !Mod.RequireReferences && !Mod.CRCLen && Mod.TotalLen % 4 == 0 &&
+         Mod.TotalLen >= SignatureMatcher::MinStatedBytes &&
+         size_t(Mod.LeadingCount) + Mod.TailCount == Mod.TotalLen &&
+         SignatureMatcher::fixedByteCount(Mod) == Mod.TotalLen &&
+         llvm::all_of(Mod.publicNames(), [](const StoredName &Name) {
+           return !Name.Offset && !Name.IsData;
+         });
+}
+
+static bool agreesWithKernelText(const AArch64LinuxKernelMetadata &Kernel,
+                                 va_t Address, const StoredModule &Mod,
+                                 uint64_t Length = 0) {
+  return llvm::all_of(Mod.publicNames(), [&](const StoredName &Public) {
+    return Kernel.supportsTextLabel(Address, Public.Name, Length);
+  });
+}
+
 void SignatureDB::apply(const BinaryImage &Img,
                         const std::vector<uint64_t> &FuncEntries) {
   if (Img.BytePatchOriginal) {
@@ -541,10 +564,18 @@ void SignatureDB::apply(const BinaryImage &Img,
     for (const SignatureMatcher::Hit &Hit :
          SignatureMatcher::findAtAddresses(Seg.Data.data(), Seg.Data.size(),
                                            Seg.VA, FuncEntries, Modules, Idx)) {
-      Hits.push_back(Hit);
       const uint64_t Addr = Hit.Address;
       const size_t ModIdx = Hit.Module;
       const StoredModule &Mod = Modules[ModIdx];
+      // Identical code can have different linkage names across builds.
+      // Veto contradictory spellings before they can confirm references.
+      // A label inside an already discovered function is not its end.
+      if (const auto &Kernel = Img.AArch64LinuxKernel;
+          Kernel && Kernel->EmbeddedTextNames &&
+          Kernel->hasEmbeddedTextStart(Addr) && isKernelLiteral(Mod) &&
+          !agreesWithKernelText(*Kernel, Addr, Mod))
+        continue;
+      Hits.push_back(Hit);
       // A short required clause needs an explicit unpruned source body before
       // its address-taken leaf can contribute to a joint byte fingerprint.
       if (Img.isCOFF() && Img.Arch == Arch::X64 && !Img.IsRelocatable &&
@@ -578,6 +609,44 @@ void SignatureDB::apply(const BinaryImage &Img,
   applyRuntimePointerContext(Img, FuncEntries);
   applyCodeLayoutContext(Img, FuncEntries);
   admitStatedNames(Img);
+}
+
+void SignatureDB::probeKernelText(const BinaryImage &Img,
+                                  llvm::ArrayRef<va_t> Addresses) {
+  const auto *Kernel = Img.AArch64LinuxKernel.get();
+  if (!Kernel || !Kernel->EmbeddedTextNames || Addresses.empty() ||
+      Modules.empty() || Img.BytePatchOriginal)
+    return;
+
+  // An embedded label may be internal to another function. Do not let a
+  // wildcard, CRC, reference or second offset turn it into an entry. Leave
+  // competing whole-body proposals unresolved instead of preferring one.
+  std::map<va_t, size_t> Proposals;
+  for (const auto &Seg : Img.Segments) {
+    if (!Seg.isExecutable() || Seg.Data.empty())
+      continue;
+    for (const auto &Hit : SignatureMatcher::findAtAddresses(
+             Seg.Data.data(), Seg.Data.size(), Seg.VA, Addresses, Modules,
+             index())) {
+      const auto &Mod = Modules[Hit.Module];
+      if (!isKernelLiteral(Mod))
+        continue;
+      auto [It, Inserted] = Proposals.try_emplace(Hit.Address, Hit.Module);
+      if (!Inserted ||
+          !agreesWithKernelText(*Kernel, Hit.Address, Mod, Mod.TotalLen))
+        It->second = NoModule;
+    }
+  }
+
+  // An ordinary multi-entry match may already cover a label at a nonzero
+  // offset. Never append a second result or inherit its name decision.
+  if (Proposals.empty())
+    return;
+  for (const SigMatch &Match : Matches)
+    Proposals.erase(Match.Address);
+  for (const auto &[Address, Module] : Proposals)
+    if (Module != NoModule)
+      appendModuleMatches(Address, Module);
 }
 
 void SignatureDB::appendModuleMatches(uint64_t Addr, size_t ModIdx) {

@@ -14,6 +14,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/sigs/SignatureCache.h"
 #include "neverd/sigs/SignatureMatcher.h"
 
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <future>
+#include <iterator>
 #include <vector>
 
 using namespace neverd;
@@ -76,6 +78,12 @@ void Session::refreshFunctionNames(
                          Functions.size(), Renames, std::move(Names)};
 }
 
+static bool needsSignatureDiscovery(const Session &S) {
+  const bool Native = S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64 ||
+                      S.Img.Arch == Arch::ARM || S.Img.Arch == Arch::AArch64;
+  return Native && !(S.PipeRan && S.NativeFunctionsSynchronized);
+}
+
 /// The addresses signatures are tried at: every function the session lists,
 /// and, until the pipeline has run and published the functions it found,
 /// every entry its detector finds too.  The session lists what the image's
@@ -89,9 +97,7 @@ static std::vector<uint64_t> signatureEntries(Session &S) {
   Entries.reserve(S.Functions.size());
   for (const auto &F : S.Functions)
     Entries.push_back(F.Entry);
-  const bool Native = S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64 ||
-                      S.Img.Arch == Arch::ARM || S.Img.Arch == Arch::AArch64;
-  if (Native && !(S.PipeRan && S.NativeFunctionsSynchronized)) {
+  if (needsSignatureDiscovery(S)) {
     Decoder Dec;
     if (Dec.init(S.Img)) {
       FuncDetector Detector;
@@ -122,11 +128,24 @@ static std::future<std::vector<uint64_t>> findSignatureEntries(Session &S) {
 static int matchLoadedSignatures(Session &S,
                                  std::future<std::vector<uint64_t>> Entries) {
   const auto Candidates = Entries.get();
+  // Before the pipeline publishes functions, signatureEntries returns the
+  // sorted union of session and detector entries. Keep the remaining text
+  // labels separate: a label on its own is not a discovered function.
+  std::vector<va_t> Labels;
+  if (const auto &Kernel = S.Img.AArch64LinuxKernel;
+      Kernel && Kernel->EmbeddedTextNames && S.SigDB.moduleCount() &&
+      needsSignatureDiscovery(S)) {
+    const auto &Starts = Kernel->EmbeddedTextStarts;
+    std::set_difference(Starts.begin(), Starts.end(), Candidates.begin(),
+                        Candidates.end(), std::back_inserter(Labels));
+    std::erase_if(Labels, [&](va_t A) { return S.isDeletedFunction(A); });
+  }
   // Matching can publish image symbols and personality metadata independently
   // of library-feature generations. Retire their borrowed indexes first.
   S.clearPipeline();
   S.SigDB.apply(S.Img, Candidates);
   S.SigDB.identifyPersonalityRoutines(S.Img);
+  S.SigDB.probeKernelText(S.Img, Labels);
 
   S.refreshFunctionNames();
 

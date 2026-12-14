@@ -1338,6 +1338,17 @@ AArch64LinuxKernelMetadata::embeddedDataAt(va_t Address) const {
   return std::nullopt;
 }
 
+bool AArch64LinuxKernelMetadata::supportsTextLabel(va_t Address,
+                                                   llvm::StringRef Name,
+                                                   uint64_t Length) const {
+  if (!EmbeddedTextNames)
+    return false;
+  const auto It = llvm::lower_bound(EmbeddedTextStarts, Address);
+  return It != EmbeddedTextStarts.end() && *It == Address &&
+         EmbeddedTextNames->supports(It - EmbeddedTextStarts.begin(), Address,
+                                     Length, Name);
+}
+
 bool AArch64LinuxKernelMetadata::hasEmbeddedTextStart(va_t Address) const {
   return std::binary_search(EmbeddedTextStarts.begin(),
                             EmbeddedTextStarts.end(), Address);
@@ -1611,38 +1622,37 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
   };
   std::optional<Symbol> UserReturn, UserReturnFinish;
   llvm::SmallVector<Symbol, 2> UserReturnWork;
-  const auto registerRoutine = [&](llvm::StringRef Name, va_t Entry,
-                                   uint64_t Size,
-                                   std::optional<AArch64LinuxRoutineABI>
-                                       Signature) {
-    if (!fileBytes(Image, Entry, 4, true) ||
-        Metadata.isReplacementStorage(Entry))
-      return false;
-    if (!Signature)
-      return true;
-    const auto ABI = *Signature;
-    if (!knownABI(ABI))
-      return false;
-    if (ABI == AArch64LinuxRoutineABI::UserReturnWork) {
-      UserReturnWork.push_back({Name.str(), Entry, Size});
-      return false;
-    }
-    if (Name == "ret_to_user")
-      UserReturn = Symbol{Name.str(), Entry, Size};
-    else if (Name == "finish_ret_to_user")
-      UserReturnFinish = Symbol{Name.str(), Entry, Size};
-    if ((ABI == AArch64LinuxRoutineABI::ListAddCheck ||
-         ABI == AArch64LinuxRoutineABI::ListDeleteCheck) &&
-        hasListPreserveMostFrame(Image, Entry, Size))
-      Metadata.PreservedGPRs.emplace_back(Entry, 0xfe00u); // x9-x15
-    if ((ABI == AArch64LinuxRoutineABI::AtomicFetch ||
-         ABI == AArch64LinuxRoutineABI::AtomicFetch64) &&
-        savesAtomicScratch(Image, Entry, Size,
-                           ABI == AArch64LinuxRoutineABI::AtomicFetch64))
-      Metadata.PreservedGPRs.emplace_back(Entry, 1u << 8);
-    Metadata.RoutineABIs.emplace(Entry, Release.signature(ABI));
-    return true;
-  };
+  const auto registerRoutine =
+      [&](llvm::StringRef Name, va_t Entry, uint64_t Size,
+          std::optional<AArch64LinuxRoutineABI> Signature) {
+        if (!fileBytes(Image, Entry, 4, true) ||
+            Metadata.isReplacementStorage(Entry))
+          return false;
+        if (!Signature)
+          return true;
+        const auto ABI = *Signature;
+        if (!knownABI(ABI))
+          return false;
+        if (ABI == AArch64LinuxRoutineABI::UserReturnWork) {
+          UserReturnWork.push_back({Name.str(), Entry, Size});
+          return false;
+        }
+        if (Name == "ret_to_user")
+          UserReturn = Symbol{Name.str(), Entry, Size};
+        else if (Name == "finish_ret_to_user")
+          UserReturnFinish = Symbol{Name.str(), Entry, Size};
+        if ((ABI == AArch64LinuxRoutineABI::ListAddCheck ||
+             ABI == AArch64LinuxRoutineABI::ListDeleteCheck) &&
+            hasListPreserveMostFrame(Image, Entry, Size))
+          Metadata.PreservedGPRs.emplace_back(Entry, 0xfe00u); // x9-x15
+        if ((ABI == AArch64LinuxRoutineABI::AtomicFetch ||
+             ABI == AArch64LinuxRoutineABI::AtomicFetch64) &&
+            savesAtomicScratch(Image, Entry, Size,
+                               ABI == AArch64LinuxRoutineABI::AtomicFetch64))
+          Metadata.PreservedGPRs.emplace_back(Entry, 1u << 8);
+        Metadata.RoutineABIs.emplace(Entry, Release.signature(ABI));
+        return true;
+      };
   const auto recordColdPart = [&](const Symbol &Cold, const Symbol &Owner,
                                   std::optional<va_t> Rejoin) {
     if (!continuesKernelFrame(Image, Owner, Cold))
@@ -1852,23 +1862,28 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
             Owner && Owner->Name == llvm::StringRef(Part.Name).drop_back(5))
           recordColdPart(Part, *Owner, Exit);
     Metadata.LinkedTextBase = Symbols->LinkText;
-    Symbols->forEachAddress(
-        [&](va_t Begin, va_t End, linux_arm64::KernelAddressKind Kind) {
-          const bool Local = Kind == linux_arm64::KernelAddressKind::LocalText;
-          if (Local || Kind == linux_arm64::KernelAddressKind::Text) {
-            if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
-              return;
-            if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
-                !Metadata.isReplacementStorage(Begin)) {
-              Metadata.EmbeddedTextStarts.push_back(Begin);
-              Metadata.LocalTextStarts.push_back(Local);
-            }
-          } else if (Begin < End && !Image.imageBaseOffset(Begin)) {
-            const Segment *Segment = Image.getSegmentFor(Begin);
-            if (Segment && Segment->isReadable() && Segment->contains(End - 1))
-              Metadata.EmbeddedData.emplace_back(Begin, End - Begin);
-          }
-        });
+    auto TextNames = std::make_shared<linux_arm64::KernelTextNames>(*Symbols);
+    Symbols->forEachAddress([&](va_t Begin, va_t End,
+                                linux_arm64::KernelAddressKind Kind,
+                                llvm::ArrayRef<uint8_t> Group) {
+      const bool Local = Kind == linux_arm64::KernelAddressKind::LocalText;
+      if (Local || Kind == linux_arm64::KernelAddressKind::Text) {
+        if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
+          return;
+        if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
+            !Metadata.isReplacementStorage(Begin)) {
+          Metadata.EmbeddedTextStarts.push_back(Begin);
+          Metadata.LocalTextStarts.push_back(Local);
+          TextNames->append(End, Group);
+        }
+      } else if (Begin < End && !Image.imageBaseOffset(Begin)) {
+        const Segment *Segment = Image.getSegmentFor(Begin);
+        if (Segment && Segment->isReadable() && Segment->contains(End - 1))
+          Metadata.EmbeddedData.emplace_back(Begin, End - Begin);
+      }
+    });
+    if (!Metadata.EmbeddedTextStarts.empty())
+      Metadata.EmbeddedTextNames = std::move(TextNames);
   }
   // Use the displayed declared name at a shared entry. Some kernel builds
   // put the void icache wrapper and the error-returning entry at the same VA.
