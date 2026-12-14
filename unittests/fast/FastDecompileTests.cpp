@@ -767,10 +767,9 @@ BinaryImage win64Caller(llvm::ArrayRef<uint8_t> Code, uint16_t Subsystem,
   return Image;
 }
 
-TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
+void checkDirectTransfers(Arch Machine, va_t Entry) {
   // A second occurrence of each encoding goes backwards to itself. Each
   // conditional also has a return on the path through the next instruction.
-  constexpr va_t Entry = 0x401000;
   std::vector<uint8_t> Code;
   std::vector<va_t> Entries;
   const auto Add = [&](std::initializer_list<uint8_t> Bytes) {
@@ -794,11 +793,25 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
   Add({0xe8, 0xfb, 0xff, 0xff, 0xff, 0xc3});
   Add({0xe8, 0, 0, 0, 0, 0x58, 0xc3}); // Materialize the next PC.
   Add({0xe9, 0, 0, 0, 0});             // The destination is another function.
+  const va_t GetPC = Entry + Code.size();
+  Add({0xe8, 1, 0, 0, 0, 0xc3});
+  Add({0x8b, 0x1c, 0x24, 0xc3}); // MOV EBX,[ESP] / RET
+  Add({0xc2, 8, 0});             // Cleanup belongs to this occurrence only.
+  Add({0xc2, 4, 0});
+  Add({0xe8, 0, 0, 0, 0x80, 0xc3}); // May wrap the 32-bit address space.
   const va_t Fixup = Entry + Code.size();
   Add({0xe8, 1, 0, 0, 0, 0xc3});
   Add({0x0f, 0x85, 0}); // The displacement is truncated.
 
-  auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Machine;
+  Image.Bits = Machine == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+  Image.Base = Entry;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
   Image.UnappliedCodeRelocations.emplace(Fixup + 1, 4);
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
@@ -807,6 +820,10 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
     SCOPED_TRACE(Shared);
     fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
     fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    const auto Registers = fast::registerModel(Image);
+    for (auto *Explorer : {&Cached, &Plain})
+      Explorer->setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
+                              Registers.ReturnsCallAddress);
     fast::X64Templates::Table Table;
     if (Shared)
       Cached.shareTemplates(Table);
@@ -827,6 +844,8 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
       ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
       ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
       ASSERT_FALSE(A.Instructions.empty());
+      if (At == GetPC && Machine == Arch::X86)
+        EXPECT_FALSE(A.Instructions.front().Calls);
       if (Shared && At == Never)
         EXPECT_NE(A.Instructions.front().Template, 0u);
       for (size_t I = 0; I < A.Instructions.size(); ++I) {
@@ -834,6 +853,7 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
         const auto &Y = B.Instructions[I];
         EXPECT_EQ(X.Address, Y.Address);
         EXPECT_EQ(X.Size, Y.Size);
+        EXPECT_EQ(X.Pops, Y.Pops);
         EXPECT_EQ(X.Target, Y.Target);
         EXPECT_EQ(X.Leaves, Y.Leaves);
         EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
@@ -847,6 +867,15 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
       }
     }
   }
+}
+
+TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
+  checkDirectTransfers(Arch::X64, 0x401000);
+}
+
+TEST(FastDecompile, ReusesX86TransfersWithTheirOriginalOperandWidths) {
+  checkDirectTransfers(Arch::X86, 0x401000);
+  checkDirectTransfers(Arch::X86, 0x90001000);
 }
 
 /// A System V x86-64 image whose code calls through the slot at 0x403000,

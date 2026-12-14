@@ -772,9 +772,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
       X64Templates::Control Control;
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
-      if (Templates.controlsEnabled()) {
+      if (Templates.enabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
+        // A direct call to a PC thunk lifts to a register copy. Check
+        // this occurrence's target even when another call filled the slot.
+        uint64_t Register = 0;
         if (Control.ready() &&
+            !(ReturnsCallAddress &&
+              Control.Slot->Ops.back().Opcode == NdOp::CALL &&
+              ReturnsCallAddress(Image, Control.Target, Register)) &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
             Unrelocated(Cur, Control.Size)) {
@@ -788,7 +794,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Function.Ops.appendTemplate(Insn, Ops);
             if (Opcode != NdOp::RETURN) {
               WalkOp &Last = Function.Ops.edit(Insn).back();
-              Last.Inputs[0] = NdVar::cst(Control.Target, 8);
+              Last.Inputs[0].Offset = Control.Target;
               Last.Bind = WalkOp::Binding::None;
             }
           }

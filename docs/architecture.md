@@ -17481,13 +17481,16 @@ also handles EIP-relative operands, relocations, operations with out-of-line
 inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
-Each worker retains one successful lift for each unprefixed x64 near
-return, relative call, direct jump and conditional jump encoding. Only the
-last operation takes a destination. Rebind it from the new instruction end
-and signed displacement, and decide function ownership and nonreturning
-calls again at that address. A call to the next instruction, a relocation
-field or an incomplete encoding always goes through the ordinary decoder.
-A budgeted foreground walk uses neither table.
+On x86 and x64 the table also holds one successful lift for each plain
+near return, relative call, direct jump and conditional jump encoding.
+Only the last operation takes a destination. Rebind it from the new
+instruction end and signed displacement, preserving the lift's operand
+width. A 32-bit call uses four bytes, while branches use eight. Resolve
+ownership and nonreturning calls again at the new destination. A call
+to the next instruction or to a routine that copies its return address,
+a wrapping 32-bit transfer, a relocation field or an incomplete encoding
+goes through the ordinary decoder. A budgeted foreground walk uses
+neither table.
 
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all
