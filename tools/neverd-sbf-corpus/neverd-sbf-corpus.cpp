@@ -66,6 +66,10 @@ llvm::cl::opt<unsigned> AssumeCallbackStep(
     "assume-callback-step",
     llvm::cl::desc(
         "Assume the guest edge at this earlier unresolved CALLX route step"));
+llvm::cl::opt<bool> AssumeFrameDiscipline(
+    "assume-frame-discipline",
+    llvm::cl::desc("Keep the facts of unexposed route frames across passed-over "
+                   "calls, assuming frame-derived pointers stay in their frame"));
 llvm::cl::opt<unsigned>
     OriginStep("origin-step",
                llvm::cl::desc("Trace row at the first route slot"));
@@ -154,6 +158,11 @@ int run() {
       return 1;
     }
     Callback = AssumeCallbackStep.getValue();
+  }
+  if (AssumeFrameDiscipline && (!Route || WithOrigin || Callback)) {
+    llvm::errs() << "--assume-frame-discipline requires callx-route without a "
+                    "trace origin or an assumed callback\n";
+    return 1;
   }
   const bool HasRegisters = !OriginRegisters.empty();
   if ((WithOrigin && !Route) || (WithOrigin != HasRegisters) ||
@@ -293,7 +302,8 @@ int run() {
       }
       auto Bound =
           Route ? proveCallXRoute(*Program, PathSlots,
-                                  Origin ? &Origin->Facts : nullptr, Callback)
+                                  Origin ? &Origin->Facts : nullptr, Callback,
+                                  AssumeFrameDiscipline)
                 : proveCallXPath(*Program, PathSlots);
       if (!Bound)
         return Bound.takeError();
@@ -311,6 +321,8 @@ int run() {
         JSON["scope"] = "conditional_on_projected_trace_origin_and_call_route";
         JSON["origin"] = std::move(Provenance);
       }
+      if (AssumeFrameDiscipline)
+        JSON["scope"] = "conditional_on_frame_discipline_and_call_route";
       if (Callback) {
         JSON["scope"] = "conditional_on_assumed_callback_and_call_route";
         JSON["assumed_callback"] = llvm::json::Object{

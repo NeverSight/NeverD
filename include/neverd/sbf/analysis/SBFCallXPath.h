@@ -34,10 +34,21 @@ proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots);
 /// AssumedCallbackStep optionally names one earlier unresolved CALLX. The
 /// next slot then specifies a guest entry as a premise of the result. It
 /// supplies no register values and cannot bind the queried CALLX itself.
+///
+/// AssumeFrameDiscipline adds a premise about the code the route passes over:
+/// a pointer derived from a stack frame by arithmetic stays inside that frame,
+/// and no code names a stack address by constant. A guest call the route does
+/// not enter, or a store through an address it does not determine, then keeps
+/// the facts of every route frame no pointer has left: none was stored outside
+/// the frame, live in r0-r9 at a passed-over call, or copied by a host call.
+/// A store through a frame-derived address of unknown offset forgets only the
+/// frames it may address. Only versions with gapped automatic frames qualify;
+/// the mode does not combine with a trace origin or an assumed callback.
 llvm::Expected<std::optional<size_t>>
 proveCallXRoute(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
                 const MachineState *Initial = nullptr,
-                std::optional<size_t> AssumedCallbackStep = std::nullopt);
+                std::optional<size_t> AssumedCallbackStep = std::nullopt,
+                bool AssumeFrameDiscipline = false);
 } // namespace neverd::sbf
 
 #endif // NEVERD_SBF_ANALYSIS_SBFCALLXPATH_H
