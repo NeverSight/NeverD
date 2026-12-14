@@ -524,15 +524,15 @@ void FunctionPrinter::slot(int64_t Offset) {
 FunctionPrinter::Shown FunctionPrinter::cast(size_t Begin, size_t End,
                                              unsigned Size, bool Signed,
                                              const Shown &Was) {
-  CastText.assign(1, '(');
-  typeName(CastText, Size, Signed);
-  CastText.push_back(')');
+  InsertionScratch.assign(1, '(');
+  typeName(InsertionScratch, Size, Signed);
+  InsertionScratch.push_back(')');
   // In parentheses when its outermost operator binds less than the cast.
   if (Was.Prec < PrecUnary) {
     Out->insert(End, 1, ')');
-    CastText.push_back('(');
+    InsertionScratch.push_back('(');
   }
-  Out->insert(Begin, CastText);
+  Out->insert(Begin, InsertionScratch);
   Shown T = typed(Size, PrecUnary);
   T.Signed = Signed || Size <= 2;
   T.Ext = Signed ? Extension::Sign : Extension::Zero;
@@ -4737,38 +4737,42 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   if (Declared.empty() && FloatDeclared.empty())
     return;
   llvm::sort(Declared);
-  std::string Body = Text.substr(BodyStart);
-  Text.resize(BodyStart);
+  // Compose only the declarations. Inserting them moves the body once
+  // without first copying it to a second string.
+  std::string &Declarations = InsertionScratch;
+  Declarations.clear();
+  Out = &Declarations;
   for (uint32_t Cell : FloatDeclared) {
-    Text.append("    ");
-    Text.append(floatTypeName(CellFloat[Cell]));
-    Text.push_back(' ');
-    Text.append(CellNames[Cell]);
-    Text.append(";\n");
+    Declarations.append("    ");
+    Declarations.append(floatTypeName(CellFloat[Cell]));
+    Declarations.push_back(' ');
+    Declarations.append(CellNames[Cell]);
+    Declarations.append(";\n");
   }
   for (const auto &[Offset, Bytes] : Declared) {
-    Text.append("    ");
+    Declarations.append("    ");
     // An array of slots that overlap: its bytes.
     if (const uint32_t Span = SlotBytes.find(Offset)->second.Span) {
-      Text.append("uint8_t ");
+      Declarations.append("uint8_t ");
       slot(Offset);
-      Text.push_back('[');
+      Declarations.push_back('[');
       decimal(Span);
-      Text.append("];\n");
+      Declarations.append("];\n");
       continue;
     }
     if (Bytes == 10 && SlotBytes.find(Offset)->second.Bytes == 10)
-      Text.append(floatTypeName(10));
+      Declarations.append(floatTypeName(10));
     else
       type(Bytes);
-    Text.push_back(' ');
+    Declarations.push_back(' ');
     slot(Offset);
-    Text.append(";\n");
+    Declarations.append(";\n");
   }
   // The statements' lines moved down by the declarations.
   if (LineMarks)
     for (auto &[Byte, Address] : *LineMarks)
       if (Byte >= BodyStart)
-        Byte += Text.size() - BodyStart;
-  Text.append(Body);
+        Byte += Declarations.size();
+  Out = &Text;
+  Text.insert(BodyStart, Declarations);
 }

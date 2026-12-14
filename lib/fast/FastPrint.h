@@ -395,7 +395,8 @@ private:
   unsigned ResultBytes = 0;
   std::vector<uint8_t> ResultChanged;
   std::vector<uint8_t> Used;
-  std::string CastText;
+  /// Casts and local declarations are inserted after their contents are known.
+  std::string InsertionScratch;
   llvm::DenseMap<uint64_t, std::string> Quoted;
   unsigned Level = 1;
   bool Dry = false;
