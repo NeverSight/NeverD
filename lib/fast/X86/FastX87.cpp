@@ -218,7 +218,7 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
                                    const BinaryImage &Image,
                                    const RegisterModel &Registers,
                                    const CallFacts &Facts) {
-  bool HasIntegerWork = false, HasCall = false, HasFloatingStore = false;
+  bool HasIntegerWork = false, HasCall = false, UsesFloatingValue = false;
   for (ExploredInstruction &Insn : Function.Instructions) {
     HasCall |= Insn.Calls;
     // A conditional external arm has no argument snapshot. Other
@@ -265,8 +265,9 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
       Gap.Reason += hex((*Bytes)[I]);
     }
     Gap.Reason += "\");";
+    UsesFloatingValue |= stackUse(Function, Insn).Deepest >= 0;
     for (const WalkOp &Op : Ops) {
-      HasFloatingStore |= Op.Opcode == NdOp::STORE;
+      UsesFloatingValue |= Op.Opcode == NdOp::STORE;
       const NdVar &Out = Op.Output;
       if (!Out.isReg() || stackRegister(Out) >= 0)
         continue;
@@ -287,9 +288,9 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
     Insn.Intrinsic = false;
     Insn.Count = 0;
   }
-  // A call followed by an opaque floating store still has two visible
-  // effects. A transfer on its own has no independently readable body.
-  return HasIntegerWork || (HasCall && HasFloatingStore);
+  // Show a call alongside a local floating computation or store. A
+  // push and a bare transfer alone cannot establish a floating argument.
+  return HasIntegerWork || (HasCall && UsesFloatingValue);
 }
 
 std::string neverd::fast::x87StackName(unsigned Slot) {

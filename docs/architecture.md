@@ -16846,8 +16846,11 @@ unplaced x87 or MMX instructions. It labels the failure and shows the
 original bytes of the affected operations. It discards the entire bank's
 values, invalidates other written register cells, clears saved frame
 values and keeps potentially observed stores. Calls cannot receive an
-argument from a stale floating register. A bare transfer cannot justify
-this recovery. These listings supply no new callee facts.
+argument from a stale floating register. A local read of a floating
+operand or a floating store alongside a call can survive this way.
+A bare transfer cannot justify this recovery. If the new walk also
+encounters an unproved call boundary, the retained prefix carries both
+diagnostics. These listings supply no new callee facts.
 
 32-bit ARM asks more of the walk, and its model says so. The image has ARM
 and Thumb code and says which an address is in, so each path of a walk starts
@@ -17115,11 +17118,16 @@ stop before an implicated call when a different arm still reaches an exit.
 The rebuilt graph retains the diagnostic and omits the unproved path from
 navigation. When a known displaced callee blocks continuation, earlier
 effects such as a call or a store of a computed value can also survive.
-A full constant written to an integer argument register can survive
-either cutoff when the same block still holds it at the call. The
-printer anchors the assignment to its last write. The missing call
-supplies no instruction position and no evidence for a parameter.
-Saving registers alone does not suffice. A feasible but ambiguous
+An external store or a write over the incoming return or argument area
+can survive either cutoff. The listing keeps those writes even if the
+local code never reads them. A full integer argument register can also
+carry a constant, computation or non-frame load up to the cutoff. The
+printer anchors that assignment to its last write in the block. The
+missing call supplies no instruction position and no evidence for a
+parameter. Saving incoming registers below the entry stack alone does
+not suffice. When the caller constrains a continuation but the callee
+has a displaced return, the listing marks the continuation conditional.
+That local requirement supplies no callee cleanup fact. A feasible but ambiguous
 system may produce a partial listing. Each unresolved call gets a note,
 and an address relative to its outgoing stack pointer uses
 `__stack_after_call` with the call site and a byte displacement. These
@@ -17152,7 +17160,8 @@ at return. The evaluator revisits callers when a callee's cleanup changes.
 The listing can also keep a verified near return as machine code when
 the pointer has passed the entry address on the stack or a displaced
 return ends a path with independent effects or a known register
-assignment. This terminates the path without supplying a C return
+assignment. An unplaced stack can retain the machine return after an
+independent store. This terminates the path without supplying a C return
 value or a cleanup amount.
 
 Compilers pass the arguments of a function whose every call they see in

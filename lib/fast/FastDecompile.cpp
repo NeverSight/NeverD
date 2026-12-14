@@ -465,9 +465,9 @@ public:
   /// Release the much larger operation buffers before building the text.
   void finishWalk() { Function.Ops.clear(); }
   bool needsPartialListingNote() const {
-    return Body.UnverifiedReturn || !Function.Gaps.empty() ||
-           !Function.FloatingFailure.empty() || !Body.Unknowns.empty() ||
-           !Function.MissingStackInputs.empty();
+    return Body.UnverifiedReturn || Body.ConditionalStack ||
+           !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||
+           !Body.Unknowns.empty() || !Function.MissingStackInputs.empty();
   }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
@@ -478,7 +478,8 @@ private:
                 const Refused *Known,
                 const std::string *FloatingFailure = nullptr);
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
-                          const Refused *Known);
+                          const Refused *Known,
+                          const std::string *FloatingFailure = nullptr);
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
@@ -551,12 +552,18 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   Explorer.setListing(true);
   if (readBody(Entry, Facts, Use, Known, &Why))
     return true;
+  // An opaque floating operand can expose a second, independent
+  // failure at a call. Keep both diagnostics when the prefix survives.
+  if (Function.UnprovedStackAt != InvalidVA &&
+      readIndependentArm(Entry, Facts, Known, &Why))
+    return true;
   Function.Refusal = std::move(Why);
   return false;
 }
 
 bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
-                                const Refused *Known) {
+                                const Refused *Known,
+                                const std::string *FloatingFailure) {
   // Cut off foreign code or stop before a stack failure on a separate arm.
   // Rebuild from the entry so unreachable instructions cannot become marks.
   const bool Shared = Explorer.reachedSharedCode();
@@ -581,9 +588,10 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   auto Why = std::move(Function.Refusal);
   Explorer.setListing(true, Shared, Before);
   // A branch into the diagnostic or a bare prologue gives no useful
-  // listing. A prior call or external store survives a blocked call.
+  // listing. An external store survives even contradictory cleanup.
+  // In that case avoid retaining the very calls or pushes in dispute.
   const auto HasIndependentWork = [&] {
-    if (BlockedCall && Body.hasIndependentEffect(Values))
+    if (CallBoundary && Body.hasIndependentEffect(Values, BlockedCall))
       return true;
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
       if (S.Kind == StatementKind::Gap && S.Address == Before)
@@ -595,7 +603,7 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
              S.Kind == StatementKind::ComputedJump;
     });
   };
-  if (!readBody(Entry, Facts, Purpose::Listing, Known) ||
+  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) ||
       (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentWork()))) {
     Function.Refusal = std::move(Why);
     return false;
