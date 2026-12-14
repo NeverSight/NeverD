@@ -1447,7 +1447,13 @@ std::optional<FunctionSym> LocalTypesDebugContext::prototypeSignature(
 std::optional<FunctionSym>
 LocalTypesDebugContext::resolvePrototypeABI(llvm::StringRef Name) const {
   std::lock_guard<std::mutex> Guard(Mutex);
-  if (auto Known = Signatures.find(Name); Known != Signatures.end())
+  // A Microsoft C++ name's own prototype declares its routine, which call
+  // binding does not read: what a declaration resolved before (it caches
+  // that prototype here too) must not change how a later run binds a call.
+  if (auto Known = Signatures.find(Name);
+      Known != Signatures.end() &&
+      !(Known->second &&
+        Known->second->PrototypeLibrary == DecoratedNamePrototypeLibrary))
     return Known->second;
   if (auto Known = ABISignatures.find(Name); Known != ABISignatures.end())
     return Known->second;

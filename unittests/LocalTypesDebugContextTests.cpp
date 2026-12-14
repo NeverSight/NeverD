@@ -268,6 +268,22 @@ TEST(LocalTypesDebugContext,
   }
 }
 
+TEST(LocalTypesDebugContext,
+     CallBindingReadsNoDecoratedNameWhateverWasWritten) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+  NamesOnlyDebugContext Names;
+  sdk::LocalTypesDebugContext Context(Names, Library);
+  // int clampi(int, int, int) declares its routine; binding a call reads no
+  // such name, before the declaration is written and after.
+  const char *Name = "?clampi@@YAHHHH@Z";
+  EXPECT_FALSE(Context.resolvePrototypeABI(Name));
+  const auto Written = Context.resolvePrototype(Name);
+  ASSERT_TRUE(Written);
+  EXPECT_EQ(Written->PrototypeLibrary, DecoratedNamePrototypeLibrary);
+  EXPECT_FALSE(Context.resolvePrototypeABI(Name));
+}
+
 TEST(LocalTypesDebugContext, ADecoratedNameStatesThePrototypeNoLibraryHolds) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
