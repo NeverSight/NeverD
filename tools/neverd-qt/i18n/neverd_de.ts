@@ -5441,8 +5441,8 @@ Ziel %1</translation>
         <translation>&amp;Farbe</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Größe angeben (in Bytes)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Rahmengrößen (Byte)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5513,8 +5513,8 @@ Ziel %1</translation>
         <translation>O&amp;K</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>STANDARD</translation>
+        <source>Default</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10060,8 +10060,8 @@ Sekundäre SHA-256: %3
         <translation>%1 Bytes bereit.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 Bytes bereit. Die Vorschau zeigt die ersten %2; Kopieren und Speichern verwenden den gesamten Bereich.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 Byte bereit. Die Vorschau zeigt die ersten %2 Byte.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

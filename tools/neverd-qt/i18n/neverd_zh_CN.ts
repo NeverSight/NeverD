@@ -5433,8 +5433,8 @@ Target %1</source>
         <translation>颜色(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>输入大小（字节）</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>栈帧大小（字节）</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5505,7 @@ Target %1</source>
         <translation>确定(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>默认</translation>
     </message>
     <message>
@@ -10023,8 +10023,8 @@ Secondary SHA-256: %3
         <translation>%1 字节已就绪。</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 字节已就绪。预览显示前 %2 字节；复制和保存会使用完整范围。</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>已就绪 %1 字节，仅预览前 %2 字节。</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

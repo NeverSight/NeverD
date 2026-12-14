@@ -110,6 +110,14 @@ In logical pixels, which Qt scales for the screen.
   chosen from evidence. Its look (`showAsMainAction`) is decided apart from
   the key (the default button and Return); a window of tools calls
   `leaveWithoutDefaultButton()` ("Auditing every window", `SKILL.md` 1.7).
+- If the mode changes what the user can do, switch the accent even when
+  data is pending or invalid. In Export data, text favors Copy and raw bytes
+  favor Save as. Neither is a Return shortcut in the range fields. Keep the
+  status above the preview in plain text, with a state glyph on its first
+  line, and keep the error visible across a change of format. At narrow
+  widths, use `QFormLayout::WrapLongRows` with fields that keep their
+  size hints. Check the full format in every language: the Russian end
+  address label once crowded “file only” out of the field.
 - Quiet states: a disabled command in a strip dims its icon and label without
   adding a face. Standalone buttons and fields keep a faint plate; a main
   button keeps a faint accent. Commands that cannot apply in the window's
@@ -935,6 +943,12 @@ Commands and forms:
 - Two `QFormLayout`s in one column size two label columns: Edit function's
   frame sizes started 17 pixels right of its name. Give every label of both
   the wider width.
+- Edit function keeps the same columns for editable names and read-only
+  facts. A frameless read-only `QLineEdit` shows a known address or size
+  on the form surface, selectable and copyable; focus and high contrast
+  retain an outline. Use a disabled dash placeholder with the reason for
+  an unknown size, not an empty input or a fabricated zero. Put editable
+  flags together before unsupported ones.
 - `QFormLayout` centers a label on the first lines of a tall field. String
   literals held every encoding's box in one field, and "Encodings:" stood 7
   pixels below "ASCII". Make each box a row.

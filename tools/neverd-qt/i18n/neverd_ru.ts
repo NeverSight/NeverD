@@ -5449,8 +5449,8 @@ Target %1</source>
         <translation>&amp;Цвет</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Размер (в байтах)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Размеры кадра стека (байты)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5521,8 +5521,8 @@ Target %1</source>
         <translation>&amp;ОК</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>ПО УМОЛЧАНИЮ</translation>
+        <source>Default</source>
+        <translation>По умолчанию</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10097,8 +10097,8 @@ Secondary SHA-256: %3
         <translation>Готово: %1 байт.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>Готово: %1 байт. Показаны первые %2; копирование и сохранение используют весь диапазон.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>Готово байт: %1. Показаны первые %2.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

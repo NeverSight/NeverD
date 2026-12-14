@@ -5433,8 +5433,8 @@ Target %1</source>
         <translation>色(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>サイズ（バイト単位）</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>フレームサイズ（バイト）</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5505,7 @@ Target %1</source>
         <translation>OK(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>既定</translation>
     </message>
     <message>
@@ -10023,8 +10023,8 @@ Secondary SHA-256: %3
         <translation>%1 バイトの準備ができました。</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 バイトの準備ができました。プレビューは先頭 %2 バイトです。コピーと保存には範囲全体を使用します。</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 バイトの準備ができました。先頭 %2 バイトをプレビューしています。</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

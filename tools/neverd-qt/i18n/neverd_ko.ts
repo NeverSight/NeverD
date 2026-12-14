@@ -5433,8 +5433,8 @@ Target %1</source>
         <translation>색상(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>크기 입력 (바이트 단위)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>스택 프레임 크기(바이트)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5505,7 @@ Target %1</source>
         <translation>확인(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>기본값</translation>
     </message>
     <message>
@@ -10023,8 +10023,8 @@ Secondary SHA-256: %3
         <translation>%1바이트 준비 완료.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1바이트 준비 완료. 미리 보기에는 처음 %2바이트가 표시되며 복사 및 저장에는 전체 범위가 사용됩니다.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1바이트가 준비되었습니다. 처음 %2바이트만 미리 표시합니다.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

@@ -5441,8 +5441,8 @@ Cible %1</translation>
         <translation>&amp;Couleur</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Taille (en octets)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Tailles du cadre de pile (octets)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5513,8 +5513,8 @@ Cible %1</translation>
         <translation>&amp;OK</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>PAR DÉFAUT</translation>
+        <source>Default</source>
+        <translation>Par défaut</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10060,8 +10060,8 @@ SHA-256 secondaire : %3
         <translation>%1 octets prêts.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 octets prêts. L’aperçu montre les %2 premiers ; la copie et l’enregistrement utilisent toute la plage.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 octets prêts. L’aperçu affiche les %2 premiers.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

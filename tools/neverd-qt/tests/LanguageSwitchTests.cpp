@@ -2,6 +2,7 @@
 // switching of the production window.
 #include "ConnectionsDialog.h"
 #include "Docking.h"
+#include "ExportDataDialog.h"
 #include "Language.h"
 #include "MainWindow.h"
 #include "Session.h"
@@ -9,6 +10,7 @@
 #include "mcp/McpConnectionManager.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QMenuBar>
 #include <QScopeGuard>
 #include <QSettings>
@@ -100,6 +102,28 @@ private slots:
                               .arg(language.code)
                               .arg(tabs->width())
                               .arg(tabs->sizeHint().width())));
+    }
+  }
+
+  void exportFormatKeepsItsFileOnlyQualifier() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    for (const auto &language : languages()) {
+      applyLanguage(language.code);
+      ExportDataDialog dialog(session, 1, 0);
+      auto *format = dialog.findChild<QComboBox *>("exportFormat");
+      QVERIFY(format);
+      format->setCurrentIndex(format->count() - 1);
+      dialog.show();
+      // In Russian the long end-address label used to take the space
+      // needed by the last words of the format.
+      dialog.resize(495, 348);
+      QVERIFY2(format->width() >= format->sizeHint().width(),
+               qPrintable(QStringLiteral("%1: %2 available, %3 needed")
+                              .arg(language.code)
+                              .arg(format->width())
+                              .arg(format->sizeHint().width())));
     }
   }
 

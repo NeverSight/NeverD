@@ -17,6 +17,7 @@
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "Docking.h"
+#include "ExportDataDialog.h"
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
@@ -2068,6 +2069,67 @@ private slots:
                qPrintable(QString::number(contrast(part, surface))));
     QVERIFY(contrast(plate, surface) <
             contrast(theme.chrome("ButtonBorder"), surface));
+  }
+
+  void functionFactsAreSelectableButMissingSizesAreNotInputs() {
+    FunctionEditDialog dialog(
+        QJsonObject{{"name", "sample"}, {"purged_bytes", 0}},
+        QStringLiteral(".text:0000000000401000"),
+        QStringLiteral(".text:0000000000401040"));
+    auto *name = dialog.findChild<QLineEdit *>("name");
+    auto *purged = dialog.findChild<QLineEdit *>("purged");
+    QVERIFY(name && purged);
+    QVERIFY(name->isEnabled() && !name->isReadOnly() && name->hasFrame());
+    QCOMPARE(purged->text(), QStringLiteral("0x0"));
+    int known = 0, missing = 0;
+    for (auto *field : dialog.findChildren<QLineEdit *>()) {
+      if (field == name)
+        continue;
+      QVERIFY(field->isReadOnly() && !field->hasFrame());
+      if (field->text().isEmpty()) {
+        ++missing;
+        QVERIFY(!field->isEnabled());
+        QVERIFY(!field->placeholderText().isEmpty());
+        QVERIFY(!field->toolTip().isEmpty());
+      } else {
+        ++known;
+        QVERIFY(field->isEnabled());
+        field->selectAll();
+        QCOMPARE(field->selectedText(), field->text());
+      }
+    }
+    QCOMPARE(known, 3);
+    QCOMPARE(missing, 3);
+    QVERIFY(dialog.changedAttributes().isEmpty());
+  }
+
+  void exportAccentFollowsTheFormatEvenWithoutAPreview() {
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 1, 0);
+    auto *format = dialog.findChild<QComboBox *>("exportFormat");
+    auto *copy = dialog.findChild<QPushButton *>("exportCopy");
+    auto *save = dialog.findChild<QPushButton *>("exportSave");
+    auto *status = dialog.findChild<QLabel *>("exportStatus");
+    auto *preview = dialog.findChild<QPlainTextEdit *>("exportPreview");
+    QVERIFY(format && copy && save && status && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(copy->property("mainAction").toBool());
+    QVERIFY(!save->property("mainAction").toBool());
+    QTRY_VERIFY(status->text().contains("valid address range"));
+    const auto error = status->text();
+    QCOMPARE(status->textFormat(), Qt::PlainText);
+    QVERIFY(status->geometry().bottom() < preview->geometry().top());
+    format->setCurrentIndex(format->count() - 1); // Raw bytes (file only)
+    QVERIFY(!copy->property("mainAction").toBool());
+    QVERIFY(save->property("mainAction").toBool());
+    QVERIFY(!save->isEnabled() && !copy->isEnabled());
+    QCOMPARE(status->text(), error);
+    format->setCurrentIndex(0);
+    QVERIFY(copy->property("mainAction").toBool());
+    QVERIFY(!save->property("mainAction").toBool());
+    for (auto *button : dialog.findChildren<QPushButton *>())
+      QVERIFY(!button->isDefault() && !button->autoDefault());
   }
 
   void editFunctionStartsItsFieldsAndItsFlagsLevel() {

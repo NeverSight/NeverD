@@ -5473,8 +5473,8 @@ Target %1</source>
         <translation>اللون(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>أدخل الأحجام (بالبايت)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>أحجام إطار المكدس (بالبايت)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5545,7 +5545,7 @@ Target %1</source>
         <translation>موافق(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>افتراضي</translation>
     </message>
     <message>
@@ -10208,8 +10208,8 @@ SHA-256 الثانوي: %3
         <translation>%1 بايت جاهزة.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 بايت جاهزة. تعرض المعاينة أول %2؛ يستخدم النسخ والحفظ النطاق الكامل.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 بايت جاهزة. تعرض المعاينة أول %2 بايت.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

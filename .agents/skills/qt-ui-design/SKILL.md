@@ -234,7 +234,8 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Two failures bracket the target. A full-strength fill behind a gray label reads as a dead block. An outline alone at the enabled border's strength reads as an empty frame, and a row of them as wire: the outline is as loud as the fill it replaced, around nothing.
 - Keep the fill where the enabled control has one. A transparent box with an outline is what several systems draw for an *enabled* secondary button, so it cannot also mean "cannot act".
 - Add an edge to a receded fill only where the fill alone would be lost, which is usually the light theme (a 40% fill can sit within 1.05:1 of a light surface). On a dark surface an edge that faint glows more than it helps.
-- A primary (accent) control that cannot act keeps a faint accent, so the screen's next step stays recognizable.
+- A primary (accent) control that cannot act keeps a faint accent, so the screen's next step stays recognizable. If the mode rules that action out entirely, move the accent to the action that applies. Do not make that action a Return shortcut as a side effect.
+- A known read-only value is not a disabled input. Present it as selectable text, keep keyboard focus visible, and distinguish missing data from a real zero.
 
 **Measure a design system; do not quote it.**
 - Before writing "as Windows 11 draws it" or "as Visual Studio Code does", read the source of the values (theme resource files, CSS, token files), composite them over that system's own surface, and compare the numbers with yours, per theme. A claim can hold in the light theme and fail in the dark one.

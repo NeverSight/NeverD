@@ -351,6 +351,14 @@ DeviceBox disabledFace() {
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
   face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
+  // Frameless read-only facts share the form surface. Focus still shows
+  // where copying will act, and high contrast retains the field outline.
+  if (const auto *line = qobject_cast<const QLineEdit *>(&field);
+      line && line->isReadOnly() && !line->hasFrame() && !line->hasFocus() &&
+      !Theme::instance().highContrast()) {
+    face.borderWidth = 0;
+    return face;
+  }
   const bool editor = qobject_cast<const QAbstractScrollArea *>(&field);
   if (!field.isEnabled()) {
     if (!editor)

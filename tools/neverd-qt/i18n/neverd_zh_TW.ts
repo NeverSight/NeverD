@@ -5433,8 +5433,8 @@ Target %1</source>
         <translation>色彩(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>輸入大小（位元組）</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>堆疊框架大小（位元組）</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5505,7 @@ Target %1</source>
         <translation>確定(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>預設</translation>
     </message>
     <message>
@@ -10023,8 +10023,8 @@ Secondary SHA-256: %3
         <translation>%1 位元組已就緒。</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 位元組已就緒。預覽顯示前 %2 位元組；複製和儲存會使用完整範圍。</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>已備妥 %1 位元組，僅預覽前 %2 位元組。</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

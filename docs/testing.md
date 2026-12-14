@@ -7866,8 +7866,15 @@ The jump-chooser matrix also runs from floating views.
 and hex selections, checks every text format and compares saved raw bytes.
 `byteExportsRejectHolesAndRetireStaleReads` covers paged ranges, unreadable
 tails, invalid bounds, input changes and project closure without replacing an
-existing file. The same `NEVERD_SHORTCUT_CAPTURES` directory captures these
-dialogs and windows. Repeat with the native Qt platform for compositor behavior;
+existing file. In `NeverDGuiAppearance`,
+`exportAccentFollowsTheFormatEvenWithoutAPreview` changes formats with an
+invalid range: only the accent moves, not the error or the disabled state.
+`NeverDGuiLanguages` checks the file-only format still fits at a narrow
+width in every bundled language. In Edit function,
+`functionFactsAreSelectableButMissingSizesAreNotInputs` distinguishes
+copyable bounds and a measured zero from missing frame sizes. The same
+`NEVERD_SHORTCUT_CAPTURES` directory captures the workbench dialogs and
+windows. Repeat with the native Qt platform for compositor behavior;
 offscreen checks alone do not exercise native dragging or window stacking.
 
 `generatedViewsStayClosedAfterReopening` saves docked and floating pseudocode,
