@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-m += ndcheck.o
+ndcheck-y := selftest.o projected.o
+quiet_cmd_ndcopy = COPY $@
+cmd_ndcopy = cp $< $@
+$(obj)/projected.o: $(src)/projected.o_shipped FORCE
+	$(call if_changed,ndcopy)
