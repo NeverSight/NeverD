@@ -3082,8 +3082,8 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Cadena:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Bytes hexadecimales (p. ej., 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Bytes hexadecimales:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3704,8 +3704,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Instrucción: %1; SP anterior: %2; SP posterior: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Entero (decimal o hexadecimal con 0x; se permiten negativos):</translation>
+        <source>Integer:</source>
+        <translation>Entero:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
@@ -3792,8 +3792,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Ir al enlace</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Enlace (neverd:// o ida://):</translation>
+        <source>Link:</source>
+        <translation>Enlace:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4044,6 +4044,26 @@ Después:
     <message>
         <source>The array exceeds %1. Reduce the element size or count.</source>
         <translation>El array supera %1. Reduce el tamaño o el número de elementos.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Buscar</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Solo la disposición de los paneles</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>P. ej., %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 o %2</translation>
     </message>
 </context>
 <context>

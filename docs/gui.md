@@ -373,8 +373,11 @@ resizing the main window:
 - **Previous layout** swaps the current and previous arrangements. Opening
   another file, loading a desktop or resetting it clears this history.
 
-Use **Save layout as…** to keep a named arrangement across launches. Select
-its name to apply it. The check marks the last choice or save; dragging a pane
+Use **Save layout as…** to keep a named arrangement across launches. **Save**
+becomes available when the name contains more than spaces. **Rename layout**
+keeps the old name in view while you edit. Spaces at either end do not count
+as a change. Select a saved name to apply it.
+The check marks the last choice or save; dragging a pane
 does not update that saved copy. Save under the same name to replace it after
 confirmation. Renaming keeps the saved arrangement; deleting it leaves the
 visible panes alone. Layouts do not store a file, cursor or generated text.
@@ -1222,6 +1225,13 @@ therefore has no key: IDA's Ctrl+O makes an operand an offset into the current
 segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
+
+In **Text**, **Sequence of bytes** and **Immediate** searches, the button
+reads **Search**. The last entry for each search stays separate. Examples
+beside the byte and integer labels show the input format without filling
+the field. **Jump to link** shows the accepted link schemes there and
+still offers a link from the clipboard. Clear the field to replace a value,
+or press Esc to cancel.
 
 **Search → Find in view** shows the pane it searches and its scope. In
 disassembly it searches the loaded lines, including visible addresses. In a

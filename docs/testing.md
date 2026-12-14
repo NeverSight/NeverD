@@ -7841,6 +7841,12 @@ function's stack variables and function edits, none of the disassembly's item
 definitions, and keeps that function after synchronization is turned off.
 `floatingCommandDialogsStayWithTheirView` checks search, calculator input and
 results, options and other command dialogs against their floating owner.
+It activates the exposed pane and verifies native keyboard focus before
+opening the prompt. It also checks the Search and Jump labels, empty and
+filled fields, persistent format hints and Esc. The named workspace tests
+use Return in the Save and Rename prompts, check that the original name
+survives editing and that whitespace alone cannot enable either action
+or count as a rename.
 `analysisBrowsersStayInteractive` covers ordinary xrefs, address and location
 jumps, export, Find, shortcut help, connections, calculator, About and x87
 information. Each browser permits real keyboard navigation behind it, follows

@@ -237,6 +237,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - A primary (accent) control that cannot act keeps a faint accent, so the screen's next step stays recognizable. If the mode rules that action out entirely, move the accent to the action that applies. Do not make that action a Return shortcut as a side effect.
 - A known read-only value is not a disabled input. Present it as selectable text, keep keyboard focus visible, and distinguish missing data from a real zero.
 - In short forms, give each field a short, associated label. Move constraints to a wrapping line and show the combined effect of multiple fields where it can update without moving the inputs. Start focus on the first required value, not an optional field.
+- In a single-field prompt, name the action instead of using OK. Keep the format example visible beside the label as the user types. An example is not a default value, and a remembered value is not an example.
 
 **Measure a design system; do not quote it.**
 - Before writing "as Windows 11 draws it" or "as Visual Studio Code does", read the source of the values (theme resource files, CSS, token files), composite them over that system's own surface, and compare the numbers with yours, per theme. A claim can hold in the light theme and fail in the dark one.

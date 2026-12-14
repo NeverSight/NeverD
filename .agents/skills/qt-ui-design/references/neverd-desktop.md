@@ -1223,6 +1223,28 @@ replacement and deletion with Cancel as the default.
   change to a taller language: the frame must fit the wrapped credits,
   repository link and default OK without truncation.
 
+### Single-line command prompts
+
+- Use the command glyph with Qt's field label. Put a short example or
+  the accepted schemes at the trailing edge in secondary text, not inside
+  the editor. In RTL, isolate each literal with `leftToRight()`. Keep the
+  hint visible after typing and expose it to assistive technology.
+- Search and Jump keep the last entry or clipboard suggestion they already
+  offered. Keep the clear button local to the field. Save layout names the
+  scope; Rename layout keeps the original name visible and elides only
+  its display copy, with the complete plain name available. Align it to
+  the trailing edge of the **window**, not of the string: check an English
+  name in Arabic and an Arabic name in English.
+- Keep the action in place when disabled. Whitespace alone is not an input.
+  Renaming needs a different trimmed name, but a repeated search and an
+  explicit save under the same name are valid. Keep the replacement
+  confirmation. Test Return, Esc and a floating owner. Check the shared
+  heading in Rename and Edit comment too.
+- Run the floating cases together: an activation from the preceding
+  dialog can overtake the next pane's first request on macOS. Use
+  `activateTestWindow` after exposure and require active-window and keyboard
+  focus checks before dispatch. Do not move this into application code.
+
 ### Rename and comment editors
 
 - Put the editing target beside the field label and keep it visible as the
