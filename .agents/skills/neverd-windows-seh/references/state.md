@@ -3,6 +3,29 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Register tail transfers (2026-12-14)
+
+At `b482059c7a` the two C writers use the incoming register directly
+for a complete Windows function consisting of `jmpq *%rax` or `br x9`.
+Require the original code bytes, independent unwind-only extent and
+unmodified indirect tail body. Check `*COFFRegisterThunk*`. Preserve the
+LLVM C declaration even when an earlier caller needs it.
+
+Against `cb66ec2948`, 912 of 1,536 outputs changed, one function per
+output in 156 x64 and 72 ARM64 images. Whole-image and standalone
+projections agreed. At O0 and O2 the 3,648 compiled bodies matched the
+original instruction bytes. Two emulator targets per body preserved
+the argument bank, flags and stack and returned to the caller. This
+does not identify the application's runtime target. ARM32 results
+matched on all 88 standalone outputs and all 48 required guards.
+
+Of the original 2,930 open sites, 2,211 remain, including 24 of the
+101 priority sites. The new local WinEH path check finds 88 direct,
+1,045 conditional, 957 with prior stops, 42 EH, four without an SSA
+edge and 75 without verified IR. Six formerly blocked observations
+now have conditional paths. Keep whole-program reachability separate.
+All 67 original Clang parent-transfer failures still reproduce.
+
 ## EH3 source save slots (2026-12-14)
 
 At `4a3506ad7a`, a complete Win32 EH3 registration can give up its
