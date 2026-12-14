@@ -3,6 +3,35 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Single-destination exits from finally under Clang (2026-12-14)
+
+A jump from an outlined cleanup to a parent label invalidated the
+Clang IR. Both C writers now resume inside the enclosing try and
+jump in the parent. Win32 uses the CRT registration chain. Win64 and
+Windows ARM use the saved thread context. HighC records normal exit
+when a surrounding abnormal-only cleanup would otherwise get folded
+at O2. Keep ordinary MSVC jumps. Only Clang Win32 functions with a
+transfer and an explicit FWAIT need the local optimization restriction.
+
+Against `8afd3a5f7b`, 208 of 1,536 outputs changed, with no change in
+body, skip, trap or diagnostic totals. All 67 previously failing
+functions (189 sites, 309 transfers) passed IR verification and object
+generation at O0 and O2. So did the grouped units for all 895 optimized
+and 895 raw functions (3,805 transfers). Tests use extracted bodies and
+compatible declarations. Multiple different resume targets in a single
+cleanup remain outside this proof.
+
+The nested cleanup excerpt passed 12 Windows 10 ARM32/ARM64 programs
+in QEMU and 12 Win32/Win64 cases under Wine, 32 repetitions each,
+including RaiseException, fallthrough and an early jump. An unmarked
+control reproduced the O2 discrepancy on both ARM architectures.
+12,011 of 12,071 tests passed, 60 skipped. The 48 required ARM32
+guards and 88 standalone views match. The incoming dev change
+`2e536db60a` resolved six priority frame-pointer inputs. Among the
+2,153 still open, verified local WinEH paths give 72 direct, 1,030
+conditional, 42 exceptional, 1,005 behind earlier stops and four
+without an SSA edge. These counts do not prove original PE execution.
+
 ## Direct MSVC C++ SavedESP reservations (2026-12-14)
 
 At `f554df142f` only the source analysis of a direct Win32 C++ frame

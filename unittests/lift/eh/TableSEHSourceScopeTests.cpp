@@ -894,6 +894,10 @@ TEST(TableSEHSourceScopes, AFinallyThatResumesItsParentEndsWithAGoto) {
     // code, whose store is printed under the label the jump names.
     const size_t Call = Source.find("inner_finally(");
     ASSERT_NE(Call, std::string::npos) << Source;
+    EXPECT_LT(Source.find("__neverd_seh_state[1232]"), Call) << Source;
+    const size_t Restore = Source.find("__neverd_seh_restore(", Call);
+    ASSERT_NE(Restore, std::string::npos) << Source;
+    EXPECT_LT(Restore, Source.find("#else", Call)) << Source;
     const size_t Goto = Source.find("goto ", Call);
     ASSERT_NE(Goto, std::string::npos) << Source;
     const size_t LabelEnd = Source.find(';', Goto);

@@ -1733,6 +1733,12 @@ public:
   std::vector<va_t> LeaveTargets;
   /// tryLeaveTargets of the try statement writeStmts is about to print.
   std::vector<va_t> NextTryLeaveTargets;
+  /// The enclosing finally's single nonlocal destination, if any.
+  va_t FinallyResume = InvalidVA;
+  bool TrackTryFallthrough = false;
+  const HighStmt *FinallyTest = nullptr;
+  std::map<const HighStmt *, va_t> FinallyTransfers;
+  void planFinallyTransfer(const HighStmt &Stmt);
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
   bool HasCIntrinsics = false;

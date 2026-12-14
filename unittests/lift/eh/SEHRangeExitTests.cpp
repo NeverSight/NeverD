@@ -294,6 +294,17 @@ outer.end:
   const llvm::StringRef Inner = braced(Function, "__finally {");
   ASSERT_FALSE(Inner.empty()) << Function;
   EXPECT_NE(Inner.find("goto L_leave;"), llvm::StringRef::npos) << Function;
+  const size_t Capture =
+      Function.find("__neverd_seh_save(__neverd_seh_state);");
+  ASSERT_NE(Capture, std::string::npos) << Function;
+  EXPECT_LT(Function.find("__try {"), Capture) << Function;
+  EXPECT_LT(Capture, Function.find("__try {", Function.find("__try {") + 1))
+      << Function;
+  EXPECT_NE(Function.find("if (__neverd_seh_resume) goto L_leave;", Capture),
+            std::string::npos)
+      << Function;
+  EXPECT_TRUE(Inner.contains("__neverd_seh_restore(")) << Function;
+  EXPECT_EQ(Function.find("noreturn"), std::string::npos) << Function;
   EXPECT_EQ(Inner.find("neverd_seh_normal = 1;"), llvm::StringRef::npos)
       << Function;
   EXPECT_NE(Function.find("L_leave:"), std::string::npos) << Function;
@@ -317,7 +328,17 @@ leave:
   ASSERT_NE(Jump, llvm::StringRef::npos) << Function;
   const size_t Flag = Inner.take_front(Jump).rfind("neverd_seh_normal = 1;");
   ASSERT_NE(Flag, llvm::StringRef::npos) << Function;
-  EXPECT_EQ(Inner.slice(Flag, Jump).count('\n'), 1u) << Function;
+  // Both forms leave the outer try. Its normal flag must already be set
+  // when the outlined cleanup restores the parent.
+  const auto Exit = Inner.slice(Flag, Jump);
+  EXPECT_TRUE(Exit.contains("__neverd_seh_resume = 1;")) << Function;
+  EXPECT_TRUE(
+      Exit.contains("__neverd_seh_restore(__neverd_seh_state, (void *)0);"))
+      << Function;
+  EXPECT_TRUE(Exit.rtrim().ends_with("#else")) << Function;
+  EXPECT_NE(Function.find("if (__neverd_seh_resume) goto L_done;"),
+            std::string::npos)
+      << Function;
 }
 
 // A funclet that only jumps out names no scope it unwinds to: its range

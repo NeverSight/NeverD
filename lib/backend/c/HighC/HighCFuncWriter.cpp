@@ -6660,7 +6660,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // An indirect callee loaded through such an address reads the frame too.
     Expr.forEachChildExpr([&](const ExprPtr &Child) { Self(Self, *Child); });
   };
+  FinallyTransfers.clear();
+  bool HasX87Wait = false;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+    if (Stmt.Kind == StmtKind::SEHTry && Opts.Format == BinaryFormat::COFF)
+      planFinallyTransfer(Stmt);
+    if (Stmt.CallExpr && Stmt.CallExpr->IntrinsicId == Intrinsic::X87Wait)
+      HasX87Wait = true;
     if (Stmt.Dst)
       CheckDynamicFrameIndex(CheckDynamicFrameIndex, *Stmt.Dst);
     if (Stmt.StoreAddr)
@@ -7067,6 +7073,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     return;
   }
   if (EmitFunctionWrapper) {
+    // With an aligned Win32 registration frame, Clang can allocate the frame
+    // base to a register reserved by inline assembly. Keep FWAIT in its real
+    // protected instruction range rather than moving it to a helper.
+    if (Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty())
+      OS << "#if defined(__clang__) && "
+            "defined(_MSC_VER)\n__attribute__((optnone))\n#endif\n";
     if (isLocalWin64Definition(Func.Entry))
       OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64

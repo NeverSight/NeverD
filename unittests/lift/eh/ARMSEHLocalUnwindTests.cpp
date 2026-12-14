@@ -352,6 +352,12 @@ TEST(ARMSEHLocalUnwind, AHandlersOwnUnwindIsAJumpOutOfItsClause) {
   EXPECT_EQ(P.find("__jump_unwind"), std::string::npos) << P;
   const size_t Finally = P.find("} __finally {");
   ASSERT_NE(Finally, std::string::npos) << P;
+  EXPECT_LT(P.find("__neverd_seh_state[416]"), Finally) << P;
+  EXPECT_LT(P.find("if (__neverd_seh_resume == 1) goto "), Finally) << P;
+  EXPECT_LT(P.find("if (!__neverd_seh_normal)", Finally),
+            P.find("__neverd_seh_restore(", Finally))
+      << P;
+  EXPECT_NE(P.find("__neverd_seh_restore(", Finally), std::string::npos) << P;
   const size_t Guard = P.find("if (AbnormalTermination())", Finally);
   ASSERT_NE(Guard, std::string::npos) << P;
   const bool Leaves = P.find("goto ", Guard) != std::string::npos ||
@@ -389,6 +395,7 @@ TEST(ARMSEHFinallyBody, ATryAfterAnExceptArmFillsItsClause) {
   EXPECT_NE(P.find("if (AbnormalTermination())", Finally), std::string::npos)
       << P;
   EXPECT_NE(P.find("= 99;", Finally), std::string::npos) << P;
+  EXPECT_EQ(P.find("__neverd_seh_state"), std::string::npos) << P;
   EXPECT_EQ(P.find("unknown"), std::string::npos) << P;
 }
 

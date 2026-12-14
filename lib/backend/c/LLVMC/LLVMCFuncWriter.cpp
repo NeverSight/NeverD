@@ -14,6 +14,7 @@
 
 #include "../CDeferredValue.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFSEHTransfer.h"
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
@@ -12579,6 +12580,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // `__finally` around the clause.
     using ExitJumpFn = llvm::function_ref<std::pair<std::string, bool>(
         const llvm::BasicBlock *)>;
+    auto ResumeTarget =
+        [&](const SEHBlockClause &Clause) -> const llvm::BasicBlock * {
+      if (Clause.ResumeTo)
+        return Clause.ResumeTo;
+      if (Clause.Exits.size() == 1)
+        return Clause.Exits.front();
+      return nullptr;
+    };
     auto WriteClause = [&](const llvm::BasicBlock *Entry, int Level,
                            const llvm::BasicBlock *Landing, bool Leaves,
                            ExitJumpFn ExitJump) {
@@ -12623,7 +12632,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
               OS << NormalExit << " = 1;\n";
             }
             emitIndent(Depth);
-            OS << "goto " << Target << ";\n";
+            if (To == ResumeTarget(Clause))
+              c_stub::resumeSEHParent(OS.stream(), Opts.TheArch, Target, Depth);
+            else
+              OS << "goto " << Target << ";\n";
           };
           for (const auto *Body : Clause.CleanupBody) {
             llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
@@ -12717,8 +12729,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         // `goto` out of a `__finally` does.
         if (Clause.ResumeTo) {
           emitIndent(Indent + 2);
-          OS << "goto " << blockLabel(Clause.ResumeTo) << "; "
-             << LLVMCHandlerResumeNote << "\n";
+          c_stub::resumeSEHParent(OS.stream(), Opts.TheArch,
+                                  blockLabel(Clause.ResumeTo), Indent + 2,
+                                  LLVMCHandlerResumeNote);
         }
         emitIndent(Indent + 1);
         OS << "}\n";
@@ -12741,6 +12754,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       }
       emitIndent(Indent);
       OS << "}\n";
+      if (ResumeTarget(Clause))
+        c_stub::endSEHTransfer(OS.stream(), Indent);
     };
     for (auto &BB : Fn) {
       const auto Scope = BlockScopes->Protected.find(&BB);
@@ -13017,7 +13032,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         OS << NormalExit << " = 0;\n";
       }
       for (size_t Level = Open; Level < Chain.size(); ++Level) {
-        emitIndent(1 + static_cast<int>(Level));
+        const int Depth = 1 + static_cast<int>(Level);
+        const auto &Clause = BlockScopes->Clauses.at(Chain[Level]);
+        if (const auto *Resume = ResumeTarget(Clause))
+          c_stub::beginSEHTransfer(
+              OS.stream(), Opts.TheArch,
+              blockLabel(Clause.ResumeTo ? Resume : LandsAt(Resume)), Depth);
+        emitIndent(Depth);
         OS << "__try {\n";
       }
       std::string Text = Block.Body;
