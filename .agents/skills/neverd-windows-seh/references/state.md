@@ -3,6 +3,33 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 precise math and x87 returns (2026-12-14)
+
+At `f1c914998c`, both C writers preserve XMM0 across the two precise
+UCRT imports in the six optimized Win32 xcpt4 images. Require a unique
+non-delay import, matching original address and compatible call uses.
+Keep the x87 FLD conversion at the return, including the effect on
+signaling NaNs. Check `*Win32PreciseMath*` and
+`*X86HighReturnsTheFinalX87Load*`.
+
+Against `d9bd7b8e58`, 24 of 1,536 whole-image C outputs changed. All 24
+bodies equal their isolated projections. HighC lost one result trap in
+each of 12 files. LLVM C added two inline adapters in each of 12 files.
+The whole-image HighC jumps forward the vector directly. Under Wine the
+24 standalone projections at O0 and O2 agreed with the original Win32
+instruction sequence on 524 inputs each, including result bits, MXCSR
+and x87 exception flags with exceptions masked. Both lanes of the
+HighC jumps matched the imports for 512 inputs each. The original
+unmasked overflow still stops before RET. This does not certify native
+exception dispatch.
+
+Of the original 101 candidates, 56 now have a recovery or a redundant
+operation removed. Keep 45 open, including 24 associated instruction
+hits and 21 misses. The 2,930 list has 2,646 open observations, with
+the 48 required ARM32 guards tracked separately. All 88 standalone
+ARM32 cases and the 48 guards were unchanged. Recheck the 189 raw
+WinEH observations independently of the numerical probes.
+
 ## Direct paths and the Win32 floating result (2026-12-13)
 
 At `2da49fdaf1`, the 2,652 open observations include 358 with a direct
@@ -23,7 +50,8 @@ check which Clang evaluates first. In the original images Wine reached
 196 sites and did not exercise the 102 ARM64 sites. Preserve these
 distinctions when counting actual paths.
 
-Keep the six optimized Win32 xcpt4 SquareDouble results open. The last
+Before `f1c914998c`, the six optimized Win32 xcpt4 SquareDouble results
+remained open. The last
 FLD leaves its result in an x87 slot while the default RET operand names
 EAX. A local trial preserving this extension passed isolated tests with
 recording callees, including NaN and signed zero. With real UCRT imports
