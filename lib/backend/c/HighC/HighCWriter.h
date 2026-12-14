@@ -2130,6 +2130,9 @@ public:
   /// write, and a handler entry drop the fact.
   std::set<std::string> DeferredFlagsProvedOne;
   bool ReadingDeferredPayload = false;
+  /// FS/GS operands are offsets, not addresses in the flat image. Only the
+  /// arithmetic producing the offset inherits this context.
+  bool InSegmentOffset = false;
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;

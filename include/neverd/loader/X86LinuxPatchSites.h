@@ -63,12 +63,16 @@ struct X86LinuxPatchSites {
     uint64_t Size;
   };
   llvm::DenseMap<va_t, ColdPart> ColdParts;
-  // The value is the fixed prefix, including the format argument.
-  enum class Logger : uint8_t { Printk = 1, Context = 2, DynamicDevice = 3 };
+  // _printk and __warn_printk have identical fixed parameters but
+  // different result contracts. The format is the last fixed parameter.
+  struct Logger {
+    uint8_t FixedCount;
+    bool ReturnsValue;
+  };
   llvm::DenseMap<va_t, Logger> Loggers;
   bool isVoidLogger(va_t Entry) const {
     const auto It = Loggers.find(Entry);
-    return It != Loggers.end() && It->second != Logger::Printk;
+    return It != Loggers.end() && !It->second.ReturnsValue;
   }
 };
 

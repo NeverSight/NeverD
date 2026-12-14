@@ -902,6 +902,23 @@ bool MedLLVMEmitter::emitX86Privileged(const MedOp &Op, Intrinsic IC,
   }
 
   // Instructions reading fixed registers: the operands go to those registers.
+  if (IC == I::Wrpkru) {
+    if (Op.NumInputs != 4 || Op.Output.Size)
+      llvm::report_fatal_error("x86 WRPKRU has an invalid operand shape");
+    auto *Dword = llvm::Type::getInt32Ty(*Ctx);
+    auto *FnTy = llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx),
+                                         {Dword, Dword, Dword}, false);
+    auto *IA = llvm::InlineAsm::get(FnTy, intrinsicAsmMnemonic(IC),
+                                    X86WritePkruConstraints,
+                                    /*hasSideEffects=*/true);
+    llvm::Value *Inputs[3];
+    for (unsigned I = 0; I < 3; ++I)
+      Inputs[I] =
+          Builder.CreateZExtOrTrunc(getVar(Op.Inputs[I + 1], Builder), Dword);
+    Builder.CreateCall(IA, Inputs);
+    return true;
+  }
+
   // A hypercall with a live RAX result is lowered by the value emitter.
   if (IC == I::Monitor || IC == I::Monitorx || IC == I::Mwait ||
       IC == I::Mwaitx || IC == I::Xsetbv ||
@@ -962,7 +979,6 @@ bool MedLLVMEmitter::emitX86Privileged(const MedOp &Op, Intrinsic IC,
   switch (IC) {
   case I::Cli:
   case I::Sti:
-  case I::Wrpkru:
   case I::Hlt:
   case I::Invd:
   case I::Swapgs:

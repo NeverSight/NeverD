@@ -8389,6 +8389,25 @@ bool LLVMCWriter::frameAddressOfOtherType(const llvm::Value &Pointer,
           typeToC(Declared) != typeToC(Address->Type));
 }
 
+// Keep the writer's inlining decisions. A materialized call already
+// executes in the header: printing it again here duplicates its effects
+// and would treat an inline-asm result as an indirect call.
+std::string LLVMCWriter::nestedConditionText(const llvm::BasicBlock *BB) {
+  const auto *Br = llvm::cast<llvm::CondBrInst>(BB->getTerminator());
+  decltype(AllocaLastValues) SavedLast;
+  decltype(AllocaImmediates) SavedImm;
+  SavedLast.swap(AllocaLastValues);
+  SavedImm.swap(AllocaImmediates);
+  for (const auto &Local : *BB)
+    if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Local))
+      if (const auto *Slot = asAllocaPointer(SI->getPointerOperand()))
+        AllocaLastValues[Slot] = SI->getValueOperand();
+  std::string Text = condStr(Br->getCondition());
+  SavedLast.swap(AllocaLastValues);
+  SavedImm.swap(AllocaImmediates);
+  return Text;
+}
+
 bool LLVMCWriter::writeExclusiveSkip(
     llvm::ArrayRef<const llvm::BasicBlock *> Headers,
     llvm::ArrayRef<const llvm::BasicBlock *> Arms,
@@ -8413,42 +8432,6 @@ bool LLVMCWriter::writeExclusiveSkip(
       return std::move(*Peeled);
     return "!(" + Cond + ")";
   };
-  auto CondText = [&](const llvm::BasicBlock *Header, bool Live) {
-    const auto *Br = llvm::cast<llvm::CondBrInst>(Header->getTerminator());
-    if (Live)
-      return condStr(Br->getCondition());
-    const auto SavedLast = AllocaLastValues;
-    const auto SavedImm = AllocaImmediates;
-    AllocaLastValues.clear();
-    AllocaImmediates.clear();
-    for (const llvm::Instruction &Local : *Header) {
-      const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Local);
-      if (!SI)
-        continue;
-      if (const llvm::AllocaInst *Slot =
-              asAllocaPointer(SI->getPointerOperand()))
-        AllocaLastValues[Slot] = SI->getValueOperand();
-    }
-    llvm::SmallVector<const llvm::CallInst *, 4> Added;
-    if (!Live) {
-      for (const llvm::Instruction &Local : *Header) {
-        const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Local);
-        if (!Call || Call->getType()->isVoidTy() ||
-            Analysis.Inlinable.count(Call))
-          continue;
-        Analysis.Inlinable.insert(Call);
-        Added.push_back(Call);
-      }
-    }
-    std::string Text = condStr(Br->getCondition());
-    for (const llvm::CallInst *Call : Added) {
-      Analysis.Inlinable.erase(Call);
-      InlineCache.erase(Call);
-    }
-    AllocaLastValues = SavedLast;
-    AllocaImmediates = SavedImm;
-    return Text;
-  };
   auto Group = [](std::string Text) {
     if (Text.find("&&") != std::string::npos ||
         Text.find("||") != std::string::npos)
@@ -8461,7 +8444,11 @@ bool LLVMCWriter::writeExclusiveSkip(
     std::string Cond;
     for (unsigned J = 0; J < FlatCounts[I]; ++J) {
       const llvm::BasicBlock *Header = FlatConds[Base + J];
-      std::string Part = CondText(Header, I == 0 && J == 0);
+      std::string Part =
+          I == 0 && J == 0
+              ? condStr(llvm::cast<llvm::CondBrInst>(Header->getTerminator())
+                            ->getCondition())
+              : nestedConditionText(Header);
       if (!FlatTaken[Base + J])
         Part = Invert(llvm::cast<llvm::CondBrInst>(Header->getTerminator())
                           ->getCondition(),
@@ -8497,15 +8484,6 @@ bool LLVMCWriter::writeExclusiveSkip(
   }
   ReferencedBlocks.erase(Tail);
   llvm::SmallPtrSet<const llvm::BasicBlock *, 32> Seen;
-  auto HeaderPrints = [&](const llvm::BasicBlock *Header) {
-    for (const llvm::Instruction &Inst : *Header) {
-      if (Inst.isTerminator() || llvm::isa<llvm::AllocaInst>(&Inst))
-        continue;
-      if (instructionIsPrinted(Inst))
-        return true;
-    }
-    return false;
-  };
   std::function<void(size_t, int, bool)> WriteChain;
   WriteChain = [&](size_t Index, int Depth, bool SameLine) {
     if (!SameLine)
@@ -8517,7 +8495,7 @@ bool LLVMCWriter::writeExclusiveSkip(
       OS << "}\n";
       return;
     }
-    if (!HeaderPrints(Headers[Index + 1])) {
+    if (!conditionNeedsStatements(Headers[Index + 1])) {
       emitIndent(Depth);
       OS << "} else ";
       WriteChain(Index + 1, Depth, true);
@@ -8968,38 +8946,6 @@ void LLVMCWriter::writeInvertedFalseSkip(const llvm::BasicBlock *From,
       AllocaLastValues = SavedLast;
       AllocaImmediates = SavedImm;
     };
-    auto CondText = [&](const llvm::BasicBlock *Cond) {
-      const auto *Br = llvm::cast<llvm::CondBrInst>(Cond->getTerminator());
-      const auto SavedLast = AllocaLastValues;
-      const auto SavedImm = AllocaImmediates;
-      AllocaLastValues.clear();
-      AllocaImmediates.clear();
-      for (const llvm::Instruction &Local : *Cond) {
-        const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Local);
-        if (!SI)
-          continue;
-        if (const llvm::AllocaInst *Slot =
-                asAllocaPointer(SI->getPointerOperand()))
-          AllocaLastValues[Slot] = SI->getValueOperand();
-      }
-      llvm::SmallVector<const llvm::CallInst *, 4> Added;
-      for (const llvm::Instruction &Local : *Cond) {
-        const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Local);
-        if (!Call || Call->getType()->isVoidTy() ||
-            Analysis.Inlinable.count(Call))
-          continue;
-        Analysis.Inlinable.insert(Call);
-        Added.push_back(Call);
-      }
-      std::string Text = condStr(Br->getCondition());
-      for (const llvm::CallInst *Call : Added) {
-        Analysis.Inlinable.erase(Call);
-        InlineCache.erase(Call);
-      }
-      AllocaLastValues = SavedLast;
-      AllocaImmediates = SavedImm;
-      return Text;
-    };
     for (size_t I = 1; I < SelConds.size(); ++I)
       InlinedFallthroughBlocks.insert(SelConds[I]);
     for (const llvm::BasicBlock *Arm : SelArms)
@@ -9010,7 +8956,7 @@ void LLVMCWriter::writeInvertedFalseSkip(const llvm::BasicBlock *From,
     WriteArm(SelArms[0], Indent + 1);
     for (size_t I = 1; I < SelConds.size(); ++I) {
       emitIndent(Indent);
-      OS << "} else if (" << CondText(SelConds[I]) << ") {\n";
+      OS << "} else if (" << nestedConditionText(SelConds[I]) << ") {\n";
       WriteArm(SelArms[I], Indent + 1);
     }
     emitIndent(Indent);

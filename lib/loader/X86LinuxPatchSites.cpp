@@ -14,6 +14,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/MathExtras.h"
@@ -305,16 +306,26 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     if (!Stated(S))
       continue;
     llvm::StringRef Name = S.Name;
-    if (Image.Arch == Arch::X64 &&
-        (Name == "_dev_err" || Name == "_dev_warn" || Name == "_dev_info" ||
-         Name == "__dynamic_dev_dbg" || Name == "__dynamic_pr_debug" ||
-         Name == "seq_printf" || Name == "_printk") &&
-        Image.isCodeRange(S.Addr, S.Size) &&
+    const auto Contract =
+        llvm::StringSwitch<Logger>(Name)
+            .Cases({"_printk", "_printk_deferred"}, {1, true})
+            .Case("sysfs_emit", {2, true})
+            .Case("__warn_printk", {1, false})
+            .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
+                    "_dev_warn", "_dev_notice", "_dev_info"},
+                   {2, false})
+            .Cases({"netdev_emerg", "netdev_alert", "netdev_crit", "netdev_err",
+                    "netdev_warn", "netdev_notice", "netdev_info"},
+                   {2, false})
+            .Cases({"seq_printf", "trace_seq_printf", "__dynamic_pr_debug"},
+                   {2, false})
+            .Cases({"_dev_printk", "netdev_printk", "__dynamic_dev_dbg",
+                    "__dynamic_netdev_dbg", "__acpi_handle_debug",
+                    "acpi_handle_printk"},
+                   {3, false})
+            .Default({0, false});
+    if (Contract.FixedCount && Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr)) {
-      const auto Contract = Name == "_printk" ? Logger::Printk
-                            : Name == "__dynamic_dev_dbg"
-                                ? Logger::DynamicDevice
-                                : Logger::Context;
       Sites.Loggers.try_emplace(S.Addr, Contract);
       continue;
     }

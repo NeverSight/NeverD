@@ -50,7 +50,12 @@ inline std::string importCalleeName(const BinaryImage &Img, va_t Addr) {
   const auto It = Storage.Slots.find(Addr);
   if (It != Storage.Slots.end() && It->second.Addend != 0)
     return {};
-  if (const Import *Imp = Img.findImportAt(Addr); Imp && !Imp->Name.empty()) {
+  // A fully linked image can still have named storage slots, but no
+  // executable veneer can resolve to an entry of an empty import table.
+  // Avoid proving code ownership on every direct call in that case.
+  if (const Import *Imp =
+          Img.Imports.empty() ? nullptr : Img.findImportAt(Addr);
+      Imp && !Imp->Name.empty()) {
     if (Imp->IATAddr == Addr && It != Storage.Slots.end() &&
         It->second.Name != Imp->Name)
       return {};
@@ -67,7 +72,7 @@ inline std::string importCalleeCName(const BinaryImage &Img, va_t Addr) {
   if (Img.functionHasBytePatch(Addr))
     return {};
   std::string Name = importCalleeName(Img, Addr);
-  if (Name.empty())
+  if (Name.empty() && !Img.Imports.empty())
     if (const Import *Imp = Img.findImportStubAt(Addr))
       Name = Imp->Name;
   return Name.empty() ? Name : cNameOfSymbol(Name, Img.Format, Img.Arch).str();

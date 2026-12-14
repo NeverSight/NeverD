@@ -98,6 +98,7 @@
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -471,6 +472,95 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
 }
 
 namespace {
+/// A LEA can initialize a loop cursor used through FS/GS. Unlike a direct
+/// segmented operand, its displacement may already name a real ELF object.
+/// Keep the original integer only for a per-CPU offset with no flat use.
+void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
+  if (Func.SkippedSSA || Image.functionHasBytePatch(Func.Entry))
+    return;
+  const auto *Area = Image.getSectionByName(".data..percpu");
+  if (!Area || !Area->isWritable() || Area->isExecutable())
+    return;
+  struct Seed {
+    const MedVar *Cursor;
+    MedVar *Value;
+  };
+  llvm::SmallVector<Seed, 4> Seeds;
+  const auto Check = [&](const MedVar &Cursor, MedVar &C) {
+    if (C.isConst() && C.Provenance == ConstantAddressProvenance::DataAddress &&
+        C.ConstVal >= Area->VA && C.ConstVal - Area->VA < Area->Size)
+      Seeds.push_back({&Cursor, &C});
+  };
+  for (auto &B : Func.Blocks) {
+    // Constant propagation can fold the entire LEA into an incoming arm.
+    for (auto &Phi : B.Phis)
+      for (auto &[Pred, Arg] : Phi.Args)
+        Check(Phi.Output, Arg);
+    for (auto &Op : B.Ops)
+      if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 && !Op.Dead)
+        Check(Op.Output, Op.Inputs[1]);
+  }
+  if (Seeds.empty())
+    return;
+
+  // Carry each of the two terminal use roles backwards at most once per
+  // SSA value. A dead PHI at a loop exit alone is not a flat use.
+  using Key = std::pair<int, int>;
+  enum : unsigned { Offset = 1, Other = 2 };
+  struct Node {
+    const MedVar *Input = nullptr;
+    const PhiNode *Phi = nullptr;
+    unsigned Roles = 0;
+  };
+  llvm::DenseMap<Key, Node> Graph;
+  llvm::SmallVector<Key, 32> Work;
+  auto Id = [](const MedVar &V) { return Key{V.Id, V.SSAVer}; };
+  auto Mark = [&](const MedVar &V, unsigned Role) {
+    if (V.isConst() || V.Id < 0)
+      return;
+    auto &N = Graph[Id(V)];
+    if (Role & ~N.Roles) {
+      N.Roles |= Role;
+      Work.push_back(Id(V));
+    }
+  };
+  const auto Space = Image.Arch == Arch::X64 ? NdMemoryAddressSpace::X86GS
+                                             : NdMemoryAddressSpace::X86FS;
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      Graph[Id(Phi.Output)].Phi = &Phi;
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || !Op.NumInputs)
+        continue;
+      if (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+          (Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+           (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB ||
+            (Op.Opcode == NdOp::SUBBYTES && !Op.Inputs[1].ConstVal)))) {
+        Graph[Id(Op.Output)].Input = &Op.Inputs[0];
+        continue;
+      }
+      const bool Segmented =
+          Op.MemoryAddressSpace == Space &&
+          (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE);
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        Mark(Op.Inputs[I], Segmented && !I ? Offset : Other);
+    }
+  }
+  while (!Work.empty()) {
+    const Node N = Graph.lookup(Work.pop_back_val());
+    if (N.Input)
+      Mark(*N.Input, N.Roles);
+    else if (N.Phi)
+      for (const auto &[Pred, Arg] : N.Phi->Args)
+        Mark(Arg, N.Roles);
+  }
+  for (auto [Cursor, Value] : Seeds)
+    if (Graph.lookup(Id(*Cursor)).Roles == Offset) {
+      Value->Provenance = ConstantAddressProvenance::Scalar;
+      Value->AddressOwnerVA = InvalidVA;
+    }
+}
+
 /// Linux x86 entry profiling can call a bare RET or a JMP to a RET. Prove
 /// the effect from the mapped target, not its name: a patched hook or
 /// even a RET with stack adjustment has a different contract. The call
@@ -1263,6 +1353,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool MIPSReturnsQualified = !QualifyMIPSReturns;
   bool MayTransferQ = false, HasPhysicalSVE = false, HasMatrixTransfer = false;
   bool CopiesAArch64ContextSP = false, HasAArch64SystemRegister = false;
+  bool HasSegmentAccess = false;
   bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
@@ -1334,6 +1425,8 @@ MedFunc LowToMedConverter::convertFunction(
              Dst.Offset >= a64reg::V0 && Dst.Offset <= a64reg::V(31) &&
              Src == Dst);
       }
+      HasSegmentAccess |=
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default;
       if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
         llvm::report_fatal_error(
             "LowIR contains an unknown memory address space");
@@ -2347,7 +2440,7 @@ MedFunc LowToMedConverter::convertFunction(
           LinuxWideSites.push_back(MOp.Addr);
         }
       }
-      if (LinuxCalls && !TailCall &&
+      if (LinuxCalls &&
           (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) &&
           MOp.NumInputs && MOp.Inputs[0].isConst() && !MOp.SourceCallHint &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
@@ -2369,21 +2462,21 @@ MedFunc LowToMedConverter::convertFunction(
               MOp.Output.Id = -1;
           };
           if (auto It = LinuxCalls->Direct.find(Target);
-              It != LinuxCalls->Direct.end())
+              !TailCall && It != LinuxCalls->Direct.end())
             BindKernel(It->second);
-          else if (Image && TheArch == Arch::X64) {
+          else if (Image && Image->X86LinuxSites &&
+                   Image->X86LinuxSites->isVoidLogger(Target) &&
+                   !Image->functionHasBytePatch(Target)) {
+            // The result is independent of the format. On i386, keep
+            // recovering variadic arguments from the caller's stack.
+            MOp.Output = MedVar{};
+            MOp.Output.Id = -1;
+          } else if (!TailCall && Image && TheArch == Arch::X64) {
             if (auto ABI = LinuxCalls->siteCall(*Image, Func, MB, MOp))
               BindKernel(*ABI);
-            else if (Image->X86LinuxSites &&
-                     Image->X86LinuxSites->isVoidLogger(Target) &&
-                     !Image->functionHasBytePatch(Target)) {
-              // A nonliteral format prevents argument binding, but it
-              // does not change the declared result of a logger.
-              MOp.Output = MedVar{};
-              MOp.Output.Id = -1;
-            }
           }
-        } else if (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL) {
+        } else if (!TailCall && TheArch == Arch::X64 &&
+                   MOp.Opcode == NdOp::INDIR_CALL) {
           if (auto It = LinuxCalls->ParavirtSites.find(MOp.Addr);
               It != LinuxCalls->ParavirtSites.end() &&
               It->second.Slot == Target) {
@@ -3426,8 +3519,13 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "foldImmutableTableScans");
     }
-    if (LinuxCalls && SourceReturnProjectionEnabled)
+    if (LinuxCalls && SourceReturnProjectionEnabled) {
+      // Wait for copy propagation and dead flag elimination. Otherwise
+      // unused carry/borrow calculations look like escaping cursor uses.
+      if (HasSegmentAccess)
+        bindPerCpuOffsets(Func, *Image);
       markX86LinuxGuardReads(Func);
+    }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);
     resolveSwitchSelectorPlans(Func);

@@ -211,7 +211,7 @@ struct ReturnRegister {
 
   Origin From = Origin::Unresolved;
   const MedVar *Value = nullptr;
-  /// The AArch64 call whose clobber leaves the register (VoidCall, and an
+  /// The call whose clobber leaves the register (VoidCall, and an
   /// Unresolved found on one path): its declared result decides what that is.
   const MedOp *Call = nullptr;
 
@@ -290,6 +290,19 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
          Op.SourceCallHint->Signature.ReturnType->Kind == NdTypeKind::Void;
 }
 
+// Loggers with nonliteral formats need not have a source-call hint. A
+// verified void result still kills the integer return value on that edge.
+// Respect an explicit result binding and edits to the linked definition.
+bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
+  if (Image.Arch == Arch::AArch64)
+    return isReturningVoidSourceCall(Op);
+  return Image.X86LinuxSites && Op.Opcode == NdOp::CALL && !Op.DoesNotReturn &&
+         !Op.Output.Size && Op.NumInputs && Op.Inputs[0].isConst() &&
+         (!Op.SourceCallHint || isReturningVoidSourceCall(Op)) &&
+         Image.X86LinuxSites->isVoidLogger(Op.Inputs[0].ConstVal) &&
+         !Image.functionHasBytePatch(Op.Inputs[0].ConstVal);
+}
+
 /// The integer register at a return, including definitions that every edge
 /// of a join carries unchanged. Keep the answers at predecessor block ends
 /// between queries on the same function.
@@ -297,7 +310,7 @@ class ReturnRegisterLookup {
 public:
   ReturnRegisterLookup(const MedFunc &Func, const TargetRegInfo &TRI,
                        const BinaryImage &Img)
-      : Func(Func), TRI(TRI), Format(Img.abiFormat()) {
+      : Func(Func), TRI(TRI), Image(Img) {
     if (Img.AArch64LinuxKernel && Func.CompleteLiftCoverage &&
         Func.UnsafeIndirectBranchAddresses.empty()) {
       const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
@@ -375,7 +388,7 @@ private:
   using Origin = ReturnRegister::Origin;
   const MedFunc &Func;
   const TargetRegInfo &TRI;
-  BinaryFormat Format;
+  const BinaryImage &Image;
   const AArch64LinuxKernelMetadata *Poll = nullptr;
   llvm::SmallDenseMap<const MedBlock *, ReturnRegister, 8> Ends;
   llvm::SmallDenseMap<int64_t, const MedBlock *, 8> SparseBlocks;
@@ -416,13 +429,13 @@ private:
       }
       // Source binding can remove the call's result output. Its register
       // clobber still determines what reaches the exit.
-      if (TRI.TheArch == Arch::AArch64 &&
-          (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+      if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+        continue;
+      const bool Void = leavesVoidCallClobber(Image, Op);
+      if ((Void || TRI.TheArch == Arch::AArch64) &&
           callClobbersRegister(Op, TRI.IntReturnReg, TRI.FullRegWidth, TRI,
-                               Format))
-        return ReturnRegister{isReturningVoidSourceCall(Op)
-                                  ? Origin::VoidCall
-                                  : Origin::Unresolved,
+                               Image.abiFormat()))
+        return ReturnRegister{Void ? Origin::VoidCall : Origin::Unresolved,
                               nullptr, &Op};
     }
     for (const PhiNode &Phi : Block.Phis)
@@ -472,7 +485,6 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
                            const BinaryImage &Img,
                            const std::map<va_t, va_t> &ArgumentSources,
                            MedByteDemand *OmittedBodyDemand) {
-  const Arch Target = Img.Arch;
   FunctionFacts Facts;
   Facts.Format = Img.Format;
   Facts.Func = &Func;
@@ -519,8 +531,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         if (!OmittedBodyDemand && Op.Output.Size && !Op.Output.isConst())
           Calls.push_back(&Op);
-        if (Target == Arch::AArch64 && Op.CallSiteId &&
-            isReturningVoidSourceCall(Op))
+        if (Op.CallSiteId && leavesVoidCallClobber(Img, Op))
           VoidSites.insert(Op.CallSiteId);
       }
     }

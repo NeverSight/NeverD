@@ -758,6 +758,15 @@ InlineAsmRender renderX86InlineAsm(
     }
   }
 
+  // Match the entire dword-pair assembly. Do not discard instructions
+  // appended to an arbitrary counter read.
+  if (AsmStr == X64ReadPmcAsm && TheArch == Arch::X64 &&
+      Constraints == X64ReadPmcConstraints && Args.size() == 1 &&
+      !IsStructReturn)
+    return {(ResultLive && !ResultName.empty() ? ResultName + " = " : "") +
+                "__rdpmc(" + Args.front() + ");\n",
+            true};
+
   // RDMSR/WRMSR as MedLLVM emits them: the selector in ECX, the value as
   // one 64-bit result (read) or as its EAX/EDX halves (write).
   if (llvm::StringRef(AsmStr).starts_with("rdmsr") && Args.size() == 1) {

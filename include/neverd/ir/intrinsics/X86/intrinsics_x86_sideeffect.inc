@@ -62,6 +62,7 @@ SIDEEFFECT(Intrinsic::Rdseed);
 SIDEEFFECT(Intrinsic::ReadSegment);
 SIDEEFFECT(Intrinsic::WriteSegment);
 SIDEEFFECT(Intrinsic::Wrmsr);
+SIDEEFFECT(Intrinsic::Rdpkru);
 SIDEEFFECT(Intrinsic::Wrpkru);
 SIDEEFFECT(Intrinsic::Fxsave);
 SIDEEFFECT(Intrinsic::Fxrstor);

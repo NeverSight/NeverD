@@ -1509,6 +1509,19 @@ llvm::Value *MedLLVMEmitter::emitX86IntrinsicValue(const MedOp &Op,
   if (IC == I::ReadSegment && Op.Output.Size)
     return emitX86SegmentMove(Op, IC, Builder);
 
+  if (IC == I::Rdpkru) {
+    if (Op.NumInputs != 2 || Op.Output.Size != 4)
+      llvm::report_fatal_error("x86 RDPKRU has an invalid operand shape");
+    auto *Dword = llvm::Type::getInt32Ty(*Ctx);
+    auto *FnTy = llvm::FunctionType::get(Dword, {Dword}, false);
+    auto *IA = llvm::InlineAsm::get(FnTy, intrinsicAsmMnemonic(IC),
+                                    X86ReadPkruConstraints,
+                                    /*hasSideEffects=*/true);
+    auto *Selector =
+        Builder.CreateZExtOrTrunc(getVar(Op.Inputs[1], Builder), Dword);
+    return Builder.CreateCall(IA, {Selector}, "pkru");
+  }
+
   // RDPMC reads the counter ECX selects into EDX:EAX, combined like RDMSR.
   if (IC == I::Rdpmc && Op.Output.Size > 0) {
     if (Op.NumInputs != 2)
@@ -1518,12 +1531,12 @@ llvm::Value *MedLLVMEmitter::emitX86IntrinsicValue(const MedOp &Op,
     llvm::Value *Selector =
         Builder.CreateZExtOrTrunc(getVar(Op.Inputs[1], Builder), I32Ty);
     auto *FnTy = llvm::FunctionType::get(I64Ty, {I32Ty}, false);
-    auto *IA = TargetArch == Arch::X64
-                   ? llvm::InlineAsm::get(
-                         FnTy, "rdpmc\n\tshlq $$32, %rdx\n\torq %rdx, %rax",
-                         "={rax},{ecx},~{rdx}", /*hasSideEffects=*/true)
-                   : llvm::InlineAsm::get(FnTy, "rdpmc", "=A,{ecx}",
-                                          /*hasSideEffects=*/true);
+    auto *IA =
+        TargetArch == Arch::X64
+            ? llvm::InlineAsm::get(FnTy, X64ReadPmcAsm, X64ReadPmcConstraints,
+                                   /*hasSideEffects=*/true)
+            : llvm::InlineAsm::get(FnTy, "rdpmc", "=A,{ecx}",
+                                   /*hasSideEffects=*/true);
     llvm::Value *Value = Builder.CreateCall(IA, {Selector}, "pmc");
     return Builder.CreateZExtOrTrunc(Value, sizeToType(Op.Output.Size));
   }

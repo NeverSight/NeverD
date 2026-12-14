@@ -37,6 +37,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
+#include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHCall.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHJump.h"
@@ -49,7 +50,6 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
-#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -2019,7 +2019,6 @@ void recoverCallAbi(
            (Convention && Convention->RegparmOnlyForInternalCalls &&
             Op.CalleeStackArgs >= 0)) &&
           Op.CalleeVectorSlots == 0 && Op.CalleeVectorArgs <= 0;
-      const bool HeaderVariadic = Op.CalleeVariadicFrom >= 0;
       const bool SummarizedVariadicVectors = Op.CalleeVariadicRegisterFrom >= 0;
       // An import whose prototype the user declares takes what that prototype
       // declares, as its summary counts it, not what the tables give a
@@ -2031,6 +2030,18 @@ void recoverCallAbi(
            (CallSlot && PrototypeArgumentCallees->count(*CallSlot)));
       const bool PatchedCallee =
           Img && Img->functionHasBytePatch(CI.TargetAddr);
+      const auto *Logger = !CI.IsIndirect && !IsDirectImport &&
+                                   !IsRelocExtern && !PrototypeArguments &&
+                                   !Op.SourceCallHint &&
+                                   Op.CalleeVariadicFrom < 0
+                               ? x86LinuxLogger(Img, CI.TargetAddr)
+                               : nullptr;
+      // Variadic i386 functions use cdecl even in a regparm kernel.
+      // Their fixed prefix is not an upper bound on outgoing stack slots.
+      const int VariadicFrom = Logger && TheArch == Arch::X86
+                                   ? Logger->FixedCount
+                                   : Op.CalleeVariadicFrom;
+      const bool HeaderVariadic = VariadicFrom >= 0;
       std::optional<libc::LibCArity> ExternalArity;
       if (!PatchedCallee && !PrototypeArguments &&
           (!CI.IsIndirect || IsIndirectImport))
@@ -2215,11 +2226,10 @@ void recoverCallAbi(
         }
       }
       if (HeaderVariadic) {
-        CalleeRegArgs =
-            Convention && Convention->RegparmOnlyForInternalCalls
-                ? 0
-                : std::min<int>(Op.CalleeVariadicFrom, IntParamRegs.size());
-        CalleeArgs = Op.CalleeVariadicFrom;
+        CalleeRegArgs = Convention && Convention->RegparmOnlyForInternalCalls
+                            ? 0
+                            : std::min<int>(VariadicFrom, IntParamRegs.size());
+        CalleeArgs = VariadicFrom;
       }
       // A base AAPCS scalar libm signature starts with its FP operands.
       // Count physical words, not scalars, for the register and stack scans.
@@ -5487,7 +5497,7 @@ void recoverCallAbi(
             /*Variadic=*/true);
         CI.VarArgFixedCount = FormatPrefix;
       } else if (HeaderVariadic)
-        CI.VarArgFixedCount = Op.CalleeVariadicFrom;
+        CI.VarArgFixedCount = VariadicFrom;
       else if (SummarizedVariadicVectors)
         CI.VarArgFixedCount = Op.CalleeVariadicRegisterFrom;
       else if (DarwinVarArgBase >= 0)
@@ -5544,16 +5554,9 @@ void recoverCallAbi(
       // A local definition normally takes what its own parameters do.
       // A linked kernel logger instead saves the *whole* variadic register
       // bank; its literal format says which of those registers are passed.
-      bool ExactFormat = IsDirectImport || IsIndirectImport || IsRelocExtern;
-      if (Op.ExactArguments && !CI.IsIndirect && Img && Img->X86LinuxSites) {
-        const auto &Loggers = Img->X86LinuxSites->Loggers;
-        if (const auto It = Loggers.find(CI.TargetAddr); It != Loggers.end()) {
-          // Keep an omitted callee's recovered prologue from imposing a
-          // fixed arity again after this pass.
-          CI.VarArgFixedCount = static_cast<int>(It->second);
-          ExactFormat = true;
-        }
-      }
+      const bool ExactFormat = IsDirectImport || IsIndirectImport ||
+                               IsRelocExtern ||
+                               (Logger && TheArch == Arch::X64);
       if (Op.ExactArguments && ExactFormat) {
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.ArgReadBytes.clear();
@@ -5561,6 +5564,15 @@ void recoverCallAbi(
         CI.FloatingRegisterArgCount = -1;
         CI.StackArgumentOffsets.clear();
         CI.StackArgumentSlotBytes = 0;
+      }
+      // The argument list and result are separate facts. A literal can
+      // determine every operand without a header. Publish the declared
+      // prefix too, so an omitted logger never borrows a machine-word
+      // result or the first caller's arity from a fallback declaration.
+      if (Logger && CI.Args.size() >= Logger->FixedCount) {
+        CI.VarArgFixedCount = Logger->FixedCount;
+        if (!CI.SourceCalleeType)
+          CI.SourceCalleeType = x86LinuxLoggerType(*Logger);
       }
       RecordCall();
     }

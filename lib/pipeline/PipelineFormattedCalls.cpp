@@ -113,14 +113,19 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
         It != Loggers.end() && !Img.functionHasBytePatch(Target)) {
       static constexpr libc::LibCPrintfFormat Printk{
           "_printk", "int", {"const char *"}, 1};
+      static constexpr libc::LibCPrintfFormat Warn{
+          "__warn_printk", "void", {"const char *"}, 1};
+      static constexpr libc::LibCPrintfFormat Buffer{
+          "sysfs_emit", "int", {"void *", "const char *"}, 2};
       static constexpr libc::LibCPrintfFormat Context{
           "seq_printf", "void", {"void *", "const char *"}, 2};
       static constexpr libc::LibCPrintfFormat Dynamic{
           "__dynamic_dev_dbg", "void", {"void *", "void *", "const char *"}, 3};
-      using Logger = X86LinuxPatchSites::Logger;
-      const auto *Routine = It->second == Logger::Printk    ? &Printk
-                            : It->second == Logger::Context ? &Context
-                                                            : &Dynamic;
+      const auto &Logger = It->second;
+      const auto *Routine =
+          Logger.FixedCount == 1   ? (Logger.ReturnsValue ? &Printk : &Warn)
+          : Logger.FixedCount == 2 ? (Logger.ReturnsValue ? &Buffer : &Context)
+                                   : &Dynamic;
       const auto Family =
           formatRegister(Img.Arch, Routine->ParamCount == 1   ? x86reg::RDI
                                    : Routine->ParamCount == 2 ? x86reg::RSI

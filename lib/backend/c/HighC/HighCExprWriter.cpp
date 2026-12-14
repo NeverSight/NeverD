@@ -5194,26 +5194,10 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
       return S;
     }
   }
-  if (!ProjectImageBacking) {
-    // The generic value renderer may turn an image constant nested in an
-    // unfamiliar offset expression into a host pointer. Reject that shape
-    // instead of silently changing the FS/GS numeric offset.
-    const auto ContainsImageConstant = [this](const HighExpr &Value,
-                                              const auto &Self) -> bool {
-      if (Value.Kind == ExprKind::Const)
-        return isImageDataAddress(Value.ConstVal);
-      if (Value.Kind == ExprKind::Load || Value.Kind == ExprKind::Store ||
-          Value.Kind == ExprKind::Call)
-        return false;
-      for (const auto &Operand : Value.Operands)
-        if (Operand && Self(*Operand, Self))
-          return true;
-      return false;
-    };
-    if (ContainsImageConstant(*Inner, ContainsImageConstant))
-      llvm::report_fatal_error(
-          "HighC cannot render an image constant in a segmented offset");
-  }
+  // A scale, mask or displacement can also be an image VA, particularly
+  // when the per-CPU section starts at zero. Print it as an integer at
+  // the point of use, without changing a shared expression's provenance.
+  llvm::SaveAndRestore<bool> Offset(InSegmentOffset, !ProjectImageBacking);
   // An address needs only the bits, so a signed carrier result gives its
   // unsigned carrier.
   const HighExpr &Printed = Inner != &E ? *Inner : E;
@@ -8924,6 +8908,12 @@ std::string HighCWriter::exprStr(const HighExpr &E, int ParentPrec,
   PrintedIntegerTypes.erase(&E);
   UntypedArithmeticTexts.erase(&E);
   UnsignedCarrierTexts.erase(&E);
+  // A load or call feeding the index still addresses its own objects.
+  std::optional<llvm::SaveAndRestore<bool>> Flat;
+  if (InSegmentOffset &&
+      (E.Kind == ExprKind::Load || E.Kind == ExprKind::Store ||
+       E.Kind == ExprKind::Call))
+    Flat.emplace(InSegmentOffset, false);
   std::string Text = exprStrImpl(E, ParentPrec, Destination, InInitializer);
   // C has no bitwise, shift, multiplicative or remainder operator on a
   // pointer: a local the text declares one, or a pointer member, is the
@@ -9142,6 +9132,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     return Name;
   }
   case ExprKind::Const: {
+    if (InSegmentOffset)
+      return constStr(E.ConstVal, E.Type);
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
