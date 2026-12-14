@@ -21,7 +21,8 @@ git -C signatures rev-parse HEAD
 "$cli" sigs "$image" --auto --sig-base "$PWD/signatures" --json > "$work/public.json"
 ```
 
-Use the same CLI, target and catalog for both sides of a change. Count
+When testing a pack, hold the CLI, target and catalog fixed. When testing
+the matcher, hold the pack fixed and record both CLI and SDK builds. Count
 distinct addresses per image, not rows, alias spellings or PATs. Join
 addresses as integers: CLI and receipt hexadecimal case can differ.
 Report automatic names as a subset. The CLI reports byte candidates, not proven
@@ -95,10 +96,48 @@ temporary PAT is discarded. Keep the per-offset JSONL local.
 | `disjoint_names`, `unverified_copy` | Inspect every occurrence, including those outside the catalog. A byte-only PAT applies at every copy. |
 | `not_returned` | A projected site did not appear in CLI output. Check actual entry discovery and pack selection before collecting more donors. |
 
+For a raw arm64 Image, distinguish the complete external map used by the
+projector from the validated **embedded** kallsyms read by NeverD. At a
+known entry, a contradictory embedded spelling vetoes a standalone literal
+body, including a conflicting alias. For an otherwise undiscovered label,
+the pre-pipeline signature pass additionally requires one unambiguous
+whole literal body, all names at offset zero, an exact text spelling for
+each, and no crossing of the next symbol. This yields only a candidate.
+It neither creates a function nor establishes its end. Do not supply hints
+or edit symbols when measuring ordinary coverage.
+
+For matcher changes compare address sets against the same paired ELFs,
+not just totals. Check every added name, alias and size, and recheck lost
+addresses against the old verified set. Compare automatic names and evidence
+by address as well. Exercise the raw Image and contradictory-label fixtures
+with `python3 -B scripts/tests/test_arm64_linux_alternatives.py --neverd "$cli" --group Kallsyms`.
+
 For an attribution claim, hold the rule fixed while changing the donor
 set, then hold the donors fixed while changing the rule. Compare gains,
 losses and automatic names by address. A larger library need not improve
 a particular build.
+
+## Recheck the remaining entries with a paired ELF
+
+Only for a complete private profile from `build_mapped_kernel.py` and the
+**same build** of the raw Image and unstripped ELF. Use the trusted local
+shared SDK built alongside the CLI. This is a separate assisted result.
+
+```sh
+skill=.agents/skills/neverd-linux-kernel-signatures
+python3 -B "$skill/scripts/paired_entries.py" "$image" "$vmlinux" \
+  --profile "$work/profile" --sdk "$libneverd" > "$work/paired.json"
+python3 -B "$skill/scripts/test_paired_entries.py" -v
+```
+
+[paired_entries.py](scripts/paired_entries.py) checks the receipt, build
+ID, executable sections and exact function extents before supplying
+**addresses only** to a separate in-memory session on a temporary copy.
+It checks the replay against the profile, ELF and llvm-nm. Any missing
+site, unsupported spelling, size conflict or changed automatic name fails
+the run. Report `default_addresses` and the count of `paired_only_offsets`
+separately. Never attribute this gain to the public pack or a raw Image
+without that ELF. Keep the report private.
 
 ## When changing the public library
 
