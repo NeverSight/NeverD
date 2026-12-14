@@ -9,6 +9,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/Parallel.h"
 #include "neverd/support/StackSizeMain.h"
@@ -9677,6 +9678,77 @@ TEST(HighControlFlowSemantics, ARecordFieldTakesItsOwnTypeOfASlicedLocal) {
         Source.substr(Return, Source.find(";\n", Return) - Return);
     EXPECT_NE(Initializer.find(", (uint32_t)"), std::string::npos) << Source;
   }
+}
+
+TEST(HighControlFlowSemantics, COFFRegisterThunkRequiresExactTailAndFrame) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Code;
+  Code.VA = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0xff, 0xe0, 0xcc};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(Code);
+  auto &Frame = Image.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {0x1000, 0x1002};
+  Frame.Encoding = ExceptionEncoding::X64UnwindV1;
+  Image.ExceptionMetadata.rebuildIndex();
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  Options.Image = &Image;
+  HighFunc F;
+  F.Entry = Code.VA;
+  F.Name = "forward_word";
+  F.OriginalSize = Frame.CodeRange.size();
+  F.ExceptionMetadata = Frame;
+  F.ReturnType = NdType::makeInt(8);
+  MedVar Reg;
+  Reg.Kind = MedVar::Reg;
+  Reg.TheArch = Arch::X64;
+  Reg.RegOff = x86reg::RAX;
+  Reg.Size = 8;
+  auto Call = HighExpr::makeCall("indirect", 0, {});
+  Call->IsIndirectCall = Call->IsTailCall = true;
+  Call->CallSiteAddr = F.Entry;
+  Call->IndirectTarget = HighExpr::makeVar(Reg);
+  Call->Type = F.ReturnType;
+  F.Body = {assign(F.Entry, 1, 0), result(F.Entry, local(1))};
+  F.Body.front().Val = Call;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((naked))"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__asm__(\"jmpq *%rax\")"),
+              Expected)
+        << Source;
+  };
+  Check(true);
+  Image.Segments.front().Data[1] = 0xe1;
+  Check(false);
+  Image.Segments.front().Data[1] = 0xe0;
+  ++Frame.CodeRange.End;
+  Check(false);
+  --Frame.CodeRange.End;
+  Frame.PersonalityVA = 0x2100;
+  Check(false);
+  Frame.PersonalityVA = 0;
+  Call->IndirectTarget->Var.RegOff = x86reg::RCX;
+  Check(false);
+  Call->IndirectTarget->Var.RegOff = x86reg::RAX;
+  Call->IndirectTarget->Var.SSAVer = 1;
+  Check(false);
+  Call->IndirectTarget->Var.SSAVer = 0;
+  Call->IsTailCall = false;
+  Check(false);
+  Call->IsTailCall = true;
+  F.Body.insert(F.Body.begin(), assign(F.Entry, 2, 1));
+  Check(false);
 }
 
 TEST(HighControlFlowSemantics, Win32PreciseMathRequiresTheImportedXMMCall) {

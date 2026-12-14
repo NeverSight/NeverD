@@ -5632,6 +5632,77 @@ int main(void) {
   compileAndRun(withRuntimeMocks(Source), "-O0");
 }
 
+TEST(LLVMCValues, COFFRegisterThunkRequiresEntrySeedAndNoOtherEffects) {
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i64 @seed() memory(none) "neverd.source.unknown-value"
+declare i64 @second() "neverd.source.unknown-value"
+declare void @effect()
+define i64 @forward_word() !neverd.rewrite.source-identity !0 {
+  %v = call i64 @seed()
+  %p = inttoptr i64 %v to ptr
+  %r = call i64 %p()
+  %unused = call i64 @second()
+  ret i64 %r
+}
+!0 = !{i32 1, i64 4096}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Segment Code;
+  Code.VA = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0x20, 0x01, 0x1f, 0xd6};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(Code);
+  auto &Frame = Image.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {0x1000, 0x1004};
+  Frame.Encoding = ExceptionEncoding::ARM64Unpacked;
+  Frame.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
+  Image.ExceptionMetadata.rebuildIndex();
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Image));
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((naked))"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__asm__(\"br x9\")"), Expected)
+        << Source;
+    if (Expected)
+      EXPECT_NE(Source.find("uint64_t forward_word(void);"), std::string::npos)
+          << Source;
+  };
+  Check(true);
+  auto &Text = Image.Segments.front();
+  Text.Data[0] = 0x40;
+  Check(false);
+  Text.Data[0] = 0x20;
+  Text.Flags = SegmentFlags::Readable;
+  Check(false);
+  Text.Flags = Code.Flags;
+  Frame.UnwindOperations.front().Kind = UnwindOperationKind::AllocateStack;
+  Check(false);
+  Frame.UnwindOperations.front().Kind = UnwindOperationKind::End;
+  auto &Block = Module->getFunction("forward_word")->front();
+  auto &Seed = llvm::cast<llvm::CallInst>(Block.front());
+  Seed.setCalledFunction(Module->getFunction("second"));
+  Check(false);
+  Seed.setCalledFunction(Module->getFunction("seed"));
+  llvm::IRBuilder<> B(Block.getTerminator());
+  B.CreateCall(Module->getFunction("effect"));
+  Check(false);
+}
+
 TEST(LLVMCValues, Win32PreciseMathRequiresOneFloatingRegisterAndAnExactImport) {
   using namespace neverd;
   llvm::LLVMContext Context;

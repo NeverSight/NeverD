@@ -13,6 +13,7 @@
 
 #include "../CDeferredValue.h"
 #include "../CExceptionSupport.h"
+#include "../COFFRegisterThunk.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
@@ -1413,6 +1414,41 @@ HighCWriter::dispatchFrame(va_t Entry) const {
   return Known->second;
 }
 
+static bool isRegisterTailTransfer(const HighFunc &Func,
+                                   const c_stub::COFFRegisterThunk &Thunk,
+                                   Arch Architecture) {
+  if (Func.Body.size() != 2 || Func.AnalysisOnly || Func.DoesNotReturn ||
+      Func.SourceTypeHint || Func.IsVariadic || !Func.Params.empty() ||
+      !Func.ReturnType || Func.ReturnType->Kind != NdTypeKind::Int ||
+      Func.ReturnType->Size != sizeof(uint64_t) || Func.HasUnresolvedSEHFrame ||
+      Func.ReturnProtection || !Func.ExceptionMetadata ||
+      !Func.ExceptionMetadata->describesUnwindOnly() ||
+      Func.ExceptionMetadata->CodeRange.Begin != Func.Entry ||
+      Func.OriginalSize != Thunk.Size ||
+      Func.ExceptionMetadata->CodeRange.size() != Thunk.Size)
+    return false;
+  const auto &Assign = Func.Body.front();
+  const auto &Return = Func.Body.back();
+  if (Assign.Kind != StmtKind::Assign || Assign.Addr != Func.Entry ||
+      !Assign.Dst || Assign.Dst->Kind != ExprKind::Var ||
+      Return.Kind != StmtKind::Return || Return.Addr != Func.Entry ||
+      !Return.RetVal || Return.RetVal->Kind != ExprKind::Var ||
+      Return.RetVal->Var != Assign.Dst->Var ||
+      Return.RetVal->Var.Size != sizeof(uint64_t) ||
+      Assign.Dst->Var.Size != sizeof(uint64_t))
+    return false;
+  const auto &Call = Assign.Val;
+  if (!Call || Call->Kind != ExprKind::Call || !Call->IsIndirectCall ||
+      !Call->IsTailCall || Call->CallSiteAddr != Func.Entry ||
+      Call->DoesNotReturn || !Call->Operands.empty() || !Call->IndirectTarget ||
+      Call->IndirectTarget->Kind != ExprKind::Var)
+    return false;
+  const MedVar &Reg = Call->IndirectTarget->Var;
+  return Reg.Kind == MedVar::Reg && Reg.TheArch == Architecture &&
+         Reg.Size == sizeof(uint64_t) && Reg.RegOff == Thunk.Register &&
+         Reg.SSAVer == 0;
+}
+
 void HighCWriter::writeFunction(const HighFunc &Func) {
   // Native exception region labels are a definition's own: C labels have
   // function scope, and writeFunctionsInParallel writes each definition with
@@ -1446,6 +1482,23 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
     It->second.writeThunk(OS, functionIdentifier(Func));
     return;
   }
+  if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
+      Opts.PrecallMemory == Win64PrecallMemory::None &&
+      Opts.Format == BinaryFormat::COFF && Func.Body.size() == 2)
+    if (auto Thunk =
+            c_stub::coffRegisterThunk(*Opts.Image, Func.Entry, Opts.TheArch);
+        Thunk && isRegisterTailTransfer(Func, *Thunk, Opts.TheArch) &&
+        !debugFunction(Func)) {
+      const std::string Identifier = functionIdentifier(Func);
+      std::string Symbol;
+      if (auto It = FunctionSymbolNames.find(&Func);
+          Opts.EmitComments && It != FunctionSymbolNames.end())
+        Symbol = symbolComment(It->second, Identifier);
+      OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+      writeExceptionAnnotation(Func);
+      Thunk->write(OS, Identifier, typeToC(Func.ReturnType), Symbol);
+      return;
+    }
   if (Opts.Image && EmitFunctionWrapper)
     if (auto Reg = x86GetPcThunkRegister(*Opts.Image, Func.Entry)) {
       const std::string Identifier = functionIdentifier(Func);

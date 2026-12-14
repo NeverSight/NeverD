@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../COFFRegisterThunk.h"
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
@@ -34,6 +35,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSBarrierSource.h"
@@ -10500,6 +10502,43 @@ dropUnreferencedFallthroughEHLabels(std::string Text,
 
 } // namespace
 
+// The unoptimized IR has no tail marker. Require the entire def-use chain
+// from an opaque entry seed to an immediately returned indirect call. Only
+// the original instruction and its unwind extent establish the tail transfer.
+static bool isRegisterTailTransfer(const llvm::Function &Fn,
+                                   Arch Architecture) {
+  if (Fn.size() != 1 || !Fn.arg_empty() || Fn.isVarArg() ||
+      !Fn.getReturnType()->isIntegerTy(64) || Fn.doesNotReturn() ||
+      Fn.hasPersonalityFn() || Fn.getCallingConv() != llvm::CallingConv::C)
+    return false;
+  auto I = Fn.front().begin();
+  const auto End = Fn.front().end();
+  const auto Next = [&]() -> const llvm::Instruction * {
+    return I == End ? nullptr : &*I++;
+  };
+  const auto *Seed = llvm::dyn_cast_or_null<llvm::CallInst>(Next());
+  auto *Address = llvm::dyn_cast_or_null<llvm::IntToPtrInst>(Next());
+  auto *Call = llvm::dyn_cast_or_null<llvm::CallInst>(Next());
+  if (!Seed || !llvm_source_unknown::isValue(Seed) || !Seed->arg_empty() ||
+      !Seed->getCalledFunction()->doesNotAccessMemory() ||
+      Seed->getType() != Fn.getReturnType() || !Address ||
+      Address->getOperand(0) != Seed || Address->getAddressSpace() || !Call ||
+      Call->getCalledOperand() != Address ||
+      Call->getFunctionType() != Fn.getFunctionType() ||
+      Call->hasOperandBundles() ||
+      Call->getCallingConv() != Fn.getCallingConv() || Call->doesNotReturn() ||
+      Call->isNoTailCall())
+    return false;
+  const auto *Last = Next();
+  // AArch64 can also have an unused unknown second result.
+  if (Architecture == Arch::AArch64 && llvm_source_unknown::isValue(Last) &&
+      Last->use_empty() && Last->getType() == Fn.getReturnType() &&
+      llvm::cast<llvm::CallInst>(Last)->arg_empty())
+    Last = Next();
+  auto *Return = llvm::dyn_cast_or_null<llvm::ReturnInst>(Last);
+  return Return && Return->getReturnValue() == Call && I == End;
+}
+
 void LLVMCWriter::writeFunction(llvm::Function &Fn) {
   // A native registration frame whose callbacks C cannot state keeps its
   // frame intrinsics. A unit that names what it leaves out says why.
@@ -10595,6 +10634,27 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
       Entry = *VA;
     else
       llvm::consumeError(VA.takeError());
+    if (Entry && EmitFunctionWrapper && Opts.Format == BinaryFormat::COFF &&
+        Opts.PrecallMemory == Win64PrecallMemory::None &&
+        isRegisterTailTransfer(Fn, Opts.TheArch))
+      if (auto Thunk = c_stub::coffRegisterThunk(*Img, *Entry, Opts.TheArch);
+          Thunk && !isLocalSourceDefinition(Fn) && !debugFunction(Fn) &&
+          !getLLVMAArch64ReturnProtection(Fn) &&
+          !definitionSourceTypes(Fn).Result.Type &&
+          !Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) &&
+          !Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal) &&
+          !carriesSEHScopeTable(Fn) &&
+          !userDeclaresRoutine(functionIdentifier(Fn))) {
+        const std::string Identifier = functionIdentifier(Fn);
+        std::string Symbol;
+        if (auto It = FunctionSymbolNames.find(&Fn);
+            Opts.EmitComments && It != FunctionSymbolNames.end())
+          Symbol = symbolComment(It->second, Identifier);
+        writeExceptionAnnotation(Fn);
+        DefinitionDeclarations[&Fn] = Thunk->write(
+            OS.stream(), Identifier, typeToCLLVM(Fn.getReturnType()), Symbol);
+        return;
+      }
     if (const std::string Import =
             Entry ? c_stub::variadicImportOfStub(*Img, *Entry) : std::string();
         !Import.empty()) {
