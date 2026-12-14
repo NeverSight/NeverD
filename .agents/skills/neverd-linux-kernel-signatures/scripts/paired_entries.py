@@ -16,11 +16,21 @@ sys.path[:0] = [str(ROOT / "signatures/scripts"), str(ROOT / "pluginsdk/python")
 from build_mapped_kernel import verify_matches
 from build_vmlinux import digest, load, reason, sha
 from check_vmlinux_matches import score
+from mapped_alternatives import AlternativeTable
 from mapped_branches import branch_target
 from neverd_plugin.ffi import HostAPI
 
 
-def check_branches(sites, receipt, data, code):
+def paired_table(receipt, data, section, base):
+    if "alternatives" not in receipt:
+        return None
+    start, end = receipt["alternatives"]
+    if not section or section[0] != base + start or section[1] != data[start:end]:
+        raise ValueError("alternative table differs from the paired ELF")
+    return AlternativeTable.from_image(data, (start, end))
+
+
+def check_branches(sites, receipt, data, code, *, table=None):
     """Recompute all external B/BL edges, including unchanged displacements."""
     linked = {a: s for a, s in sites.items() if "branch_proof" in s}
     if len(linked) != receipt.get("branch_check", {"sites": 0})["sites"]:
@@ -28,7 +38,9 @@ def check_branches(sites, receipt, data, code):
     if not linked:
         return
 
-    entries = {(a, name) for (a, _), names in code.items() for name in names}
+    entries = {}
+    for (offset, length), names in code.items():
+        entries.setdefault(offset, {})[length] = names
     for address, site in linked.items():
         size = site["donor_size"]
         if (address, size) not in code:
@@ -42,12 +54,48 @@ def check_branches(sites, receipt, data, code):
         proof = site["branch_proof"]
         edges = proof["edges"]
         if (not 0 < proof["changed_words"] <= len(expected) or
-                [(e["offset"], int(e["image_offset"], 16)) for e in edges] != expected or
-                any((dest, e["callee"]) not in entries for (_, dest), e in zip(expected, edges))):
+                [(e["offset"], int(e["image_offset"], 16)) for e in edges] != expected):
             raise ValueError(f"unsupported external branch at {address:#x}")
+        for (_, dest), edge in zip(expected, edges):
+            extents = entries.get(dest, {})
+            if not any(edge["callee"] in labels for labels in extents.values()):
+                raise ValueError(f"unsupported external branch at {address:#x}")
+            if "callee_aliases" in edge or (receipt.get("verify_callee_aliases") and
+                                           any(len(labels) > 1 for labels in extents.values())):
+                length = edge.get("callee_size")
+                labels = [edge["callee"], *edge.get("callee_aliases", [])]
+                if (receipt.get("verify_callee_aliases") is not True or len(labels) < 2 or
+                        len(extents) != 1 or labels != sorted(extents.get(length, ())) or
+                        sha(data[dest:dest + length]) != edge["callee_sha256"]):
+                    raise ValueError(f"unverified branch aliases at {address:#x}")
+        if "alternatives" in proof:
+            tail = proof["alternatives"]
+            limit = int(tail["end"], 16)
+            if not table or table.witness(data, address, size, limit) != tail:
+                raise ValueError(f"unverified alternative storage at {address:#x}")
 
 
-def checked_sites(path, receipt, data, functions, *, code):
+def check_branch_ends(sites, symbols, base, image_size):
+    """An omitted tail must not silently turn into an ordinary branch claim."""
+    labels = set()
+    for line in symbols:
+        fields = line.split(maxsplit=3)
+        if len(fields) == 4 and fields[2] in ("t", "T", "w", "W"):
+            offset = int(fields[0], 16) - base
+            if 0 <= offset < image_size:
+                labels.add(offset)
+    starts = sorted(labels)
+    following = dict(zip(starts, starts[1:]))
+    for address, site in sites.items():
+        if "branch_proof" not in site:
+            continue
+        tail = site["branch_proof"].get("alternatives")
+        end = int(tail["end"], 16) if tail else address + site["donor_size"]
+        if following.get(address) != end:
+            raise ValueError(f"unverified branch end at {address:#x}")
+
+
+def checked_sites(path, receipt, data, functions, *, code, table=None):
     """An external text map alone cannot authorize a function entry or length."""
     sites, donors = {}, set(receipt["donors"])
     with path.open(encoding="utf-8") as lines:
@@ -63,7 +111,7 @@ def checked_sites(path, receipt, data, functions, *, code):
             sites[address] = row
     if not sites or len(sites) != receipt["corroborated_sites"]:
         raise ValueError("incomplete site list")
-    check_branches(sites, receipt, data, code)
+    check_branches(sites, receipt, data, code, table=table)
     return sites
 
 
@@ -126,16 +174,20 @@ def audit(image, vmlinux, profile, sdk):
             functions[key] = names
             if linked and section.is_code(offset, size):
                 code[key] = names
-        sites = checked_sites(profile / "sites.jsonl", receipt, data, functions, code=code)
+        table = paired_table(receipt, data, target.alternatives, base)
+        sites = checked_sites(profile / "sites.jsonl", receipt, data, functions,
+                              code=code, table=table)
+        symbols = subprocess.check_output(["llvm-nm", "--defined-only", "--no-sort", "-S",
+                                           vmlinux.resolve()], text=True).splitlines()
+        if table is not None:
+            check_branch_ends(sites, symbols, base, len(data))
         api = HostAPI(ctypes.CDLL(str(sdk.resolve(strict=True))))
         original = replay(api, copy, pat, ())
         missing = sites.keys() - verify_matches(original, sites).keys()
         assisted = replay(api, copy, pat, sorted(missing)) if missing else original
         added = verify_replay(original, assisted, sites)
 
-    symbols = subprocess.check_output(["llvm-nm", "--defined-only", "--no-sort", "-S",
-                                       vmlinux.resolve()], text=True)
-    stats = score(symbols.splitlines(), assisted, base, functions=functions)
+    stats = score(symbols, assisted, base, functions=functions)
     if stats["verified_addresses"] != len(sites) or stats["wrong_auto"]:
         raise ValueError(f"independent ELF verification failed: {stats}")
     if digest(vmlinux) != target.metadata["vmlinux_sha256"]:

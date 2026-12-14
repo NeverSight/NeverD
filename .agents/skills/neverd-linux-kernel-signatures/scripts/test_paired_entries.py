@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
-from paired_entries import audit, checked_sites, verify_replay
+from paired_entries import audit, checked_sites, verify_replay, check_branches
 from build_vmlinux import sha
 
 
@@ -82,6 +83,55 @@ class PairedEntriesTests(unittest.TestCase):
         self.rows[0].pop("branch_proof")
         with self.assertRaisesRegex(ValueError, "branch"):
             self.read(self.rows)
+
+    def test_recheck_complete_alias_set_and_literal_digest(self):
+        data = bytes.fromhex("08000094") + self.data[4:]
+        edge = {"offset": 0, "image_offset": "0x20", "callee": "alias",
+                "callee_aliases": ["second"], "callee_size": 16,
+                "callee_sha256": sha(data[32:48])}
+        proof = {"changed_words": 1, "edges": [edge]}
+        site = {0: {"donor_size": 16, "branch_proof": proof}}
+        receipt = {"branch_check": {"sites": 1}, "verify_callee_aliases": True}
+        check_branches(site, receipt, data, self.names)
+        for change in ({"callee_size": 20}, {"callee_aliases": []},
+                       {"callee_aliases": ["alias"]}, {"callee_sha256": "bad"}):
+            proof["edges"] = [edge | change]
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "alias"):
+                check_branches(site, receipt, data, self.names)
+        proof["edges"] = [edge]
+        with self.assertRaisesRegex(ValueError, "alias"):
+            check_branches(site, receipt, data, self.names | {(32, 24): {"other"}})
+
+    def test_check_replacement_tail_and_paired_table_location(self):
+        from paired_entries import paired_table
+        data = bytes.fromhex("08000094") + self.data[4:] + struct.pack("<iiHBB", -60, -52, 5, 4, 4)
+        receipt = {"branch_check": {"sites": 1}, "alternatives": [64, 76]}
+        table = paired_table(receipt, data, (0x1040, data[64:]), 0x1000)
+        edge = {"offset": 0, "image_offset": "0x20", "callee": "second"}
+        tail = {"end": "0x14", "records": [[4, 16, 5, 4]], "sha256": sha(data[16:20])}
+        proof = {"changed_words": 1, "edges": [edge], "alternatives": tail}
+        site = {0: {"donor_size": 16, "branch_proof": proof}}
+        check_branches(site, receipt, data, self.names, table=table)
+        for invalid in (None, (0x1044, data[64:]), (0x1040, bytes(12))):
+            with self.subTest(section=invalid), self.assertRaisesRegex(ValueError, "alternative"):
+                paired_table(receipt, data, invalid, 0x1000)
+        for change in ({"end": "0x18"}, {"sha256": "bad"}, {"records": [[4, 16, 4, 4]]}):
+            proof["alternatives"] = tail | change
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "alternative"):
+                check_branches(site, receipt, data, self.names, table=table)
+
+    def test_tail_cannot_be_omitted_or_extend_past_a_text_label(self):
+        from paired_entries import check_branch_ends
+        proof = {"alternatives": {"end": "0x14"}}
+        sites = {0: {"donor_size": 16, "branch_proof": proof}}
+        symbols = ["1000 10 T first", "1010 0 D data", "1014 10 t next", "1014 10 W alias"]
+        check_branch_ends(sites, symbols, 0x1000, 64)
+        with self.assertRaisesRegex(ValueError, "branch end"):
+            check_branch_ends(sites, symbols + ["1010 0 T marker"], 0x1000, 64)
+        proof.clear()
+        with self.assertRaisesRegex(ValueError, "branch end"):
+            check_branch_ends(sites, symbols, 0x1000, 64)
+        check_branch_ends(sites, symbols + ["1010 0 T marker"], 0x1000, 64)
 
     def test_no_partial_results_or_new_or_changed_automatic_names(self):
         sites = self.read(self.rows)

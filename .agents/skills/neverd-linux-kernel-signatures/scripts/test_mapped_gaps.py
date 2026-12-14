@@ -87,6 +87,19 @@ class GapTests(unittest.TestCase):
                 self.assertNotIn("branch_words", rows[0])
                 self.assertEqual(summary["branch_check"]["sites"], 0)
 
+    def test_groups_require_whole_callee_and_extra_switch(self):
+        image = ImageCheck(bytes.fromhex("08000094") + A[:16] + bytes(12) + B,
+                           {0: {"caller"}, 20: {"next"}, 32: {"callee", "second"}}, {})
+        source = donor(bytes.fromhex("05000094") + A[:16] + B, "caller")
+        source.functions = {(1, 0, 20): {"caller"}, (1, 20, 32): {"callee", "second"}}
+        source.sections[1].code_ranges = ((0, 52),)
+        self.assertEqual(explain(image, [source], verify_branches=True)[2][0], "bytes_differ")
+        _, sites, _ = explain(image, [source], verify_branches=True, verify_callee_aliases=True)
+        self.assertEqual(sites[0]["branch_proof"]["edges"][0]["callee_aliases"], ["second"])
+        image.data = image.data[:-1] + b"!"
+        _, _, missing = explain(image, [source], verify_branches=True, verify_callee_aliases=True)
+        self.assertEqual(missing[0], "bytes_differ")
+
     def test_catalog_and_actual_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
