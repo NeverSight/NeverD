@@ -70,9 +70,8 @@ const std::map<std::string, const char *> &notRun() {
 const std::set<std::string> &notModelled() {
   static const std::set<std::string> Table = {
       "FLOAT_CEIL",      "FLOAT_EQUAL",     "FLOAT_FLOAT2FLOAT", "FLOAT_FLOOR",
-      "FLOAT_ISNAN",     "FLOAT_LESSEQUAL", "FLOAT_MAX",         "FLOAT_MAXNUM",
-      "FLOAT_MIN",       "FLOAT_MINNUM",    "FLOAT_NOTEQUAL",    "FLOAT_ROUND",
-      "FLOAT_ROUNDEVEN", "FLOAT_TRUNC"};
+      "FLOAT_MAX",       "FLOAT_MAXNUM",    "FLOAT_MIN",         "FLOAT_MINNUM",
+      "FLOAT_NOTEQUAL",  "FLOAT_ROUND",     "FLOAT_ROUNDEVEN",   "FLOAT_TRUNC"};
   return Table;
 }
 
