@@ -1440,6 +1440,12 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
       (!EmitFunctionWrapper || Opts.TheArch != Arch::X64))
     throw std::invalid_argument(
         "physical dispatch bridges require a complete x64 function");
+  if (const auto It = Win32MathThunks.find(&Func);
+      EmitFunctionWrapper && It != Win32MathThunks.end()) {
+    OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+    It->second.writeThunk(OS, functionIdentifier(Func));
+    return;
+  }
   if (Opts.Image && EmitFunctionWrapper)
     if (auto Reg = x86GetPcThunkRegister(*Opts.Image, Func.Entry)) {
       const std::string Identifier = functionIdentifier(Func);

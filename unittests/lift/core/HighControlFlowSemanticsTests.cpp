@@ -9679,6 +9679,50 @@ TEST(HighControlFlowSemantics, ARecordFieldTakesItsOwnTypeOfASlicedLocal) {
   }
 }
 
+TEST(HighControlFlowSemantics, Win32PreciseMathRequiresTheImportedXMMCall) {
+  const std::string Name = "_libm_sse2_log_precise";
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Imports.push_back({"ucrtbase.dll", Name, 0, 0x5000});
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  Options.Image = &Image;
+  HighFunc F;
+  F.Name = "apply_log";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeInt(16, false);
+  auto Input = HighExpr::makeConst(1, 16);
+  Input->Type = F.ReturnType;
+  auto Call = HighExpr::makeCall(Name, 0x5000, {Input});
+  Call->Type = F.ReturnType;
+  F.Body = {result(0x1010, Call)};
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Source).contains(
+                  "__asm__(\"__libm_sse2_log_precise\")"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
+              Expected);
+  };
+  Check(true);
+  Call->CallAddr = 0x5100;
+  Check(false);
+  Call->CallAddr = 0x5000;
+  Input->Type = NdType::makeInt(8, false);
+  Check(false);
+  Input->Type = F.ReturnType;
+  Image.Imports.front().Module = "another.dll";
+  Check(false);
+  Image.Imports.push_back({"ucrtbase.dll", Name, 0, 0x5100});
+  Check(false);
+}
+
 TEST(HighControlFlowSemantics, AFunctionReturningNoValueFoldsNoReturnedCall) {
   // reset(p): if (p == 0) j = x; else j = release(p); return j;  in a
   // function that returns no value (its tail call leaves release's result

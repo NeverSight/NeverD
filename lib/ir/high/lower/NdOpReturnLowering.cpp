@@ -233,6 +233,10 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
   ExprPtr RetVal;
   if (Med.ExplicitX87ReturnValue && Med.FPReturnViaX87 && CurOp.NumInputs == 1)
     RetVal = sourceFloatValue(CurOp.Inputs[0], 10);
+  else if (Med.FPReturnViaX87)
+    if (const auto *Slot =
+            implicitX87LoadResult(Med, CurBlock, InputOp, TargetArch))
+      RetVal = sourceFloatValue(*Slot, Slot->Size);
   const auto &TRI = getTargetRegInfo(TargetArch);
   const bool UsesFPReturnReg = Func.ReturnType &&
                                (Func.ReturnType->Kind == NdTypeKind::Float ||
@@ -760,7 +764,9 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       RetVal->Type->Size != Func.ReturnType->Size) {
     // An IEEE value extended into the x87 carrier and immediately returned
     // at its declared precision is still that value, not eighty raw bits.
-    if (RetVal->Kind == ExprKind::UnaryOp &&
+    // Keep the FLD conversion of an implicit memory result. It can quiet a
+    // signaling NaN even when the caller expects the original IEEE width.
+    if (Med.ExplicitX87ReturnValue && RetVal->Kind == ExprKind::UnaryOp &&
         RetVal->Op == NdOp::FLOAT_FLOAT2FLOAT && RetVal->Operands.size() == 1 &&
         equalSourceTypes(RetVal->Operands[0]->Type, Func.ReturnType))
       RetVal = RetVal->Operands[0];

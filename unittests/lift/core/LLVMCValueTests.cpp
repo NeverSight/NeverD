@@ -5632,6 +5632,56 @@ int main(void) {
   compileAndRun(withRuntimeMocks(Source), "-O0");
 }
 
+TEST(LLVMCValues, Win32PreciseMathRequiresOneFloatingRegisterAndAnExactImport) {
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare !neverd.rewrite.source-identity !0 i64 @_libm_sse2_exp_precise(i128)
+define i64 @apply_exp(i128 %x) {
+  %r = call i64 @_libm_sse2_exp_precise(i128 %x), !neverd.argument-banks !1
+  ret i64 %r
+}
+!0 = !{i32 1, i64 20480}
+!1 = !{i32 0, i32 1}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Imports.push_back(
+      {"api-ms-win-crt-math-l1-1-0.dll", "_libm_sse2_exp_precise", 0, 0x5000});
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Image));
+    EXPECT_EQ(llvm::StringRef(Source).contains(
+                  "__asm__(\"__libm_sse2_exp_precise\")"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
+              Expected);
+  };
+  Check(true);
+  Image.Imports.front().IsDelayImport = true;
+  Check(false);
+  Image.Imports.front().IsDelayImport = false;
+  Image.Imports.push_back({"other.dll", "_libm_sse2_exp_precise", 0, 0x6000});
+  Check(false);
+  Image.Imports.pop_back();
+  Image.Imports.front().IATAddr = 0x6000;
+  Check(false);
+  Image.Imports.front().IATAddr = 0x5000;
+  auto &Call = Module->getFunction("apply_exp")->getEntryBlock().front();
+  Call.setMetadata("neverd.argument-banks", nullptr);
+  Check(false);
+}
+
 TEST(LLVMCValues, AWeakImportIsDeclaredWeak) {
   // An ELF _init calls __gmon_start__ only where profiling linked it: the
   // weak reference's address is null otherwise, and the program links.

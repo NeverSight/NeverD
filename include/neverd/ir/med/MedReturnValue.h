@@ -12,6 +12,7 @@
 #ifndef NEVERD_IR_MED_MEDRETURNVALUE_H
 #define NEVERD_IR_MED_MEDRETURNVALUE_H
 
+#include "neverd/ir/FloatConversion.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
 
@@ -59,6 +60,49 @@ inline const PhiNode *aggregateReturnPhi(const MedBlock &Block,
         Phi.Output.Size && (!Whole || Phi.Output.Size > Whole->Output.Size))
       Whole = &Phi;
   return Whole;
+}
+
+/// On i386 a final FLD may leave the result in any physical stack slot.
+/// Some RETs still name the default integer register. Only accept an exact
+/// widening into the last slot, optionally followed by a stack adjustment.
+/// A later pop, call, or another write ends the proof.
+inline const MedVar *implicitX87LoadResult(const MedFunc &Func,
+                                           const MedBlock &Block,
+                                           const MedOp &Return, Arch A) {
+  const auto &TRI = getTargetRegInfo(A);
+  if (!Func.FPReturnViaX87 || Func.ExplicitX87ReturnValue ||
+      Func.ConsumesX87Argument || !TRI.ReturnsFPInX87 || !Func.ReturnType ||
+      Func.ReturnType->Kind != NdTypeKind::Float || Block.Ops.empty() ||
+      &Block.Ops.back() != &Return || Return.Opcode != NdOp::RETURN ||
+      Return.NumInputs != 1 || Return.Inputs[0].Kind != MedVar::Reg ||
+      Return.Inputs[0].RegOff != TRI.IntReturnReg ||
+      Return.Inputs[0].Size != TRI.PointerSize)
+    return nullptr;
+
+  auto It = Block.Ops.rbegin() + 1;
+  auto IsSP = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer &&
+           V.Size == TRI.PointerSize;
+  };
+  if (It != Block.Ops.rend() && It->Opcode == NdOp::INT_ADD &&
+      It->NumInputs == 2 && IsSP(It->Output) && IsSP(It->Inputs[0]) &&
+      It->Inputs[1].isConst())
+    ++It;
+  if (It == Block.Ops.rend() || It->Opcode != NdOp::COPY ||
+      It->Output.Kind != MedVar::Reg ||
+      !TRI.isX87ReturnReg(It->Output.RegOff) || It->NumInputs != 1 ||
+      It->Inputs[0].Kind != MedVar::Temp ||
+      It->Inputs[0].Size != It->Output.Size)
+    return nullptr;
+  const MedOp &Write = *It++;
+  if (It == Block.Ops.rend() || It->Opcode != NdOp::FLOAT_FLOAT2FLOAT ||
+      It->NumInputs != 1 || It->Addr != Write.Addr ||
+      It->Output != Write.Inputs[0] || It->Output.Size != Write.Output.Size ||
+      It->Inputs[0].Size != Func.ReturnType->Size ||
+      It->Inputs[0].Size >= It->Output.Size ||
+      !isX87PrecisionConversion(A, It->Inputs[0].Size, It->Output.Size))
+    return nullptr;
+  return &Write.Output;
 }
 
 /// An explicit return operand covers the required register view. Its reaching

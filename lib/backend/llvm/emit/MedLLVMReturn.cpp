@@ -419,7 +419,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
 
       const MedVar *RetVar = nullptr;
       const MedVar *HiVar = nullptr;
-      bool SawReturnView = false;
+      if (WantX87)
+        RetVar = implicitX87LoadResult(*CurMedFunc, Blk, Op, TargetArch);
+      bool SawReturnView = RetVar != nullptr;
       // A bare RV32 return also checks its link alignment. When it has just
       // one incoming edge, both words of a proven pair can have been defined
       // in that predecessor, including the successful iteration of a loop.
@@ -440,7 +442,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                            TargetFormat == BinaryFormat::ELF;
       bool CanInheritPair = ARMPair;
       std::set<int> Seen;
-      size_t End = Writes == &Blk ? &Op - Blk.Ops.data() : Writes->Ops.size();
+      size_t End = RetVar           ? 0
+                   : Writes == &Blk ? &Op - Blk.Ops.data()
+                                    : Writes->Ops.size();
       for (;;) {
         if (!End) {
           // ARM guards can separate either word from the epilogue. Keep

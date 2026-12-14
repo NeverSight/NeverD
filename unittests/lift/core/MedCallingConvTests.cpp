@@ -21,6 +21,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedSwitchNorm.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -6012,6 +6013,78 @@ TEST(MedTypePass, X86InfersFloatReturnFromX87CarrierExtension) {
   EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Float);
   EXPECT_EQ(Func.ReturnType->Size, 4u);
   EXPECT_TRUE(Func.FPReturnViaX87);
+}
+
+TEST(MedTypePass, X86HighReturnsTheFinalX87LoadInsteadOfEntryEAX) {
+  constexpr Arch A = Arch::X86;
+  const auto &TRI = getTargetRegInfo(A);
+  for (uint16_t Bytes : {sizeof(float), sizeof(double)}) {
+    SCOPED_TRACE(Bytes);
+    MedFunc Func;
+    Func.Name = "floating_return";
+    Func.Entry = 0x1000;
+    MedBlock &Block = Func.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Func.Entry;
+    const MedVar EntrySP = reg(1, 0, TRI.PointerSize, TRI.StackPointer, A);
+    addLiveIn(Block, EntrySP);
+    const MedVar Scalar = temp(2, 1, Bytes, A);
+    Block.Ops.push_back(binary(NdOp::FLOAT_INT2FLOAT, Scalar,
+                               MedVar::makeConst(42, 4),
+                               MedVar::makeConst(Bytes, 4)));
+    const MedVar Wide = temp(3, 1, x86reg::FPURegSize, A);
+    const MedVar Slot = reg(4, 1, Wide.Size, x86reg::ST7, A);
+    Block.Ops.push_back(unary(NdOp::FLOAT_FLOAT2FLOAT, Wide, Scalar));
+    Block.Ops.push_back(unary(NdOp::COPY, Slot, Wide));
+    Block.Ops.push_back(
+        binary(NdOp::INT_ADD, reg(1, 1, TRI.PointerSize, TRI.StackPointer, A),
+               EntrySP, MedVar::makeConst(Bytes, TRI.PointerSize)));
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Return.addInput(reg(5, 0, TRI.PointerSize, TRI.IntReturnReg, A));
+    Block.Ops.push_back(Return);
+
+    inferMedTypes(Func, A);
+    ASSERT_TRUE(Func.FPReturnViaX87);
+    ASSERT_FALSE(Func.ExplicitX87ReturnValue);
+    MedToHighConverter Converter;
+    const HighFunc High = Converter.convert(Func, A);
+    ASSERT_FALSE(High.Body.empty());
+    const auto &Last = High.Body.back();
+    ASSERT_EQ(Last.Kind, StmtKind::Return);
+    ASSERT_TRUE(Last.RetVal);
+    ASSERT_TRUE(Last.RetVal->Type);
+    EXPECT_EQ(Last.RetVal->Type->Kind, NdTypeKind::Float);
+    EXPECT_EQ(Last.RetVal->Type->Size, Bytes);
+
+    auto Result = [&]() {
+      return implicitX87LoadResult(Func, Block, Block.Ops.back(), A);
+    };
+    ASSERT_NE(Result(), nullptr);
+    EXPECT_EQ(*Result(), Slot);
+    Block.Ops.erase(Block.Ops.end() - 2);
+    ASSERT_NE(Result(), nullptr);
+    Func.ExplicitX87ReturnValue = true;
+    EXPECT_EQ(Result(), nullptr);
+    Func.ExplicitX87ReturnValue = false;
+    Func.ConsumesX87Argument = true;
+    EXPECT_EQ(Result(), nullptr);
+    Func.ConsumesX87Argument = false;
+    auto &Copy = Block.Ops[Block.Ops.size() - 2];
+    Copy.Inputs[0].SSAVer++;
+    EXPECT_EQ(Result(), nullptr);
+    Copy.Inputs[0] = Wide;
+    Copy.Output.Size = Bytes;
+    EXPECT_EQ(Result(), nullptr);
+    Copy.Output = Slot;
+    MedOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.addInput(MedVar::makeConst(0x2000, TRI.PointerSize));
+    Block.Ops.insert(Block.Ops.end() - 1, Call);
+    EXPECT_EQ(Result(), nullptr);
+    Block.Ops[Block.Ops.size() - 2] = unary(NdOp::COPY, Slot, Slot);
+    EXPECT_EQ(Result(), nullptr);
+  }
 }
 
 TEST(MedDCE, X86KeepsTheX87ReturnForReturnTyping) {
