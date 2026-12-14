@@ -67,6 +67,38 @@ land on corresponding unique named starts. Check donor code mappings,
 a real label at the donor end, and no other copy of the target bytes.
 Never use the flag to infer data references or a target function size.
 
+For remaining misses, keep `--verify-branches` and add only the checks
+for which evidence exists. Replay exactly those settings in the gap audit.
+
+- `--verify-callee-aliases`: require the complete alias set of one sized
+  callee, unique starts and a literal callee body. A zero-size marker can
+  explain an extra label, never a function. Do not select one spelling
+  as a preferred name or extend this to the caller.
+- `--alternatives "$start_hex" "$end_hex"`: obtain both table bounds
+  independently from **this Image**. Subtract its linked `_text` VA from
+  `__alt_instructions` and `__alt_instructions_end` (exclusive). The
+  numbers are hex file offsets, not text-map rows. Do not copy donor
+  bounds. Check matching records in the donor ELF and Image, identical
+  original and replacement bytes, and exact coverage of the gap to the
+  next label. Do not include the replacement bytes in the function.
+
+Record alias edges and replacement records separately: both can occur
+at the same address. Change one setting at a time when attributing gains.
+For a run with both checks, pass the same arguments to both commands:
+
+```sh
+(
+  set -e
+  skill=.agents/skills/neverd-linux-kernel-signatures
+  # Repeat --source for all donors, including the baseline donors.
+  set -- "$image" "$map" --source "$donor" --run "$cli" --verify-branches \
+    --verify-callee-aliases --alternatives "$start_hex" "$end_hex"
+  python3 -B signatures/scripts/build_mapped_kernel.py "$@" --output "$work/extended"
+  python3 -B "$skill/scripts/mapped_gaps.py" "$@" --catalog "$catalog" \
+    --output "$work/extended.jsonl" > "$work/extended-summary.json"
+)
+```
+
 Keep the resulting PAT, site list and receipt private. Verify both Image
 and PAT hashes from the receipt before loading with `--sig-file`; the PAT
 format does not enforce the target digest. Do not install it under
@@ -97,7 +129,8 @@ that the Image, map, donor and PAT hashes agree with the receipt.
 `branch_words` counts changed words for an additional site, including
 one not returned by the CLI. The summary's `branch_check` counts only
 sites inside the selected catalog; the receipt covers the entire map.
-Reconcile `matched` plus all missed categories to the denominator. The
+Optional `alias_edges` and `replacement_records` are counts within one
+site, not extra function hits. Reconcile `matched` plus all missed categories to the denominator. The
 temporary PAT is discarded. Keep the per-offset JSONL local.
 
 | Observation | Next check |
@@ -148,8 +181,12 @@ ID, executable sections and exact function extents before supplying
 **addresses only** to a separate in-memory session on a temporary copy.
 For branch-checked sites it also decodes the target's complete external
 B/BL list and checks destinations and spellings against mapped function
-entries in the target ELF before replay. This verifies the target side;
-retain the donor ELFs to reproduce the projection.
+entries in the target ELF before replay. It rechecks alias extents,
+spellings and hashes, and the recorded table range, bytes and replacement
+layout against the target ELF. With table bounds, every branch site must
+end (including any proved storage) at the next text label in llvm-nm.
+This verifies the target side; retain the donor ELFs to reproduce the
+projection.
 It checks the replay against the profile, ELF and llvm-nm. Any missing
 site, unsupported spelling, size conflict or changed automatic name fails
 the run. Report `default_addresses` and the count of `paired_only_offsets`
