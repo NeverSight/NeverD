@@ -208,6 +208,38 @@ struct Summary {
   bool ReturnsOnlyThroughItself = false;
 };
 
+/// Summaries are large and each belongs to exactly one range of callers.
+/// Construct and retire those ranges on the workers that scan them. The
+/// index of a function stays stable throughout argument and result analysis.
+class SummaryTable {
+public:
+  explicit SummaryTable(size_t Count)
+      : Count(Count), Ranges(Count / Width + (Count % Width != 0)) {
+    eachRange([&](size_t Begin, size_t End) {
+      Ranges[Begin / Width] = std::make_unique<Summary[]>(End - Begin);
+    });
+  }
+
+  template <class Fn> void eachRange(Fn Work) const {
+    parallelForEach(Ranges.size(), [&](auto Claim, size_t Total) {
+      for (size_t P = Claim(); P < Total; P = Claim())
+        Work(P * Width, std::min(Count, (P + 1) * Width));
+    });
+  }
+
+  Summary &operator[](size_t I) { return Ranges[I / Width][I % Width]; }
+  const Summary &operator[](size_t I) const {
+    return Ranges[I / Width][I % Width];
+  }
+
+  void release(size_t Begin) { Ranges[Begin / Width].reset(); }
+
+private:
+  static constexpr size_t Width = fast::limits::kCallersPerPiece;
+  size_t Count;
+  std::vector<std::unique_ptr<Summary[]>> Ranges;
+};
+
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
@@ -231,7 +263,7 @@ public:
   void give(ExploredFunction &&Function) {
     // Do not seed an unrelated worker with a single outlier's buffers.
     if (Function.Instructions.capacity() >=
-        fast::limits::kLargeListingInstructions)
+        fast::limits::kRetainedListingInstructions)
       return;
     Function.clear();
     std::lock_guard<std::mutex> Hold(Lock);
@@ -1546,7 +1578,7 @@ void Worker::resultSources(Summary &Out) {
 /// Bound results in callee-first order. Each frame resumes at the callee it
 /// needs. A cycle has no independently established bound, even if one of
 /// its members also returns a constant on another path.
-void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
+void collectResultBounds(const SummaryTable &Summaries,
                          llvm::ArrayRef<va_t> Entries,
                          const llvm::DenseMap<va_t, size_t> &IndexOf,
                          llvm::DenseMap<va_t, uint64_t> &Bounds) {
@@ -3036,7 +3068,7 @@ llvm::Error run(const BinaryImage &Image,
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
-  std::vector<Summary> Summaries(Count);
+  SummaryTable Summaries(Count);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
@@ -3055,18 +3087,10 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<uint64_t> TodoWeight = Weight;
   // Summary and listing rounds both revisit callers in entry order.
   // Inspect disjoint ranges and gather only the changed callers.
-  const auto EachRange = [&](auto Work) {
-    constexpr size_t Width = fast::limits::kCallersPerPiece;
-    const size_t Pieces = Count / Width + (Count % Width != 0);
-    parallelForEach(Pieces, [&](auto Claim, size_t Total) {
-      for (size_t P = Claim(); P < Total; P = Claim())
-        Work(P * Width, std::min(Count, (P + 1) * Width));
-    });
-  };
   std::vector<uint8_t> Revisit;
   const auto SelectCallers = [&](auto Changed) {
     Revisit.resize(Count);
-    EachRange([&](size_t Begin, size_t End) {
+    Summaries.eachRange([&](size_t Begin, size_t End) {
       for (size_t I = Begin; I < End; ++I)
         Revisit[I] = Changed(I);
     });
@@ -3384,7 +3408,7 @@ llvm::Error run(const BinaryImage &Image,
     return Summaries[I].Read || Declared[I];
   };
   std::atomic<size_t> WithArguments{0};
-  EachRange([&](size_t Begin, size_t End) {
+  Summaries.eachRange([&](size_t Begin, size_t End) {
     size_t Local = 0;
     for (size_t I = Begin; I < End; ++I) {
       SavesAll[I] = Summaries[I].Variadic;
@@ -3806,7 +3830,8 @@ llvm::Error run(const BinaryImage &Image,
   // Where a function may return a value of two registers: which do.
   if (Registers.returnsPairs()) {
     llvm::DenseSet<va_t> Read, SlotRead;
-    for (const Summary &S : Summaries) {
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
       Read.insert(S.HighReads.begin(), S.HighReads.end());
       SlotRead.insert(S.SlotHighReads.begin(), S.SlotHighReads.end());
       // A second result passed on is read where the callee takes the
@@ -3982,7 +4007,8 @@ llvm::Error run(const BinaryImage &Image,
         Keep(It->second);
     };
     llvm::DenseSet<va_t> SlotRead;
-    for (const Summary &S : Summaries) {
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
       for (va_t Address : S.ResultReads)
         Keep(Defined(Address));
       SlotRead.insert(S.SlotResultReads.begin(), S.SlotResultReads.end());
@@ -4065,8 +4091,8 @@ llvm::Error run(const BinaryImage &Image,
     // A result passed on where the callee takes the argument, or may: one
     // nothing is known of. A call passes the further arguments of one that
     // takes more than it counts in registers it sets for them.
-    for (const Summary &S : Summaries)
-      for (const Summary::PassedHigh &P : S.ResultPassed) {
+    for (size_t I = 0; I < Count; ++I)
+      for (const Summary::PassedHigh &P : Summaries[I].ResultPassed) {
         const CalleeFacts *Callee = Facts.find(P.To, P.ToSlot);
         if (!Callee || !Callee->ArgumentsKnown ||
             (P.Position < Callee->Arguments.Integers &&
@@ -4161,7 +4187,7 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].FailedReturn == ReturnStackFailure::Displaced)
         Facts.UnbalancedStack.insert(Entries[I]);
-  EachRange([&](size_t Begin, size_t End) {
+  Summaries.eachRange([&](size_t Begin, size_t End) {
     for (size_t I = Begin; I < End; ++I) {
       Summary &S = Summaries[I];
       const bool CanRefine =
@@ -4180,10 +4206,9 @@ llvm::Error run(const BinaryImage &Image,
                   CanRefine,
                   CheckVoid,
                   CheckResults};
-      S = Summary{};
     }
+    Summaries.release(Begin);
   });
-  std::vector<Summary>().swap(Summaries);
   std::vector<size_t>().swap(SameName);
   std::vector<uint64_t>().swap(Writes);
   std::vector<uint8_t>().swap(Declared);
@@ -4258,7 +4283,7 @@ llvm::Error run(const BinaryImage &Image,
         // A deferred listing owns its worker separately until rendering.
         if (!Reuse && Local &&
             Local->function().Instructions.size() >=
-                fast::limits::kLargeListingInstructions) {
+                fast::limits::kRetainedListingInstructions) {
           Local.reset();
           std::string().swap(Rendered);
         }

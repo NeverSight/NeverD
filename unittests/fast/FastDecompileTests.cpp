@@ -20,6 +20,7 @@
 #include "../../lib/fast/FastWalk.h"
 #include "FastTestImage.h"
 
+#include "neverd/Limits.h"
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
@@ -3672,6 +3673,38 @@ TEST(FastDecompile, LeavesTheStackProtectorOutAndSaysSo) {
   EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, HandlesTheLastPartialRangeOfSummaries) {
+  // Fill enough complete ranges to dispatch workers, then leave a single
+  // function in the last one. Only that function takes an argument.
+  constexpr size_t Last =
+      fast::limits::kCallersPerPiece * limits::kMinParallelIRWorkItems;
+  std::vector<uint8_t> Bytes(Last, 0xc3);
+  Bytes.insert(Bytes.end(), std::begin(Code), std::begin(Code) + 4);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (size_t I = 0; I < Last; ++I)
+    Functions.emplace_back(Image.Entry + I, "copy_" + std::to_string(I));
+  Functions.emplace_back(Image.Entry + Last, "add_one");
+
+  fast::FastViewPages Pages;
+  ASSERT_FALSE(static_cast<bool>(Pages.read(Image, Functions)));
+  ASSERT_EQ(Pages.Output.Functions.size(), Functions.size());
+  for (size_t I = 0; I <= Last; ++I) {
+    const auto &Page = Pages.Output.Functions[I];
+    ASSERT_EQ(Page.Entry, Functions[I].first);
+    ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  }
+  EXPECT_NE(Pages.Output.Functions.back().Text.find("add_one(uint64_t rdi)"),
+            std::string::npos);
 }
 
 TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
