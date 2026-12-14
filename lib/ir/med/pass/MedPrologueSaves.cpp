@@ -761,13 +761,29 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                !Block.ExceptionalSuccs.empty();
       }))
     EntryBlock = &Func.Blocks.front();
-  const auto EntryPosition = [&](const MedOp *Op) -> std::optional<size_t> {
+  const auto Position = [](const MedBlock &Block,
+                           const MedOp *Op) -> std::optional<size_t> {
     const std::less<const MedOp *> Before;
-    if (!EntryBlock || EntryBlock->Ops.empty() ||
-        Before(Op, EntryBlock->Ops.data()) ||
-        !Before(Op, EntryBlock->Ops.data() + EntryBlock->Ops.size()))
+    if (Block.Ops.empty() || Before(Op, Block.Ops.data()) ||
+        !Before(Op, Block.Ops.data() + Block.Ops.size()))
       return std::nullopt;
-    return static_cast<size_t>(Op - EntryBlock->Ops.data());
+    return static_cast<size_t>(Op - Block.Ops.data());
+  };
+  const auto EntryPosition = [&](const MedOp *Op) {
+    return EntryBlock ? Position(*EntryBlock, Op) : std::nullopt;
+  };
+  const auto IsPush = [&](const MedBlock &Block, const FrameAccess &Save) {
+    const auto At = Position(Block, Save.Op);
+    if (!At || !*At || Save.Size != TRI.PointerSize)
+      return false;
+    const MedOp &Alloc = Block.Ops[*At - 1];
+    return Alloc.Opcode == NdOp::INT_SUB && Alloc.NumInputs == 2 &&
+           Alloc.Addr == Save.Op->Addr && Alloc.Output == Save.Op->Inputs[0] &&
+           Alloc.Output.Kind == MedVar::Reg &&
+           Alloc.Output.RegOff == TRI.StackPointer &&
+           Alloc.Inputs[0].Kind == MedVar::Reg &&
+           Alloc.Inputs[0].RegOff == TRI.StackPointer &&
+           Alloc.Inputs[1].isConst() && Alloc.Inputs[1].ConstVal == Save.Size;
   };
 
   size_t ReadBudget = limits::ir::kSourceEntrySpillWork;
@@ -797,36 +813,83 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     if (Root) {
       // FrameSize is relative to the *unaligned* entry SP. In the aligned
       // frame require the push itself to allocate this private word.
-      const auto At = EntryPosition(Save.Op);
-      if (!At || !*At || Save.Offset > -int64_t(Saved.Size) ||
-          Saved.Size != TRI.PointerSize)
-        continue;
-      const MedOp &Alloc = EntryBlock->Ops[*At - 1];
-      if (Alloc.Opcode != NdOp::INT_SUB || Alloc.NumInputs != 2 ||
-          Alloc.Addr != Save.Op->Addr || Alloc.Output != Save.Op->Inputs[0] ||
-          Alloc.Output.Kind != MedVar::Reg ||
-          Alloc.Output.RegOff != TRI.StackPointer ||
-          Alloc.Inputs[0].Kind != MedVar::Reg ||
-          Alloc.Inputs[0].RegOff != TRI.StackPointer ||
-          !Alloc.Inputs[1].isConst() || Alloc.Inputs[1].ConstVal != Saved.Size)
+      if (!EntryBlock || Save.Offset > -int64_t(Saved.Size) ||
+          !IsPush(*EntryBlock, Save))
         continue;
     } else if (!isPrivateFrameAccess(Func, Layout, Save.Offset, Saved.Size)) {
       continue;
     }
     const int64_t End = Save.Offset + Saved.Size;
-    // Another branch may save the same incoming register in the same slot.
-    // Stores of any other value make the bytes storage the body uses.
-    if (llvm::any_of(Stores, [&](const FrameAccess &Other) {
-          return Other.Op != Save.Op && !Other.Op->PrologueSave &&
-                 Other.overlaps(Save.Offset, End) &&
-                 (Other.Offset != Save.Offset || Other.Size != Save.Size ||
-                  Other.Op->Inputs[1] != Saved);
-        }))
-      continue;
-    auto SameRegister = [&](const MedVar &V) {
+    const auto SameRegister = [&](const MedVar &V) {
       return V.Kind == MedVar::Reg && V.RegOff == Saved.RegOff &&
              V.Size == Saved.Size;
     };
+    const std::optional<size_t> SaveAt = EntryPosition(Save.Op);
+    // Different values normally make the bytes storage the body uses.
+    // Win32 can reuse an outgoing word for a later push or push an
+    // argument over a popped save. A non-reentrant entry block orders
+    // those lifetimes without relying on the order of sibling blocks.
+    bool Reused = false;
+    const bool Conflict = llvm::any_of(Stores, [&](const FrameAccess &Other) {
+      if (Other.Op == Save.Op || Other.Op->PrologueSave ||
+          !Other.overlaps(Save.Offset, End))
+        return false;
+      if (Other.Offset != Save.Offset || Other.Size != Save.Size)
+        return true;
+      if (Other.Op->Inputs[1] == Saved)
+        return false;
+      Reused = true;
+      return !EntryBlock ||
+             SaveAt.has_value() == EntryPosition(Other.Op).has_value();
+    });
+    if (Conflict)
+      continue;
+    bool LocalReturn = false;
+    if (Reused) {
+      if (Architecture != Arch::X86 || Format != BinaryFormat::COFF ||
+          Entry != StackEntryKind::Call || Root || Func.AnalysisOnly ||
+          Func.RegistrationStates || Func.ExceptionMetadata ||
+          TRI.isFramePointer(Saved.RegOff) ||
+          llvm::any_of(Func.CallInfos, [&](const MedCallInfo &Call) {
+            return llvm::is_contained(Call.Args, Saved);
+          }))
+        continue;
+      if (SaveAt) {
+        // Require the register to be popped before leaving the block.
+        if (!IsPush(*EntryBlock, Save) ||
+            llvm::none_of(Loads, [&](const FrameAccess &Read) {
+              if (Read.Offset != Save.Offset || Read.Size != Save.Size)
+                return false;
+              const auto At = EntryPosition(Read.Op);
+              if (!At || *At <= *SaveAt)
+                return false;
+              const auto *Copy = Reads.singleReader(Read.Op->Output);
+              return Copy && Copy->Opcode == NdOp::COPY &&
+                     Copy->Addr == Read.Op->Addr && EntryPosition(Copy) &&
+                     SameRegister(Copy->Output);
+            }))
+          continue;
+        // A separate root following a complete return has its own SP.
+        LocalReturn = EntryBlock->Succs.empty() &&
+                      EntryBlock->Ops.back().Opcode == NdOp::RETURN;
+      } else {
+        // A later push cannot be an outgoing argument. Keep every save
+        // with a possible call outside the entry block.
+        bool Pushed = false, MayCall = false;
+        for (const auto &Block : llvm::drop_begin(Func.Blocks)) {
+          Pushed |= IsPush(Block, Save);
+          MayCall |= llvm::any_of(Block.Ops, [](const MedOp &Op) {
+            return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+          });
+        }
+        if (!Pushed || MayCall ||
+            llvm::none_of(Loads, [&](const FrameAccess &Read) {
+              return Read.Offset == Save.Offset && Read.Size == Save.Size &&
+                     !EntryPosition(Read.Op);
+            }))
+          continue;
+      }
+    }
     // A body read takes the saved value only where that value is unknown
     // machine state: an ordinary callee-saved register no parameter arrives
     // in, unlike the frame pointer or the link register, whose incoming value
@@ -834,9 +897,9 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     // a read on a path that never runs (a load an optimizer placed past an
     // array's end) fails nothing. A read whose value leaves the function as
     // it is keeps the save (staysInside).
-    const std::optional<size_t> SaveAt = EntryPosition(Save.Op);
     const bool Forwardable =
-        !Root && SaveAt && TRI.isCallPreserved(Saved.RegOff, Saved.Size) &&
+        !Reused && !Root && SaveAt &&
+        TRI.isCallPreserved(Saved.RegOff, Saved.Size) &&
         !TRI.isFramePointer(Saved.RegOff) &&
         !TRI.isLinkRegister(Saved.RegOff) &&
         llvm::none_of(Func.Params, [&](const MedVar &Param) {
@@ -850,7 +913,8 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     // reads.  Those loads read nothing a source statement uses either.  Any
     // other read the save precedes takes the saved value.
     const bool OnlyRestored = llvm::all_of(Loads, [&](const FrameAccess &Read) {
-      if (!Read.overlaps(Save.Offset, End))
+      if (!Read.overlaps(Save.Offset, End) ||
+          (LocalReturn && !EntryPosition(Read.Op)))
         return true;
       if (Read.Offset != Save.Offset || Read.Size != Saved.Size)
         return false;

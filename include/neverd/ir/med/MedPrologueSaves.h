@@ -220,7 +220,9 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
 /// function's own frame below the entry stack pointer, or on Win64 the home
 /// slots the caller hands it.  A save stays unmarked when anything but an
 /// unused restore of the same register reads its bytes, or when another store
-/// writes them.  Operations keep their positions: call records index them.
+/// writes them. Win32 may reuse the word across the entry block boundary
+/// if the other write is before the save or after its unused restore.
+/// Operations keep their positions because call records index them.
 void markCalleeSavePrologueSaves(MedFunc &Func, Arch Architecture,
                                  BinaryFormat Format,
                                  StackEntryKind Entry = StackEntryKind::Call);

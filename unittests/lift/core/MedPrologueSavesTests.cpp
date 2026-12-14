@@ -957,6 +957,110 @@ TEST_P(MedPrologueSaves, APushedEntryValueIsAPrologueSave) {
   EXPECT_EQ(Func.Blocks[0].Ops.size(), 10u);
 }
 
+TEST(MedSourceStackAccesses, Win32ReusesThePushSlotOutsideItsSaveLifetime) {
+  enum class Use {
+    Before,
+    After,
+    During,
+    Read,
+    Escaped,
+    Reentry,
+    Handler,
+    Partial,
+    Argument,
+    Unpaired,
+    Separate,
+    Joined,
+    CallAfterPush,
+    NotPush
+  };
+  for (Use Case :
+       {Use::Before, Use::After, Use::During, Use::Read, Use::Escaped,
+        Use::Reentry, Use::Handler, Use::Partial, Use::Argument, Use::Unpaired,
+        Use::Separate, Use::Joined, Use::CallAfterPush, Use::NotPush}) {
+    SCOPED_TRACE(static_cast<int>(Case));
+    auto F = pushedRbx(CallingConv::CDECL);
+    F.FrameSize = 4;
+    F.Blocks.resize(2);
+    auto &First = F.Blocks.front(), &Second = F.Blocks.back();
+    Second.Id = 1;
+    Second.StartAddr = F.Entry + 0x10;
+    First.Succs = {1};
+    Second.Preds = {0};
+    auto &A = First.Ops, &B = Second.Ops;
+    auto Return = A.back();
+    A.pop_back();
+    A[3].Inputs[1].ConstVal = A[8].Inputs[1].ConstVal = 4;
+    A[3].Addr = A[4].Addr = F.Entry + 1;
+    A[6].Addr = A[7].Addr = A[8].Addr = F.Entry + 2;
+    const auto Word = MedVar::makeConst(4, 4);
+    const auto Literal = MedVar::makeConst(10, 4);
+    const bool Prior = Case == Use::Before || Case == Use::CallAfterPush;
+    if (Prior) {
+      B.assign(A.begin() + 3, A.end());
+      A.resize(3);
+      A.push_back(op(NdOp::INT_SUB, sp(3), {sp(0), Word}));
+      A.push_back(op(NdOp::STORE, none(), {sp(3), Literal}));
+      A.push_back(op(NdOp::INT_ADD, sp(4), {sp(3), Word}));
+      B.front().Inputs[0] = sp(4);
+      if (Case == Use::CallAfterPush)
+        B.insert(B.begin() + 2,
+                 op(NdOp::CALL, none(), {MedVar::makeConst(0x3000, 4)}));
+    } else {
+      B = {op(NdOp::INT_SUB, sp(3), {sp(2), Word}),
+           op(NdOp::STORE, none(), {sp(3), Literal}),
+           op(NdOp::INT_ADD, sp(4), {sp(3), Word})};
+      if (Case == Use::NotPush)
+        A[4].Addr++;
+      if (Case == Use::Separate || Case == Use::Joined) {
+        if (Case == Use::Separate) {
+          A.push_back(Return);
+          First.Succs.clear();
+          Second.Preds.clear();
+          B.front().Inputs[0] = sp(0);
+        }
+        B.insert(B.begin() + 2, op(NdOp::LOAD, temp(20), {sp(3)}));
+        Return.Inputs[0] = temp(20);
+      }
+      if (Case == Use::During)
+        A.insert(A.begin() + 6, op(NdOp::STORE, none(), {sp(1), Literal}));
+      if (Case == Use::Read)
+        Return.Inputs[0] = rbx(2);
+      if (Case == Use::Escaped)
+        A.push_back(
+            op(NdOp::CALL, none(), {MedVar::makeConst(0x3000, 4), sp(1)}));
+      if (Case == Use::Reentry) {
+        Second.Succs = {0};
+        First.Preds = {1};
+      }
+      if (Case == Use::Handler)
+        F.RegistrationStates.emplace();
+      if (Case == Use::Unpaired)
+        A[7].Output = rcx(1);
+    }
+    B.push_back(Return);
+    for (auto &Block : F.Blocks)
+      for (MedOp &Op : Block.Ops) {
+        Op.Output.TheArch = Arch::X86;
+        if (Op.Output.Size)
+          Op.Output.Size = 4;
+        for (unsigned K = 0; K < Op.NumInputs; ++K) {
+          Op.Inputs[K].TheArch = Arch::X86;
+          Op.Inputs[K].Size = 4;
+        }
+      }
+    if (Case == Use::Argument)
+      F.CallInfos.emplace_back().Args.push_back(A[4].Inputs[1]);
+    if (Case == Use::Partial)
+      B[1].Inputs[1].Size = 1;
+    markCalleeSavePrologueSaves(F, Arch::X86, BinaryFormat::COFF);
+    EXPECT_EQ((Prior ? B[1] : A[4]).PrologueSave, Case == Use::Before ||
+                                                      Case == Use::After ||
+                                                      Case == Use::Separate);
+    EXPECT_FALSE((Prior ? A[4] : B[1]).PrologueSave);
+  }
+}
+
 TEST(MedSourceStackAccesses, ChangedStoresLoseTheirOldPrologueProof) {
   MedFunc Func = pushedRbx();
   markSourceStackAccesses(Func, Arch::X64, BinaryFormat::ELF);
