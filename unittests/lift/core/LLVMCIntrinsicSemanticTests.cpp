@@ -5239,15 +5239,32 @@ define <2 x i64> @aes(<2 x i64> %state, <2 x i64> %key) {
 }
 
 TEST(LLVMCIntrinsicSemantics, SerializeRequiresItsMemoryClobber) {
-  const char *IR = R"ir(
+  // The lifted operation orders memory. A different clobber cannot use
+  // either its contract or the operand-free assembly path.
+  const char *Lifted = R"ir(
 define void @serializes() {
-  call void asm sideeffect "serialize", ""()
+  call void asm sideeffect "serialize", "~{memory}"()
   ret void
 }
 )ir";
-  std::vector<CEmitterOptions::RefusedDefinition> Refused;
-  EXPECT_THROW(emitUnit(IR, Arch::X64, "x86_64-linux-gnu", Refused),
-               std::invalid_argument);
+  const char *WrongClobber = R"ir(
+define void @serializes() {
+  call void asm sideeffect "serialize", "~{cc}"()
+  ret void
+}
+)ir";
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    const char *Triple = A == Arch::X86 ? "i386-linux-gnu" : "x86_64-linux-gnu";
+    SCOPED_TRACE(Triple);
+    std::vector<CEmitterOptions::RefusedDefinition> Refused;
+    const std::string Text = emitUnit(Lifted, A, Triple, Refused);
+    EXPECT_TRUE(Refused.empty()) << Text;
+    EXPECT_NE(Text.find("__asm__ volatile(\"serialize\""), std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("\"memory\""), std::string::npos) << Text;
+    EXPECT_THROW(emitUnit(WrongClobber, A, Triple, Refused),
+                 std::invalid_argument);
+  }
 }
 
 TEST(LLVMCIntrinsicSemantics, AnMSVCBlockTakesNoOperandAndSetsNoResult) {
@@ -5262,7 +5279,7 @@ define i32 @reads_processor_register(i32 %selector) {
   ret i32 %low
 }
 define void @serializes() {
-  call void asm sideeffect "serialize", "~{memory}"()
+  call void asm sideeffect "serialize", ""()
   ret void
 }
 define void @waits() {
@@ -5280,10 +5297,10 @@ define void @interrupts() {
   EXPECT_EQ(Refused[0].Name, "reads_processor_register");
   EXPECT_EQ(Refused[0].Reason, "unsupported x86 inline assembly in C: rdpru");
   EXPECT_EQ(Text.find("__asm { rdpru"), std::string::npos) << Text;
-  // SERIALIZE has an owned memory clobber. FWAIT still exercises the
-  // plain operand-free MSVC block and INT exercises its immediate form.
+  // The input spells a bare SERIALIZE with no compiler memory clobber.
   EXPECT_NE(Text.find(" serializes("), std::string::npos) << Text;
-  EXPECT_NE(Text.find("\"serialize\""), std::string::npos) << Text;
+  EXPECT_NE(Text.find("__asm { serialize }"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("\"memory\""), std::string::npos) << Text;
   EXPECT_NE(Text.find("__asm { fwait }"), std::string::npos) << Text;
   EXPECT_NE(Text.find("__asm { int 0x2C }"), std::string::npos) << Text;
 }
