@@ -3,6 +3,33 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows filter and handler follow-up (2026-12-13)
+
+At `db92f40b25`, both optimized C views together retain 2,992 of the
+5,470 observations at `7e76f8645e`. HighC accounts for 691, LLVM C for
+2,301. Of these, 48 ARM32 guards remain necessary, two entries describe
+missing symbols or bodies and 2,942 observations remain unresolved. A
+WinEH graph gives 426 paths with no explicit branch from the enclosing
+entry. A local path alone cannot prove Windows called that entry.
+
+* `6f5a3969f0` keeps the local RET of a nested x86 finally with its
+  handler in 12 cases. The parent still returns its own result.
+* `2e129c9ff0` uses a proven zero frame displacement for 12 Win64
+  filters whose parents have only caller-provided home slots.
+* `db92f40b25` keeps X29 live through a prior except arm for an ARM64
+  filter. Its versions still have to agree. This restores 60 HighC
+  filter expressions and 10 LLVM C reads in five other images.
+* All four output modes kept every definition and all ARM32 bytes. The
+  88-function ARM32 check still matches. Nine fewer optimized LLVM C
+  bodies report missing SEH. There are 48 more local-unwind resume
+  annotations with existing destinations. In five newly structured
+  functions, Clang 23.1.2 emits a branch to the parent label in a
+  separate finally function. LLVM rejects that IR, leaving 25 more
+  observations without that check. Keep those routes open.
+* The same 1,536 files and all site mappings match after incorporating
+  `f43a849d1f`. Local instruction experiments do not establish
+  complete Windows exception dispatch.
+
 ## Windows source reachability (2026-12-13)
 
 With the same 384 Windows images as `7e76f8645e`, the two optimized C views
