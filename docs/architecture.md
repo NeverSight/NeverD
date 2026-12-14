@@ -14246,8 +14246,13 @@ observed bits it decides is not read: where every bit its readers observe,
 followed through truncations, masks, constant shifts, carries and joins
 (`observedBitsOf`), is known whatever the state held (`computeKnownBits`),
 LLVM C prints those bits as a constant rather than an availability guard
-that traps (`LLVMCWriter::collectObservedKnownBits`). The analysis runs once
-the deferred values are known, before any statement is written; LLVM's
+that traps (`LLVMCWriter::collectObservedKnownBits`). The answer is the least
+fixed point over the readers within reach, so values that only feed each
+other around a join observe nothing: a dead partial-register merge carried
+around a loop (the SIL byte merged into RSI in Go 1.26.5's
+`runtime.traceAdvance.func4`) no longer traps on its first iteration.
+The analysis runs once the deferred values are known, before any statement
+is written; LLVM's
 DemandedBits crashed on a loop's swapped joins in the bundled LLVM. Examples
 are a mask that keeps CL's SETNP byte of an unset RCX, and a join whose low
 byte alone an MSVC CRT routine returns after `mov al, 1`. A reader of the

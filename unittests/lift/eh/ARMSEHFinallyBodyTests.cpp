@@ -716,6 +716,38 @@ BinaryImage makeFilterImage() {
   return Img;
 }
 
+TEST(ARMSEHFilterValue, LaterFilterObservesBothPathsOutOfAnEarlierTry) {
+  for (bool ChangesFrame : {false, true}) {
+    SCOPED_TRACE(ChangesFrame);
+    BinaryImage Img = makeFilterImage();
+    // After the first call, skip the except arm. The arm either preserves
+    // X29 or adds 16 to SP into X29. Only the second filter reads X29.
+    // b join | handler: nop or add x29,sp,#16 | join: bl foo
+    const uint32_t Join[] = {
+        0x14000002, ChangesFrame ? 0x910043fdu : 0xd503201fu, 0x9400000a};
+    std::memcpy(Img.Segments.front().Data.data() + 0x10, Join, sizeof(Join));
+    auto &Scopes = Img.ExceptionMetadata.Functions.front().SEH->Scopes;
+    SEHScopeRecord First;
+    First.Kind = SEHScopeKind::CatchAll;
+    First.GuardedRange = {Entry + 0x0c, Entry + 0x10};
+    First.HandlerVA = First.ContinuationVA = Entry + 0x14;
+    Scopes.front().GuardedRange = {Entry + 0x18, Entry + 0x1c};
+    Scopes.front().HandlerVA = Scopes.front().ContinuationVA = Entry + 0x1c;
+    Scopes.insert(Scopes.begin(), First);
+    Img.ExceptionMetadata.rebuildIndex();
+
+    const MedFunc Med = convertParent(Img);
+    const auto *FP = registerValue(Med, a64reg::X29);
+    if (ChangesFrame) {
+      EXPECT_EQ(FP, nullptr);
+    } else {
+      ASSERT_NE(FP, nullptr);
+      EXPECT_EQ(FP->ValueKind, SEHFuncletRegisterValue::Kind::EntryStackOffset);
+      EXPECT_EQ(FP->Offset, -0x20);
+    }
+  }
+}
+
 TEST(ARMSEHFilterValue, AFilterCallbackSeesTheParentsFramePointer) {
   // `__C_specific_handler` restores the parent's callee-saved registers for a
   // filter and passes it the frame pointer: the parent's map holds both.

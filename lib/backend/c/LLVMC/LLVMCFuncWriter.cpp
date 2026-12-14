@@ -3088,72 +3088,97 @@ static bool observesEveryBit(const llvm::Use &Use, const llvm::Function &Fn,
   }
 }
 
-/// The bits of \p V its readers in \p Fn observe, by what each keeps of
-/// it: a truncation the low ones, a mask the ones it keeps, a constant shift
-/// the ones it moves into what its own readers observe, a carry those up to
-/// its readers' highest. Every bit where a reader is one this does not
-/// follow (a call, a store, a compare), where a join is reached again, or
-/// past \p Depth readers. A reader that observes every bit decides the
-/// answer before any other is followed, and so does an answer that already
-/// has every bit.
-static llvm::APInt
-observedBitsOf(const llvm::Value &V, const llvm::Function &Fn,
-               llvm::SmallPtrSetImpl<const llvm::Value *> &Walk,
-               unsigned Depth) {
-  const unsigned Width = V.getType()->getIntegerBitWidth();
-  const llvm::APInt Every = llvm::APInt::getAllOnes(Width);
-  if (Depth == 0 || Walk.contains(&V) ||
-      llvm::any_of(V.uses(), [&](const llvm::Use &Use) {
-        return !ignoresIntegerOperand(Use, Fn) &&
-               observesEveryBit(Use, Fn, Width);
-      }))
-    return Every;
-  Walk.insert(&V);
-  const auto Done = llvm::make_scope_exit([&] { Walk.erase(&V); });
-  llvm::APInt Observed(Width, 0);
-  for (const llvm::Use &Use : V.uses()) {
-    if (ignoresIntegerOperand(Use, Fn))
-      continue;
-    const auto *User = llvm::cast<llvm::Instruction>(Use.getUser());
-    const auto Kept = [&] {
-      return observedBitsOf(*User, Fn, Walk, Depth - 1);
-    };
-    const unsigned Operand = Use.getOperandNo();
-    const auto *Other =
-        User->getNumOperands() == 2
-            ? llvm::dyn_cast<llvm::ConstantInt>(User->getOperand(1 - Operand))
-            : nullptr;
-    switch (User->getOpcode()) {
-    case llvm::Instruction::Trunc:
-      Observed |= Kept().zext(Width);
-      break;
-    case llvm::Instruction::ZExt:
-      Observed |= Kept().trunc(Width);
-      break;
-    case llvm::Instruction::And:
-      Observed |= Other ? Kept() & Other->getValue() : Kept();
-      break;
-    case llvm::Instruction::Shl:
-    case llvm::Instruction::LShr: {
-      const unsigned Shift = Other->getZExtValue();
-      Observed |= User->getOpcode() == llvm::Instruction::Shl
-                      ? Kept().lshr(Shift)
-                      : Kept().shl(Shift);
-      break;
-    }
-    case llvm::Instruction::Add:
-    case llvm::Instruction::Sub:
-    case llvm::Instruction::Mul:
-      Observed |= llvm::APInt::getLowBitsSet(Width, Kept().getActiveBits());
-      break;
-    default: // Or, Xor, a PHI, a selection's arm.
-      Observed |= Kept();
-      break;
-    }
-    if (Observed.isAllOnes())
-      break;
+/// What \p Reader keeps of the \p Width-bit operand it reads through \p Use
+/// when its own readers observe \p Kept: a truncation the low bits, a mask
+/// the bits it keeps, a constant shift the bits it moves into \p Kept, a
+/// carry those up to the highest of \p Kept, and the others all of \p Kept.
+static llvm::APInt keptOperandBits(const llvm::Instruction &Reader,
+                                   const llvm::Use &Use,
+                                   const llvm::APInt &Kept, unsigned Width) {
+  const unsigned Operand = Use.getOperandNo();
+  const auto *Other =
+      Reader.getNumOperands() == 2
+          ? llvm::dyn_cast<llvm::ConstantInt>(Reader.getOperand(1 - Operand))
+          : nullptr;
+  switch (Reader.getOpcode()) {
+  case llvm::Instruction::Trunc:
+    return Kept.zext(Width);
+  case llvm::Instruction::ZExt:
+    return Kept.trunc(Width);
+  case llvm::Instruction::And:
+    return Other ? Kept & Other->getValue() : Kept;
+  case llvm::Instruction::Shl:
+  case llvm::Instruction::LShr: {
+    const unsigned Shift = Other->getZExtValue();
+    return Reader.getOpcode() == llvm::Instruction::Shl ? Kept.lshr(Shift)
+                                                        : Kept.shl(Shift);
   }
-  return Observed;
+  case llvm::Instruction::Add:
+  case llvm::Instruction::Sub:
+  case llvm::Instruction::Mul:
+    return llvm::APInt::getLowBitsSet(Width, Kept.getActiveBits());
+  default: // Or, Xor, a PHI, a selection's arm.
+    return Kept;
+  }
+}
+
+/// The bits of \p Root its readers in \p Fn observe, by what each keeps of
+/// it (keptOperandBits). Every bit where a reader is one this does not
+/// follow (a call, a store, a compare) or lies past \p Depth readers. The
+/// answer is the least fixed point over the readers within reach: values
+/// that only feed each other around a join observe nothing more, so a dead
+/// copy of missing state through a partial-register merge is not a read.
+static llvm::APInt observedBitsOf(const llvm::Value &Root,
+                                  const llvm::Function &Fn, unsigned Depth) {
+  // Each reader within reach of Root, in order of first reach, with the
+  // bits it observes: every bit for an unfollowed reader or one too far.
+  llvm::MapVector<const llvm::Value *, llvm::APInt> Observed;
+  llvm::SmallVector<unsigned, 32> Distance;
+  Observed.insert({&Root, llvm::APInt()});
+  Distance.push_back(0);
+  for (size_t I = 0; I < Observed.size(); ++I) {
+    const llvm::Value *V = (Observed.begin() + I)->first;
+    const unsigned Width = V->getType()->getIntegerBitWidth();
+    bool Every = Distance[I] >= Depth;
+    for (const llvm::Use &Use : V->uses()) {
+      if (Every)
+        break;
+      if (ignoresIntegerOperand(Use, Fn))
+        continue;
+      if (observesEveryBit(Use, Fn, Width)) {
+        Every = true;
+        break;
+      }
+      if (Observed.insert({Use.getUser(), llvm::APInt()}).second)
+        Distance.push_back(Distance[I] + 1);
+    }
+    (Observed.begin() + I)->second =
+        Every ? llvm::APInt::getAllOnes(Width) : llvm::APInt::getZero(Width);
+  }
+  // Readers only grow what they observe, so this ends.
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (auto It = Observed.rbegin(); It != Observed.rend(); ++It) {
+      llvm::APInt &Bits = It->second;
+      if (Bits.isAllOnes())
+        continue;
+      llvm::APInt Next = Bits;
+      for (const llvm::Use &Use : It->first->uses()) {
+        if (ignoresIntegerOperand(Use, Fn))
+          continue;
+        const auto *Reader = llvm::cast<llvm::Instruction>(Use.getUser());
+        Next |= keptOperandBits(*Reader, Use, Observed.find(Reader)->second,
+                                Bits.getBitWidth());
+        if (Next.isAllOnes())
+          break;
+      }
+      if (Next != Bits) {
+        Bits = Next;
+        Changed = true;
+      }
+    }
+  }
+  return Observed.find(&Root)->second;
 }
 
 void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
@@ -3166,10 +3191,8 @@ void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
            !(llvm_source_unknown::isValue(&Inst) &&
              llvm::cast<llvm::CallInst>(Inst).arg_empty())))
         continue;
-      llvm::SmallPtrSet<const llvm::Value *, 16> Walk;
       const llvm::APInt Observed = observedBitsOf(
-          Inst, Fn, Walk,
-          limits::backend::kLLVMCObservedMissingStateReaderDepth);
+          Inst, Fn, limits::backend::kLLVMCObservedMissingStateReaderDepth);
       const llvm::KnownBits Known = llvm::computeKnownBits(&Inst, Layout);
       if ((Observed & ~(Known.Zero | Known.One)).isZero())
         ObservedKnownBits.emplace(&Inst, Known.One & Observed);

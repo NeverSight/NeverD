@@ -1226,6 +1226,27 @@ def check_efi_sections(neverd, folder):
         struct.pack_into("<I", broken, at, value)
         assert segments(broken)[0][0] == "seg000"
 
+    # EFI .text can include the kernel's linker-delimited read-only data.
+    # The strings scan must stop at those bounds, even beside printable bytes.
+    def strings(bounds, split=0x3000):
+        image = make_image(0x1000, extra_symbols=bounds)
+        image.extend(bytes(0x4000 - len(image)))
+        add_stub(image, split, len(image), 0x1000)
+        struct.pack_into("<16s16s16s", image, 0x27F0, b"before", b"inside", b"after")
+        path.write_bytes(image)
+        rows = json.loads(subprocess.check_output(
+            [neverd, "strings", *opts, "--encodings=ascii", "--json"]))
+        return [(int(row["addr"], 16) - base, row["value"]) for row in rows]
+
+    bounds = [(0x2800, "R__start_rodata"), (0x2810, "R__end_rodata")]
+    assert strings(bounds) == [(0x2800, "inside")]
+    assert strings(bounds[:1]) == []
+    # A pair spanning two mappings does not prove a file-backed range.
+    assert strings([bounds[0], (0x3010, "R__end_rodata")]) == []
+    # Moving the pool into ordinary .data must not list it twice.
+    assert strings(bounds, 0x2000) == [
+        (0x27F0, "before"), (0x2800, "inside"), (0x2810, "after")]
+
     # A per-CPU access escapes through a large EFI data section. Text-only
     # kallsyms has no object extent for the address used with TPIDR_EL1.
     entry = 0x1100

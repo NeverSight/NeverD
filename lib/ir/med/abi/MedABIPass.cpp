@@ -2806,7 +2806,12 @@ void recoverCallAbi(
           StackContext ? *StackContext : Ctx,
           RecoverStackJoins ? &StackJoins : nullptr, nullptr,
           NeedsStackBoundary ? &StackSetupIncomplete : nullptr,
-          NeedsStackBoundary ? &WideStackSlots : nullptr);
+          NeedsStackBoundary ? &WideStackSlots : nullptr,
+          TheArch == Arch::X86 && Fmt == BinaryFormat::COFF &&
+                  HaveCallSpDelta && CallSpDelta < 0 && !CI.IsIndirect &&
+                  CalleeArgs > 0
+              ? Img
+              : nullptr);
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =
             StackPrefix +
