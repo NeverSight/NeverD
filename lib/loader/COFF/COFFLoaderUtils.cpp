@@ -1236,6 +1236,29 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
     bool Jump;
   };
   std::map<va_t, std::vector<TableRead>> Reads;
+  // The indirect jump or call the instruction at \p At makes through
+  // \p Loaded: unoptimized code loads a switch's case, or a callback, into
+  // a register and transfers through it next (`mov eax, [eax*4 + table];
+  // jmp eax`).  A decoder of its own keeps the walk's instruction intact.
+  Decoder Ahead;
+  bool AheadReady = false;
+  // A register an `add reg, imm` just made a table's base plus an index,
+  // keyed by the address after it: unoptimized code can read the slot
+  // through that register (`shl eax, 2; add eax, table; mov eax, [eax]`).
+  std::map<va_t, std::pair<x86_reg, uint64_t>> AddedBases;
+  auto TransferThrough = [&](va_t At, x86_reg Loaded) -> unsigned {
+    if (!AheadReady && !(AheadReady = Ahead.init(Img)))
+      return X86_INS_INVALID;
+    DecodedInsn Next{};
+    if (decodeWalkInstruction(Img, Ahead, Layout, At, Next) <= 0)
+      return X86_INS_INVALID;
+    const cs_x86 &Operands = Next.Raw->detail->x86;
+    if ((Next.Id != X86_INS_JMP && Next.Id != X86_INS_CALL) ||
+        Operands.op_count != 1 || Operands.operands[0].type != X86_OP_REG ||
+        Operands.operands[0].reg != Loaded)
+      return X86_INS_INVALID;
+    return Next.Id;
+  };
   std::map<va_t, std::vector<va_t>> TableSlots;
   std::set<va_t> FollowedTables;
   // Cache each relocation run once. Its instruction overlap and all discovered
@@ -1313,24 +1336,47 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
 
     const cs_detail &Detail = *Insn.Raw->detail;
     const cs_x86 &X86 = Detail.x86;
+    if (Insn.Id == X86_INS_ADD && X86.op_count == 2 &&
+        X86.operands[0].type == X86_OP_REG && X86.operands[0].size == Width &&
+        X86.operands[1].type == X86_OP_IMM)
+      AddedBases[End] = {X86.operands[0].reg,
+                         Width == 4 ? uint32_t(X86.operands[1].imm)
+                                    : uint64_t(X86.operands[1].imm)};
     for (uint8_t I = 0; I < X86.op_count; ++I) {
       const cs_x86_op &Operand = X86.operands[I];
       if (Insn.Id == X86_INS_LEA || Operand.type != X86_OP_MEM ||
           Operand.size != Width || !(Operand.access & CS_AC_READ) ||
           (Operand.access & CS_AC_WRITE) || X86.addr_size != Width ||
-          Operand.mem.segment != X86_REG_INVALID ||
-          Operand.mem.base != X86_REG_INVALID ||
-          Operand.mem.index == X86_REG_INVALID ||
-          Operand.mem.scale != static_cast<int>(Width))
+          Operand.mem.segment != X86_REG_INVALID)
         continue;
-      const va_t Base =
-          Width == 4 ? uint32_t(Operand.mem.disp) : uint64_t(Operand.mem.disp);
+      va_t Base = InvalidVA;
+      if (Operand.mem.base == X86_REG_INVALID &&
+          Operand.mem.index != X86_REG_INVALID &&
+          Operand.mem.scale == static_cast<int>(Width)) {
+        Base = Width == 4 ? uint32_t(Operand.mem.disp)
+                          : uint64_t(Operand.mem.disp);
+      } else if (const auto Added = AddedBases.find(Cur);
+                 Added != AddedBases.end() && Insn.Id == X86_INS_MOV &&
+                 I == 1 && Operand.mem.base == Added->second.first &&
+                 Operand.mem.index == X86_REG_INVALID &&
+                 Operand.mem.disp == 0 && X86.operands[0].type == X86_OP_REG &&
+                 TransferThrough(End, X86.operands[0].reg) != X86_INS_INVALID) {
+        // The slot's address is the base the `add` gave, plus an index:
+        // only a transfer through the loaded value makes it a table read.
+        Base = Added->second.second;
+      }
+      if (Base == InvalidVA)
+        continue;
       const Section *Table = Img.getSectionFor(Base);
       if (Base % Width == 0 && Table && Table->isReadable()) {
+        unsigned Transfer = Insn.Id;
+        if (Insn.Id == X86_INS_MOV && I == 1 && X86.op_count == 2 &&
+            X86.operands[0].type == X86_OP_REG && X86.operands[0].size == Width)
+          Transfer = TransferThrough(End, X86.operands[0].reg);
         const bool ControlFlow =
-            Insn.Id == X86_INS_CALL || Insn.Id == X86_INS_JMP;
+            Transfer == X86_INS_CALL || Transfer == X86_INS_JMP;
         Reads[Base].push_back(
-            {Cur, Insn.Id == X86_INS_CALL, Insn.Id == X86_INS_JMP});
+            {Cur, Transfer == X86_INS_CALL, Transfer == X86_INS_JMP});
         if (!ControlFlow || !FollowedTables.insert(Base).second)
           continue;
         const auto *Slots = SlotsAt(Base);

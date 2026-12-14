@@ -11,6 +11,11 @@ add_neverd_unittest(NeverDCortexMLoadTests
   LINK_COMPONENTS Loader Support
 )
 
+add_neverd_unittest(NeverDPEDispatchTableTests
+  PEDispatchTableTests.cpp
+  LINK_COMPONENTS Loader Support
+)
+
 add_neverd_unittest(NeverDNativeBufferTests
   NativeBufferTests.cpp
   FileBufferTests.cpp

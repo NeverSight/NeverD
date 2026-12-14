@@ -493,6 +493,7 @@ V9 schema 测试往返验证八种次功能名称，并与生命周期完成共�
 | `unittests/safety` | `NeverDSafetyTests`、`NeverDSafetyIntegrationTests` | 汇目录、身份优先序、参数预过滤、拷贝越界猎取、堆生命周期审计，以及强制执行的 PE/ELF/Mach-O × x86-64/AArch64 六单元矩阵 |
 | `unittests/loader` | `NeverDRawISATests` | 二进制文件：从字节识别指令集（数据、测试程序自身代码、偏移两字节的代码、各家族 32 位与 64 位编码、以零开头的文件）以及 Cortex-M 向量表。`scripts/validate_isa_model.py --engine build/bin/libneverd.so` 按哈希下载模型从未见过的 180 个真实程序和库进行检查；它需要网络，不属于 CTest |
 | `unittests/loader/CortexMLoadTests.cpp` | `NeverDCortexMLoadTests` | Cortex-M 映像：M 架构配置的 ELF 映像，其构建属性使所有指令均为 Thumb；以向量表开头的二进制文件无需选项即可加载，按其自身地址所指向的字符串和调用目标确定加载位置，为每个处理程序命名，并把字面量和地址表中的代码地址交给函数发现 |
+| `unittests/loader/PEDispatchTableTests.cpp` | `NeverDPEDispatchTableTests` | 未优化 i386 代码经由的跳转表：先把分支目标载入寄存器、下一条指令再经该寄存器跳转（变址读取或先加上表基址再读取），这样表项被标为分派的分支，不会成为单独的函数 |
 | `unittests/lift` | `NeverDLiftTests` | Decoder/lifter LowIR 形状、IR 阶段、loader、重定位、格式 fixture、反编译与代表性 patch 流程 |
 | `unittests/semantic` 中的大多数文件 | `NeverDSemanticTests` | 指令、ABI、控制流、C 表达式和 lift/recompile 差分语义 |
 | `unittests/evm` | `NeverDEVMOpcodeTests`、`NeverDEVMBytecodeTests`、`NeverDEVMLoaderTests`、`NeverDEVMABITests`、`NeverDEVMAnalyzerTests`、`NeverDEVMDecoderPropertyTests`、`NeverDEVMProxyTests`、`NeverDEVMCallTests`、`NeverDEVMSemanticTests`、`NeverDEVMEmitterTests`、`NeverDEVMIntegrationTests` | 硬分叉元数据、输入规范化、ABI/签名歧义、CFG/SSA/恢复、穷举 decoder 边界与恶意输入、proxy/call 事实、解释器语义、LLVM/C/Solidity 差分执行及公共 API 路由 |
