@@ -13,6 +13,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImageFlags.h"
 #include "neverd/loader/FunctionDiscovery.h"
+#include "neverd/loader/Raw/CortexM.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -21,6 +22,7 @@
 #include "llvm/Support/Path.h"
 
 #include <algorithm>
+#include <map>
 
 namespace neverd {
 
@@ -194,11 +196,26 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
 }
 
 std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
-  if (!linux_arm64::flatBootEntry(Bytes))
-    return nullptr;
   RawLoadOptions Options;
-  Options.TheArch = Arch::AArch64;
+  if (linux_arm64::flatBootEntry(Bytes)) {
+    Options.TheArch = Arch::AArch64;
+    Options.Platform = BinaryFormat::ELF;
+    return std::make_unique<RawLoader>(std::move(Options));
+  }
+  // A Cortex-M part runs only Thumb code, under the AAPCS, from the Reset
+  // handler its vector table names.
+  const auto Placement = placeCortexMImage(Bytes);
+  if (!Placement)
+    return nullptr;
+  Options.TheArch = Arch::ARM;
+  Options.Mode = InstructionMode::Thumb;
+  Options.ProcessorDetected = true;
+  Options.ProcessorEvidence = kCortexMEvidence.str();
+  Options.Base = Placement->Base;
+  Options.Entry = Placement->Entry;
   Options.Platform = BinaryFormat::ELF;
+  Options.PlatformDetected = true;
+  Options.PlatformEvidence = kCortexMEvidence.str();
   return std::make_unique<RawLoader>(std::move(Options));
 }
 
@@ -290,7 +307,41 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   } else {
     map(kSegmentName, 0, Size, Size, RX);
   }
-  Img.addSymbol(kEntryName, Entry, 0, /*IsFunc=*/true);
+  // A vector table opening Thumb code names a Cortex-M part's handlers, the
+  // entry's among them; the part has no ARM state.
+  std::map<va_t, unsigned> Handlers;
+  const bool CortexM = Img.Arch == Arch::ARM &&
+                       Img.Mode == InstructionMode::Thumb &&
+                       isCortexMVectorTable(Bytes);
+  if (CortexM) {
+    Img.ARMRequiredMode = InstructionMode::Thumb;
+    for (const CortexMVector &Vector : readCortexMVectors(Bytes, Img.Base))
+      Handlers.try_emplace(Vector.Handler, Vector.Exception);
+    if (Options.ProcessorDetected)
+      if (const auto Placement = placeCortexMImage(Bytes);
+          Placement && !Placement->Confirmed && Placement->Base == Img.Base)
+        Img.addLoadDiagnostic(
+            kCortexMPlacementCode.str(),
+            llvm::formatv(kCortexMPlacementText.data(), Img.Base).str());
+  }
+  const auto EntryHandler = Handlers.find(Entry);
+  Img.addSymbol(EntryHandler != Handlers.end()
+                    ? cortexMHandlerName(EntryHandler->second)
+                    : kEntryName.str(),
+                Entry, 0, /*IsFunc=*/true);
+  for (const auto &[Handler, Exception] : Handlers)
+    if (Handler != Entry)
+      Img.addSymbol(cortexMHandlerName(Exception), Handler, 0,
+                    /*IsFunc=*/true);
+  // Code whose address the image keeps starts a function only if discovery
+  // decodes one there.
+  if (CortexM)
+    for (const va_t Target : readCortexMCodePointers(Bytes, Img.Base))
+      if (Target != Entry && !Handlers.count(Target)) {
+        auto Candidate = Symbol::makeFunc(Target);
+        Candidate.IsBoundaryGuess = true;
+        Img.Symbols.push_back(std::move(Candidate));
+      }
   if (Symbols)
     linux_arm64::populateKernelMetadata(Img, Bytes, &*Symbols);
   runPostLoadDiscovery(

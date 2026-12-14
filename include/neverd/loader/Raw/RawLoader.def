@@ -10,7 +10,8 @@
 // binary file's code can follow -- calling conventions, callee-saved
 // registers, data model -- by its load option name, the format whose images
 // follow the same conventions, and the name the user reads.
-// NEVERD_RAW_TEXT(Id, Text): the names the loader gives what it maps.
+// NEVERD_RAW_TEXT(Id, Text): the names the loader gives what it maps, and
+// what it tells the user about how it mapped them.
 //
 //===----------------------------------------------------------------------===//
 
@@ -33,5 +34,12 @@ NEVERD_RAW_PLATFORM("darwin", MachO, "Apple")
 #ifdef NEVERD_RAW_TEXT
 NEVERD_RAW_TEXT(SegmentName, "seg000")
 NEVERD_RAW_TEXT(EntryName, "start")
+NEVERD_RAW_TEXT(CortexMEvidence,
+                "a Cortex-M vector table at the start of the file")
+NEVERD_RAW_TEXT(CortexMPlacementCode, "binary.cortex_m_base_unconfirmed")
+NEVERD_RAW_TEXT(CortexMPlacementText,
+                "the image's own addresses do not settle where it runs; it "
+                "is mapped at {0:x}, where every handler its vector table "
+                "names starts code. Name the base if it runs elsewhere")
 #undef NEVERD_RAW_TEXT
 #endif
