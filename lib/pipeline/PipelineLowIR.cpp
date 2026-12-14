@@ -5031,7 +5031,7 @@ static LocalRegisterEffect summarizeRecoveredCallRegisters(
       if (LinuxCalls && Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst()) {
         if (auto It = LinuxCalls->ParavirtSites.find(Op.Addr);
-            It != LinuxCalls->ParavirtSites.end() &&
+            It != LinuxCalls->ParavirtSites.end() && It->second.calleeSave() &&
             It->second.Slot == Op.Inputs[0].Offset)
           Targets.insert_or_assign(I, MedCallTarget{It->second.Native, false});
       }

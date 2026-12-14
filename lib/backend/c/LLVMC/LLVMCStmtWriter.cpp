@@ -3892,10 +3892,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           const llvm::BasicBlock *Tail =
               printBranchTarget(WorkBr->getSuccessor(0));
           const llvm::BasicBlock *Other = OnFalse ? TrueT : FalseT;
-          // Both paths must continue at the join after the optional work.
-          // Being next to From says nothing about what follows Edge: the
-          // shared tail can be earlier in layout or behind another block.
-          return Tail && Other == Tail && joinPrintsNext(Edge, Tail);
+          return Tail && Other == Tail;
         };
         if (IsWork(FalseT, true)) {
           WorkBB = LateBr->getSuccessor(1);
@@ -3916,7 +3913,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           if (!LateCond.empty()) {
             emitIndent(Indent);
             OS << "if (" << condStr(Br->getCondition()) << ") {\n";
-            writeCondTrueEdge(From, Then, Indent + 1);
+            writeCondTrueEdge(From, Then, Indent + 1, false);
             emitIndent(Indent);
             OS << "}\n";
             for (llvm::Instruction &LateInst :
@@ -3939,6 +3936,12 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             OS << "}\n";
             InlinedFallthroughBlocks.insert(Else);
             InlinedFallthroughBlocks.insert(WorkBB);
+            // Both late arms continue at the same join. Check the printed
+            // order only after moving the arms: inside a braced guard the
+            // late test itself may have been the last block of the region.
+            const auto *Join = WorkBB->getTerminator()->getSuccessor(0);
+            if (!joinPrintsNext(From, Join) || cursorForExitsAt(Join))
+              writeGoto(WorkBB, Join, Indent);
             return;
           }
         }

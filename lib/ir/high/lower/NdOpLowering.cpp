@@ -28,6 +28,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -343,6 +344,11 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           Info->IndirectResultArgument &&
           CallExpr->Operands.size() == Info->Args.size();
     }
+  // A selected direct caller with no setup operands need not have a
+  // module call summary. Preserve the checked declaration in that path.
+  if (Image && !CallExpr->SourceCalleeType && CallExpr->Operands.empty() &&
+      isX86LinuxBoundVoidHelper(*Image, CurOp))
+    CallExpr->SourceCalleeType = NdType::makeFunc(NdType::makeVoid(), {});
   if (Logger && !CallExpr->SourceCalleeType &&
       CallExpr->Operands.size() >= Logger->FixedCount)
     CallExpr->SourceCalleeType =

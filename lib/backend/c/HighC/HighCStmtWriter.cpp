@@ -2976,8 +2976,9 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         OS << varName(S.Dst->Var) << " = __extension__ ({ uint64_t " << Desired
            << " = (uint64_t)(" << exprStr(*Store.StoreVal->Operands[1]) << "); "
            << renderI386SegmentPair({S.Val->MemoryAddressSpace},
-                                    exprStr(*S.Val->Operands[0]), Desired,
-                                    Desired + " >> 32",
+                                    addrStr(*S.Val->Operands[0], 0,
+                                            /*ProjectImageBacking=*/false),
+                                    Desired, Desired + " >> 32",
                                     exprStr(*Compare.Val->Operands[1]),
                                     MemoryIdentifiers.allocate("old_pair"))
            << "; });\n";

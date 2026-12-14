@@ -2523,15 +2523,21 @@ MedFunc LowToMedConverter::convertFunction(
               It->second.Slot == Target) {
             using Contract = X86LinuxCalls::Paravirt::Contract;
             const auto ABI = It->second.ABI;
+            // The patch record and the memory-indirect instruction agree:
+            // this is the storage address, not a callable code address.
+            MOp.Inputs[0].Provenance = ConstantAddressProvenance::DataAddress;
+            MOp.Inputs[0].AddressOwnerVA = Target;
             FixedIntegerCallArguments Args;
-            if (ABI == Contract::VcpuPreempted)
+            if (ABI == Contract::VcpuPreempted || ABI == Contract::VoidDI)
               Args.Parameters.push_back(
                   {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, Args, false);
             // PVOP_*CALLEE preserves GPRs, not the flags or vector file.
-            MOp.CallPreservedGPRs = ABI == Contract::Void ? 0xffffu : 0xfffeu;
-            if (ABI == Contract::Void) {
+            if (It->second.calleeSave())
+              MOp.CallPreservedGPRs =
+                  ABI == Contract::CalleeSaveVoid ? 0xffffu : 0xfffeu;
+            if (It->second.returnsVoid()) {
               MOp.Output = MedVar{};
               MOp.Output.Id = -1;
             }

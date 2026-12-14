@@ -1194,7 +1194,11 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             return llvm::ConstantInt::get(sizeToType(V.Size), V.ConstVal);
           return getVar(V, Builder);
         };
-        auto *Address = Builder.CreateZExtOrTrunc(Read(Op.Inputs[0]), I32);
+        // Like the separate LOAD/STORE paths, this addresses the segment,
+        // not the image. A scale or displacement can itself match a VA.
+        rejectEscapingAddressFragment(Op.Inputs[0], "a segmented pair address");
+        auto *Address = Builder.CreateZExtOrTrunc(
+            getRawSegmentOffset(Op.Inputs[0], Builder), I32);
         auto *Expected = Read(Blk.Ops[OI + 1].Inputs[1]);
         auto *Desired = Read(Blk.Ops[OI + 2].Inputs[1]);
         auto *Low = Builder.CreateTrunc(Desired, I32);

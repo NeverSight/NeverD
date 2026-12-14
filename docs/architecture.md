@@ -18009,8 +18009,10 @@ and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
-A Xen hypercall through the verified amd64 trampoline preserves RCX and R11;
-`__stack_chk_fail` consumes no arguments. Two constant formats selected
+A Xen hypercall through the verified amd64 trampoline preserves RCX and R11.
+A proved multicall selector consumes two payload words, a vCPU operation
+three; dynamic selectors retain all five. `__stack_chk_fail` and
+`kernel_fpu_end` consume no arguments. Two constant formats selected
 within a block must agree on argument carriers, just like formats from
 separate predecessors. After calls are bound, a partial register write
 needs its old high bits only if a use reads them. In HighIR a void return
@@ -18140,6 +18142,12 @@ Require the moved result on that incoming edge, a still-live EDX and
 a borrow from the low comparison feeding the high operation. This proof
 does not depend on whether the callee is also selected for emission.
 
+An x86 far return ends the current instruction path, not necessarily its
+caller's continuation. An EFI mixed-mode thunk, for example, can transfer
+to a runtime service whose return trampoline restores the original stack.
+LowIR and MedIR keep the terminal CS:IP transfer but do not infer a
+non-returning call from it.
+
 An unsized Linux x86 retpoline label is not evidence of a non-returning
 callee. Recognize a local call over the speculation stop only when the
 actual bytes overwrite the pushed PC with a full-width register and end
@@ -18159,9 +18167,17 @@ the result of an unrelated callback. Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,
-the instruction, the pv_ops slot and the native implementation. For a
-callee-save vCPU predicate the thunk must save and restore the complete
-register set around the named native call. The i386 APIC ICR callback
+the instruction, the pv_ops slot and the native implementation. The
+ordinary paravirtual halt and cache-flush calls take no arguments; CR2
+and CR3 writes take one word in RDI. These void calls retain the normal
+caller-saved clobbers, even when the initial implementation happens to
+preserve those registers. A verified void call with no result register
+uses a void declaration on both C routes. Its clobber can reach a return
+through a join; an intervening EAX write establishes a new result. An
+unused call result alone does not prove void.
+For a callee-save vCPU predicate the thunk must
+save and restore the complete register set around the named native call.
+The i386 APIC ICR callback
 uses the linked table initializer to prove its field and EDX:EAX result;
 both mutable pointer loads remain. Stack argument joins require every
 normal predecessor; an exact forward MOVS

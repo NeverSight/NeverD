@@ -88,6 +88,29 @@ TEST(MedNoReturn, PropagatesOnlyFromExplicitTerminatingFacts) {
   EXPECT_TRUE(Funcs[1].Blocks[1].Ops[0].DoesNotReturn);
 }
 
+TEST(MedNoReturn, FarTransferIsLocalNotACallerTerminationProof) {
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    const unsigned Word = A == Arch::X64 ? 8 : 4;
+    MedOp Transfer;
+    Transfer.Opcode = NdOp::INTRINSIC;
+    Transfer.addInput(MedVar::makeConst(unsigned(Intrinsic::Retf), 2));
+    Transfer.addInput(MedVar::makeConst(0x3000, Word));
+    Transfer.addInput(MedVar::makeConst(8, Word));
+    ASSERT_TRUE(isArchitecturalNoReturn(Transfer));
+    std::vector<MedFunc> Funcs{
+        function(0x1000, {block(0, {callOp(0x2000), returnOp()})}),
+        function(0x2000, {block(0, {Transfer})})};
+    propagateInternalNoReturn(Funcs, A);
+    EXPECT_FALSE(Funcs[0].DoesNotReturn);
+    EXPECT_FALSE(Funcs[0].Blocks[0].Ops[0].DoesNotReturn);
+    EXPECT_FALSE(Funcs[1].DoesNotReturn);
+    EXPECT_TRUE(isArchitecturalNoReturn(Funcs[1].Blocks[0].Ops[0]));
+    propagateInternalNoReturn(Funcs, A, {{0x2000, true}});
+    EXPECT_TRUE(Funcs[0].Blocks[0].Ops[0].DoesNotReturn);
+  }
+}
+
 TEST(MedNoReturn, ACompletelyLiftedLoopNeverReturns) {
   // A loop with no terminating fact proves no-return only where the lift left
   // nothing out, and its caller then never returns either.
