@@ -1493,6 +1493,76 @@ TEST(HighControlFlowSemantics,
       }
 }
 
+TEST(HighControlFlowSemantics, DefaultAdderAndPartitionIdentitiesHold) {
+  // (a ^ b) + 2 * (a & b) is a + b, however the doubling is spelled, and
+  // (a | b) less (a & b) or (a ^ b) is a ^ b or a & b, modulo the width.
+  enum Form { Shifted, Added, Multiplied, Premultiplied, OrLessAnd, OrLessXor };
+  for (unsigned Bytes : {1u, 2u, 4u, 8u})
+    for (Form Shape :
+         {Shifted, Added, Multiplied, Premultiplied, OrLessAnd, OrLessXor})
+      for (bool Reversed : {false, true}) {
+        const bool Difference = Shape == OrLessAnd || Shape == OrLessXor;
+        if (Difference && Reversed)
+          continue;
+        SCOPED_TRACE(testing::Message()
+                     << Bytes << ':' << int(Shape) << ':' << Reversed);
+        const uint64_t Mask =
+            Bytes == 8 ? UINT64_MAX : (uint64_t(1) << (Bytes * 8)) - 1;
+        const uint64_t Constant = 0xA5;
+        auto X = local(0);
+        X->Var.Size = Bytes;
+        X->Type = NdType::makeInt(Bytes, false);
+        auto Y = HighExpr::makeConst(Constant, Bytes);
+        Y->Type = X->Type;
+        auto Typed = [&](ExprPtr V) {
+          V->Type = X->Type;
+          return V;
+        };
+        auto Literal = [&](uint64_t Value) {
+          return Typed(HighExpr::makeConst(Value, Bytes));
+        };
+        auto Both = Typed(HighExpr::makeBinop(NdOp::INT_AND, Y, X));
+        ExprPtr Root;
+        NdOp Folded = NdOp::INT_ADD;
+        uint64_t (*Expected)(uint64_t, uint64_t) = [](uint64_t A, uint64_t B) {
+          return A + B;
+        };
+        if (Difference) {
+          auto Either = Typed(HighExpr::makeBinop(NdOp::INT_OR, X, Y));
+          auto Part = Typed(HighExpr::makeBinop(
+              Shape == OrLessAnd ? NdOp::INT_AND : NdOp::INT_XOR, Y, X));
+          Root = Typed(HighExpr::makeBinop(NdOp::INT_SUB, Either, Part));
+          Folded = Shape == OrLessAnd ? NdOp::INT_XOR : NdOp::INT_AND;
+          Expected = Shape == OrLessAnd
+                         ? +[](uint64_t A, uint64_t B) { return A ^ B; }
+                         : +[](uint64_t A, uint64_t B) { return A & B; };
+        } else {
+          ExprPtr Carries =
+              Shape == Shifted
+                  ? HighExpr::makeBinop(NdOp::INT_LEFT, Both, Literal(1))
+              : Shape == Added ? HighExpr::makeBinop(NdOp::INT_ADD, Both, Both)
+              : Shape == Multiplied
+                  ? HighExpr::makeBinop(NdOp::INT_MULT, Both, Literal(2))
+                  : HighExpr::makeBinop(NdOp::INT_MULT, Literal(2), Both);
+          Typed(Carries);
+          auto Sum = Typed(HighExpr::makeBinop(NdOp::INT_XOR, X, Y));
+          Root =
+              Typed(HighExpr::makeBinop(NdOp::INT_ADD, Reversed ? Carries : Sum,
+                                        Reversed ? Sum : Carries));
+        }
+        HighFunc F;
+        F.Body = {result(0, Root)};
+        EXPECT_TRUE(simplifyAllExprs(F.Body));
+        EXPECT_EQ(F.Body[0].RetVal->Op, Folded);
+        for (uint64_t Input = 0; Input < 256; ++Input) {
+          const uint64_t XValue = (Input * UINT64_C(0x0101010101010101)) & Mask;
+          ASSERT_TRUE(execute(F, XValue).has_value());
+          EXPECT_EQ(*execute(F, XValue) & Mask,
+                    Expected(XValue, Constant) & Mask);
+        }
+      }
+}
+
 TEST(HighControlFlowSemantics, WordIdentitiesKeepObservationsAndWidths) {
   for (unsigned Case = 0; Case < 6; ++Case) {
     SCOPED_TRACE(Case);
@@ -1525,6 +1595,77 @@ TEST(HighControlFlowSemantics, WordIdentitiesKeepObservationsAndWidths) {
     simplifyAllExprs(F.Body);
     EXPECT_EQ(F.Body[0].RetVal->Op, NdOp::INT_AND);
   }
+}
+
+TEST(HighControlFlowSemantics,
+     AdderAndPartitionIdentitiesKeepObservationsAndWidths) {
+  // The same cases as above, each in (x ^ c) + ((y & c) << 1),
+  // (x | c) - (y & c) and (x | c) - (y ^ c): a read with an effect, a
+  // narrower view, an ordered root or an unset value keeps the expression.
+  // So do (x | c) - c and (x ^ c) + c, whose right side is no pair at all.
+  for (unsigned Case = 0; Case < 6; ++Case)
+    for (unsigned Shape = 0; Shape < 5; ++Shape) {
+      SCOPED_TRACE(testing::Message() << Case << ':' << Shape);
+      const auto Word = NdType::makeInt(8, false);
+      ExprPtr X = local(0);
+      X->Type = Word;
+      if (Case == 0)
+        X = HighExpr::makeLoad(X, Word);
+      if (Case == 1) {
+        X = HighExpr::makeCall("observe", 0x4000, {X});
+        X->Type = Word;
+      }
+      if (Case == 4)
+        X = HighExpr::makeUndef(8);
+      if (Case == 5) {
+        X = HighExpr::makeBinop(NdOp::INT_ADD, X, HighExpr::makeUndef(8));
+        X->Type = Word;
+      }
+      ExprPtr Y = X;
+      if (Case == 2) {
+        Y = std::make_shared<HighExpr>(*X);
+        Y->Type = NdType::makeInt(4, false);
+        Y->Var.Size = 4;
+      }
+      ExprPtr C = local(1);
+      C->Type = Word;
+      const auto Typed = [&](ExprPtr V) {
+        V->Type = Word;
+        return V;
+      };
+      ExprPtr Root;
+      if (Shape >= 3) {
+        Root = Typed(HighExpr::makeBinop(
+            Shape == 3 ? NdOp::INT_SUB : NdOp::INT_ADD,
+            Typed(HighExpr::makeBinop(Shape == 3 ? NdOp::INT_OR : NdOp::INT_XOR,
+                                      X, C)),
+            C));
+      } else if (Shape == 0) {
+        auto One = Typed(HighExpr::makeConst(1, 8));
+        auto Carries = Typed(HighExpr::makeBinop(
+            NdOp::INT_LEFT, Typed(HighExpr::makeBinop(NdOp::INT_AND, Y, C)),
+            One));
+        Root = Typed(HighExpr::makeBinop(
+            NdOp::INT_ADD, Typed(HighExpr::makeBinop(NdOp::INT_XOR, X, C)),
+            Carries));
+      } else {
+        Root = Typed(HighExpr::makeBinop(
+            NdOp::INT_SUB, Typed(HighExpr::makeBinop(NdOp::INT_OR, X, C)),
+            Typed(HighExpr::makeBinop(
+                Shape == 1 ? NdOp::INT_AND : NdOp::INT_XOR, Y, C))));
+      }
+      if (Case == 3)
+        Root->MemoryOrdering = NdMemoryOrdering::Acquire;
+      HighFunc F;
+      F.Body = {result(0, Root)};
+      simplifyAllExprs(F.Body);
+      const ExprPtr &Kept = F.Body[0].RetVal;
+      const bool Sum = Shape == 0 || Shape == 4;
+      ASSERT_EQ(Kept->Op, Sum ? NdOp::INT_ADD : NdOp::INT_SUB) << Kept->str();
+      ASSERT_EQ(Kept->Operands.size(), 2u);
+      EXPECT_EQ(Kept->Operands[0]->Op, Sum ? NdOp::INT_XOR : NdOp::INT_OR)
+          << Kept->str();
+    }
 }
 
 TEST(HighControlFlowSemantics, WordAbsorptionSeesThroughSameWidthCasts) {
