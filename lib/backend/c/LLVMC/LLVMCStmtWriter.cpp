@@ -17,6 +17,7 @@
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
+#include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
 #include "../render/X86/X86APXAtomic.h"
 #include "../render/X86/X86AmxState.h"
@@ -3891,7 +3892,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           const llvm::BasicBlock *Tail =
               printBranchTarget(WorkBr->getSuccessor(0));
           const llvm::BasicBlock *Other = OnFalse ? TrueT : FalseT;
-          return Tail && Other == Tail;
+          // Both paths must continue at the join after the optional work.
+          // Being next to From says nothing about what follows Edge: the
+          // shared tail can be earlier in layout or behind another block.
+          return Tail && Other == Tail && joinPrintsNext(Edge, Tail);
         };
         if (IsWork(FalseT, true)) {
           WorkBB = LateBr->getSuccessor(1);
@@ -6580,6 +6584,17 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
                                            ArgStrs)) {
     emitIndent(Indent);
     OS << *Atomic;
+    return true;
+  }
+  if (const auto Pair = i386SegmentPairCall(Opts.TheArch, Call)) {
+    emitIndent(Indent);
+    if (ResultLive)
+      OS << Name << " = ";
+    OS << "__extension__ ({ "
+       << renderI386SegmentPair(*Pair, ArgStrs.at(0), ArgStrs.at(1),
+                                ArgStrs.at(2), ArgStrs.at(3),
+                                freshVar("old_pair"))
+       << "; });\n";
     return true;
   }
   if (const auto Plan = x86AtomicRmwCallPlan(Opts.TheArch, Call)) {

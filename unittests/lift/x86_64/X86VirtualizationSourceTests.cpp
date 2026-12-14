@@ -3304,6 +3304,26 @@ TEST(X86LinuxKernelSource, PerformanceCounterUsesTargetHeaderSpelling) {
   }
 }
 
+TEST(X86LinuxKernelSource, SegmentedPairKeepsTheUnlockedWriteCycle) {
+  for (uint8_t Segment : {0x64, 0x65}) {
+    SCOPED_TRACE(unsigned(Segment));
+    // Save the two nonvolatile inputs; retry until EDX:EAX matches.
+    // The address stays in ESI even if the compare changes EAX.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x56, 0x53, 0x89, 0xc6, 0x89, 0xd3, Segment, 0x0f, 0xc7,
+                    0x0e, 0x75, 0xfa, 0x01, 0xd0, 0x5b, 0x5e, 0xc3});
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_EQ(C.count("cmpxchg8b "), 1u) << C.str();
+      EXPECT_TRUE(
+          C.contains(Segment == 0x64 ? "cmpxchg8b %%fs:" : "cmpxchg8b %%gs:"))
+          << C.str();
+      EXPECT_FALSE(C.contains("lock cmpxchg8b")) << C.str();
+      EXPECT_FALSE(C.contains("__atomic_compare_exchange")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, SegmentIndexScaleIsNotAnImagePointer) {
   for (bool Wide : {true, false}) {
     SCOPED_TRACE(Wide);
@@ -3623,6 +3643,65 @@ TEST(X86LinuxKernelSource, FrameEpilogueDoesNotFillSparseRegisterHoles) {
     }
     EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
   });
+}
+
+TEST(X86LinuxKernelSource, ScalarCounterSurvivesLoopCarriedRepCount) {
+  // Two scalar zero seeds (xor ebx,ebx), a self edge and an update via
+  // lea ebx,[rbx+1]. A mixed PHI summary alone cannot prove the count.
+  // dec esi; jz exit; test esi,1; jnz loop; mov ecx,ebx; rep stosb;
+  // lea ebx,[rbx+1]; jmp loop
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x53, 0x31, 0xc0, 0x31, 0xdb, 0x85, 0xf6, 0x78, 2,
+                  0x31, 0xdb, 0xff, 0xce, 0x74, 0x11, 0xf7, 0xc6, 1,
+                  0,    0,    0,    0x75, 0xf4, 0x89, 0xd9, 0xf3, 0xaa,
+                  0x8d, 0x5b, 1,    0xeb, 0xeb, 0x5b, 0xc3});
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+    EXPECT_TRUE(Text.contains("rep stosb")) << Text.str();
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, NarrowRuntimeFieldIsNotAPartialRelocation) {
+  // A writable cell supplies a runtime object. A separate 32-bit field in
+  // that object supplies the complete, explicitly zero-extended target.
+  auto I = image(
+      Arch::X64, BinaryFormat::ELF,
+      {0x48, 0x8b, 0x05, 0xf9, 0x0f, 0, 0, 0x8b, 0x40, 0x18, 0xff, 0xd0, 0xc3});
+  Segment Data;
+  Data.VA = Entry + 0x1000;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.resize(64);
+  Data.Size = Data.FileSz = Data.Data.size();
+  I.CodePtrRelocSlots.insert(Data.VA + 32);
+  I.Segments.push_back(std::move(Data));
+  // As with a separate per-CPU area, the scalar field offset falls in the
+  // VA range of a segment that also holds unrelated relocation slots.
+  Segment Low = I.Segments.back();
+  Low.VA = 0;
+  I.CodePtrRelocSlots.insert(32);
+  I.Segments.insert(I.Segments.begin(), std::move(Low));
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+    EXPECT_TRUE(Text.contains("uint32_t")) << Text.str();
+    EXPECT_TRUE(Text.contains("0x18") || Text.contains("+ 24")) << Text.str();
+  });
+
+  // Reading just the low half of a real relocated pointer still fails.
+  auto &Code = I.Segments.at(1);
+  Code.Data = {0x8b, 0x05, 0x1a, 0x10, 0, 0, 0xff, 0xd0, 0xc3};
+  Code.Size = Code.FileSz = I.Symbols.front().Size = Code.Data.size();
+  for (bool NoOpt : {false, true}) {
+    llvm::LLVMContext Ctx;
+    PipelineOptions O;
+    O.EmitDumpOutput = false;
+    O.SourceProjection = O.LiftMode = true;
+    O.NoOpt = NoOpt;
+    O.OnlyFunctionEntries.insert(I.Entry);
+    auto R = Pipeline().run(I, Ctx, O);
+    EXPECT_FALSE(R.Success);
+    EXPECT_TRUE(llvm::StringRef(R.Error).contains(
+        "does not preserve the whole pointer"))
+        << R.Error;
+  }
 }
 
 TEST(X86LinuxKernelSource, RepCountWritebackIsNotThirdArgumentSetup) {

@@ -33,6 +33,7 @@
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
+#include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86AmxState.h"
@@ -4298,6 +4299,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
           (void)x86CompactCallPlan(Opts.TheArch, *Call);
           (void)x86FourSourceCallPlan(Opts.TheArch, *Call);
           (void)x86AtomicRmwCallPlan(Opts.TheArch, *Call);
+          (void)i386SegmentPairCall(Opts.TheArch, *Call);
         }
       }
   }

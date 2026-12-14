@@ -18046,6 +18046,18 @@ reserves the versions of unread call clobbers and secondary outputs too.
 A stack realignment can bound a call's footprint without providing an
 exact offset: rounding down by a power of two subtracts at most that
 alignment minus one. Both ends of the displaced range must fit.
+Subtracting a negative constant from SP can release outgoing arguments.
+That raises the stack bound; it does not reset the proof at a loop edge.
+
+In i386 ELF source projection an unlocked FS/GS `CMPXCHG8B` reads and
+writes the pair in one instruction, even on a failed comparison. HighC
+and LLVM require the load, comparison, choice and store to belong to the
+same instruction. Both C routes tie the observed pair to EDX:EAX and
+preserve the comparison result without adding `LOCK`. For REP counts a
+loop-carried scalar needs a proved initializer and updates; a cycle
+alone does not establish a numeric value. In the original address space,
+a scalar field offset inside an unrelated low-VA segment is not a pointer
+table. A partial read of an actual relocated pointer still fails.
 
 LLVM C can project a freeze of a validated x86 entry capture or a
 member of a native divide result. Division still executes and can fault;

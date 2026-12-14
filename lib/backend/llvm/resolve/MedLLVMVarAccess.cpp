@@ -880,8 +880,13 @@ llvm::Value *MedLLVMEmitter::getRawInteger(const MedVar &V, RawIntegerRole Role,
       // Prove this recurrence locally: both the initial value and stride
       // must be raw scalars, and the update must read this exact PHI.
       const auto ScalarRecurrence = [&](const MedVar &Arm) {
-        if (ForCount || Arm.isConst() || Phi->Args.size() != 2 ||
-            Arm.Size != Cur.Size)
+        // REP counters can pass through several joins and through the
+        // narrow register view used for the update. The stable-offset
+        // analysis proves a numeric recurrence including its initializer;
+        // a cycle alone, or any relocatable arm, is not such a proof.
+        if (ForCount)
+          return valueIsStableAddressOffset(Cur);
+        if (Arm.isConst() || Phi->Args.size() != 2 || Arm.Size != Cur.Size)
           return false;
         const auto *Step = lookupDef(Arm);
         if (!Step ||
