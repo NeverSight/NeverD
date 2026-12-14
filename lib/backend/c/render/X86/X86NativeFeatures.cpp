@@ -35,6 +35,17 @@
 
 namespace neverd {
 namespace {
+// A Linux WARN or jump label owns an instruction and a table record. The
+// unique asm operand prevents merging, not inlining or loop cloning. C
+// has no noduplicate attribute for inline asm. Keep the owner out of line
+// and discourage code growth only in these definitions. Check the records
+// in the optimized object too; this is not a compiler guarantee.
+constexpr char SiteOwner[] = "#if defined(__clang__)\n"
+                             "__attribute__((noinline, minsize))\n"
+                             "#elif defined(__GNUC__)\n"
+                             "__attribute__((noinline, noclone))\n"
+                             "#endif\n";
+
 std::string featureNames(const std::set<std::string> &Features) {
   std::string Text;
   for (const auto &Name : Features) {
@@ -160,11 +171,13 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
                                       Arch TargetArch) {
   bool Atomic = false, Compact = false, FourSource = false, NativeCall = false;
   bool Sgx = false, Rep = false, Compare = false, Bounded = false,
-       BoundedEnclu = false;
+       BoundedEnclu = false, HasSite = false;
   std::set<std::string> Required;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
     if (!E)
       return;
+    HasSite |= E->IntrinsicId == Intrinsic::X86LinuxWarn ||
+               E->IntrinsicId == Intrinsic::X86LinuxJumpLabel;
     Atomic |= isX86AtomicIntrinsic(E->IntrinsicId);
     NativeCall |= E->IntrinsicId == Intrinsic::X64CallRCX;
     if (isX86CompactMemory(E->IntrinsicId)) {
@@ -212,13 +225,14 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
          (Compact ? X86CompactCompilerDispatch : "") +
          (FourSource ? X86FourSourceCompilerDispatch : "") +
          preamble(x86AmxFunctionFeatures(Function), Sgx, Rep, Compare, Bounded,
-                  BoundedEnclu, Required);
+                  BoundedEnclu, Required) +
+         (HasSite ? SiteOwner : "");
 }
 std::string x86NativeFunctionPreamble(const llvm::Function &Function,
                                       Arch TargetArch) {
   bool Atomic = false, Compact = false, FourSource = false, NativeCall = false;
   bool Sgx = false, Rep = false, Compare = false, Bounded = false,
-       BoundedEnclu = false;
+       BoundedEnclu = false, HasSite = false;
   std::set<std::string> Required;
   for (const auto &Block : Function)
     for (const auto &Instruction : Block) {
@@ -280,6 +294,10 @@ std::string x86NativeFunctionPreamble(const llvm::Function &Function,
               llvm::dyn_cast<llvm::InlineAsm>(Call->getCalledOperand())) {
         const auto Text = llvm::StringRef(Asm->getAsmString()).trim();
         const auto Mnemonic = Text.substr(0, Text.find_first_of(" \t\r\n"));
+        if (Call->cannotDuplicate() &&
+            Call->hasFnAttr(llvm::Attribute::NoMerge))
+          HasSite |= Text.contains(".pushsection __jump_table,") ||
+                     Text.contains(".pushsection __bug_table,");
         Sgx |= Mnemonic == "encls" || Mnemonic == "enclv";
         if (Text.starts_with("# saveprevssp\n"))
           Required.insert("shstk");
@@ -297,6 +315,7 @@ std::string x86NativeFunctionPreamble(const llvm::Function &Function,
          (Compact ? X86CompactCompilerDispatch : "") +
          (FourSource ? X86FourSourceCompilerDispatch : "") +
          preamble(x86AmxFunctionFeatures(Function), Sgx, Rep, Compare, Bounded,
-                  BoundedEnclu, Required);
+                  BoundedEnclu, Required) +
+         (HasSite ? SiteOwner : "");
 }
 } // namespace neverd

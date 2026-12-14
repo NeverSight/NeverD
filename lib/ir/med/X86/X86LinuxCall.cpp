@@ -41,7 +41,7 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
   // parameters or turn the last task pointer into a return value.
   if (Name == "switch_fpu_return" || Name == "fpregs_assert_state_consistent" ||
       Name == "fpregs_mark_activate" || Name == "schedule" ||
-      Name == "fire_user_return_notifiers")
+      Name == "fire_user_return_notifiers" || Name == "__stack_chk_fail")
     return 0;
   // arch/x86/lib/delay.c: dispatch through delay_fn is a void tail
   // transfer even if a scratch register reaches the return thunk.
@@ -834,6 +834,9 @@ std::optional<X86LinuxCall> X86LinuxCalls::siteCall(const BinaryImage &Image,
     }
     if (!Multicall)
       Add({RDX, R10, R8});
+    // The Linux Xen inline-asm ABI keeps CX and R11 across the
+    // trampoline. In particular, the PV wrapper saves both around SYSCALL.
+    ABI.Preserved = family(RCX) | family(R11);
     ABI.Result = RAX;
     ABI.ResultBytes = 8;
     return ABI;
@@ -1025,6 +1028,7 @@ namespace {
 struct GuardRead {
   MedOp *Load;
   const MedVar *Pointer;
+  uint64_t Displacement;
 };
 
 // Follow the branch predicate back to its own load, not merely to the
@@ -1065,11 +1069,23 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
       // Each i386 address has its own zero extension to the IR width.
       if (I && B.Ops[I - 1].Opcode == NdOp::INT_ZEXT &&
           B.Ops[I - 1].Output == *Pointer && B.Ops[I - 1].NumInputs == 1)
-        Pointer = &B.Ops[I - 1].Inputs[0];
+        Pointer = &B.Ops[--I].Inputs[0];
+      // A field address can be computed afresh for each load. Compare
+      // the same-width SSA base and displacement, not the address temps.
+      uint64_t Displacement = 0;
+      if (I) {
+        const MedOp &Add = B.Ops[I - 1];
+        if (Add.Opcode == NdOp::INT_ADD && Add.NumInputs == 2 &&
+            Add.Output == *Pointer && Add.Inputs[1].isConst() &&
+            Add.Inputs[0].Size == Pointer->Size) {
+          Pointer = &Add.Inputs[0];
+          Displacement = Add.Inputs[1].ConstVal;
+        }
+      }
       if (Pointer->Kind != MedVar::Reg && Pointer->Kind != MedVar::Temp &&
           Pointer->Kind != MedVar::Param)
         return std::nullopt;
-      return GuardRead{&Op, Pointer};
+      return GuardRead{&Op, Pointer, Displacement};
     }
     default:
       return std::nullopt;
@@ -1119,6 +1135,7 @@ void markX86LinuxGuardReads(MedFunc &Func) {
       if (!First || First->Load->Addr == Second->Load->Addr ||
           First->Load->Output.Size != Second->Load->Output.Size ||
           First->Pointer->Size != Second->Pointer->Size ||
+          First->Displacement != Second->Displacement ||
           *First->Pointer != *Second->Pointer)
         continue;
       First->Load->SourceObservedLoad = true;
@@ -1127,7 +1144,7 @@ void markX86LinuxGuardReads(MedFunc &Func) {
   }
 }
 
-void foldI386UnreadMerges(MedFunc &Func) {
+void foldX86LinuxUnreadMerges(MedFunc &Func, Arch TheArch) {
   if (Func.SkippedSSA || Func.FPReturnViaX87 || Func.ExplicitX87ReturnValue ||
       Func.ReturnsVectorRegister || !Func.MultiReturn.empty())
     return;
@@ -1140,7 +1157,8 @@ void foldI386UnreadMerges(MedFunc &Func) {
     for (size_t I = 0; I < B.Ops.size(); ++I) {
       auto &Op = B.Ops[I];
       if (Op.Dead || Op.NumInputs != 2 || Op.Output.Kind != MedVar::Temp ||
-          Op.Output.Size != 4 || medReadsInputsWhole(Op))
+          (Op.Output.Size != 4 && Op.Output.Size != 8) ||
+          medReadsInputsWhole(Op))
         continue;
       // The high slice of a CONCAT can be defined well before the first
       // full-width read. Its position, not adjacency, proves which bytes
@@ -1151,19 +1169,21 @@ void foldI386UnreadMerges(MedFunc &Func) {
         Merges.push_back(&Op);
         continue;
       }
-      // SETcc is lifted as (edx & ~255) | zext(condition).
-      if (!I || Op.Opcode != NdOp::INT_OR || Op.Inputs[1].Size != 4)
+      // SETcc is lifted as (word & ~255) | zext(condition).
+      if (!I || Op.Opcode != NdOp::INT_OR ||
+          Op.Inputs[1].Size != Op.Output.Size)
         continue;
       const auto &Hi = B.Ops[I - 1];
+      const uint64_t Mask = Op.Output.Size == 8 ? ~uint64_t(255) : 0xffffff00;
       if (Hi.Opcode == NdOp::INT_AND && Hi.NumInputs == 2 &&
-          Hi.Output.Kind == MedVar::Temp && Hi.Output.Size == 4 &&
-          Hi.Output == Op.Inputs[0] && immediate(Hi.Inputs[1], 0xffffff00))
+          Hi.Output.Kind == MedVar::Temp && Hi.Output.Size == Op.Output.Size &&
+          Hi.Output == Op.Inputs[0] && immediate(Hi.Inputs[1], Mask))
         Merges.push_back(&Op);
     }
   }
   if (Merges.empty())
     return;
-  MedByteDemand Demand(getTargetRegInfo(Arch::X86), false);
+  MedByteDemand Demand(getTargetRegInfo(TheArch), false);
   Demand.reserve(Count);
   for (const auto &Call : Func.CallInfos)
     for (const auto &Arg : Call.Args)

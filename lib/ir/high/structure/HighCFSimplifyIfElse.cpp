@@ -690,7 +690,12 @@ void invertSkipGotos(HighFunc &Func) {
   foldThenSkipOverNested(Func.Body);
   inlineSmallExclusiveJoinNested(Func.Body, Func.Body);
   preferPositiveIfElseNested(Func.Body);
-  rewriteGuardedCallThis(Func.Body);
+  if (!Func.Params.empty()) {
+    const auto &Parent = Func.Params.front().Type;
+    if (Parent && Parent->Kind == NdTypeKind::Ptr && Parent->Pointee &&
+        Parent->Pointee->Kind == NdTypeKind::Struct)
+      rewriteGuardedCallThis(Func.Body);
+  }
   hoistIdenticalIfElseSuffixesNested(Func.Body, gotoTargets(Func.Body));
 }
 
@@ -2602,10 +2607,34 @@ static HighExpr *stmtCallExpr(HighStmt &S) {
   return nullptr;
 }
 
+// Return the base of an ordinary load, allowing a constant field/slot
+// displacement only where the caller expects one.
+static const HighExpr *dispatchLoadBase(const HighExpr *E, bool Field) {
+  E = peelCond(E);
+  if (!E || E->Kind != ExprKind::Load || E->Operands.size() != 1 ||
+      E->SourceObservedLoad || E->hasOrderedMemoryAccess())
+    return nullptr;
+  const HighExpr *Addr = peelCond(E->Operands.front().get());
+  if (Field && Addr && Addr->Kind == ExprKind::BinOp &&
+      Addr->Op == NdOp::INT_ADD && Addr->Operands.size() == 2 &&
+      Addr->Operands[1] && Addr->Operands[1]->Kind == ExprKind::Const)
+    return peelCond(Addr->Operands.front().get());
+  return Addr;
+}
+
 static bool retargetParentThisTo(HighExpr *C, const HighExpr *P) {
-  if (!C || C->Operands.empty() || !C->Operands[0] || !P)
+  if (!C || C->Operands.empty() || !C->Operands[0] || !P ||
+      !isParentThisExpr(C->Operands[0].get()))
     return false;
-  if (!isParentThisExpr(C->Operands[0].get()))
+  // Checking a callback or an ops table does not make it arg0. Only
+  // recover a child receiver for a dispatch through that child's vtable:
+  // child = parent->field; target = *(*child + slot).
+  const auto *Parent = dispatchLoadBase(P, /*Field=*/true);
+  if (!Parent || !condStructEq(Parent, C->Operands[0].get()))
+    return false;
+  const auto *Table = dispatchLoadBase(C->IndirectTarget.get(), /*Field=*/true);
+  const auto *Child = dispatchLoadBase(Table, /*Field=*/false);
+  if (!Child || !condStructEq(Child, P))
     return false;
   C->Operands[0] = std::make_shared<HighExpr>(*P);
   return true;

@@ -3267,9 +3267,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 
   if (!SourceParameterReads)
     return;
-  if (Img.Arch == Arch::X86 && isLinuxKernelTypeImage(Img))
+  if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
+      isLinuxKernelTypeImage(Img))
     for (auto &F : Result.MedFuncs)
-      foldI386UnreadMerges(F);
+      foldX86LinuxUnreadMerges(F, Img.Arch);
 
   const auto Support = omittedARMPrintSupport(Img, Result, OmittedCallees);
   if (Support.empty())

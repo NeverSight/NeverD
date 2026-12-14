@@ -989,6 +989,50 @@ TEST_P(MedPrologueSaves, ARestoreTheBodyReadsKeepsItsSave) {
   EXPECT_FALSE(save(Func).PrologueSave);
 }
 
+TEST(KeptRegisterSpills, LoopPushReusesOnlyAnOverwrittenCallSlot) {
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.FrameSize = 8;
+  F.Blocks.resize(2);
+  auto &Entry = F.Blocks[0];
+  Entry.Id = 0;
+  Entry.StartAddr = F.Entry;
+  Entry.Succs = {1};
+  Entry.Ops = {op(NdOp::COPY, sp(0), {sp(0)}), op(NdOp::COPY, rbx(0), {rbx(0)}),
+               op(NdOp::INT_SUB, sp(1), {sp(0), MedVar::makeConst(8, 8)})};
+  auto &Loop = F.Blocks[1];
+  Loop.Id = 1;
+  Loop.StartAddr = F.Entry + 0x10;
+  Loop.Preds = {0, 1};
+  Loop.Succs = {1};
+  PhiNode Phi;
+  Phi.Output = rbx(1);
+  Phi.Args = {{0, rbx(0)}, {1, rbx(2)}};
+  Loop.Phis.push_back(Phi);
+  Loop.Ops = {op(NdOp::STORE, none(),
+                 {sp(1), MedVar::makeConst(Loop.StartAddr + 5, 8)}),
+              op(NdOp::CALL, none(), {MedVar::makeConst(0x2000, 8)}),
+              op(NdOp::STORE, none(), {sp(1), rbx(1)}),
+              op(NdOp::LOAD, rbx(2), {sp(1)})};
+  Loop.Ops[0].Addr = Loop.Ops[1].Addr = Loop.StartAddr;
+  Loop.Ops[2].Addr = Loop.StartAddr + 5;
+  // Only a bound call can rule out a stack argument in the shared word.
+  auto &Call = F.CallInfos.emplace_back();
+  Call.BlockId = Loop.Id;
+  Call.OpIdx = 1;
+  auto Observed = F;
+  auto &Ops = Observed.Blocks[1].Ops;
+  Ops.insert(Ops.begin() + 2, op(NdOp::LOAD, temp(20), {sp(1)}));
+  markKeptRegisterSpills(Observed, Arch::X64, BinaryFormat::ELF, nullptr);
+  EXPECT_FALSE(Ops[3].PrologueSave);
+  EXPECT_EQ(Ops[4].Opcode, NdOp::LOAD);
+  markKeptRegisterSpills(F, Arch::X64, BinaryFormat::ELF, nullptr);
+  EXPECT_FALSE(Loop.Ops[0].PrologueSave);
+  EXPECT_TRUE(Loop.Ops[2].PrologueSave);
+  EXPECT_EQ(Loop.Ops[3].Opcode, NdOp::COPY);
+  EXPECT_EQ(Loop.Ops[3].Inputs[0], rbx(1));
+}
+
 TEST(KeptRegisterSpills, SeparateArm64SavesRequireTheSameUnobservedEntryValue) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;

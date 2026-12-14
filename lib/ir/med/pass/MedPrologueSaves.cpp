@@ -4122,6 +4122,22 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
         llvm::any_of(Stores, [&](const FrameAccess &Other) {
           if (Other.Op == Save.Op || !Other.overlaps(Save.Offset, End))
             return false;
+          // On x86 the call before a push (e.g. entry instrumentation)
+          // can use the same word for its return PC. A full save later in
+          // the same block kills that earlier write on every way out.
+          // Keep the write itself. The dominance check below still rejects
+          // any read of the word before this save.
+          if ((Architecture == Arch::X86 || Architecture == Arch::X64) &&
+              Other.Offset == Save.Offset && Other.Size == Saved.Size &&
+              Other.Op->Inputs[1].isConst()) {
+            const auto [Block, Index] = Places.at(Other.Op);
+            const auto [SaveBlock, SaveIndex] = Places.at(Save.Op);
+            if (Block == SaveBlock && Index + 1 < SaveIndex) {
+              const MedOp &Next = Func.Blocks[Block].Ops[Index + 1];
+              if (Next.Opcode == NdOp::CALL && Next.Addr == Other.Op->Addr)
+                return false;
+            }
+          }
           const MedVar &Value = Other.Op->Inputs[1];
           if (!Kernel || Other.Offset != Save.Offset ||
               Other.Size != Saved.Size || Value.Kind != MedVar::Reg ||
