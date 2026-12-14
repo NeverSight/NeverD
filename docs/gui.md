@@ -132,15 +132,19 @@ loading binaries, companion PDB/MAP files, signatures and project sidecars.
 Chinese names, spaces and other Unicode characters are supported without
 changing the Windows system code page.
 
-Menus, tabs, lists, buttons and labels use bundled Noto families at the
-platform's default interface size (`QFontDatabase::GeneralFont`). Code views
-and Output use bundled JetBrains Mono NL at that same reading size. These
-sizes come from macOS, Windows or the Linux desktop; they are not a shared
-hard-coded point size.
-Qt applies the screen's normal high-DPI scaling. A saved code-font choice
-overrides the code-view default. Text fields take that font's family at the
-platform's default reading size, independently of code-view zoom.
-Reset font size restores the current platform default and keeps the chosen
+Menus, tabs, lists, buttons and labels use bundled Noto families. Code views
+and Output use bundled JetBrains Mono NL at the same reading size. Both start
+from the desktop's interface font size. The Windows workbench uses at least
+13 logical pixels, Noto Sans SemiBold for Latin interface text and JetBrains
+Mono NL Bold for code. Qt builds with FreeType use grayscale rendering on
+Windows. An explicit Qt platform selection takes precedence.
+Qt applies the screen's high-DPI scaling once.
+
+A saved code font overrides the default. Start `neverd-qt --default-code-font`
+to try the bundled face for one session without changing your saved choice.
+To keep it, choose **Options → Font → Restore Defaults** and confirm with
+**OK**. Text fields follow the chosen family at the normal reading size.
+Reset font size restores the workbench's reading size and keeps the chosen
 family and style. Zoom preserves fractional point sizes and accepts fonts
 specified in logical pixels.
 

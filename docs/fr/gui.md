@@ -45,6 +45,8 @@ Ouvrez un binaire ou un projet avec **Fichier → Ouvrir**, ou déposez un fichi
 
 Une capture PE sans les données TLS ou de certificat finales se charge en signalant les métadonnées indisponibles ; des métadonnées d’entrée ou d’import inutilisables sont signalées dans **Sortie**, et un point d’entrée inconnu s’ouvre sur une région de code mappée pour la navigation, sans reconstruire l’OEP du programme. Les chemins locaux utilisent UTF-8 sur toutes les plateformes : des noms en chinois, des espaces et d’autres caractères Unicode fonctionnent donc sans modifier la page de code de Windows. Les menus et les listes utilisent les familles Noto fournies, à la taille par défaut de la plateforme, les vues de code utilisent JetBrains Mono NL fourni, Ctrl plus la molette (Commande sous macOS) change la police du code, et **Réinitialiser la taille de police** rétablit la valeur par défaut de la plateforme.
 
+Sous Windows, la taille minimale est de 13 pixels logiques. L’interface utilise Noto Sans SemiBold pour les caractères latins et JetBrains Mono NL Bold pour le code. Essayez la police de code fournie avec `neverd-qt --default-code-font` pour une session sans modifier votre choix enregistré.
+
 Un double-clic sur un nom de fonction dans une vue de code la suit dans la même fenêtre. Précédent et suivant restent dans la fenêtre de code active et reviennent là où elle se trouvait : chaque saut ajoute une étape à l’historique, les clics et touches qui suivent un saut n’en ajoutent aucune, et la flèche à côté du bouton de la barre d’outils énumère les étapes qu’elle atteint. Un double-clic sur une étiquette goto passe au bloc qu’elle désigne, et Précédent revient au goto.
 
 ## Disposition

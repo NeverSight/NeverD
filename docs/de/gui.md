@@ -45,6 +45,8 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 Eine PE-Aufnahme ohne abschließende TLS- oder Zertifikatsdaten wird geladen, wobei die nicht verfügbaren Metadaten gemeldet werden; unbrauchbare Einstiegs- oder Importmetadaten erscheinen in **Ausgabe**, und ein unbekannter Einstiegspunkt öffnet sich zum Durchsuchen an einer zugeordneten Coderegion, ohne den OEP des Programms zu rekonstruieren. Lokale Pfade verwenden auf jeder Plattform UTF-8, daher funktionieren chinesische Namen, Leerzeichen und andere Unicode-Zeichen, ohne die Windows-Codepage zu ändern. Menüs und Listen verwenden die mitgelieferten Noto-Familien in der Standardgröße der Plattform, Codeansichten das mitgelieferte JetBrains Mono NL; Ctrl plus Mausrad (unter macOS Command) ändert die Codeschrift, und **Schriftgröße zurücksetzen** stellt den Plattformstandard wieder her.
 
+Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans SemiBold für lateinische Schrift und JetBrains Mono NL Bold für Code. Mit `neverd-qt --default-code-font` testen Sie die mitgelieferte Codeschrift für eine Sitzung. Die gespeicherte Auswahl bleibt erhalten.
+
 Ein Doppelklick auf einen Funktionsnamen in einer Codeansicht folgt ihm im selben Fenster. Zurück und Vor bleiben im aktiven Codefenster und kehren dorthin zurück, wo es zuvor stand: Jeder Sprung fügt dem Verlauf einen Verlaufspunkt hinzu, Klicks und Tasten nach einem Sprung fügen keinen hinzu, und der Pfeil neben der Symbolleistenschaltfläche listet die erreichbaren Verlaufspunkte auf. Ein Doppelklick auf ein goto-Label springt zu dem Block, den es benennt, und Zurück führt zum goto zurück.
 
 ## Layout

@@ -31,6 +31,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPixmap>
+#include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStyle>
@@ -67,8 +68,7 @@ public:
   }
 
   void setCodeFont(const QFont &font) {
-    codeFont_ = font;
-    codeFont_.setHintingPreference(QFont::PreferVerticalHinting);
+    codeFont_ = Theme::withWorkbenchMetrics(font);
     update();
   }
 
@@ -269,6 +269,10 @@ void MainWindow::chooseFont() {
   auto *grid = qobject_cast<QGridLayout *>(dialog.layout());
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
+    auto *restore = buttons->addButton(QDialogButtonBox::RestoreDefaults);
+    connect(restore, &QPushButton::clicked, &dialog, [&dialog] {
+      dialog.setCurrentFont(Theme::defaultCodeFont());
+    });
     const int originalHeight = grid->sizeHint().height();
     auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
     // Keep room for the style name and Qt's own writing-system sample
