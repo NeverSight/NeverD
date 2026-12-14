@@ -11,9 +11,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../NeverDCLI.h"
-
 #include "../../../lib/sdk/capi/FunctionListStream.h"
+#include "../NeverDCLI.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
@@ -204,8 +203,10 @@ int runDisasm(neverd_session_t Sess) {
 int runHex(neverd_session_t Sess) {
   neverd_va_t Addr;
   if (!HexAddr.empty()) {
-    if (!parseHexAddress(HexAddr.getValue(), Addr)) {
-      WithColor::error() << "invalid hexadecimal address\n";
+    if (!resolveAddressOrName(Sess, HexAddr.getValue(), Addr)) {
+      WithColor::error() << "no function, import or hexadecimal address "
+                            "named '"
+                         << HexAddr.getValue() << "'\n";
       return 1;
     }
   } else {

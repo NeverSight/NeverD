@@ -30,6 +30,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/JSON.h"
 
 #include <cstdint>
 #include <optional>
@@ -157,6 +158,58 @@ inline bool parseHexAddress(const std::string &Text, neverd_va_t &Addr) {
   if ((Ref.consume_front("0x") || Ref.consume_front("0X")) && Ref.empty())
     return false;
   return !Ref.getAsInteger(16, Addr);
+}
+
+/// The address \p Text names, as `disasm --func` reads a function: a listed
+/// function name or export alias, then an import by its name or C name, then
+/// a hexadecimal address.  An import names the first stub that forwards to
+/// it, where direct calls land, else its slot.  Text that starts with 0x is
+/// an address, as no name does.
+inline bool resolveAddressOrName(neverd_session_t Sess, const std::string &Text,
+                                 neverd_va_t &Addr) {
+  if (llvm::StringRef(Text).starts_with_insensitive("0x"))
+    return parseHexAddress(Text, Addr);
+  if (const int Index = neverd_func_find_by_name(Sess, Text.c_str());
+      Index >= 0) {
+    Addr = neverd_func_entry(Sess, Index);
+    return true;
+  }
+  if (const char *Json = neverd_imports_json(Sess)) {
+    std::optional<neverd_va_t> Found;
+    llvm::Expected<llvm::json::Value> Parsed = llvm::json::parse(Json);
+    neverd_free_string(Json);
+    if (!Parsed) {
+      llvm::consumeError(Parsed.takeError());
+    } else if (const llvm::json::Array *Imports = Parsed->getAsArray()) {
+      const auto Address = [](const llvm::json::Value *Value) {
+        std::optional<neverd_va_t> Result;
+        neverd_va_t At = 0;
+        if (Value)
+          if (const std::optional<llvm::StringRef> Hex = Value->getAsString())
+            if (parseHexAddress(Hex->str(), At))
+              Result = At;
+        return Result;
+      };
+      for (const llvm::json::Value &Entry : *Imports) {
+        const llvm::json::Object *Import = Entry.getAsObject();
+        if (!Import || (Import->getString("name") != Text &&
+                        Import->getString("c_name") != Text))
+          continue;
+        if (const llvm::json::Array *Stubs = Import->getArray("stubs");
+            Stubs && !Stubs->empty())
+          Found = Address(&Stubs->front());
+        if (!Found)
+          Found = Address(Import->get("iat_addr"));
+        if (Found)
+          break;
+      }
+    }
+    if (Found) {
+      Addr = *Found;
+      return true;
+    }
+  }
+  return parseHexAddress(Text, Addr);
 }
 
 inline std::string takeLastError(neverd_session_t Sess) {

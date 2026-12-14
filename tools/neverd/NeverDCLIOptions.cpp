@@ -1375,8 +1375,10 @@ cl::opt<std::string> TypesMember(
 // Xrefs-specific options
 //===----------------------------------------------------------------------===//
 
-cl::opt<std::string> XrefAddr("addr", cl::desc("Target address (hex)"),
-                              cl::Required, cl::sub(XrefsCmd));
+cl::opt<std::string>
+    XrefAddr("addr",
+             cl::desc("Target: a function or import name, or a hex address"),
+             cl::Required, cl::sub(XrefsCmd));
 cl::opt<XrefSourceKind> XrefSource(
     "source", cl::desc("Where the references come from"),
     cl::values(clEnumValN(XrefSourceKind::Direct, "direct",
@@ -1400,8 +1402,10 @@ cl::opt<bool>
                    cl::desc("Show resolved address references as comments"),
                    cl::sub(DisasmCmd));
 
-cl::opt<std::string> HexAddr("addr", cl::desc("Start address (hex)"),
-                             cl::init(""), cl::sub(HexCmd));
+cl::opt<std::string>
+    HexAddr("addr",
+            cl::desc("Start: a function or import name, or a hex address"),
+            cl::init(""), cl::sub(HexCmd));
 
 cl::opt<unsigned> HexSize("size", cl::desc("Number of bytes"),
                           cl::init(::neverd::limits::cli::kDefaultHexSize),

@@ -15,10 +15,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -414,6 +417,70 @@ TEST_F(ELFFunctionListingTest,
                 1);
     }
   }
+}
+
+/// The count a `neverd xrefs` report ends with, or none.
+std::optional<unsigned> referencesFound(const std::string &Report) {
+  const size_t At = Report.rfind(" references found");
+  if (At == std::string::npos)
+    return std::nullopt;
+  size_t Start = At;
+  while (Start && std::isdigit(static_cast<unsigned char>(Report[Start - 1])))
+    --Start;
+  if (Start == At)
+    return std::nullopt;
+  return static_cast<unsigned>(std::stoul(Report.substr(Start, At - Start)));
+}
+
+TEST_F(ELFFunctionListingTest, CrossReferencesTakeAFunctionOrImportName) {
+  // `xrefs --addr` reads its target as `disasm --func` does: a function's
+  // name, then an import's, where its PLT entry takes the calls, then a
+  // hexadecimal address.
+  const fs::path Source = tmpFile("xrefs_names.c");
+  {
+    std::ofstream Out(Source);
+    // Hidden, so the call reaches the function itself rather than a PLT
+    // entry that semantic interposition would put between them.
+    Out << "int puts(const char *);\n"
+           "__attribute__((noinline, visibility(\"hidden\"))) int\n"
+           "helper(int x) { return x * 3; }\n"
+           "int caller(int y) { return helper(y) + puts(\"hi\"); }\n";
+  }
+  const fs::path Library = tmpFile("xrefs_names.so");
+  const RunResult Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-O1", "-fPIC", "-shared",
+                     "-nostdlib", Source.string(), "-o", Library.string()});
+  if (!Built.ok())
+    GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
+                 << Built.err;
+  std::string HelperReport;
+  for (const char *Name : {"helper", "puts"}) {
+    SCOPED_TRACE(Name);
+    const RunResult Xrefs =
+        exec(ndBin(), {"xrefs", "--addr", Name, Library.string()});
+    ASSERT_TRUE(Xrefs.ok()) << Xrefs.err;
+    const std::optional<unsigned> Found = referencesFound(Xrefs.out);
+    ASSERT_TRUE(Found) << Xrefs.out;
+    EXPECT_GE(*Found, 1u) << Xrefs.out;
+    if (std::string_view(Name) == "helper")
+      HelperReport = Xrefs.out;
+  }
+  // Text that starts with 0x is the address it spells.
+  const size_t To = HelperReport.find("XRefs to ");
+  ASSERT_NE(To, std::string::npos) << HelperReport;
+  const size_t Colon = HelperReport.find(':', To);
+  ASSERT_NE(Colon, std::string::npos) << HelperReport;
+  const std::string Address = HelperReport.substr(To + 9, Colon - To - 9);
+  const RunResult ByAddress =
+      exec(ndBin(), {"xrefs", "--addr", Address, Library.string()});
+  ASSERT_TRUE(ByAddress.ok()) << ByAddress.err;
+  const size_t ByAddressTo = ByAddress.out.find("XRefs to ");
+  ASSERT_NE(ByAddressTo, std::string::npos) << ByAddress.out;
+  EXPECT_EQ(ByAddress.out.substr(ByAddressTo), HelperReport.substr(To));
+  const RunResult Missing =
+      exec(ndBin(), {"xrefs", "--addr", "no_such_symbol", Library.string()});
+  EXPECT_FALSE(Missing.ok());
+  EXPECT_TRUE(Missing.errContains("no_such_symbol")) << Missing.err;
 }
 
 } // namespace
