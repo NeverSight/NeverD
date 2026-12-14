@@ -344,6 +344,25 @@ TEST(WindowsEHModesCorpus, Win32CallbacksReadTheirSavedFrame) {
   }
 }
 
+// The normal finally subroutines zero EAX before returning to a loop.
+// Both backedges must supply the switch input after the body is copied.
+TEST(WindowsEHModesCorpus, RegistrationFinallyKeepsTheNormalResult) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  for (StringRef Name : {"sub_405050", "sub_4051C0"}) {
+    SCOPED_TRACE(Name.str());
+    const size_t At = Source->find(Name.str() + "() {");
+    ASSERT_NE(At, std::string::npos);
+    StringRef Body = StringRef(*Source).substr(At).split("\n}").first;
+    EXPECT_TRUE(Body.contains("__finally"));
+    EXPECT_TRUE(Body.contains("switch (EAX_"));
+    EXPECT_FALSE(Body.contains("no recovered machine state"));
+  }
+}
+
 enum class NativeTargetRecord : uint8_t {
   FH4,
   GSWrappedCxx,

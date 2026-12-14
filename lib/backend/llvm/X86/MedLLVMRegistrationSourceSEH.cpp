@@ -55,6 +55,7 @@
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/ValueMapper.h"
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -473,6 +474,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     std::vector<llvm::BasicBlock *> Body;
     llvm::BasicBlock *BodyEntry = nullptr;
     std::vector<int> BodyCalls;
+    std::optional<uint32_t> NormalResult;
     /// `__except`: the handler, and the filter's blocks that go.
     llvm::BasicBlock *Handler = nullptr;
     std::vector<llvm::BasicBlock *> FilterBlocks;
@@ -530,6 +532,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
         return Level == To || (Level < 0 && To < 0);
       };
       std::set<int> Exits;
+      bool AllKnown = true;
       for (const int Id : Body) {
         const MedBlock &Block = *ById.at(Id);
         const BlockPlan &Plan = *PlanOf(Id);
@@ -546,10 +549,31 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
         for (const int Pred : Block.Preds)
           if (!Body.count(Pred) || Id == RootId)
             return false;
-        for (const MedOp &Op : Block.Ops)
-          if (Op.Opcode == NdOp::RETURN && !Facts.FinallyReturns.count(Op.Addr))
+        // An ordinary call leaves EAX at the continuation. Keep a
+        // result only if all returning paths agree on a scalar word.
+        for (const MedOp &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::RETURN)
+            continue;
+          if (!Facts.FinallyReturns.count(Op.Addr))
             return false;
+          if (Op.Dead || Op.NumInputs != 1) {
+            AllKnown = false;
+            continue;
+          }
+          const MedVar &V = Op.Inputs[0];
+          if (!V.isConst() || V.Size != sizeof(uint32_t) ||
+              V.ConstVal > UINT32_MAX || V.AddressOwnerVA != InvalidVA ||
+              (V.Provenance != ConstantAddressProvenance::Scalar &&
+               !(V.ConstVal == 0 &&
+                 V.Provenance == ConstantAddressProvenance::Unknown)) ||
+              (R.NormalResult && *R.NormalResult != V.ConstVal))
+            AllKnown = false;
+          else
+            R.NormalResult = static_cast<uint32_t>(V.ConstVal);
+        }
       }
+      if (!AllKnown)
+        R.NormalResult.reset();
       R.Body = LLVMBlocksOf(Body);
       R.BodyEntry = Mapped.at(RootId);
       if (!llvm::pred_empty(R.BodyEntry) ||
@@ -904,6 +928,11 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       llvm::BasicBlock *After = Site->splitBasicBlock(
           Call->getNextNode(), Site->getName() + ".finally.after");
       LevelOfBlock[After] = Plan.After;
+      // Keep the stores in After. The exceptional copy and a local
+      // unwind have no ordinary call result.
+      if (R.NormalResult && Call->getType()->isIntegerTy(32))
+        Call->replaceAllUsesWith(
+            llvm::ConstantInt::get(Call->getType(), *R.NormalResult));
       ReplaceCall(*Call, CopyBody(R, After, Plan.After, ".normal"));
     }
   for (const auto &[Id, Plan] : Plans) {
