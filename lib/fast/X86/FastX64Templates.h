@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Shared x86 scalar lifts and worker-local x64 direct transfers.
+/// Shared x86 and x64 scalar lifts and direct transfers.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -64,6 +64,7 @@ public:
     std::atomic<State> Status = Empty;
     uint16_t Size = 0;
     Displacement Field;
+    std::atomic<uint8_t> Candidate{0};
     std::vector<WalkOp> Ops;
 
     bool matches(uint64_t Word, const uint8_t *Code, size_t Available,
@@ -110,12 +111,12 @@ public:
     explicit Storage(bool Wide)
         : IndexBits(Wide ? limits::kX64TemplateIndexBits
                          : limits::kX86TemplateIndexBits),
-          Entries(std::make_unique<Entry[]>((size_t{1} << IndexBits) *
-                                                limits::kX64TemplateWays +
-                                            X64ControlSlots)),
-          Controls(Entries.get() +
-                   (size_t{1} << IndexBits) * limits::kX64TemplateWays),
-          Wide(Wide) {}
+          Entries(std::make_unique<Entry[]>(scalarCount() + X64ControlSlots)),
+          Controls(Entries.get() + scalarCount()), Wide(Wide) {}
+
+    size_t scalarCount() const {
+      return (size_t{1} << IndexBits) * limits::kX64TemplateWays;
+    }
 
     const unsigned IndexBits;
     std::unique_ptr<Entry[]> Entries;
@@ -350,14 +351,26 @@ public:
     for (const WalkOp &Op : Ops)
       if (Op.Inputs.More || Op.Addr != DI.Addr || Op.Output.Size > 8)
         return;
+    // A one-off immediate can otherwise occupy an immutable slot for
+    // the entire read. Wait for a repeated tag before copying the lift.
+    // Races and tag collisions affect only admission. Readers still check
+    // the complete encoding against the published mask.
+    const uint64_t Mask = UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
+    const uint64_t Bytes = Word & Mask;
+    const uint8_t Hash = (Bytes * 0x9e3779b97f4a7c15ULL) >> 56;
+    const uint8_t Tag = Hash ? Hash : 1;
+    if (Slot.Candidate.load(std::memory_order_relaxed) != Tag) {
+      Slot.Candidate.store(Tag, std::memory_order_relaxed);
+      return;
+    }
     // The decoder may have raced another worker for this empty slot.
     // The loser already has its own lift and needs nothing from the winner.
     Entry::State Expected = Entry::Empty;
     if (!Slot.Status.compare_exchange_strong(Expected, Entry::Filling,
                                              std::memory_order_relaxed))
       return;
-    Slot.Mask = UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
-    Slot.Bytes = Word & Slot.Mask;
+    Slot.Mask = Mask;
+    Slot.Bytes = Bytes;
     Slot.Size = DI.Size;
     Slot.Field = Field;
     Slot.Ops.assign(Ops.begin(), Ops.end());

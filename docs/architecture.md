@@ -17448,9 +17448,12 @@ functions before consulting that answer. Unlisted targets and bounded
 requests keep their local lookup and dependency tracking.
 
 An unbudgeted x86 or x64 read shares a table of integer fallthroughs between
-workers and passes on that image. Each bucket offers two slots. A worker
-can claim an empty slot after validating its lift, then publishes the
-completed copy. Published slots stay immutable until all workers join.
+workers and passes on that image. Each bucket offers four slots. A worker
+records a small tag for a candidate in an empty slot. A repeated tag
+allows a validated lift to claim the slot. One-off immediates rarely
+occupy a permanent slot. A race or a tag collision can change which lift
+wins. Every hit still checks the full masked encoding. Published lifts
+stay immutable until all workers join.
 A concurrent reader of a slot still being filled can try the next slot
 or decode locally. A standalone explorer keeps its own table. Bounded
 foreground requests do not allocate one.
@@ -17458,24 +17461,23 @@ foreground requests do not allocate one.
 An exact hit in a shared table can refer directly to the stored operations.
 Each instruction keeps its own address and independent liveness bits. The
 walk keeps the table alive, and LowIR replay restores the occurrence PC.
-A changed displacement or an instruction-pointer-relative operand needs
-a private copy. The register stack pass edits only owned operations since
+The evaluator binds displacements and instruction-pointer-relative operands
+at each use. The register stack pass edits only owned operations since
 shared scalar templates never name stack registers.
 
 `X64Templates` compares up to eight bytes, including immediates. The 32-bit
-reader uses a smaller table and requires an exact encoding. Bytes 0x40
-through 0x4f are single-byte INC and DEC opcodes in this mode. A complete
+reader uses a smaller table. Bytes 0x40 through 0x4f are single-byte
+INC and DEC opcodes in this mode. A complete
 encoding of six bytes or more can refer to the instruction pointer, so the
 worker checks decoded memory operands before keeping an exact match.
 
-On x64, moves, extending loads, LEA, comparisons and register arithmetic
+On x86 and x64, moves, extending loads, LEA, comparisons and register arithmetic
 can share a lift across different nonzero displacements. All bytes before
 the displacement must match, including any REX prefix and SIB byte.
 Arithmetic that updates memory can form its address twice and needs
-an exact match. The original lift must add
-the signed displacement to the address temporary. For RIP-relative forms
-it must also copy the end address of the instruction. A hit updates those
-operands and the address on every operation in the new copy. A zero
+an exact match. The original lift must add the signed displacement to
+the address temporary. For RIP-relative forms it must also copy the end
+address of the instruction. A hit binds those operands and the current PC. A zero
 displacement can omit the addition and needs its own lift. The decoder
 also handles EIP-relative operands, relocations, operations with out-of-line
 inputs and short buffers.
