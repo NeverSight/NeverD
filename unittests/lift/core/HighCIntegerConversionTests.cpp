@@ -1363,4 +1363,63 @@ TEST(HighCIntegerConversion, AnIntegerOperatorReadsAFloatingValuesBits) {
   }
 }
 
+TEST(HighCIntegerConversion, ASignedDivisionsLiteralIsTheNumberItHolds) {
+  // A recovered x / -7 and x % 10 of a signed x: the literal prints as the
+  // signed number its word holds, not as a cast of 0xFFFFFFF9.
+  for (const uint16_t Bytes : {uint16_t(4), uint16_t(8)}) {
+    SCOPED_TRACE(Bytes);
+    const TypeRef Signed = integer(Bytes, true);
+    const uint64_t MinusSeven = Bytes == 8 ? ~uint64_t(6) : 0xFFFFFFF9ull;
+    const auto Literal = [&](uint64_t N) {
+      return typed(
+          HighExpr::makeConst(N, Bytes, ConstantAddressProvenance::Scalar),
+          integer(Bytes, false));
+    };
+    const auto Dividend = [&] {
+      return Bytes == 8 ? typed(input(), Signed) : lowPart(input(), Signed);
+    };
+    std::vector<HighFunc> Functions;
+    const std::pair<const char *, ExprPtr> Cases[] = {
+        {"negated_quotient",
+         op(NdOp::INT_SDIV, Dividend(), Literal(MinusSeven), Signed)},
+        {"tenth_remainder",
+         op(NdOp::INT_SREM, Dividend(), Literal(10), Signed)},
+    };
+    for (const auto &[Name, Value] : Cases) {
+      HighFunc F =
+          function(Name, integer(8, false),
+                   {result(extend(NdOp::INT_SEXT, Value, integer(8, false)))});
+      F.Entry = 0x1000 + 0x100 * Functions.size();
+      Functions.push_back(std::move(F));
+    }
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    ASSERT_TRUE(HighCEmitter().emit(Functions, Out, Options));
+    Out.flush();
+    EXPECT_NE(Source.find(" / -7"), std::string::npos) << Source;
+    EXPECT_NE(Source.find(" % 10"), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("FFF9"), std::string::npos) << Source;
+    const std::string S = Bytes == 8 ? "int64_t" : "int32_t";
+    compileAndRun(
+        Source +
+        "\nint main(void) {\n"
+        "  static const long long xs[] = {0, 1, -1, 6, -6, 7, -7, 13,\n"
+        "      -13, 2147483647LL, -2147483647LL - 1,\n"
+        "      9223372036854775807LL, -9223372036854775807LL - 1};\n"
+        "  for (unsigned i = 0; i < sizeof xs / sizeof xs[0]; ++i) {\n"
+        "    const " +
+        S + " x = (" + S +
+        ")xs[i];\n"
+        "    if (negated_quotient((uint64_t)xs[i]) != (uint64_t)(int64_t)(x / "
+        "-7))\n"
+        "      return 1;\n"
+        "    if (tenth_remainder((uint64_t)xs[i]) != (uint64_t)(int64_t)(x % "
+        "10))\n"
+        "      return 2;\n"
+        "  }\n  return 0;\n}\n");
+  }
+}
+
 } // namespace
