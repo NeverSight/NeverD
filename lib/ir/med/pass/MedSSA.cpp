@@ -559,6 +559,73 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
            V.Size == TRI.PointerSize;
   };
 
+  // ARM and AArch64 termination handlers are separate functions that read
+  // this one's callee-saved registers, which the unwinder restores to their
+  // values where the exception struck, and so are filter callbacks, for which
+  // `__C_specific_handler` restores them from the dispatcher's context. Track
+  // each full-width callee-saved register through the blocks of every finally
+  // and filter scope; a callback of several scopes needs one value for all of
+  // them.
+  const bool ARMTableSEH =
+      (TargetArch == Arch::ARM || TargetArch == Arch::AArch64) &&
+      Low.ExceptionMetadata && Low.ExceptionMetadata->SEH;
+  // A guarded range's part of one block.
+  struct ProtectedPart {
+    int Block = -1;
+    ExceptionAddressRange Range;
+    bool Filter = false;
+  };
+  std::map<va_t, std::vector<ProtectedPart>> SEHFuncletProtected;
+  std::set<int> SEHFuncletTrackedIds;
+  std::optional<int64_t> SEHFuncletFrame;
+  if (ARMTableSEH) {
+    const ExceptionFunction &EH = *Low.ExceptionMetadata;
+    std::set<va_t> Refused;
+    std::map<va_t, SEHScopeKind> Roles;
+    for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
+      if ((Scope.Kind != SEHScopeKind::Finally &&
+           Scope.Kind != SEHScopeKind::Filter) ||
+          !Scope.FilterOrFinallyVA || EH.ownsCode(Scope.FilterOrFinallyVA))
+        continue;
+      const va_t Funclet = Scope.FilterOrFinallyVA;
+      // One callback of both kinds is no contract the runtime keeps.
+      if (const auto [Role, New] = Roles.emplace(Funclet, Scope.Kind);
+          !New && Role->second != Scope.Kind) {
+        Refused.insert(Funclet);
+        continue;
+      }
+      const auto Range = getSemanticSEHGuardedRange(Scope, TargetArch, EH);
+      if (Scope.ParseStatus != ExceptionParseStatus::Complete || !Range) {
+        Refused.insert(Funclet);
+        continue;
+      }
+      auto &Parts = SEHFuncletProtected[Funclet];
+      const size_t Before = Parts.size();
+      for (int B = 0; B < N; ++B)
+        if (Func.Blocks[B].StartAddr < Range->End &&
+            Func.Blocks[B].EndAddr > Range->Begin)
+          Parts.push_back({B, *Range, Scope.Kind == SEHScopeKind::Filter});
+      if (Parts.size() == Before)
+        Refused.insert(Funclet);
+    }
+    for (va_t Funclet : Refused)
+      SEHFuncletProtected.erase(Funclet);
+    // AArch64 also passes the handler the establisher frame, the stack
+    // pointer the prologue leaves for the body. Where the protected ranges
+    // run on exactly that stack pointer, it is their stack pointer.
+    if (TargetArch == Arch::AArch64 && !SEHFuncletProtected.empty())
+      if (const auto Frame = coff_loader::decodeARM64UnwindFrame(EH))
+        SEHFuncletFrame = -static_cast<int64_t>(Frame->StackBytes);
+    if (!SEHFuncletProtected.empty())
+      for (const auto &[Id, V] : RegVarOfId)
+        if (V.Size == TRI.PointerSize &&
+            (TRI.isStackPointer(V.RegOff)
+                 ? SEHFuncletFrame && IsFullStackPointer(V)
+                 : TRI.isCalleeSaveReg(V.RegOff) ||
+                       V.RegOff == TRI.FramePointer))
+          SEHFuncletTrackedIds.insert(Id);
+  }
+
   // Step 0: Insert implicit definitions for live-in variables in the entry
   // block.  A variable is live-in to the function when some path from entry
   // uses it before any definition — exactly the values the caller supplies.
@@ -644,6 +711,23 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         Kill.insert(Clobbered.begin(), Clobbered.end());
       }
     }
+
+    // An ARM64 filter can read the parent's X29 even when there is no
+    // instruction reading it after an earlier except arm rejoins. Keep
+    // that use live through the join so the normal and unwound versions
+    // both reach the frame proof. A local write still needs its own proof.
+    if (TargetArch == Arch::AArch64 && !SEHFuncletProtected.empty())
+      for (int Id : SEHFuncletTrackedIds) {
+        const MedVar &V = RegVarOfId.at(Id);
+        if (V.RegOff != TRI.FramePointer)
+          continue;
+        for (const auto &[Funclet, Parts] : SEHFuncletProtected)
+          for (const ProtectedPart &Part : Parts)
+            if (Part.Filter && !VarKill[Part.Block].count(Id)) {
+              UEVar[Part.Block].insert(Id);
+              VarOfId.emplace(Id, V);
+            }
+      }
 
     // Each live-in fact crosses a predecessor edge only once. The transfer
     // UEVar[B] union (LiveOut[B] - VarKill[B]) distributes over individual
@@ -831,9 +915,6 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // resumes an except handler with the protected frame's SP as well: the SP
     // live throughout the protected range, where no protected operation
     // moves it.
-    const bool ARMTableSEH =
-        (TargetArch == Arch::ARM || TargetArch == Arch::AArch64) &&
-        Low.ExceptionMetadata && Low.ExceptionMetadata->SEH;
     if (ARMTableSEH)
       for (int Root : Roots) {
         // A block only a termination handler's local unwind enters resumes
@@ -1245,71 +1326,6 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     }
   }
 
-  // ARM and AArch64 termination handlers are separate functions that read
-  // this one's callee-saved registers, which the unwinder restores to their
-  // values where the exception struck, and so are filter callbacks, for which
-  // `__C_specific_handler` restores them from the dispatcher's context. Track
-  // each full-width callee-saved register through the blocks of every finally
-  // and filter scope; a callback of several scopes needs one value for all of
-  // them.
-  const bool ARMSEHFunclets =
-      (TargetArch == Arch::ARM || TargetArch == Arch::AArch64) &&
-      Low.ExceptionMetadata && Low.ExceptionMetadata->SEH;
-  // A guarded range's part of one block.
-  struct ProtectedPart {
-    int Block = -1;
-    ExceptionAddressRange Range;
-  };
-  std::map<va_t, std::vector<ProtectedPart>> SEHFuncletProtected;
-  std::set<int> SEHFuncletTrackedIds;
-  std::optional<int64_t> SEHFuncletFrame;
-  if (ARMSEHFunclets) {
-    const ExceptionFunction &EH = *Low.ExceptionMetadata;
-    std::set<va_t> Refused;
-    std::map<va_t, SEHScopeKind> Roles;
-    for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
-      if ((Scope.Kind != SEHScopeKind::Finally &&
-           Scope.Kind != SEHScopeKind::Filter) ||
-          !Scope.FilterOrFinallyVA || EH.ownsCode(Scope.FilterOrFinallyVA))
-        continue;
-      const va_t Funclet = Scope.FilterOrFinallyVA;
-      // One callback of both kinds is no contract the runtime keeps.
-      if (const auto [Role, New] = Roles.emplace(Funclet, Scope.Kind);
-          !New && Role->second != Scope.Kind) {
-        Refused.insert(Funclet);
-        continue;
-      }
-      const auto Range = getSemanticSEHGuardedRange(Scope, TargetArch, EH);
-      if (Scope.ParseStatus != ExceptionParseStatus::Complete || !Range) {
-        Refused.insert(Funclet);
-        continue;
-      }
-      auto &Parts = SEHFuncletProtected[Funclet];
-      const size_t Before = Parts.size();
-      for (int B = 0; B < N; ++B)
-        if (Func.Blocks[B].StartAddr < Range->End &&
-            Func.Blocks[B].EndAddr > Range->Begin)
-          Parts.push_back({B, *Range});
-      if (Parts.size() == Before)
-        Refused.insert(Funclet);
-    }
-    for (va_t Funclet : Refused)
-      SEHFuncletProtected.erase(Funclet);
-    // AArch64 also passes the handler the establisher frame, the stack
-    // pointer the prologue leaves for the body. Where the protected ranges
-    // run on exactly that stack pointer, it is their stack pointer.
-    if (TargetArch == Arch::AArch64 && !SEHFuncletProtected.empty())
-      if (const auto Frame = coff_loader::decodeARM64UnwindFrame(EH))
-        SEHFuncletFrame = -static_cast<int64_t>(Frame->StackBytes);
-    if (!SEHFuncletProtected.empty())
-      for (const auto &[Id, V] : RegVarOfId)
-        if (V.Size == TRI.PointerSize &&
-            (TRI.isStackPointer(V.RegOff)
-                 ? SEHFuncletFrame && IsFullStackPointer(V)
-                 : TRI.isCalleeSaveReg(V.RegOff) ||
-                       V.RegOff == TRI.FramePointer))
-          SEHFuncletTrackedIds.insert(Id);
-  }
   std::set<int> SEHFuncletBlocks;
   for (const auto &[Funclet, Parts] : SEHFuncletProtected)
     for (const ProtectedPart &Part : Parts)
