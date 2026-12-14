@@ -1061,6 +1061,103 @@ TEST(MedSourceStackAccesses, Win32ReusesThePushSlotOutsideItsSaveLifetime) {
   }
 }
 
+TEST(MedSourceStackAccesses, Win32PairedCpuQueriesNeedTwoDeadRestores) {
+  enum class Use {
+    Private,
+    Result,
+    Intervening,
+    LaterRead,
+    Overwrite,
+    Call,
+    Partial,
+    Handler,
+    Opaque,
+    MissingOutput,
+    Escape
+  };
+  for (Use Case : {Use::Private, Use::Result, Use::Intervening, Use::LaterRead,
+                   Use::Overwrite, Use::Call, Use::Partial, Use::Handler,
+                   Use::Opaque, Use::MissingOutput, Use::Escape}) {
+    SCOPED_TRACE(static_cast<int>(Case));
+    auto F = pushedRbx(CallingConv::CDECL);
+    F.FrameSize = 4;
+    F.Blocks.resize(2);
+    F.Blocks.front().Ops.resize(3);
+    F.Blocks.front().Succs = {1};
+    auto &Body = F.Blocks.back();
+    Body.Id = 1;
+    Body.StartAddr = F.Entry + 0x10;
+    Body.Preds = {0};
+    auto &Ops = Body.Ops;
+    auto X86 = [](MedVar V) {
+      V.TheArch = Arch::X86;
+      V.Size = 4;
+      return V;
+    };
+    for (auto &Seed : F.Blocks.front().Ops) {
+      Seed.Output = X86(Seed.Output);
+      Seed.Inputs[0] = X86(Seed.Inputs[0]);
+    }
+    const auto Word = MedVar::makeConst(4, 4);
+    const auto Leaf = MedVar::makeConst(0, 4);
+    const auto Cpu = MedVar::makeConst(uint64_t(Intrinsic::Cpuid), 2);
+    const auto PushQueryPop = [&](int I, MedVar Saved) {
+      const auto Top = X86(sp(2 * I + 1));
+      const auto Result = X86(temp(10 + I));
+      const auto PC = Body.StartAddr + 8 * I;
+      Ops.push_back(op(NdOp::INT_SUB, Top, {X86(sp(2 * I)), Word}));
+      Ops.back().Addr = PC;
+      Ops.push_back(op(NdOp::STORE, none(), {Top, Saved}));
+      Ops.back().Addr = PC;
+      auto Query = op(NdOp::INTRINSIC, X86(temp(20 + I)), {Cpu, Leaf, Leaf});
+      Query.Addr = PC + 1;
+      for (unsigned J = 0; J < intrinsicOutputCount(Intrinsic::Cpuid); ++J)
+        Query.IntrinsicOutputs.push_back(X86(temp(30 + 10 * I + J)));
+      Ops.push_back(Query);
+      Ops.push_back(op(NdOp::LOAD, Result, {Top}));
+      Ops.back().Addr = PC + 3;
+      Ops.push_back(op(NdOp::COPY, X86(rbx(I + 1)), {Result}));
+      Ops.back().Addr = PC + 3;
+      Ops.push_back(op(NdOp::INT_ADD, X86(sp(2 * I + 2)), {Top, Word}));
+      Ops.back().Addr = PC + 3;
+      return Result;
+    };
+    const MedVar A = PushQueryPop(0, X86(rbx(0)));
+    const MedVar B = PushQueryPop(1, A);
+    MedVar Out = Leaf;
+    if (Case == Use::Intervening)
+      Out = A;
+    if (Case == Use::Result)
+      Out = B;
+    if (Case == Use::Escape)
+      Out = X86(sp(1));
+    if (Case == Use::Handler)
+      F.RegistrationStates.emplace();
+    if (Case == Use::MissingOutput)
+      Ops[2].IntrinsicOutputs.pop_back();
+    if (Case == Use::Opaque)
+      Ops[8].Inputs[0] = MedVar::makeConst(uint64_t(Intrinsic::Popf), 2);
+    if (Case == Use::Call)
+      Ops.push_back(op(NdOp::CALL, none(), {MedVar::makeConst(0x3410, 4)}));
+    if (Case == Use::LaterRead || Case == Use::Overwrite ||
+        Case == Use::Partial) {
+      if (Case != Use::LaterRead)
+        Ops.push_back(op(
+            NdOp::STORE, none(),
+            {X86(sp(3)), MedVar::makeConst(1, Case == Use::Partial ? 1 : 4)}));
+      Out = X86(temp(15));
+      Ops.push_back(op(NdOp::LOAD, Out, {X86(sp(3))}));
+    }
+    Ops.push_back(op(NdOp::RETURN, none(), {Out}));
+    markCalleeSavePrologueSaves(F, Arch::X86, BinaryFormat::COFF);
+    const bool Unobserved = Case == Use::Private || Case == Use::Overwrite;
+    EXPECT_EQ(Ops[1].PrologueSave, Unobserved);
+    EXPECT_EQ(Ops[7].PrologueSave, Unobserved);
+    EXPECT_FALSE(Ops[2].PrologueSave);
+    EXPECT_FALSE(Ops[8].PrologueSave);
+  }
+}
+
 TEST(MedSourceStackAccesses, ChangedStoresLoseTheirOldPrologueProof) {
   MedFunc Func = pushedRbx();
   markSourceStackAccesses(Func, Arch::X64, BinaryFormat::ELF);

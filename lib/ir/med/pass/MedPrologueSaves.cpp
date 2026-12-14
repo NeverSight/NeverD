@@ -28,6 +28,7 @@
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X87ControlWord.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -413,8 +414,8 @@ struct FrameObserver {
 
 /// The frame addresses that uses outside the direct save/restore proof may
 /// reach a callee-save slot through: one a call or intrinsic receives, one a
-/// computed access reads through, or one stored outside the frame. Such an
-/// address reaches the object it points into and no other object of the
+/// computed access reads through, or one returned or stored outside the frame.
+/// Such an address reaches the object it points into and no other object of the
 /// frame. An address no entry offset places, typically a pointer a loop steps
 /// through a local array, is left out: only an address placed in a slot
 /// exposes it. There is no answer when the work budget runs out.
@@ -451,6 +452,7 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
       switch (Op.Opcode) {
       case NdOp::CALL:
       case NdOp::INDIR_CALL:
+      case NdOp::RETURN:
       case NdOp::INTRINSIC:
         for (unsigned I = 0; I < Op.NumInputs; ++I)
           if (Derived(Op.Inputs[I]))
@@ -731,6 +733,118 @@ void markKernelFailureSaves(MedFunc &Func, const BinaryImage &Image,
   }
 }
 
+std::optional<size_t> stackOpPosition(const MedBlock &Block, const MedOp *Op) {
+  const std::less<const MedOp *> Before;
+  if (Block.Ops.empty() || Before(Op, Block.Ops.data()) ||
+      !Before(Op, Block.Ops.data() + Block.Ops.size()))
+    return std::nullopt;
+  return static_cast<size_t>(Op - Block.Ops.data());
+}
+
+/// Two CPUIDs can each save EBX on top of a scratch word. The first
+/// restore supplies the second save. Accept them together only if neither
+/// restored value has another user and every other read has its own writer.
+const FrameAccess *pairedCpuSaves(const MedFunc &Func, const FrameAccess &Save,
+                                  llvm::ArrayRef<FrameAccess> Loads,
+                                  llvm::ArrayRef<FrameAccess> Stores,
+                                  const ValueReads &Reads,
+                                  const TargetRegInfo &TRI, size_t &Budget) {
+  if (!Budget || Save.Size != TRI.PointerSize ||
+      Save.Op->Inputs[1].RegOff != x86reg::RBX)
+    return nullptr;
+  const auto Block = llvm::find_if(Func.Blocks, [&](const MedBlock &B) {
+    return stackOpPosition(B, Save.Op).has_value();
+  });
+  if (Block == Func.Blocks.end() || Block == Func.Blocks.begin())
+    return nullptr;
+  const auto &Ops = Block->Ops;
+  const auto Restore = [&](const FrameAccess &Push) -> const MedOp * {
+    const auto At = stackOpPosition(*Block, Push.Op);
+    if (!At || !*At || *At + 1 >= Ops.size())
+      return nullptr;
+    const auto &Alloc = Ops[*At - 1];
+    if (Alloc.Opcode != NdOp::INT_SUB || Alloc.NumInputs != 2 ||
+        Alloc.Addr != Push.Op->Addr || Alloc.Output != Push.Op->Inputs[0] ||
+        Alloc.Output.Kind != MedVar::Reg ||
+        Alloc.Output.RegOff != TRI.StackPointer || !Alloc.Inputs[1].isConst() ||
+        Alloc.Inputs[1].ConstVal != Save.Size)
+      return nullptr;
+    const auto &Query = Ops[*At + 1];
+    if (Query.Opcode != NdOp::INTRINSIC || Query.NumInputs != 3 ||
+        !Query.Inputs[0].isConst() || Query.Inputs[0].Size != 2 ||
+        Query.Inputs[0].ConstVal != uint64_t(Intrinsic::Cpuid) ||
+        Query.Inputs[1].Size != Save.Size ||
+        Query.Inputs[2].Size != Save.Size || Query.Output.Size != Save.Size ||
+        llvm::any_of(Query.IntrinsicOutputs,
+                     [&](const MedVar &V) { return V.Size != Save.Size; }) ||
+        Query.IntrinsicOutputs.size() !=
+            intrinsicOutputCount(Intrinsic::Cpuid) ||
+        Query.MemoryOrdering != NdMemoryOrdering::None ||
+        Query.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return nullptr;
+    for (size_t I = *At + 2; I < Ops.size() && Budget; ++I) {
+      --Budget;
+      const MedOp &Op = Ops[I];
+      if (Op.Opcode == NdOp::COPY)
+        continue;
+      if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+          Op.Output.Kind == MedVar::Temp && Op.Output.Size == Save.Size &&
+          Op.Inputs[0] == Alloc.Output &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        return &Op;
+      break;
+    }
+    return nullptr;
+  };
+  const MedOp *First = Restore(Save);
+  if (!First)
+    return nullptr;
+  const auto Again = llvm::find_if(Stores, [&](const FrameAccess &S) {
+    return S.Offset == Save.Offset && S.Size == Save.Size &&
+           S.Op->Inputs[1] == First->Output;
+  });
+  if (Again == Stores.end())
+    return nullptr;
+  const MedOp *Second = Restore(*Again);
+  if (!Second ||
+      stackOpPosition(*Block, Again->Op) <= stackOpPosition(*Block, First) ||
+      !Reads.onlyDeadCopiesAndExtensions(First->Output, Budget, Again->Op) ||
+      !Reads.onlyDeadCopiesAndExtensions(Second->Output, Budget))
+    return nullptr;
+  // POP leaves the original bytes in memory. An ordinary read, even
+  // in a successor, needs an independent, complete overwrite in its
+  // own block. Literal stores cannot become register saves themselves.
+  llvm::DenseSet<const MedOp *> OtherReads, Writes;
+  for (const FrameAccess &Read : Loads)
+    if (Read.Op != First && Read.Op != Second &&
+        Read.overlaps(Save.Offset, Save.Offset + Save.Size))
+      OtherReads.insert(Read.Op);
+  for (const FrameAccess &Write : Stores)
+    if (Write.Offset == Save.Offset && Write.Size == Save.Size &&
+        !Write.Op->PrologueSave && !Write.Op->Dead &&
+        Write.Op->Inputs[1].isConst())
+      Writes.insert(Write.Op);
+  for (const MedBlock &B : Func.Blocks) {
+    bool Overwritten = false;
+    for (const MedOp &Op : B.Ops) {
+      if (!Budget)
+        return nullptr;
+      --Budget;
+      if (&B != &Func.Blocks.front() &&
+          (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL))
+        return nullptr;
+      if (&Op == Save.Op || &Op == Again->Op)
+        Overwritten = false;
+      if (Writes.contains(&Op))
+        Overwritten = true;
+      if (!Overwritten && OtherReads.contains(&Op))
+        return nullptr;
+    }
+  }
+  return &*Again;
+}
+
 void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                       StackEntryKind Entry, llvm::ArrayRef<FrameAccess> Loads,
                       llvm::ArrayRef<FrameAccess> Stores,
@@ -761,19 +875,11 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                !Block.ExceptionalSuccs.empty();
       }))
     EntryBlock = &Func.Blocks.front();
-  const auto Position = [](const MedBlock &Block,
-                           const MedOp *Op) -> std::optional<size_t> {
-    const std::less<const MedOp *> Before;
-    if (Block.Ops.empty() || Before(Op, Block.Ops.data()) ||
-        !Before(Op, Block.Ops.data() + Block.Ops.size()))
-      return std::nullopt;
-    return static_cast<size_t>(Op - Block.Ops.data());
-  };
   const auto EntryPosition = [&](const MedOp *Op) {
-    return EntryBlock ? Position(*EntryBlock, Op) : std::nullopt;
+    return EntryBlock ? stackOpPosition(*EntryBlock, Op) : std::nullopt;
   };
   const auto IsPush = [&](const MedBlock &Block, const FrameAccess &Save) {
-    const auto At = Position(Block, Save.Op);
+    const auto At = stackOpPosition(Block, Save.Op);
     if (!At || !*At || Save.Size != TRI.PointerSize)
       return false;
     const MedOp &Alloc = Block.Ops[*At - 1];
@@ -842,8 +948,21 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       return !EntryBlock ||
              SaveAt.has_value() == EntryPosition(Other.Op).has_value();
     });
-    if (Conflict)
+    if (Conflict) {
+      if (Architecture == Arch::X86 && Format == BinaryFormat::COFF &&
+          EntryBlock && Entry == StackEntryKind::Call && !Root &&
+          !Func.AnalysisOnly && !Func.RegistrationStates &&
+          !Func.ExceptionMetadata && !PureSaves) {
+        if (const auto *Again = pairedCpuSaves(Func, Save, Loads, Stores, Reads,
+                                               TRI, ReadBudget)) {
+          Saves.push_back({&Save, Saved, {}});
+          // Both refer to the same bytes, so the frame observers below
+          // must either accept both stores or reject both.
+          Saves.push_back({Again, Saved, {}});
+        }
+      }
       continue;
+    }
     bool LocalReturn = false;
     if (Reused) {
       if (Architecture != Arch::X86 || Format != BinaryFormat::COFF ||
