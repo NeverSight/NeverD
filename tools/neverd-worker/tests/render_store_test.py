@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import time
@@ -23,7 +24,7 @@ from source_cache_test import A, B, C, ok, source
 from transport_test import BASE, Client
 
 NAME = "summaries-ready-render-store-source-cache.bin"
-COMPLETE_RECORD = 32 + len("complete")
+RECORD_HEADER = struct.Struct("<4sIQQII")
 
 
 def session(clients, executable, binary, store="write", **extra):
@@ -52,6 +53,20 @@ def files(binary):
     return sorted((Path(str(binary) + ".neverd") / "local" / "render-ahead").rglob("*.ndrs"))
 
 
+def store_records(data):
+    assert data.startswith(b"NDRS1\n")
+    offset = len(b"NDRS1\n")
+    records = []
+    while offset < len(data):
+        magic, key_size, size, _, _, _ = RECORD_HEADER.unpack_from(data, offset)
+        assert magic == b"NDRR", (offset, magic)
+        key = offset + RECORD_HEADER.size
+        records.append((offset, data[key:key + key_size], size))
+        offset = key + key_size + size
+    assert offset == len(data), (offset, len(data))
+    return records
+
+
 def end(*clients):
     for client in clients:
         client.close()
@@ -63,6 +78,24 @@ def asks_engine_first(client):
     view = source(client, A, representation="c")
     assert view["fixture_pages"] == 1, view
     assert view["fixture_prepares"] == 1, view
+
+
+def check_interrupted_store(clients, executable, binary, total):
+    # Cut inside the last function, before the completion record and its
+    # optional warm-page cursor. Only that function should need rendering.
+    path, = files(binary)
+    records = store_records(path.read_bytes())
+    completion, key, _ = records[-1]
+    assert key == b"complete" and records[-2][2] > 10, records[-2:]
+    with path.open("r+b") as store:
+        store.truncate(completion - 10)
+    owner, resumed = session(clients, executable, binary)
+    source(resumed, A)
+    assert render_ahead(resumed, lambda s: s and s["hits"] == 1)
+    state = render_ahead(resumed, done)
+    assert state["rendered"] == 1 and state["kept"] == total + 1, state
+    assert len(files(binary)) == 2
+    end(resumed, owner)
 
 
 def check_opening_preparation(clients, executable, root):
@@ -81,7 +114,7 @@ def check_opening_preparation(clients, executable, root):
     binary = root / ("costly-warm-page-" + NAME)
     binary.write_bytes(b"render store fixture")
     owner, writer = session(clients, executable, binary)
-    render_ahead(writer, done)
+    total = render_ahead(writer, done)["total"]
     end(writer, owner)
 
     with Client(executable) as opener:
@@ -148,6 +181,8 @@ def check_opening_preparation(clients, executable, root):
             opened = ok(reader, "open", {"path": str(binary), "read_only": True,
                                         "analysis": True, "initial_render_snapshot": True})
             assert "initial_render_snapshot" not in opened
+
+    check_interrupted_store(clients, executable, binary, total)
 
 
 def run_kept_edits(clients, executable, root, total):
@@ -379,19 +414,7 @@ def run(executable):
         assert [path.stat().st_size for path in files(cut)] == [size]
         end(over, owner)
 
-        # A session that ended part of the way through a record, past the mark
-        # of a whole job: the next reads the rest at once, and renders only what
-        # that leaves out.
-        path = files(cut)[0]
-        with path.open("r+b") as store:
-            store.truncate(size - COMPLETE_RECORD - 10)
-        owner, resumed = session(clients, executable, cut)
-        view = source(resumed, A)
-        assert render_ahead(resumed, lambda s: s and s["hits"] == 1)
-        state = render_ahead(resumed, done)
-        assert state["rendered"] == 1 and state["kept"] == total + 1, state
-        assert len(files(cut)) == 2
-        end(resumed, owner)
+        check_interrupted_store(clients, executable, cut, total)
 
         # A job that reached its last function says where its records lie, so a
         # later session reads no record to find the next.
@@ -406,9 +429,7 @@ def run(executable):
         assert index.exists(), index
         whole, listed = path.read_bytes(), index.read_bytes()
         # The second record's header no longer reads: only the index gets past it.
-        first_key = 32 + int.from_bytes(whole[10:14], "little")
-        first_end = 6 + first_key + int.from_bytes(whole[14:22], "little")
-        assert whole[first_end:first_end + 4] == b"NDRR", whole[:64]
+        first_end = store_records(whole)[1][0]
         path.write_bytes(whole[:first_end] + b"XXXX" + whole[first_end + 4:])
         owner, reader = session(clients, executable, indexed, store="read")
         state = render_ahead(reader, lambda s: s is not None)

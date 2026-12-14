@@ -9975,11 +9975,19 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(editing.analysisReplicaReady(), OpenTimeoutMs);
   }
 
+  void idleProjectRendersBeforeTheFirstSourceView_data() {
+    QTest::addColumn<bool>("costly");
+    QTest::newRow("ordinary") << false;
+    QTest::newRow("costly-preparation") << true;
+  }
+
   void idleProjectRendersBeforeTheFirstSourceView() {
+    QFETCH(bool, costly);
     QTemporaryDir directory;
+    const auto name =
+        QStringLiteral("summaries-ready-render-store-source-cache.bin");
     const auto path = writeFixture(
-        directory,
-        QStringLiteral("summaries-ready-render-store-source-cache.bin"));
+        directory, costly ? QStringLiteral("costly-warm-page-") + name : name);
     QFile image(path);
     QVERIFY(image.open(QIODevice::ReadWrite));
     QVERIFY(image.resize(
@@ -9999,7 +10007,14 @@ private slots:
     reader.read(QStringLiteral("kept_renders"), {}, this,
                 [&](const QJsonObject &payload) { kept = payload; });
     QTRY_VERIFY_WITH_TIMEOUT(kept.value("complete").toBool(), OpenTimeoutMs);
-    QVERIFY(!reader.analysisReplicaStarted());
+    // Scheduling delays can also make an ordinary page expensive. A completed
+    // store starts an idle replica only when it recorded a page to warm.
+    const auto warm = kept.value("warm_page");
+    QVERIFY(warm.isBool());
+    if (costly)
+      QVERIFY(warm.toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(reader.analysisReplicaStarted(), warm.toBool(),
+                              OpenTimeoutMs);
   }
 
   void ownerAnswersForItsPagesWhileAReplicaIsReady() {
@@ -10037,8 +10052,16 @@ private slots:
     // The owner answers from the store, and no replica starts.
     const auto given = read(reader, kept);
     QVERIFY(!given.value("etag").toString().isEmpty());
+    QCOMPARE(session.analysisOwnerReads(), quint64(1));
+    QJsonObject inventory;
+    session.read(QStringLiteral("kept_renders"), {}, this,
+                 [&](const QJsonObject &payload) { inventory = payload; });
+    QTRY_VERIFY_WITH_TIMEOUT(!inventory.isEmpty(), OpenTimeoutMs);
+    QVERIFY2(inventory.value("complete").toBool(),
+             QJsonDocument(inventory).toJson().constData());
     QTest::qWait(100);
-    QVERIFY(!session.analysisReplicaStarted());
+    QVERIFY2(!session.analysisReplicaStarted(),
+             QJsonDocument(inventory).toJson().constData());
     // A note reads nowhere, and a graph, which the owner does not answer from
     // the store, starts a replica that is ready from then on.  A graph solves
     // no summaries, whose refinement would have every view read its page whole.
