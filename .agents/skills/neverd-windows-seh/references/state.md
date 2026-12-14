@@ -3,6 +3,23 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## EH3 source save slots (2026-12-14)
+
+At `4a3506ad7a`, a complete Win32 EH3 registration can give up its
+three contiguous entry-register saves after a source try has taken over
+the frame. Keep any overlap, address exposure, forwarded value, missing
+store, protected store or incomplete lowering. Check `*EH3Saves*`.
+
+Against `8b14d85a93`, 87 of 1,536 whole-image outputs changed. There
+were 69 optimized and 213 raw groups of three in LLVM C. HighC changed
+only local numbering and declaration order. Four original PE prefix
+runs per projection under x86 emulation matched the register values and
+stack positions. The 88 ARM32 outputs and 48 required guards matched.
+This resolves 21 more of the 101 priority sites. The 67 isolated bodies
+behind the 189 Clang 23 IR failures still fail on branches from outlined
+handlers to parent labels, even though 90 of their missing save inputs
+are gone. An analysis copy is insufficient to verify those transfers.
+
 ## Nested PHI visits (2026-12-14)
 
 At `a8983de5e8`, expand repeated nested PHI inputs only when the cyclic
