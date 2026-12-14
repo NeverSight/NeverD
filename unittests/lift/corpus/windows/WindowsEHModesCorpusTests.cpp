@@ -470,6 +470,31 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyAfterFrameFill) {
   EXPECT_TRUE(Handler.contains("goto ")) << Handler.str();
 }
 
+// One arm of a finally only reads a narrow view of the incoming argument,
+// then returns the entire X0. The other arm defines its own result.
+TEST(WindowsEHModesCorpus, AArch64FinallyReturnsUnmodifiedX0) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o0/"
+      "windows-seh-tests/xcpt4-clang-cl-aarch64-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 240, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    StringRef Text(*Source);
+    for (StringRef Name : {"sub_140004A48", "sub_14000622C"}) {
+      const std::string Signature =
+          Name.str() + (LLVM ? "(uint64_t arg0," : "(int64_t arg0,");
+      const size_t At = Text.rfind(Signature);
+      ASSERT_NE(At, StringRef::npos) << Signature;
+      const StringRef Body = Text.substr(At).split("\n}\n").first;
+      ASSERT_TRUE(Body.split('\n').first.ends_with(") {"));
+      EXPECT_TRUE(Body.contains("return "));
+      EXPECT_FALSE(Body.contains("no recovered")) << Body.str();
+    }
+  }
+}
+
 // A call proved not to return ends immediately before a runtime cleanup
 // with a switch. The old fallthrough must not seed another try level.
 TEST(WindowsEHModesCorpus, RegistrationFinallyAfterTerminatingCall) {

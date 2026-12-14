@@ -3,6 +3,46 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 source returns and nested termination handlers (2026-12-14)
+
+A low-byte entry test can leave the entire X0 intact for one arm of a
+return PHI. Widen an inferred source input only after matching every
+incoming edge back to LowIR. Each uninitialized arm must trace to the
+entry without a write, a call, an exceptional edge or unknown effects.
+All eight affected source views passed the original 48 comparisons and
+432 additional ARM64 emulations with controlled callees, including
+high-bit inputs, return words and memory effects.
+
+For an unambiguously owned nested termination leaf, expose the single
+inherited nonvolatile GPR it actually reads as a standalone source
+input. Project it back into the parent using the precise register or
+the proved offset from its frame argument. A first implementation
+lost some embedded clauses. The every-finally test caught it before
+publication. Compare the standalone body and the attached code
+separately. Fifteen leaves passed 3,840 comparisons against the ARM64
+machine code. Sixty extracted HighC fragments passed 1,920 controlled
+cases across both attachment levels and both optimization settings.
+These are instruction emulations and do not exercise OS dispatch.
+
+Relative to e8687190d8, 32 of 1,536 outputs changed. All 92 changed
+bodies passed IR and object checks at O0 and O2. The 67 isolated cases
+and the 3,805-transfer suite passed again. The source changes removed
+26 optimized diagnostics. There are 2,109 open sites including six
+priority sites and 470 unresolved guards. The separate 48 required
+ARM32 guards remain in place and the 163 removed guards stayed absent.
+In 31 local groups 12,026 tests passed and 60 skipped. The rebuilt
+CLI and shared engine matched the tested binaries byte for byte.
+
+Under the stopping model, 51 sites have a direct local path, 1,022
+need a branch, 42 require exception edges, 990 lie behind a stop and
+four lack an SSA edge. Following invoke edges separately moves six of
+the branch cases to the direct group on normal return and two into
+the exception group. Controlled tests reached and avoided 426 branch
+sites. Of 500 initialization sites, 146 require a result contradicted
+by the original callee under the normal-return assumptions. Keep those
+conditions until the generated code also proves the result. None of
+these local checks establishes reachability from the image entry.
+
 ## Win32 normal and exceptional entries into cleanup code (2026-12-14)
 
 On top of `1b92c66b9a`, recover a normal call past the saved-register

@@ -2220,6 +2220,60 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       }
     }
   }
+  // A push of the register as data, by itself, only preserves it.
+  const auto Reads = [](const MedFunc &Callback, const MedVar &V) {
+    return llvm::any_of(Callback.Blocks, [&](const MedBlock &Block) {
+      return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+        if (Op.Dead || isEntryLiveInCopy(Op, V.RegOff) || Op.PrologueSave)
+          return false;
+        for (unsigned J = 0; J < Op.NumInputs; ++J)
+          if (Op.Inputs[J] == V && (Op.Opcode != NdOp::STORE || !J))
+            return true;
+        return false;
+      });
+    });
+  };
+  // The runtime can enter a second termination handler while the first
+  // unwinds. Its parent's SP is not the protected function's SP. In the
+  // standalone view name the actual inherited register, never a guessed
+  // offset. Both owning scopes must be unambiguous even when neither
+  // owner is in this selection. Ordinary calls below still take priority.
+  if (Arm64) {
+    for (const MedFunc &Leaf : Funcs) {
+      const auto Parent = FinallyOwners.find(Leaf.Entry);
+      if (Parent == FinallyOwners.end() || Parent->second == InvalidVA ||
+          Parent->second == Leaf.Entry || Nested.contains(Leaf.Entry) ||
+          !Leaf.CompleteLiftCoverage || Leaf.Blocks.empty() ||
+          !Leaf.CallInfos.empty() || !Leaf.ExceptionMetadata ||
+          Leaf.ExceptionMetadata->ParseStatus !=
+              ExceptionParseStatus::Complete ||
+          Leaf.ExceptionMetadata->SEH || Leaf.ExceptionMetadata->Cxx)
+        continue;
+      const auto Outer = FinallyOwners.find(Parent->second);
+      if (Outer == FinallyOwners.end() || Outer->second == InvalidVA ||
+          Outer->second == Parent->second || Outer->second == Leaf.Entry ||
+          Image.functionHasBytePatch(Parent->second) ||
+          Image.functionHasBytePatch(Outer->second))
+        continue;
+      std::optional<uint64_t> Input;
+      for (const MedOp &Seed : Leaf.Blocks.front().Ops) {
+        const MedVar &V = Seed.Output;
+        if (!isEntryLiveInCopy(Seed, V.RegOff))
+          break;
+        if (V.Size != TRI.PointerSize || V.SSAVer || V.RegOff < a64reg::X19 ||
+            V.RegOff > a64reg::X28 || !TRI.isCalleeSaveReg(V.RegOff) ||
+            !Reads(Leaf, V))
+          continue;
+        if (Input) {
+          Input.reset();
+          break;
+        }
+        Input = V.RegOff;
+      }
+      if (Input)
+        Nested.emplace(Leaf.Entry, *Input);
+    }
+  }
   if (Standalone.empty() && Nested.empty())
     return;
   // A catch or cleanup called by ordinary code must keep that call's
@@ -2258,18 +2312,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
           llvm::any_of(Callback.Params,
                        [&](const MedVar &P) { return P.RegOff == V.RegOff; }))
         continue;
-      // A push of the register as data, by itself, only preserves it.
-      const auto Reads = [&](const MedBlock &Block) {
-        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
-          if (Op.Dead || isEntryLiveInCopy(Op, V.RegOff) || Op.PrologueSave)
-            return false;
-          for (unsigned J = 0; J < Op.NumInputs; ++J)
-            if (Op.Inputs[J] == V && (Op.Opcode != NdOp::STORE || !J))
-              return true;
-          return false;
-        });
-      };
-      if (!llvm::any_of(Callback.Blocks, Reads))
+      if (!Reads(Callback, V))
         continue;
       if (Child != Nested.end() && Callback.Params.empty()) {
         // The first slot still carries the runtime's abnormal-exit flag.

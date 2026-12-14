@@ -657,6 +657,88 @@ TEST(ARMSourceFrames, Arm64FinallyCanInheritOneGPRWithoutAFramePointer) {
   }
 }
 
+// Neither owner needs to be in the selected functions. The two complete
+// scope rows identify a nested termination handler, but they do not
+// establish a stack offset for its inherited register.
+TEST(ARMSourceFrames, Arm64NestedLeafRequiresASingleInheritedRegister) {
+  enum class Shape {
+    Nested,
+    Single,
+    Filter,
+    Partial,
+    Ambiguous,
+    Two,
+    Calls,
+    Called,
+    SaveOnly,
+    Truncated,
+    Declared
+  };
+  for (Shape S : {Shape::Nested, Shape::Single, Shape::Filter, Shape::Partial,
+                  Shape::Ambiguous, Shape::Two, Shape::Calls, Shape::Called,
+                  Shape::SaveOnly, Shape::Truncated, Shape::Declared}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits64;
+    auto AddOwner = [&](va_t Entry, va_t Target) {
+      auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+      EH.CodeRange = {Entry, Entry + 0x40};
+      EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+      EH.Personality = ExceptionPersonality::CSpecificHandler;
+      auto &Scope = EH.SEH.emplace().Scopes.emplace_back();
+      Scope.Kind = SEHScopeKind::Finally;
+      Scope.GuardedRange = {Entry + 8, Entry + 16};
+      Scope.FilterOrFinallyVA = Target;
+      if (Entry == 0x1000 && S == Shape::Partial)
+        Scope.ParseStatus = ExceptionParseStatus::Partial;
+      if (Entry == 0x1000 && S == Shape::Filter)
+        Scope.Kind = SEHScopeKind::Filter;
+    };
+    if (S != Shape::Single)
+      AddOwner(0x1000, 0x2000);
+    AddOwner(0x2000, 0x3000);
+    if (S == Shape::Ambiguous)
+      AddOwner(0x4000, 0x3000);
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Leaf = Funcs.back();
+    Leaf.Entry = 0x3000;
+    Leaf.CompleteLiftCoverage = S != Shape::Truncated;
+    Leaf.SourceParametersBound = S == Shape::Declared;
+    auto &Info = Leaf.ExceptionMetadata.emplace();
+    Info.Encoding = ExceptionEncoding::ARM64Unpacked;
+    Info.CodeRange = {Leaf.Entry, Leaf.Entry + 0x20};
+    if (S == Shape::Calls)
+      Leaf.CallInfos.emplace_back().IsIndirect = true;
+    if (S == Shape::Called)
+      Funcs.front().Blocks.emplace_back().Ops.push_back(
+          op(NdOp::CALL, none(), {MedVar::makeConst(Leaf.Entry, 8)}));
+    auto &Ops = Leaf.Blocks.emplace_back().Ops;
+    MedVar X = reg(25, a64reg::X25, 0), Y = reg(26, a64reg::X26, 0);
+    X.TheArch = Y.TheArch = Img.Arch;
+    Ops.push_back(op(NdOp::COPY, X, {X}));
+    if (S == Shape::Two) {
+      Ops.push_back(op(NdOp::COPY, Y, {Y}));
+      Ops.push_back(op(NdOp::LOAD, temp(21), {Y}));
+    }
+    if (S == Shape::SaveOnly)
+      Ops.push_back(op(NdOp::STORE, none(), {temp(20), X}));
+    else
+      Ops.push_back(op(NdOp::LOAD, temp(20), {X}));
+    med_calling_conv_detail::exposeARMHandlerInputs(Img, Funcs);
+    if (S != Shape::Nested) {
+      EXPECT_TRUE(Leaf.Params.empty());
+      continue;
+    }
+    ASSERT_EQ(Leaf.Params.size(), 2u);
+    ASSERT_EQ(Leaf.TypedParams.size(), 2u);
+    EXPECT_EQ(Leaf.Params[0].RegOff, a64reg::X0);
+    EXPECT_EQ(Leaf.Params[1].RegOff, a64reg::X25);
+    EXPECT_EQ(Leaf.TypedParams[1].Name, "parent_X25");
+  }
+}
+
 TEST(ARMSourceFrames, Arm64CxxOnlyExposesTheInheritedFrameAtRuntimeEntries) {
   for (bool Called : {false, true}) {
     BinaryImage Img;
