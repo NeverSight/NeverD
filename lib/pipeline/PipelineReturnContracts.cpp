@@ -1583,6 +1583,43 @@ private:
     });
   }
 
+  // In a leaf with a normal and an SEH entry into a shared epilogue,
+  // ReturnRegisterLookup cannot walk through the dispatch edge. On ARM64
+  // RET reads the link, not X0. If no path defines X0, dispatch does not
+  // by itself prove an integer result. Still respect a caller reading it.
+  bool unwrittenSEHResult(const FunctionFacts &F) const {
+    const MedFunc &Func = *F.Func;
+    if (Img.Arch != Arch::AArch64 || Img.abiFormat() != BinaryFormat::COFF ||
+        F.WritesReturnRegister || !Func.CompleteLiftCoverage ||
+        Func.SkippedSSA || !Func.UnsafeIndirectBranchAddresses.empty() ||
+        !Func.ExceptionMetadata || !Func.ExceptionMetadata->SEH ||
+        Func.ExceptionMetadata->Personality !=
+            ExceptionPersonality::CSpecificHandler ||
+        Func.ExceptionMetadata->ParseStatus != ExceptionParseStatus::Complete ||
+        entersReturnRegister(Func))
+      return false;
+    bool Handler = false;
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const auto &Edge : Block.ExceptionalPreds) {
+        if (Edge.Kind != ExceptionalEdgeKind::SEHHandler ||
+            !llvm::any_of(Func.ExceptionMetadata->SEH->Scopes,
+                          [&](const SEHScopeRecord &Scope) {
+                            return Scope.ParseStatus ==
+                                       ExceptionParseStatus::Complete &&
+                                   Scope.Kind != SEHScopeKind::Finally &&
+                                   Scope.HandlerVA &&
+                                   Scope.HandlerVA == Block.StartAddr;
+                          }))
+          return false;
+        Handler = true;
+      }
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+          return false;
+    }
+    return Handler;
+  }
+
   /// Works out what each path to a return of \p S hands back, once: only a
   /// callee's answer changes it afterwards (ReturnedValue::CalleeResult).
   void summarize(State &S, const MedByteDemand *OmittedBodyDemand) {
@@ -1592,6 +1629,7 @@ private:
       const ReturnUse Use =
           OmittedBodyDemand ? ReturnUse::IdlePoll : ReturnUse::Value;
       const bool PollFrame = idlePollLeavesFrame(F);
+      const bool UnwrittenSEH = unwrittenSEHResult(F);
       for (const auto &Site : F.Returns)
         switch (Site.Origin) {
         case ReturnRegister::Origin::Definition:
@@ -1610,6 +1648,10 @@ private:
           F.Paths.push_back(ReturnedValue::Nothing);
           break;
         case ReturnRegister::Origin::Unresolved:
+          if (!Site.Call && UnwrittenSEH) {
+            F.Paths.push_back(ReturnedValue::Incoming);
+            break;
+          }
           // A call whose declared result returns elsewhere (the vector bank)
           // or not at all leaves nothing the function defined there.
           F.Paths.push_back(Site.Call && !resultInIntegerRegister(F, *Site.Call)
