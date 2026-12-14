@@ -49,6 +49,10 @@ struct DraftRecord {
   bool Union = false;
   /// The #pragma pack in force where its body begins; zero for none.
   uint32_t Pack = 0;
+  /// The pack a #pragma states, kept apart from the pack of one a packed
+  /// attribute gives Pack: GCC and clang cap a member's declared alignment
+  /// at the pragma's, where a packed attribute lets it raise the member.
+  uint32_t PragmaPack = 0;
   /// The alignment it is declared with (__declspec(align), alignas);
   /// zero for none.
   uint32_t Alignment = 0;

@@ -71,8 +71,12 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
     // compiler lays it out.
     const uint32_t Required =
         Rules == LayoutRules::MSVC ? Library.requiredAlignOf(*Field.Type) : 0u;
-    const uint32_t Aligned =
-        std::max({packed(Natural), Field.Alignment, Required});
+    // So does the member's own, for Microsoft's compiler; GCC and clang cap
+    // it at the #pragma pack in force.
+    const uint32_t Declared = Rules != LayoutRules::MSVC && Draft.PragmaPack
+                                  ? std::min(Field.Alignment, Draft.PragmaPack)
+                                  : Field.Alignment;
+    const uint32_t Aligned = std::max({packed(Natural), Declared, Required});
     // Microsoft propagates required alignment through containing records,
     // even when their natural alignment already equals it. A later packed
     // parent must not lower that inherited requirement.

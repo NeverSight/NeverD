@@ -1486,6 +1486,66 @@ TEST(TypeParse, NestedDeclaratorsKeepTheirCompositionAndQualifiers) {
   }
 }
 
+TEST(TypeParse, APragmaPackCapsAMembersDeclaredAlignmentForGnuCompilers) {
+  // GCC and clang cap a member's aligned attribute at the #pragma pack in
+  // force; a packed attribute only lowers members to a byte, from which the
+  // aligned attribute raises them.  Microsoft's compiler lets a member's
+  // declared alignment pass the pack.  The offsets are gcc's and clang's for
+  // x86-64 System V, and clang's for x86-64 Windows.
+  const char *Source = R"(
+    #pragma pack(1)
+    struct capped { char a; int b __attribute__((aligned(4))); };
+    #pragma pack()
+    struct __attribute__((packed)) raised {
+      char a; int b __attribute__((aligned(4)));
+    };
+    #pragma pack(2)
+    struct __attribute__((packed)) both {
+      char a; long long b __attribute__((aligned(8)));
+    };
+    struct halved { char a; long long b __attribute__((aligned(8))); };
+    #pragma pack()
+  )";
+  const TypeLibrary Gnu =
+      parsed(Source, {}, DataModel::LP64, RecordABI::Itanium);
+  EXPECT_EQ(shapeOf(recordOf(Gnu, "capped")), "struct{a@0 b@1}");
+  EXPECT_EQ(recordOf(Gnu, "capped").Size, 5u);
+  EXPECT_EQ(shapeOf(recordOf(Gnu, "raised")), "struct{a@0 b@4}");
+  EXPECT_EQ(recordOf(Gnu, "raised").Size, 8u);
+  EXPECT_EQ(shapeOf(recordOf(Gnu, "both")), "struct{a@0 b@2}");
+  EXPECT_EQ(recordOf(Gnu, "both").Size, 10u);
+  EXPECT_EQ(shapeOf(recordOf(Gnu, "halved")), "struct{a@0 b@2}");
+  EXPECT_EQ(recordOf(Gnu, "halved").Size, 10u);
+  const TypeLibrary Microsoft = parsed(Source, {}, DataModel::LLP64);
+  EXPECT_EQ(shapeOf(recordOf(Microsoft, "capped")), "struct{a@0 b@4}");
+  EXPECT_EQ(recordOf(Microsoft, "capped").Size, 8u);
+  EXPECT_EQ(shapeOf(recordOf(Microsoft, "halved")), "struct{a@0 b@8}");
+  // What the library writes reads back as the same layout under either
+  // rules, a packed attribute's record included: each member where it was,
+  // whatever fillers the C text places before it.
+  const auto Placed = [](const RecordDef &Record) {
+    std::string Out;
+    for (const Member &Field : Record.Members)
+      if (!llvm::StringRef(Field.Name).starts_with("__filler"))
+        Out += Field.Name + "@" + std::to_string(Field.BitOffset / 8) + " ";
+    return Out;
+  };
+  for (const TypeLibrary *Library : {&Gnu, &Microsoft}) {
+    const std::string Text = renderTypes(*Library, {}, {});
+    const TypeLibrary Back =
+        parsed(Text, {}, Library->dataModel(), Library->recordABI());
+    for (const char *Name : {"capped", "raised", "both", "halved"}) {
+      SCOPED_TRACE(testing::Message() << Name << "\n" << Text);
+      const RecordDef &Before = recordOf(*Library, Name);
+      const RecordDef &After = recordOf(Back, Name);
+      EXPECT_EQ(Placed(After), Placed(Before));
+      EXPECT_EQ(After.Size, Before.Size);
+      EXPECT_EQ(Back.alignOf(*makeNamed(Name, TypeKind::Struct)),
+                Library->alignOf(*makeNamed(Name, TypeKind::Struct)));
+    }
+  }
+}
+
 TEST(TypeParse, ReadsWhatGnuPreprocessedHeadersHold) {
   // As clang -E writes <ntifs.h> for mingw-w64: attributes wherever GNU
   // puts them, __extension__, inline definitions, assembler names, and a
