@@ -4913,8 +4913,16 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
   // headers at many depths. Cache edge classes in argument order, growing
   // only as far as the walk actually gets. The root edge was proved against
   // the published graph. Each value still pays its original proof cost.
-  std::unordered_map<const PhiNode *, std::vector<PhiEdgeFeasibility>>
-      NestedEdges;
+  // The argument and direct-constant bit of a PHI arm are immutable.
+  // Within a single root proof, a repeated visit at the same depth would
+  // hit RecurrenceMemo. Keep its last complete, cycle-independent result
+  // next to the edge class to avoid constructing and hashing that key.
+  struct NestedEdge {
+    PhiEdgeFeasibility Class;
+    int Depth = -1;
+    RecurrencePathProof Proof;
+  };
+  std::unordered_map<const PhiNode *, std::vector<NestedEdge>> NestedEdges;
   uint64_t CycleVisits = 0;
   // Backtrack one active path. Copying a tree of all ancestors for every
   // recursive edge makes a bounded proof spend most of its time allocating
@@ -4934,6 +4942,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
                             bool DirectPhiConstant) -> RecurrencePathProof {
     if (Depth == 0) {
       RecurrenceMemo.clear();
+      NestedEdges.clear();
       PointerEdges.clear();
       PointerAnchors.clear();
     }
@@ -4982,9 +4991,11 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
         size_t Index = 0;
         for (const auto &[NestedPred, NestedArg] : Nested->Args) {
           if (Edges && Index == Edges->size())
-            Edges->push_back(classifyPhiIncomingEdge(*Nested, NestedPred));
-          const auto Edge = Edges
-                                ? (*Edges)[Index++]
+            Edges->push_back(
+                {classifyPhiIncomingEdge(*Nested, NestedPred), -1, {}});
+          auto *Cached = Edges ? &(*Edges)[Index++] : nullptr;
+          const auto Edge = Cached
+                                ? Cached->Class
                                 : classifyPhiIncomingEdge(*Nested, NestedPred);
           if (Edge == PhiEdgeFeasibility::Infeasible)
             continue;
@@ -4994,9 +5005,21 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
           }
           SawFeasible = true;
           linkInput(NestedArg, NestedArg.isConst());
-          RecurrencePathProof Arm =
-              proveRecurrence(NestedArg, Target, ExpectedBase, Depth + 1,
-                              /*DirectPhiConstant=*/NestedArg.isConst());
+          RecurrencePathProof Arm;
+          if (Cached && Cached->Depth == Depth) {
+            if (!consume())
+              return {};
+            Arm = Cached->Proof;
+          } else {
+            const uint64_t Before = CycleVisits;
+            Arm = proveRecurrence(NestedArg, Target, ExpectedBase, Depth + 1,
+                                  /*DirectPhiConstant=*/NestedArg.isConst());
+            if (Cached && Depth < MaxDepth && !Exhausted &&
+                CycleVisits == Before) {
+              Cached->Proof = Arm;
+              Cached->Depth = Depth;
+            }
+          }
           // Exhaustion is final for the whole proof. Do not visit the
           // remaining predecessors of every enclosing loop header.
           if (Exhausted)
