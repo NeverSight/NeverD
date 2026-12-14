@@ -856,6 +856,47 @@ TEST(ImmutablePE32Code, ScopedInstructionIndexesRetainConstructionCharges) {
   EXPECT_EQ(Work, Required);
 }
 
+TEST(ReadOnlyBytes, ChargesIndexedJumpTablesAtBothSlotAndTarget) {
+  auto Image = codeImage();
+  constexpr va_t Slot = TextVA + 0x40;
+  constexpr va_t Target = TextVA + 0x20;
+  writeLE<uint32_t>(Image.Segments.front().Data.data() + 0x40, Target);
+  Image.CodePtrRelocSlots.insert(Slot);
+  Image.BaseRelocations.push_back({Slot, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+  constexpr size_t Limit = 4096;
+  for (size_t I = 0; I < Limit; ++I)
+    Image.BaseRelocations.push_back(
+        {TargetVA + 4 * I, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+  const auto Read = [&](size_t &Work, size_t Budget) {
+    return readImmutablePE32JumpTableTarget(Image, Slot, Work, Budget);
+  };
+  size_t Full = 0;
+  EXPECT_FALSE(Read(Full, Limit));
+  EXPECT_EQ(Full, Limit);
+  {
+    ReadOnlyBytesIndex Prepared(Image);
+    ReadOnlyBytesScope Active(Prepared);
+    size_t Used = 0;
+    ASSERT_EQ(Read(Used, Limit), Target);
+    ASSERT_GT(Used, 0u);
+    size_t Exact = 0, Short = 0;
+    EXPECT_EQ(Read(Exact, Used), Target);
+    EXPECT_FALSE(Read(Short, Used - 1));
+    EXPECT_EQ(Short, Used - 1);
+  }
+  for (va_t Conflict : {Slot, Slot - 1, Target - 1, Target}) {
+    Image.BaseRelocations.push_back(
+        {Conflict, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+    {
+      ReadOnlyBytesScope Active(Image);
+      size_t Used = 0;
+      EXPECT_FALSE(Read(Used, Limit));
+      EXPECT_LT(Used, Limit);
+    }
+    Image.BaseRelocations.pop_back();
+  }
+}
+
 TEST(ReadOnlyBytes, PE64JumpTablesAcceptOnlyOneImmutableDIR64CodeTarget) {
   constexpr va_t Base = 0x140000000;
   constexpr va_t Text = Base + 0x1000;

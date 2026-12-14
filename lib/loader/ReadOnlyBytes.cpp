@@ -336,6 +336,13 @@ bool chargeStorageQuery(const BinaryImage &Image, uint32_t Size,
     return false;
   if (!CodePointer)
     return Mapping() && Fixups(Size ? Size : 1);
+  // With an index, the source query includes the exact HIGHLOW count.
+  // Charge the first byte of the target separately once its address is
+  // known. Its fixups may be far from the slot's.
+  if (IndexedAddress)
+    return Lookup(Image.CodePtrRelocSlots.size(), 0) &&
+           Lookup(Image.DataPtrRelocTargetOwners.size(), 0) && Mapping() &&
+           Fixups(4) && Mapping();
   // PE32 code-pointer storage checks the exact HIGHLOW multiplicity, source
   // conflicts, raw executable target and immutable first target byte.
   return Lookup(Image.CodePtrRelocSlots.size(), 0) &&
@@ -1262,11 +1269,14 @@ std::optional<va_t> readImmutablePEPointerStorage(const BinaryImage &Image,
 }
 
 std::optional<va_t> readPEJumpTableStorage(const BinaryImage &Image,
-                                           va_t Address) {
+                                           va_t Address, size_t *Work,
+                                           size_t Limit) {
   const auto Target = readImmutablePEPointerStorage(
       Image, Address, true, Image.isCodeAddress(Address));
   const unsigned InstructionBytes = Image.Arch == Arch::AArch64 ? 4 : 1;
   if (!Target || *Target % InstructionBytes ||
+      (Work && !chargeStorageQuery(Image, InstructionBytes, false, *Work, Limit,
+                                   *Target)) ||
       !readImmutableCodeBytes(Image, *Target, InstructionBytes))
     return std::nullopt;
   return Target;
@@ -1296,8 +1306,12 @@ readImmutablePE32CodePointerStorage(const BinaryImage &Image, va_t Address,
 std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address, size_t &Work,
                                                      size_t Limit) {
+  const bool Indexed =
+      ActiveVectorFixups && &ActiveVectorFixups->Records.Image == &Image;
   if (Image.Base > UINT32_MAX || Address > UINT32_MAX - 3 ||
-      !chargeStorageQuery(Image, 4, true, Work, Limit))
+      !chargeStorageQuery(Image, 4, true, Work, Limit,
+                          Indexed ? std::optional<va_t>(Address)
+                                  : std::nullopt))
     return std::nullopt;
   for (unsigned I = 0; I != 2; ++I)
     for (size_t Count : {Image.Sections.size(), Image.Segments.size()}) {
@@ -1309,14 +1323,15 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
     }
   // Select the storage role without relaxing either reader's mapping/fixup
   // policy; the additional owner lookup is prepaid above.
-  return readPEJumpTableStorage(Image, Address);
+  return readPEJumpTableStorage(Image, Address, Indexed ? &Work : nullptr,
+                                Limit);
 }
 
 std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address) {
   if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image))
     return std::nullopt;
-  return readPEJumpTableStorage(Image, Address);
+  return readPEJumpTableStorage(Image, Address, nullptr, 0);
 }
 
 std::optional<va_t> readImmutableImagePointer(const BinaryImage &Image,

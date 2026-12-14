@@ -63,25 +63,59 @@ std::string HighCWriter::sehFilterName(const HighEHClause &Clause) {
       (kAutoFuncPrefix + llvm::utohexstr(Clause.FilterOrActionVA)).str());
 }
 
-// On Windows ARM the dispatcher passes the parent entry SP in r1.
-// Require a real frame and the filter's recovered register layout. A
-// separate local for each slot would lose the offsets the filter reads.
-bool HighCWriter::sehFilterTakesEntrySP(const HighEHClause &Clause) const {
-  if (Opts.TheArch != Arch::ARM || Opts.Format != BinaryFormat::COFF ||
-      !CurrentFunc ||
+// Pass the establisher inside the same storage the parent writes. The
+// register layout alone proves neither the base nor the displacement.
+std::optional<int64_t>
+HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
+  if (Opts.Format != BinaryFormat::COFF || !CurrentFunc ||
       (CurrentFunc->FrameSize <= 0 && CurrentFunc->FrameHeadroom <= 0) ||
       Clause.Kind != HighEHClauseKind::SEHExcept || Clause.FilterValue ||
       !Clause.FilterOrActionVA)
-    return false;
+    return std::nullopt;
   const auto It = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
   if (It == DefinedFunctionsByAddress.end() || !It->second)
-    return false;
+    return std::nullopt;
   const auto &Filter = *It->second;
-  const auto Regs =
-      getTargetRegInfo(Opts.TheArch).integerParamRegs(Opts.Format);
-  return Filter.Params.size() == 2 && emittedParamCount(Filter) == 2 &&
-         Filter.Params[0].RegOff == Regs[0] &&
-         Filter.Params[1].RegOff == Regs[1];
+  const auto &TRI = getTargetRegInfo(Opts.TheArch);
+  const auto Regs = TRI.integerParamRegs(Opts.Format);
+  if (Regs.size() < 2 || Filter.Params.size() != 2 ||
+      emittedParamCount(Filter) != 2 || Filter.Params[0].RegOff != Regs[0] ||
+      Filter.Params[1].RegOff != Regs[1])
+    return std::nullopt;
+
+  // Windows ARM passes entry SP. On ARM64 the parent must have a
+  // consistent frame pointer across all protected ranges of this filter.
+  if (Opts.TheArch == Arch::ARM)
+    return 0;
+  const auto &FrameType = Filter.Params[1].Type;
+  // A Win64 leaf can use its caller's home slots without adjusting RSP.
+  // Require the same per-filter proof, including an explicit zero offset.
+  if (CurrentFunc->FrameSize < 0 ||
+      (!CurrentFunc->FrameSize && Opts.TheArch != Arch::X64) || !FrameType ||
+      (FrameType->Kind != NdTypeKind::Ptr &&
+       (FrameType->Kind != NdTypeKind::Int ||
+        FrameType->Size != TRI.PointerSize)))
+    return std::nullopt;
+  if (Opts.TheArch == Arch::AArch64) {
+    const auto &Bindings = CurrentFunc->SEHFuncletRegisters;
+    const auto At = Bindings.find(Clause.FilterOrActionVA);
+    if (At == Bindings.end())
+      return std::nullopt;
+    const auto FP = At->second.find(TRI.FramePointer);
+    if (FP != At->second.end() &&
+        FP->second.ValueKind ==
+            SEHFuncletRegisterValue::Kind::EntryStackOffset &&
+        FP->second.Offset >= -CurrentFunc->FrameSize && FP->second.Offset <= 0)
+      return FP->second.Offset;
+  }
+  if (Opts.TheArch == Arch::X64) {
+    const auto &Frames = CurrentFunc->SEHTerminationFrameBytes;
+    const auto At = Frames.find(Clause.FilterOrActionVA);
+    if (At != Frames.end() &&
+        At->second <= static_cast<uint64_t>(CurrentFunc->FrameSize))
+      return -static_cast<int64_t>(At->second);
+  }
+  return std::nullopt;
 }
 
 std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
@@ -99,7 +133,8 @@ std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
     Pointers->Type = NdType::makePtr();
     Arguments.push_back(std::move(Pointers));
   }
-  if (FrameStorageActive && sehFilterTakesEntrySP(Clause)) {
+  if (auto Offset = sehFilterFrameOffset(Clause);
+      FrameStorageActive && Offset) {
     const auto &TRI = getTargetRegInfo(Opts.TheArch);
     MedVar SP;
     SP.Kind = MedVar::Reg;
@@ -108,7 +143,13 @@ std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
     SP.Size = TRI.PointerSize;
     SP.SSAVer = 0;
     SP.RenameTag = -1;
-    Arguments.push_back(HighExpr::makeVar(SP, NdType::makeInt(SP.Size, false)));
+    auto Frame = HighExpr::makeVar(SP, NdType::makeInt(SP.Size, false));
+    if (*Offset)
+      Frame = HighExpr::makeBinop(
+          NdOp::INT_SUB, Frame,
+          HighExpr::makeConst(-*Offset, SP.Size,
+                              ConstantAddressProvenance::Scalar));
+    Arguments.push_back(std::move(Frame));
   }
   ExprPtr Call =
       HighExpr::makeCall(Name, Clause.FilterOrActionVA, std::move(Arguments));

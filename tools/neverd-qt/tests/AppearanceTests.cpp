@@ -2547,7 +2547,7 @@ private slots:
     QVERIFY(header->isSectionHidden(Length));
     QVERIFY(header->isSectionHidden(Segment));
     QCOMPARE(header->sectionSize(0), list.table()->viewport()->width());
-    // The other lists keep their columns at any width.
+    // A list without a preferred column still keeps every column.
     ChooserView names(session, space, ChooserKind::Names);
     names.resize(240, 400);
     names.show();
@@ -2623,6 +2623,134 @@ private slots:
     QCOMPARE(fields.at(0), QStringLiteral("function_1"));
     QVERIFY(!fields.at(2).isEmpty());
     QVERIFY(!fields.at(3).isEmpty());
+  }
+
+  void stringTypesReadAsMetadata() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    for (const auto kind :
+         {ChooserKind::Strings, ChooserKind::StringReferences}) {
+      ChooserView list(session, space, kind);
+      auto &model = list.model();
+      model.setLocalRows(
+          {QJsonObject{{"type", "windows-1252"}, {"text", "Hello"}}});
+      const int type = model.columnCount() - 2;
+      const QModelIndex cell = model.index(0, type);
+      QCOMPARE(cell.data().toString(), QStringLiteral("windows-1252"));
+      QCOMPARE(cell.data(Qt::ForegroundRole).value<QColor>(),
+               Theme::instance().color(ColorRole::ChooserMetadata));
+      QVERIFY(!model.index(0, type + 1).data(Qt::ForegroundRole).isValid());
+      QCOMPARE(cell.data(Qt::TextAlignmentRole).toInt(), int(Qt::AlignCenter));
+      QCOMPARE(
+          model.headerData(type, Qt::Horizontal, Qt::TextAlignmentRole).toInt(),
+          int(Qt::AlignCenter));
+      const int width = list.table()->columnWidth(type);
+      const auto metrics = list.table()->fontMetrics();
+      QVERIFY(width >= metrics.horizontalAdvance(cell.data().toString()));
+      QVERIFY(width < 24 * metrics.horizontalAdvance('0'));
+    }
+  }
+
+  void stringListsKeepTheirTextInView_data() {
+    QTest::addColumn<int>("kind");
+    QTest::newRow("strings") << int(ChooserKind::Strings);
+    QTest::newRow("references") << int(ChooserKind::StringReferences);
+    QTest::newRow("computed") << int(ChooserKind::ComputedStrings);
+  }
+
+  void stringListsKeepTheirTextInView() {
+    QFETCH(int, kind);
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind(kind));
+    auto &model = list.model();
+    auto *table = list.table();
+    auto *header = table->header();
+    const int text = model.columnCount() - 1;
+    model.setLocalRows({QJsonObject{{"address", "0x401200"},
+                                    {"length", 8},
+                                    {"type", "UTF-8"},
+                                    {"function", "openFile"},
+                                    {"disasm", "message"},
+                                    {"status", "conditional"},
+                                    {"string_address", "0x402000"},
+                                    {"text", "<b>Hi</b>\n"}}});
+    list.resize(1400, 280);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QCOMPARE(header->hiddenSectionCount(), 0);
+    table->setCurrentIndex(model.index(0, 0));
+    const auto original = list.selectedText();
+    QCOMPARE(original.split(QLatin1Char('\t')).size(), model.columnCount());
+    QVERIFY(original.endsWith(QStringLiteral("<b>Hi</b>\\n")));
+    const auto target = list.referenceTarget();
+    // Keep the user's address width across both transitions.
+    const int addressWidth = header->sectionSize(0) + 50;
+    header->resizeSection(0, addressWidth);
+    const auto literal = model.index(0, text);
+
+    // A narrow split used to leave the entire string beyond the right edge.
+    list.resize(280, 280);
+    QTRY_COMPARE(header->sectionSize(text), table->viewport()->width());
+    QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(list.selectedText(), original);
+    QCOMPARE(list.referenceTarget(), target);
+    QCOMPARE(table->currentIndex(), literal);
+    const QPoint at = table->visualRect(literal).center();
+    QHelpEvent event(QEvent::ToolTip, at, table->viewport()->mapToGlobal(at));
+    QCoreApplication::sendEvent(table->viewport(), &event);
+    const auto tip = QToolTip::text();
+    QToolTip::hideText();
+    QVERIFY(tip.contains(QStringLiteral("401200")));
+    QVERIFY(tip.contains(QStringLiteral("&lt;b&gt;Hi&lt;/b&gt;")));
+
+    if (model.kind() == ChooserKind::ComputedStrings) {
+      const auto *report = list.findChild<QLabel *>("computedStringsStatus");
+      const auto *scan = list.findChild<QPushButton *>("computedStringsScan");
+      const auto *details =
+          list.findChild<QPushButton *>("computedStringsDetails");
+      QVERIFY(report && scan && details);
+      QTRY_VERIFY(report->y() > scan->geometry().bottom());
+      QVERIFY(report->width() >= scan->width() + details->width());
+    } else {
+      // When the order is by encoding, that column outranks the address.
+      const int type = text - 1;
+      header->setSortIndicator(type, Qt::AscendingOrder);
+      list.resize(36 * table->fontMetrics().horizontalAdvance('0') + 80, 280);
+      QTRY_VERIFY(!header->isSectionHidden(type));
+      QVERIFY(header->isSectionHidden(0));
+      QVERIFY(header->sectionSize(text) >=
+              20 * table->fontMetrics().horizontalAdvance('0'));
+    }
+    list.resize(1400, 280);
+    QTRY_COMPARE(header->hiddenSectionCount(), 0);
+    QCOMPARE(header->sectionSize(0), addressWidth);
+    QCOMPARE(header->length(), table->viewport()->width());
+    QCOMPARE(list.selectedText(), original);
+  }
+
+  void narrowStringListNavigatesByTheVisibleCell() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Strings);
+    QJsonArray rows;
+    for (int i = 0; i < 40; ++i)
+      rows.append(
+          QJsonObject{{"address", QStringLiteral("0x%1").arg(i + 1, 0, 16)},
+                      {"text", QString::number(i)}});
+    list.model().setLocalRows(rows);
+    list.resize(240, 200);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    auto *table = list.table();
+    QVERIFY(table->isColumnHidden(0));
+    list.revealAddress(40);
+    QCOMPARE(table->currentIndex().row(), 39);
+    QVERIFY(table->viewport()->rect().intersects(
+        table->visualRect(table->currentIndex())));
+    QTest::keyClick(table, Qt::Key_Up);
+    QCOMPARE(table->currentIndex().row(), 38);
+    QCOMPARE(list.currentAddress(), std::optional<Address>(39));
   }
 
   void aCellThatCutsItsTextShortTellsItAll() {

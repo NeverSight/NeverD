@@ -565,7 +565,8 @@ static bool isTailValue(const HighExpr &E, unsigned Depth = 0) {
   case ExprKind::Phi:
     return true;
   case ExprKind::Load:
-    if (E.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+    if (E.SourceObservedLoad ||
+        E.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         E.MemoryOrdering != NdMemoryOrdering::None)
       return false;
     [[fallthrough]];
@@ -585,11 +586,19 @@ static bool isTailValue(const HighExpr &E, unsigned Depth = 0) {
   }
 }
 
+// A linked kernel site has a physical identity. In particular,
+// duplicating WARN_ONCE gives each incoming path a separate done bit.
+static bool requiresSingleOccurrence(const HighExpr &E) {
+  return E.IntrinsicId == Intrinsic::X86LinuxWarn ||
+         E.IntrinsicId == Intrinsic::X86LinuxJumpLabel ||
+         (E.SourceCallHint &&
+          E.SourceCallHint->requiresUniqueSourceOccurrence());
+}
+
 static bool hasUniqueCallOccurrence(const ExprPtr &Expression) {
   if (!Expression)
     return false;
-  if (Expression->SourceCallHint &&
-      Expression->SourceCallHint->requiresUniqueSourceOccurrence())
+  if (requiresSingleOccurrence(*Expression))
     return true;
   bool Found = false;
   Expression->forEachChildExpr(
@@ -602,8 +611,7 @@ static bool hasUniqueCallOccurrence(const ExprPtr &Expression) {
 // source evaluation, including after both return-tail and jump-tail copying.
 static bool isDuplicableTailCall(const HighExpr &Call) {
   return Call.Kind == ExprKind::Call && Call.IntrinsicOutputs.empty() &&
-         (!Call.SourceCallHint ||
-          !Call.SourceCallHint->requiresUniqueSourceOccurrence()) &&
+         !requiresSingleOccurrence(Call) &&
          std::all_of(Call.Operands.begin(), Call.Operands.end(),
                      [](const ExprPtr &Op) { return Op && isTailValue(*Op); });
 }
@@ -1791,7 +1799,7 @@ bool foldTempsInReturnTails(std::vector<HighStmt> &Body) {
     if (!E)
       return false;
     if (E->Kind == ExprKind::Call || E->Kind == ExprKind::Store ||
-        E->MemoryOrdering != NdMemoryOrdering::None)
+        E->SourceObservedLoad || E->MemoryOrdering != NdMemoryOrdering::None)
       return true;
     bool Found = false;
     E->forEachChildExpr([&](const ExprPtr &Op) { Found |= Pinned(Op.get()); });

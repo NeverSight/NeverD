@@ -1,0 +1,455 @@
+//===- X86LinuxPatchSites.cpp - Linux x86 exception and static branches ---===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "neverd/loader/X86LinuxPatchSites.h"
+
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
+#include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/X86LinuxJumpLabel.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
+#include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Support/MathExtras.h"
+
+#include <algorithm>
+#include <climits>
+#include <memory>
+#include <optional>
+
+namespace neverd {
+
+bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
+  const auto *Code = Image.readVA(Target, 1);
+  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
+      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
+    return false;
+  if (*Code == 0xc3)
+    return Image.isCodeAddress(Target);
+  // A return thunk is reached by one direct jump. Follow neither a call
+  // (which writes another return PC) nor a relocation without linked bytes.
+  const size_t Length = getDirectBranchLength(Image.Arch);
+  const auto *Bytes = Image.readVA(Target, Length);
+  if (!Bytes || !Image.isCodeRange(Target, Length) ||
+      Image.hasBytePatchIn(Target, Length))
+    return false;
+  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
+                                       Target, {.Jumps = true});
+  if (!Jump)
+    return false;
+  const auto Destination = Jump->target();
+  if (!Destination || !Image.isCodeAddress(*Destination) ||
+      Image.hasBytePatchIn(*Destination, 1))
+    return false;
+  const auto *Thunk = Image.readVA(*Destination, 1);
+  return Thunk && *Thunk == 0xc3;
+}
+
+namespace {
+
+std::optional<va_t> relative(va_t Field, int64_t Delta) {
+  const auto Value = static_cast<va_t>(Delta);
+  if (Delta < 0 ? Field < va_t(0) - Value : Field > InvalidVA - Value)
+    return std::nullopt;
+  return Field + Value;
+}
+
+const uint8_t *tableBytes(const BinaryImage &Image, va_t VA, uint64_t Size) {
+  if (!Size || VA > InvalidVA - Size)
+    return nullptr;
+  const Section *S = Image.getSectionFor(VA);
+  if (!S || S->isExecutable() || !rangeInBounds(VA - S->VA, Size, S->FileSz) ||
+      Image.hasBytePatchIn(VA, Size))
+    return nullptr;
+  return Image.readVA(VA, Size);
+}
+
+template <typename T> bool sortUnique(std::vector<T> &Entries) {
+  llvm::sort(Entries, [](const T &A, const T &B) { return A.Site < B.Site; });
+  return std::adjacent_find(Entries.begin(), Entries.end(),
+                            [](const T &A, const T &B) {
+                              return A.Site == B.Site;
+                            }) == Entries.end();
+}
+
+// arch/x86/include/asm/bug.h: i386 fields are absolute. Each amd64
+// displacement is relative to its own field, including the file pointer.
+// DEBUG_BUGVERBOSE adds the file and line; a compact entry has tail padding.
+bool readBugs(const BinaryImage &Image, const Section &S, const uint8_t *Data,
+              bool Verbose, std::vector<X86LinuxWarning> &Entries) {
+  const unsigned Stride = Verbose ? 12 : 8;
+  if (S.Size % Stride)
+    return false;
+  for (uint64_t I = 0; I < S.Size; I += Stride) {
+    const auto Field = [&](unsigned Offset) -> std::optional<va_t> {
+      const auto *P = Data + I + Offset;
+      if (Image.Arch == Arch::X86)
+        return readLE<uint32_t>(P);
+      return relative(S.VA + I + Offset, readLE<int32_t>(P));
+    };
+    const auto Site = Field(0);
+    if (!Site || !Image.isCodeRange(*Site, 2))
+      return false;
+    const auto *P = Image.readVA(*Site, 2);
+    if (!P || P[0] != 0x0f || P[1] != 0x0b)
+      return false;
+    va_t File = InvalidVA;
+    uint16_t Line = 0;
+    if (Verbose) {
+      const auto Address = Field(4);
+      if (!Address || !Image.isDataAddress(*Address) ||
+          !Image.readVA(*Address, 1))
+        return false;
+      File = *Address;
+      Line = readLE<uint16_t>(Data + I + 8);
+    } else if (readLE<uint16_t>(Data + I + 6)) {
+      return false;
+    }
+    const uint16_t Flags = readLE<uint16_t>(Data + I + (Verbose ? 10 : 4));
+    Entries.push_back({*Site, S.VA + I, File, Line, Flags});
+  }
+  return sortUnique(Entries);
+}
+
+void warnings(const BinaryImage &Image, const Section &S,
+              X86LinuxPatchSites &Sites) {
+  if (S.VA % 4)
+    return;
+  const auto *P = tableBytes(Image, S.VA, S.Size);
+  if (!P)
+    return;
+  std::vector<X86LinuxWarning> Verbose, Compact;
+  const bool V = readBugs(Image, S, P, true, Verbose);
+  const bool C = readBugs(Image, S, P, false, Compact);
+  if (V == C)
+    return;
+  Sites.Warnings = std::move(V ? Verbose : Compact);
+  // Test only BUGFLAG_WARNING; the ONCE, taint and other bits must survive.
+  std::erase_if(Sites.Warnings, [](const auto &W) { return !(W.Flags & 1); });
+}
+
+std::optional<X86LinuxJumpLabel> jump(const BinaryImage &Image, va_t Record,
+                                      const uint8_t *P) {
+  const auto Site = relative(Record, readLE<int32_t>(P));
+  if (!Site)
+    return std::nullopt;
+  const uint8_t *Code = Image.readVA(*Site, 2);
+  if (!Code)
+    return std::nullopt;
+  const bool LongMode = Image.Arch == Arch::X64;
+  const bool Short = Code[0] == 0xeb ||
+                     llvm::ArrayRef(Code, 2) == x86LinuxLabelNop(Image.Arch, 2);
+  const bool Taken = Code[0] == 0xeb || Code[0] == 0xe9;
+  if (!Short) {
+    const auto Nop = x86LinuxLabelNop(Image.Arch, 5);
+    if (!Taken && Code[0] != Nop.front())
+      return std::nullopt;
+    Code = Image.readVA(*Site, 5);
+    if (!Code || (!Taken && llvm::ArrayRef(Code, 5) != Nop))
+      return std::nullopt;
+  }
+  const uint8_t Size = Short ? 2 : 5;
+  const auto Target = relative(Record + 4, readLE<int32_t>(P + 4));
+  const auto Key = relative(Record + 8, LongMode ? readLE<int64_t>(P + 8)
+                                                 : readLE<int32_t>(P + 8));
+  if (!Target || !Key || !Image.isCodeRange(*Site, Size) ||
+      !Image.isCodeAddress(*Target) || !Image.readVA(*Target, 1) ||
+      !Image.isDataAddress(*Key & ~va_t(3)) ||
+      (*Target >= *Site && *Target < *Site + Size))
+    return std::nullopt;
+  // The inactive NOP must be replaceable by a same-width jump. When the
+  // installed bytes are a jump they must already name this exact target.
+  const va_t Next = *Site + Size;
+  const auto Span = *Target - Next;
+  if (!(Short ? llvm::isInt<8>(static_cast<int64_t>(Span))
+              : llvm::isInt<32>(static_cast<int64_t>(Span))))
+    return std::nullopt;
+  if (Taken && relative(Next, Short ? static_cast<int8_t>(Code[1])
+                                    : readLE<int32_t>(Code + 1)) != Target)
+    return std::nullopt;
+  return X86LinuxJumpLabel{*Site, Record, *Target, *Key, Size, Taken};
+}
+
+void jumps(const BinaryImage &Image, const Section *Table,
+           X86LinuxPatchSites &Sites) {
+  const uint64_t Width = Image.Arch == Arch::X64 ? 8 : 4;
+  const uint64_t Stride = 8 + Width;
+  va_t Begin = InvalidVA, End = InvalidVA;
+  if (Table) {
+    if (Table->Size > InvalidVA - Table->VA)
+      return;
+    Begin = Table->VA;
+    End = Begin + Table->Size;
+  } else {
+    for (const auto &S : Image.Symbols) {
+      if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
+        continue;
+      if (S.Name == "__start___jump_table") {
+        if (Begin != InvalidVA && Begin != S.Addr)
+          return;
+        Begin = S.Addr;
+      } else if (S.Name == "__stop___jump_table") {
+        if (End != InvalidVA && End != S.Addr)
+          return;
+        End = S.Addr;
+      }
+    }
+  }
+  if (Begin == InvalidVA && End == InvalidVA) {
+    // In a stripped linked kernel the linker folds the table into .rodata.
+    // Require one unambiguous run of consecutive records corroborated by
+    // both installed forms, including a JMP whose encoded target agrees.
+    const auto *RO = Image.getSectionByName(".rodata");
+    if (!RO || RO->VA % Width || RO->Size < Stride)
+      return;
+    const auto *Bytes = tableBytes(Image, RO->VA, RO->Size);
+    if (!Bytes)
+      return;
+    for (uint64_t I = 0; I <= RO->Size - Stride;) {
+      auto J = jump(Image, RO->VA + I, Bytes + I);
+      if (!J) {
+        I += Width;
+        continue;
+      }
+      std::vector<X86LinuxJumpLabel> Run;
+      bool Nop = false, Branch = false;
+      do {
+        Nop |= !J->Taken;
+        Branch |= J->Taken;
+        Run.push_back(*J);
+        I += Stride;
+      } while (I <= RO->Size - Stride &&
+               (J = jump(Image, RO->VA + I, Bytes + I)));
+      if (!Nop || !Branch)
+        continue;
+      if (!Sites.Jumps.empty()) {
+        Sites.Jumps.clear();
+        return;
+      }
+      Sites.Jumps = std::move(Run);
+    }
+  } else {
+    if (Begin >= End || End == InvalidVA || Begin % Width ||
+        (End - Begin) % Stride)
+      return;
+    const auto *Bytes = tableBytes(Image, Begin, End - Begin);
+    if (!Bytes)
+      return;
+    for (auto VA = Begin; VA < End; VA += Stride) {
+      auto J = jump(Image, VA, Bytes + (VA - Begin));
+      if (!J) {
+        Sites.Jumps.clear();
+        return;
+      }
+      Sites.Jumps.push_back(*J);
+    }
+  }
+  if (!sortUnique(Sites.Jumps))
+    Sites.Jumps.clear();
+}
+
+// Linux arch/x86/include/asm/extable_fixup_types.h. Validate the layout
+// independently of __bug_table. Even a different fixup type at the same
+// address would make the register write ambiguous.
+void registerFixups(const BinaryImage &Image, const Section &S,
+                    X86LinuxPatchSites &Sites) {
+  constexpr unsigned Stride = 12;
+  if (S.VA % 4 || S.Size % Stride)
+    return;
+  const auto *P = tableBytes(Image, S.VA, S.Size);
+  if (!P)
+    return;
+  std::vector<X86LinuxRegisterFixup> Entries;
+  for (uint64_t I = 0; I < S.Size; I += Stride) {
+    auto PC = relative(S.VA + I, readLE<int32_t>(P + I));
+    auto Target = relative(S.VA + I + 4, readLE<int32_t>(P + I + 4));
+    if (!PC || !Target || !Image.isCodeAddress(*PC) ||
+        !Image.isCodeAddress(*Target))
+      return;
+    // EX_TYPE_FAULT_MCE_SAFE sets AX to the trap number. Require
+    // exactly that descriptor, or EX_TYPE_IMM_REG without extra flags.
+    const auto Data = readLE<uint32_t>(P + I + 8);
+    const bool TrapNumber = Data == 15;
+    const unsigned Reg = (Data >> 8) & 15;
+    const bool Immediate = (Data & 0xf0ff) == 17 &&
+                           (Image.Arch == Arch::X64 || Reg < 8) && Reg != 4;
+    Entries.push_back({*PC, S.VA + I, *Target,
+                       TrapNumber || Immediate ? Reg : 16,
+                       readLE<int16_t>(P + I + 10), TrapNumber});
+  }
+  if (sortUnique(Entries)) {
+    std::erase_if(Entries, [](const auto &F) { return F.Register == 16; });
+    Sites.RegisterFixups = std::move(Entries);
+  }
+}
+
+// Several translation units can contain the same static function name.
+// STT_FILE starts a new group of local symbols, even for identical file
+// names. Only ambiguous hot/cold candidates need that additional evidence.
+static void localGroups(const llvm::object::ELFObjectFileBase &File,
+                        llvm::DenseMap<va_t, unsigned> &Groups) {
+  unsigned Unit = 0;
+  for (const auto &S : File.symbols()) {
+    if (S.getBinding() != llvm::ELF::STB_LOCAL)
+      break;
+    if (S.getELFType() == llvm::ELF::STT_FILE) {
+      ++Unit;
+      continue;
+    }
+    if (!Unit || S.getELFType() != llvm::ELF::STT_FUNC || !S.getSize())
+      continue;
+    auto Value = S.getValue();
+    if (!Value) {
+      llvm::consumeError(Value.takeError());
+      continue;
+    }
+    if (auto It = Groups.find(*Value); It != Groups.end()) {
+      auto &Owner = It->second;
+      Owner = !Owner || Owner == Unit ? Unit : UINT_MAX;
+    }
+  }
+}
+
+// A linked kernel generally lacks user-space .eh_frame ownership.
+// Index only unambiguous stated hot/cold pairs. Do not delete either
+// symbol or infer an edge here; the CFG still needs a real direct jump.
+void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
+                     const llvm::object::ELFObjectFileBase *File) {
+  using Logger = X86LinuxPatchSites::Logger;
+  llvm::DenseMap<llvm::StringRef, llvm::SmallVector<const Symbol *, 1>> Parents;
+  llvm::SmallVector<std::pair<const Symbol *, llvm::StringRef>, 16> Parts;
+  auto Stated = [](const Symbol &S) {
+    return S.IsFunc && !S.IsSection && !S.IsBoundaryGuess && S.Size &&
+           S.Origin == NameOrigin::Stated;
+  };
+  for (const auto &S : Image.Symbols) {
+    if (!Stated(S))
+      continue;
+    llvm::StringRef Name = S.Name;
+    const auto Contract =
+        llvm::StringSwitch<Logger>(Name)
+            .Cases({"_printk", "_printk_deferred"}, {1, true})
+            .Cases({"sysfs_emit", "dev_set_name", "sprintf"}, {2, true})
+            .Cases({"snprintf", "scnprintf"},
+                   {3, true, Logger::Prefix::Bounded})
+            .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
+            .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
+            .Case("kobject_init_and_add", {4, true})
+            .Case("__warn_printk", {1, false})
+            .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
+                    "_dev_warn", "_dev_notice", "_dev_info"},
+                   {2, false})
+            .Cases({"netdev_emerg", "netdev_alert", "netdev_crit", "netdev_err",
+                    "netdev_warn", "netdev_notice", "netdev_info"},
+                   {2, false})
+            .Cases({"seq_printf", "trace_seq_printf", "__dynamic_pr_debug"},
+                   {2, false})
+            .Cases({"_dev_printk", "netdev_printk", "__dynamic_dev_dbg",
+                    "__dynamic_netdev_dbg", "__acpi_handle_debug",
+                    "acpi_handle_printk"},
+                   {3, false})
+            .Default({0, false});
+    if (Contract.FixedCount && Image.isCodeRange(S.Addr, S.Size) &&
+        !Image.functionHasBytePatch(S.Addr)) {
+      Sites.Loggers.try_emplace(S.Addr, Contract);
+      continue;
+    }
+    if (!Name.consume_back(".cold") || Name.empty())
+      continue;
+    Parents.try_emplace(Name);
+    Parts.emplace_back(&S, Name);
+  }
+  for (const auto &S : Image.Symbols) {
+    if (!Stated(S))
+      continue;
+    auto It = Parents.find(S.Name);
+    if (It == Parents.end())
+      continue;
+    It->second.push_back(&S);
+  }
+  llvm::DenseMap<va_t, unsigned> Groups;
+  if (File && Image.ReadsStaticSymbols) {
+    for (auto [Part, Name] : Parts) {
+      const auto &Candidates = Parents.find(Name)->second;
+      if (Candidates.size() < 2)
+        continue;
+      Groups.try_emplace(Part->Addr, 0);
+      for (const auto *S : Candidates)
+        Groups.try_emplace(S->Addr, 0);
+    }
+    if (!Groups.empty())
+      localGroups(*File, Groups);
+  }
+  for (auto [Part, Name] : Parts) {
+    const auto &Candidates = Parents.find(Name)->second;
+    const Symbol *Parent = nullptr;
+    if (Candidates.size() == 1)
+      Parent = Candidates.front();
+    else if (unsigned Unit = Groups.lookup(Part->Addr);
+             Unit && Unit != UINT_MAX) {
+      for (const auto *S : Candidates) {
+        if (Groups.lookup(S->Addr) != Unit)
+          continue;
+        if (Parent && Parent->Addr != S->Addr) {
+          Parent = nullptr;
+          break;
+        }
+        Parent = S;
+      }
+    }
+    if (!Parent || Parent->Addr == Part->Addr ||
+        !Image.isCodeRange(Parent->Addr, Parent->Size) ||
+        !Image.isCodeRange(Part->Addr, Part->Size))
+      continue;
+    Sites.ColdParts.try_emplace(
+        Part->Addr,
+        X86LinuxPatchSites::ColdPart{Parent->Addr, Parent->Size, Part->Size});
+  }
+}
+
+} // namespace
+
+void readX86LinuxPatchSites(BinaryImage &Image,
+                            const llvm::object::ELFObjectFileBase *File) {
+  Image.X86LinuxSites.reset();
+  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
+      !isLinuxKernelTypeImage(Image))
+    return;
+  const Section *Bugs = nullptr, *Labels = nullptr, *Exceptions = nullptr;
+  for (const auto &S : Image.Sections) {
+    if (S.Name == "__ex_table") {
+      if (Exceptions)
+        return;
+      Exceptions = &S;
+    } else if (S.Name == "__bug_table") {
+      if (Bugs)
+        return;
+      Bugs = &S;
+    } else if (S.Name == "__jump_table") {
+      if (Labels)
+        return;
+      Labels = &S;
+    }
+  }
+  auto Sites = std::make_shared<X86LinuxPatchSites>();
+  if (Bugs)
+    warnings(Image, *Bugs, *Sites);
+  jumps(Image, Labels, *Sites);
+  if (Exceptions)
+    registerFixups(Image, *Exceptions, *Sites);
+  linkedFunctions(Image, *Sites, File);
+  if (!Sites->Warnings.empty() || !Sites->Jumps.empty() ||
+      !Sites->RegisterFixups.empty() || !Sites->ColdParts.empty() ||
+      !Sites->Loggers.empty())
+    Image.X86LinuxSites = std::move(Sites);
+}
+
+} // namespace neverd

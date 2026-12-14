@@ -1414,7 +1414,7 @@ void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
   // The call's validated physical source ABI owns these operands. An omitted
   // callee's ordinary machine signature may have a different positional
   // prefix, and cannot truncate the already bound source argument list.
-  if (Call.SourceCallHint)
+  if (Call.SourceCallHint || Call.ArgumentsFromPrototype)
     return;
   if (Call.Args.size() == Bound.Parameters)
     return;
@@ -3185,7 +3185,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         // A register save area in an omitted variadic callee is not a
         // fixed scalar prototype. Publishing one pads shorter calls with
         // zeroes, overriding the argument list recovered from the format.
-        if (Call.SourceCallHint || Call.VarArgFixedCount >= 0)
+        // Likewise a static-call trampoline may be entered with an
+        // explicit register contract different from the default C ABI.
+        if (Call.SourceCallHint || Call.ArgumentsFromPrototype ||
+            Call.VarArgFixedCount >= 0)
           DeclaredTargets.insert(Call.TargetAddr);
       }
   for (size_t I = 0; I < OmittedCallees.size(); ++I) {
@@ -3307,7 +3310,7 @@ void matchCallsToCalleeSignatures(const BinaryImage &Img,
         continue;
       const MedFunc &Callee = *It->second;
       if (Callee.IsVariadic || Callee.SourceParametersBound ||
-          Img.findImportAt(Callee.Entry))
+          CI.ArgumentsFromPrototype || Img.findImportAt(Callee.Entry))
         continue;
       boundRecoveredArguments(CI, Callee);
       // The callee reads the scalar in an argument register's low lane: an

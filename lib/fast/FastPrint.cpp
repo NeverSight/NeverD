@@ -2138,10 +2138,16 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
   }
 }
 
-void FunctionPrinter::symbolicTransfer(const Statement &S) {
+void FunctionPrinter::followingTransfer(const Statement &S) {
   Out->append("goto ");
   callee(S);
-  Out->append("; // stack cleanup unknown, transfer not followed\n");
+  if (S.MissingStackInput) {
+    Out->append("; // x87 argument unavailable on fallthrough\n");
+    return;
+  }
+  Out->append(S.Kind == StatementKind::RunsInto
+                  ? "; // runs on into the function that follows\n"
+                  : "; // stack cleanup unknown, transfer not followed\n");
 }
 
 void FunctionPrinter::callee(const Statement &S) {
@@ -2223,6 +2229,12 @@ void FunctionPrinter::arguments(const Statement &S) {
     if (!((Shape.FloatSkipped >> I) & 1))
       Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
                /*FloatCell=*/true);
+  if (S.MissingStackInput) {
+    if (!First)
+      Out->append(", ");
+    Out->append("__unknown_st0() /* x87 argument unavailable */");
+    First = false;
+  }
   // The words passed on the stack, the one at the stack pointer first. A
   // word the callee does not take is passed as nothing, and the one after
   // it says which word of the callee's it is.
@@ -2435,9 +2447,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     break;
   case StatementKind::RunsInto:
     indent();
-    Out->append("goto ");
-    callee(S);
-    Out->append("; // runs on into the function that follows\n");
+    followingTransfer(S);
     break;
   case StatementKind::Gap:
     indent();
@@ -2575,6 +2585,12 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
              Stale[NextStale].first <= sameOrder(S.Order);
            ++NextStale)
         prepare(Stale[NextStale].second);
+    // The fallthrough of a conditional transfer belongs to its untaken
+    // arm. Printing it here would jump past the condition itself.
+    if (S.Kind == StatementKind::RunsInto && I &&
+        Statements[I - 1].Kind == StatementKind::Branch &&
+        Survivor[Id] == NoBlock)
+      continue;
     statement(S, B.FirstStatement + I);
   }
 
@@ -3049,7 +3065,11 @@ void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
         Out->append("sub_");
         hex(End ? End->Target : 0);
       }
-      Out->append("; // another function");
+      if (End && !Function->MissingStackInputs.empty() &&
+          Function->MissingStackInputs.contains(End->Address))
+        Out->append("; // x87 argument unavailable on jump");
+      else
+        Out->append("; // another function");
     }
     break;
   default:
@@ -3140,11 +3160,15 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   };
   if (Else == Arm::None) {
     const Statement &Last = Body->statements(Body->Blocks[X]).back();
-    if (Last.PrintedCleanup == Statement::Cleanup::Symbolic) {
+    if (Last.Kind == StatementKind::RunsInto ||
+        Last.PrintedCleanup == Statement::Cleanup::Symbolic) {
       If(true);
       Done();
-      if (!Dry)
-        symbolicTransfer(Last);
+      if (!Dry) {
+        followingTransfer(Last);
+        if (Simple(Then))
+          mark(End.Address);
+      }
       return arm(Then, X, G.Taken, Next);
     }
   }
@@ -3333,7 +3357,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append(". Further path not followed.\n");
           }
         } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
-          symbolicTransfer(*End);
+          followingTransfer(*End);
         } else if (End->Jump == JumpKind::Tail) {
           if (!Flow->returnsNothing())
             Out->append("return ");
@@ -4547,7 +4571,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     if (!First)
       Text.append(", ");
     First = false;
-    if (Cell < CellFloat.size() && CellFloat[Cell])
+    if (F.TakesStackInput && Cell == Registers.StackCellBegin)
+      Text.append(floatTypeName(Registers.cellBytes(Cell)));
+    else if (Cell < CellFloat.size() && CellFloat[Cell])
       Text.append(floatTypeName(CellFloat[Cell]));
     else
       type(Registers.cellBytes(Cell));
@@ -4598,6 +4624,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!((Takes.FloatSkipped >> I) & 1))
         Parameter(Registers.FloatArguments[I]);
   }
+  if (F.TakesStackInput)
+    Parameter(Registers.StackCellBegin);
   // The words it is passed on the stack, each named as the slot it is
   // read from: the first lies right above the address the call returns
   // to.

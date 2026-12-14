@@ -30,6 +30,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
@@ -996,6 +997,21 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   }
   case NdOp::LOAD: {
     auto *ValTy = sizeToType(Op.Output.Size);
+    if (PreserveUnknownSourceValues && TargetArch == Arch::X86 && Img &&
+        CurMedFunc)
+      if (auto Offset = i386LinuxEntryStackRead(*Img, *CurMedFunc, Op)) {
+        // On x86 the address (not the value) of the C return slot is
+        // the incoming SP, independent of the compiler's prologue.
+        CurFunc->addFnAttr(llvm::Attribute::NoInline);
+        auto *Base = Builder.CreateIntrinsic(
+            llvm::Intrinsic::addressofreturnaddress, {Builder.getPtrTy()}, {});
+        auto *Ptr =
+            Builder.CreateConstGEP1_32(Builder.getInt8Ty(), Base, *Offset);
+        auto *Read = Builder.CreateLoad(ValTy, Ptr, "entry_stack");
+        Read->setAlignment(llvm::Align(1));
+        Result = Read;
+        break;
+      }
     // The return address the call pushed, which the function never
     // overwrites: read it as the function's own, not from the frame copy.
     if (Op.ReturnAddressRead) {
@@ -1165,7 +1181,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       LI->setAlignment(llvm::Align(Op.Output.Size));
       LI->setAtomic(toLLVMAtomicOrdering(Op.MemoryOrdering));
     }
-    if (IsGlobalData)
+    if (IsGlobalData || Op.SourceObservedLoad)
       LI->setVolatile(true);
     Result = LI;
     break;

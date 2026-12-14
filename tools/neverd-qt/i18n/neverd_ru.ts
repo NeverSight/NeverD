@@ -6287,6 +6287,10 @@ Target %1</source>
         <translation>Прочитать объявления (%1)</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>Строка %1, столбец %2</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>Строка %1, столбец %2: %3</translation>
     </message>

@@ -407,6 +407,61 @@ TEST(HighCValueAvailability, TerminalIndirectTransfersAreNotMissingLabels) {
   }
 }
 
+TEST(HighCValueAvailability, OnlyAnOmittedTerminalCopyLosesItsJoinEdge) {
+  enum class Path { Terminal, Returning, Label, Handler, Empty, Finally };
+  for (Path P : {Path::Terminal, Path::Returning, Path::Label, Path::Handler,
+                 Path::Empty, Path::Finally}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    HighFunc F = diamond();
+    HighStmt Jump;
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = 0x1040;
+    HighStmt Protected;
+    Protected.Kind = StmtKind::SEHTry;
+    Protected.EHIsReducible = true;
+    Protected.EHClauses.emplace_back().Kind = P == Path::Finally
+                                                  ? HighEHClauseKind::SEHFinally
+                                                  : HighEHClauseKind::SEHExcept;
+    Protected.Body = {assign(local(100), HighExpr::makeConst(37, 1), 0x1010),
+                      Jump};
+    Protected.EHClauseBodies.emplace_back();
+    if (P != Path::Empty)
+      Protected.EHClauseBodies.front().push_back(
+          P == Path::Handler ? Jump : result(HighExpr::makeConst(7, 1)));
+    HighStmt Stop;
+    Stop.Kind = StmtKind::Call;
+    Stop.Addr = 0x1020;
+    Stop.CallExpr = HighExpr::makeCall("stop", 0x2000, {});
+    Stop.CallExpr->DoesNotReturn = P != Path::Returning;
+    HighStmt Choose = condition(param(0), {Protected});
+    F.Body = {Choose, Stop, assign(local(101), HighExpr::makeUndef(1)),
+              assign(local(100), HighExpr::makeUndef(1),
+                     P == Path::Label ? 0x1030 : 0),
+              result(local(100), 0x1040)};
+    if (P == Path::Label) {
+      Jump.GotoTarget = 0x1030;
+      F.Body.insert(F.Body.begin(), condition(param(1), {Jump}));
+    }
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X86;
+    Options.Format = BinaryFormat::COFF;
+    HighCWriter Writer(OS, Options, nullptr);
+    Writer.CurrentFunc = &F;
+    Writer.GotoTargets.insert(0x1040);
+    if (P == Path::Label)
+      Writer.GotoTargets.insert(0x1030);
+    Writer.DeferredUnknownFlags["t100"] = "t100_known";
+    Writer.buildAvailabilityFlow(F);
+    ASSERT_TRUE(Writer.AvailabilityFlow);
+    EXPECT_EQ(Writer.AvailabilityFlow->Complete,
+              P != Path::Finally && P != Path::Empty);
+    Writer.EmittingStmt = &F.Body.back();
+    EXPECT_EQ(Writer.deferredValueAvailable("t100"), P == Path::Terminal);
+  }
+}
+
 TEST(HighCValueAvailability, AmbiguousLabelsAndExceptionEntriesStayUnproved) {
   for (int Mode = 0; Mode < 3; ++Mode) {
     SCOPED_TRACE(Mode);

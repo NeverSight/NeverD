@@ -6249,6 +6249,10 @@ Target %1</source>
         <translation>宣言を読み込む（%1）</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>%1 行 %2 列</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>%1 行 %2 列：%3</translation>
     </message>

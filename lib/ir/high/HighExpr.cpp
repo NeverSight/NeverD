@@ -360,7 +360,8 @@ static bool hasMemoryBoundary(const HighExpr &Expr) {
   // A target address space is not itself an atomic ordering, but cleanup
   // must also preserve FS/GS boundaries instead of treating their numeric
   // offsets as ordinary address-space-zero memory.
-  return Expr.MemoryOrdering != NdMemoryOrdering::None ||
+  return Expr.SourceObservedLoad ||
+         Expr.MemoryOrdering != NdMemoryOrdering::None ||
          Expr.MemoryAddressSpace != NdMemoryAddressSpace::Default;
 }
 

@@ -25,9 +25,9 @@ namespace neverd {
 /// Source memory operations, escaping slots and live values remain intact.
 void discardDeadMedLLVMSlots(llvm::ArrayRef<llvm::AllocaInst *> Slots);
 
-/// Remove an emitter-private entry seed only when the slot's sole later store
-/// dominates every read. Keeping that redundant store makes mem2reg compute a
-/// dominance frontier for each otherwise single-definition SSA temporary.
+/// Remove an emitter-private entry seed only when a later full-width write
+/// dominates every read. This also avoids computing a dominance frontier in
+/// mem2reg for otherwise single-definition SSA temporaries.
 /// Escaping slots and reads that can still observe the seed remain unchanged.
 /// All seeds must belong to the same completed function.
 void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds);

@@ -828,12 +828,23 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   case X86_INS_PCONFIG:
     S.emitIntrinsic(Intrinsic::Pconfig);
     break;
-  case X86_INS_RDPKRU:
-    S.emitIntrinsic(Intrinsic::Rdpkru);
-    S.emit(NdOp::COPY, NdVar::reg(x86reg::RAX, 4), {S.makeTemp(4)});
+  case X86_INS_RDPKRU: {
+    // ECX is checked by the instruction. On normal completion EDX is
+    // zero and both dword writes clear the upper halves in long mode.
+    const NdVar Value = S.makeTemp(4);
+    S.emitIntrinsic(Intrinsic::Rdpkru, Value, {NdVar::reg(x86reg::RCX, 4)});
+    const bool Wide = L.targetArch() == Arch::X64;
+    const unsigned Bytes = Wide ? 8 : 4;
+    S.emit(Wide ? NdOp::INT_ZEXT : NdOp::COPY, NdVar::reg(x86reg::RAX, Bytes),
+           {Value});
+    S.emit(NdOp::COPY, NdVar::reg(x86reg::RDX, Bytes), {NdVar::cst(0, Bytes)});
     break;
+  }
   case X86_INS_WRPKRU:
-    S.emitIntrinsic(Intrinsic::Wrpkru, NdVar());
+    // Keep ECX and EDX even when the usual zero setup is not visible.
+    S.emitVoidIntrinsic(Intrinsic::Wrpkru,
+                        {NdVar::reg(x86reg::RAX, 4), NdVar::reg(x86reg::RCX, 4),
+                         NdVar::reg(x86reg::RDX, 4)});
     break;
   // SYSEXITQ/SYSRETQ are terminal syscall returns: they transfer control to a
   // named register and never resume in the lifted function.  Project them as a

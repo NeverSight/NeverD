@@ -536,6 +536,164 @@ TEST(ARMSourceFrames, OnlyRuntimeEntriesExposeTheParentRegistersTheyRead) {
   }
 }
 
+TEST(ARMSourceFrames, Arm64OffsetsAreRelativeToTheProvenFramePointer) {
+  enum class Shape {
+    Below,
+    Above,
+    Missing,
+    Constant,
+    Ordinary,
+    Dispatch,
+    Relocatable
+  };
+  for (Shape S : {Shape::Below, Shape::Above, Shape::Missing, Shape::Constant,
+                  Shape::Ordinary, Shape::Dispatch, Shape::Relocatable}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits64;
+    Img.IsRelocatable = S == Shape::Relocatable;
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Parent = Funcs.front(), &Handler = Funcs.back();
+    Parent.Entry = 0x1000;
+    Handler.Entry = 0x2000;
+    ExceptionFunction EH;
+    EH.CodeRange = {Parent.Entry, Parent.Entry + 0x40};
+    EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+    EH.Personality = ExceptionPersonality::CSpecificHandler;
+    auto &Scope = EH.SEH.emplace().Scopes.emplace_back();
+    Scope.Kind = SEHScopeKind::Filter;
+    Scope.GuardedRange = {Parent.Entry + 8, Parent.Entry + 16};
+    Scope.FilterOrFinallyVA = Handler.Entry;
+    Img.ExceptionMetadata.Functions.push_back(EH);
+    auto &Values = Parent.SEHFuncletRegisters[Handler.Entry];
+    using Kind = SEHFuncletRegisterValue::Kind;
+    if (S != Shape::Missing) {
+      Values[a64reg::X29].ValueKind =
+          S == Shape::Constant ? Kind::Constant : Kind::EntryStackOffset;
+      Values[a64reg::X29].Offset = -0x20;
+    }
+    Values[a64reg::X19].ValueKind = Kind::EntryStackOffset;
+    Values[a64reg::X19].Offset = S == Shape::Above ? -8 : -0x70;
+    MedVar X19 = reg(19, a64reg::X19, 0);
+    X19.TheArch = Arch::AArch64;
+    X19.Size = 8;
+    auto &Ops = Handler.Blocks.emplace_back().Ops;
+    Ops.push_back(op(NdOp::COPY, X19, {X19}));
+    Ops.push_back(op(NdOp::LOAD, temp(20), {X19}));
+    if (S == Shape::Ordinary || S == Shape::Dispatch) {
+      auto &Call = Parent.Blocks.emplace_back().Ops.emplace_back(
+          op(NdOp::CALL, none(), {MedVar::makeConst(Handler.Entry, 8)}));
+      Call.Addr = Parent.Entry + 8;
+      auto &Exit = Parent.SEHLocalUnwindExits.emplace_back();
+      Exit.CallAddr = S == Shape::Dispatch ? Call.Addr : Call.Addr + 4;
+      Exit.Handlers.push_back({Handler.Entry, 0});
+    }
+    med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Funcs);
+    if (S != Shape::Below && S != Shape::Above && S != Shape::Dispatch) {
+      EXPECT_TRUE(Handler.Params.empty());
+      EXPECT_EQ(Ops.front().Opcode, NdOp::COPY);
+      continue;
+    }
+    ASSERT_EQ(Handler.Params.size(), 2u);
+    EXPECT_EQ(Handler.Params.back().RegOff, a64reg::X1);
+    EXPECT_EQ(Ops.front().Opcode,
+              S == Shape::Above ? NdOp::INT_ADD : NdOp::INT_SUB);
+    EXPECT_EQ(Ops.front().Inputs[0], Handler.Params.back());
+    EXPECT_EQ(Ops.front().Inputs[1].ConstVal,
+              S == Shape::Above ? 0x18u : 0x50u);
+  }
+}
+
+TEST(ARMSourceFrames, Arm64FinallyCanInheritOneGPRWithoutAFramePointer) {
+  enum class Shape { Saved, TwoRegisters, Frame, Partial, Called };
+  for (Shape S : {Shape::Saved, Shape::TwoRegisters, Shape::Frame,
+                  Shape::Partial, Shape::Called}) {
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits64;
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Parent = Funcs.front(), &Handler = Funcs.back();
+    Parent.Entry = 0x1000;
+    Handler.Entry = 0x2000;
+    auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+    EH.CodeRange = {Parent.Entry, Parent.Entry + 0x40};
+    EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+    EH.Personality = ExceptionPersonality::CSpecificHandler;
+    auto &Scope = EH.SEH.emplace().Scopes.emplace_back();
+    Scope.Kind = SEHScopeKind::Finally;
+    Scope.GuardedRange = {Parent.Entry + 8, Parent.Entry + 16};
+    Scope.FilterOrFinallyVA = Handler.Entry;
+    if (S == Shape::Partial)
+      Scope.ParseStatus = ExceptionParseStatus::Partial;
+    auto &Values = Parent.SEHFuncletRegisters[Handler.Entry];
+    auto &Held = Values[a64reg::X19];
+    Held.ValueKind = SEHFuncletRegisterValue::Kind::EntryStackOffset;
+    Held.Offset = -0x80;
+    if (S == Shape::TwoRegisters)
+      Values[a64reg::X20] = Held;
+    if (S == Shape::Frame)
+      Values[a64reg::X29] = Held;
+    if (S == Shape::Called)
+      Parent.Blocks.emplace_back().Ops.push_back(
+          op(NdOp::CALL, none(), {MedVar::makeConst(Handler.Entry, 8)}));
+    MedVar X19 = reg(19, a64reg::X19, 0);
+    X19.TheArch = Arch::AArch64;
+    X19.Size = 8;
+    auto &Ops = Handler.Blocks.emplace_back().Ops;
+    Ops.push_back(op(NdOp::COPY, X19, {X19}));
+    Ops.push_back(op(NdOp::LOAD, temp(20), {X19}));
+    med_calling_conv_detail::exposeARMHandlerInputs(Img, Funcs);
+    if (S != Shape::Saved) {
+      EXPECT_TRUE(Handler.Params.empty());
+      continue;
+    }
+    ASSERT_EQ(Handler.Params.size(), 2u);
+    EXPECT_EQ(Handler.Params[0].RegOff, a64reg::X0);
+    EXPECT_EQ(Handler.Params[1].RegOff, a64reg::X19);
+    EXPECT_EQ(Handler.TypedParams[1].Name, "parent_X19");
+  }
+}
+
+TEST(ARMSourceFrames, Arm64CxxOnlyExposesTheInheritedFrameAtRuntimeEntries) {
+  for (bool Called : {false, true}) {
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits64;
+    std::vector<MedFunc> Funcs(2);
+    MedFunc &Handler = Funcs.back();
+    Handler.Entry = 0x2000;
+    auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+    EH.CodeRange = {0x1000, 0x1040};
+    EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+    EH.Personality = ExceptionPersonality::CxxFrameHandler3;
+    EH.Cxx.emplace()
+        .TryBlocks.emplace_back()
+        .Handlers.emplace_back()
+        .HandlerVA = Handler.Entry;
+    if (Called)
+      Funcs.front().Blocks.emplace_back().Ops.push_back(
+          op(NdOp::CALL, none(), {MedVar::makeConst(Handler.Entry, 8)}));
+    MedVar FP = reg(29, a64reg::X29, 0);
+    FP.TheArch = Arch::AArch64;
+    FP.Size = 8;
+    auto &Ops = Handler.Blocks.emplace_back().Ops;
+    Ops.push_back(op(NdOp::COPY, FP, {FP}));
+    Ops.push_back(op(NdOp::LOAD, temp(20), {FP}));
+    med_calling_conv_detail::exposeARMHandlerInputs(Img, Funcs);
+    if (Called) {
+      EXPECT_TRUE(Handler.Params.empty());
+      continue;
+    }
+    ASSERT_EQ(Handler.Params.size(), 1u);
+    EXPECT_EQ(Handler.Params.front().RegOff, a64reg::X29);
+    EXPECT_EQ(Handler.Params.front().Size, 8u);
+  }
+}
+
 TEST(ARMSourceFrames, Arm64StandaloneUnwindReadsOnlyInheritedRegisters) {
   enum class Shape {
     Inherited,

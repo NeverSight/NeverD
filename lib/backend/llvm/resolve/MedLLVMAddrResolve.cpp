@@ -4682,7 +4682,8 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
     ActiveSet Visited;
     const MedVar *Current = &Arg;
     for (int Depth = 0; Depth <= MaxDepth; ++Depth) {
-      if (Current->isConst() || Targets.count(keyOf(*Current)) ||
+      if (Current->isConst() || sameVar(*Current, Phi.Output) ||
+          Targets.count(keyOf(*Current)) ||
           !Visited.insert(keyOf(*Current)).second)
         return false;
       const PhiNode *Nested = lookupPhi(*Current);
@@ -4693,11 +4694,12 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
       Current = nullptr;
       size_t Largest = 0;
       for (const auto &[Pred, Input] : Nested->Args) {
-        if (Input.isConst() || Targets.count(keyOf(Input)) ||
-            Visited.count(keyOf(Input)))
+        if (Input.isConst() || sameVar(Input, Phi.Output) ||
+            Targets.count(keyOf(Input)) || Visited.count(keyOf(Input)))
           continue;
         const PhiNode *Next = lookupPhi(Input);
         if (!Next || Next->Args.size() <= Largest ||
+            isSubregisterAlias(Next->Output, Phi.Output) ||
             classifyPhiIncomingEdge(*Nested, Pred) !=
                 PhiEdgeFeasibility::ProvenFeasible)
           continue;
@@ -4719,9 +4721,14 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
   // that reaches neither is never recurrent, however much work its proof
   // is given.
   auto mayReachPhi = [&]() {
-    // The values a proof accepts on reaching, matched as sameVar does.
-    std::unordered_set<Key, ProofKeyHash> Targets{keyOf(Phi.Output)};
-    if (CurMedFunc)
+    // lookupPhi uses the same (kind, id, version) identity as sameVar.
+    // Test aliases on the PHIs visited by the walks, not on every PHI in
+    // the function per incoming edge. If the index omits a definition or
+    // SSA lookup is disabled, retain every possible alias as before.
+    ensureDefPhiIndex();
+    std::unordered_set<Key, ProofKeyHash> Targets;
+    if (CurMedFunc &&
+        (CurMedFunc->SkippedSSA || PhiIndex.size() != PhiBlocks.size()))
       for (const MedBlock &Block : CurMedFunc->Blocks)
         for (const PhiNode &Other : Block.Phis)
           if (isSubregisterAlias(Other.Output, Phi.Output))
@@ -4738,7 +4745,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
       Work.pop_back();
       if (Current.isConst())
         continue;
-      if (Targets.count(keyOf(Current)))
+      if (sameVar(Current, Phi.Output) || Targets.count(keyOf(Current)))
         return true;
       if (!Seen.insert(keyOf(Current)).second)
         continue;

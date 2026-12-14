@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/backend/X86/X86InvpcidSource.h"
+#include "neverd/backend/X86/X86LinuxSites.h"
 #include "neverd/backend/X86/X86UD0.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
@@ -54,6 +55,43 @@ bool MedLLVMEmitter::emitX86DebugTrap(const MedOp &Op, Intrinsic IC,
                                       llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
   switch (IC) {
+  case I::X86LinuxWarn: {
+    const bool Verbose = Op.NumInputs == 4;
+    if (Op.Output.Size || (!Verbose && Op.NumInputs != 2) ||
+        (Verbose && (!Op.Inputs[1].isConst() ||
+                     Op.Inputs[1].Size != (TargetArch == Arch::X64 ? 8 : 4) ||
+                     !isDataAddressProvenance(Op.Inputs[1].Provenance) ||
+                     !Op.Inputs[2].isConst())) ||
+        !Op.Inputs[Op.NumInputs - 1].isConst() ||
+        !x86_linux::validWarning(Verbose ? Op.Inputs[2].ConstVal : 0,
+                                 Op.Inputs[Op.NumInputs - 1].ConstVal))
+      throw std::invalid_argument("invalid x86 Linux WARN");
+    llvm::SmallVector<llvm::Value *, 3> Args;
+    if (Verbose) {
+      auto *File = getVar(Op.Inputs[1], Builder);
+      if (!llvm::isa_and_nonnull<llvm::Constant>(File))
+        throw std::invalid_argument("nonconstant x86 Linux WARN file");
+      Args.push_back(File);
+      Args.push_back(Builder.getInt32(Op.Inputs[2].ConstVal));
+    }
+    Args.push_back(Builder.getInt32(Op.Inputs[Op.NumInputs - 1].ConstVal));
+    llvm::SmallVector<llvm::Type *, 3> Types;
+    for (const auto *Arg : Args)
+      Types.push_back(Arg->getType());
+    auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), Types, false);
+    // Two WARN_ONCE records with identical source locations still own
+    // different once bits. Keep their individual linked sites.
+    auto *Warn = Builder.CreateCall(
+        llvm::InlineAsm::get(Type,
+                             x86_linux::warningAsm(TargetArch, Verbose, true),
+                             Verbose ? x86_linux::WarnConstraints
+                                     : x86_linux::CompactConstraints,
+                             true),
+        Args);
+    Warn->addFnAttr(llvm::Attribute::NoMerge);
+    Warn->addFnAttr(llvm::Attribute::NoDuplicate);
+    return true;
+  }
   case I::Int3: {
     auto *Fn = llvm::Intrinsic::getOrInsertDeclaration(
         Mod, llvm::Intrinsic::debugtrap);
@@ -864,6 +902,23 @@ bool MedLLVMEmitter::emitX86Privileged(const MedOp &Op, Intrinsic IC,
   }
 
   // Instructions reading fixed registers: the operands go to those registers.
+  if (IC == I::Wrpkru) {
+    if (Op.NumInputs != 4 || Op.Output.Size)
+      llvm::report_fatal_error("x86 WRPKRU has an invalid operand shape");
+    auto *Dword = llvm::Type::getInt32Ty(*Ctx);
+    auto *FnTy = llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx),
+                                         {Dword, Dword, Dword}, false);
+    auto *IA = llvm::InlineAsm::get(FnTy, intrinsicAsmMnemonic(IC),
+                                    X86WritePkruConstraints,
+                                    /*hasSideEffects=*/true);
+    llvm::Value *Inputs[3];
+    for (unsigned I = 0; I < 3; ++I)
+      Inputs[I] =
+          Builder.CreateZExtOrTrunc(getVar(Op.Inputs[I + 1], Builder), Dword);
+    Builder.CreateCall(IA, Inputs);
+    return true;
+  }
+
   // A hypercall with a live RAX result is lowered by the value emitter.
   if (IC == I::Monitor || IC == I::Monitorx || IC == I::Mwait ||
       IC == I::Mwaitx || IC == I::Xsetbv ||
@@ -924,7 +979,6 @@ bool MedLLVMEmitter::emitX86Privileged(const MedOp &Op, Intrinsic IC,
   switch (IC) {
   case I::Cli:
   case I::Sti:
-  case I::Wrpkru:
   case I::Hlt:
   case I::Invd:
   case I::Swapgs:

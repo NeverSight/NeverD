@@ -6249,6 +6249,10 @@ Target %1</source>
         <translation>선언 읽기(%1)</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>%1행 %2열</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>%1행 %2열: %3</translation>
     </message>

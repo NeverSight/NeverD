@@ -5021,14 +5021,14 @@ static LocalRegisterEffect summarizeRecoveredCallRegisters(
         resolveLowBlockCallTargets(Body.Blocks[B], Img.Arch, &Work, &Img);
     for (size_t I = 0; !Img.IsRelocatable && I < Body.Blocks[B].Ops.size();
          ++I) {
-      // Only the register summary may traverse the linked native IRQ
+      // Only the register summary may traverse the linked native paravirt
       // implementation. The mutable paravirt slot stays indirect in the
       // public body. An unverified site still has unknown effects.
       const auto &Op = Body.Blocks[B].Ops[I];
       if (LinuxCalls && Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst()) {
-        if (auto It = LinuxCalls->IRQSites.find(Op.Addr);
-            It != LinuxCalls->IRQSites.end() &&
+        if (auto It = LinuxCalls->ParavirtSites.find(Op.Addr);
+            It != LinuxCalls->ParavirtSites.end() &&
             It->second.Slot == Op.Inputs[0].Offset)
           Targets.insert_or_assign(I, MedCallTarget{It->second.Native, false});
       }

@@ -21,6 +21,7 @@
 #include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
+#include "neverd/backend/c/render/X86/X86LinuxSitesC.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/backend/llvm/X86/X86SystemRegisterAsm.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -693,12 +694,36 @@ renderX86RandomCall(Arch TheArch, const llvm::CallBase &Call,
                          false};
 }
 
-InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
-                                   const std::string &Mnemonic,
-                                   bool IsStructReturn,
-                                   const std::string &ResultName,
-                                   bool ResultLive,
-                                   const std::vector<std::string> &Args) {
+InlineAsmRender renderX86InlineAsm(
+    Arch TheArch, const std::string &AsmStr, const std::string &Mnemonic,
+    bool IsStructReturn, const std::string &ResultName, bool ResultLive,
+    const std::vector<std::string> &Args, llvm::StringRef Constraints) {
+  if (!IsStructReturn && Mnemonic == "661:") {
+    using namespace x86_linux;
+    for (const auto &State : StateOps)
+      if (Args.size() == (State.Mask ? 4u : 3u) &&
+          State.base(TheArch) != Intrinsic::None &&
+          llvm::StringRef(AsmStr).drop_front(5).starts_with(State.Mnemonic) &&
+          Constraints == stateConstraints(TheArch, State) &&
+          AsmStr == stateAsm(TheArch, State, true))
+        return {(ResultLive ? ResultName + " = " : "") +
+                    stateC(TheArch, State, Args) + ";\n",
+                false};
+    if (Constraints == JumpConstraints && Args.size() == 1)
+      for (unsigned Size : {2u, 5u})
+        for (bool Taken : {false, true})
+          if (AsmStr == labelAsm(TheArch, Size, Taken, true))
+            return {(ResultLive ? ResultName + " = " : "") +
+                        labelC(TheArch, Size, Taken, Args.front()) + ";\n",
+                    false};
+    const bool Verbose = Args.size() == 3;
+    if (!ResultLive &&
+        (Verbose ? Constraints == WarnConstraints
+                 : Args.size() == 1 && Constraints == CompactConstraints) &&
+        AsmStr == warningAsm(TheArch, Verbose, true))
+      return {warningC(TheArch, Args) + ";\n", false};
+  }
+
   if (AsmStr == intrinsicAsmMnemonic(Intrinsic::Int1)) {
     if (IsStructReturn || ResultLive || !Args.empty())
       throw std::runtime_error("unsupported INT1 inline assembly contract");
@@ -732,6 +757,15 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
       }
     }
   }
+
+  // Match the entire dword-pair assembly. Do not discard instructions
+  // appended to an arbitrary counter read.
+  if (AsmStr == X64ReadPmcAsm && TheArch == Arch::X64 &&
+      Constraints == X64ReadPmcConstraints && Args.size() == 1 &&
+      !IsStructReturn)
+    return {(ResultLive && !ResultName.empty() ? ResultName + " = " : "") +
+                "__rdpmc(" + Args.front() + ");\n",
+            true};
 
   // RDMSR/WRMSR as MedLLVM emits them: the selector in ECX, the value as
   // one 64-bit result (read) or as its EAX/EDX halves (write).

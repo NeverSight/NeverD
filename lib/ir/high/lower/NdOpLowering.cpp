@@ -28,6 +28,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -295,7 +296,12 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   // An image linked at a fixed address relocates no immediate, so a string
   // argument arrives as a plain number.  A parameter the callee reads as a C
   // string makes it the address of that string.
-  if (Image && Image->LoadsAtLinkAddress && !CurOp.SourceCallHint)
+  // A direct formatted call may take the exact-operand path without a
+  // module ABI scan. Its validated format still names image data.
+  const auto *Logger = CurOp.ExactArguments && !CurOp.SourceCallHint
+                           ? x86LinuxLogger(Image, Target)
+                           : nullptr;
+  if (Image && (Image->LoadsAtLinkAddress || Logger) && !CurOp.SourceCallHint)
     for (size_t K = 0; K < Args.size(); ++K) {
       ExprPtr &Arg = Args[K];
       HighExpr *Constant = Arg.get();
@@ -307,7 +313,9 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
       if (!Constant || Constant->Kind != ExprKind::Const ||
           (Constant->ConstProvenance != ConstantAddressProvenance::Scalar &&
            Constant->ConstProvenance != ConstantAddressProvenance::Unknown) ||
-          !libc::isCStringParameter(Callee, static_cast<unsigned>(K)))
+          !(Logger
+                ? K + 1 == Logger->FixedCount
+                : libc::isCStringParameter(Callee, static_cast<unsigned>(K))))
         continue;
       const Segment *Seg = Image->getSegmentFor(Constant->ConstVal);
       if (!Seg || Seg->isExecutable())
@@ -332,6 +340,10 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           Info->IndirectResultArgument &&
           CallExpr->Operands.size() == Info->Args.size();
     }
+  if (Logger && !CallExpr->SourceCalleeType &&
+      CallExpr->Operands.size() >= Logger->FixedCount)
+    CallExpr->SourceCalleeType =
+        x86LinuxLoggerType(*Logger, Image->getPointerSize());
   if (auto Signature = boundFloatingCallArguments(
           CurOp, TargetArch,
           Image ? Image->abiFormat() : BinaryFormat::Unknown))

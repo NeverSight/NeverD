@@ -16,8 +16,10 @@
 #define NEVERD_CHOOSER_FORMAT(Id, Columns)
 #endif
 NEVERD_CHOOSER_FORMAT(Text, 24)
-// The characters of a string, its control characters escaped as in C.
-NEVERD_CHOOSER_FORMAT(Literal, 48)
+// Short encoding labels, from C to windows-1252, centered clear of the length.
+NEVERD_CHOOSER_FORMAT(Encoding, 15)
+// Escaped string text stretches. Reserve this much before fitting other fields.
+NEVERD_CHOOSER_FORMAT(Literal, 24)
 NEVERD_CHOOSER_FORMAT(Name, 34)
 NEVERD_CHOOSER_FORMAT(Address, 18)
 NEVERD_CHOOSER_FORMAT(SegmentAddress, 26)

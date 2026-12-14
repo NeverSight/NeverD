@@ -282,7 +282,9 @@ judge each change in the real window.
   2026-12-02 the user found the colors of Continue and Conditions… ugly and
   the scan's report too close to them, with no room to breathe ("Judging a
   look"). `WorkbenchUnitTests::computedStringsRowStandsApartAndActsWhereItCan`
-  holds the spacing and the states.
+  holds the spacing and the states. When the report no longer fits
+  between the commands, give it the full row underneath instead of
+  wrapping it one word per line. Widening the pane restores one row.
 - The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
   lightning bolt in the transformation accent) sits right after the
   representation selector, and the padlock (`codeLock`) stands at the row's
@@ -951,6 +953,18 @@ Commands and forms:
   last column takes what room is left. Cross references gave the type of a
   reference, one letter, the 24 digits of `Text`, and the address after it
   ended in an ellipsis; the type takes `Letter`, 3 digits.
+- In **Strings**, **String references** and **Computed strings**, the last
+  column is the reason to open the list. Fit the other columns around the
+  literal, as Functions does around its name. A stretched last section
+  alone can put the whole string beyond a split pane's edge. Keep the sort
+  column first in priority, then the address; keep Evidence ahead of the
+  other context for computed text. When the address goes, let the icon
+  move to the text. Show hidden fields on hover as escaped plain text
+  from the cached row. Never change the copied row to match the visible
+  columns. Center the encoding and its heading, using `ChooserMetadata`
+  for the values: a left-aligned C next to a right-aligned hex length
+  reads as another digit. Check a short C and a long windows-1252 on the
+  same screen, including selection and a right-to-left interface.
 - In **Type libraries**, let the name use the spare width but never less
   than its contents. Keep the supporting fields in `SecondaryText` and the
   counts aligned with their headings. At narrow dock widths allow horizontal
@@ -1272,6 +1286,23 @@ replacement and deletion with Cancel as the default.
   Paint a quiet dash for a missing key but keep the localized word
   **Unassigned** in the model, filter and tooltip. Check a narrow window,
   RTL and zero results.
+
+### Type declaration editors
+
+- In Local Types, open the editor with Insert and with a populated declaration.
+  Keep C/C++, Rust and Go examples in the placeholder only. The cursor's line
+  and column need no new strip: use the space beside the buttons. Fit the
+  diagnostics into the editor area. A quiet line tint and an error icon locate
+  a problem without a paragraph of red; wrap long messages. Keep the draft
+  and language steady during submission. After a change, remove both the
+  message and its highlight. A message without a location leaves the caret
+  alone.
+- In Set type (Y), edit a function, then a parameter. Keep the ordinal and
+  location at their natural widths. Leave space for the name and type, and
+  distinguish the current parameter by shape and weight, not color alone.
+  Check a valid declaration, a typo, a clear, a completion and a function
+  without parameters. Retire the previous answer before the typing delay.
+  Neither an error nor an empty signature needs a table of old parameters.
 
 ### Opening a file and answering load questions
 

@@ -6249,6 +6249,10 @@ Target %1</source>
         <translation>读取这些声明（%1）</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>第 %1 行，第 %2 列</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>第 %1 行，第 %2 列：%3</translation>
     </message>

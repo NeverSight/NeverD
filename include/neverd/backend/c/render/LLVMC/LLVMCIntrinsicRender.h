@@ -110,12 +110,10 @@ std::optional<InlineAsmRender>
 renderX86RandomCall(Arch TheArch, const llvm::CallBase &Call,
                     const std::string &ResultName, bool ResultLive);
 const char *lookupX86AsmToC(const char *Mnem);
-InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
-                                   const std::string &Mnemonic,
-                                   bool IsStructReturn,
-                                   const std::string &ResultName,
-                                   bool ResultLive,
-                                   const std::vector<std::string> &Args);
+InlineAsmRender renderX86InlineAsm(
+    Arch TheArch, const std::string &AsmStr, const std::string &Mnemonic,
+    bool IsStructReturn, const std::string &ResultName, bool ResultLive,
+    const std::vector<std::string> &Args, llvm::StringRef Constraints = {});
 std::string renderX86Fence(llvm::AtomicOrdering Ordering);
 const char *renderX86DebugBreak(BinaryFormat Format);
 bool isX86FastFailName(llvm::StringRef Name);

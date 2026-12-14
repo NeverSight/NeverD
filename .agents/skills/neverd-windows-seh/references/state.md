@@ -3,6 +3,97 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 arguments across an image store (2026-12-13)
+
+At `345ff8aafc`, the stack scan can cross a complete ordinary write to
+a proven writable, non-executable image object on a direct Win32 call
+with a known frame below entry SP. A scalar equal to a mapped address,
+an unknown or partial mapping, executable storage and atomics still
+block the scan. Recheck `MedABIPass.Win32PushSurvivesOnlyAProvenImageStore`.
+
+Six x86 callers in the C++ ABI probes pass a pushed 1 across such a
+write. The original instructions passed 1 and wrote it to the object
+in all four sampled states per caller. Both C views in both modes
+match their previous files after substituting this argument and
+renaming local temporaries. This accounts for 12 optimized observations.
+
+Against `7e76f8645e`, 2,446 of the 5,470 observations have recovered
+inputs or results and 44 redundant guards are gone. The 685 HighC and
+2,295 LLVM C observations still present include 48 required ARM32
+guards and two descriptions. Of the 2,930 open observations, 420
+have a local WinEH path with no explicit branch or earlier stop.
+Only 101 of those have a candidate direct chain from PE entry to the
+containing routine. Indirect calls, callbacks, exception dispatch and
+call returns need independent evidence. No chain does not prove a
+dead routine.
+
+In 67 function views covering 189 observations, Clang 23.1.2 first
+rejects a branch from an outlined finally to a parent label. The label
+is defined once in each parent. Four other HighC observations are in
+two ARM64 handlers without ordinary predecessors. The direct caller
+passes a null second argument and the first read faults before the
+protected call. Starting at the handler with a saved frame exercises
+both arms, but cannot establish Windows dispatch. Retain these cases.
+
+## Windows filter and handler follow-up (2026-12-13)
+
+At `db92f40b25`, both optimized C views together retain 2,992 of the
+5,470 observations at `7e76f8645e`. HighC accounts for 691, LLVM C for
+2,301. Of these, 48 ARM32 guards remain necessary, two entries describe
+missing symbols or bodies and 2,942 observations remain unresolved. A
+WinEH graph gives 426 paths with no explicit branch from the enclosing
+entry. A local path alone cannot prove Windows called that entry.
+
+* `6f5a3969f0` keeps the local RET of a nested x86 finally with its
+  handler in 12 cases. The parent still returns its own result.
+* `2e129c9ff0` uses a proven zero frame displacement for 12 Win64
+  filters whose parents have only caller-provided home slots.
+* `db92f40b25` keeps X29 live through a prior except arm for an ARM64
+  filter. Its versions still have to agree. This restores 60 HighC
+  filter expressions and 10 LLVM C reads in five other images.
+* All four output modes kept every definition and all ARM32 bytes. The
+  88-function ARM32 check still matches. Nine fewer optimized LLVM C
+  bodies report missing SEH. There are 48 more local-unwind resume
+  annotations with existing destinations. In five newly structured
+  functions, Clang 23.1.2 emits a branch to the parent label in a
+  separate finally function. LLVM rejects that IR, leaving 25 more
+  observations without that check. Keep those routes open.
+* The same 1,536 files and all site mappings match after incorporating
+  `f43a849d1f`. Local instruction experiments do not establish
+  complete Windows exception dispatch.
+
+## Windows source reachability (2026-12-13)
+
+With the same 384 Windows images as `7e76f8645e`, the two optimized C views
+had 5,470 occurrences of `no recovered`. The count at `1781c83921` is 3,086
+(775 HighC and 2,311 LLVM C). Both optimization modes retain every definition.
+All 48 ARM32 images have identical outputs in the four comparisons. The
+separate 88-function projection checks preserve the 48 required guards.
+
+* `01e36b1771` removed 444 seed reads in x64 LLVM C. The original byte
+  load and test determine the zero flag before the conditional branch.
+* `6581a170b7` accounts for 126 ARM64 return reads. A complete leaf
+  without an X0 definition can still have a caller that observes X0.
+* `1118117d5f` binds 1,044 inherited register reads and 206 filter
+  frame arguments. Use the protected range's proven X29 in the emulated
+  frame. When X29 is absent or holds the caller's register, an uncalled
+  standalone finally may take one proven saved GPR explicitly in source.
+  The parent supplies that GPR's stack address. Keep ordinary calls and
+  native signatures intact.
+* `b4ea3f9916` reads 520 Win32 entry EBP uses through the saved word.
+  Do not extend that inference to partial registers or post-call inputs.
+* `1647283551` recovers 24 normal x86 finally observations where all
+  returns agree on the EAX literal. `1781c83921` removes 20 more guards
+  after proven terminal calls. Enter each except body independently and
+  retain addressed joins. A finally needs its own exit edges.
+
+The remaining counts are 2,241 x86, 472 x64, 325 ARM64 and 48 ARM32.
+Two ARM64 occurrences describe missing bodies or symbols. A conditional
+CFG route, a disconnected handler, or an earlier guarded observation
+cannot establish runtime reachability on its own. Keep the failures until
+the original input, a complete path proof, or a concrete counterexample
+is available. This series changes source projection only.
+
 ## Windows ARM64 callback and unwind arguments (2026-12-13)
 
 Against `c65c28b967`, the 66 omitted LLVM C bodies in the 384-image

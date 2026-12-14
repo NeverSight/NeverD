@@ -4164,18 +4164,21 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         NoteImmediateStorage(*aarch64WritebackMemoryInstruction(
                                  E.Operands[kWritebackWordOperand]->ConstVal),
                              E.Operands[kWritebackBaseOperand]);
-      if (E.IntrinsicId == Intrinsic::A64_LinuxAlternativeApplied &&
-          E.Operands.size() == 2)
-        if (const auto *Key = peelIntegerViewOps(E.Operands[0].get());
-            Key && Key->Kind == ExprKind::Const &&
-            isDataAddressProvenance(Key->ConstProvenance)) {
-          // The tagged static-key reference uses its low two bits. Give the
-          // backing object the alignment of the original key.
-          const va_t Address = Key->ConstVal & ~va_t(3);
-          NoteWhole(Address, nullptr, false);
-          auto &Alignment = GuardedBaseAlignments[Address];
-          Alignment = std::max<uint16_t>(Alignment, Address % 8 ? 4 : 8);
-        }
+    }
+    if ((E.IntrinsicId == Intrinsic::A64_LinuxAlternativeApplied &&
+         E.Operands.size() == 2) ||
+        (E.IntrinsicId == Intrinsic::X86LinuxJumpLabel &&
+         E.Operands.size() == 3)) {
+      if (const auto *Key = peelIntegerViewOps(E.Operands[0].get());
+          Key && Key->Kind == ExprKind::Const &&
+          isDataAddressProvenance(Key->ConstProvenance)) {
+        // The tagged static-key reference uses its low two bits. Give the
+        // backing object the alignment of the original key.
+        const va_t Address = Key->ConstVal & ~va_t(3);
+        NoteWhole(Address, nullptr, false);
+        auto &Alignment = GuardedBaseAlignments[Address];
+        Alignment = std::max<uint16_t>(Alignment, Address % 8 ? 4 : 8);
+      }
     }
     if (OriginalMemoryBases.count({Reading, &E})) {
       for (size_t I = 0; I < E.Operands.size(); ++I)
@@ -6366,6 +6369,13 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   // rendering asks the local types for those an earlier one found.
   std::vector<TypeRef> Extra;
   std::set<std::string> Asked;
+  // Literal checks consult relocation ranges. Share one immutable index
+  // across the definitions and source-map renderings of this unit.
+  const bool Prepared = Opts.Image && Opts.Image == PreparedImage;
+  std::optional<RelocationProvenanceIndex> UnitRelocations;
+  const auto *Relocations = Prepared ? PreparedRelocations.get() : nullptr;
+  if (!Prepared && Opts.Image && Funcs.size() > 1)
+    Relocations = &UnitRelocations.emplace(*Opts.Image);
   auto Render = [&](llvm::raw_ostream &OS, CSourceRecorder *Recorder,
                     std::vector<TypeRef> *Wanted = nullptr,
                     std::set<std::string> *Support = nullptr) {
@@ -6393,7 +6403,6 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
           eliminateHighDeadPhiCopies(Func);
       }
     }
-    const bool Prepared = Opts.Image && Opts.Image == PreparedImage;
     // The prepared names use the image's own format and architecture, which
     // is what cNameOfSymbol reads. Another format on the same image builds
     // its names for that emission.
@@ -6407,8 +6416,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
                   SharedLinkNames ? &PreparedImageFunctionLinkNames : nullptr,
                   Prepared ? PreparedDataSymbolBindings.get() : nullptr,
                   Portable ? PortableInterface : nullptr,
-                  Prepared ? &PreparedNameIndex : nullptr,
-                  Prepared ? PreparedRelocations.get() : nullptr);
+                  Prepared ? &PreparedNameIndex : nullptr, Relocations);
     W.ExtraRecords = Extra;
     W.WantedRecords = Wanted;
     W.Opts.SupportFiles = Support;

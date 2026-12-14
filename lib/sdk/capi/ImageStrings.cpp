@@ -8,6 +8,7 @@
 
 #include "SessionImpl.h"
 
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -228,6 +229,15 @@ imageStrings(Session &S, const strings::ScanOptions &Options) {
           std::min<uint64_t>({Sec.Size, Sec.FileSz, Seg.Data.size() - Offset});
       ScanRange(Sec.VA, Seg.Data.data() + Offset, static_cast<size_t>(Size));
     }
+  }
+  // A flat arm64 Image or EFI stub can keep read-only data in executable
+  // text. The loader verified these linker bounds within one file-backed
+  // mapping. A separate data segment was already scanned above.
+  if (const auto &Kernel = S.Img.AArch64LinuxKernel) {
+    const auto [Begin, End] = Kernel->ReadOnlyData;
+    if (const auto *Seg = S.Img.getSegmentFor(Begin);
+        Begin < End && Seg && Seg->isReadable() && Seg->isExecutable())
+      ScanRange(Begin, Seg->Data.data() + (Begin - Seg->VA), End - Begin);
   }
   // A literal a symbol names wins over text a scan reads in its bytes.
   const auto Literals = literalStrings(S.Img, Options);

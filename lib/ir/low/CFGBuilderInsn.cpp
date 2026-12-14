@@ -25,16 +25,19 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GoInlinedRoutine.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace neverd {
 
@@ -317,6 +320,45 @@ bool CFGBuilder::hasFunctionSymbolAtIndexed(const BinaryImage &Img, va_t Addr) {
                             normalizeCodeAddress(Addr, Img.Arch, Img.Mode));
 }
 
+// Per-register labels inside a linked Linux retpoline array can be
+// unsized STT_NOTYPE, without a function range or an unwind record. Require
+// the local call over the complete speculation stop and a full-width GPR
+// store to [SP] followed by a proved plain return. The interior-call proof
+// still checks both physical stack slots, including when a wrapper reaches
+// this sequence by a jump.
+std::optional<uint64_t> x86LinuxRetpolineRegister(const BinaryImage &Img,
+                                                  va_t Site, va_t Store) {
+  constexpr uint8_t Loop[] = {0xf3, 0x90, 0x0f, 0xae, 0xe8, 0xeb, 0xf9};
+  if (!Img.isELF() || (Img.Arch != Arch::X64 && Img.Arch != Arch::X86) ||
+      (Store != InvalidVA && Store != Site + 6 &&
+       Store != Site + 5 + sizeof(Loop)))
+    return std::nullopt;
+  const auto *Call = Img.readVA(Site, 5);
+  if (!Call || Call[0] != 0xe8)
+    return std::nullopt;
+  const auto Gap = readLE<uint32_t>(Call + 1);
+  if ((Gap != 1 && Gap != sizeof(Loop)) ||
+      (Store != InvalidVA && Store != Site + 5 + Gap))
+    return std::nullopt;
+  const bool Wide = Img.Arch == Arch::X64;
+  const unsigned Length = 5 + Gap + (Wide ? 4 : 3);
+  Call = Img.readVA(Site, Length);
+  if (!Call ||
+      (Gap == 1 ? Call[5] != 0xcc
+                : !std::equal(std::begin(Loop), std::end(Loop), Call + 5)))
+    return std::nullopt;
+  // REX.W, optional REX.R, MOV [SP], r; ModRM and SIB exclude a base
+  // other than SP, an index, segment overrides and displacements.
+  const auto *Mov = Call + Length - 3;
+  if ((Wide && (Mov[-1] & 0xfb) != 0x48) || Mov[0] != 0x89 ||
+      (Mov[1] & 0xc7) != 0x04 || Mov[2] != 0x24 ||
+      !Img.isCodeRange(Site, Length) || Img.hasBytePatchIn(Site, Length) ||
+      !isX86LinuxPlainReturn(Img, Site + Length))
+    return std::nullopt;
+  const unsigned Number = ((Mov[1] >> 3) & 7) + (Wide && (Mov[-1] & 4) ? 8 : 0);
+  return x86reg::generalReg(Number);
+}
+
 bool CFGBuilder::isTailCallTarget(va_t Target,
                                   bool IncludeBoundaryGuesses) const {
   if (Target == InvalidVA || Target == CurrentFuncEntry)
@@ -344,8 +386,11 @@ bool CFGBuilder::isTailCallTarget(va_t Target,
       isKnownFunctionEntry(Target) ||
       (CurrentImg && CurrentImg->hasFunctionSymbolAt(
                          Target, ExecutableCodeOwners, IncludeBoundaryGuesses));
-  if (FunctionEntry && !isCurrentExceptionalEntry(Target) &&
-      !isCurrentOwnedFragment(Target))
+  // Unsized register labels need not be in the function index. Let
+  // the thunk own its pushed PC, not the wrapper which jumps to it.
+  if ((FunctionEntry || (CurrentImg && CurrentImg->X86LinuxSites &&
+                         x86LinuxRetpolineRegister(*CurrentImg, Target))) &&
+      !isCurrentExceptionalEntry(Target) && !isCurrentOwnedFragment(Target))
     return true;
   // A direct branch landing on a registered import veneer is a tail call to
   // that external function.  Without this the veneer is followed and inlined
@@ -717,13 +762,17 @@ void CFGBuilder::rewriteOwnInteriorCall(const BinaryImage &Img, InsnRecord &Rec,
   const ExceptionFunction *Self =
       Img.ExceptionMetadata.findFunction(CurrentFuncEntry);
   const ExceptionFunction *Own = Img.ExceptionMetadata.findFunction(Rec.Addr);
-  if (!Self || Self->Kind != RuntimeFunctionKind::Primary ||
-      Self->CodeRange.Begin != CurrentFuncEntry || !Own ||
-      Own->Kind != RuntimeFunctionKind::Primary ||
-      !exceptionEncodingBoundsOneFunction(Own->Encoding) ||
-      !Own->CodeRange.contains(Rec.Addr) || !Own->CodeRange.contains(Target) ||
-      Target == Own->CodeRange.Begin || isKnownFunctionEntry(Target) ||
-      KeptOwnInteriorCallTargets.count(Target))
+  const bool Interior = Self && Self->Kind == RuntimeFunctionKind::Primary &&
+                        Self->CodeRange.Begin == CurrentFuncEntry && Own &&
+                        Own->Kind == RuntimeFunctionKind::Primary &&
+                        exceptionEncodingBoundsOneFunction(Own->Encoding) &&
+                        Own->CodeRange.contains(Rec.Addr) &&
+                        Own->CodeRange.contains(Target) &&
+                        Target != Own->CodeRange.Begin;
+  if (!Interior && !(Rec.Size == 5 && Target > Next &&
+                     x86LinuxRetpolineRegister(Img, Rec.Addr, Target)))
+    return;
+  if (isKnownFunctionEntry(Target) || KeptOwnInteriorCallTargets.count(Target))
     return;
   const uint16_t PtrSize = TRI.PointerSize;
   const NdVar Sp = NdVar::reg(TRI.StackPointer, PtrSize);
@@ -793,12 +842,33 @@ void CFGBuilder::rewriteOwnInteriorReturn(const BinaryImage &Img,
 
 void CFGBuilder::rewriteOwnInteriorTailReturn(const BinaryImage &Img,
                                               InsnRecord &Rec) {
+  // A tail jump to a plain RET pops this very slot. Normalize it before
+  // ordinary tail-call conversion, on both passes of the slot proof.
+  const unsigned StoreSize = Img.Arch == Arch::X64 ? 4 : 3;
+  const bool ViaThunk =
+      !OwnInteriorCallSites.empty() && Rec.IsBranch && !Rec.IsIndirect &&
+      !Rec.IsCond && Rec.Size == 5 && Rec.Addr >= StoreSize &&
+      OwnInteriorCallSites.count(Rec.Addr - StoreSize) && Rec.Ops.size() == 1 &&
+      Rec.Ops.front().Opcode == NdOp::BRANCH &&
+      isX86LinuxPlainReturn(Img, Rec.Addr);
+  if (ViaThunk) {
+    const auto &TRI = getTargetRegInfo(Img.Arch);
+    auto &Ret = Rec.Ops.front();
+    Ret.Opcode = NdOp::RETURN;
+    Ret.Inputs[0] = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+    Rec.IsBranch = false;
+    Rec.IsRet = true;
+    Rec.BranchTarget = InvalidVA;
+    Rec.Immediate.reset();
+  }
   if (!OwnInteriorTailReturns.count(Rec.Addr))
     return;
   const auto *Segment = Img.getSegmentFor(Rec.Addr);
-  if (Img.Arch != Arch::X64 || !Segment || Rec.Addr < Segment->VA ||
-      Rec.Addr - Segment->VA >= Segment->Data.size() ||
-      Segment->Data[Rec.Addr - Segment->VA] != 0xc3 || Rec.Size != 1 ||
+  if ((Img.Arch != Arch::X64 && Img.Arch != Arch::X86) ||
+      (!ViaThunk &&
+       (!Segment || Rec.Addr < Segment->VA ||
+        Rec.Addr - Segment->VA >= Segment->Data.size() ||
+        Segment->Data[Rec.Addr - Segment->VA] != 0xc3 || Rec.Size != 1)) ||
       !Rec.IsRet || Rec.IsCall || Rec.IsCond || Rec.Ops.size() != 1 ||
       Rec.Ops.front().Opcode != NdOp::RETURN) {
     UnsupportedInstructionAddresses.insert(Rec.Addr);

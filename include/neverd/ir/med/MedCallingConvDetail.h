@@ -159,8 +159,8 @@ void settleARMSourceSpills(const BinaryImage &Image,
                            const std::map<va_t, const MedFunc *> &Callees,
                            llvm::ArrayRef<LowFunc> Originals);
 
-/// Express proven ARM32 SEH callback register inputs through the runtime's
-/// EstablisherFrame parameter, only in source projections.
+/// Express proven ARM and ARM64 SEH callback register inputs through the
+/// runtime's EstablisherFrame parameter, only in source projections.
 void bindARMSourceHandlerFrames(const BinaryImage &Image,
                                 std::vector<MedFunc> &Funcs);
 

@@ -24,6 +24,7 @@
 #include <QDialogButtonBox>
 #include <QFontInfo>
 #include <QFontMetrics>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHelpEvent>
@@ -36,6 +37,7 @@
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QTextBrowser>
+#include <QTextDocument>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeView>
@@ -67,11 +69,15 @@ bool codeFormat(ChooserModel::Format format) {
          format == ChooserModel::Format::SegmentAddress;
 }
 
-/// Whether a column holds numbers, which stand against the right edge of
-/// their column and under a title that stands there too.
-bool numberFormat(ChooserModel::Format format) {
-  return format == ChooserModel::Format::Hex ||
-         format == ChooserModel::Format::Decimal;
+/// Align a column and its title alike. Center an encoding so a short
+/// spelling such as C does not read as another digit of a hex length.
+QVariant columnAlignment(ChooserModel::Format format) {
+  if (format == ChooserModel::Format::Encoding)
+    return int(Qt::AlignCenter);
+  if (format == ChooserModel::Format::Hex ||
+      format == ChooserModel::Format::Decimal)
+    return int(Qt::AlignRight | Qt::AlignVCenter);
+  return {};
 }
 
 /// Whether a column holds code's own text: names, addresses, numbers and the
@@ -79,6 +85,7 @@ bool numberFormat(ChooserModel::Format format) {
 /// language, where the other columns hold words that follow the interface.
 bool leftToRightFormat(ChooserModel::Format format) {
   switch (format) {
+  case ChooserModel::Format::Encoding:
   case ChooserModel::Format::Literal:
   case ChooserModel::Format::Name:
   case ChooserModel::Format::Address:
@@ -707,6 +714,7 @@ QString ChooserModel::display(const QJsonObject &row,
   const int digits = session_.bitness() == 64 ? 16 : 8;
   switch (column.format) {
   case Format::Text:
+  case Format::Encoding:
   case Format::Name:
   case Format::Letter:
     if (value.isDouble())
@@ -860,7 +868,7 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
     if (kind_ == ChooserKind::Functions && isLibrary(object))
       return Theme::instance().color(ColorRole::ListingLibraryName);
     if (codeFormat(column.format) || column.format == Format::Decimal ||
-        column.format == Format::SegmentOf)
+        column.format == Format::SegmentOf || column.format == Format::Encoding)
       return Theme::instance().color(ColorRole::ChooserMetadata);
     return {};
   case Qt::BackgroundRole:
@@ -877,9 +885,7 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
       return codeColumnFont();
     return {};
   case Qt::TextAlignmentRole:
-    if (numberFormat(column.format))
-      return int(Qt::AlignRight | Qt::AlignVCenter);
-    return {};
+    return columnAlignment(column.format);
   default:
     return {};
   }
@@ -889,8 +895,8 @@ QVariant ChooserModel::headerData(int section, Qt::Orientation orientation,
                                   int role) const {
   if (orientation != Qt::Horizontal || section >= columns_.size())
     return {};
-  if (role == Qt::TextAlignmentRole && numberFormat(columns_[section].format))
-    return int(Qt::AlignRight | Qt::AlignVCenter);
+  if (role == Qt::TextAlignmentRole)
+    return columnAlignment(columns_[section].format);
   if (role != Qt::DisplayRole)
     return {};
   return QCoreApplication::translate("Choosers", columns_[section].title);
@@ -906,6 +912,14 @@ void ChooserModel::sort(int column, Qt::SortOrder order) {
 }
 
 namespace {
+/// A link or a quick filter must focus a visible cell. Only a string
+/// list can hide the first column, and it always keeps the text.
+QModelIndex rowAnchor(const QTreeView &table, int row) {
+  const auto *model = table.model();
+  return model->index(row,
+                      table.isColumnHidden(0) ? model->columnCount() - 1 : 0);
+}
+
 /// Paints the rows as every list of the workbench does, with the text of the
 /// code columns kept in its order in a right-to-left interface, where a name's
 /// leading dot would otherwise move to its end (".text" would read "text.").
@@ -917,8 +931,8 @@ namespace {
 /// row says of itself (a function's linkage name).
 class ChooserDelegate final : public QStyledItemDelegate {
 public:
-  ChooserDelegate(const ChooserModel &model, QObject *parent)
-      : QStyledItemDelegate(parent), model_(model) {}
+  ChooserDelegate(const ChooserModel &model, QTreeView *table)
+      : QStyledItemDelegate(table), model_(model), table_(table) {}
 
   bool helpEvent(QHelpEvent *event, QAbstractItemView *view,
                  const QStyleOptionViewItem &option,
@@ -929,7 +943,30 @@ public:
       const QString text = index.data(Qt::DisplayRole).toString();
       const QRect room = view->style()->subElementRect(
           QStyle::SE_ItemViewItemText, &item, view);
-      if (item.fontMetrics.horizontalAdvance(text) > room.width()) {
+      const bool clipped =
+          item.fontMetrics.horizontalAdvance(text) > room.width();
+      if (model_.column(index.column()).format ==
+              ChooserModel::Format::Literal &&
+          (clipped || table_->header()->hiddenSectionCount())) {
+        // A split pane can leave just the string. Show its missing context
+        // on demand, from the same cached row, never as markup.
+        QStringList lines{leftToRight(text)};
+        for (int i = 0; i < model_.columnCount(); ++i) {
+          if (!table_->isColumnHidden(i))
+            continue;
+          const QString value = model_.cachedDisplayText(index.row(), i);
+          if (!value.isEmpty())
+            lines.append(model_.headerData(i, Qt::Horizontal, Qt::DisplayRole)
+                             .toString() +
+                         QStringLiteral(": ") + leftToRight(value));
+        }
+        QToolTip::showText(
+            event->globalPos(),
+            Qt::convertFromPlainText(lines.join(QLatin1Char('\n'))),
+            view->viewport(), item.rect);
+        return true;
+      }
+      if (clipped) {
         const QString besides = index.data(Qt::ToolTipRole).toString();
         QToolTip::showText(
             event->globalPos(),
@@ -945,12 +982,21 @@ protected:
   void initStyleOption(QStyleOptionViewItem *option,
                        const QModelIndex &index) const override {
     QStyledItemDelegate::initStyleOption(option, index);
-    if (leftToRightFormat(model_.column(index.column()).format))
+    const auto format = model_.column(index.column()).format;
+    if (leftToRightFormat(format))
       option->text = leftToRight(option->text);
+    // Keep the string's icon with the text if its address has stood aside.
+    if (format == ChooserModel::Format::Literal && table_->isColumnHidden(0)) {
+      option->icon =
+          index.siblingAtColumn(0).data(Qt::DecorationRole).value<QIcon>();
+      if (!option->icon.isNull())
+        option->features |= QStyleOptionViewItem::HasDecoration;
+    }
   }
 
 private:
   const ChooserModel &model_;
+  const QTreeView *table_;
 };
 } // namespace
 
@@ -978,11 +1024,14 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     // button touches the tabs, the headings or another button.
     auto *bar = new QWidget(this);
     bar->setObjectName(QStringLiteral("computedStringsBar"));
-    auto *controls = new QHBoxLayout(bar);
-    controls->setContentsMargins(
-        ::neverd::limits::gui_config::kChooserViewCommandRowMargins);
-    controls->setSpacing(
+    auto *controls = new QGridLayout(bar);
+    const auto margins =
+        ::neverd::limits::gui_config::kChooserViewCommandRowMargins;
+    controls->setContentsMargins(margins);
+    controls->setHorizontalSpacing(
         ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
+    controls->setVerticalSpacing(margins.top());
+    controls->setColumnStretch(1, 1);
     scanButton_ = new QPushButton(tr("Scan all functions"), bar);
     scanButton_->setObjectName(QStringLiteral("computedStringsScan"));
     showAsMainAction(*scanButton_);
@@ -994,9 +1043,10 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     detailsButton_ = new QPushButton(tr("Conditions…"), bar);
     detailsButton_->setObjectName(QStringLiteral("computedStringsDetails"));
     detailsButton_->setEnabled(false);
-    controls->addWidget(scanButton_);
-    controls->addWidget(scanStatus_, 1);
-    controls->addWidget(detailsButton_);
+    controls->addWidget(scanButton_, 0, 0);
+    controls->addWidget(scanStatus_, 0, 1);
+    controls->addWidget(detailsButton_, 0, 2);
+    bar->installEventFilter(this);
     layout->addWidget(bar);
     connect(scanButton_, &QPushButton::clicked, this, [this] {
       scanning_ = !scanning_;
@@ -1178,9 +1228,8 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
             progressPayload_ = payload;
             updateStatus();
           });
-  // Each column but the last, which stretches, starts as wide as its
-  // format needs in the font it prints in, and the first also as wide as
-  // the icon every row shows before its text.
+  // Size supporting columns by format and font, allowing for the row icon
+  // in the first. The primary column stretches to fill the remaining space.
   const int textDigit =
       table_->fontMetrics().horizontalAdvance(QLatin1Char('0'));
   const int codeDigit =
@@ -1200,31 +1249,43 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
                             (codeFormat(format) ? codeDigit : textDigit) +
                         (column == 0 ? iconRoom : 0));
   };
-  const bool fitting = model_->kind() == ChooserKind::Functions;
-  for (int i = 0; i < model_->columnCount(); ++i) {
-    // The last column stretches, but for a list that fits its columns, which
-    // gives its room to the name.
-    if (i + 1 == model_->columnCount() && !fitting)
-      break;
-    header->resizeSection(i, startWidth(i));
-  }
-  if (fitting) {
-    header->setStretchLastSection(false);
-    header->setSectionResizeMode(0, QHeaderView::Stretch);
-    columnWidths_.resize(model_->columnCount());
-    for (int i = 0; i < model_->columnCount(); ++i)
-      columnWidths_[i] = startWidth(i);
-    nameLeast_ =
+  const int last = model_->columnCount() - 1;
+  const int primary = kind == ChooserKind::Functions ? 0 : last;
+  if (kind == ChooserKind::Functions) {
+    primaryLeast_ =
         std::max(header->sectionSizeHint(0),
                  ::neverd::limits::gui_config::kChooserViewFunctionNameDigits *
                          textDigit +
                      iconRoom);
     for (const auto format : FunctionColumnsKept)
-      for (int i = 1; i < model_->columnCount(); ++i)
+      for (int i = 1; i <= last; ++i)
         if (model_->column(i).format == format)
           keptColumns_.append(i);
+  } else if (model_->column(last).format == ChooserModel::Format::Literal) {
+    // Keep the address, then the other context in reading order. For
+    // computed text its evidence comes immediately after the address.
+    primaryLeast_ = startWidth(last);
+    for (int i = 0; i < last; ++i) {
+      if (model_->column(i).field == QLatin1String("status"))
+        keptColumns_.insert(1, i);
+      else
+        keptColumns_.append(i);
+    }
+  }
+  if (!keptColumns_.isEmpty()) {
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(primary, QHeaderView::Stretch);
+    columnWidths_.resize(model_->columnCount());
     connect(header, &QHeaderView::sortIndicatorChanged, this,
             [this] { fitColumns(); });
+  }
+  for (int i = 0; i <= last; ++i) {
+    if (i == primary)
+      continue;
+    const int width = startWidth(i);
+    header->resizeSection(i, width);
+    if (!keptColumns_.isEmpty())
+      columnWidths_[i] = width;
   }
   keepTranslated(*this, [this] {
     filter_->setPlaceholderText(tr("Quick filter"));
@@ -1412,12 +1473,15 @@ void ChooserView::fitColumns() {
     order.removeOne(sorted);
     order.prepend(sorted);
   }
-  // The columns stay in that order for as long as the name keeps its least
-  // width beside them. The first that leaves it less goes, and those that rank
-  // after it with it, though one of them would have fitted.
+  // Reserve the primary text first. Keep a prefix of the ordered columns
+  // so a less important field never displaces a more important one.
   const int room = table_->viewport()->width();
-  int used = nameLeast_;
+  int used = primaryLeast_;
   QVector<bool> shown(header->count(), false);
+  // Remember manual widths even when several columns go at once.
+  for (const int column : order)
+    if (!header->isSectionHidden(column))
+      columnWidths_[column] = header->sectionSize(column);
   for (const int column : order) {
     used += columnWidths_.at(column);
     if (used > room)
@@ -1427,6 +1491,10 @@ void ChooserView::fitColumns() {
   for (const int column : keptColumns_)
     if (header->isSectionHidden(column) == shown.at(column))
       header->setSectionHidden(column, !shown.at(column));
+  const auto current = table_->currentIndex();
+  if (current.isValid() && header->isSectionHidden(current.column()))
+    table_->selectionModel()->setCurrentIndex(rowAnchor(*table_, current.row()),
+                                              QItemSelectionModel::NoUpdate);
 }
 
 void ChooserView::focusFilter() {
@@ -1460,7 +1528,7 @@ void ChooserView::revealAddress(Address address) {
       return;
     if (!row)
       return;
-    const auto index = model_->index(*row, 0);
+    const auto index = rowAnchor(*table_, *row);
     table_->setCurrentIndex(index);
     table_->scrollTo(index, QAbstractItemView::PositionAtCenter);
   });
@@ -1640,6 +1708,26 @@ ChooserView::commandFor(const QKeySequence &key) const {
 }
 
 bool ChooserView::eventFilter(QObject *object, QEvent *event) {
+  // In a narrow Computed strings pane the two commands can leave only a
+  // word per line between them. Give the report the whole next line instead.
+  if ((event->type() == QEvent::Resize ||
+       event->type() == QEvent::LayoutRequest) &&
+      scanStatus_ && object == scanStatus_->parent()) {
+    auto *bar = scanStatus_->parentWidget();
+    auto *grid = static_cast<QGridLayout *>(bar->layout());
+    const int room =
+        bar->rect().marginsRemoved(grid->contentsMargins()).width() -
+        scanButton_->sizeHint().width() - detailsButton_->sizeHint().width() -
+        2 * grid->horizontalSpacing();
+    const bool beside = room >= scanStatus_->sizeHint().width();
+    if (beside != (grid->itemAtPosition(0, 1) != nullptr)) {
+      grid->removeWidget(scanStatus_);
+      if (beside)
+        grid->addWidget(scanStatus_, 0, 1);
+      else
+        grid->addWidget(scanStatus_, 1, 0, 1, 3);
+    }
+  }
   if (object == table_->viewport() && event->type() == QEvent::Resize) {
     fitColumns();
     if (!empty_->isHidden())
@@ -1693,7 +1781,7 @@ bool ChooserView::eventFilter(QObject *object, QEvent *event) {
       (key->key() == Qt::Key_Down || key->key() == Qt::Key_Return)) {
     table_->setFocus();
     if (!table_->currentIndex().isValid() && model_->total())
-      table_->setCurrentIndex(model_->index(0, 0));
+      table_->setCurrentIndex(rowAnchor(*table_, 0));
     return key->key() == Qt::Key_Down;
   }
   if (object == table_) {

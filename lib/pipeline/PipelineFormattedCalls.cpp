@@ -29,6 +29,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -51,12 +52,15 @@ std::optional<unsigned> formatRegister(Arch A, uint64_t Register) {
 
 /// The complete C string at \p Address in read-only data. Mach-O's
 /// __cstring shares __TEXT's protection with its instruction sections.
-std::optional<std::vector<uint16_t>> constantFormat(const BinaryImage &Img,
-                                                    va_t Address) {
+std::optional<std::vector<uint16_t>>
+constantFormat(const BinaryImage &Img, va_t Address, bool KernelLog) {
   const Segment *Seg = Img.getSegmentFor(Address);
   const Section *Sec = Img.getSectionFor(Address);
+  // A kernel linker can give the merged .rodata section SHF_WRITE
+  // for its tables. The mapped segment must still be read-only.
   if (!Address || !Seg || !Seg->isReadable() || Seg->isWritable() ||
-      (Sec ? Sec->isWritable() || sectionHoldsInstructions(Img, *Sec)
+      (Sec ? (Sec->isWritable() && !(KernelLog && Sec->Name == ".rodata")) ||
+                 sectionHoldsInstructions(Img, *Sec)
            : Seg->isExecutable()))
     return std::nullopt;
   std::vector<uint16_t> Units;
@@ -69,8 +73,11 @@ std::optional<std::vector<uint16_t>> constantFormat(const BinaryImage &Img,
     const uint8_t *Byte = Img.readVA(Address + I, 1);
     if (!Byte)
       return std::nullopt;
-    if (!*Byte)
+    if (!*Byte) {
+      if (KernelLog && Img.hasBytePatchIn(Address, I + 1))
+        return std::nullopt;
       return Units;
+    }
     Units.push_back(*Byte);
   }
   return std::nullopt;
@@ -83,6 +90,8 @@ TypeRef fixedType(std::string_view Type) {
     return NdType::makeVoid();
   if (Type == "int")
     return NdType::makeInt(sizeof(int32_t), true);
+  if (Type == "unsigned int")
+    return NdType::makeInt(sizeof(uint32_t), false);
   if (Type == "size_t")
     return NdType::makeInt(sizeof(uint64_t), false);
   if (libc::isPointerType(Type))
@@ -96,9 +105,58 @@ TypeRef fixedType(std::string_view Type) {
 struct PrintfCallee {
   const libc::LibCPrintfFormat *Routine = nullptr;
   unsigned FormatFamily = 0;
+  bool KernelLog = false;
 };
 
 std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
+  if (Img.X86LinuxSites && Img.Arch == Arch::X64) {
+    const auto &Loggers = Img.X86LinuxSites->Loggers;
+    if (auto It = Loggers.find(Target);
+        It != Loggers.end() && !Img.functionHasBytePatch(Target)) {
+      static constexpr libc::LibCPrintfFormat Printk{
+          "_printk", "int", {"const char *"}, 1};
+      static constexpr libc::LibCPrintfFormat Warn{
+          "__warn_printk", "void", {"const char *"}, 1};
+      static constexpr libc::LibCPrintfFormat Buffer{
+          "sysfs_emit", "int", {"void *", "const char *"}, 2};
+      static constexpr libc::LibCPrintfFormat Context{
+          "seq_printf", "void", {"void *", "const char *"}, 2};
+      static constexpr libc::LibCPrintfFormat Dynamic{
+          "__dynamic_dev_dbg", "void", {"void *", "void *", "const char *"}, 3};
+      static constexpr libc::LibCPrintfFormat Bounded{
+          "snprintf", "int", {"void *", "size_t", "const char *"}, 3};
+      static constexpr libc::LibCPrintfFormat Allocate{
+          "kasprintf", "char *", {"unsigned int", "const char *"}, 2};
+      static constexpr libc::LibCPrintfFormat Managed{
+          "devm_kasprintf",
+          "char *",
+          {"void *", "unsigned int", "const char *"},
+          3};
+      static constexpr libc::LibCPrintfFormat Kobject{
+          "kobject_init_and_add",
+          "int",
+          {"void *", "void *", "void *", "const char *"},
+          4};
+      const auto &Logger = It->second;
+      using Prefix = X86LinuxPatchSites::Logger::Prefix;
+      const libc::LibCPrintfFormat *Routine;
+      if (Logger.Form == Prefix::Allocating)
+        Routine = Logger.FixedCount == 2 ? &Allocate : &Managed;
+      else if (Logger.Form == Prefix::Bounded)
+        Routine = &Bounded;
+      else if (Logger.FixedCount == 1)
+        Routine = Logger.ReturnsValue ? &Printk : &Warn;
+      else if (Logger.FixedCount == 2)
+        Routine = Logger.ReturnsValue ? &Buffer : &Context;
+      else
+        Routine = Logger.FixedCount == 3 ? &Dynamic : &Kobject;
+      const auto Family = formatRegister(
+          Img.Arch, getTargetRegInfo(Img.Arch).integerParamRegs(
+                        Img.abiFormat())[Routine->ParamCount - 1]);
+      if (Family)
+        return PrintfCallee{Routine, *Family, true};
+    }
+  }
   const std::string Name = importCalleeName(Img, Target);
   const libc::LibCPrintfFormat *Routine =
       Name.empty() ? nullptr
@@ -121,7 +179,8 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
 /// the count of vector arguments AL holds, if known.
 std::optional<FormattedCall>
 formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
-              uint64_t Format, std::optional<uint8_t> VectorCount) {
+              uint64_t Format, std::optional<uint8_t> VectorCount,
+              bool KernelLog) {
   SourceFunctionTypeHint Signature;
   Signature.Origin = SourceFunctionTypeHint::OriginKind::NativeAnalysis;
   Signature.Architecture = Img.Arch;
@@ -137,11 +196,12 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
   // Each conversion names one promoted argument; a format the strict parser
   // cannot read whole (%n, long double, a wide string) binds nothing.
   const std::optional<std::vector<uint16_t>> Units =
-      constantFormat(Img, Format);
+      constantFormat(Img, Format, KernelLog);
   const std::optional<std::vector<TypeRef>> Named =
-      Units ? objcFormatArgumentTypes(*Units,
-                                      SourceCallTypeHint::FormatSyntax::Printf)
-            : std::nullopt;
+      !Units      ? std::nullopt
+      : KernelLog ? linuxPrintfArgumentTypes(*Units)
+                  : objcFormatArgumentTypes(
+                        *Units, SourceCallTypeHint::FormatSyntax::Printf);
   if (!Named || Signature.Parameters.size() + Named->size() >
                     static_cast<size_t>(limits::kMaxBoundSourceCallArgs))
     return std::nullopt;
@@ -188,7 +248,9 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
   }
   // The caller counts the vector arguments in AL; a format that disagrees
   // with it is not the one the call passes.
-  if (VectorCount && *VectorCount != Vectors)
+  // Kernel log calls have no FP arguments; AL is not an SSE count
+  // under the kernel's general-registers-only calling convention.
+  if (KernelLog ? Vectors != 0 : VectorCount && *VectorCount != Vectors)
     return std::nullopt;
   return Result;
 }
@@ -377,8 +439,8 @@ void collectFormattedCalls(const BinaryImage &Img,
                         std::optional<uint8_t> VectorCount) {
     std::optional<FormattedCall> Bound;
     for (const uint64_t Format : Formats) {
-      std::optional<FormattedCall> Each =
-          formattedCall(Img, *Callee.Routine, Format, VectorCount);
+      std::optional<FormattedCall> Each = formattedCall(
+          Img, *Callee.Routine, Format, VectorCount, Callee.KernelLog);
       if (!Each || (Bound && !sameCarriers(*Bound, *Each)))
         return;
       if (!Bound) {

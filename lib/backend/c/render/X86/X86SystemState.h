@@ -35,6 +35,9 @@ std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams);
 std::string renderX86Xsetbv(const std::string &Selector, const std::string &Low,
                             const std::string &High);
 
+std::string renderX86Pkru(Intrinsic Id,
+                          const std::vector<std::string> &Arguments);
+
 std::string renderX86MonitorWait(Intrinsic Id, Arch TargetArch,
                                  const std::vector<std::string> &Arguments);
 

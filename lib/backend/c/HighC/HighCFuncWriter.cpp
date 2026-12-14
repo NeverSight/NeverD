@@ -41,6 +41,7 @@
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -6779,7 +6780,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     for (const HighStmt &Stmt : Stmts) {
       if (!NeedsFrameStorage &&
           llvm::any_of(Stmt.EHClauses, [&](const auto &Clause) {
-            return sehFilterTakesEntrySP(Clause);
+            return sehFilterFrameOffset(Clause).has_value();
           }))
         NeedsFrameStorage = true;
       ConsiderFrameUse(Stmt);
@@ -7044,7 +7045,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     if (!TargetFeatures.empty())
       OS << "__attribute__((target(\"" << TargetFeatures << "\")))\n";
 
-    if (Func.UsesNativeVariadicStack)
+    const bool EntryStack = Opts.TheArch == Arch::X86 && Opts.Image &&
+                            Func.Name == "entry_SYSENTER_32" &&
+                            isI386LinuxSysenter(*Opts.Image, Func.Entry);
+    if (Func.UsesNativeVariadicStack || EntryStack)
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn)
       OS << "_Noreturn ";
@@ -7214,11 +7218,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       OS << *UD0Entry;
       return;
     }
-    if (Func.UsesNativeVariadicStack) {
+    if (Func.UsesNativeVariadicStack || EntryStack) {
       emitIndent(1);
       OS << llvm::formatv(
           c_stack::kStackIntrinsicDecl.data(), c_stack::kNativeEntrySPName,
-          llvm::Intrinsic::getBaseName(llvm::Intrinsic::sponentry));
+          EntryStack
+              ? llvm::StringRef("llvm.addressofreturnaddress.p0")
+              : llvm::Intrinsic::getBaseName(llvm::Intrinsic::sponentry));
     }
     if (Opts.Image && !Func.SourceTypeHint)
       if (const auto &Frame = dispatchFrame(Func.Entry)) {

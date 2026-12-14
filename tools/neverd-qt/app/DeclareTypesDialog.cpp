@@ -1,5 +1,6 @@
 #include "DeclareTypesDialog.h"
 
+#include "Icons.h"
 #include "ShortcutHint.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
@@ -14,7 +15,9 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QShortcut>
+#include <QStyle>
 #include <QTextBlock>
+#include <QTextEdit>
 #include <QVBoxLayout>
 
 namespace neverd::gui {
@@ -27,9 +30,12 @@ namespace {
 struct DeclarationLanguage {
   const char *id;
   const char *title;
+  const char *example;
 };
 constexpr DeclarationLanguage Languages[] = {
-    {"c", "C/C++"}, {"rust", "Rust"}, {"go", "Go"}};
+    {"c", "C/C++", "struct Point {\n    int x;\n    int y;\n};"},
+    {"rust", "Rust", "struct Point {\n    x: i32,\n    y: i32,\n}"},
+    {"go", "Go", "type Point struct {\n    X int32\n    Y int32\n}"}};
 
 constexpr int LineRole = Qt::UserRole;
 constexpr int ColumnRole = Qt::UserRole + 1;
@@ -65,23 +71,53 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   top->addWidget(language_);
   layout->addLayout(top);
 
-  editor_ = new QPlainTextEdit(this);
+  // Share the editor's space with diagnostics instead of growing the window
+  // and moving the buttons each time a declaration needs a correction.
+  auto *area = new QWidget(this);
+  area->setMinimumSize(560, 300);
+  auto *body = new QVBoxLayout(area);
+  body->setContentsMargins(0, 0, 0, 0);
+  layout->addWidget(area, 1);
+  editor_ = new QPlainTextEdit(area);
+  editor_->setLayoutDirection(Qt::LeftToRight);
   editor_->setObjectName(QStringLiteral("declareEditor"));
   editor_->setFont(Theme::instance().codeFont());
   editor_->setLineWrapMode(QPlainTextEdit::NoWrap);
   editor_->setTabStopDistance(
       4 * editor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')));
   editor_->setPlainText(source);
-  editor_->setMinimumSize(560, 300);
   highlighter_ = new TypeSourceHighlighter(editor_->document());
-  highlighter_->setLanguage(this->language());
-  layout->addWidget(editor_, 1);
+  body->addWidget(editor_, 1);
 
-  problems_ = new QListWidget(this);
+  problems_ = new QListWidget(area);
+  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+  problems_->setIconSize(QSize(side, side));
+  problems_->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+  problems_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  problems_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  problems_->setWordWrap(true);
+  problems_->setTextElideMode(Qt::ElideNone);
+  problems_->setResizeMode(QListView::Adjust);
+  problems_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   problems_->setObjectName(QStringLiteral("declareProblems"));
   problems_->setMaximumHeight(120);
   problems_->hide();
-  layout->addWidget(problems_);
+  body->addWidget(problems_);
+
+  auto *footer = new QHBoxLayout;
+  auto *position = new QLabel(this);
+  position->setObjectName(QStringLiteral("declarePosition"));
+  position->setProperty("statusLine", true);
+  const auto updatePosition = [this, position] {
+    const auto cursor = editor_->textCursor();
+    position->setText(tr("Line %1, column %2")
+                          .arg(cursor.blockNumber() + 1)
+                          .arg(cursor.positionInBlock() + 1));
+  };
+  connect(editor_, &QPlainTextEdit::cursorPositionChanged, this,
+          updatePosition);
+  updatePosition();
+  footer->addWidget(position, 1);
 
   auto *buttons = new QDialogButtonBox(this);
   declare_ = buttons->addButton(tr("Declare"), QDialogButtonBox::AcceptRole);
@@ -91,7 +127,8 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
                            .arg(declareKey.toString(QKeySequence::NativeText)));
   setShortcutHint(*declare_, declareKey);
   buttons->addButton(QDialogButtonBox::Cancel);
-  layout->addWidget(buttons);
+  footer->addWidget(buttons);
+  layout->addLayout(footer);
 
   // Return writes a line break in the editor; Ctrl+Return declares.
   for (const auto &key : {declareKey, QKeySequence(Qt::CTRL | Qt::Key_Enter)}) {
@@ -100,8 +137,23 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
     connect(shortcut, &QShortcut::activated, this,
             &DeclareTypesDialog::declare);
   }
-  connect(language_, &QComboBox::currentIndexChanged, this,
-          [this] { highlighter_->setLanguage(this->language()); });
+  const auto edited = [this] {
+    declare_->setEnabled(!waiting_ && !editor_->document()->isEmpty());
+    if (problems_->count()) {
+      problems_->clear();
+      problems_->hide();
+      editor_->setExtraSelections({});
+    }
+  };
+  const auto changeLanguage = [this, edited] {
+    editor_->setPlaceholderText(
+        QString::fromLatin1(Languages[language_->currentIndex()].example));
+    highlighter_->setLanguage(this->language());
+    edited();
+  };
+  connect(editor_, &QPlainTextEdit::textChanged, this, edited);
+  connect(language_, &QComboBox::currentIndexChanged, this, changeLanguage);
+  changeLanguage();
   connect(buttons, &QDialogButtonBox::accepted, this,
           &DeclareTypesDialog::declare);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -109,13 +161,25 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
           [this](QListWidgetItem *item) {
             const int line = item->data(LineRole).toInt();
             const int column = item->data(ColumnRole).toInt();
+            editor_->setFocus();
+            if (line <= 0)
+              return;
             const QTextBlock block =
-                editor_->document()->findBlockByNumber(std::max(line - 1, 0));
+                editor_->document()->findBlockByNumber(line - 1);
+            if (!block.isValid())
+              return;
             QTextCursor cursor(block);
-            cursor.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor,
+            cursor.movePosition(QTextCursor::NextCharacter,
+                                QTextCursor::MoveAnchor,
                                 std::max(column - 1, 0));
             editor_->setTextCursor(cursor);
-            editor_->setFocus();
+            QTextEdit::ExtraSelection mark;
+            mark.cursor = cursor;
+            auto tint = Theme::instance().color(ColorRole::FitOutside);
+            tint.setAlphaF(0.12);
+            mark.format.setBackground(tint);
+            mark.format.setProperty(QTextFormat::FullWidthSelection, true);
+            editor_->setExtraSelections({mark});
           });
   editor_->setFocus();
 }
@@ -136,15 +200,19 @@ void DeclareTypesDialog::reject() {
 }
 
 void DeclareTypesDialog::declare() {
-  if (waiting_ || !submit_)
+  if (waiting_ || !submit_ || editor_->document()->isEmpty())
     return;
   waiting_ = true;
+  editor_->setReadOnly(true);
+  language_->setEnabled(false);
   declare_->setEnabled(false);
   QPointer<DeclareTypesDialog> self(this);
   submit_(language(), source(), [this, self](const QJsonObject &reply) {
     if (!self)
       return;
     waiting_ = false;
+    editor_->setReadOnly(false);
+    language_->setEnabled(true);
     declare_->setEnabled(true);
     const QJsonArray problems = reply.value("problems").toArray();
     if (!problems.isEmpty() || reply.contains("error")) {
@@ -165,6 +233,7 @@ void DeclareTypesDialog::declare() {
 
 void DeclareTypesDialog::showProblems(const QJsonArray &problems) {
   problems_->clear();
+  editor_->setExtraSelections({});
   for (const QJsonValue &value : problems) {
     const QJsonObject problem = value.toObject();
     const int line = problem.value("line").toInt();
@@ -178,7 +247,7 @@ void DeclareTypesDialog::showProblems(const QJsonArray &problems) {
                             problems_);
     item->setData(LineRole, line);
     item->setData(ColumnRole, column);
-    item->setForeground(Theme::instance().color(ColorRole::ListingError));
+    item->setIcon(icon(QStringLiteral("message_critical")));
   }
   problems_->setVisible(problems_->count() > 0);
   if (problems_->count())

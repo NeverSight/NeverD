@@ -6268,6 +6268,10 @@ Target %1</translation>
         <translation>Read the declarations (%1)</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>Line %1, column %2</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>Line %1, column %2: %3</translation>
     </message>

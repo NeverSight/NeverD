@@ -283,6 +283,66 @@ TEST(ReturnContracts, TheRegisterAsTheFunctionEnteredItIsNoValue) {
       std::vector<bool>{true});
 }
 
+TEST(ReturnContracts, AArch64SEHLeafRequiresACompleteUnwrittenResult) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  MedVar Link = temporary(9);
+  Link.TheArch = Image.Arch;
+  MedVar X0 = inRegister(getTargetRegInfo(Image.Arch).IntReturnReg, 8, 1, 1);
+  X0.TheArch = Image.Arch;
+  constexpr va_t Handler = CalleeEntry + 8;
+  MedFunc Leaf = function(CalleeEntry, {block({}, {}, {2}), block({}, {}, {2}),
+                                        block({returning(Link)}, {0, 1})});
+  Leaf.CompleteLiftCoverage = true;
+  Leaf.Blocks[0].StartAddr = CalleeEntry;
+  Leaf.Blocks[1].StartAddr = Handler;
+  Leaf.Blocks[1].ExceptionalPreds.emplace_back(0, Handler,
+                                               ExceptionalEdgeKind::SEHHandler);
+  Leaf.Blocks[0].ExceptionalSuccs.emplace_back(1, Handler,
+                                               ExceptionalEdgeKind::SEHHandler);
+  auto &EH = Leaf.ExceptionMetadata.emplace();
+  EH.CodeRange = {CalleeEntry, CalleeEntry + 16};
+  EH.Encoding = ExceptionEncoding::ARM64Unpacked;
+  EH.Personality = ExceptionPersonality::CSpecificHandler;
+  auto &Scope = EH.SEH.emplace().Scopes.emplace_back();
+  Scope.GuardedRange = {CalleeEntry, Handler};
+  Scope.Kind = SEHScopeKind::CatchAll;
+  Scope.HandlerVA = Handler;
+  auto IsVoid = [&](std::vector<MedFunc> Functions) -> bool {
+    PipelineResult Result;
+    Result.MedFuncs = std::move(Functions);
+    settleReturnContracts(Image, Result);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(IsVoid({Leaf}));
+  MedFunc Partial = Leaf;
+  Partial.CompleteLiftCoverage = false;
+  EXPECT_FALSE(IsVoid({Partial}));
+  MedFunc WrongEntry = Leaf;
+  WrongEntry.Blocks[1].StartAddr += 4;
+  EXPECT_FALSE(IsVoid({WrongEntry}));
+  MedFunc OtherEdge = Leaf;
+  OtherEdge.Blocks[1].ExceptionalPreds.front().Kind =
+      ExceptionalEdgeKind::CxxCatch;
+  EXPECT_FALSE(IsVoid({OtherEdge}));
+  MedFunc Written = Leaf;
+  Written.Blocks[1].Ops.push_back(
+      operation(NdOp::COPY, X0, {MedVar::makeConst(3, 8)}));
+  EXPECT_FALSE(IsVoid({Written}));
+  MedFunc Calling = Leaf;
+  Calling.Blocks[0].Ops.push_back(
+      operation(NdOp::CALL, {}, {MedVar::makeConst(CallerEntry, 8)}));
+  EXPECT_FALSE(IsVoid({Calling}));
+  MedFunc Caller = function(
+      CallerEntry,
+      {block({operation(NdOp::CALL, X0, {MedVar::makeConst(CalleeEntry, 8)}),
+              operation(NdOp::STORE, {}, {temporary(7), X0}),
+              returning(Link)})});
+  EXPECT_FALSE(IsVoid({Leaf, Caller}));
+}
+
 TEST(ReturnContracts, AArch64IncomingResultRegisterRequiresACallerRead) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;

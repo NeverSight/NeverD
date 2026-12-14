@@ -16319,6 +16319,42 @@ private slots:
              qPrintable(bench.session.lastError()));
   }
 
+  void setTypePreviewFollowsTheCurrentEdit() {
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("local-types.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    SetTypeDialog dialog(bench.session, Base + 0x70, 1, QStringLiteral("arg1"),
+                         bench.window.get());
+    dialog.show();
+    auto *field = dialog.findChild<QLineEdit *>("setTypeField");
+    auto *status = dialog.findChild<QLabel *>("setTypeStatus");
+    auto *table = dialog.findChild<QTreeWidget *>("setTypeParameters");
+    auto *apply = dialog.findChild<QPushButton *>("setTypeApply");
+    QVERIFY(field && status && table && apply);
+    QTRY_VERIFY_WITH_TIMEOUT(apply->isEnabled(), OpenTimeoutMs);
+    QCOMPARE(table->topLevelItemCount(), 2);
+    QVERIFY(table->isVisible());
+    QVERIFY(!table->topLevelItem(1)->icon(1).isNull());
+    QVERIFY(table->topLevelItem(0)->icon(1).isNull());
+    QTRY_VERIFY(table->columnWidth(2) > table->columnWidth(3));
+
+    field->selectAll();
+    field->insert(QStringLiteral("NOPE"));
+    QVERIFY(!apply->isEnabled() && status->text().isEmpty());
+    QCOMPARE(table->topLevelItemCount(), 0);
+    QTRY_VERIFY(status->text().contains(QStringLiteral("NOPE")));
+    QVERIFY(!table->isVisible());
+    field->clear();
+    QVERIFY(status->text().isEmpty() && !apply->isEnabled());
+    QCOMPARE(status->property("column").toInt(), 0);
+    field->insert(QStringLiteral("_LIST_ENTRY *"));
+    QTRY_VERIFY(apply->isEnabled() && table->isVisible());
+    QCOMPARE(table->topLevelItemCount(), 2);
+    QVERIFY(status->text().contains(QStringLiteral("_LIST_ENTRY *arg1")));
+  }
+
   void pseudocodeParametersTakeTypesByConvertAndY() {
     // In function_7's pseudocode, Convert to struct * on arg0 ranks the local
     // types by the reads through rcx and makes it a _DEVICE * under the name
@@ -16569,6 +16605,44 @@ private slots:
              qPrintable(bench.session.lastError()));
   }
 
+  void declarationProblemsBelongToOneDraft() {
+    std::function<void(const QJsonObject &)> reply;
+    DeclareTypesDialog dialog(QStringLiteral("c"), {},
+                              [&](const QString &, const QString &, auto done) {
+                                reply = std::move(done);
+                              });
+    dialog.show();
+    auto *text = dialog.findChild<QPlainTextEdit *>("declareEditor");
+    auto *language = dialog.findChild<QComboBox *>("declareLanguage");
+    auto *button = dialog.findChild<QPushButton *>("declare");
+    auto *problems = dialog.findChild<QListWidget *>("declareProblems");
+    auto *position = dialog.findChild<QLabel *>("declarePosition");
+    QVERIFY(text && language && button && problems && position);
+    QVERIFY(!button->isEnabled() && dialog.source().isEmpty());
+    const QString example = text->placeholderText();
+    QVERIFY(!example.isEmpty());
+    language->setCurrentIndex(1);
+    QVERIFY(text->placeholderText() != example && dialog.source().isEmpty());
+    language->setCurrentIndex(0);
+    text->setPlainText(QStringLiteral("struct S {\n  NOPE field;\n};"));
+    const QJsonObject error{{"line", 2}, {"column", 3}, {"message", "NOPE"}};
+    const QJsonObject result{{"problems", QJsonArray{error}}};
+    button->click();
+    QVERIFY(reply && text->isReadOnly() && !language->isEnabled());
+    reply(result);
+    QVERIFY(!text->isReadOnly() && language->isEnabled());
+    QVERIFY(problems->isVisible() && !problems->item(0)->icon().isNull());
+    QCOMPARE(text->extraSelections().size(), 1);
+    QCOMPARE(position->text(), QStringLiteral("Line 2, column 3"));
+    text->insertPlainText(QStringLiteral("X"));
+    QVERIFY(!problems->isVisible() && text->extraSelections().isEmpty());
+    button->click();
+    reply(result);
+    QVERIFY(problems->isVisible());
+    language->setCurrentIndex(2);
+    QVERIFY(!problems->isVisible() && text->extraSelections().isEmpty());
+  }
+
   void localTypesAreDeclaredEditedAndDeletedByIdasKeys() {
     QTemporaryDir directory;
     Workbench bench;
@@ -16614,7 +16688,7 @@ private slots:
       auto *problems = dialog ? dialog->findChild<QListWidget *>(
                                     QStringLiteral("declareProblems"))
                               : nullptr;
-      if (!text || !declare || !problems || !declare->isEnabled())
+      if (!text || !declare || !problems || text->isReadOnly())
         return;
       if (titles.size() == answers)
         titles.append(dialog->windowTitle());

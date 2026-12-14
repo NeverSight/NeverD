@@ -134,6 +134,9 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
     // returns, as stdcall, fastcall and thiscall have it: a call of one
     // nothing is known of may have taken off any of them.
     if (Model.Convention == BinaryFormat::COFF) {
+      // A local floating conversion may consume ST0. Like the integer
+      // argument registers, it is passed only to a proven reader.
+      Model.FloatArguments.push_back(StackCell);
       Model.CalleesMayTakeArguments = true;
       Model.ImportPops = x86WindowsImportPops;
     }

@@ -259,6 +259,8 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
   // it enter (below).
   std::map<va_t, std::vector<size_t>> PadNodes;
   llvm::DenseMap<const HighStmt *, const HighStmt *> SignBeforeOverflow;
+  llvm::SmallVector<const HighStmt *> HandlerEntries;
+  llvm::DenseSet<const HighStmt *> OmittedCopies;
   std::function<void(const std::vector<HighStmt> &, va_t)> InspectList;
   InspectList = [&](const std::vector<HighStmt> &Body, va_t Parent) {
     va_t Previous = Parent;
@@ -270,14 +272,40 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
           !GotoTargets.count(S.Addr) && !LandingPadLabels.count(S.Addr) &&
           !CatchContinuationLabels.count(S.Addr))
         SignBeforeOverflow.try_emplace(&S, Prior);
+      // writeStmts omits the unaddressed PHI copies after a terminal
+      // call. No branch or exception can enter these synthetic copies.
+      // An addressed join following them can have real predecessors.
+      if (Prior && S.Kind == StmtKind::Assign && !S.Addr && S.IsPhiCopy &&
+          (OmittedCopies.contains(Prior) ||
+           (Prior->Kind == StmtKind::Call && isNoReturnCallStmt(*Prior) &&
+            !stmtSuppressedAsDead(*Prior) && !stmtHiddenFromC(*Prior))))
+        OmittedCopies.insert(&S);
       Prior = &S;
       // The writer emits the first occurrence. Branch presentation can
       // reverse distinct occurrences, so each candidate becomes an entry.
       if (S.Addr != Previous && GotoTargets.count(S.Addr))
         Labels[S.Addr].push_back(&S);
       Previous = S.Addr;
-      if (S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
-          !S.EHClauseBodies.empty() || !S.CxxContinuationReturnTargets.empty())
+      if (S.Kind == StmtKind::SEHTry) {
+        // An except body is an independent entry. It cannot assume
+        // any assignment made before or during the protected range.
+        // A finally also intercepts normal exits and needs other edges.
+        if (!S.EHIsReducible || S.EHClauses.empty() ||
+            S.EHClauseBodies.size() != S.EHClauses.size())
+          Flow.Complete = false;
+        else
+          for (size_t I = 0; I < S.EHClauses.size(); ++I) {
+            if (S.EHClauses[I].Kind != HighEHClauseKind::SEHExcept ||
+                S.EHClauseBodies[I].empty()) {
+              Flow.Complete = false;
+              break;
+            }
+            HandlerEntries.push_back(&S.EHClauseBodies[I].front());
+          }
+      } else if (!S.EHClauseBodies.empty() || !S.EHClauses.empty())
+        Flow.Complete = false;
+      if (S.Kind == StmtKind::CxxTry || S.LeavesTry || S.AbnormalExit ||
+          !S.CxxContinuationReturnTargets.empty())
         Flow.Complete = false;
       forEachExpr(S, [&](const ExprPtr &E) {
         if (E)
@@ -296,16 +324,23 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
   if (!Flow.Complete)
     return;
 
-  HighFlowGraph Structured(Func.Body, [](const HighStmt &S) {
-    // The writer emits a trap or an out-of-function transfer at this site.
+  HighFlowGraph Structured(Func.Body, [&](const HighStmt &S) {
+    // Omitted copies cannot reintroduce a fallthrough edge at the
+    // next label when disconnected statements become independent roots.
     return (S.Kind == StmtKind::Goto && S.GotoTarget == InvalidVA) ||
-           isNoReturnCallStmt(S);
+           isNoReturnCallStmt(S) || OmittedCopies.contains(&S);
   });
   Flow.Complete = Structured.Complete;
   if (!Flow.Complete)
     return;
   Flow.Nodes.resize(Structured.Nodes.size());
   Flow.Nodes[Structured.Entry].Entry = true;
+  for (const HighStmt *Handler : HandlerEntries) {
+    size_t N = Structured.NodeOf.at(Handler);
+    if (Handler->Kind == StmtKind::DoWhile)
+      N = Structured.Nodes[N].Successors.front();
+    Flow.Nodes[N].Entry = true;
+  }
   for (const auto &[Address, Candidates] : Labels)
     if (Candidates.size() > 1)
       for (const HighStmt *S : Candidates) {
@@ -770,7 +805,8 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
 }
 
 bool HighCWriter::deferredValueAvailable(llvm::StringRef Name) {
-  if (!EmittingStmt || !AvailabilityFlow || !AvailabilityFlow->Complete)
+  if (!EmittingStmt || EmittingStmt->Kind == StmtKind::SEHTry ||
+      !AvailabilityFlow || !AvailabilityFlow->Complete)
     return false;
   const auto Point = AvailabilityPoints.find(EmittingStmt);
   const auto Value = AvailabilityValues.find(Name);

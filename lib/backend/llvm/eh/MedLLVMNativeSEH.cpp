@@ -374,6 +374,7 @@ bool MedLLVMEmitter::emitNativeSEH(
     llvm::BasicBlock *Handler = nullptr;
     llvm::Function *Callback = nullptr;
     std::optional<int64_t> InheritedFrameOffset;
+    std::optional<uint64_t> SourceFrameOffset;
     llvm::BasicBlock *UnwindDest = nullptr;
     int Parent = -1;
     std::set<llvm::BasicBlock *> Blocks;
@@ -479,6 +480,40 @@ bool MedLLVMEmitter::emitNativeSEH(
       }
     }
 
+    // A source callback can name an inherited GPR in place of an
+    // unused X1. Pass the address in the emulated frame, never the
+    // frame of the host compiler. For the normal X1 use the parent's
+    // frame pointer where the protected ranges prove it.
+    if (SourceView && TargetArch == Arch::AArch64 && R.Callback &&
+        R.Callback->arg_size() == 2) {
+      const auto Body = SEHCallbackBodies.find(Scope.FilterOrFinallyVA);
+      if (Body != SEHCallbackBodies.end() && Body->second->Params.size() == 2) {
+        const auto &TRI = getTargetRegInfo(TargetArch);
+        const auto Reg = Body->second->Params[1].RegOff;
+        const bool Inherited = TRI.isCalleeSaveReg(Reg);
+        const auto Inputs =
+            Func.SEHFuncletRegisters.find(Scope.FilterOrFinallyVA);
+        if (Inputs != Func.SEHFuncletRegisters.end() &&
+            (Inherited || Reg == TRI.integerParamRegs(TargetFormat)[1]) &&
+            FrameAlloca &&
+            FrameAlloca->getParent() == &LLVMFunc.getEntryBlock() &&
+            FrameAlloca->isStaticAlloca()) {
+          const auto Held =
+              Inputs->second.find(Inherited ? Reg : TRI.FramePointer);
+          if (Held != Inputs->second.end() &&
+              Held->second.ValueKind ==
+                  SEHFuncletRegisterValue::Kind::EntryStackOffset &&
+              Held->second.Offset <= 0) {
+            const uint64_t Depth =
+                0 - static_cast<uint64_t>(Held->second.Offset);
+            if (Depth <= FrameEntrySPOffset)
+              R.SourceFrameOffset = FrameEntrySPOffset - Depth;
+          }
+        }
+        if (Inherited && !R.SourceFrameOffset)
+          return false;
+      }
+    }
     bool HasBegin = false;
     bool HasEnd = false;
     for (const MedBlock &Block : Func.Blocks) {
@@ -764,7 +799,10 @@ bool MedLLVMEmitter::emitNativeSEH(
       TargetArch == Arch::X64
           ? getTargetRegInfo(TargetArch).integerParamRegs(TargetFormat)[1]
           : 0;
-  auto EmulatedFrameOffset = [&](va_t Entry) -> std::optional<uint64_t> {
+  auto EmulatedFrameOffset = [&](const Region &R) -> std::optional<uint64_t> {
+    if (R.SourceFrameOffset)
+      return R.SourceFrameOffset;
+    const va_t Entry = R.Scope->FilterOrFinallyVA;
     if (!FrameAlloca || FrameAlloca->getParent() != &LLVMFunc.getEntryBlock() ||
         !FrameAlloca->isStaticAlloca())
       return std::nullopt;
@@ -866,8 +904,7 @@ bool MedLLVMEmitter::emitNativeSEH(
             Frame = B.CreateIntToPtr(Frame, PtrTy);
           Frame = B.CreateGEP(llvm::Type::getInt8Ty(*Ctx), Frame,
                               B.getInt64(*R.InheritedFrameOffset));
-        } else if (const auto Offset =
-                       EmulatedFrameOffset(R.Scope->FilterOrFinallyVA)) {
+        } else if (const auto Offset = EmulatedFrameOffset(R)) {
           Frame =
               B.CreateInBoundsGEP(llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
                                   B.getInt64(*Offset), "seh.establisher.frame");
@@ -944,7 +981,7 @@ bool MedLLVMEmitter::emitNativeSEH(
                   llvm::cast<llvm::PointerType>(PtrTy)))
             : static_cast<llvm::Value *>(R.Callback);
     if (R.Scope->Kind == SEHScopeKind::Filter && R.Callback->arg_size() == 2)
-      if (const auto Offset = EmulatedFrameOffset(R.Scope->FilterOrFinallyVA)) {
+      if (const auto Offset = EmulatedFrameOffset(R)) {
         Filter = FilterAdapter(R, *Offset);
         UsesEmulatedFrame = true;
       }

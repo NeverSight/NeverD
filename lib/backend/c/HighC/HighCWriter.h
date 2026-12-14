@@ -418,7 +418,7 @@ public:
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
   void writeCExceptionRegion(const HighStmt &Stmt, int Indent);
   std::string sehFilterName(const HighEHClause &Clause);
-  bool sehFilterTakesEntrySP(const HighEHClause &Clause) const;
+  std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
   std::string sehFilterCallText(const HighEHClause &Clause);
   void writeUnstructuredSEHRegion(const HighStmt &Stmt, int Indent);
   /// The blocks the exception runtime enters for except clauses \p Entries of
@@ -2130,6 +2130,9 @@ public:
   /// write, and a handler entry drop the fact.
   std::set<std::string> DeferredFlagsProvedOne;
   bool ReadingDeferredPayload = false;
+  /// FS/GS operands are offsets, not addresses in the flat image. Only the
+  /// arithmetic producing the offset inherits this context.
+  bool InSegmentOffset = false;
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;

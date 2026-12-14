@@ -58,6 +58,15 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
                                     : (S.ResultAddress & AddressUnread) != 0;
   if (Callee && Callee->ArgumentsKnown) {
     Shape = Callee->Arguments;
+    // A proven register stack input is passed independently of vector
+    // arguments. Leave any unused vector positions between them empty.
+    if (Registers.hasStackInputSlot() && !S.MissingStackInput &&
+        !S.ThroughSlot && Facts->StackInputs.contains(S.Target)) {
+      const unsigned Top = Registers.positionalFloats();
+      Shape.FloatSkipped |=
+          static_cast<uint8_t>(((1u << Top) - 1) & ~((1u << Shape.Floats) - 1));
+      Shape.Floats = Top + 1;
+    }
     Shape.ResultAddress = Address;
     if (!Callee->Variadic) {
       sharedArgumentPositions(Registers, Shape);
@@ -82,7 +91,7 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   // still to come may keep a register its caller set for later, which
   // only the leading cells do not mistake for an argument.
   const unsigned Integers = Registers.IntegerArguments.size();
-  const unsigned Floats = Registers.FloatArguments.size();
+  const unsigned Floats = Registers.positionalFloats();
   const uint16_t Set =
       S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
   const uint16_t Holds = Set | [&] {
@@ -201,7 +210,7 @@ ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
     for (unsigned I = 0; I + 1 < Shape.Integers && I < 8; ++I)
       if (!Reads(Registers.IntegerArguments[I], Position(I, 0)))
         Shape.Skipped |= uint8_t(1) << I;
-  for (unsigned I = 0; I < Registers.FloatArguments.size(); ++I)
+  for (unsigned I = 0; I < Registers.positionalFloats(); ++I)
     if (Reads(Registers.FloatArguments[I], Position(I, 8)))
       Shape.Floats = I + 1;
   // Where each position has one register, the one it reads is the argument
@@ -279,7 +288,7 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
   };
   for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
     Argument(Registers.IntegerArguments[I], I);
-  for (unsigned I = 0; I < Registers.FloatArguments.size() && I < 8; ++I)
+  for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
     Argument(Registers.FloatArguments[I], 8 + I);
   Argument(Registers.ResultAddress, 16);
   const auto EndsUnknown = [&](uint32_t Id) {
@@ -362,7 +371,7 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
   // function was passed.
   uint16_t Mask = 0;
   const unsigned Integers = Registers.IntegerArguments.size();
-  const unsigned Floats = Registers.FloatArguments.size();
+  const unsigned Floats = Registers.positionalFloats();
   auto Unwritten = [&](uint32_t Cell) {
     const uint8_t Index = CellIndex[Cell];
     return Index == Unread ||

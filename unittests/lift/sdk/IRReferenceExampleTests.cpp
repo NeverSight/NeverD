@@ -69,9 +69,9 @@ const std::map<std::string, const char *> &notRun() {
 /// operation has to leave this list, so the list cannot outlive the gap.
 const std::set<std::string> &notModelled() {
   static const std::set<std::string> Table = {
-      "FLOAT_CEIL",     "FLOAT_EQUAL",  "FLOAT_FLOAT2FLOAT", "FLOAT_FLOOR",
-      "FLOAT_MAX",      "FLOAT_MAXNUM", "FLOAT_MIN",         "FLOAT_MINNUM",
-      "FLOAT_NOTEQUAL", "FLOAT_ROUND",  "FLOAT_ROUNDEVEN",   "FLOAT_TRUNC"};
+      "FLOAT_CEIL",      "FLOAT_EQUAL",     "FLOAT_FLOAT2FLOAT", "FLOAT_FLOOR",
+      "FLOAT_MAX",       "FLOAT_MAXNUM",    "FLOAT_MIN",         "FLOAT_MINNUM",
+      "FLOAT_NOTEQUAL",  "FLOAT_ROUND",     "FLOAT_ROUNDEVEN",   "FLOAT_TRUNC"};
   return Table;
 }
 

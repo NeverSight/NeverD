@@ -218,10 +218,29 @@ bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
          !Img.findImportAt(Func.Entry);
 }
 
+// The Win32 stack and a mapped image occupy separate storage. Only a
+// complete ordinary write with image provenance can cross the setup scan.
+static bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.Bits != Bitness::Bits32 || Op.NumInputs != 2 ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const MedVar &Address = Op.Inputs[0];
+  const uint16_t Bytes = Op.Inputs[1].Size;
+  if (!Address.isConst() || !isDataAddressProvenance(Address.Provenance) ||
+      !Bytes || Address.ConstVal > UINT32_MAX - (Bytes - 1u))
+    return false;
+  const Segment *Seg = Image.getSegmentFor(Address.ConstVal);
+  return Seg && Seg->isReadable() && Seg->isWritable() &&
+         !Seg->isExecutable() && !Seg->ReadOnlyAfterRelocations &&
+         Seg->contains(Address.ConstVal + Bytes - 1);
+}
+
 std::map<int64_t, MedVar>
 callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                      size_t *SharedWork, bool *Incomplete,
-                     std::map<int64_t, CallSetupStackLane> *WideSlots) {
+                     std::map<int64_t, CallSetupStackLane> *WideSlots,
+                     const BinaryImage *FrameImage) {
   using Stores = std::map<int64_t, CallSetupStackValue>;
   if (Joins)
     *Joins = {};
@@ -331,6 +350,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         continue;
       const auto Offset =
           Op.NumInputs == 2 ? C.CallStackOffset(Op.Inputs[0]) : std::nullopt;
+      if (!Offset && FrameImage && storesWin32DataObject(*FrameImage, Op))
+        continue;
       if (!Offset || !Op.Inputs[1].Size ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
           *Offset > INT64_MAX - Op.Inputs[1].Size) {

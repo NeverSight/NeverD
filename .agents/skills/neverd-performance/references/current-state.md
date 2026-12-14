@@ -1,5 +1,26 @@
 # Performance: current state
 
+## LLVM pointer recurrence (2026-12-13)
+
+`7123280825` looks up potential register-view aliases as a recurrence
+walk encounters each PHI. Keep the exhaustive fallback for skipped SSA
+and incomplete or duplicate indices. With only this change, the same
+384 Windows fixtures as `7e76f8645e` produced identical bytes in HighC
+and LLVM C with optimization enabled and disabled. Six alternating
+single-worker CPU pairs on each of two ARM Lua `luaV_execute` inputs
+gave medians of 87.06 to 83.85 and 65.99 to 64.61 seconds. Four shorter
+controls took 0.49% to 2.16% longer. The build and corpus work shared
+the host, so repeat under an idle machine before extrapolating.
+
+Two repeats per long input without concurrent builds at `386f6c1f61`
+gave 80.20 to 75.86 seconds and 57.58 to 61.51 seconds respectively.
+The second input regressed by 6.83% in that sample. A single run at
+`db92f40b25` with other tests active took 84.11 and 66.89 seconds.
+The output hashes of the six cases match across these two revisions.
+The sample does not establish a consistent end-to-end improvement.
+
+## Earlier measurements
+
 Basis: `origin/dev` 159588db82 (2026-10-27). Line numbers drift; search for the
 symbol when one no longer matches.
 

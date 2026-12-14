@@ -875,12 +875,36 @@ llvm::Value *MedLLVMEmitter::getRawInteger(const MedVar &V, RawIntegerRole Role,
 
     if (const PhiNode *Phi = lookupPhi(Cur)) {
       using Model = ConstantProvenanceSummary::ValueModel;
+      // The general provenance walk treats a cycle as unknown. Joining
+      // that with a nonzero scalar seed is mixed, even for i = phi(C, i-K).
+      // Prove this recurrence locally: both the initial value and stride
+      // must be raw scalars, and the update must read this exact PHI.
+      const auto ScalarRecurrence = [&](const MedVar &Arm) {
+        if (ForCount || Arm.isConst() || Phi->Args.size() != 2 ||
+            Arm.Size != Cur.Size)
+          return false;
+        const auto *Step = lookupDef(Arm);
+        if (!Step ||
+            (Step->Opcode != NdOp::INT_ADD && Step->Opcode != NdOp::INT_SUB) ||
+            Step->NumInputs != 2 || Step->Inputs[0] != Cur ||
+            Step->Inputs[0].Size != Cur.Size)
+          return false;
+        const auto Scalar = [&](const MedVar &V) {
+          return V.isConst() && V.Size == Cur.Size &&
+                 V.Provenance == ConstantAddressProvenance::Scalar;
+        };
+        return Scalar(Step->Inputs[1]) &&
+               llvm::any_of(Phi->Args, [&](const auto &Edge) {
+                 return Scalar(Edge.second);
+               });
+      };
       for (const auto &[Pred, Arg] : Phi->Args) {
         (void)Pred;
         const ConstantProvenanceSummary Summary =
             summarizeConstantProvenance(Arg);
         if ((Summary.Model != Model::Scalar &&
-             Summary.Model != Model::Unknown) ||
+             Summary.Model != Model::Unknown &&
+             !(Summary.Model == Model::Mixed && ScalarRecurrence(Arg))) ||
             Summary.SawAddressFragment ||
             constantOccurrenceMayRelocate(
                 Arg, /*DirectPhiConstantBypassesGetVar=*/true))
@@ -1705,8 +1729,20 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     Initial = llvm::ConstantInt::get(Ty, 0);
   else if (isX87ControlWord(TargetArch, V))
     Initial = emitX87ControlRead(AllocBuilder);
-  else if (V.Kind == MedVar::Reg && V.SSAVer == 0 &&
-           entryRegisterUnspecified(V))
+  else if (TargetArch == Arch::X86 && TargetFormat == BinaryFormat::COFF &&
+           CurMedFunc && CurMedFunc->CompleteLiftCoverage &&
+           !CurMedFunc->SkippedSSA && V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+           V.Size == getTargetRegInfo(TargetArch).PointerSize &&
+           getTargetRegInfo(TargetArch).isFramePointer(V.RegOff)) {
+    // Reading frame 1 on Windows i386 makes the prologue preserve EBP.
+    // Its saved word is exactly the register on entry, even if the
+    // caller used it for data. Never use it for later SSA versions.
+    auto *Frame = AllocBuilder.CreateIntrinsic(llvm::Intrinsic::frameaddress,
+                                               {AllocBuilder.getPtrTy()},
+                                               {AllocBuilder.getInt32(1)});
+    Initial = AllocBuilder.CreatePtrToInt(Frame, Ty);
+  } else if (V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+             entryRegisterUnspecified(V))
     Initial = AllocBuilder.CreateFreeze(llvm::PoisonValue::get(Ty));
   else
     Initial = llvm_source_unknown::createEntrySeed(

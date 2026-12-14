@@ -198,11 +198,8 @@ protected:
 
 private:
   void resumeLoading();
-  /// Show the columns of a list of functions that its width leaves room for,
-  /// as many as keep its name at least its least width, and give the name the
-  /// rest. The start stays longest, then the length, then the segment; the
-  /// column the list is sorted by goes first of them, so that the order it
-  /// shows is the one it keeps.
+  /// Reserve room for the function name or string text, fitting the other
+  /// columns in priority order, with the current sort column first.
   void fitColumns();
   /// Say that the list has nothing to show, where its rows would be, once it
   /// has settled with none: it is not loading, cancelled or failed.
@@ -242,12 +239,12 @@ private:
   QString error_;
   bool busy_ = false;
   QTimer filterTimer_;
-  /// The columns after the name that fitColumns shows, longest kept first;
+  /// Supporting columns that fitColumns shows, longest kept first;
   /// empty for a list that shows all of its columns at their widths.
   QVector<int> keptColumns_;
-  /// The width each column starts at, and the least of the name's.
+  /// The widths of the supporting columns and the primary column's minimum.
   QVector<int> columnWidths_;
-  int nameLeast_ = 0;
+  int primaryLeast_ = 0;
 };
 
 } // namespace neverd::gui

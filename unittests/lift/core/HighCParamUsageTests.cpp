@@ -49,6 +49,97 @@ void addCall(HighFunc &F, const HighFunc &Callee, bool ReadParameters) {
   F.Body.insert(F.Body.begin(), std::move(Call));
 }
 
+TEST(HighCParamUsage, OnlyTheWin32EntryFrameIsTheSavedCallerWord) {
+  for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF}) {
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X86;
+    Options.Format = Format;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    MedVar Word;
+    Word.Kind = MedVar::Reg;
+    Word.TheArch = Arch::X86;
+    Word.Size = 4;
+    Word.RegOff = getTargetRegInfo(Arch::X86).FramePointer;
+    Word.SSAVer = 0;
+    Word.RenameTag = -1;
+    auto Entry = HighExpr::makeVar(Word, NdType::makeInt(4));
+    EXPECT_EQ(Writer.isCallerFrameEntry(*Entry), Format == BinaryFormat::COFF);
+    Entry->Var.SSAVer = 1;
+    EXPECT_FALSE(Writer.isCallerFrameEntry(*Entry));
+    Entry->Var.SSAVer = 0;
+    Entry->Var.Size = 2;
+    EXPECT_FALSE(Writer.isCallerFrameEntry(*Entry));
+    Entry->Var.Size = 4;
+    Entry->Var.RegOff = getTargetRegInfo(Arch::X86).StackPointer;
+    EXPECT_FALSE(Writer.isCallerFrameEntry(*Entry));
+  }
+}
+
+TEST(HighCParamUsage, FilterNeedsBothTheRightRegistersAndAProvenFrameBase) {
+  for (Arch Target : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<int>(Target));
+    const auto &TRI = getTargetRegInfo(Target);
+    const auto Registers = TRI.integerParamRegs(BinaryFormat::COFF);
+    HighFunc Parent, Filter;
+    Parent.Entry = 0x1000;
+    Parent.FrameSize = 0x70;
+    Filter.Entry = 0x2000;
+    Filter.Name = "check";
+    Filter.ReturnType = NdType::makeInt(4);
+    Filter.Params = {{"pointers", NdType::makePtr(), Registers[0], 0},
+                     {"frame", NdType::makePtr(), Registers[1], 1}};
+    HighStmt Read;
+    Read.Kind = StmtKind::Return;
+    Read.RetVal = makeParam(1);
+    Filter.Body.push_back(Read);
+    HighEHClause Clause;
+    Clause.Kind = HighEHClauseKind::SEHExcept;
+    Clause.FilterOrActionVA = Filter.Entry;
+    CEmitterOptions Options;
+    Options.TheArch = Target;
+    Options.Format = BinaryFormat::COFF;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.CurrentFunc = &Parent;
+    Writer.DefinedFunctionsByAddress.emplace(Filter.Entry, &Filter);
+    EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+    if (Target == Arch::AArch64) {
+      auto &FP = Parent.SEHFuncletRegisters[Filter.Entry][TRI.FramePointer];
+      FP.ValueKind = SEHFuncletRegisterValue::Kind::EntryStackOffset;
+      FP.Offset = -0x20;
+    } else {
+      Parent.SEHTerminationFrameBytes[Filter.Entry] = 0x20;
+    }
+    EXPECT_EQ(Writer.sehFilterFrameOffset(Clause), -0x20);
+    Filter.Params[1].Type = NdType::makeInt(4);
+    EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+    Filter.Params[1].Type = NdType::makeInt(8);
+    EXPECT_EQ(Writer.sehFilterFrameOffset(Clause), -0x20);
+    Parent.FrameSize = 0x10;
+    EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+    // A leaf using only caller-provided home slots has a zero-sized
+    // allocation. Only an explicit zero displacement proves that entry SP
+    // is the establisher. The reference must still have backing storage.
+    if (Target == Arch::X64) {
+      Parent.FrameSize = 0;
+      Parent.FrameHeadroom = 0x18;
+      EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+      Parent.SEHTerminationFrameBytes.clear();
+      EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+      Parent.SEHTerminationFrameBytes[Filter.Entry] = 0;
+      EXPECT_EQ(Writer.sehFilterFrameOffset(Clause), 0);
+      Parent.FrameHeadroom = 0;
+      EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+    }
+    Parent.FrameSize = 0x70;
+    Filter.Params.back().RegOff = Registers[0];
+    EXPECT_FALSE(Writer.sehFilterFrameOffset(Clause));
+  }
+}
+
 class RecordParametersDebug : public DebugContext {
 public:
   FunctionSym Function;

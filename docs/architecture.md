@@ -14246,8 +14246,13 @@ observed bits it decides is not read: where every bit its readers observe,
 followed through truncations, masks, constant shifts, carries and joins
 (`observedBitsOf`), is known whatever the state held (`computeKnownBits`),
 LLVM C prints those bits as a constant rather than an availability guard
-that traps (`LLVMCWriter::collectObservedKnownBits`). The analysis runs once
-the deferred values are known, before any statement is written; LLVM's
+that traps (`LLVMCWriter::collectObservedKnownBits`). The answer is the least
+fixed point over the readers within reach, so values that only feed each
+other around a join observe nothing: a dead partial-register merge carried
+around a loop (the SIL byte merged into RSI in Go 1.26.5's
+`runtime.traceAdvance.func4`) no longer traps on its first iteration.
+The analysis runs once the deferred values are known, before any statement
+is written; LLVM's
 DemandedBits crashed on a loop's swapped joins in the bundled LLVM. Examples
 are a mask that keeps CL's SETNP byte of an unset RCX, and a join whose low
 byte alone an MSVC CRT routine returns after `mov al, 1`. A reader of the
@@ -17922,6 +17927,109 @@ particular, a conditional move reads its condition and carries the selected
 bytes from either arm. A decrement cannot move incoming high bits into BX;
 a full EBX read after the same decrement still needs them.
 
+For linked i386 and amd64 Linux kernel ELFs, the loader indexes verified
+`__bug_table` and `__jump_table` sites once. Only a matching UD2 with
+BUGFLAG_WARNING resumes at the next instruction. The warning still executes
+UD2; both source routes retain the file relocation, line and flags (or the
+compact record), with a memory clobber. A fatal BUG or unmarked UD2 remains
+terminal. A hard function boundary conflicting with a WARN is incomplete.
+When two successive conditions read the same word through the same SSA
+pointer and the second guards a BUG or WARN, both source routes retain the
+two machine reads as volatile accesses. In particular, a flag tested by
+both `page_has_buffers()` and `page_buffers()` may change between tests.
+This does not add an atomic ordering or strengthen alignment.
+
+A static key is not a load of its reference count. The CFG includes both the
+target and fallthrough of a verified 2- or 5-byte NOP/JMP. HighC and LLVMC
+preserve the installed form, patch width and tagged key relocation. A linker
+can merge the table into `.rodata`: prefer its bounds, and without them
+require a unique contiguous run containing both NOPs and target-verified
+jumps. Conflicting records or edited site/table bytes cannot authorize an
+edge. These facts describe static alternatives, not the live kernel's
+current selection. In the generated C each WARN and selector has a separate
+compile-time immediate (`__COUNTER__`) to keep identical assembly on
+different paths from being merged. The immediate is not encoded in the
+instruction or table. Native patch output cannot move these sites without
+republishing their tables and is refused.
+
+On linked x86 XSTATE paths, the exception table and the instruction
+must agree. A plain EX_TYPE_IMM_REG writes a signed error to the recorded
+GPR; EX_TYPE_FAULT_MCE_SAFE returns the trap number in AX. A masked
+operation can skip only the matching status-clearing XOR. The normal path
+still executes that XOR, including its flag effects. A legacy restore keeps
+the incoming status on success; `FNSAVE; FWAIT` skips the wait only on
+fault. Source re-emission describes the allocated status register and the
+new fault and continuation labels, not a copied offset into the old image.
+This is not generic recovery for other `__ex_table` handlers.
+
+Direct parent branches into a matched `.cold` partition retain the live
+frame, including branches back to its start from inside the partition.
+A call to that symbol, an unrelated parent, or fallthrough alone does not
+grant the same ownership. Duplicate local parent names require a unique
+match in the same ELF STT_FILE group. NeverD does not copy a shared
+WARN_ONCE into separate return paths or nested exits: each copy would
+have its own flag.
+
+For a linked i386 tracepoint the static-call trampoline takes the listener
+data in EAX even when the default iterator overwrites it. The key, tagged
+jump, tracepoint fields and iterator must agree. A matching frame and first
+guarded dispatch establish the incoming EDX/ECX views and consecutive stack
+words. A wide event argument can leave ECX unused. Never bind from the
+trampoline name or the number of source parameters alone.
+
+Kernel log calls on amd64 bind integer arguments from a complete,
+unpatched read-only format, including Linux's long-long integer qualifier
+`L`. The fixed prefix distinguishes printk from seq_file and device
+logging, and includes both context arguments before a dynamic device or
+ACPI handle format. The operand before the format can also be a native
+size in snprintf or a 32-bit allocation mask in kasprintf and
+devm_kasprintf. The allocating variants return a string, not a byte count.
+On i386 the variadic prefix is stack-based even for
+a regparm kernel. On both architectures the result is independent of
+that prefix: `_printk`
+returns an integer but `__warn_printk` returns void, even when its format
+cannot be resolved. A void call clobber reaching a shared return does not
+supply an integer; a later EAX definition does. An unresolved format is
+not evidence for dropping operands. For a verified Xen static-call trampoline the operation is in AX and the fourth payload
+word in R10, not CX. A dynamic operation retains all five payload words.
+An inferred callee arity cannot shorten a validated operand list.
+
+HighC prints factors and masks inside an FS/GS offset as integers, even
+when their values coincide with image addresses. A nested flat load still
+uses its own image object. A linked kernel may also initialize a per-CPU
+cursor with LEA before a loop. After SSA construction, follow the uses
+through PHIs, low-word views and constant strides. Only an exclusively
+segmented offset into writable `.data..percpu` keeps the raw displacement.
+A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
+RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
+
+LLVMC keeps a materialized FS/GS read, call or static-key selector on its
+own conditional path. A nested test reuses the result, not a second
+evaluation. A test needing a statement cannot become a later operand of
+`&&` or `||`. Shared non-duplicable warnings stay at the join. The
+[guest regression](../unittests/fixtures/x86/linux-sites/README.md) exercises
+continuation, report counts and key changes in a running kernel.
+
+On i386 a proved
+task-stack load after entry SP restoration in `entry_SYSENTER_32` uses
+the entry stack address, not an uninitialized local. A POP into EDX
+discarding an unwritten stack reservation is not evidence of a high
+return word. Conversely, an i386 caller can move the low result into
+another register and consume the high word only at a shared CMP/SBB.
+Require the moved result on that incoming edge, a still-live EDX and
+a borrow from the low comparison feeding the high operation. This proof
+does not depend on whether the callee is also selected for emission.
+
+An unsized Linux x86 retpoline label is not evidence of a non-returning
+callee. Recognize a local call over the speculation stop only when the
+actual bytes overwrite the pushed PC with a full-width register and end
+in RET or a direct jump to a plain RET. Reuse the interior-call proof for
+the pushed slot and the caller's return address. An intact PC still
+resumes the loop. Preserve the original direct call in LowIR; before SSA
+recover the indirect register operand so that its definition is not dead.
+Do not substitute the caller's stack pointer for the value inside the
+thunk or infer an argument list from the thunk name.
+
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
 the status of a user store is in ECX, not EAX; a user load can produce
 EDX:EAX. A register pair is not two independent C calls. Indirect calls
@@ -17931,8 +18039,12 @@ the result of an unrelated callback. Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,
-the instruction, the pv_ops slot and the native implementation. Stack
-argument joins require every normal predecessor; an exact forward MOVS
+the instruction, the pv_ops slot and the native implementation. For a
+callee-save vCPU predicate the thunk must save and restore the complete
+register set around the named native call. The i386 APIC ICR callback
+uses the linked table initializer to prove its field and EDX:EAX result;
+both mutable pointer loads remain. Stack argument joins require every
+normal predecessor; an exact forward MOVS
 copy supplies arguments from the completed outgoing area, not stale ECX.
 A call to a known non-returning kernel routine stays in the graph; its
 impossible fallthrough must not supply clobbered values to another path.

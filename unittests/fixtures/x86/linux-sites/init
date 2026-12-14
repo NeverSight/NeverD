@@ -1,0 +1,17 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0
+PATH=/bin
+export PATH
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+echo "ND_GUEST $(uname -r) $(uname -m)"
+fail=0
+for k in /input.ko /project.*.ko;do
+ echo "ND_CASE $k"
+ if insmod "$k";then rmmod ndcheck || fail=1; else fail=1; fi
+ echo "ND_END $k status=$fail"
+done
+echo "ND_DONE status=$fail"
+poweroff -f

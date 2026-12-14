@@ -700,6 +700,7 @@ means every known function was attempted, not that every string or semantic
 effect was recovered; the button then reads **Scan all functions** again and
 stays unavailable until the analysis changes.
 
+If the scan report no longer fits between the buttons it moves below them.
 **Conditions…**, at the end of the row, is available once a row is chosen. It
 shows that row's full text and bytes, required block-entry memory and
 register values, and links to initializers, the block, observation and data.
@@ -880,6 +881,11 @@ line. Exception warnings and fallback details stay expanded. Refresh preserves
 the user's expanded or collapsed choice. These folds only change presentation:
 copying and exporting still include the exact layout and exception records.
 
+In an arm64 Linux Image, the EFI stub can place read-only data inside
+executable `.text`. **Strings** (Shift+F12) includes that data when the
+loader can verify both linker bounds in the file. It does not search the
+surrounding instructions or change the segment permissions.
+
 Strings are found by default in ASCII, UTF-8, UTF-16LE and UTF-32LE (the
 `wchar_t` of Linux and macOS), and C strings that are not UTF-8 in the common
 code pages: windows-1252, GBK, Big5, Shift-JIS and EUC-KR, all in one pass.
@@ -925,6 +931,13 @@ slot that holds its address. The list opens with its filter ready; the filter
 matches the text, the function or the address, and every column but
 Disassembly sorts. Enter goes to the instruction. In this list and in
 Strings, Ctrl+X lists the references to the selected string.
+
+In **Strings**, **String references** and **Computed strings**, the text
+stays in view as you narrow the pane. Other columns give way as needed;
+the sort column has priority, then the address. Hover over the text to see
+the fields that no longer fit. Widen the pane to bring them back. **Copy**
+still includes every column. Strings and String references center the
+encoding under **Type** so that a `C` reads separately from a hex length.
 
 **Hex View-1** follows the disassembly cursor; while it is the active view, a
 jump (G or `g` on the command line) moves it and keeps it in front. Its
@@ -1627,7 +1640,10 @@ without it, with a warning. The command line names a DWARF file with `--dwarf`.
 into its local types, opens the Local Types editor with a header file's text.
 The editor reads its declarations as it reads any, with object-like `#define`s
 and `#pragma pack`, shows a problem at its place, and declares the types when
-asked; undo takes them away again.
+asked; undo takes them away again. In the same editor, a blank draft shows
+a C/C++, Rust or Go example without inserting it. The footer tracks the
+cursor's line and column. Activate a diagnostic to return to its line.
+Editing the draft or changing language clears the old diagnostics.
 
 **File → Load file → PDB file...** selects a PDB anywhere on disk for the
 currently loaded PE. A matching CodeView identity applies its debug symbols and
@@ -1953,6 +1969,12 @@ against the local types, and the dialog then shows one of two things:
   slot it arrives in;
 - where the text stops reading and why (`At column 26: 'NOPE' names no type`),
   where Enter puts the cursor.
+
+The parameter list belongs to the current text only. It disappears when you
+edit and returns on a successful check if there are parameters. The parameter
+you are editing has an icon and a bold name. Hover over a shortened name or
+type to read it in full.
+
 Typing a name lists the local types it matches, ranked as the
 structure offset search ranks them; Ctrl+Space lists them at once. A
 declaration the user gave can go back to what analysis and the debug

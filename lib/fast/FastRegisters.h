@@ -209,6 +209,16 @@ struct RegisterModel {
   /// Cells that carry integer and floating arguments, in order.
   llvm::SmallVector<uint32_t, 8> IntegerArguments;
   llvm::SmallVector<uint32_t, 8> FloatArguments;
+
+  /// The optional register stack input occupies the final snapshot slot.
+  /// It is independent of the convention's positional floating arguments.
+  bool hasStackInputSlot() const {
+    return !FloatArguments.empty() && FloatArguments.back() == StackCellBegin;
+  }
+  unsigned positionalFloats() const {
+    return FloatArguments.size() - hasStackInputSlot();
+  }
+
   /// Compilers store an argument register they have no use for in the
   /// frame, to keep the stack aligned or to make room there. A store of an
   /// argument as it was passed, into a slot of the frame nothing reads, is
@@ -319,8 +329,8 @@ struct RegisterModel {
   /// stack at different depths. Null where the architecture has no such
   /// stack; then a function that uses its registers is left out.
   bool (*RebaseStack)(ExploredFunction &Function, const FunctionGraph &Graph,
-                      const CallFacts *Facts, bool &ReturnsOnStack,
-                      std::string &Why) = nullptr;
+                      const CallFacts *Facts, bool CanTakeInput, bool Listing,
+                      bool &ReturnsOnStack, std::string &Why) = nullptr;
   /// Whether an import the C library catalog describes so returns its
   /// value on the register stack.
   bool (*CatalogReturnsOnStack)(const libc::LibCArity &Arity) = nullptr;
@@ -577,8 +587,8 @@ IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 enum : uint8_t { X86SSEEnvironment = 1, X87Environment = 2 };
 uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
-                    const CallFacts *Facts, bool &ReturnsOnStack,
-                    std::string &Why);
+                    const CallFacts *Facts, bool CanTakeInput, bool Listing,
+                    bool &ReturnsOnStack, std::string &Why);
 /// The name of x87's register \p Slot once rebaseX87Stack has named the
 /// registers: st0 for the first value pushed on the empty stack, st1 for
 /// the next, and on.

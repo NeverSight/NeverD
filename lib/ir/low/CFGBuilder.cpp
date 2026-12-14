@@ -21,6 +21,7 @@
 #include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
 #include "X86/FrameEffects.h"
+#include "X86/LinuxPatchSites.h"
 #include "X86/RegistrationSEHControl.h"
 
 #include "neverd/Limits.h"
@@ -47,6 +48,7 @@
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/X86/X86FaultFetch.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -903,7 +905,8 @@ CFGBuilder::classifyOwnInteriorCalls(const BinaryImage &Img,
   // indirect tail transfer. Prove the architectural slot and the enclosing
   // ABI stack independently: a matching SP alone says nothing about either
   // PC. Keep the STORE and the eventual LOAD, including their fault effects.
-  if (Img.Arch == Arch::X64 && Func.hasCompleteLiftCoverage())
+  if ((Img.Arch == Arch::X64 || Img.Arch == Arch::X86) &&
+      Func.hasCompleteLiftCoverage())
     for (size_t B = 0; B < N; ++B) {
       const auto &Block = Func.Blocks[B];
       if (!FromEntry[B] || Block.Ops.empty())
@@ -911,11 +914,13 @@ CFGBuilder::classifyOwnInteriorCalls(const BinaryImage &Img,
       const va_t Address = Block.Ops.back().Addr;
       if (Block.Ops.back().Opcode != NdOp::RETURN)
         continue;
-      const auto *Segment = Img.getSegmentFor(Address);
-      if (!Segment || Address < Segment->VA ||
-          Address - Segment->VA >= Segment->Data.size() ||
-          Segment->Data[Address - Segment->VA] != 0xc3 ||
-          Block.EndAddr != Address + 1)
+      const auto *Code = Img.readVA(Address, 1);
+      if (!Code)
+        continue;
+      const bool Bare = *Code == 0xc3 && Block.EndAddr == Address + 1;
+      const bool Jump = *Code == 0xe9 && Block.EndAddr == Address + 5;
+      if (!(Bare && Img.Arch == Arch::X64) &&
+          !((Bare || Jump) && isX86LinuxPlainReturn(Img, Address)))
         continue;
       size_t ReturnIndex = Block.Ops.size() - 1;
       while (ReturnIndex && Block.Ops[ReturnIndex - 1].Addr == Address)
@@ -2868,6 +2873,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
     auto JumpLabels = Img.AArch64LinuxKernel && !Replacement
                           ? aarch64LinuxJumpLabelsFrom(Img, Cur)
                           : llvm::ArrayRef<AArch64LinuxJumpLabel>();
+    auto X86Labels = x86LinuxJumpLabelsFrom(Img, Cur);
     const auto replacementFor = [&](va_t Target) {
       return Replacement && Replacement->containsReplacement(Target)
                  ? Replacement
@@ -2898,8 +2904,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
            (isKnownFunctionEntry(Cur) && !isCurrentExceptionalEntry(Cur) &&
             !isCurrentOwnedFragment(Cur) &&
             (!SourceBranch ||
-             !isBackwardSharedEpilogue(Img, CurrentFuncEntry, *SourceBranch,
-                                       Cur, KnownFuncEntries))))) {
+             (!x86LinuxColdBranch(Img, CurrentFuncEntry, *SourceBranch, Cur) &&
+              !isBackwardSharedEpilogue(Img, CurrentFuncEntry, *SourceBranch,
+                                        Cur, KnownFuncEntries)))))) {
         // Reaching it is a tail call, whether by a conditional branch or by
         // falling through (see the stubs after this walk).  A disposable
         // proof snapshot keeps its decode-only accounting.
@@ -3219,6 +3226,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
             liftLinuxJumpLabel(JumpLabels.front(), Rec.Ops);
         }
       }
+      if (Img.X86LinuxSites) {
+        if (!X86Labels.empty())
+          liftX86LinuxJumpLabel(Img, X86Labels, Cur, Rec.Size, Rec.Ops);
+        liftX86LinuxXstateFixup(Img, Cur, Rec.Size, Rec.Ops);
+      }
       classifyInsn(Rec);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
@@ -3247,8 +3259,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // resuming there must not manufacture a tail call to the next function.
       if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
+        const bool Warning = Img.X86LinuxSites &&
+                             liftX86LinuxWarning(Img, Cur, Rec.Size, Rec.Ops);
         Rec.IsResumableTerminator =
-            Dec.isResumableTrap(DI) && !Dec.isWindowsARMFastFail(Img, DI);
+            Warning ||
+            (Dec.isResumableTrap(DI) && !Dec.isWindowsARMFastFail(Img, DI));
         if (Rec.IsResumableTerminator && !Replacement &&
             Img.AArch64LinuxKernel && Rec.Ops.size() == 1) {
           const LowOp &Trap = Rec.Ops.front();
@@ -3267,7 +3282,13 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         Rec.IsRet =
             !Rec.IsResumableTerminator || codeRangeEndsAt(Rec.Addr, Next) ||
             StoredReplacement ||
-            !codeFollowsTrap(Dec, Next, DeferTrapTables ? &Table : nullptr);
+            (Warning ? isTailCallTarget(Next, /*IncludeBoundaryGuesses=*/false)
+                     : !codeFollowsTrap(Dec, Next,
+                                        DeferTrapTables ? &Table : nullptr));
+        // WARN is positive evidence for resumption, even at another UD2.
+        // A conflicting hard boundary is incomplete, not a fatal BUG.
+        if (Warning && Rec.IsRet)
+          TruncatedPathAddresses.insert(Cur);
         if (Table != InvalidVA) {
           Rec.HasDeferredResume = true;
           DeferredTrapTables.emplace(Rec.Addr, Table);
@@ -3311,7 +3332,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       if (Saved.IsBranch && !Saved.IsCall && !Saved.IsCond &&
           !Saved.IsIndirect && !replacementFor(Saved.BranchTarget) &&
           isTailCallTarget(Saved.BranchTarget)) {
-        if (isBackwardSharedEpilogue(Img, CurrentFuncEntry, Saved.Addr,
+        if (x86LinuxColdBranch(Img, CurrentFuncEntry, Saved.Addr,
+                               Saved.BranchTarget) ||
+            isBackwardSharedEpilogue(Img, CurrentFuncEntry, Saved.Addr,
                                      Saved.BranchTarget, KnownFuncEntries)) {
           BlockStarts.insert(Saved.BranchTarget);
           if (!ExploredAddrs.count(Saved.BranchTarget))
@@ -3341,7 +3364,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         if (Saved.BranchTarget != InvalidVA) {
           BlockStarts.insert(Saved.BranchTarget);
           if (!ExploredAddrs.count(Saved.BranchTarget))
-            Worklist.push({Saved.BranchTarget, std::nullopt, branchMode(Saved),
+            Worklist.push({Saved.BranchTarget,
+                           Img.X86LinuxSites && !Saved.IsIndirect
+                               ? std::optional<va_t>(Saved.Addr)
+                               : std::nullopt,
+                           branchMode(Saved),
                            PatchBranch ? PatchBranch
                                        : replacementFor(Saved.BranchTarget)});
         }

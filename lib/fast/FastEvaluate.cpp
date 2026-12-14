@@ -417,12 +417,13 @@ Value BlockEvaluator::read(const NdVar &Var) {
   const unsigned Width = Registers.cellBytes(Cell);
   for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
     noteRead(Cell + K);
-  // A register of the register stack holds what the function pushed: not
-  // what it was entered with, nor what a call left unknown.
+  // A duplicated stack value can have moved to another slot. Only the
+  // original top may come from the entry, and only for a proven consumer.
   if (StackNamed && Cell >= Registers.StackCellBegin &&
       Cell < Registers.StackCellEnd) {
     const ValueNode &Held = Values.node(cell(Cell));
-    if ((Held.Kind == ValueKind::Entry && Held.B == Graph->Entry) ||
+    if ((Held.Kind == ValueKind::Entry && Held.B == Graph->Entry &&
+         (!Function->TakesStackInput || Held.A != Registers.StackCellBegin)) ||
         Held.Kind == ValueKind::Clobbered) {
       fail(std::string("it reads ") + Registers.Unfollowed +
            " where it pushed nothing, at " + hex(InstructionAt));
@@ -436,6 +437,8 @@ Value BlockEvaluator::read(const NdVar &Var) {
       return Values.bytes(S.Low, Within, Var.Size);
     if (S.Low != NoValue)
       return Values.bytes(cell(Cell), Within, Var.Size);
+    if (Within == 0 && S.Part == 0 && Values.node(S.V).Size == Var.Size)
+      return S.V;
     return Values.bytes(S.V, S.Part * Width + Within, Var.Size);
   }
   if (Within != 0 || Var.Size % Width != 0) {
@@ -1317,7 +1320,6 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
     const uint64_t Prior = SeenOperations;
     for (size_t K = Ops.size(); K-- > 0;) {
       const WalkOp &Op = Ops[K];
-      const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
       bool Seen = true;
       if (Op.Output.isTemp()) {
         if (const uint64_t Bit = TempBit(Op.Output.Offset)) {
@@ -1344,7 +1346,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       // Any store can overlap that slot.
       if (Op.Opcode == NdOp::STORE && Registers.ModuleSave < 64)
         Extra |= uint64_t(1) << Registers.ModuleSave;
-      if (!Seen && Droppable) {
+      if (!Seen && (isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD)) {
         Unseen[First + K] = 1;
         continue;
       }
@@ -1767,6 +1769,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       }
       {
         Statement &S = Body->Statements[Id];
+        S.MissingStackInput =
+            Calls && !Function->MissingStackInputs.empty() &&
+            Function->MissingStackInputs.contains(Insn.Address);
         S.A = Destination;
         if (Calls && Named) {
           S.A = NoValue;
@@ -1958,6 +1963,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     // pointer is taken from it.
     const uint32_t Id = addStatement(StatementKind::RunsInto, Insn.Address);
     Body->Statements[Id].Target = Insn.Address + Insn.Size;
+    Body->Statements[Id].MissingStackInput =
+        !Function->MissingStackInputs.empty() &&
+        Function->MissingStackInputs.contains(Insn.Address);
     snapshotArguments(Body->Statements[Id]);
     if (Registers.ListsStackArguments)
       listStackArguments(Id, /*Leaves=*/true);
