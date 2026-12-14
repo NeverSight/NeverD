@@ -18,6 +18,7 @@
 #define NEVERD_IR_MED_MEDCONSTANTDIVISION_H
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <optional>
 
@@ -107,10 +108,13 @@ std::optional<Division> prove(const Form &A, const llvm::APInt &Low,
 
 /// States each integer value of \p Func that a constant division or
 /// remainder of one value computes, as prove() shows, as that INT_DIV,
-/// INT_SDIV, INT_REM or INT_SREM of the value.  Returns whether any
-/// operation changed; the ones the old computation leaves unread remain for
-/// dead code elimination.
-bool recoverConstantDivisions(MedFunc &Func);
+/// INT_SDIV, INT_REM or INT_SREM of the value; a value wider than the
+/// dividend extends the operation's result, which a new temporary from
+/// \p NewTempId holds (by default, one past every temporary \p Func
+/// names).  Returns whether any operation changed; the ones the old
+/// computation leaves unread remain for dead code elimination.
+bool recoverConstantDivisions(MedFunc &Func,
+                              llvm::function_ref<int()> NewTempId = nullptr);
 
 } // namespace neverd
 

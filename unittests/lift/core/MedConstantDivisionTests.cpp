@@ -488,7 +488,7 @@ const uint64_t Rax = neverd::x86reg::RAX, Rcx = neverd::x86reg::RCX,
 
 TEST(MedConstantDivision, AProductsHighBitsByAMultiplierBecomeTheDivision) {
   // mov eax, edi; imul rax, rax, 0x10624dd3; shr rax, 38: an unsigned 32-bit
-  // x / 1000 in a 64-bit product, divided where the product's word holds x.
+  // x / 1000 in a 64-bit product, divided at the dividend's width.
   const MedVar Edi = reg(7, 0, 4, Rdi), Rax1 = reg(0, 1, 8, Rax),
                Rax2 = reg(0, 2, 8, Rax), Rax3 = reg(0, 3, 8, Rax);
   Builder B(Edi);
@@ -496,7 +496,11 @@ TEST(MedConstantDivision, AProductsHighBitsByAMultiplierBecomeTheDivision) {
   B.op(NdOp::INT_MULT, Rax2, {Rax1, number(0x10624DD3, 8)});
   B.op(NdOp::INT_RIGHT, Rax3, {Rax2, number(38, 8)});
   EXPECT_TRUE(neverd::recoverConstantDivisions(B.Func));
-  expectDivision(B.def(Rax3), NdOp::INT_DIV, Rax1, 1000);
+  // The 64-bit result is the 32-bit quotient widened.
+  const MedOp &Root = B.def(Rax3);
+  EXPECT_EQ(Root.Opcode, NdOp::INT_ZEXT);
+  ASSERT_EQ(Root.NumInputs, 1u);
+  expectDivision(B.def(Root.Inputs[0]), NdOp::INT_DIV, Edi, 1000);
 }
 
 TEST(MedConstantDivision, ASignedHighHalfReadThroughALogicalShiftDivides) {

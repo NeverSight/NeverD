@@ -3565,7 +3565,8 @@ MedFunc LowToMedConverter::convertFunction(
     // A constant division reads as the C that writes it once SSA and
     // propagation have settled its operations, before any selector plan
     // binds them.
-    if (ConstantDivisionRecovery && recoverConstantDivisions(Func)) {
+    if (ConstantDivisionRecovery &&
+        recoverConstantDivisions(Func, [this] { return allocTempId(); })) {
       runDce(Func);
       debugVerifyMedFunc(Func, "recoverConstantDivisions");
     }

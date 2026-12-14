@@ -18,8 +18,10 @@
 #include "neverd/ir/med/MedIR.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <tuple>
 #include <utility>
 
@@ -1008,15 +1010,20 @@ leafRange(const llvm::DenseMap<VarKey, const MedOp *> &Defs, const MedVar &Leaf,
 }
 
 struct Rewrite {
-  MedOp *Op = nullptr;
+  size_t Block = 0, Index = 0;
   NdOp Opcode = NdOp::NOP;
   MedVar Dividend;
   MedVar Divisor;
+  /// INT_ZEXT or INT_SEXT where the root is wider than the dividend: the
+  /// division runs at the dividend's width, before the root, which extends
+  /// its result.
+  NdOp Extend = NdOp::NOP;
 };
 
 } // namespace
 
-bool recoverConstantDivisions(MedFunc &Func) {
+bool recoverConstantDivisions(MedFunc &Func,
+                              llvm::function_ref<int()> NewTempId) {
   llvm::DenseMap<VarKey, const MedOp *> Defs;
   bool Candidates = false;
   for (const MedBlock &Block : Func.Blocks)
@@ -1039,8 +1046,10 @@ bool recoverConstantDivisions(MedFunc &Func) {
     return false;
   unsigned Work = limits::ir::kConstantDivisionFunctionWork;
   std::vector<Rewrite> Rewrites;
-  for (MedBlock &Block : Func.Blocks)
-    for (MedOp &Op : Block.Ops) {
+  for (size_t BlockIndex = 0; BlockIndex < Func.Blocks.size(); ++BlockIndex)
+    for (size_t OpIndex = 0; OpIndex < Func.Blocks[BlockIndex].Ops.size();
+         ++OpIndex) {
+      const MedOp &Op = Func.Blocks[BlockIndex].Ops[OpIndex];
       if (!Work)
         break;
       if (Op.Dead || !isResultOperation(Op.Opcode) ||
@@ -1053,7 +1062,6 @@ bool recoverConstantDivisions(MedFunc &Func) {
       const std::optional<MedVar> Leaf = dividendOf(Defs, In);
       if (!In.Divides || !Leaf)
         continue;
-      const unsigned Bits = 8u * Op.Output.Size;
       for (bool Signed : {false, true}) {
         const std::optional<Bounds> Range = leafRange(Defs, *Leaf, Signed);
         if (!Range)
@@ -1071,35 +1079,84 @@ bool recoverConstantDivisions(MedFunc &Func) {
         if (!Signed && Magnitude.isPowerOf2())
           break;
         // The dividend is a value of the operation's width that reads as x
-        // there, and the divisor a word that reads as the divisor.
+        // there, and the divisor a word that reads as the divisor.  A wider
+        // root is the dividend's quotient, or remainder, extended: it fits
+        // the dividend's width in the dividend's signedness.
+        const unsigned LeafBits = 8u * Leaf->Size;
+        uint16_t Width = Op.Output.Size;
         std::optional<MedVar> Dividend;
-        if (Leaf->Size == Op.Output.Size)
+        NdOp Extend = NdOp::NOP;
+        if (Leaf->Size == Op.Output.Size) {
           Dividend = *Leaf;
+        } else if (Leaf->Size < Op.Output.Size &&
+                   word(Proved->Divisor, LeafBits, Signed) == Proved->Divisor) {
+          Dividend = *Leaf;
+          Width = Leaf->Size;
+          Extend = Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT;
+        }
         for (const MedVar &View : Read.Views)
           if (!Dividend && View.Size == Op.Output.Size)
             Dividend = View;
-        if (!Dividend || word(Proved->Divisor, Bits, Signed) != Proved->Divisor)
+        if (!Dividend ||
+            word(Proved->Divisor, 8u * Width, Signed) != Proved->Divisor)
           break;
         Rewrite R;
-        R.Op = &Op;
+        R.Block = BlockIndex;
+        R.Index = OpIndex;
+        R.Extend = Extend;
         R.Opcode = Proved->Remainder
                        ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
                        : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
         R.Dividend = *Dividend;
         R.Divisor = MedVar::makeConst(
-            Proved->Divisor.trunc(Bits).zext(64).getZExtValue(), Op.Output.Size,
+            Proved->Divisor.trunc(8u * Width).zext(64).getZExtValue(), Width,
             ConstantAddressProvenance::Scalar);
         R.Divisor.TheArch = Op.Output.TheArch;
         Rewrites.push_back(R);
         break;
       }
     }
+  // Without the converter's numbering, new temporaries follow every one the
+  // function names.
+  int NextTemp = 0;
+  if (!NewTempId)
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Output.Kind == MedVar::Temp)
+          NextTemp = std::max(NextTemp, Op.Output.Id + 1);
+  // Later operations first, so an insertion leaves the earlier indexes.
+  std::sort(Rewrites.begin(), Rewrites.end(),
+            [](const Rewrite &A, const Rewrite &B) {
+              return std::tie(A.Block, A.Index) > std::tie(B.Block, B.Index);
+            });
   for (const Rewrite &R : Rewrites) {
-    R.Op->Opcode = R.Opcode;
-    R.Op->Inputs = MedOp::InputStorage(MedOp::InlineInputs);
-    R.Op->Inputs[0] = R.Dividend;
-    R.Op->Inputs[1] = R.Divisor;
-    R.Op->NumInputs = 2;
+    std::vector<MedOp> &Ops = Func.Blocks[R.Block].Ops;
+    MedOp Division;
+    Division.Opcode = R.Opcode;
+    Division.Addr = Ops[R.Index].Addr;
+    Division.addInput(R.Dividend);
+    Division.addInput(R.Divisor);
+    if (R.Extend == NdOp::NOP) {
+      MedOp &Root = Ops[R.Index];
+      Root.Opcode = R.Opcode;
+      Root.Inputs = std::move(Division.Inputs);
+      Root.NumInputs = Division.NumInputs;
+      continue;
+    }
+    MedVar Quotient;
+    Quotient.Kind = MedVar::Temp;
+    Quotient.TheArch = R.Dividend.TheArch;
+    Quotient.Id = NewTempId ? NewTempId() : NextTemp++;
+    Quotient.SSAVer = 1;
+    Quotient.Size = R.Dividend.Size;
+    Division.Output = Quotient;
+    MedOp &Root = Ops[R.Index];
+    Root.Opcode = R.Extend;
+    Root.Inputs = MedOp::InputStorage(MedOp::InlineInputs);
+    Root.NumInputs = 0;
+    Root.addInput(Quotient);
+    Ops.insert(Ops.begin() + static_cast<std::ptrdiff_t>(R.Index),
+               std::move(Division));
   }
   return !Rewrites.empty();
 }
