@@ -119,6 +119,7 @@ add_neverd_component_library(NeverDTypes
   JavaScriptTypeRender.cpp
   LocalTypes.cpp
   LuaTypeRender.cpp
+  MicrosoftDecoration.cpp
   PDBTypeImport.cpp
   PythonTypeRender.cpp
   RustTypeParser.cpp

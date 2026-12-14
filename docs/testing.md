@@ -9442,6 +9442,12 @@ and Go renderers. The fixture's source says how to rebuild the
 `local_types.exe` and `local_types.pdb` pair with clang-cl and lld-link.
 `NeverDSessionCAPITests` reads the same fixture through the C API.
 
+`MicrosoftDecoration` reads the function type a Microsoft C++ decorated name
+states, from names clang writes for x86-64 and i386: the return, the
+parameters with `this` first for a member function, and the convention.
+Constructors, destructors, a member function that returns a record,
+`__vectorcall` and member pointers state none.
+
 `DWARFTypeImportCpp.MemberPointersAndReusedBasePaddingKeepTheirABI` compiles
 small AArch64 and x86-64 C++ fixtures with Clang. It checks empty bases,
 reused base tail padding, recursive pointer types and data/function member

@@ -7049,7 +7049,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   }
 
   writeExceptionAnnotation(Func);
-  if (Opts.EmitComments && DebugFn && !DebugFn->PrototypeLibrary.empty()) {
+  if (Opts.EmitComments && DebugFn && !DebugFn->PrototypeLibrary.empty() &&
+      !DebugFn->PrototypeDeclaration.empty()) {
     // The prototype the signature comes from, as its library declares it.
     std::string Declaration = DebugFn->PrototypeDeclaration;
     for (size_t At = Declaration.find("*/"); At != std::string::npos;
