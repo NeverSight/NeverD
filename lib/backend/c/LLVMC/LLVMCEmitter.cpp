@@ -24,6 +24,7 @@
 #include "../StdcallImportPops.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
+#include "../X86/Win32SSE2Math.h"
 #include "../dialect/CSyntax.h"
 #include "../pass/LLVMC/LLVMCBitTests.h"
 #include "../pass/LLVMC/LLVMCCommonBranches.h"
@@ -3477,6 +3478,33 @@ const char *LLVMCWriter::mipsModeAttribute(const llvm::Function &Function,
   return mips::instructionModeCAttribute(Mode, HasBody);
 }
 
+// LLVM keeps only the low double result. Require the original single XMM
+// argument on every use before giving the integer carrier a vector ABI.
+static bool win32SSE2MathCalls(const llvm::Function &Fn,
+                               const BinaryImage *Image) {
+  if (!Fn.hasExternalLinkage() || Fn.isVarArg() || Fn.arg_size() != 1 ||
+      !Fn.getArg(0)->getType()->isIntegerTy(c_stub::XMMBytes * 8) ||
+      !Fn.getReturnType()->isIntegerTy(64) || Fn.use_empty() ||
+      Fn.getCallingConv() != llvm::CallingConv::C)
+    return false;
+  auto Original = rewrite_source::getOriginalVA(Fn);
+  if (!Original) {
+    llvm::consumeError(Original.takeError());
+    return false;
+  }
+  if (!*Original ||
+      !c_stub::win32SSE2MathImport(Image, Fn.getName(), **Original))
+    return false;
+  for (const llvm::User *Use : Fn.users()) {
+    const auto *Call = llvm::dyn_cast<llvm::CallBase>(Use);
+    if (!Call || Call->getCalledFunction() != &Fn ||
+        Call->getCallingConv() != Fn.getCallingConv() ||
+        getLLVMArgumentBanks(*Call) != std::pair{0U, 1U})
+      return false;
+  }
+  return true;
+}
+
 void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
   const c_library::ImportPops StdcallPops =
       Img ? c_library::stdcallImportPops(*Img) : c_library::ImportPops();
@@ -3563,6 +3591,15 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
         Fn.isDeclaration() && userDeclaresRoutine(cNameOfGlobal(RawName, true));
     if (libc::headerFor(Name, Opts.Format) && !UserDeclared)
       continue;
+    if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+        Fn.isDeclaration() && !UserDeclared && Name == RawName &&
+        c_stub::isWin32SSE2MathName(Name) &&
+        !SourceImportPrototypes.count(Name) &&
+        win32SSE2MathCalls(Fn, Img ? Img : Opts.Image)) {
+      c_stub::writeWin32SSE2Math(OS.stream(), GlobalIdentifierAllocator, Name,
+                                 /*LowHalfOnly=*/true);
+      continue;
+    }
     // A routine the runtime's tables type takes their declaration, as its
     // calls take their conversions (libraryCallee).
     if (Fn.isDeclaration() && !UserDeclared)

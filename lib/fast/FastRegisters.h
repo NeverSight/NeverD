@@ -589,6 +589,9 @@ uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
                     const CallFacts *Facts, bool CanTakeInput, bool Listing,
                     bool &ReturnsOnStack, std::string &Why);
+/// Preserve unplaced x87 instructions in a partial listing.
+bool listUnplacedX87(ExploredFunction &Function, const BinaryImage &Image,
+                     const RegisterModel &Registers, const CallFacts &Facts);
 /// The name of x87's register \p Slot once rebaseX87Stack has named the
 /// registers: st0 for the first value pushed on the empty stack, st1 for
 /// the next, and on.

@@ -3082,8 +3082,8 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Zeichenkette:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Hex-Bytes (z. B. 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Hex-Bytes:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3644,8 +3644,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Adresse: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Ausrichtungsgrenze (der markierte Bereich endet an dieser Grenze):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Ausrichtung (Byte):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Stapelzeiger ändern</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Bit-Flags kombinieren; unbekannte Bits numerisch beibehalten</translation>
+        <source>Combine bit flags</source>
+        <translation>Bitflags kombinieren</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Definitionen und statische Werte gelten vor der Anweisung; Verwendungen beginnen danach.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Elementanzahl (vollständig initialisierter Bereich, höchstens 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Elementanzahl:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Aufzählungsoperand</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>In den lokalen Typen deklarierte Aufzählung:</translation>
+        <source>Enum name:</source>
+        <translation>Name der Aufzählung:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3704,16 +3704,16 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Anweisung: %1; SP davor: %2; SP danach: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Ganzzahl (dezimal oder 0x-hexadezimal; negative Werte erlaubt):</translation>
+        <source>Integer:</source>
+        <translation>Ganzzahl:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>Ungültiger Offset oder ungültige Breite des Stapelslots</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Lokaler Typname (optional; sein Layout muss zur Elementgröße passen):</translation>
+        <source>Local type (optional):</source>
+        <translation>Lokaler Typ (optional):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3792,8 +3792,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Zu Link springen</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Link (neverd:// oder ida://):</translation>
+        <source>Link:</source>
+        <translation>Link:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4024,6 +4024,46 @@ Nachher:
     <message>
         <source>Object Inspector</source>
         <translation>Objektinspektor</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Byte gesamt</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>Der markierte Bereich endet an dieser Grenze.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Verwenden Sie eine unter „Lokale Typen“ deklarierte Aufzählung. Unbekannte Bits bleiben als Zahlen erhalten.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>Der gesamte Bereich muss initialisiert sein und darf %1 nicht überschreiten. Typ und Element müssen gleich groß sein.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>Das Array überschreitet %1. Verringern Sie die Elementgröße oder die Anzahl.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Suchen</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Speichern</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Nur Fensteranordnung</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>z. B. %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 oder %2</translation>
     </message>
 </context>
 <context>
@@ -5441,8 +5481,8 @@ Ziel %1</translation>
         <translation>&amp;Farbe</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Größe angeben (in Bytes)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Rahmengrößen (Byte)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5513,8 +5553,8 @@ Ziel %1</translation>
         <translation>O&amp;K</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>STANDARD</translation>
+        <source>Default</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10060,8 +10100,8 @@ Sekundäre SHA-256: %3
         <translation>%1 Bytes bereit.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 Bytes bereit. Die Vorschau zeigt die ersten %2; Kopieren und Speichern verwenden den gesamten Bereich.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 Byte bereit. Die Vorschau zeigt die ersten %2 Byte.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

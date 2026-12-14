@@ -6661,12 +6661,20 @@ coverage. Build `neverd-qt-lineage-tests`; set `NEVERD_LINEAGE_SCREENSHOTS` and
 run it separately at `QT_SCALE_FACTOR=1` and `1.5` to inspect both themes,
 ordinary/narrow geometry and large fonts. The desktop checks include 203
 snapshots across pages, preserving the selected snapshot when editing metadata,
-graph-to-table navigation and original evidence copy. Run the same binary with
+graph-to-table navigation and original evidence copy. The window checks also
+cover the first page request, clearing a page and resizing with a function
+selected. Run the same binary with
 `XDG_CURRENT_DESKTOP=GNOME python3 tools/neverd-qt/tests/run_wayland_docking.py
 --scale 1.5 <binary>` for real corner dragging and geometry restoration inside
 the disposable compositor. The native gesture case explicitly skips with the
 offscreen platform. These tests do not qualify fresh native authentication or
 automated patch presence.
+
+In `NeverDGuiComparison`, widen the inventory and instruction panes:
+the function name and both instructions should grow, not the trailing state
+and address. Narrowing the panes should allow horizontal scrolling. After
+resizing an instruction column by hand, verify that widening the pane
+preserves the chosen width.
 
 `referenceUncertaintySurvivesLineageTrace` checks that original uncertain
 reference evidence remains visible in English and Chinese through a real worker,
@@ -7512,6 +7520,15 @@ must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
 The shared frame tests separately exercise native edge gestures.
+`darkFieldsDistinguishTypingFromChoosing` samples rendered fields, including
+editable and noneditable combos, and checks that focus changes the edge,
+not the fill. `secondaryButtonsRestOnTheWindow` checks unfilled buttons and
+neutral feedback. `inspectorCopyCommandsLeaveTheAccentToClose` checks the
+two flat commands beside Close. In `NeverDGuiComparison`,
+`browseStaysInsideThePathAndKeyboardReachable` checks text clearance in
+both layout directions and Return on each file chooser button.
+`primaryActionGivesPressFeedbackWithoutLosingContrast` checks the pressed
+face and the enabled label contrast across the three primary states.
 `stringTypesReadAsMetadata` checks the encoding column's alignment, width
 and color. `stringListsKeepTheirTextInView` resizes Strings, String
 references and Computed strings from a wide pane to a narrow split and back,
@@ -7841,6 +7858,12 @@ function's stack variables and function edits, none of the disassembly's item
 definitions, and keeps that function after synchronization is turned off.
 `floatingCommandDialogsStayWithTheirView` checks search, calculator input and
 results, options and other command dialogs against their floating owner.
+It activates the exposed pane and verifies native keyboard focus before
+opening the prompt. It also checks the Search and Jump labels, empty and
+filled fields, persistent format hints and Esc. The named workspace tests
+use Return in the Save and Rename prompts, check that the original name
+survives editing and that whitespace alone cannot enable either action
+or count as a rename.
 `analysisBrowsersStayInteractive` covers ordinary xrefs, address and location
 jumps, export, Find, shortcut help, connections, calculator, About and x87
 information. Each browser permits real keyboard navigation behind it, follows
@@ -7866,8 +7889,15 @@ The jump-chooser matrix also runs from floating views.
 and hex selections, checks every text format and compares saved raw bytes.
 `byteExportsRejectHolesAndRetireStaleReads` covers paged ranges, unreadable
 tails, invalid bounds, input changes and project closure without replacing an
-existing file. The same `NEVERD_SHORTCUT_CAPTURES` directory captures these
-dialogs and windows. Repeat with the native Qt platform for compositor behavior;
+existing file. In `NeverDGuiAppearance`,
+`exportAccentFollowsTheFormatEvenWithoutAPreview` changes formats with an
+invalid range: only the accent moves, not the error or the disabled state.
+`NeverDGuiLanguages` checks the file-only format still fits at a narrow
+width in every bundled language. In Edit function,
+`functionFactsAreSelectableButMissingSizesAreNotInputs` distinguishes
+copyable bounds and a measured zero from missing frame sizes. The same
+`NEVERD_SHORTCUT_CAPTURES` directory captures the workbench dialogs and
+windows. Repeat with the native Qt platform for compositor behavior;
 offscreen checks alone do not exercise native dragging or window stacking.
 
 `generatedViewsStayClosedAfterReopening` saves docked and floating pseudocode,
@@ -9081,7 +9111,11 @@ variable associations, including Y on a data item before decompilation and on
 global names in pseudocode, followed by member recovery in both C views and
 undo/redo. It
 also covers decimal, leading-zero decimal and explicit-hex
-stack slot/SP edits. It is registered only with
+stack slot/SP edits. Its `dataPresentationDialogs` cases check the selectable
+target, field labels and guidance in the array, alignment and enum dialogs,
+then confirm that the resulting edit still appears in the listing. The array
+case exercises both numeric fields, a product wider than 32 bits and recovery
+from an oversized request. The suite is registered only with
 `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`; fixture SDK builds keep it disabled.
 `NeverDWorkerGlobalTypes` compiles independent x64 and AArch64 DWARF fixtures
 and checks direct global type inspection, width/class refusals, explicit
@@ -22488,6 +22522,8 @@ The committed-write observer regressions verify visibility before the next instr
 
 `scripts/check_windows_nonlocal_finally.py` compiles and executes original MSVC x86/x64 programs at O0/O2 with GS enabled and disabled. Its six cases distinguish ordinary and unwinding finally invocations, conditional jumps to the parent, and returns that stop unwinding. Repeated observations check local guards and the x86 registration chain; a deliberately changed cleanup trace must fail the original oracle. The Windows EH fixture job retains the source/image hashes, compiler output, linker maps and runtime observations. Run it in the matching MSVC environment with `--arch x86` or `--arch x64` and `--output`. This supplies an original-runtime baseline, not evidence that NeverD supports these nonlocal transitions. Four additional cases raise another exception immediately after parent resumption, and two exercise a scalar input plus a guarded caller-owned counter. The x86 chain is checked after every call and at the resumed label. Schema 2 observations are required; an older final-chain-only record cannot establish this coverage.
 
+For Clang WinEH path checks, use `python3 scripts/check_windows_seh_parent_edges.py --opt opt-23 function.ll` on named, unoptimized MSVC-target IR. Clang can outline a `__finally` whose branch names a label in the parent. The checker requires the originating frame at every call, a unique label in that parent and no local destination. For those edges it verifies an in-memory analysis copy with an opaque transfer carrying the frame and parent block address. Each JSON line distinguishes original verification from model verification and identifies the parent edges. Keep those edges for interprocedural path analysis. A verified model gives no native dispatch or code generation guarantee. The command leaves the original IR untouched and reports other verification errors.
+
 `scripts/check_windows_native_seh_resume.py` separately tests an experimental Windows x64 LLVM/CRT continuation at O0/O2. `_local_unwind` receives the captured physical SP and an address-taken parent continuation, separate from escaped source cells. The target is the ordinary call continuation, which reads an explicit escaped resume token before selecting the suffix. A bare address-taken join can acquire predecessor-only PHIs or a sunk suffix under O2; address retention alone does not authenticate hidden entry into LLVM control flow. A MASM caller checks eight preserved GPRs, XMM6–XMM15, returned SP and guards. Normal paths execute the call suffix; abandoning paths skip it, and every path raises a second exception. A later ordinary finally call in the same parent activation must execute its own suffix after reinitializing the token. These fixed-frame observations do not authenticate arbitrary LLVM live values at hidden entry or EHCONT/CET compatibility. Reports retain toolchains and hashes. Native success grants no NeverD reconstruction receipt and does not solve PE32 exits, escaped-memory authority, arbitrary nesting or the two C routes. Use `--output` in the native x64 MSVC environment. The `windows_eh_protocol_only` workflow input runs these native experiments without rebuilding NeverD; it is separate from engine regression coverage.
 
 `scripts/check_windows_native_seh_bridge.py` adds a separate fixed-frame x64 experiment: assembly owns both continuation labels and unwind metadata, then calls optimized LLVM through ordinary ABI entries. O0/O2 each exercise eight paths over 256 iterations, including a second nonlocal call. Independent observations retain each raw AbnormalTermination byte, exception-event counts, actual codes and a persistent unexpected-event flag. Six compiled negative controls cover exclusive scope ends, unwind flags, repeated suffixes, colliding abnormal bytes, overwritten exception observations and shifted physical frames. Reports hash every compiled source, retain object/final-image unwind and load-config output, and capture the actually resolved CRT providers. This is feasibility evidence only; source-memory authority, arbitrary nesting, concurrency, EHCONT/CET and production reconstruction remain unproved.
@@ -28699,7 +28735,9 @@ NPH workflow qualifies Windows, Linux and macOS separately.
 The GUI's `NeverDGuiPlugins` test uses the fixture worker and actual external
 Python providers. It covers forms, task grouping, result controls, artifact
 checks, menu placement, activation/retirement, independent Session settings,
-manager diagnostics and query/event lifetimes after pane deletion. The shared
+manager diagnostics and query/event lifetimes after pane deletion. It checks
+the plugin manager at both sides of its layout change, including a text
+selection and a filter with no matches. The shared
 adversarial fixture is `unittests/plugin/process_provider.py`.
 `NeverDGuiPluginLaunch` checks startup argument handling. These offscreen cases
 do not establish native desktop gestures or screen-reader behavior. See

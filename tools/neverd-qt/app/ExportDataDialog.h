@@ -39,13 +39,14 @@ private:
   void readNext();
   void fail(const QString &message);
   void updatePreview();
+  void setStatus(const QString &text, const QString &glyph);
   QByteArray formatted(const QByteArray &data) const;
 
   Session &SessionRef;
   QLineEdit *Start, *End;
   QComboBox *Format;
   QPlainTextEdit *Preview;
-  QLabel *Status;
+  QLabel *StatusIcon, *Status;
   QPushButton *Copy, *Save;
   QTimer Debounce;
   QByteArray Data;

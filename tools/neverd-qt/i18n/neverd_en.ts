@@ -3082,8 +3082,8 @@ Double-click to go to the declaration.</translation>
         <translation>String:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Hex bytes (e.g. 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Hex bytes:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3644,8 +3644,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Address: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Alignment boundary (the marked span ends on this boundary):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Alignment (bytes):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Change stack pointer</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Combine bit flags; preserve unknown bits numerically</translation>
+        <source>Combine bit flags</source>
+        <translation>Combine bit flags</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Definitions and static values are before the instruction; uses start after it.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Element count (complete initialized span, at most 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Element count:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Enum operand</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Enumeration declared in Local Types:</translation>
+        <source>Enum name:</source>
+        <translation>Enum name:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3704,16 +3704,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Instruction: %1; SP before: %2; SP after: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Integer (decimal or 0x hex; negative allowed):</translation>
+        <source>Integer:</source>
+        <translation>Integer:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>Invalid stack slot offset or width</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Local type name (optional; its layout must match the element size):</translation>
+        <source>Local type (optional):</source>
+        <translation>Local type (optional):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3792,8 +3792,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Jump to link</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Link (neverd:// or ida://):</translation>
+        <source>Link:</source>
+        <translation>Link:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4024,6 +4024,46 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>Object Inspector</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Total bytes</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>The marked range ends on this boundary.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Use an enum declared in Local Types. Unknown bits stay numeric.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>The entire range must be initialized and fit within %1. The type must match the element size.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>The array exceeds %1. Reduce the element size or count.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Search</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Pane arrangement only</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>e.g. %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 or %2</translation>
     </message>
 </context>
 <context>
@@ -5441,8 +5481,8 @@ Target %1</translation>
         <translation>&amp;Color</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Enter size of (in bytes)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Frame sizes (bytes)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5513,8 +5553,8 @@ Target %1</translation>
         <translation>O&amp;K</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>DEFAULT</translation>
+        <source>Default</source>
+        <translation>Default</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10060,8 +10100,8 @@ Secondary SHA-256: %3
         <translation>%1 bytes ready.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 bytes ready. Preview shows the first %2.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

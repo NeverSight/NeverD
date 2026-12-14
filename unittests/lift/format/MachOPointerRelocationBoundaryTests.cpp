@@ -14609,6 +14609,53 @@ TEST(MachOLLVMDataPointerBoundary,
   }
 }
 
+TEST(MachOLLVMDataPointerBoundary, LateNestedPhiMustConnectItsCycleToAnAnchor) {
+  for (Arch Target : {Arch::X64, Arch::AArch64})
+    for (bool Anchored : {false, true}) {
+      SCOPED_TRACE(static_cast<unsigned>(Target));
+      SCOPED_TRACE(Anchored);
+      BinaryImage Image = makeSpilledConstTableImage(Target);
+      MedFunc Func = makeRecurrentConstTableLookup(Target);
+      auto &Latch = Func.Blocks[2];
+      const auto &Root = Func.Blocks[1].Phis.front();
+      const MedVar Index = Func.Params.front();
+      // The first SELECT arm reaches the target and crosses the reach
+      // check. The second arm loops in a nested PHI. An orphan cycle
+      // must still fail even though its sibling reaches the target.
+      std::vector<MedOp> Ops;
+      int NextId = 1000;
+      const MedVar Tree = prependSelectTree(Ops, Index, Root.Output, 7, NextId);
+      MedVar Nested = Root.Output;
+      Nested.Id = NextId++;
+      PhiNode Inner;
+      Inner.Output = Nested;
+      Inner.Args = {{1, Anchored ? Root.Output : Nested}, {2, Nested}};
+      Latch.Phis.push_back(Inner);
+      Latch.Preds.push_back(2);
+      Latch.Succs.push_back(2);
+      Latch.Ops.back().Opcode = NdOp::COND_BR;
+      Latch.Ops.back().addInput(Index);
+      MedOp Choice;
+      Choice.Opcode = NdOp::SELECT;
+      Choice.Output = Root.Output;
+      Choice.Output.Id = NextId++;
+      Choice.addInput(Index);
+      Choice.addInput(Tree);
+      Choice.addInput(Nested);
+      Ops.push_back(Choice);
+      Latch.Ops.front().Inputs[0] = Choice.Output;
+      Latch.Ops.insert(Latch.Ops.begin(), Ops.begin(), Ops.end());
+      MedLLVMEmitter Emitter;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+          Emitter, Func, Image, Target, BinaryFormat::MachO);
+      EXPECT_EQ(MedLLVMProvenanceTestPeer::incomingIsRecurrent(
+                    Emitter, Root, 2, Root.Args[1].second),
+                Anchored);
+      EXPECT_GT(MedLLVMProvenanceTestPeer::recurrenceNodeWork(Emitter).first,
+                ::neverd::limits::backend::kPointerRecurrenceReachCheckWork);
+    }
+}
+
 TEST(MachOLLVMDataPointerBoundary,
      RecurrenceStopsAtAnUnavoidableOverDepthPhiChain) {
   constexpr int Depth = ::neverd::limits::backend::

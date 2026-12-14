@@ -1195,11 +1195,25 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return;
     // An observable save of the entry FP keeps the caller's frame link.
     // It differs from publishing this frame's address after setting up FP.
-    const bool CallerFrame =
-        PreserveUnknownSourceValues && TargetArch == Arch::AArch64 &&
-        CurMedFunc && Op.NumInputs >= 2 && Op.Inputs[1].Kind == MedVar::Reg &&
-        Op.Inputs[1].Size == 8 && Op.Inputs[1].RegOff == a64reg::X29 &&
-        isEntryLiveInValue(*CurMedFunc, Op.Inputs[1], a64reg::X29);
+    // `__builtin_frame_address(1)` reads back the register a C function was
+    // entered with, which the frame its use gives the function saves. An x86
+    // registration frame keeps its saves for the runtime's own frame proof,
+    // and without SSA a register's version zero is no entry value.
+    const bool CallerFrame = [&] {
+      if (!PreserveUnknownSourceValues || !CurMedFunc || Op.NumInputs < 2 ||
+          Op.Inputs[1].Kind != MedVar::Reg)
+        return false;
+      const MedVar &Saved = Op.Inputs[1];
+      if (TargetArch == Arch::AArch64)
+        return Saved.Size == 8 && Saved.RegOff == a64reg::X29 &&
+               isEntryLiveInValue(*CurMedFunc, Saved, a64reg::X29);
+      const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
+      return (TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
+             !CurMedFunc->RegistrationStates && !CurMedFunc->SkippedSSA &&
+             Saved.Size == TRI.PointerSize &&
+             TRI.isFramePointer(Saved.RegOff) &&
+             isEntryLiveInValue(*CurMedFunc, Saved, Saved.RegOff);
+    }();
     const bool FrameAddress =
         CallerFrame || Read != AArch64ReturnProtectionAddressReads.end();
     llvm::Value *Val;
@@ -1208,7 +1222,9 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           llvm::Intrinsic::frameaddress, {Builder.getPtrTy()},
           {Builder.getInt32(CallerFrame ? 1 : 0)});
       llvm_value_provenance::markSemanticProducer(*Frame);
-      Val = Builder.CreatePtrToInt(Frame, Builder.getInt64Ty());
+      Val = Builder.CreatePtrToInt(
+          Frame, CallerFrame ? Builder.getIntNTy(Op.Inputs[1].Size * 8)
+                             : Builder.getInt64Ty());
     } else {
       Val = GetInput(1);
     }

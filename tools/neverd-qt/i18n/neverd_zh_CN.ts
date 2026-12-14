@@ -3076,8 +3076,8 @@ Double-click to go to the declaration.</source>
         <translation>字符串：</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>十六进制字节（例如 48 8B 05）：</translation>
+        <source>Hex bytes:</source>
+        <translation>十六进制字节：</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3638,8 +3638,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>地址：%1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>对齐边界（标记范围结束于此边界）：</translation>
+        <source>Alignment (bytes):</source>
+        <translation>对齐边界（字节）：</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3654,16 +3654,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>更改栈指针</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>组合位标志；以数值形式保留未知位</translation>
+        <source>Combine bit flags</source>
+        <translation>组合位标志</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>定义和静态值位于指令执行前；使用位置从执行后开始。</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>元素数量（完整的已初始化范围，最多 64 MiB）：</translation>
+        <source>Element count:</source>
+        <translation>元素数量：</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3682,8 +3682,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>枚举操作数</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>在局部类型中声明的枚举：</translation>
+        <source>Enum name:</source>
+        <translation>枚举名称：</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3698,16 +3698,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>指令：%1；执行前 SP：%2；执行后 SP：%3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>整数（十进制或 0x 十六进制；允许负数）：</translation>
+        <source>Integer:</source>
+        <translation>整数：</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>栈槽偏移或宽度无效</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>局部类型名称（可选；其布局必须与元素大小匹配）：</translation>
+        <source>Local type (optional):</source>
+        <translation>本地类型（可选）：</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3786,8 +3786,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>跳转到链接</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>链接（neverd:// 或 ida://）：</translation>
+        <source>Link:</source>
+        <translation>链接：</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4018,6 +4018,46 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>对象检查器</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>总字节数</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>标记范围将在所选边界处结束。</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>请输入在“本地类型”中声明的枚举名称。未知位保留为数值。</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>整个范围必须已初始化，且不超过 %1。指定类型时，其大小须与元素大小一致。</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>数组大小超过 %1。请减小元素大小或减少元素数量。</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>搜索</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>仅保存窗格布局</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>例如 %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 或 %2</translation>
     </message>
 </context>
 <context>
@@ -5433,8 +5473,8 @@ Target %1</source>
         <translation>颜色(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>输入大小（字节）</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>栈帧大小（字节）</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5545,7 @@ Target %1</source>
         <translation>确定(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>默认</translation>
     </message>
     <message>
@@ -10023,8 +10063,8 @@ Secondary SHA-256: %3
         <translation>%1 字节已就绪。</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 字节已就绪。预览显示前 %2 字节；复制和保存会使用完整范围。</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>已就绪 %1 字节，仅预览前 %2 字节。</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

@@ -5038,9 +5038,11 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
         Call.arg_size() == 1
             ? llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0))
             : nullptr;
-    const bool SavedFrame =
-        Opts.TheArch == Arch::AArch64 ||
-        (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF);
+    // Depth one reads back the frame pointer the function was entered with,
+    // which the frame its use gives the function saves (MedLLVMEmitter).
+    const bool SavedFrame = Opts.TheArch == Arch::AArch64 ||
+                            Opts.TheArch == Arch::X86 ||
+                            Opts.TheArch == Arch::X64;
     if (!Depth || (!Depth->isZero() &&
                    !(SavedFrame && IID == llvm::Intrinsic::frameaddress &&
                      Depth->isOne())))
@@ -8277,8 +8279,11 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
         return *Literal;
       }
   const llvm::BasicBlock *BB = Call.getParent();
-  if (const llvm::PHINode *Phi = joinPhiForCallArg(Arg, BB))
-    return DeferredUnknownFlags.count(Phi) ? valueStr(Phi) : getName(Phi);
+  if (const llvm::PHINode *Phi = joinPhiForCallArg(Arg, BB)) {
+    checkJoinCallRead(*Phi);
+    return DeferredUnknownFlags.count(Phi) ? deferredValueText(Phi)
+                                           : getName(Phi);
+  }
   if (const llvm::LoadInst *ArgLoad =
           llvm::dyn_cast<llvm::LoadInst>(peelCastFreeze(Arg))) {
     if (auto It = SelectUseText.find(ArgLoad); It != SelectUseText.end())

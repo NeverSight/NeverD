@@ -382,10 +382,15 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
 
   // The tables' handlers are reached by unwinding, which no instruction of
   // the function names.
-  const ExceptionFunction *Unwind =
-      Image.ExceptionMetadata.findFunctionEntry(Entry);
-  if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
-    Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  const auto *After = std::upper_bound(Entries.begin(), Entries.end(), Entry);
+  const ExceptionFunction *Unwind;
+  if (!UnwindRecords.empty() && After != Entries.begin() && After[-1] == Entry)
+    Unwind = UnwindRecords[After - Entries.begin() - 1];
+  else {
+    Unwind = Image.ExceptionMetadata.findFunctionEntry(Entry);
+    if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
+      Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  }
   // A 32-bit SEH registration is the frame of the function it starts, not
   // of another function of the list that lies among its code.
   if (Unwind && Unwind->Registration && Unwind->CodeRange.Begin != Entry &&
@@ -475,7 +480,6 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   // Every path starting in [Entry, EntryBoundary) has the same
   // fall-through boundary. Only [Entry, NextEntry) is free of other
   // listed entries. A jump in that gap can still name an import stub.
-  const auto *After = std::upper_bound(Entries.begin(), Entries.end(), Entry);
   NextEntry = After == Entries.end() ? InvalidVA : *After;
   EntryBoundary = boundaryFrom(After);
   Pending.push_back({Entry, std::nullopt});
@@ -644,9 +648,23 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
   if (!Templates.enabled())
     Templates.enable(Image, InstructionBudget);
   const bool Share = Function.Ops.bind(Templates.published());
+  InstructionRelocationCursor Fields(Image);
+  const bool HasAddressOperands = !Image.CodeAddressRelocOperands.empty() ||
+                                  !Image.DataAddressRelocOperands.empty();
+  const auto Unrelocated = [&](va_t At, unsigned Size) {
+    return !HasAddressOperands || !Fields.hasAddressField(At, Size);
+  };
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     const size_t PendingAtStart = Pending.size();
+    // Only an independently reached path can leave the entry's range.
+    // Unwind entries and explicitly owned fragments belong to this frame.
+    const bool Shared =
+        Listing && Image.Arch == Arch::X86 &&
+        Image.Format == BinaryFormat::COFF && !InstructionBudget &&
+        !inEntryRange(Cur) && Function.ExceptionEntries.empty() &&
+        !isExplicitlyOwnedFunctionFragment(Image, Entry, Cur, &Owners);
+    ReachedSharedCode |= Shared;
     Run.Open = false;
     // The first start of another function above this path's start: reaching
     // it by falling through leaves the function.
@@ -740,6 +758,12 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           break;
         return Refuse(std::move(Why));
       }
+      if (Cur == StopBeforeStackUse &&
+          EndPath("unproved stack state at " + hex(Cur)))
+        break;
+      if (StopAtSharedCode && Shared &&
+          EndPath("shared continuation at " + hex(Cur)))
+        break;
       // The decoder reads the instructions after some in their light, in
       // the order it is given them.
       if (Following != 0 && Cur != FollowedAt)
@@ -750,30 +774,36 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
       if (Templates.controlsEnabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
-        if (Control.Ops && !Control.Ops->empty() &&
+        if (Control.ready() &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
-            !X64Templates::hasFields(Image, Cur, Control.Size)) {
+            Unrelocated(Cur, Control.Size)) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          Function.Ops.appendTemplate(Insn, *Control.Ops);
-          WalkOp &Last = Function.Ops.edit(Insn).back();
-          if (Last.Opcode == NdOp::RETURN) {
+          const auto &Ops = Control.Slot->Ops;
+          const NdOp Opcode = Ops.back().Opcode;
+          if (!Share || !Function.Ops.use(Insn, *Control.Slot, 0)) {
+            Function.Ops.appendTemplate(Insn, Ops);
+            if (Opcode != NdOp::RETURN) {
+              WalkOp &Last = Function.Ops.edit(Insn).back();
+              Last.Inputs[0] = NdVar::cst(Control.Target, 8);
+              Last.Bind = WalkOp::Binding::None;
+            }
+          }
+          if (Opcode == NdOp::RETURN) {
             Insn.Leaves = Transfer::Return;
             break;
           }
-          Last.Inputs[0] = NdVar::cst(Control.Target, 8);
-          if (Last.Opcode == NdOp::CALL) {
+          if (Opcode == NdOp::CALL) {
             DirectCall(Insn, Control.Target);
             if (Insn.CallNeverReturns)
               break;
           } else {
             Insn.Target = Control.Target;
-            Insn.Leaves = Last.Opcode == NdOp::BRANCH
-                              ? Transfer::Jump
-                              : Transfer::ConditionalJump;
+            Insn.Leaves = Opcode == NdOp::BRANCH ? Transfer::Jump
+                                                 : Transfer::ConditionalJump;
             FollowTarget(Insn, std::nullopt);
             if (Insn.Leaves == Transfer::Jump)
               break;
@@ -790,8 +820,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         int64_t Delta = 0;
         const auto *Slot =
             Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
+        // In a fixed image a different displacement can name an
+        // object even without a relocation record. Let the decoder
+        // classify it before reusing a scalar operand.
         if (Slot && !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
-            !X64Templates::hasFields(Image, Cur, Slot->Size)) {
+            Unrelocated(Cur, Slot->Size) &&
+            (!Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
+             Slot->Field.Relative ||
+             Slot->Ops[Slot->Field.Add].Inputs[1].Offset ==
+                 static_cast<uint64_t>(Delta))) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
@@ -878,8 +915,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Insn.SlotAt = Unit.HasDelaySlot ? Unit.Head.Size : 0;
       std::vector<LowOp> &Ops = Lifted;
       Ops.clear();
-      const InstructionRelocations Relocations =
-          instructionRelocations(Image, DI);
+      const InstructionRelocations Relocations = Fields.read(DI);
       try {
         Insn.StackIn = StackTop;
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
@@ -1506,9 +1542,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Refused)
         return;
       Function.Ops.append(Insn, Ops);
-      if (Control.Ops && Control.Ops->empty() && !Insn.Intrinsic &&
-          Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
-          !X64Templates::hasFields(Image, Cur, Insn.Size))
+      if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
+          Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size))
         Control.remember(DI, Function.Ops[Insn]);
       if (Vacant && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&
@@ -1529,6 +1564,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     const va_t End = A.Address + A.Size;
     if (End <= B.Address)
       continue;
+    // The listing can follow separately reached x86 streams. Every
+    // fallthrough must land on a recorded start, including when several
+    // instructions on one path lie inside a single instruction on another.
+    // A missing boundary remains a diagnostic, never a second decoding.
+    if (Listing && Image.Arch == Arch::X86 &&
+        Image.Format == BinaryFormat::COFF && A.Size && B.Size &&
+        (!A.fallsThrough() || Function.indexOf(End) != UINT32_MAX) &&
+        (!B.fallsThrough() ||
+         Function.indexOf(B.Address + B.Size) != UINT32_MAX)) {
+      Function.OverlappingStreams = true;
+      continue;
+    }
     // An x64 branch may enter immediately after a REX prefix. Both
     // instructions must have decoded and lifted independently and must
     // fall through to the very same instruction, not into each other.

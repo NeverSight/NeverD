@@ -3,6 +3,260 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Direct MSVC C++ SavedESP reservations (2026-12-14)
+
+At `f554df142f` only the source analysis of a direct Win32 C++ frame
+can discard the incoming ECX store that reserves SavedESP. Require
+an exact initial instruction sequence, the chain installation and
+state seed, a matching SSA overwrite, and agreement among the parent
+catch continuations. A nested catch resumes on a separate stack.
+The native path is unchanged. Check `*DirectCxxReservation*`.
+
+Against `0323d75d65`, 24 of 1,536 outputs changed. Both modes lost
+28 false inputs across six probe images, including six of the
+priority sites in optimized output. All 18 original prefixes under
+emulation overwrote the slot before reading it for 256 ECX values
+each. Six original programs and 48 local variants with other initial
+words passed under Wine. In 768 comparisons with controlled callees
+the generated caller matched the original caller on argument order
+and the success or failure path. An early read, a partial overwrite
+and a conflicting cookie store each kept the input in both writers.
+
+Of the 2,930 sites, 2,159 remain open, including 18 priority sites.
+The local WinEH paths contain 78 direct, 1,003 conditional, 957
+behind earlier stops, 42 EH, four without an SSA edge and 75 without
+verified IR. The 48 required ARM32 guards and 88 standalone outputs
+match. Of 12,070 tests, 12,010 passed and 60 skipped.
+
+All 67 original parent-transfer IR errors still reproduce. In an
+isolated experiment moving the same jump capture inside an enclosing
+try changed cleanup counts between Win32 and x64. All 134 experimental
+IR units verified but six failed object emission. Do not count the
+experiment as a fix or infer runtime equivalence from verification.
+
+## Normal Win32 finally results and reserved words (2026-12-14)
+
+At `6e54a9c61b`, an ordinary call of a registration finally can
+supply the cloned EAX word to its continuation. Each returning path
+must give a defined 32-bit SSA result. Keep exceptional and local
+unwind invocations separate. For entry reservations a later escape
+is harmless only after a proved complete overwrite before exposure.
+Check `*RegistrationFinallyReturnsTheClonedWord*` and
+`*EntryWordMayEscapeOnlyAfterACompleteOverwrite*`.
+
+Against `0886569abd`, 96 of 1,536 Windows outputs changed. Both
+optimization modes lost 12 false inputs and recovered 12 results.
+For 12 DLLs, the LLVM C functions and original Win32 DLLs agreed in
+Wine on return and 64-bit writeback in 9,216 comparisons across O0
+and O2, including 3,072 caught exceptions. Six original throw
+prefixes under emulation overwrote the reserved word before any
+read for 256 ECX values each. This checks the argument storage up
+to the call site, not the C++ exception dispatch.
+
+Of 2,930 sites, 2,187 remain open including 24 of the priority 101.
+The current local WinEH check on those 2,187 finds 88 direct,
+1,021 conditional, 957 behind earlier stops, 42 EH, four without an
+SSA edge and 75 without verified IR. No whole-program reachability
+claim follows. The 48 required ARM32 guards and 88 standalone
+outputs match. All 67 parent-transfer verification failures remain.
+The local suites ran 12,068 tests with 60 skips and no failures.
+
+## Register tail transfers (2026-12-14)
+
+At `b482059c7a` the two C writers use the incoming register directly
+for a complete Windows function consisting of `jmpq *%rax` or `br x9`.
+Require the original code bytes, independent unwind-only extent and
+unmodified indirect tail body. Check `*COFFRegisterThunk*`. Preserve the
+LLVM C declaration even when an earlier caller needs it.
+
+Against `cb66ec2948`, 912 of 1,536 outputs changed, one function per
+output in 156 x64 and 72 ARM64 images. Whole-image and standalone
+projections agreed. At O0 and O2 the 3,648 compiled bodies matched the
+original instruction bytes. Two emulator targets per body preserved
+the argument bank, flags and stack and returned to the caller. This
+does not identify the application's runtime target. ARM32 results
+matched on all 88 standalone outputs and all 48 required guards.
+
+Of the original 2,930 open sites, 2,211 remain, including 24 of the
+101 priority sites. The new local WinEH path check finds 88 direct,
+1,045 conditional, 957 with prior stops, 42 EH, four without an SSA
+edge and 75 without verified IR. Six formerly blocked observations
+now have conditional paths. Keep whole-program reachability separate.
+All 67 original Clang parent-transfer failures still reproduce.
+
+## EH3 source save slots (2026-12-14)
+
+At `4a3506ad7a`, a complete Win32 EH3 registration can give up its
+three contiguous entry-register saves after a source try has taken over
+the frame. Keep any overlap, address exposure, forwarded value, missing
+store, protected store or incomplete lowering. Check `*EH3Saves*`.
+
+Against `8b14d85a93`, 87 of 1,536 whole-image outputs changed. There
+were 69 optimized and 213 raw groups of three in LLVM C. HighC changed
+only local numbering and declaration order. Four original PE prefix
+runs per projection under x86 emulation matched the register values and
+stack positions. The 88 ARM32 outputs and 48 required guards matched.
+This resolves 21 more of the 101 priority sites. The 67 isolated bodies
+behind the 189 Clang 23 IR failures still fail on branches from outlined
+handlers to parent labels, even though 90 of their missing save inputs
+are gone. An analysis copy is insufficient to verify those transfers.
+
+## Nested PHI visits (2026-12-14)
+
+At `a8983de5e8`, expand repeated nested PHI inputs only when the cyclic
+pointer proof checks that every component has an anchor. Preserve the
+multiplicity of edges and the work charged for them. Run
+`LateNestedPhiMustConnectItsCycleToAnAnchor` for the orphan case.
+All 1,536 Windows C outputs matched the build with the Win32 math fix.
+The 88 ARM32 standalone cases and 48 required guards also matched. In
+three alternating pairs per ARM Lua interpreter, single-thread CPU
+medians fell from 70.04 to 61.97 s and 58.40 to 52.24 s. Four shorter
+controls varied by at most 1.14% in twelve pairs each. These are local
+CPU measurements under concurrent load.
+
+## Win32 precise math and x87 returns (2026-12-14)
+
+At `f1c914998c`, both C writers preserve XMM0 across the two precise
+UCRT imports in the six optimized Win32 xcpt4 images. Require a unique
+non-delay import, matching original address and compatible call uses.
+Keep the x87 FLD conversion at the return, including the effect on
+signaling NaNs. Check `*Win32PreciseMath*` and
+`*X86HighReturnsTheFinalX87Load*`.
+
+Against `d9bd7b8e58`, 24 of 1,536 whole-image C outputs changed. All 24
+bodies equal their isolated projections. HighC lost one result trap in
+each of 12 files. LLVM C added two inline adapters in each of 12 files.
+The whole-image HighC jumps forward the vector directly. Under Wine the
+24 standalone projections at O0 and O2 agreed with the original Win32
+instruction sequence on 524 inputs each, including result bits, MXCSR
+and x87 exception flags with exceptions masked. Both lanes of the
+HighC jumps matched the imports for 512 inputs each. The original
+unmasked overflow still stops before RET. This does not certify native
+exception dispatch.
+
+Of the original 101 candidates, 56 now have a recovery or a redundant
+operation removed. Keep 45 open, including 24 associated instruction
+hits and 21 misses. The 2,930 list has 2,646 open observations, with
+the 48 required ARM32 guards tracked separately. All 88 standalone
+ARM32 cases and the 48 guards were unchanged. Recheck the 189 raw
+WinEH observations independently of the numerical probes.
+
+## Direct paths and the Win32 floating result (2026-12-13)
+
+At `2da49fdaf1`, the 2,652 open observations include 358 with a direct
+path from the generated function entry. All 51 open priority candidates
+are in this set. For each observation, isolate the enclosing function,
+keep its traps, retain static filters with the used attribute and compile
+for the image's Windows target with Clang 23 and async exceptions. At
+O0 and O2 all 716 units passed LLVM verification and reached llvm.trap
+along unconditional edges given normal returns from earlier calls.
+
+The corresponding compiled prefixes reached UD2 on x86 and x64 and BRK
+on ARM64 in Unicorn. Of the 358, 324 needed no earlier external call.
+These include 12 filters supplied with frame storage and 12 writes to
+simulated FS memory. The other 34 assumed returning callees. At 12 sites
+two arguments trap. Mark each one separately with a distinct stop to
+check which Clang evaluates first. In the original images Wine reached
+36 associated instructions and 24 enclosing entries only. It missed
+196 sites and did not exercise the 102 ARM64 sites. Preserve these
+distinctions when counting actual paths.
+
+Before `f1c914998c`, the six optimized Win32 xcpt4 SquareDouble results
+remained open. The last
+FLD leaves its result in an x87 slot while the default RET operand names
+EAX. A local trial preserving this extension passed isolated tests with
+recording callees, including NaN and signed zero. With real UCRT imports
+both C views still disagreed with the original instruction sequence on
+finite inputs under Wine at O0 and O2. Check XMM0 at both calls to
+`_libm_sse2_log_precise` and `_libm_sse2_exp_precise` before removing the
+diagnostic. The unmodified overflow test stopped before the return.
+
+Separately, the 67 raw WinEH units covering 189 sites still failed on
+Clang 23. Clang 21 gave the same invalid parent branch in 63 units and
+rejected SEH on ARM32 for the other four. The 309 parent transfers have
+303 distinct function and destination pairs within these units.
+
+## Win32 CPU query restores (2026-12-13)
+
+At `bf2eaa8b18`, the first EBX restore in two CPUID sequences
+can supply the second save. Both loads must otherwise feed dead values.
+Other loads need a separate complete overwrite and a returned frame
+address blocks removal. Recheck
+`MedSourceStackAccesses.Win32PairedCpuQueriesNeedTwoDeadRestores`.
+
+The two queries ran in all 72 EXEs under Wine. The saved words and
+register values matched and the generated C reproduced the return and
+observed global writes. The other 12 DLLs have only cross-view evidence.
+All 336 generated functions ran at O0 and O2 with two feature inputs.
+The optimized LLVM C sweep dropped 56 more observations, of which 48
+have original execution evidence. HighC dropped 60 other incoming
+register traps tracked separately. The 2,652 open observations include
+the 304 conditional uses described below. The 48 required guards and
+189 raw IR failures are unchanged.
+
+## Win32 stack word lifetimes (2026-12-13)
+
+At `fd293ee081`, Win32 source recovery distinguishes the entry push
+from reuse after its restore and an entry argument from a later save.
+Recheck `MedSourceStackAccesses.Win32ReusesThePushSlotOutsideItsSaveLifetime`.
+The 78 optimized LLVM C sites include two of the 101 entry candidates
+where the entry returns before a separate root. Wine observed the push,
+saved word and restored register at 70 sites in 30 programs. The eight
+DLL sites have static evidence only. The two separate-root wrappers also
+ran as isolated Win32 C at O0 and O2 against recording callees.
+
+For 132 CRT normal exits, Wine saw the result reach the call. There are
+304 corresponding conditional uses across the two C views including 40
+Win32 stack writes. Isolated expressions accepted the observed value and
+trapped on a deliberately missing input at O0 and O2. Preserve the
+alternate predecessor. The 2,708 open observations include those 304
+and exclude the 48 necessary ARM32 guards. Clang still emits invalid
+local branches in 67 units covering 189 sites. Only the separate model
+verifies their 309 parent edges.
+
+At `69a93649c6`, a nested PHI arm can reuse its last complete proof at
+the same depth within one root. In four alternating pairs the median
+CPU cost of the two ARM Lua interpreter runs fell by 14.26% and 8.78%.
+The 1,536 Windows outputs match the build with just the lifetime change.
+
+## Win32 stream arguments and outlined finally exits (2026-12-13)
+
+At `81ac076605`, a direct Win32 call can keep its older pushed words
+across a proven UCRT `__acrt_iob_func(1)` lookup when the result
+reuses the index slot. Recheck
+`MedABIPass.Win32StreamLookupPreservesOnlyOuterPushedWords`. The 24
+original calls observed under Wine had a stream, format, zero and the
+address of the argument list. Each of the 96 changed C outputs recovers
+three operands. An isolated Win32 harness checked the first call with a
+recording callee at O0 and O2. The observed formats used no conversions.
+This does not test arbitrary variadic forwarding. All 24 whole-image
+lifts still refuse incomplete native exception lowering on both builds.
+
+The 2,930 open observations included 101 with a candidate entry chain
+and a direct local path. Of those, 48 recovered arguments, 26 other
+associated instruction addresses were reached, six reached the routine
+only and 21 were unobserved. Of the 2,786 still open, Wine reached
+720 associated addresses and 428 enclosing entries only, missed 1,385
+and did not test 253 ARM64 observations. These are counts of diagnostic
+occurrences. Neither an instruction hit nor a miss decides whether a
+generated trap executes. Keep the 48 required ARM32 guards separate.
+
+At `fc9e2e5729`, run `scripts/check_windows_seh_parent_edges.py` with
+LLVM opt on the isolated named WinEH units. All 67 raw units still fail
+Clang's outlined finally transfer. The checker verified 309 parent edges
+in separate analysis copies covering 189 sites, including 24 required
+guards. Do not infer unreachability from a missing optimized edge.
+The local unoptimized paths have 108 earlier stops, 51 conditional
+paths and 30 direct paths. A parent transfer must be followed using the
+reported frame and label. None of these results certifies native exits.
+
+At `a63fe1a4c3`, the PHI reachability walk uses an inline worklist and
+the existing dense key set. Both ARM Lua interpreter outputs were
+identical in six alternating pairs. The CPU medians changed by
+-0.23% and -2.48% with mixed short controls under concurrent load.
+The preceding CI run 49216494406 stopped in Linux dependency installation
+after the Microsoft package repository returned HTTP 403.
+
 ## Win32 arguments across an image store (2026-12-13)
 
 At `345ff8aafc`, the stack scan can cross a complete ordinary write to

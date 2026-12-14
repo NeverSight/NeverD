@@ -39,6 +39,7 @@
 #include "ModelessDialog.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -287,6 +288,8 @@ InstructionInspectorDialog::InstructionInspectorDialog(Session &session,
   follow_->setChecked(true);
   copy_->setObjectName(QStringLiteral("copyInstructionInspector"));
   copyJson_->setObjectName(QStringLiteral("copyInstructionIR"));
+  styleCommandButton(*copy_, QStringLiteral("copy"));
+  styleCommandButton(*copyJson_, QStringLiteral("copy"));
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   buttons->addButton(copy_, QDialogButtonBox::ActionRole);
   buttons->addButton(copyJson_, QDialogButtonBox::ActionRole);

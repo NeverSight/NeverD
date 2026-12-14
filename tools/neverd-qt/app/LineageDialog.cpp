@@ -121,7 +121,9 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   auto *Scope = label(tr("Associations come from saved reports. Release order "
                          "and patch presence are not inferred."),
                       this);
-  makeStatusLine(*Scope);
+  // Retain the wrapping label's height-for-width policy. A dock status
+  // line's ignored width reserved several lines even for one short sentence.
+  Scope->setProperty("statusLine", true);
   Root->addWidget(Scope);
   auto *Split = new QSplitter(this);
   Split->setChildrenCollapsible(false);
@@ -139,6 +141,16 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   LeftLayout->addWidget(label(tr("Analyzed snapshots"), Left));
   Versions = page(Session, {tr("Label"), tr("Branch"), tr("Functions")},
                   {"label", "branch", "functions"}, "lineageVersions", Left);
+  // The label and branch share the snapshot pane. A fixed default width
+  // for each caused a scrollbar even when no snapshots had been added.
+  auto *Snapshots = Versions->table()->horizontalHeader();
+  Snapshots->ensurePolished();
+  Snapshots->setStretchLastSection(false);
+  Snapshots->setMinimumSectionSize(
+      std::max(Snapshots->sectionSizeHint(0), Snapshots->sectionSizeHint(1)));
+  Snapshots->setSectionResizeMode(0, QHeaderView::Stretch);
+  Snapshots->setSectionResizeMode(1, QHeaderView::Stretch);
+  Snapshots->setSectionResizeMode(2, QHeaderView::ResizeToContents);
   LeftLayout->addWidget(Versions, 1);
   // The command under a list spans it, as the list's foot: at its own width
   // it left the pane looking empty, and the user asked for this back.
@@ -149,6 +161,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Tabs->setObjectName("lineageTabs");
   auto *FunctionPane = new QWidget(Tabs);
   auto *FL = new QVBoxLayout(FunctionPane);
+  FL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   FunctionTitle = new ElidedLabel(FunctionPane);
   FunctionTitle->setFullText(
       tr("Select a snapshot to browse all retained functions."));
@@ -162,6 +175,16 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
       Session, {tr("Function"), tr("Address"), tr("Size"), tr("Instructions")},
       {"name", "address", "size", "instructions"}, "lineageFunctions",
       FunctionPane);
+  // The name, not the instruction count, benefits from the wider pane.
+  auto *Columns = Functions->table()->horizontalHeader();
+  Columns->ensurePolished();
+  Columns->setStretchLastSection(false);
+  Columns->setMinimumSectionSize(Columns->sectionSizeHint(0));
+  Columns->setSectionResizeMode(0, QHeaderView::Stretch);
+  Columns->resizeSection(1, std::max(Columns->sectionSizeHint(1),
+                                     Columns->fontMetrics().horizontalAdvance(
+                                         QStringLiteral("0x0000000000000000")) +
+                                         Columns->fontMetrics().height()));
   FL->addWidget(Functions, 1);
   Trace = button(tr("&Trace selected function"), "lineageTrace", FunctionPane);
   styleCommandButton(*Trace, "xrefs");

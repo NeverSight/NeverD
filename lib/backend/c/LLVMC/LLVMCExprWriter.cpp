@@ -3816,6 +3816,13 @@ std::string LLVMCWriter::unknownValueText(llvm::StringRef Reason) const {
          " */)";
 }
 
+std::string LLVMCWriter::deferredValueText(const llvm::Value *V) {
+  if (ReadingDeferredPayload || deferredValueAvailable(V))
+    return getName(V);
+  return "(" + DeferredUnknownFlags.at(V) + " ? " + getName(V) + " : " +
+         unknownValueText("no recovered machine state") + ")";
+}
+
 std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   if (PointerSpelling)
     *PointerSpelling = false;
@@ -3827,14 +3834,12 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
            valueStr(llvm::ConstantInt::get(V->getType(), Observed->second)) +
            ")";
   };
-  if (auto Flag = DeferredUnknownFlags.find(V);
-      Flag != DeferredUnknownFlags.end()) {
+  if (DeferredUnknownFlags.count(V)) {
+    if (Observed == ObservedKnownBits.end())
+      return deferredValueText(V);
     if (ReadingDeferredPayload || deferredValueAvailable(V))
       return getName(V);
-    if (Observed != ObservedKnownBits.end())
-      return KnownValue();
-    return "(" + Flag->second + " ? " + getName(V) + " : " +
-           unknownValueText("no recovered machine state") + ")";
+    return KnownValue();
   }
   if (llvm_source_unknown::isValue(V)) {
     const auto *Call = llvm::cast<llvm::CallInst>(V);

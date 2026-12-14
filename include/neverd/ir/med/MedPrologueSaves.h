@@ -210,7 +210,8 @@ void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
 /// bound, to a routine whose pclntab record does not give it no argument
 /// word, may take any save.  Unwind data alone enters no block; a function
 /// with a personality, whose dispatcher may read what it saved, keeps its
-/// saves.
+/// saves. In the analysis-only EH3 view, the source registration owns a
+/// complete EBX, ESI, EDI group proved private across handler entries.
 void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
                             BinaryFormat Format,
                             const BinaryImage *Image = nullptr);
@@ -220,7 +221,9 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
 /// function's own frame below the entry stack pointer, or on Win64 the home
 /// slots the caller hands it.  A save stays unmarked when anything but an
 /// unused restore of the same register reads its bytes, or when another store
-/// writes them.  Operations keep their positions: call records index them.
+/// writes them. Win32 may reuse the word across the entry block boundary
+/// if the other write is before the save or after its unused restore.
+/// Operations keep their positions because call records index them.
 void markCalleeSavePrologueSaves(MedFunc &Func, Arch Architecture,
                                  BinaryFormat Format,
                                  StackEntryKind Entry = StackEntryKind::Call);

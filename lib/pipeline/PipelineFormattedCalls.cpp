@@ -390,6 +390,19 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
     if (Family == VectorCountFamily)
       VectorCount = Value && LowByte ? std::optional<uint8_t>(*Value & 0xFF)
                                      : std::nullopt;
+    // CMOV chooses between two live addresses in a single block. Read both
+    // before replacing the destination: it is normally also the false arm.
+    // Bind uses the same carrier agreement check as a CFG join.
+    if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 && LowByte &&
+        Op.Output.Size >= 4 && Family != VectorCountFamily) {
+      const auto True = ValueOf(Op.Inputs[1]);
+      const auto False = ValueOf(Op.Inputs[2]);
+      if (True && False) {
+        Constants[*Family] = {Truncated(*True, Op.Output.Size),
+                              Truncated(*False, Op.Output.Size)};
+        continue;
+      }
+    }
     // A write of four or eight bytes defines the whole register; a
     // narrower one keeps the rest of an unknown old value.
     if (Value && LowByte && Op.Output.Size >= 4)

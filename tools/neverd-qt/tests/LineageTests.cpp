@@ -141,6 +141,40 @@ private slots:
       Reports.append(Path);
     }
   }
+  void snapshotsAndFunctionsUseTheirWidthForNames() {
+    LineageDialog view(TEST_LINEAGE_WORKER);
+    view.resize(1180, 780);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *versions = view.findChild<LineagePageView *>("lineageVersions");
+    auto *functions = view.findChild<LineagePageView *>("lineageFunctions");
+    QVERIFY(versions && functions);
+    auto *rows = versions->findChild<QSpinBox *>("lineagePageRows");
+    auto *next = functions->findChild<QToolButton *>("lineageNextPage");
+    QVERIFY(rows && next);
+    QVERIFY(!rows->isVisible() && !next->isVisible());
+    auto &session = view.session();
+    QTRY_VERIFY_WITH_TIMEOUT(session.ready(), Timeout);
+    session.load({{"reports", Reports}});
+    QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && !functions->rows().isEmpty(),
+                             Timeout);
+    QVERIFY(rows->isVisible() && next->isVisible());
+    auto *left = versions->table();
+    auto *right = functions->table();
+    QTRY_VERIFY(left->horizontalHeader()->length() <=
+                left->viewport()->width());
+    const int name = right->columnWidth(0);
+    const int count = right->columnWidth(3);
+    QVERIFY(name > count);
+    const auto selected = functions->selected();
+    view.resize(1600, 860);
+    QTRY_VERIFY(right->columnWidth(0) > name);
+    QCOMPARE(right->columnWidth(3), count);
+    QCOMPARE(functions->selected(), selected);
+    functions->clear();
+    QVERIFY(!next->isVisible());
+  }
+
   void closeAfterResizingReleasesTheWindow() {
     auto *View = new LineageDialog(TEST_LINEAGE_WORKER);
     QSignalSpy Closed(View, &QObject::destroyed);

@@ -3106,8 +3106,8 @@ Double-click to go to the declaration.</source>
         <translation>السلسلة النصية:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>بايتات ست عشرية (مثل 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>بايتات ست عشرية:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3668,8 +3668,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>العنوان: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>حد المحاذاة (ينتهي النطاق المحدد عند هذا الحد):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>المحاذاة (بالبايت):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3684,16 +3684,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>تغيير مؤشر المكدس</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>دمج أعلام البتات مع إبقاء البتات المجهولة بقيمها الرقمية</translation>
+        <source>Combine bit flags</source>
+        <translation>دمج أعلام البتات</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>التعريفات والقيم الثابتة تسبق التعليمة؛ وتبدأ الاستخدامات بعدها.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>عدد العناصر (النطاق المهيأ بالكامل، بحد أقصى 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>عدد العناصر:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3712,8 +3712,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>معامل تعداد</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>التعداد المعلن في الأنواع المحلية:</translation>
+        <source>Enum name:</source>
+        <translation>اسم التعداد:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3728,16 +3728,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>التعليمة: %1؛ SP قبلها: %2؛ SP بعدها: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>عدد صحيح (عشري أو سداسي عشري يبدأ بـ 0x؛ يسمح بالقيم السالبة):</translation>
+        <source>Integer:</source>
+        <translation>عدد صحيح:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>إزاحة خانة المكدس أو عرضها غير صالح</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>اسم النوع المحلي (اختياري؛ يجب أن يطابق تخطيطه حجم العنصر):</translation>
+        <source>Local type (optional):</source>
+        <translation>النوع المحلي (اختياري):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3816,8 +3816,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>الانتقال إلى رابط</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>الرابط (neverd:// أو ida://):</translation>
+        <source>Link:</source>
+        <translation>الرابط:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4048,6 +4048,46 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>فاحص الكائنات</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>إجمالي البايتات</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>ينتهي النطاق المحدد عند هذا الحد.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>استخدم تعدادًا مصرّحًا به في «الأنواع المحلية». تبقى البتات غير المعروفة قيمًا رقمية.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>يجب تهيئة النطاق بأكمله وألا يتجاوز %1. يجب أن يطابق حجم النوع حجم العنصر.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>يتجاوز حجم المصفوفة %1. قلّل حجم العنصر أو عدد العناصر.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>بحث</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>ترتيب الأجزاء فقط</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>مثال: %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 أو %2</translation>
     </message>
 </context>
 <context>
@@ -5473,8 +5513,8 @@ Target %1</source>
         <translation>اللون(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>أدخل الأحجام (بالبايت)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>أحجام إطار المكدس (بالبايت)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5545,7 +5585,7 @@ Target %1</source>
         <translation>موافق(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>افتراضي</translation>
     </message>
     <message>
@@ -10208,8 +10248,8 @@ SHA-256 الثانوي: %3
         <translation>%1 بايت جاهزة.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 بايت جاهزة. تعرض المعاينة أول %2؛ يستخدم النسخ والحفظ النطاق الكامل.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 بايت جاهزة. تعرض المعاينة أول %2 بايت.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

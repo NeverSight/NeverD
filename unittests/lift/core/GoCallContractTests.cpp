@@ -1756,12 +1756,15 @@ std::string highCBody(const PipelineResult &R, const BinaryImage &Img,
   return definitionBody(Source, Name);
 }
 
-/// \p Name's definition in the LLVM C of \p Img, lifted for source.
-std::string llvmCBody(const BinaryImage &Img, const std::string &Name) {
+/// \p Name's definition in the LLVM C of \p Img, lifted for source; with
+/// \p NoOpt, as a function the optimizer keeps out reaches the writer.
+std::string llvmCBody(const BinaryImage &Img, const std::string &Name,
+                      bool NoOpt = false) {
   PipelineOptions Options;
   Options.EmitDumpOutput = false;
   Options.LiftMode = true;
   Options.SourceProjection = true;
+  Options.NoOpt = NoOpt;
   llvm::LLVMContext Context;
   const PipelineResult R = Pipeline().run(Img, Context, Options);
   if (!R.Success || !R.LlvmModule)
@@ -2465,7 +2468,7 @@ TEST(GoDefer, ARecoveryEntersAPathWhatJoinsThereLeavesUnread) {
                         Call(F + 0x10, DeferProc), 0xF9401FE3, 0xB4000063,
                         0xD2800022, 0x14000002, 0xD2800042,
                         Call(F + 0x28, DeferReturn), 0xA8C47BFD, 0xD65F03C0}));
-  T.writeText(DeferProc, words({0xF9400001, 0xD65F03C0})); // ldr x1, [x0]
+  T.writeText(DeferProc, words({0xF9400001, 0xD65F03C0}));   // ldr x1, [x0]
   T.writeText(DeferReturn, words({0xAA1F03E0, 0xD65F03C0})); // mov x0, xzr
   for (const auto &[Entry, Name] :
        {std::pair{F, "main.f"}, std::pair{DeferProc, "runtime.deferprocStack"},
@@ -4584,6 +4587,91 @@ TEST(GoStackABI, AnIndirectCallPassesNothingInARegister) {
   EXPECT_EQ(FuncValue.find("__builtin_trap"), std::string::npos) << FuncValue;
   const std::string Pointer = highCBody(R, T.Img, "main_c");
   EXPECT_NE(Pointer.find(")(arg1);"), std::string::npos) << Pointer;
+}
+
+TEST(GoStackABI, APointerWrapperKeepsTheFrameItPublishes) {
+  // A pointer receiver's wrapper before the internal ABI, as Go 1.15 builds
+  // os.(*FileMode).IsDir: it reads the goroutine for its stack check and
+  // its panic, saves RBP, and when the panic's argp is its own argument
+  // frame, stores the address of that saved RBP in argp.  The check goes,
+  // and the load of the goroutine has a block to itself, whose statement
+  // must still print before the panic reads it.  The published save keeps
+  // the caller's frame: LLVM C read it as missing machine state and trapped
+  // on every call.  A Go function whose exception table blocks the rewrite
+  // reaches the writer unoptimized, as NoOpt does.
+  //   w:      mov rcx, fs:[-8]; cmp rsp, [rcx+0x10]; jbe grow
+  //           sub rsp, 8; mov [rsp], rbp; lea rbp, [rsp]
+  //           mov rbx, [rcx+0x20]; test rbx, rbx; jne adjust
+  //   body:   mov rax, [rsp+0x10]; test rax, rax; je panic; mov eax, [rax]
+  //           shr eax, 31; mov [rsp+0x18], al; mov rbp, [rsp]; add rsp, 8
+  //           ret
+  //   panic:  call runtime.panicwrap
+  //   adjust: lea rdi, [rsp+0x10]; cmp [rbx], rdi; jne body
+  //           mov [rbx], rsp; jmp body
+  //   grow:   call morestack; jmp w
+  constexpr va_t W = kTextVA + 0x100;
+  constexpr va_t PanicWrap = kTextVA + 0x380;
+  GoTestImage T(Arch::X64);
+  std::vector<uint8_t> Code = {
+      0x64, 0x48, 0x8B, 0x0C, 0x25, 0xF8, 0xFF, 0xFF, 0xFF, // mov rcx, fs:[-8]
+      0x48, 0x3B, 0x61, 0x10,                               // cmp rsp, [rcx+16]
+      0x76, 0x45,                                           // jbe grow
+      0x48, 0x83, 0xEC, 0x08,                               // sub rsp, 8
+      0x48, 0x89, 0x2C, 0x24,                               // mov [rsp], rbp
+      0x48, 0x8D, 0x2C, 0x24,                               // lea rbp, [rsp]
+      0x48, 0x8B, 0x59, 0x20,                               // mov rbx, [rcx+32]
+      0x48, 0x85, 0xDB,                                     // test rbx, rbx
+      0x75, 0x21,                                           // jne adjust
+      0x48, 0x8B, 0x44, 0x24, 0x10,                         // mov rax, [rsp+16]
+      0x48, 0x85, 0xC0,                                     // test rax, rax
+      0x74, 0x12,                                           // je panic
+      0x8B, 0x00,                                           // mov eax, [rax]
+      0xC1, 0xE8, 0x1F,                                     // shr eax, 31
+      0x88, 0x44, 0x24, 0x18,                               // mov [rsp+24], al
+      0x48, 0x8B, 0x2C, 0x24,                               // mov rbp, [rsp]
+      0x48, 0x83, 0xC4, 0x08,                               // add rsp, 8
+      0xC3};                                                // ret
+  const std::vector<uint8_t> Panic = makeCall(W + Code.size(), PanicWrap);
+  Code.insert(Code.end(), Panic.begin(), Panic.end());
+  Code.insert(Code.end(), {0x48, 0x8D, 0x7C, 0x24, 0x10, // lea rdi, [rsp+16]
+                           0x48, 0x39, 0x3B,             // cmp [rbx], rdi
+                           0x75, 0xD5,                   // jne body
+                           0x48, 0x89, 0x23,             // mov [rbx], rsp
+                           0xEB, 0xD0});                 // jmp body
+  const std::vector<uint8_t> Grow = makeCall(W + Code.size(), Morestack);
+  Code.insert(Code.end(), Grow.begin(), Grow.end());
+  Code.insert(Code.end(), {0xEB, 0xA5}); // jmp w
+  ASSERT_EQ(Code.size(), 91u);
+  T.writeText(W, Code);
+  T.writeText(Morestack, {0xC3});
+  T.writeText(PanicWrap, {0xC3});
+  for (const auto &[Address, Name] :
+       {std::pair{W, "main.(*T).IsDir"},
+        std::pair{PanicWrap, "runtime.panicwrap"}}) {
+    Symbol Function = Symbol::makeFunc(Address);
+    Function.Name = Name;
+    T.Img.Symbols.push_back(std::move(Function));
+  }
+  GoModuleInfo Module;
+  Module.StackArguments = true;
+  Module.GoCode = {{kTextVA + 0x100, kTextVA + 0x500}};
+  Module.MorestackEntries = {Morestack};
+  Module.FrameArguments = {{W, 16}};
+  T.Img.ExceptionMetadata.GoModule = std::move(Module);
+  const std::string Lifted = llvmCBody(T.Img, "main_T_IsDir", /*NoOpt=*/true);
+  ASSERT_FALSE(Lifted.empty());
+  EXPECT_NE(Lifted.find("%%fs:"), std::string::npos) << Lifted;
+  EXPECT_NE(Lifted.find("__builtin_frame_address(1)"), std::string::npos)
+      << Lifted;
+  EXPECT_EQ(Lifted.find("__builtin_trap"), std::string::npos) << Lifted;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  const PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  const std::string Text = highCBody(R, T.Img, "main_T_IsDir");
+  ASSERT_FALSE(Text.empty());
+  EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
 }
 
 TEST(GoStackABI, ARegisterAStackRoutinePassesOnIsNoParameter) {

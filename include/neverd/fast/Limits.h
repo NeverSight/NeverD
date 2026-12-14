@@ -31,10 +31,10 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 
 /// Chunks kept for the next function on each worker. The active walk
 /// can still grow to the full instruction limit.
-inline constexpr size_t kRetainedWalkChunks = 4;
+inline constexpr size_t kRetainedWalkChunks = 1;
 
 /// One table of short integer lifts per reading. The 32-bit decoder uses
-/// a smaller table for exact encodings only. A second slot keeps
+/// a smaller table. A second slot keeps
 /// a hash collision from excluding a common encoding for the entire read.
 inline constexpr unsigned kX86TemplateIndexBits = 10;
 inline constexpr unsigned kX64TemplateIndexBits = 14;
@@ -45,13 +45,19 @@ inline constexpr size_t kX64TemplateWays = 2;
 inline constexpr size_t kMaxX64TemplateOps = 20;
 
 /// Liveness of a shared scalar lift, indexed locally on each worker.
-/// Recomputing one or two operations costs less than recording their use.
 inline constexpr size_t kScalarLivenessSlots = 1024;
-inline constexpr size_t kMinScalarLivenessOps = 3;
 
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
 inline constexpr size_t kMaxLinearFrameSlots = 128;
+
+/// Larger walks need not keep their graph and printing buffers on a
+/// worker once it has moved on to smaller functions.
+inline constexpr size_t kRetainedListingInstructions = size_t{1} << 10;
+
+/// Keep at most one exceptionally large listing across argument rounds.
+/// Smaller bodies can share their worker's storage with the next function.
+inline constexpr size_t kLargeListingInstructions = size_t{1} << 16;
 
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;

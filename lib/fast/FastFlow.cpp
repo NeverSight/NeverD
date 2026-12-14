@@ -1495,7 +1495,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     computeLiveness(Graph, Body);
     Again =
         (Registers.PushesUnreadArguments || Registers.ListsStackArguments) &&
-        Body.Unknowns.empty() && UnreadStore.empty() &&
+        !Body.OpaqueFloating && Body.Unknowns.empty() && UnreadStore.empty() &&
         findUnreadStores(Graph, Body);
   }
   Analyzed = true;

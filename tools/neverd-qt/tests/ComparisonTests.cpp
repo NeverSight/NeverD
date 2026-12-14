@@ -299,6 +299,38 @@ private slots:
     Flow->close();
   }
 
+  void browseStaysInsideThePathAndKeyboardReachable() {
+    ComparisonDialog View(TEST_COMPARISON_WORKER);
+    View.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&View));
+    for (const auto *Name : {"comparisonPrimary", "comparisonSecondary"}) {
+      auto *Path = View.findChild<QLineEdit *>(Name);
+      QVERIFY(Path);
+      auto *Browse = Path->findChild<QToolButton *>();
+      QVERIFY(Browse && Browse->isVisible() && !Browse->icon().isNull());
+      QVERIFY(!Browse->accessibleName().isEmpty());
+      QVERIFY(!Browse->toolTip().isEmpty());
+      QVERIFY(Browse->focusPolicy() & Qt::TabFocus);
+      Path->setText(QString(300, 'x'));
+      for (auto Direction : {Qt::RightToLeft, Qt::LeftToRight}) {
+        View.setLayoutDirection(Direction);
+        const auto Box = Browse->geometry();
+        QVERIFY(Path->rect().contains(Box));
+        const auto Inset = Path->textMargins();
+        if (Direction == Qt::RightToLeft)
+          QVERIFY(Inset.left() > Box.right());
+        else
+          QVERIFY(Path->width() - Inset.right() <= Box.left());
+      }
+      // Check the dialog's Return routing without opening a file chooser.
+      QObject::disconnect(Browse, &QToolButton::clicked, &View, nullptr);
+      QSignalSpy Clicks(Browse, &QToolButton::clicked);
+      Browse->setFocus(Qt::TabFocusReason);
+      QCOMPARE(View.focusWidget(), Browse);
+      QTest::keyClick(Browse, Qt::Key_Return);
+      QCOMPARE(Clicks.size(), 1);
+    }
+  }
   void compareIsTheDefaultOnlyUntilAComparisonExists() {
     const auto A = Directory.filePath("default-before.bin");
     const auto B = Directory.filePath("default-after.bin");
@@ -313,8 +345,7 @@ private slots:
     auto *Commands = View.findChild<QWidget *>("comparisonPairCommands");
     QVERIFY(Start && Commands);
     // Compare alone takes the accent, whichever button the keyboard reaches;
-    // Qt would give it to Browse, the first button, and then to each focused
-    // one.  The commands on a pair wait for a comparison.
+    // the commands on a pair wait for a comparison.
     for (const auto *Button : View.findChildren<QPushButton *>()) {
       QCOMPARE(Button->isDefault(), Button == Start);
       QCOMPARE(Button->property("mainAction").toBool(), Button == Start);
@@ -424,6 +455,39 @@ private slots:
                              Timeout);
     QCOMPARE(Failures.size(), 3);
   }
+  void widerPanesGiveSpaceToTheTextBeingCompared() {
+    ComparisonDialog view(TEST_COMPARISON_WORKER);
+    view.resize(1280, 800);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *list = view.findChild<QTableView *>("comparisonFunctions");
+    auto *code = view.findChild<QTableView *>("comparisonInstructions");
+    QVERIFY(list && code);
+    const int function = list->columnWidth(1);
+    const int state = list->columnWidth(5);
+    const int first = code->columnWidth(2);
+    const int second = code->columnWidth(4);
+    view.resize(1840, 900);
+    QTRY_VERIFY(list->columnWidth(1) > function);
+    QCOMPARE(list->columnWidth(5), state);
+    QTRY_VERIFY(code->columnWidth(2) > first && code->columnWidth(4) > second);
+    QVERIFY(qAbs(code->columnWidth(2) - code->columnWidth(4)) <= 1);
+    QCOMPARE(code->columnWidth(0), code->columnWidth(6));
+    QCOMPARE(code->horizontalHeader()->length(), code->viewport()->width());
+    view.resize(view.minimumSize());
+    QTRY_VERIFY(code->horizontalScrollBar()->maximum() > 0);
+    for (int column : {2, 4})
+      QVERIFY(code->columnWidth(column) >=
+              code->horizontalHeader()->sectionSizeHint(column));
+    // The narrow pane should not retain the wide function name column.
+    QVERIFY(list->columnWidth(1) < list->viewport()->width());
+    const int chosen = code->columnWidth(2) + 43;
+    code->setColumnWidth(2, chosen);
+    view.resize(1840, 900);
+    QTRY_VERIFY(code->viewport()->width() > 900);
+    QCOMPARE(code->columnWidth(2), chosen);
+  }
+
   void theInventoryStandsApartFromAFunctionsDetails() {
     ComparisonDialog View(TEST_COMPARISON_WORKER);
     View.resize(1247, 770);

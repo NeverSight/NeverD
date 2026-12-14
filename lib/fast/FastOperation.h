@@ -30,6 +30,9 @@ struct WalkOp {
   NdMemoryOrdering MemoryOrdering;
   NdMemoryAddressSpace MemoryAddressSpace;
   uint8_t NumInputs;
+  /// A shared lift can bind an address operand or a direct transfer target.
+  enum class Binding : uint8_t { None, NextPC, Displacement, Target };
+  Binding Bind = Binding::None;
   va_t Addr;
   int Seq;
   bool ConsumesX87Argument;

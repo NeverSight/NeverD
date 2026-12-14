@@ -17,6 +17,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
+#include <QFont>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -27,6 +28,7 @@
 #include <QMenu>
 #include <QPixmap>
 #include <QPushButton>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <utility>
 
@@ -45,10 +47,15 @@ QLineEdit *shownField(QWidget *parent, const QString &text,
                       const QString &why = {}) {
   auto *field = new QLineEdit(text, parent);
   field->setReadOnly(true);
-  field->setFocusPolicy(Qt::ClickFocus);
-  if (!why.isEmpty()) {
+  field->setFrame(false);
+  field->setLayoutDirection(Qt::LeftToRight);
+  field->setToolTip(why);
+  field->setAccessibleDescription(why);
+  // A known value is still useful for selection and copy. A missing
+  // measurement is neither an invitation to type nor a measured zero.
+  if (text.isEmpty()) {
+    field->setPlaceholderText(QStringLiteral("—"));
     field->setEnabled(false);
-    field->setToolTip(why);
   }
   return field;
 }
@@ -75,6 +82,7 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
     : QDialog(parent), attributes_(attributes) {
   setObjectName(QStringLiteral("functionEdit"));
   setWindowTitle(tr("Edit function"));
+  setWindowIcon(icon(QStringLiteral("function_edit")));
   const QString frameWhy = tr("NeverD does not keep this frame size");
 
   auto *fields = new QFormLayout;
@@ -124,7 +132,20 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   auto *sizes = new QFormLayout;
   sizes->setVerticalSpacing(
       ::neverd::limits::gui_config::kFunctionEditDialogRowSpacing);
-  sizes->addRow(new QLabel(tr("Enter size of (in bytes)"), this));
+  auto *heading = new QHBoxLayout;
+  heading->setSpacing(
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
+  auto *mark = new QLabel(this);
+  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+  mark->setPixmap(icon(QStringLiteral("bytes")).pixmap(side, side));
+  heading->addWidget(mark);
+  auto *title = new QLabel(tr("Frame sizes (bytes)"), this);
+  auto font = title->font();
+  font.setWeight(QFont::DemiBold);
+  title->setFont(font);
+  heading->addWidget(title);
+  heading->addStretch();
+  sizes->addRow(heading);
   sizes->addRow(tr("Local &variables area"), shownField(this, {}, frameWhy));
   sizes->addRow(tr("Saved &registers"), shownField(this, {}, frameWhy));
   const QJsonValue purged = attributes.value("purged_bytes");
@@ -174,24 +195,25 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   noReturn_->setToolTip(
       tr("Analysis stops control flow at every call to the function"));
   flagRows->addWidget(noReturn_);
-  flagRows->addWidget(unmodeled(flags, tr("&Far function"),
-                                tr("Only 16-bit x86 code has far functions")));
   library_ = flag(flags, tr("&Library func"), attributes.value(LibraryKey));
   library_->setObjectName(QLatin1String(LibraryKey));
   flagRows->addWidget(library_);
   static_ = flag(flags, tr("Static func"), attributes.value(StaticKey));
   static_->setObjectName(QLatin1String(StaticKey));
   flagRows->addWidget(static_);
+  flagRows->addSpacing(
+      ::neverd::limits::gui_config::kFunctionEditDialogRowSpacing);
+  flagRows->addWidget(unmodeled(flags, tr("&Far function"),
+                                tr("Only 16-bit x86 code has far functions")));
   for (const QString &text : {tr("&BP based frame"), tr("BP e&quals to SP"),
                               tr("Fuzzy SP"), tr("Outlined code")})
     flagRows->addWidget(unmodeled(flags, text, flagWhy));
-  flagRows->addStretch();
 
   auto *columns = new QHBoxLayout;
   columns->setSpacing(
       ::neverd::limits::gui_config::kFunctionEditDialogColumnSpacing);
   columns->addLayout(left, 1);
-  columns->addWidget(flags);
+  columns->addWidget(flags, 0, Qt::AlignTop);
 
   auto *buttons =
       new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Ok);
@@ -235,8 +257,8 @@ QJsonObject FunctionEditDialog::changedAttributes() const {
 
 void FunctionEditDialog::showColor() {
   if (!chosen_) {
-    color_->setText(tr("DEFAULT"));
-    color_->setIcon({});
+    color_->setText(tr("Default"));
+    color_->setIcon(icon(QStringLiteral("colors")));
     return;
   }
   QPixmap swatch(12, 12);

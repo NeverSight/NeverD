@@ -14250,7 +14250,11 @@ that traps (`LLVMCWriter::collectObservedKnownBits`). The answer is the least
 fixed point over the readers within reach, so values that only feed each
 other around a join observe nothing: a dead partial-register merge carried
 around a loop (the SIL byte merged into RSI in Go 1.26.5's
-`runtime.traceAdvance.func4`) no longer traps on its first iteration.
+`runtime.traceAdvance.func4`) no longer traps on its first iteration. A
+join LLVM C passes in place of a call argument (`joinPhiForCallArg`) is read
+in full though no instruction names it: that read keeps the join's guard
+(`deferredValueText`), and a function whose printed constants the read would
+contradict is refused (`checkJoinCallRead`).
 The analysis runs once the deferred values are known, before any statement
 is written; LLVM's
 DemandedBits crashed on a loop's swapped joins in the bundled LLVM. Examples
@@ -14875,6 +14879,11 @@ a context's: a function that only stores the RBP or x29 it was entered with
 keeps its caller's frame, as Go's `mcall`, `gosave` and `morestack` do in
 `gobuf.bp`, and HighC reads it as `__builtin_frame_address(1)`: the value
 the compiled prologue saved, whatever the caller keeps in the register.
+LLVM C stores the same value wherever a store of that entry frame pointer
+stays because something may read it, on x86 as on AArch64: Go 1.16 and
+earlier pointer wrappers publish the address of their saved RBP in the
+panic's `argp`, and that save read as missing machine state and trapped on
+every call.
 A function that hands that frame pointer back keeps its caller's frame the
 same way (`isCallerFrameEntry`): Go's `runtime.getfp` is `mov rax, rbp;
 ret`, from which `getcallerfp` and `traceStack` walk the frames. The return
@@ -16718,6 +16727,14 @@ it answers as the ordinary scan of every relocation does:
 | Text | `FastPrint` | Nested statements and expressions. |
 | Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
 
+For a whole-image read, the driver merges the sorted entries and unwind
+ranges once when the ranges are valid and disjoint. The resulting table
+includes entries inside a frame and gaps between frames. A tie, overlap
+or malformed range discards the table. Bounded reads and the fallback
+use the loader's exact entry and containing-range queries. Workers share
+the table for that read only. Each worker keeps its own liveness results
+keyed by immutable lift and outgoing flags, including single operations.
+
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
 file cut into cells as wide as its registers, four bytes on 32-bit x86,
@@ -16810,20 +16827,27 @@ call of an import the catalog says does, of a function whose own reading
 leaves the stack holding one, or of a stub of an import the image defines
 that does; and a call nothing says that of, where an instruction that
 follows it on some path before the next call reads or pops more than the
-empty stack holds. A function is left out where paths meet with the stack
-holding different counts, where an instruction reads a register the stack
-does not hold, pops more than it holds or pushes a ninth value, where a call
-is made with values on the stack, and where the function leaves with more
-than one value or with different counts; so is one that uses the MMX
-registers, which name x87's registers themselves. Where the function leaves
-with a value on the stack that value is its floating result, and its
-integer one is not; where it leaves the stack empty it returns no floating
-value, and the flow takes this over its guess from what an instruction wrote
-last. The text names the registers `st0`, `st1` and on by the order values
-are pushed on the empty stack, and every value of ten bytes, an
-intrinsic's operand or result among them, is a long double. A 64-bit
+empty stack holds. Strict analysis rejects paths that meet with the stack
+holding different counts, underflow, overflow, unproved values at a call,
+inconsistent exits and MMX aliases. An entry can read one incoming value
+beneath its local pushes. The first read must reach exactly that slot and
+all paths must validate at that depth before callers can use the fact.
+A single value left on the stack is the floating result. An empty stack
+rules out a floating result. The flow gives this evidence priority over
+the last register write. The text names the registers `st0`, `st1` and so
+on in push order. Every ten-byte value is a long double, including the
+operands and results of intrinsics. A 64-bit
 function that returns a long double on the stack is left out: its text
 returns what the convention returns a double in.
+
+A 32-bit PE listing can stop before a floating stack failure on a separate
+arm. If no independent exit survives, it can keep integer work around
+unplaced x87 or MMX instructions. It labels the failure and shows the
+original bytes of the affected operations. It discards the entire bank's
+values, invalidates other written register cells, clears saved frame
+values and keeps potentially observed stores. Calls cannot receive an
+argument from a stale floating register. A bare transfer cannot justify
+this recovery. These listings supply no new callee facts.
 
 32-bit ARM asks more of the walk, and its model says so. The image has ARM
 and Thumb code and says which an address is in, so each path of a walk starts
@@ -17086,9 +17110,18 @@ differences that are fixed in every solution. It retries with only those
 facts. Storage grows linearly with calls and constraints. The work limit
 `kMaxStackConstraintVisits` bounds repeated visits to them.
 
-A contradictory system still fails. A feasible but ambiguous system may
-produce a partial listing. Each unresolved call gets a note, and an
-address relative to its outgoing stack pointer uses
+A contradictory system cannot prove a cleanup. A 32-bit PE listing can
+stop before an implicated call when a different arm still reaches an exit.
+The rebuilt graph retains the diagnostic and omits the unproved path from
+navigation. When a known displaced callee blocks continuation, earlier
+effects such as a call or a store of a computed value can also survive.
+A full constant written to an integer argument register can survive
+either cutoff when the same block still holds it at the call. The
+printer anchors the assignment to its last write. The missing call
+supplies no instruction position and no evidence for a parameter.
+Saving registers alone does not suffice. A feasible but ambiguous
+system may produce a partial listing. Each unresolved call gets a note,
+and an address relative to its outgoing stack pointer uses
 `__stack_after_call` with the call site and a byte displacement. These
 addresses cannot name fixed frame slots. The listing retains potentially
 aliased stores and saves. An aligned stack with no entry-relative offset
@@ -17116,6 +17149,11 @@ register only verifies the final position. An incorrect signature can
 still shift stack accesses between the call and the restore. An
 untracked save slot in an aligned frame cannot establish the position
 at return. The evaluator revisits callers when a callee's cleanup changes.
+The listing can also keep a verified near return as machine code when
+the pointer has passed the entry address on the stack or a displaced
+return ends a path with independent effects or a known register
+assignment. This terminates the path without supplying a C return
+value or a cleanup amount.
 
 Compilers pass the arguments of a function whose every call they see in
 `eax`, `edx` and `ecx`, and not all in the same order: a function takes
@@ -17933,8 +17971,8 @@ BUGFLAG_WARNING resumes at the next instruction. The warning still executes
 UD2; both source routes retain the file relocation, line and flags (or the
 compact record), with a memory clobber. A fatal BUG or unmarked UD2 remains
 terminal. A hard function boundary conflicting with a WARN is incomplete.
-When two successive conditions read the same word through the same SSA
-pointer and the second guards a BUG or WARN, both source routes retain the
+When successive conditions read the same word through the same SSA base
+and displacement and the second guards a BUG or WARN, both routes retain the
 two machine reads as volatile accesses. In particular, a flag tested by
 both `page_has_buffers()` and `page_buffers()` may change between tests.
 This does not add an atomic ordering or strengthen alignment.
@@ -17949,8 +17987,22 @@ edge. These facts describe static alternatives, not the live kernel's
 current selection. In the generated C each WARN and selector has a separate
 compile-time immediate (`__COUNTER__`) to keep identical assembly on
 different paths from being merged. The immediate is not encoded in the
-instruction or table. Native patch output cannot move these sites without
+instruction or table. The token does not prevent duplication. Keep only
+the site-owning definitions out of line; discourage cloning with Clang
+`minsize` or GCC `noclone`. These attributes are not a proof of uniqueness.
+Check each optimized object's records against their original owners, flags
+and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
+
+On linked Linux x86, call setup follows the actual register contract.
+A Xen hypercall through the verified amd64 trampoline preserves RCX and R11;
+`__stack_chk_fail` consumes no arguments. Two constant formats selected
+within a block must agree on argument carriers, just like formats from
+separate predecessors. After calls are bound, a partial register write
+needs its old high bits only if a use reads them. In HighIR a void return
+does not itself read result bits, but still evaluates observable operands.
+A null check on an indirect target does not identify the first argument
+of the call.
 
 On linked x86 XSTATE paths, the exception table and the instruction
 must agree. A plain EX_TYPE_IMM_REG writes a signed error to the recorded

@@ -12,6 +12,7 @@
 #include "neverd/DataAccessWidths.h"
 #include "neverd/Limits.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
@@ -11326,6 +11327,179 @@ TEST(LLVMCPointerAddresses, JoinPhiMemberLoadKeepsElseZeroAtCall) {
   EXPECT_EQ(CallText.find(", 0)"), std::string::npos) << Source;
   EXPECT_NE(CallText.find("R9_2310"), std::string::npos) << Source;
   EXPECT_NE(Source.find("m_core.id"), std::string::npos) << Source;
+}
+
+TEST(LLVMCPointerAddresses, JoinPhiAtCallKeepsMissingStateGuarded) {
+  // The call re-reads the then-arm's member and the C passes the join
+  // instead (joinPhiForCallArg). No reader names the join, but the call
+  // reads it: the state missing on the else arm stays guarded, not printed
+  // as an unobserved 0. Where a value that is sometimes available carries
+  // that state to the join, the constant printed for it would reach the
+  // call: the function is refused.
+  class RecordDbg : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr != 0x140012040)
+        return std::nullopt;
+      auto Basic = NdType::makeNamedRecord("RecordBasic", 112);
+      Basic->FieldDisplayNames = {"id"};
+      Basic->FieldDisplayOffsets = {0};
+      Basic->FieldDisplayTypes = {NdType::makeInt(4, false)};
+      auto Data = NdType::makeNamedRecord("CRecordData", 1792);
+      Data->FieldDisplayNames = {"m_core"};
+      Data->FieldDisplayOffsets = {152};
+      Data->FieldDisplayTypes = {Basic};
+      auto Holder = NdType::makeNamedRecord("PtrBox", 16);
+      Holder->FieldDisplayNames = {"p"};
+      Holder->FieldDisplayOffsets = {8};
+      Holder->FieldDisplayTypes = {NdType::makePtr(Data)};
+      auto Record = NdType::makeNamedRecord("CRecord", 512);
+      Record->FieldDisplayNames = {"m_pRecordData"};
+      Record->FieldDisplayOffsets = {72};
+      Record->FieldDisplayTypes = {Holder};
+      FunctionSym FS;
+      FS.Name = "CRecord_GetRecordName";
+      FS.Addr = Addr;
+      FS.Params = {{"this", NdType::makePtr(Record)}};
+      FS.ReturnType = NdType::makeVoid();
+      return FS;
+    }
+    bool hasInfo() const override { return true; }
+  } Dbg;
+
+  for (bool Carried : {false, true}) {
+    SCOPED_TRACE(Carried);
+    llvm::LLVMContext Context;
+    llvm::Module Module("llvm-c-join-nkey", Context);
+    llvm::Type *I8 = llvm::Type::getInt8Ty(Context);
+    llvm::Type *I32 = llvm::Type::getInt32Ty(Context);
+    llvm::Type *I64 = llvm::Type::getInt64Ty(Context);
+    llvm::Type *Ptr = llvm::PointerType::getUnqual(I8);
+    llvm::FunctionType *FindTy =
+        llvm::FunctionType::get(Ptr, {Ptr, Ptr, I32, I32}, false);
+    llvm::Function *Find = llvm::Function::Create(
+        FindTy, llvm::GlobalValue::ExternalLinkage, "Catalog_Lookup", Module);
+    llvm::FunctionType *FnTy =
+        llvm::FunctionType::get(llvm::Type::getVoidTy(Context), {Ptr}, false);
+    llvm::Function *Function =
+        llvm::Function::Create(FnTy, llvm::GlobalValue::ExternalLinkage,
+                               "CRecord_GetRecordName", Module);
+    rewrite_source::setOriginalVA(*Function, 0x140012040);
+
+    llvm::BasicBlock *Entry =
+        llvm::BasicBlock::Create(Context, "entry", Function);
+    llvm::BasicBlock *Then =
+        llvm::BasicBlock::Create(Context, "then", Function);
+    llvm::BasicBlock *Else =
+        llvm::BasicBlock::Create(Context, "else", Function);
+    llvm::BasicBlock *Join =
+        llvm::BasicBlock::Create(Context, "join", Function);
+    llvm::IRBuilder<> Builder(Entry);
+
+    auto LoadId = [&]() -> llvm::Value * {
+      llvm::Value *ThisI =
+          Builder.CreatePtrToInt(Function->getArg(0), I64, "this_i");
+      llvm::Value *PAddr =
+          Builder.CreateAdd(ThisI, llvm::ConstantInt::get(I64, 80), "p_addr");
+      llvm::Value *P =
+          Builder.CreateLoad(I64, Builder.CreateIntToPtr(PAddr, Ptr), "p");
+      llvm::Value *IdAddr =
+          Builder.CreateAdd(P, llvm::ConstantInt::get(I64, 152), "id_addr");
+      return Builder.CreateLoad(I32, Builder.CreateIntToPtr(IdAddr, Ptr), "id");
+    };
+
+    llvm::Value *PGuardAddr =
+        Builder.CreateAdd(Builder.CreatePtrToInt(Function->getArg(0), I64),
+                          llvm::ConstantInt::get(I64, 80), "guard_addr");
+    llvm::Value *PGuard = Builder.CreateLoad(
+        I64, Builder.CreateIntToPtr(PGuardAddr, Ptr), "guard_p");
+    Builder.CreateCondBr(
+        Builder.CreateICmpNE(PGuard, llvm::ConstantInt::get(I64, 0)), Then,
+        Else);
+
+    Builder.SetInsertPoint(Then);
+    llvm::Value *ThenId = LoadId();
+    llvm::Value *Then64 = Builder.CreateZExt(ThenId, I64, "then_id64");
+    Builder.CreateBr(Join);
+
+    Builder.SetInsertPoint(Else);
+    llvm::Value *Else64 = llvm_source_unknown::create(
+        Builder, llvm::cast<llvm::IntegerType>(I64));
+    llvm::BasicBlock *ElseEnd = Else;
+    if (Carried) {
+      auto Field = [&](uint64_t Offset, const char *Label) {
+        llvm::Value *At =
+            Builder.CreateAdd(Builder.CreatePtrToInt(Function->getArg(0), I64),
+                              llvm::ConstantInt::get(I64, Offset));
+        return Builder.CreateLoad(I64, Builder.CreateIntToPtr(At, Ptr), Label);
+      };
+      llvm::BasicBlock *Known =
+          llvm::BasicBlock::Create(Context, "known", Function, Join);
+      ElseEnd = llvm::BasicBlock::Create(Context, "carry", Function, Join);
+      Builder.CreateCondBr(Builder.CreateICmpNE(Field(16, "flag"),
+                                                llvm::ConstantInt::get(I64, 0)),
+                           Known, ElseEnd);
+      Builder.SetInsertPoint(Known);
+      llvm::Value *Loaded = Field(24, "loaded");
+      Builder.CreateBr(ElseEnd);
+      Builder.SetInsertPoint(ElseEnd);
+      llvm::PHINode *Carry = Builder.CreatePHI(I64, 2, "carried");
+      Carry->addIncoming(Else64, Else);
+      Carry->addIncoming(Loaded, Known);
+      auto *CarriedSink = new llvm::GlobalVariable(
+          Module, I64, false, llvm::GlobalValue::ExternalLinkage, nullptr,
+          "carried_sink");
+      Builder.CreateStore(
+          Builder.CreateAnd(Carry, llvm::ConstantInt::get(I64, 0)),
+          CarriedSink);
+      Else64 = Carry;
+    }
+    Builder.CreateBr(Join);
+
+    Builder.SetInsertPoint(Join);
+    llvm::PHINode *NKey = Builder.CreatePHI(I64, 2, "R9.2310");
+    NKey->addIncoming(Then64, Then);
+    NKey->addIncoming(Else64, ElseEnd);
+    llvm::Value *Table =
+        llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(Ptr));
+    llvm::Value *Name = Table;
+    // Its only reader keeps none of its bits.
+    auto *Sink = new llvm::GlobalVariable(Module, I64, false,
+                                          llvm::GlobalValue::ExternalLinkage,
+                                          nullptr, "sink");
+    Builder.CreateStore(
+        Builder.CreateAnd(NKey, llvm::ConstantInt::get(I64, 0), "none"), Sink);
+    Builder.CreateCall(Find,
+                       {Table, Name, llvm::ConstantInt::get(I32, 1), LoadId()});
+    Builder.CreateRetVoid();
+
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    if (Carried) {
+      try {
+        LLVMCEmitter().emit(Module, OS, Options, &Dbg, nullptr, Function);
+        ADD_FAILURE() << "the call's read of the join was not refused";
+      } catch (const std::runtime_error &Error) {
+        EXPECT_NE(std::string(Error.what()).find("a join no reader names"),
+                  std::string::npos)
+            << Error.what();
+      }
+      continue;
+    }
+    ASSERT_TRUE(
+        LLVMCEmitter().emit(Module, OS, Options, &Dbg, nullptr, Function));
+    OS.flush();
+    const auto CallAt = Source.rfind("Catalog_Lookup(");
+    ASSERT_NE(CallAt, std::string::npos) << Source;
+    const auto Close = Source.find(");", CallAt);
+    ASSERT_NE(Close, std::string::npos) << Source;
+    const std::string CallText = Source.substr(CallAt, Close - CallAt);
+    EXPECT_NE(CallText.find("R9_2310"), std::string::npos) << Source;
+    EXPECT_NE(CallText.find("no recovered machine state"), std::string::npos)
+        << Source;
+  }
 }
 
 TEST(LLVMCPointerAddresses, JoinAllocaHomeKeepsElseZeroAtCall) {

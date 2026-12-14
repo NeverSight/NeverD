@@ -317,6 +317,18 @@ struct FunctionBody {
   /// a register where it starts, as a value; NoValue where it has none.
   Value Module = NoValue;
   bool LeavesOutSigning = false;
+  /// A path ends at a machine return whose destination is not proved
+  /// to be the caller. Such an exit supplies no return value or ABI.
+  bool UnverifiedReturn = false;
+  /// An unplaced floating instruction may read any frame slot.
+  bool OpaqueFloating = false;
+  /// One listing-only stop can end the walk before a call. Keep the
+  /// source of a live register assignment even when no store precedes it.
+  struct {
+    uint32_t Block = NoBlock;
+    uint32_t Cell = UINT32_MAX;
+    va_t Address = InvalidVA;
+  } BeforeCall;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
   /// An intrinsic was read as plain operations, which may be floating.
@@ -326,8 +338,9 @@ struct FunctionBody {
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
+  /// Sorted incoming and outgoing facts share storage. A successor with
+  /// one evaluated predecessor can refer to the same range by index.
   std::vector<CellValue> Facts;
-  std::vector<CellValue> Known;
   std::vector<CellValue> Assumed;
   std::vector<BlockBody> Blocks;
   /// The calls whose effect on the stack pointer is not known, and what
@@ -339,6 +352,9 @@ struct FunctionBody {
     Unknowns.clear();
     Equations.clear();
     LeavesOutSigning = false;
+    UnverifiedReturn = false;
+    OpaqueFloating = false;
+    BeforeCall = {};
     LeavesOutChecks = false;
     ReadIntrinsics = false;
     ReadSecondResults = false;
@@ -347,12 +363,14 @@ struct FunctionBody {
     Operands.clear();
     Outs.clear();
     Facts.clear();
-    Known.clear();
     Assumed.clear();
     Blocks.clear();
   }
+  /// An effect that survives even if the next transfer cannot be
+  /// followed. Frame setup alone gives no useful prefix.
+  bool hasIndependentEffect(const ValueGraph &Values) const;
   llvm::ArrayRef<CellValue> known(const BlockBody &B) const {
-    return llvm::ArrayRef<CellValue>(Known).slice(B.FirstKnown, B.KnownCount);
+    return llvm::ArrayRef<CellValue>(Facts).slice(B.FirstKnown, B.KnownCount);
   }
   llvm::ArrayRef<Statement> statements(const BlockBody &B) const {
     return llvm::ArrayRef<Statement>(Statements)
@@ -429,6 +447,10 @@ public:
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
   ReturnStackFailure returnStackFailure() const { return FailedReturn; }
+  va_t unprovedCallAt() const {
+    return UnbalancedCallAt != InvalidVA ? UnbalancedCallAt : ConflictAt;
+  }
+  bool hasUnbalancedCallee() const { return UnbalancedCallAt != InvalidVA; }
 
   /// Evaluates every reachable block of \p Function into \p Body, in the
   /// graph's order. Where a callee nothing is known of may take its
@@ -485,15 +507,6 @@ public:
     TableImage = Image;
     TableBegin = Begin;
     TableEnd = End;
-  }
-
-  /// The entries of the image's functions, by address, and the stubs of
-  /// its imports, ascending: a jump to the constant address of one leaves
-  /// the function.
-  void setOtherFunctions(const llvm::DenseMap<va_t, std::string> *Entries,
-                         llvm::ArrayRef<va_t> Stubs) {
-    FunctionEntries = Entries;
-    ImportStubs = Stubs;
   }
 
 private:
@@ -657,8 +670,6 @@ private:
   llvm::ArrayRef<va_t> LiteralRelocations;
   const BinaryImage *FixedImage = nullptr;
   llvm::ArrayRef<va_t> FixedRelocations;
-  const llvm::DenseMap<va_t, std::string> *FunctionEntries = nullptr;
-  llvm::ArrayRef<va_t> ImportStubs;
   /// Whether \p Address starts a function other than the one evaluated.
   bool startsAnother(va_t Address) const;
   /// By cell: its argument position plus one, or zero.
@@ -733,8 +744,8 @@ private:
   /// when the question crosses a block boundary.
   bool replacesStackBeforeUse();
   std::vector<uint8_t> ResetsStack;
-  /// By operation of the function: nonzero when markUnseen found that
-  /// nothing reads its result.
+  /// Consecutive dead operations from this one within its instruction,
+  /// capped at one byte. A live operation has count zero.
   std::vector<uint8_t> Unseen;
   /// A template number names an immutable lift only within its table.
   /// Retain that identity across evaluations, with no shared mutable state.
@@ -773,7 +784,12 @@ private:
   /// the function's own returns, joins and loops.
   llvm::DenseMap<va_t, int32_t> TookOff;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
+  va_t UnbalancedCallAt = InvalidVA;
+  va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
+  uint32_t constantRegister() const;
+  void recordConstantWriter();
+  bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself
   /// (RegisterModel::TouchesFloatingEnvironment).

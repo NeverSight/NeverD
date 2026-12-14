@@ -3082,8 +3082,8 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Stringa:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Byte esadecimali (es. 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Byte esadecimali:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3644,8 +3644,8 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
         <translation>Indirizzo: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Confine di allineamento (l’intervallo segnato termina su questo confine):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Allineamento (byte):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
         <translation>Modifica il puntatore dello stack</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Combina i flag di bit; conserva numericamente i bit sconosciuti</translation>
+        <source>Combine bit flags</source>
+        <translation>Combina i flag di bit</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Le definizioni e i valori statici precedono l’istruzione; gli usi iniziano dopo.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Numero di elementi (intervallo inizializzato completo, al massimo 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Numero di elementi:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
         <translation>Operando di enumerazione</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Enumerazione dichiarata nei tipi locali:</translation>
+        <source>Enum name:</source>
+        <translation>Nome enumerazione:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3704,16 +3704,16 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
         <translation>Istruzione: %1; SP prima: %2; SP dopo: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Intero (decimale o esadecimale con 0x; sono ammessi valori negativi):</translation>
+        <source>Integer:</source>
+        <translation>Intero:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>Offset o larghezza dello slot dello stack non validi</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Nome del tipo locale (facoltativo; la sua disposizione deve corrispondere alla dimensione dell’elemento):</translation>
+        <source>Local type (optional):</source>
+        <translation>Tipo locale (facoltativo):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3792,8 +3792,8 @@ Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;an
         <translation>Vai al link</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Link (neverd:// o ida://):</translation>
+        <source>Link:</source>
+        <translation>Link:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4024,6 +4024,46 @@ Dopo:
     <message>
         <source>Object Inspector</source>
         <translation>Ispettore oggetti</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Byte totali</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>L’intervallo contrassegnato termina su questo limite.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Usa un’enumerazione dichiarata in Tipi locali. I bit sconosciuti restano numerici.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>L’intervallo deve essere interamente inizializzato e non superare %1. Il tipo deve avere la stessa dimensione dell’elemento.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>L’array supera %1. Riduci la dimensione o il numero di elementi.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Cerca</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Salva</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Solo disposizione dei pannelli</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>Es. %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 o %2</translation>
     </message>
 </context>
 <context>
@@ -5441,8 +5481,8 @@ Destinazione %1</translation>
         <translation>&amp;Colore</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Inserisci la dimensione (in byte)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Dimensioni del frame (byte)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5513,8 +5553,8 @@ Destinazione %1</translation>
         <translation>O&amp;K</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>PREDEFINITO</translation>
+        <source>Default</source>
+        <translation>Predefinito</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10060,8 +10100,8 @@ SHA-256 secondario: %3
         <translation>%1 byte pronti.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 byte pronti. L’anteprima mostra i primi %2; copia e salvataggio usano l’intero intervallo.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 byte pronti. L’anteprima mostra i primi %2.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

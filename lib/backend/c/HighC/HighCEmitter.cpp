@@ -2225,8 +2225,12 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     uint16_t ResultBytes = 0;
     bool IntegerCallsOnly = true;
     bool Win64WordPairCallsOnly = true;
+    bool Win32MathCallsOnly = true;
   };
   std::map<std::string, CallUse> CallUses;
+  std::map<std::string, std::vector<const HighFunc *>> MathThunks;
+  const bool Win32 =
+      Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF;
   const bool Win64 =
       Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   c_detail::Win64OpenCallDeclarations OpenCalls;
@@ -2282,6 +2286,29 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             }
           CallUse &Use = CallUses[Name];
           Use.Win64WordPairCallsOnly &= E.Win64WordPairCall;
+          if (Win32 && Use.Win32MathCallsOnly &&
+              c_stub::isWin32SSE2MathName(Name)) {
+            const Import *Entry =
+                c_stub::win32SSE2MathImport(Opts.Image, Name, E.CallAddr);
+            const auto XMM = [](const TypeRef &Type) {
+              return Type && Type->Kind == NdTypeKind::Int &&
+                     Type->Size == c_stub::XMMBytes;
+            };
+            Use.Win32MathCallsOnly =
+                Entry && E.CallTarget == Name && !E.IsIndirectCall &&
+                !E.DoesNotReturn && !E.SourceCallHint && !E.SourceCalleeType &&
+                !E.FloatingCallSignature && !E.IndirectResultArgument;
+            if (Use.Win32MathCallsOnly && E.IsTailCall && E.Operands.empty() &&
+                !F.SourceTypeHint &&
+                Opts.Image->decodeImportThunkAt(F.Entry) == Entry &&
+                !CallTargets.count(functionIdentifier(F)) &&
+                !AddressTakenDefinitions.count(&F))
+              MathThunks[Name].push_back(&F);
+            else
+              Use.Win32MathCallsOnly &= XMM(E.Type) && E.Operands.size() == 1 &&
+                                        E.Operands.front() &&
+                                        XMM(E.Operands.front()->Type);
+          }
           if (Win64 && Use.IntegerCallsOnly)
             Use.IntegerCallsOnly = c_detail::isWin64IntegerCall(E);
           uint16_t &Bytes = Use.ResultBytes;
@@ -2748,6 +2775,17 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             LinkComment = " /* " + Readable + " */";
         }
       }
+    }
+    if (Win32 && c_stub::isWin32SSE2MathName(Name) && Identifier == Name &&
+        !ImportSlot && !NoReturn && !userDeclaresCallee(Name) &&
+        !SourceNativeSignatures.count(Name) &&
+        !AddressTakenFunctions.count(Name) && CallUses.count(Name) &&
+        CallUses.at(Name).Win32MathCallsOnly) {
+      const auto Adapter = c_stub::writeWin32SSE2Math(
+          OS, GlobalIdentifierAllocator, Name, /*LowHalfOnly=*/false);
+      for (const HighFunc *Thunk : MathThunks[Name])
+        Win32MathThunks.emplace(Thunk, Adapter);
+      continue;
     }
     const auto DeclareWin64Call = [&](llvm::StringRef Result) {
       // An omitted CRT wrapper can link to an inline definition from a

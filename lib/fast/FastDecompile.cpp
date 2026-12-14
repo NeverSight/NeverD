@@ -54,11 +54,13 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -71,6 +73,10 @@ using namespace neverd;
 using namespace neverd::fast;
 
 namespace {
+
+// Most per-function edge lists are empty. Keep a pointer and two compact
+// counts, with no inline elements in every summary and listing.
+using AddressList = llvm::SmallVector<va_t, 0>;
 
 /// What the first pass keeps of one function.
 struct Summary {
@@ -94,7 +100,7 @@ struct Summary {
     /// It also passes on the address of a result it was passed.
     bool ResultAddress;
   };
-  std::vector<Forward> Forwards;
+  llvm::SmallVector<Forward, 0> Forwards;
   /// Each value it passes, in a register it set, to a function of the
   /// image whose facts were still to come when it was read: the function,
   /// the argument position, and what the value is made from of what the
@@ -105,10 +111,10 @@ struct Summary {
     uint8_t Position;
     uint32_t From;
   };
-  std::vector<LaterPass> LaterPasses;
+  llvm::SmallVector<LaterPass, 0> LaterPasses;
   /// The functions it calls or jumps to, and the slots it does so through.
-  std::vector<va_t> Callees;
-  std::vector<va_t> SlotCallees;
+  AddressList Callees;
+  AddressList SlotCallees;
   /// The import slot it does nothing but jump through, or InvalidVA.
   va_t ThunkSlot = InvalidVA;
   /// Where the convention passes arguments on the stack: the bytes its
@@ -118,7 +124,7 @@ struct Summary {
   /// for by a jump, which return for it.
   static constexpr int NoReturns = -2;
   int OwnPops = NoReturns;
-  std::vector<va_t> Tails;
+  AddressList Tails;
   /// Where the words a call lists lie in room the caller keeps for them:
   /// bit K set where word K, as the function was passed it, reaches a jump
   /// of it that leaves for another function on some path. It takes of
@@ -127,7 +133,7 @@ struct Summary {
   /// Where a callee may take its arguments off the stack: the import slots
   /// it leaves through by a jump, and whether it leaves by a jump to what
   /// nothing is known of, or one the walk did not follow.
-  std::vector<va_t> SlotTails;
+  AddressList SlotTails;
   bool UnknownTail = false;
   /// Either failure leaves the cleanup of a call unknown. Only a
   /// proven displacement rules out a symbolic cleanup in its caller.
@@ -141,8 +147,8 @@ struct Summary {
   /// second result cell set, by an instruction or by a call or a jump to
   /// what returns a result there; and those calls and jumps, by function
   /// or stub and by slot.
-  std::vector<va_t> HighReads;
-  std::vector<va_t> SlotHighReads;
+  AddressList HighReads;
+  AddressList SlotHighReads;
   /// The second results it passes on to a call or a jump: a call's of what
   /// it calls, by function or stub or by slot, as argument Position of a
   /// transfer to another, a read where that one takes the argument.
@@ -154,7 +160,7 @@ struct Summary {
     bool Stack;
     uint8_t Position;
   };
-  std::vector<PassedHigh> HighPassed;
+  llvm::SmallVector<PassedHigh, 0> HighPassed;
   /// The integer argument positions whose registers, as the function was
   /// passed them, the second result cell holds or is made from where it
   /// returns: what it takes besides, where it returns both halves.
@@ -165,22 +171,22 @@ struct Summary {
   /// a way out leaves in the integer result cell nothing it wrote there to
   /// return, and whether one hands back what nothing is known of or a
   /// floating result.
-  std::vector<va_t> ResultReads;
-  std::vector<va_t> SlotResultReads;
-  std::vector<va_t> ResultFrom;
-  std::vector<va_t> SlotResultFrom;
+  AddressList ResultReads;
+  AddressList SlotResultReads;
+  AddressList ResultFrom;
+  AddressList SlotResultFrom;
   bool ResultUnset = false;
   bool ResultUnknown = false;
   /// A way out leaves in it what the function wrote there to return.
   bool ResultSet = false;
   /// The integer results it passes on in a register to a call or a jump,
   /// as PassedHigh has them: a read where that callee takes the argument.
-  std::vector<PassedHigh> ResultPassed;
+  llvm::SmallVector<PassedHigh, 0> ResultPassed;
   /// The functions whose entries its values hold, as addresses.
-  std::vector<va_t> Addresses;
+  AddressList Addresses;
   bool HighSet = false;
-  std::vector<va_t> HighFrom;
-  std::vector<va_t> SlotHighFrom;
+  AddressList HighFrom;
+  AddressList SlotHighFrom;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -191,7 +197,7 @@ struct Summary {
   /// pass through on the way, as sourcesOf counts them.
   bool ResultSourced = false;
   uint64_t ResultLargest = 0;
-  std::vector<va_t> ResultCallees;
+  AddressList ResultCallees;
   uint8_t ResultNarrowest = 8;
   uint8_t ResultNarrowestSigned = 8;
   bool Read = false;
@@ -206,6 +212,38 @@ struct Summary {
   bool ReturnsOnlyThroughItself = false;
 };
 
+/// Summaries are large and each belongs to exactly one range of callers.
+/// Construct and retire those ranges on the workers that scan them. The
+/// index of a function stays stable throughout argument and result analysis.
+class SummaryTable {
+public:
+  explicit SummaryTable(size_t Count)
+      : Count(Count), Ranges(Count / Width + (Count % Width != 0)) {
+    eachRange([&](size_t Begin, size_t End) {
+      Ranges[Begin / Width] = std::make_unique<Summary[]>(End - Begin);
+    });
+  }
+
+  template <class Fn> void eachRange(Fn Work) const {
+    parallelForEach(Ranges.size(), [&](auto Claim, size_t Total) {
+      for (size_t P = Claim(); P < Total; P = Claim())
+        Work(P * Width, std::min(Count, (P + 1) * Width));
+    });
+  }
+
+  Summary &operator[](size_t I) { return Ranges[I / Width][I % Width]; }
+  const Summary &operator[](size_t I) const {
+    return Ranges[I / Width][I % Width];
+  }
+
+  void release(size_t Begin) { Ranges[Begin / Width].reset(); }
+
+private:
+  static constexpr size_t Width = fast::limits::kCallersPerPiece;
+  size_t Count;
+  std::vector<std::unique_ptr<Summary[]>> Ranges;
+};
+
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
@@ -213,8 +251,35 @@ struct Summary {
 /// belongs to this reading and outlives both passes.
 class WalkStorage {
 public:
+  /// Merge the two ordered lists once. With disjoint valid ranges the
+  /// containing record is unique, even for an entry inside a frame. A gap
+  /// therefore needs no backwards search through the widest frame on each
+  /// pass. Leave nested, tied and malformed ranges to the loader's lookup.
+  void indexUnwind(const ExceptionInfo &Info, llvm::ArrayRef<va_t> Entries) {
+    if (Info.FunctionIndex.empty())
+      return;
+    std::vector<const ExceptionFunction *> Records(Entries.size());
+    size_t Next = 0;
+    va_t End = 0;
+    for (size_t I : Info.FunctionIndex) {
+      if (I >= Info.Functions.size())
+        return;
+      const ExceptionFunction &F = Info.Functions[I];
+      if (!F.CodeRange.isValid() || F.CodeRange.Begin < End)
+        return;
+      End = F.CodeRange.End;
+      while (Next < Entries.size() && Entries[Next] < End) {
+        if (Entries[Next] >= F.CodeRange.Begin)
+          Records[Next] = &F;
+        ++Next;
+      }
+    }
+    UnwindRecords = std::move(Records);
+  }
+
   ExploredFunction take(FunctionExplorer &Explorer) {
     std::lock_guard<std::mutex> Hold(Lock);
+    Explorer.setUnwindRecords(UnwindRecords);
     Explorer.shareTemplates(Templates);
     if (Returns)
       Explorer.shareReturns(*Returns);
@@ -227,6 +292,10 @@ public:
   std::optional<FunctionExplorer::ReturnCache> Returns;
 
   void give(ExploredFunction &&Function) {
+    // Do not seed an unrelated worker with a single outlier's buffers.
+    if (Function.Instructions.capacity() >=
+        fast::limits::kRetainedListingInstructions)
+      return;
     Function.clear();
     std::lock_guard<std::mutex> Hold(Lock);
     Free.push_back(std::move(Function));
@@ -236,6 +305,7 @@ private:
   std::mutex Lock;
   X64Templates::Table Templates;
   std::vector<ExploredFunction> Free;
+  std::vector<const ExceptionFunction *> UnwindRecords;
 };
 
 /// What one worker thread holds: everything is reused from one function to
@@ -245,11 +315,11 @@ public:
   Worker(const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
          const ExecutableCodeOwnerIndex &Owners,
          const libc::NoReturnTargetIndex &NoReturn,
-         const ReadOnlyBytesIndex &Fixups, const RegisterModel &Registers,
-         const ImageNames &Names, const llvm::DenseSet<va_t> &NeverReturns,
+         const RegisterModel &Registers, const ImageNames &Names,
+         const llvm::DenseSet<va_t> &NeverReturns,
          size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr)
-      : Image(Image), Reads(Fixups), Entries(Entries), Registers(Registers),
-        Names(Names), NeverReturns(NeverReturns), Storage(Storage),
+      : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
+        NeverReturns(NeverReturns), Storage(Storage),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
@@ -285,7 +355,6 @@ public:
               Image.getSectionByName(Registers.OwnAddressTable))
         Evaluator.setOwnAddressTable(&Image, Table->VA,
                                      Table->VA + Table->Size);
-    Evaluator.setOtherFunctions(&Names.Functions, Names.ImportStubs);
     Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
                                     Registers.UnfollowedEnd);
   }
@@ -334,9 +403,9 @@ public:
   /// floating argument cell. \p Named is then how many leading integer
   /// argument cells it takes by name.
   bool savesArguments(unsigned &Named) const;
-  /// Writes the text and, for a viewer, maps it to the current walk.
-  void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text,
-             FastFunctionText *Page, FastViewPages::ShortMap *Map);
+  /// Write the text after analyzeReturns, mapping it to the current walk.
+  void print(llvm::StringRef Name, std::string &Text, FastFunctionText *Page,
+             FastViewPages::ShortMap *Map);
   /// Analyze the final argument reads with the proposed return convention.
   void analyzeReturns(const CallFacts &Facts, bool Nothing) {
     Flow.setReturnsNothing(Nothing);
@@ -367,7 +436,7 @@ public:
   /// left out for what it does.
   void walkedCallees(Summary &Out) const;
   /// Dependencies for reprinting a body that only the listing can read.
-  void listedCallees(std::vector<va_t> &Direct, std::vector<va_t> &Slots) const;
+  void listedCallees(AddressList &Direct, AddressList &Slots) const;
   /// The words above the address its caller's call returns to that the
   /// function reads or writes, or, where they lie in room the caller keeps
   /// for them, those it reads before it stores to them (incomingWordsRead);
@@ -392,8 +461,12 @@ public:
   void walk(std::string &Text) const;
 
   const ExploredFunction &function() const { return Function; }
+  /// Flow and the printer read the evaluated body and instruction starts.
+  /// Release the much larger operation buffers before building the text.
+  void finishWalk() { Function.Ops.clear(); }
   bool needsPartialListingNote() const {
-    return !Function.Gaps.empty() || !Body.Unknowns.empty() ||
+    return Body.UnverifiedReturn || !Function.Gaps.empty() ||
+           !Function.FloatingFailure.empty() || !Body.Unknowns.empty() ||
            !Function.MissingStackInputs.empty();
   }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
@@ -401,10 +474,14 @@ public:
   uint64_t seenOperations() const { return Evaluator.seenOperations(); }
 
 private:
+  bool readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
+                const Refused *Known,
+                const std::string *FloatingFailure = nullptr);
+  bool readIndependentArm(va_t Entry, const CallFacts &Facts,
+                          const Refused *Known);
+  bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
-  /// Use the analysis's fixup records for immutable reads on this thread.
-  ReadOnlyBytesScope Reads;
   llvm::ArrayRef<va_t> Entries;
   const RegisterModel &Registers;
   const ImageNames &Names;
@@ -457,6 +534,83 @@ private:
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
                   const Refused *Known) {
+  Explorer.setListing(Use == Purpose::Listing);
+  if (readBody(Entry, Facts, Use, Known))
+    return true;
+  if (Use != Purpose::Listing || Function.Refusal.empty() || Function.Assembly)
+    return false;
+  const bool Floating = FailedFloating;
+  if (readIndependentArm(Entry, Facts, Known))
+    return true;
+  if (!Floating || Image.Arch != Arch::X86 ||
+      Image.Format != BinaryFormat::COFF)
+    return false;
+  // No independent exit survived. Retry just this listing with the
+  // floating bank opaque, keeping the original reason on either outcome.
+  auto Why = std::move(Function.Refusal);
+  Explorer.setListing(true);
+  if (readBody(Entry, Facts, Use, Known, &Why))
+    return true;
+  Function.Refusal = std::move(Why);
+  return false;
+}
+
+bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
+                                const Refused *Known) {
+  // Cut off foreign code or stop before a stack failure on a separate arm.
+  // Rebuild from the entry so unreachable instructions cannot become marks.
+  const bool Shared = Explorer.reachedSharedCode();
+  const va_t Before = Shared ? InvalidVA : Function.UnprovedStackAt;
+  const bool CallBoundary = !Shared && !FailedFloating;
+  bool BlockedCall = false;
+  if (!Shared) {
+    if (Before == InvalidVA || Image.Arch != Arch::X86 ||
+        Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
+      return false;
+    const Block &Start = Graph.Blocks[Graph.Entry];
+    const uint32_t Index = Function.indexOf(Before);
+    if (Index == UINT32_MAX || Before == Entry)
+      return false;
+    // A call boundary can retain a prepared register even in the
+    // entry block. Floating failures try the opaque bank separately.
+    BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
+    if (FailedFloating && Index >= Start.First &&
+        Index - Start.First < Start.Count)
+      return false;
+  }
+  auto Why = std::move(Function.Refusal);
+  Explorer.setListing(true, Shared, Before);
+  // A branch into the diagnostic or a bare prologue gives no useful
+  // listing. A prior call or external store survives a blocked call.
+  const auto HasIndependentWork = [&] {
+    if (BlockedCall && Body.hasIndependentEffect(Values))
+      return true;
+    return llvm::any_of(Body.Statements, [&](const Statement &S) {
+      if (S.Kind == StatementKind::Gap && S.Address == Before)
+        return CallBoundary && S.Block == Body.BeforeCall.Block;
+      return S.Kind == StatementKind::Return ||
+             S.Kind == StatementKind::TailCall ||
+             S.Kind == StatementKind::RunsInto ||
+             S.Kind == StatementKind::Stop ||
+             S.Kind == StatementKind::ComputedJump;
+    });
+  };
+  if (!readBody(Entry, Facts, Purpose::Listing, Known) ||
+      (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentWork()))) {
+    Function.Refusal = std::move(Why);
+    return false;
+  }
+  if (Shared)
+    Function.SharedFailure = std::move(Why);
+  else
+    Function.Gaps.find(Before)->second.Reason = std::move(Why);
+  return true;
+}
+
+bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
+                      const Refused *Known,
+                      const std::string *FloatingFailure) {
+  FailedFloating = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
   // Code that only gives its caller the address it was called from, in a
@@ -478,7 +632,6 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   AssumptionRounds = 0;
   Evaluator.setAssumptions(nullptr);
   Explorer.setEndingCalls(EndingCalls);
-  Explorer.setListing(Use == Purpose::Listing);
   Explorer.explore(Entry, Function);
   WalkFailed = !Function.Refusal.empty();
   if (Function.Refusal.empty() && Function.UsesUnfollowed &&
@@ -493,10 +646,19 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
     // them, as they are read; and what it holds where the function leaves,
     // which its calls change even where nothing else of it uses the stack.
     if (Registers.RebaseStack) {
-      if (!Registers.RebaseStack(
-              Function, Graph, &Facts, Registers.hasStackInputSlot(),
-              Use == Purpose::Listing, ReturnsOnStack, Function.Refusal))
+      if (FloatingFailure) {
+        Function.FloatingFailure = *FloatingFailure;
+        if (!listUnplacedX87(Function, Image, Registers, Facts)) {
+          Function.Refusal = *FloatingFailure;
+          break;
+        }
+      } else if (!Registers.RebaseStack(Function, Graph, &Facts,
+                                        Registers.hasStackInputSlot(),
+                                        Use == Purpose::Listing, ReturnsOnStack,
+                                        Function.Refusal)) {
+        FailedFloating = true;
         break;
+      }
       Flow.setStackResult(Registers.StackResultsReturned
                               ? static_cast<int8_t>(ReturnsOnStack)
                               : -1);
@@ -511,6 +673,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
                             Use == Purpose::Listing)) {
       FailedReturn = Evaluator.returnStackFailure();
+      Function.UnprovedStackAt = Evaluator.unprovedCallAt();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {
@@ -592,6 +755,22 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
         Function.Refusal = "the computed jump at 0x" +
                            llvm::utohexstr(S.Address) + ": " + Jump.Why;
         break;
+      }
+      // Another entry is not a local case. Keep its original selector
+      // value on the runtime arm, without claiming it is a tail call.
+      // Indices on the remaining local cases must not be renumbered.
+      if (Use == Purpose::Listing && Image.Arch == Arch::X86 &&
+          Image.Format == BinaryFormat::COFF && S.A != NoValue &&
+          !Jump.Targets.empty()) {
+        const size_t Before = Jump.Targets.size();
+        llvm::erase_if(Jump.Targets, [&](const JumpCase &C) {
+          return Explorer.startsAnotherFunction(C.Target);
+        });
+        if (Before != Jump.Targets.size()) {
+          Jump.Kind = JumpKind::Runtime;
+          Jump.OpenTarget = true;
+          Jump.Why = "destination at another function entry";
+        }
       }
       if (!Jump.Targets.empty()) {
         // A transfer into another routine's interior can be followed in
@@ -1318,7 +1497,7 @@ void Worker::pairEvidence(Summary &Out) const {
   Out.HighSet = false;
   if (!Registers.returnsPairs())
     return;
-  const auto Unique = [](std::vector<va_t> &List) {
+  const auto Unique = [](AddressList &List) {
     llvm::sort(List);
     List.erase(std::unique(List.begin(), List.end()), List.end());
   };
@@ -1475,7 +1654,7 @@ void Worker::resultSources(Summary &Out) {
 /// Bound results in callee-first order. Each frame resumes at the callee it
 /// needs. A cycle has no independently established bound, even if one of
 /// its members also returns a constant on another path.
-void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
+void collectResultBounds(const SummaryTable &Summaries,
                          llvm::ArrayRef<va_t> Entries,
                          const llvm::DenseMap<va_t, size_t> &IndexOf,
                          llvm::DenseMap<va_t, uint64_t> &Bounds) {
@@ -1562,7 +1741,7 @@ void Worker::resultEvidence(Summary &Out) const {
   Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
   Out.ResultPassed.clear();
   Out.Addresses.clear();
-  const auto Unique = [](std::vector<va_t> &List) {
+  const auto Unique = [](AddressList &List) {
     llvm::sort(List);
     List.erase(std::unique(List.begin(), List.end()), List.end());
   };
@@ -1894,8 +2073,7 @@ void Worker::walkedCallees(Summary &Out) const {
                     Out.Callees.end());
 }
 
-void Worker::listedCallees(std::vector<va_t> &Direct,
-                           std::vector<va_t> &Slots) const {
+void Worker::listedCallees(AddressList &Direct, AddressList &Slots) const {
   Direct.clear();
   Slots.clear();
   for (const Statement &S : Body.Statements)
@@ -1926,10 +2104,8 @@ void printAssemblyLeaf(const ExploredFunction &Function,
   Text += "\\n\"\n        \"ret\");\n}\n\n";
 }
 
-void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
-                   std::string &Text, FastFunctionText *Page,
-                   FastViewPages::ShortMap *Map) {
-  analyzeReturns(Facts, Facts.VoidResults.count(Function.Entry) != 0);
+void Worker::print(llvm::StringRef Name, std::string &Text,
+                   FastFunctionText *Page, FastViewPages::ShortMap *Map) {
   Structure.build(Graph);
   if (Page)
     Marks.clear();
@@ -2210,14 +2386,13 @@ using DefinitionIndex = llvm::DenseMap<llvm::StringRef, va_t>;
 
 /// Match each spelling to its first listed entry. Export aliases only fill
 /// names the listing did not claim.
-static DefinitionIndex
-indexDefinitions(llvm::ArrayRef<va_t> Entries,
-                 const llvm::DenseMap<va_t, std::string> &Names,
-                 llvm::ArrayRef<Export> Exports) {
+static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
+                                        const ListedNames &Names,
+                                        llvm::ArrayRef<Export> Exports) {
   DefinitionIndex Definitions;
   Definitions.reserve(Entries.size());
   for (va_t Entry : Entries)
-    Definitions.try_emplace(Names.find(Entry)->second, Entry);
+    Definitions.try_emplace(*Names.find(Entry)->second, Entry);
   for (const Export &Exported : Exports)
     if (!Exported.Name.empty() &&
         std::binary_search(Entries.begin(), Entries.end(), Exported.Addr))
@@ -2248,11 +2423,17 @@ static void buildFastIndexes(size_t Count,
                      Work);
 }
 
+// Synchronous views borrow the inventory until all workers have joined.
+// A reader can outlive the supplied function list.
+enum class NameLifetime { Borrow, Copy };
+
 struct NativeFunctionIndex {
   NativeFunctionIndex(const BinaryImage &Image,
-                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                      NameLifetime Lifetime);
 
-  void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+  void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                        NameLifetime Lifetime);
 
   /// Bounded pages match import slots against the complete inventory.
   const DefinitionIndex &definitions() const {
@@ -2268,9 +2449,11 @@ struct NativeFunctionIndex {
   std::vector<va_t> RelocatedAt;
   std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
-  llvm::DenseMap<va_t, std::string> Names;
+  ListedNames Names;
 
 private:
+  // Appending a disambiguated spelling must not invalidate earlier ones.
+  std::deque<std::string> OwnedNames;
   // Keys borrow the stable spellings of the inventory and its image.
   llvm::ArrayRef<Export> Exports;
   mutable std::once_flag DefinitionsOnce;
@@ -2279,7 +2462,8 @@ private:
 
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
-    llvm::ArrayRef<std::pair<va_t, std::string>> Functions)
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    NameLifetime Lifetime)
     : Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
@@ -2290,12 +2474,13 @@ NativeFunctionIndex::NativeFunctionIndex(
       RelocatedAt = relocatedAddresses(Image);
     RelativeAt = relativeAddresses(Image);
   };
-  const auto Inventory = [&] { indexListedNames(Functions); };
+  const auto Inventory = [&] { indexListedNames(Functions, Lifetime); };
   buildFastIndexes(Functions.size(), {Targets, Code, Inventory, Relocations});
 }
 
 void NativeFunctionIndex::indexListedNames(
-    llvm::ArrayRef<std::pair<va_t, std::string>> Functions) {
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    NameLifetime Lifetime) {
   // The functions in address order, one for each entry.
   std::vector<size_t> Order(Functions.size());
   for (size_t I = 0; I < Order.size(); ++I)
@@ -2322,7 +2507,10 @@ void NativeFunctionIndex::indexListedNames(
   for (size_t I : Order) {
     const std::string &Name = Functions[I].second;
     if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
-      Names.try_emplace(Functions[I].first, Name);
+      Names.try_emplace(Functions[I].first,
+                        Lifetime == NameLifetime::Borrow
+                            ? &Name
+                            : &OwnedNames.emplace_back(Name));
       continue;
     }
     // Only a leading digit needs a collision check. Include names at
@@ -2335,7 +2523,8 @@ void NativeFunctionIndex::indexListedNames(
     std::string Spelled = "_" + Name;
     if (Given.count(Spelled))
       Spelled += "_" + llvm::utohexstr(Functions[I].first, /*LowerCase=*/true);
-    Names.try_emplace(Functions[I].first, std::move(Spelled));
+    Names.try_emplace(Functions[I].first,
+                      &OwnedNames.emplace_back(std::move(Spelled)));
   }
 }
 
@@ -2449,7 +2638,8 @@ FastViewReader::FastViewReader(
     : Image(Image) {
   if (Image.Arch != Arch::EVM && Image.Arch != Arch::SBF &&
       !fastDecompileRefusal(Image))
-    Index = std::make_unique<NativeFunctionIndex>(Image, Functions);
+    Index = std::make_unique<NativeFunctionIndex>(Image, Functions,
+                                                  NameLifetime::Copy);
 }
 
 FastViewReader::~FastViewReader() = default;
@@ -2519,7 +2709,7 @@ llvm::Error run(const BinaryImage &Image,
 
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
-    Prepared = &LocalIndex.emplace(Image, Functions);
+    Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow);
   const auto &Listed = Prepared->Listed;
   const auto &Owners = *Prepared->Owners;
   const auto &NoReturn = *Prepared->NoReturn;
@@ -2539,6 +2729,8 @@ llvm::Error run(const BinaryImage &Image,
       IndexOf.try_emplace(Entries[I], I);
   }
   WalkStorage Walks;
+  if (!Only)
+    Walks.indexUnwind(Image.ExceptionMetadata, Listed);
   // The whole-image index is final here. A bounded view still discovers
   // its callees and records each query through its local explorer.
   if (!Only && Image.decodesImportThunks())
@@ -2890,7 +3082,8 @@ llvm::Error run(const BinaryImage &Image,
     Names.ImportReads = &Dependencies.Functions;
     Follow(*Only, true);
     llvm::DenseSet<va_t> NoInferredReturns;
-    Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
+    ReadOnlyBytesScope Reads(Fixups);
+    Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
              NoInferredReturns, Budget, &Walks);
     const size_t Before = RemainingInstructions;
     for (size_t I = 0; I < Selected.size(); ++I) {
@@ -2952,7 +3145,7 @@ llvm::Error run(const BinaryImage &Image,
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
-  std::vector<Summary> Summaries(Count);
+  SummaryTable Summaries(Count);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
@@ -2973,15 +3166,10 @@ llvm::Error run(const BinaryImage &Image,
   // Inspect disjoint ranges and gather only the changed callers.
   std::vector<uint8_t> Revisit;
   const auto SelectCallers = [&](auto Changed) {
-    constexpr size_t Width = fast::limits::kCallersPerPiece;
-    const size_t Pieces = Count / Width + (Count % Width != 0);
     Revisit.resize(Count);
-    parallelForEach(Pieces, [&](auto Claim, size_t Total) {
-      for (size_t P = Claim(); P < Total; P = Claim()) {
-        const size_t End = std::min(Count, (P + 1) * Width);
-        for (size_t I = P * Width; I < End; ++I)
-          Revisit[I] = Changed(I);
-      }
+    Summaries.eachRange([&](size_t Begin, size_t End) {
+      for (size_t I = Begin; I < End; ++I)
+        Revisit[I] = Changed(I);
     });
     for (size_t I = 0; I < Count; ++I)
       if (Revisit[I]) {
@@ -2999,10 +3187,20 @@ llvm::Error run(const BinaryImage &Image,
       return;
     }
     if (Order.empty()) {
-      Order = Todo;
-      llvm::sort(Order, [&](size_t A, size_t B) {
-        return Weight[A] != Weight[B] ? Weight[A] > Weight[B] : A < B;
-      });
+      // Start the longest walks first, keeping nearby functions of
+      // comparable size in address order. The same order serves both passes.
+      std::array<size_t, std::numeric_limits<uint64_t>::digits + 1> Starts{};
+      for (uint64_t Size : Weight)
+        ++Starts[llvm::countl_zero(Size)];
+      size_t Next = 0;
+      for (size_t &Start : Starts) {
+        const size_t Length = Start;
+        Start = Next;
+        Next += Length;
+      }
+      Order.resize(Count);
+      for (size_t I = 0; I < Count; ++I)
+        Order[Starts[llvm::countl_zero(Weight[I])]++] = I;
     }
     parallelForEach(Count, [&](auto Claim, size_t Total) {
       auto Next = [&] {
@@ -3017,7 +3215,8 @@ llvm::Error run(const BinaryImage &Image,
   for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
     if (!Reuse)
       Schedule([&](auto Claim, size_t Total) {
-        Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
+        ReadOnlyBytesScope Reads(Fixups);
+        Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                  NeverReturns, Budget, &Walks);
         for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
           const size_t I = Todo[Slot];
@@ -3285,24 +3484,28 @@ llvm::Error run(const BinaryImage &Image,
   const auto HasArguments = [&](size_t I) {
     return Summaries[I].Read || Declared[I];
   };
-  size_t WithArguments = 0;
-  for (size_t I = 0; I < Count; ++I) {
-    SavesAll[I] = Summaries[I].Variadic;
-    Shape[I] = Summaries[I].Arguments;
-    if (SavesAll[I])
-      Shape[I] = ArgumentShape{Summaries[I].Named, 0,
-                               Summaries[I].Arguments.ResultAddress, 0,
-                               Summaries[I].Arguments.Stack};
-    if (const auto Name = Names.Functions.find(Entries[I]);
-        Name != Names.Functions.end())
-      if (const std::optional<ArgumentShape> Prototype =
-              declaredArguments(Image, Registers, Name->second)) {
-        Shape[I] = *Prototype;
-        SavesAll[I] = 0;
-        Declared[I] = 1;
-      }
-    WithArguments += HasArguments(I);
-  }
+  std::atomic<size_t> WithArguments{0};
+  Summaries.eachRange([&](size_t Begin, size_t End) {
+    size_t Local = 0;
+    for (size_t I = Begin; I < End; ++I) {
+      SavesAll[I] = Summaries[I].Variadic;
+      Shape[I] = Summaries[I].Arguments;
+      if (SavesAll[I])
+        Shape[I] = ArgumentShape{Summaries[I].Named, 0,
+                                 Summaries[I].Arguments.ResultAddress, 0,
+                                 Summaries[I].Arguments.Stack};
+      if (const auto Name = Names.Functions.find(Entries[I]);
+          Name != Names.Functions.end())
+        if (const std::optional<ArgumentShape> Prototype =
+                declaredArguments(Image, Registers, *Name->second)) {
+          Shape[I] = *Prototype;
+          SavesAll[I] = 0;
+          Declared[I] = 1;
+        }
+      Local += HasArguments(I);
+    }
+    WithArguments.fetch_add(Local, std::memory_order_relaxed);
+  });
   // The integer positions counted only because ones after them are taken,
   // whose cells the function neither reads nor passes on itself: a floating
   // argument at such a position takes it.
@@ -3704,7 +3907,8 @@ llvm::Error run(const BinaryImage &Image,
   // Where a function may return a value of two registers: which do.
   if (Registers.returnsPairs()) {
     llvm::DenseSet<va_t> Read, SlotRead;
-    for (const Summary &S : Summaries) {
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
       Read.insert(S.HighReads.begin(), S.HighReads.end());
       SlotRead.insert(S.SlotHighReads.begin(), S.SlotHighReads.end());
       // A second result passed on is read where the callee takes the
@@ -3880,7 +4084,8 @@ llvm::Error run(const BinaryImage &Image,
         Keep(It->second);
     };
     llvm::DenseSet<va_t> SlotRead;
-    for (const Summary &S : Summaries) {
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
       for (va_t Address : S.ResultReads)
         Keep(Defined(Address));
       SlotRead.insert(S.SlotResultReads.begin(), S.SlotResultReads.end());
@@ -3928,10 +4133,18 @@ llvm::Error run(const BinaryImage &Image,
         const std::vector<uint8_t> &Data = Piece.Seg->Data;
         for (size_t Off = Piece.Begin;
              Off < Piece.End && Off + Word <= Data.size(); Off += Word) {
-          uint64_t Bits = 0;
-          for (unsigned K = 0; K < Word; ++K)
-            Bits |= uint64_t(Data[Off + K])
-                    << (8 * (Little ? K : Word - 1 - K));
+          const uint8_t *AtWord = Data.data() + Off;
+          using namespace llvm::support;
+          uint64_t Bits;
+          if (Word == 8)
+            Bits = Little ? endian::read64le(AtWord) : endian::read64be(AtWord);
+          else if (Word == 4)
+            Bits = Little ? endian::read32le(AtWord) : endian::read32be(AtWord);
+          else {
+            Bits = 0;
+            for (unsigned K = 0; K < Word; ++K)
+              Bits |= uint64_t(AtWord[K]) << (8 * (Little ? K : Word - 1 - K));
+          }
           const va_t At = Bits & ~Registers.JumpClears;
           if (At >= Entries.front() && At <= Entries.back())
             if (auto It = IndexOf.find(At); It != IndexOf.end())
@@ -3955,8 +4168,8 @@ llvm::Error run(const BinaryImage &Image,
     // A result passed on where the callee takes the argument, or may: one
     // nothing is known of. A call passes the further arguments of one that
     // takes more than it counts in registers it sets for them.
-    for (const Summary &S : Summaries)
-      for (const Summary::PassedHigh &P : S.ResultPassed) {
+    for (size_t I = 0; I < Count; ++I)
+      for (const Summary::PassedHigh &P : Summaries[I].ResultPassed) {
         const CalleeFacts *Callee = Facts.find(P.To, P.ToSlot);
         if (!Callee || !Callee->ArgumentsKnown ||
             (P.Position < Callee->Arguments.Integers &&
@@ -3976,6 +4189,7 @@ llvm::Error run(const BinaryImage &Image,
     // nothing leave there; and what a function that returns something
     // hands back from its callees is read.
     std::vector<uint8_t> Void(Count, 0);
+    std::vector<size_t> PendingResultSources;
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
@@ -3991,7 +4205,14 @@ llvm::Error run(const BinaryImage &Image,
           Changed = true;
         }
       };
-      for (size_t I = 0; I < Count; ++I) {
+      // Void only shrinks. Once a non-void function has marked its
+      // sources, repeating those lookups can never change another result.
+      const size_t Total =
+          PendingResultSources.empty() ? Count : PendingResultSources.size();
+      size_t Kept = 0;
+      const bool Initial = PendingResultSources.empty();
+      for (size_t K = 0; K < Total; ++K) {
+        const size_t I = Initial ? K : PendingResultSources[K];
         const Summary &S = Summaries[I];
         if (Void[I]) {
           if (S.ResultUnset || (!S.ResultSet && S.SlotResultFrom.empty() &&
@@ -3999,8 +4220,16 @@ llvm::Error run(const BinaryImage &Image,
                                 llvm::all_of(S.ResultFrom, [&](va_t Target) {
                                   const size_t Own_ = Defined(Target);
                                   return Own_ != NoFunction && Void[Own_];
-                                })))
+                                }))) {
+            if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
+              if (Initial)
+                PendingResultSources.push_back(I);
+              else
+                PendingResultSources[Kept] = I;
+              ++Kept;
+            }
             continue;
+          }
           Drop(I);
         }
         for (va_t Target : S.ResultFrom)
@@ -4009,6 +4238,9 @@ llvm::Error run(const BinaryImage &Image,
           if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
             Drop(Found->second);
       }
+      PendingResultSources.resize(Kept);
+      if (!Kept)
+        break;
     }
     for (size_t I = 0; I < Count; ++I)
       if (Void[I])
@@ -4019,7 +4251,7 @@ llvm::Error run(const BinaryImage &Image,
   // and the result decision for a bounded view. Release the evidence used
   // to infer the facts before allocating the text and line maps.
   struct PrintCalls {
-    std::vector<va_t> Callees, SlotCallees;
+    AddressList Callees, SlotCallees;
     va_t ThunkSlot;
     bool Read;
     bool CanRefine;
@@ -4027,25 +4259,38 @@ llvm::Error run(const BinaryImage &Image,
     bool CheckResults;
     bool Listed = false;
   };
-  std::vector<PrintCalls> Calls;
-  Calls.reserve(Count);
-  for (size_t I = 0; I < Count; ++I) {
-    Summary &S = Summaries[I];
-    if (S.FailedReturn == ReturnStackFailure::Displaced)
-      Facts.UnbalancedStack.insert(Entries[I]);
-    const bool CanRefine =
-        S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
-    const bool CheckVoid =
-        CalledFunctions && CanRefine && !CannotInferVoid(Entries[I], S);
-    const bool CheckResults =
-        !Facts.VoidResults.empty() &&
-        (!S.Read || llvm::any_of(S.Callees, [&](va_t Target) {
-          return Facts.VoidResults.contains(Target);
-        }));
-    Calls.push_back({std::move(S.Callees), std::move(S.SlotCallees),
-                     S.ThunkSlot, S.Read, CanRefine, CheckVoid, CheckResults});
-  }
-  std::vector<Summary>().swap(Summaries);
+  std::vector<PrintCalls> Calls(Count);
+  if (Registers.ArgumentsOnStack)
+    for (size_t I = 0; I < Count; ++I)
+      if (Summaries[I].FailedReturn == ReturnStackFailure::Displaced)
+        Facts.UnbalancedStack.insert(Entries[I]);
+  Summaries.eachRange([&](size_t Begin, size_t End) {
+    for (size_t I = Begin; I < End; ++I) {
+      Summary &S = Summaries[I];
+      const bool CanRefine =
+          S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
+      const bool CheckVoid =
+          CalledFunctions && CanRefine && !CannotInferVoid(Entries[I], S);
+      const bool CheckResults =
+          !Facts.VoidResults.empty() &&
+          (!S.Read || llvm::any_of(S.Callees, [&](va_t Target) {
+            return Facts.VoidResults.contains(Target);
+          }));
+      Calls[I] = {std::move(S.Callees),
+                  std::move(S.SlotCallees),
+                  S.ThunkSlot,
+                  S.Read,
+                  CanRefine,
+                  CheckVoid,
+                  CheckResults};
+    }
+    Summaries.release(Begin);
+  });
+  std::vector<size_t>().swap(SameName);
+  std::vector<uint64_t>().swap(Writes);
+  std::vector<uint8_t>().swap(Declared);
+  std::vector<uint8_t>().swap(SavesAll);
+  std::vector<uint8_t>().swap(Implied);
 
   // The second pass: the text.
   Facts.Later = nullptr;
@@ -4066,6 +4311,12 @@ llvm::Error run(const BinaryImage &Image,
   // again with that said, until every heading and every call agree.
   std::vector<ArgumentShape> Taken(Count);
   bool CallerDependent = false;
+  // Refinement changes register argument reads and result liveness, not
+  // stack widths, control flow or the evaluated operations of a listing
+  // with no summary. Keep one large such body through the barrier. Every
+  // round still analyzes its uses before the next facts are published.
+  std::atomic<size_t> DeferredBodyIndex{NoFunction};
+  std::unique_ptr<Worker> Saved;
   Todo.resize(Count);
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
@@ -4074,8 +4325,10 @@ llvm::Error run(const BinaryImage &Image,
     llvm::DenseSet<va_t> Needed;
     std::mutex NeededLock;
     Schedule([&](auto Claim, size_t Total) {
-      Worker W(Image, Listed, Owners, NoReturn, Fixups, Registers, Names,
-               NeverReturns, Budget, &Walks);
+      // Fixup access is thread-local. A retained body can be revisited
+      // by another thread after this task has joined.
+      ReadOnlyBytesScope Reads(Fixups);
+      std::unique_ptr<Worker> Local;
       // Grow one buffer per worker. Each finished text keeps just its
       // contents while the next function uses the same spare room.
       std::string Rendered;
@@ -4099,8 +4352,25 @@ llvm::Error run(const BinaryImage &Image,
         }
         std::string &Output = Page ? Page->Text : Text[I];
         // As every mention of the function spells it.
-        const std::string &Name = Names.Functions.find(Entries[I])->second;
-        if (!W.read(Entries[I], Facts,
+        const std::string &Name = *Names.Functions.find(Entries[I])->second;
+        const bool Reuse =
+            !First && DeferredBodyIndex.load(std::memory_order_relaxed) == I;
+        // Longest walks run first. Release their graph, statements and
+        // printer scratch before accumulating the rest of the output.
+        // A deferred listing owns its worker separately until rendering.
+        if (!Reuse && Local &&
+            Local->function().Instructions.size() >=
+                fast::limits::kRetainedListingInstructions) {
+          Local.reset();
+          std::string().swap(Rendered);
+        }
+        if (!Reuse && !Local)
+          Local = std::make_unique<Worker>(Image, Listed, Owners, NoReturn,
+                                           Registers, Names, NeverReturns,
+                                           Budget, &Walks);
+        Worker &W = Reuse ? *Saved : *Local;
+        if (!Reuse &&
+            !W.read(Entries[I], Facts,
                     Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
                     NotHeld[I].get())) {
           if (!Walk && W.function().Assembly) {
@@ -4140,17 +4410,29 @@ llvm::Error run(const BinaryImage &Image,
           // A listing can reach calls beyond a transfer at which
           // the summary stopped. Follow their argument refinements
           // without making this body a source of callee facts.
-          if (!Calls[I].Read) {
+          if (!Calls[I].Read && !Reuse) {
             W.listedCallees(Calls[I].Callees, Calls[I].SlotCallees);
             Calls[I].Listed = true;
           }
           const bool Emit = !CalledFunctions || Entries[I] == *Only;
-          if (Emit) {
+          bool Defer = Reuse;
+          if (First && !Only && !Calls[I].Read &&
+              W.function().Instructions.size() >=
+                  fast::limits::kLargeListingInstructions) {
+            size_t Empty = NoFunction;
+            if (DeferredBodyIndex.compare_exchange_strong(
+                    Empty, I, std::memory_order_relaxed)) {
+              Saved = std::move(Local);
+              Defer = true;
+            }
+          }
+          W.finishWalk();
+          W.analyzeReturns(Facts,
+                           Emit && Facts.VoidResults.contains(Entries[I]));
+          if (Emit && !Defer) {
             Rendered.clear();
-            W.print(Facts, Name, Rendered, Page, Maps ? &(*Maps)[I] : nullptr);
+            W.print(Name, Rendered, Page, Maps ? &(*Maps)[I] : nullptr);
             Output = Rendered;
-          } else {
-            W.analyzeReturns(Facts, false);
           }
           Taken[I] = W.takes();
           if (Calls[I].CheckResults)
@@ -4246,6 +4528,18 @@ llvm::Error run(const BinaryImage &Image,
                 return GrownSlots.contains(Slot);
               }));
     });
+  }
+
+  if (Saved) {
+    const size_t I = DeferredBodyIndex.load(std::memory_order_relaxed);
+    parallelForEach(1, [&](auto, size_t) {
+      ReadOnlyBytesScope Reads(Fixups);
+      FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
+      Saved->print(*Names.Functions.find(Entries[I])->second,
+                   Page ? Page->Text : Text[I], Page,
+                   Maps ? &(*Maps)[I] : nullptr);
+    });
+    Saved.reset();
   }
 
   std::string Heading;

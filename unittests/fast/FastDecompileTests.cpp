@@ -20,6 +20,8 @@
 #include "../../lib/fast/FastWalk.h"
 #include "FastTestImage.h"
 
+#include "neverd/Limits.h"
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
@@ -423,9 +425,9 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   }
 }
 
-TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
-  // INC and DEC are standalone instructions here. Only the second load
-  // repeats the first displacement without an outstanding relocation.
+TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
+  // INC and DEC are standalone instructions here. The third load shares
+  // its address computation but has a different displacement.
   constexpr uint8_t Code[] = {0x40, 0x8b, 0x45, 4,    0x48, 0xc3, 0x40, 0x8b,
                               0x45, 4,    0x48, 0xc3, 0x40, 0x8b, 0x45, 8,
                               0x48, 0xc3, 0x40, 0x8b, 0x45, 4,    0x48, 0xc3};
@@ -461,7 +463,7 @@ TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
     ASSERT_EQ(A.Instructions.size(), 4u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
     EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
-    EXPECT_EQ(A.Instructions[1].Template != 0, K == 1);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K != 0);
     for (size_t I = 0; I < A.Instructions.size(); ++I) {
       const auto &Insn = A.Instructions[I];
       const auto Actual = A.Ops[Insn];
@@ -471,6 +473,74 @@ TEST(FastDecompile, SharesOnlyExactUnrelocatedX86ScalarLifts) {
         EXPECT_EQ(A.Ops.expand(Insn, Actual[J]), Expected[J].expand());
     }
   }
+}
+
+TEST(FastDecompile, RelocationCursorCanSeekBackAcrossBothInventories) {
+  BinaryImage Image;
+  Image.CodeAddressRelocOperands[0x1004] = {};
+  Image.CodeAddressRelocOperands[0x100a] = {};
+  Image.DataAddressRelocOperands[0x1006] = {};
+  Image.DataAddressRelocOperands[0x100c] = {};
+  InstructionRelocationCursor Fields(Image);
+  for (va_t At : {0x1000, 0x1004, 0x1005, 0x100d, 0x100f, 0x1006, 0x1000,
+                  0x1009, 0x100c, 0x1002, 0x1005}) {
+    for (unsigned Size : {1, 2, 4, 5}) {
+      bool Expected = false;
+      for (va_t I = At; I < At + Size; ++I)
+        Expected |= Image.CodeAddressRelocOperands.count(I) ||
+                    Image.DataAddressRelocOperands.count(I);
+      EXPECT_EQ(Fields.hasAddressField(At, Size), Expected);
+    }
+  }
+}
+
+TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
+  const auto Compare = [](Arch A, bool Fixed, std::vector<uint8_t> Code) {
+    constexpr va_t Entry = 0x401000;
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Bits = A == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+    Image.Format = BinaryFormat::COFF;
+    Image.LoadsAtLinkAddress = Fixed;
+    Image.Base = 0x400000;
+    Image.Entry = Entry;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const va_t Entries[] = {Entry};
+    const ExecutableCodeOwnerIndex Owners(Image);
+    const libc::NoReturnTargetIndex NoReturn(Image);
+    fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    fast::X64Templates::Table Table;
+    Cached.shareTemplates(Table);
+    size_t Budget = Code.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    fast::ExploredFunction X, Y;
+    Cached.explore(Entry, X);
+    Plain.explore(Entry, Y);
+    ASSERT_TRUE(X.Refusal.empty()) << X.Refusal;
+    ASSERT_TRUE(Y.Refusal.empty()) << Y.Refusal;
+    ASSERT_EQ(X.Instructions.size(), 3u);
+    ASSERT_EQ(Y.Instructions.size(), X.Instructions.size());
+    EXPECT_EQ(X.Instructions[1].Template != 0, !Fixed);
+    for (size_t I = 0; I < X.Instructions.size(); ++I) {
+      const auto &Insn = X.Instructions[I];
+      auto Actual = X.Ops[Insn], Expected = Y.Ops[Y.Instructions[I]];
+      ASSERT_EQ(Actual.size(), Expected.size());
+      for (size_t J = 0; J < Actual.size(); ++J)
+        EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+    }
+  };
+  // A positive displacement followed by a negative one with a different PC.
+  Compare(
+      Arch::X64, false,
+      {0x48, 0x8b, 5, 4, 0, 0, 0, 0x48, 0x8b, 5, 0xf2, 0xff, 0xff, 0xff, 0xc3});
+  // Leave enough bytes at the second load for a complete lookup key.
+  Compare(Arch::X86, false, {0x8b, 0x41, 4, 0x8b, 0x41, 0xf0, 0xc3, 0xcc});
+  // In a fixed image 0x401000 is an address, even without a relocation.
+  Compare(Arch::X86, true,
+          {0x8b, 0x81, 4, 0, 0, 0, 0x8b, 0x81, 0, 0x10, 0x40, 0, 0xc3});
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
@@ -733,40 +803,48 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
   const llvm::DenseSet<va_t> NoReturnEntries = {Never};
-  fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
-  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
-  Cached.setAlsoNeverReturn(&NoReturnEntries);
-  Plain.setAlsoNeverReturn(&NoReturnEntries);
-  size_t Budget = Code.size();
-  Plain.setReadBudget(&Budget, nullptr);
-  fast::ExploredFunction A, B;
-  for (va_t At : Entries) {
-    SCOPED_TRACE(At);
-    Cached.explore(At, A);
-    Plain.explore(At, B);
-    ASSERT_EQ(A.Refusal, B.Refusal);
-    if (At >= Fixup) {
-      EXPECT_FALSE(A.Refusal.empty());
-      continue;
-    }
-    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
-    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    ASSERT_FALSE(A.Instructions.empty());
-    for (size_t I = 0; I < A.Instructions.size(); ++I) {
-      const auto &X = A.Instructions[I];
-      const auto &Y = B.Instructions[I];
-      EXPECT_EQ(X.Address, Y.Address);
-      EXPECT_EQ(X.Size, Y.Size);
-      EXPECT_EQ(X.Target, Y.Target);
-      EXPECT_EQ(X.Leaves, Y.Leaves);
-      EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
-      EXPECT_EQ(bool(X.CallNeverReturns), bool(Y.CallNeverReturns));
-      EXPECT_EQ(bool(X.LeavesFunction), bool(Y.LeavesFunction));
-      const auto Ops = A.Ops[X];
-      const auto Expected = B.Ops[Y];
-      ASSERT_EQ(Ops.size(), Expected.size());
-      for (size_t J = 0; J < Ops.size(); ++J)
-        EXPECT_EQ(Ops[J].expand(), Expected[J].expand());
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    fast::X64Templates::Table Table;
+    if (Shared)
+      Cached.shareTemplates(Table);
+    Cached.setAlsoNeverReturn(&NoReturnEntries);
+    Plain.setAlsoNeverReturn(&NoReturnEntries);
+    size_t Budget = Code.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    fast::ExploredFunction A, B;
+    for (va_t At : Entries) {
+      SCOPED_TRACE(At);
+      Cached.explore(At, A);
+      Plain.explore(At, B);
+      ASSERT_EQ(A.Refusal, B.Refusal);
+      if (At >= Fixup) {
+        EXPECT_FALSE(A.Refusal.empty());
+        continue;
+      }
+      ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+      ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+      ASSERT_FALSE(A.Instructions.empty());
+      if (Shared && At == Never)
+        EXPECT_NE(A.Instructions.front().Template, 0u);
+      for (size_t I = 0; I < A.Instructions.size(); ++I) {
+        const auto &X = A.Instructions[I];
+        const auto &Y = B.Instructions[I];
+        EXPECT_EQ(X.Address, Y.Address);
+        EXPECT_EQ(X.Size, Y.Size);
+        EXPECT_EQ(X.Target, Y.Target);
+        EXPECT_EQ(X.Leaves, Y.Leaves);
+        EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
+        EXPECT_EQ(bool(X.CallNeverReturns), bool(Y.CallNeverReturns));
+        EXPECT_EQ(bool(X.LeavesFunction), bool(Y.LeavesFunction));
+        const auto Ops = A.Ops[X];
+        const auto Expected = B.Ops[Y];
+        ASSERT_EQ(Ops.size(), Expected.size());
+        for (size_t J = 0; J < Ops.size(); ++J)
+          EXPECT_EQ(A.Ops.expand(X, Ops[J]), Expected[J].expand());
+      }
     }
   }
 }
@@ -1029,6 +1107,29 @@ constexpr uint8_t LandingCode[] = {
     0xc3,                         //   ret
 };
 } // namespace
+
+TEST(FastDecompile, MatchesInteriorFrameEntriesAndKeepsNestedLookup) {
+  auto Image = sysvCaller(LandingCode, "puts");
+  landsAt(Image, {0x400ff0, 0x401020, {{0x401006, 0x40100b}}, 0x40100d});
+  const auto Read = [&] {
+    return fasttest::decompile(
+        Image,
+        {{0x401050, "h"}, {0x401000, "f1"}, {0x401040, "g"}, {0x401020, "f2"}});
+  };
+  const auto Disjoint = Read();
+  EXPECT_NE(fasttest::functionText(Disjoint, "f1").find("eh_exception"),
+            std::string::npos)
+      << Disjoint;
+  EXPECT_EQ(fasttest::functionText(Disjoint, "f2").find("eh_exception"),
+            std::string::npos)
+      << Disjoint;
+  // The narrower frame contains the entry but has no landing pad.
+  landsAt(Image, {0x400ff8, 0x401010, {}, 0});
+  const auto Nested = Read();
+  EXPECT_EQ(fasttest::functionText(Nested, "f1").find("eh_exception"),
+            std::string::npos)
+      << Nested;
+}
 
 // A landing pad of a table of call sites starts with the exception object
 // and its selector in the integer result registers, and each register a
@@ -2396,6 +2497,19 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
             std::string::npos);
 }
 
+TEST(FastDecompile, ReaderKeepsNamesAfterTheInputListChanges) {
+  const auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  Listed.front().second = "nd_fixture_42";
+  fast::FastViewReader Reader(Image, Listed);
+  Listed.front().second = "nd_fixture_43";
+  auto Single = Reader.read(AddOne);
+  ASSERT_TRUE(bool(Single)) << llvm::toString(Single.takeError());
+  ASSERT_TRUE(Single->has_value());
+  EXPECT_NE((**Single).Text.find("nd_fixture_42"), std::string::npos);
+  EXPECT_EQ((**Single).Text.find("nd_fixture_43"), std::string::npos);
+}
+
 TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
   const auto Image = fixtureImage();
   const auto Listed = fixtureFunctions();
@@ -3019,7 +3133,8 @@ TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
   Insn.Leaves = fast::Transfer::Return;
 
   // Slots 0 and 64 must be distinct. The temporary between slots 2
-  // and 3 is also live. The first definition of slot 0 is dead.
+  // and 3 is also live. The dead definitions of slot 0 span more
+  // than one byte-sized skip. Its final definition must still run.
   const NdVar First = NdVar::tmp(TmpBase, 8);
   const NdVar Last = NdVar::tmp(TmpBase + 63 * TmpStride, 8);
   const NdVar Beyond = NdVar::tmp(TmpBase + 64 * TmpStride, 8);
@@ -3035,7 +3150,8 @@ TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
     Op.addInput(Right);
   };
   const NdVar One = NdVar::cst(1, 8);
-  Add(First, One, One);
+  for (unsigned I = 0; I <= UINT8_MAX; ++I)
+    Add(First, One, One);
   Add(First, One, NdVar::cst(2, 8));
   Add(Beyond, One, NdVar::cst(3, 8));
   Add(Between, One, NdVar::cst(4, 8));
@@ -3052,7 +3168,7 @@ TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
   fast::BlockEvaluator Evaluator(Registers, Values);
   std::string Why;
   ASSERT_TRUE(Evaluator.evaluate(Function, Graph, nullptr, Body, Why)) << Why;
-  EXPECT_EQ(Evaluator.seenOperations(), Ops.size() - 1);
+  EXPECT_EQ(Evaluator.seenOperations(), Ops.size() - (UINT8_MAX + 1));
   ASSERT_EQ(Body.Statements.size(), 1u);
   const auto Return = Body.operands(Body.Statements.front());
   ASSERT_FALSE(Return.empty());
@@ -3580,6 +3696,38 @@ TEST(FastDecompile, LeavesTheStackProtectorOutAndSaysSo) {
   EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, HandlesTheLastPartialRangeOfSummaries) {
+  // Fill enough complete ranges to dispatch workers, then leave a single
+  // function in the last one. Only that function takes an argument.
+  constexpr size_t Last =
+      fast::limits::kCallersPerPiece * limits::kMinParallelIRWorkItems;
+  std::vector<uint8_t> Bytes(Last, 0xc3);
+  Bytes.insert(Bytes.end(), std::begin(Code), std::begin(Code) + 4);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (size_t I = 0; I < Last; ++I)
+    Functions.emplace_back(Image.Entry + I, "copy_" + std::to_string(I));
+  Functions.emplace_back(Image.Entry + Last, "add_one");
+
+  fast::FastViewPages Pages;
+  ASSERT_FALSE(static_cast<bool>(Pages.read(Image, Functions)));
+  ASSERT_EQ(Pages.Output.Functions.size(), Functions.size());
+  for (size_t I = 0; I <= Last; ++I) {
+    const auto &Page = Pages.Output.Functions[I];
+    ASSERT_EQ(Page.Entry, Functions[I].first);
+    ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  }
+  EXPECT_NE(Pages.Output.Functions.back().Text.find("add_one(uint64_t rdi)"),
+            std::string::npos);
 }
 
 TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
@@ -4981,7 +5129,7 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   ASSERT_NE(First.Template, 0u);
   EXPECT_EQ(Last.Template, First.Template);
   ASSERT_EQ(A.Instructions[2].Template, First.Template);
-  ASSERT_GE(First.Count, fast::limits::kMinScalarLivenessOps);
+  ASSERT_EQ(First.Count, A.Ops[First].size());
   const auto Registers = fast::registerModel(Image);
   fast::FunctionGraph Graph;
   fast::ValueGraph Values;

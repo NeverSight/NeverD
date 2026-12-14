@@ -3088,8 +3088,8 @@ Double-click to go to the declaration.</source>
         <translation>Строка:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>Шестнадцатеричные байты (например, 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>Байты (hex):</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3650,8 +3650,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Адрес: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Граница выравнивания (отмеченный диапазон заканчивается на этой границе):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Выравнивание (байты):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3666,16 +3666,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Изменить указатель стека</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Объединить битовые флаги; сохранить неизвестные биты численно</translation>
+        <source>Combine bit flags</source>
+        <translation>Объединять битовые флаги</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Определения и статические значения относятся к состоянию до инструкции; использования начинаются после неё.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Число элементов (полный инициализированный диапазон, не более 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Число элементов:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3694,8 +3694,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Операнд перечисления</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Перечисление, объявленное в локальных типах:</translation>
+        <source>Enum name:</source>
+        <translation>Имя перечисления:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3710,16 +3710,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Инструкция: %1; SP до: %2; SP после: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>Целое число (десятичное или шестнадцатеричное с 0x; допустимы отрицательные):</translation>
+        <source>Integer:</source>
+        <translation>Целое число:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>Недопустимое смещение или ширина слота стека</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Имя локального типа (необязательно; его структура должна соответствовать размеру элемента):</translation>
+        <source>Local type (optional):</source>
+        <translation>Локальный тип (необязательно):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3798,8 +3798,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Переход по ссылке</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>Ссылка (neverd:// или ida://):</translation>
+        <source>Link:</source>
+        <translation>Ссылка:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4030,6 +4030,46 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>Инспектор объектов</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Всего байт</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>Отмеченный диапазон заканчивается на этой границе.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Укажите перечисление из раздела «Локальные типы». Неизвестные биты останутся числами.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>Весь диапазон должен быть инициализирован и не превышать %1. Размер типа должен совпадать с размером элемента.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>Размер массива превышает %1. Уменьшите размер или число элементов.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Найти</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>Только расположение панелей</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>Например, %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 или %2</translation>
     </message>
 </context>
 <context>
@@ -5449,8 +5489,8 @@ Target %1</source>
         <translation>&amp;Цвет</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>Размер (в байтах)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>Размеры кадра стека (байты)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5521,8 +5561,8 @@ Target %1</source>
         <translation>&amp;ОК</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
-        <translation>ПО УМОЛЧАНИЮ</translation>
+        <source>Default</source>
+        <translation>По умолчанию</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -10097,8 +10137,8 @@ Secondary SHA-256: %3
         <translation>Готово: %1 байт.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>Готово: %1 байт. Показаны первые %2; копирование и сохранение используют весь диапазон.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>Готово байт: %1. Показаны первые %2.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

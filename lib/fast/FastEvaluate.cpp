@@ -21,6 +21,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -338,8 +339,10 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
 bool BlockEvaluator::startsAnother(va_t Address) const {
   if (Address == Function->Entry || !isAddressKey(Address))
     return false;
-  return (FunctionEntries && FunctionEntries->count(Address)) ||
-         std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
+  return ImportSlots &&
+         (ImportSlots->Functions.count(Address) ||
+          std::binary_search(ImportSlots->ImportStubs.begin(),
+                             ImportSlots->ImportStubs.end(), Address));
 }
 
 void BlockEvaluator::noteRead(uint32_t Cell) {
@@ -1034,6 +1037,11 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
 }
 
 void BlockEvaluator::snapshotArguments(Statement &S) {
+  // Evaluation can resolve an indirect target the floating stack pass
+  // could not name. An opaque bank cannot supply that callee's ST0.
+  if (!Function->FloatingFailure.empty() && S.A == NoValue && !S.ThroughSlot &&
+      Facts && isAddressKey(S.Target) && Facts->StackInputs.contains(S.Target))
+    S.MissingStackInput = true;
   // The cells the convention passes arguments in, then the stack pointer,
   // above which the remaining arguments lie.
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
@@ -1295,19 +1303,24 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         return 0;
       return uint64_t(1) << (Delta / TmpStride);
     };
-    uint64_t LiveSlots = 0;
-    LiveTemps.clear();
-    const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
-    const size_t First = Function->Ops.offset(Insn);
     // Only the shared immutable lift has the same register and temporary
     // operands on every visit. Its live flags on exit must match as well.
     // A module save could also change Extra, which the memo does not store.
     Mark *Cached = nullptr;
-    if (Insn.Template && Ops.size() >= limits::kMinScalarLivenessOps &&
-        Registers.ModuleSave >= 64) {
-      Cached = &Marks[Insn.Template % limits::kScalarLivenessSlots];
+    if (Insn.Template && Registers.ModuleSave >= 64) {
+      // Different live flag sets at the same lift otherwise evict one
+      // another. Mix both into the index, then compare both in full.
+      constexpr size_t Slots = limits::kScalarLivenessSlots;
+      static_assert(Slots > 1 && llvm::has_single_bit(Slots));
+      const auto Flags = static_cast<uint32_t>(LiveFlags ^ (LiveFlags >> 32));
+      const uint32_t Hash = Insn.Template * 0x9e3779b9u ^ Flags * 0x85ebca77u;
+      Cached = &Marks[Hash >> (32 - llvm::countr_zero(Slots))];
       if (Cached->Template == Insn.Template && Cached->Out == LiveFlags) {
-        std::memcpy(Unseen.data() + First, Cached->Dead, Ops.size());
+        // The occurrence carries the count. A hit need not dereference
+        // the lift, or even locate its skip bytes if all outputs live.
+        if (Cached->Seen != Insn.Count)
+          std::memcpy(Unseen.data() + Function->Ops.offset(Insn), Cached->Dead,
+                      Insn.Count);
         SeenOperations += Cached->Seen;
         LiveFlags = Cached->In;
         Own |= Cached->Own;
@@ -1316,7 +1329,12 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       Cached->Template = Insn.Template;
       Cached->Out = LiveFlags;
     }
+    const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
+    const size_t First = Function->Ops.offset(Insn);
+    uint64_t LiveSlots = 0;
+    LiveTemps.clear();
     uint64_t LocalWrites = 0;
+    unsigned Dead = 0;
     const uint64_t Prior = SeenOperations;
     for (size_t K = Ops.size(); K-- > 0;) {
       const WalkOp &Op = Ops[K];
@@ -1347,9 +1365,13 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       if (Op.Opcode == NdOp::STORE && Registers.ModuleSave < 64)
         Extra |= uint64_t(1) << Registers.ModuleSave;
       if (!Seen && (isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD)) {
-        Unseen[First + K] = 1;
+        // Bypass a run of dead flag and temporary writes in one step.
+        // Long uncached lifts resume at the next run if the byte fills.
+        Dead = std::min<unsigned>(Dead + 1, UINT8_MAX);
+        Unseen[First + K] = static_cast<uint8_t>(Dead);
         continue;
       }
+      Dead = 0;
       ++SeenOperations;
       for (uint8_t J = 0; J < Op.NumInputs; ++J) {
         const NdVar &In = Op.Inputs[J];
@@ -1380,7 +1402,8 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       Cached->In = LiveFlags;
       Cached->Own = LocalWrites;
       Cached->Seen = static_cast<uint8_t>(SeenOperations - Prior);
-      std::memcpy(Cached->Dead, Unseen.data() + First, Ops.size());
+      if (Cached->Seen != Ops.size())
+        std::memcpy(Cached->Dead, Unseen.data() + First, Ops.size());
     }
   }
   RegisterWrites |= Own;
@@ -1445,6 +1468,107 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
   }
 }
 
+bool FunctionBody::hasIndependentEffect(const ValueGraph &Values) const {
+  return llvm::any_of(Statements, [&](const Statement &S) {
+    if (S.Kind != StatementKind::Store)
+      return S.Kind == StatementKind::Call;
+    if (S.Space || !Values.isStackRelative(S.A))
+      return true;
+    // Preserve explicitly prepared data on the stack. Saving an incoming
+    // register or moving a return address is not such a computation.
+    const ValueNode &Stored = Values.node(S.B);
+    return Stored.Kind == ValueKind::Constant ||
+           Stored.Kind == ValueKind::Operation ||
+           (Stored.Kind == ValueKind::Load &&
+            !Values.isStackRelative(Stored.A));
+  });
+}
+
+// At a runtime exit the flow keeps written registers live. Count only
+// a complete, unmodified constant from this block. Saving an input,
+// writing a subregister or inheriting a value proves nothing here.
+uint32_t BlockEvaluator::constantRegister() const {
+  for (uint32_t Cell : Registers.IntegerArguments) {
+    const CellState &S = Cells[Cell];
+    if (S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
+        S.V != NoValue && Values.isConstant(S.V) &&
+        Values.node(S.V).Size == Registers.cellBytes(Cell))
+      return Cell;
+  }
+  return UINT32_MAX;
+}
+
+void BlockEvaluator::recordConstantWriter() {
+  const uint32_t Cell = constantRegister();
+  if (Cell >= 64)
+    return;
+  // A register assignment has no statement of its own. Find the actual
+  // write while the lift is still available. The stop has no addressable
+  // bytes and must never become a navigation anchor.
+  const Block &B = Graph->Blocks[Current];
+  for (uint32_t I = Instruction - 1; I > B.First;) {
+    const auto &Insn = Function->Instructions[--I];
+    for (const WalkOp &Op : Function->Ops[Insn]) {
+      uint32_t First;
+      if (Op.Output.isReg() && Op.Output.Size &&
+          (outputCells(Registers, Op.Output, First) & (uint64_t(1) << Cell))) {
+        Body->BeforeCall = {Current, Cell, Insn.Address};
+        return;
+      }
+    }
+  }
+}
+
+// The listing may encounter a shared epilogue with a different incoming
+// frame. Stop that path at the actual near RET. Never turn it into a C
+// return or use it to infer a cleanup. A fragment can also unwind its
+// incoming frame without having established one in this entry.
+bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
+                                       Value Top) {
+  if (!AllowSymbolicStack || !FixedImage || FixedImage->Arch != Arch::X86 ||
+      FixedImage->Format != BinaryFormat::COFF ||
+      Insn.Leaves != Transfer::Return || Insn.FallsIntoEntry ||
+      (Insn.Size != 1 && Insn.Size != 3))
+    return false;
+  // A frame teardown such as LEAVE has popped one word from the
+  // incoming EBP. This proves the source of ESP, not the return address.
+  const auto UsesIncomingFrame = [&] {
+    const ValueNode &Add = Values.node(Top);
+    if (Add.Kind != ValueKind::Operation || Add.Opcode != NdOp::INT_ADD ||
+        Add.Size != Registers.AddressBytes ||
+        Values.asConstant(Add.B) != Registers.AddressBytes)
+      return false;
+    const ValueNode &Frame = Values.node(Add.A);
+    return Frame.Kind == ValueKind::Entry && Frame.B == Graph->Entry &&
+           Frame.A == Registers.FramePointer;
+  };
+  // ESP above the incoming address has already passed it. Below
+  // it, require an independent effect or register value beyond frame setup.
+  // Neither case applies to an unknown call cleanup.
+  const bool KeepDisplaced =
+      !Body->UnverifiedReturn && Values.isStack(Top) &&
+      (Values.stackOffset(Top) > 0 || constantRegister() != UINT32_MAX ||
+       Body->hasIndependentEffect(Values));
+  if (!KeepDisplaced && Insn.Address >= Function->Entry &&
+      !Function->OverlappingStreams && !UsesIncomingFrame() &&
+      !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
+        const Block &B = Graph->Blocks[Id];
+        const auto &Last = Function->Instructions[B.First + B.Count - 1];
+        return Last.Leaves == Transfer::ConditionalJump || B.CaseCount;
+      }))
+    return false;
+  const auto Bytes = unrelocatedBytes(*FixedImage, FixedRelocations,
+                                      Insn.Address, Insn.Size, true);
+  const uint64_t Encoding =
+      Insn.Size == 1 ? 0xc3 : 0xc2 | (uint64_t(Insn.Pops) << 8);
+  if (!Bytes || *Bytes != Encoding)
+    return false;
+  const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
+  Body->Statements[Id].Jump = JumpKind::Runtime;
+  Body->UnverifiedReturn = true;
+  return true;
+}
+
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   InstructionAt = Insn.Address;
@@ -1452,9 +1576,18 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
     if (Insn.Leaves == Transfer::Stop) {
       Body->Statements[Id].Jump = JumpKind::Runtime;
+      if (!Insn.Size && FixedImage && FixedImage->Arch == Arch::X86 &&
+          FixedImage->Format == BinaryFormat::COFF)
+        recordConstantWriter();
       return true;
     }
-    for (uint64_t Offset : Function->Gaps.find(Insn.Address)->second.Writes) {
+    const auto &Gap = Function->Gaps.find(Insn.Address)->second;
+    if (Gap.OpaqueFloating) {
+      Body->OpaqueFloating = true;
+      Body->Statements[Id].ChangesMemory = true;
+      memoryChanged(false);
+    }
+    for (uint64_t Offset : Gap.Writes) {
       uint32_t Cell;
       unsigned Within;
       if (!Registers.locate(Offset, Cell, Within) || Within)
@@ -1466,8 +1599,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
   const size_t First = Function->Ops.offset(Insn);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
-    if (Unseen[First + Index])
+    if (const uint8_t Skip = Unseen[First + Index]) {
+      Index += Skip - 1;
       continue;
+    }
     const WalkOp &Op = Ops[Index];
     if (isPure(Op.Opcode)) {
       if (Op.NumInputs > 3)
@@ -1475,9 +1610,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                     " at " + hex(Insn.Address) + " has " +
                     std::to_string(Op.NumInputs) + " inputs");
       Value In[3] = {NoValue, NoValue, NoValue};
-      for (uint8_t I = 0; I < Op.NumInputs; ++I)
-        if ((In[I] = read(Op.Inputs[I])) == NoValue)
+      if (Op.Bind == WalkOp::Binding::None) {
+        for (uint8_t I = 0; I < Op.NumInputs; ++I)
+          if ((In[I] = read(Op.Inputs[I])) == NoValue)
+            return false;
+      } else {
+        const bool PC = Op.Bind == WalkOp::Binding::NextPC;
+        if (!PC && (In[0] = read(Op.Inputs[0])) == NoValue)
           return false;
+        In[PC ? 0 : 1] = read(WalkOperations::boundInput(Insn, Op));
+      }
       if (Op.NumInputs == 2)
         level(Op, In[0], In[1]);
       if (!write(Op.Output, Values.operation(Op.Opcode, Op.Output.Size, In[0],
@@ -1699,6 +1841,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Insn.Leaves == Transfer::Jump && Insn.LeavesFunction) {
         const uint32_t Id = addStatement(StatementKind::TailCall, Insn.Address);
         Body->Statements[Id].Target = Insn.Target;
+        Body->Statements[Id].MissingStackInput =
+            Function->MissingStackInputs.contains(Insn.Address);
         snapshotArguments(Body->Statements[Id]);
         if (Registers.ListsStackArguments)
           listStackArguments(Id, /*Leaves=*/true);
@@ -1721,7 +1865,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       // left in the register it goes through, as a far call makes it.
       std::optional<va_t> Named;
       if (Op.Opcode == NdOp::CALL && Op.Inputs[0].isConst())
-        Named = Op.Inputs[0].Offset;
+        Named = Op.Bind == WalkOp::Binding::Target ? Insn.Target
+                                                   : Op.Inputs[0].Offset;
       else if (Destination != NoValue)
         if (const Value Target = jumpTarget(Values, Registers, Destination);
             Values.isConstant(Target) &&
@@ -1938,8 +2083,14 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         // After a call of unknown effect the return says what the calls
         // on the way to it took off.
         if (basedStack(Top) && Values.stackAfter(Top)) {
+          // No nonnegative cleanup can move a position above entry
+          // back down to it. Do not impose that impossible equation.
+          if (Values.stackOffset(Top) > 0 && keepMachineReturn(Insn, Top))
+            break;
           equate(Top, Values.stack(0, Registers.AddressBytes));
         } else if (!Values.isStack(Top) || Values.stackOffset(Top) != 0) {
+          if (keepMachineReturn(Insn, Top))
+            break;
           FailedReturn = Values.isStack(Top) ? ReturnStackFailure::Displaced
                                              : ReturnStackFailure::Unplaced;
           return fail("the stack pointer at the return at " +
@@ -2027,6 +2178,11 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (ConstantCell != UINT32_MAX)
       EntryFacts[ConstantCell] =
           Values.constant(ConstantBits, Registers.cellBytes(ConstantCell));
+  } else if (B.PredCount == 1 &&
+             Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated) {
+    SinglePred = Graph->Preds[B.FirstPred];
+    for (const CellValue &Fact : Body->facts(Body->Blocks[SinglePred]))
+      EntryFacts[Fact.Cell] = Fact.V;
   } else {
     Scratch.clear();
     bool First = true, Pending = false;
@@ -2045,14 +2201,21 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       // The stack pointer may come by two ways that differ only in what
       // calls of unknown effect took off: the ways meet, so it is one
       // address, which says something of those calls.
-      llvm::erase_if(Scratch, [&](const CellValue &Candidate) {
-        return llvm::none_of(Known, [&](const CellValue &Other) {
-          return Other.Cell == Candidate.Cell &&
-                 (Other.V == Candidate.V ||
-                  (Candidate.Cell == Registers.StackPointer &&
-                   sameButForUnknowns(Candidate.V, Other.V)));
-        });
-      });
+      // Both ranges are sorted by cell. Intersect them in a single pass,
+      // keeping the first predecessor's value for equal stack equations.
+      size_t Kept = 0, At = 0;
+      for (const CellValue &Candidate : Scratch) {
+        while (At < Known.size() && Known[At].Cell < Candidate.Cell)
+          ++At;
+        if (At == Known.size())
+          break;
+        if (Known[At].Cell == Candidate.Cell &&
+            (Known[At].V == Candidate.V ||
+             (Candidate.Cell == Registers.StackPointer &&
+              sameButForUnknowns(Candidate.V, Known[At].V))))
+          Scratch[Kept++] = Candidate;
+      }
+      Scratch.resize(Kept);
     }
     // The edges not evaluated yet close loops. Where the block dominates
     // their sources, every path to them passes it, and a cell that no block
@@ -2114,8 +2277,6 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       }
       EntryFacts[Fact.Cell] = Fact.V;
     }
-    if (B.PredCount == 1 && Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated)
-      SinglePred = Graph->Preds[B.FirstPred];
   }
   if (B.LandingPad && B.PredCount == 0) {
     // Where every call the pad covers kept one fact of a register, the pad
@@ -2139,13 +2300,19 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     enterFrame();
   Out.AssumedCount =
       static_cast<uint32_t>(Body->Assumed.size()) - Out.FirstAssumed;
-  Out.FirstKnown = static_cast<uint32_t>(Body->Known.size());
-  for (const auto &[Cell, V] : EntryFacts)
-    Body->Known.push_back({Cell, V});
-  std::sort(
-      Body->Known.begin() + Out.FirstKnown, Body->Known.end(),
-      [](const CellValue &L, const CellValue &R) { return L.Cell < R.Cell; });
-  Out.KnownCount = static_cast<uint32_t>(Body->Known.size()) - Out.FirstKnown;
+  // An exception entry may have acquired a frame pointer of its own.
+  if (SinglePred != NoBlock && !B.ExceptionEntry) {
+    const BlockBody &From = Body->Blocks[SinglePred];
+    Out.FirstKnown = From.FirstFact;
+    Out.KnownCount = From.FactCount;
+  } else {
+    Out.FirstKnown = static_cast<uint32_t>(Body->Facts.size());
+    Body->Facts.insert(Body->Facts.end(), EntryFacts.begin(), EntryFacts.end());
+    std::sort(
+        Body->Facts.begin() + Out.FirstKnown, Body->Facts.end(),
+        [](const CellValue &L, const CellValue &R) { return L.Cell < R.Cell; });
+    Out.KnownCount = static_cast<uint32_t>(Body->Facts.size()) - Out.FirstKnown;
+  }
   // Reads of the block's one predecessor's memory continue under its order.
   Order =
       SinglePred != NoBlock ? Body->Blocks[SinglePred].OrderOut : ++NextOrder;
@@ -2456,6 +2623,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   DroppedCells = 0;
   NothingLeft = false;
   FailedReturn = ReturnStackFailure::None;
+  UnbalancedCallAt = ConflictAt = InvalidVA;
   AllowSymbolicStack = Listing;
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
@@ -2523,9 +2691,11 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
       const auto Open = llvm::find_if(B.Unknowns, [&](const auto &Call) {
         return !TookOff.count(Call.At);
       });
-      Why = "what the call at " +
-            hex(Open != B.Unknowns.end() ? Open->At : B.Unknowns.front().At) +
-            " takes off the stack is not known";
+      const va_t At =
+          UnbalancedCallAt != InvalidVA
+              ? UnbalancedCallAt
+              : (Open != B.Unknowns.end() ? Open->At : B.Unknowns.front().At);
+      Why = "what the call at " + hex(At) + " takes off the stack is not known";
       return false;
     }
   }
@@ -2572,6 +2742,12 @@ bool BlockEvaluator::solveStackEffects(bool &Found) {
   // What each call took off, by number; negative while not known.
   std::vector<int64_t> Took(Calls.size() + 1, -1);
   const auto Contradicts = [&](const StackEquation &E) {
+    // A listing may stop before the first implicated call if another
+    // path is independent. Never reuse a value from a rejected equation.
+    if (AllowSymbolicStack && !E.Terms.empty()) {
+      const auto First = std::min_element(E.Terms.begin(), E.Terms.end());
+      ConflictAt = Calls[First->first - 1].At;
+    }
     std::string Where;
     for (const auto &Term : E.Terms)
       Where += (Where.empty() ? "" : ", ") + hex(Calls[Term.first - 1].At);
@@ -2665,8 +2841,10 @@ bool BlockEvaluator::listUnknownEffects() {
   for (const auto &Call : Body->Unknowns) {
     Statement &S = Body->Statements[Call.Statement];
     if (S.A == NoValue && !S.ThroughSlot && Facts &&
-        Facts->UnbalancedStack.contains(S.Target))
+        Facts->UnbalancedStack.contains(S.Target)) {
+      UnbalancedCallAt = Call.At;
       return false;
+    }
     S.PrintedCleanup = Statement::Cleanup::Symbolic;
   }
   return true;

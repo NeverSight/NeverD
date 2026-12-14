@@ -373,8 +373,11 @@ resizing the main window:
 - **Previous layout** swaps the current and previous arrangements. Opening
   another file, loading a desktop or resetting it clears this history.
 
-Use **Save layout as…** to keep a named arrangement across launches. Select
-its name to apply it. The check marks the last choice or save; dragging a pane
+Use **Save layout as…** to keep a named arrangement across launches. **Save**
+becomes available when the name contains more than spaces. **Rename layout**
+keeps the old name in view while you edit. Spaces at either end do not count
+as a change. Select a saved name to apply it.
+The check marks the last choice or save; dragging a pane
 does not update that saved copy. Save under the same name to replace it after
 confirmation. Renaming keeps the saved arrangement; deleting it leaves the
 visible panes alone. Layouts do not store a file, cursor or generated text.
@@ -1139,6 +1142,7 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 | N | Rename the name under the cursor, or the address: a function at its entry, data, a label in code |
 | P | Create a function at the address (**Edit → Functions** also deletes the current one) |
 | D / A / U | Make data (again for the next size) / a string / bytes of the item |
+| `*` / L / M | Make an array / mark alignment / display an operand as an enumeration |
 | T | Show the operand as a structure offset, the local types ranked by the code's accesses |
 | Y | Inspect or set a global object's type in the data listing or pseudocode; set a local, parameter or current function type, checked as you type |
 | C | Define native instructions from the selected byte through a basic block |
@@ -1165,6 +1169,13 @@ There is one comment command: **Enter comment...**. Both `;` and `/`
 open the same editor and edit the same saved comment; `:` has no binding.
 Menus show only the primary key `;` to keep the shortcut column compact.
 Tooltips, shortcut help and the command palette list both bindings.
+
+**Make array**, **Make alignment** and **Enum operand** show the current
+address as selectable text. In Make array, Tab moves from element size
+to count to the optional local type. **Total bytes** updates as you edit
+either number. Above 64 MiB, the dialog explains what to reduce and disables
+OK until the size fits again. The total measures the requested size, not
+whether the whole range is initialized or the named type matches.
 
 **Edit comment** shows the address the note belongs to, or the source line
 number when the note belongs to the source alone. The count below the editor
@@ -1201,9 +1212,25 @@ Return; **Reset** always takes a click.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
-focus frame. In Binary comparison the commands for a function pair appear
-once a comparison is available and wrap in groups as the pane narrows.
-Standalone buttons such as **Browse…** and **Close** keep a thin outline.
+focus frame. In Instruction inspector, **Copy** and **Copy JSON** also use
+this style. Only the main action has a solid blue fill.
+
+In a dark form, boxes you can type in are darker than the panel. A drop-down
+that only offers a choice is slightly lighter. The field with focus has a
+blue edge, even when the pointer moves to another field.
+
+In Binary comparison use the folder at the end of either path to choose
+a file. With the folder focused, Return opens the chooser rather than
+starting a comparison. Commands for a function pair appear once a
+comparison is available and wrap in groups as the pane narrows.
+Widen the window to show more of each function name and both instructions.
+Drag an instruction column edge to choose your own width. On a narrow screen,
+scroll the table horizontally to see the other side.
+
+In the version comparison graph, extra space goes to snapshot labels, branches
+and function names. Paging controls appear when a page is requested. They stay
+available for an empty result or a failed request so you can change the page
+size or retry.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
@@ -1214,6 +1241,13 @@ therefore has no key: IDA's Ctrl+O makes an operand an offset into the current
 segment. Deliberate differences are the unified comment command above and
 Ctrl+F: in a disassembly, pseudocode or IR window it finds text, where IDA's
 disassembly goes to the next error.
+
+In **Text**, **Sequence of bytes** and **Immediate** searches, the button
+reads **Search**. The last entry for each search stays separate. Examples
+beside the byte and integer labels show the input format without filling
+the field. **Jump to link** shows the accepted link schemes there and
+still offers a link from the clipboard. Clear the field to replace a value,
+or press Esc to cancel.
 
 **Search → Find in view** shows the pane it searches and its scope. In
 disassembly it searches the loaded lines, including visible addresses. In a
@@ -1282,10 +1316,13 @@ jumps participate in the usual Escape / Ctrl+Enter navigation history.
 **Edit → Export data** (Shift+E) exports the selected items in the text listing
 or selected Hex View bytes; without a selection it uses the current item.
 The dialog shows editable inclusive address bounds, hexadecimal text, a C string
-literal or C byte arrays, with Copy and Save actions. Raw bytes save directly
-to a binary file. Export reads the whole range at one project revision before
-enabling either action; unreadable bytes reject the export. A range is limited
-to 1 MiB and the preview to 4 KiB; copying and saving use the complete range.
+literal or C byte arrays. **Copy** is highlighted for text formats. For raw
+bytes, **Save as...** is highlighted instead and Copy is unavailable. Return
+in an address field triggers neither action. The status above the preview
+shows progress, the number of bytes ready or why the range cannot be read.
+Export reads the whole range at one project revision before enabling either
+action; unreadable bytes reject the export. A range is limited to 1 MiB and
+the preview to 4 KiB; copying and saving use the complete range.
 
 `scripts/compare_gui_with_ida.py --ida <installation>` checks the table against
 an IDA installation and reports, menu by menu, which of IDA's commands the
@@ -1845,8 +1882,9 @@ functions it calls, as the whole program's analysis does, and the dialog
 shows it checked for that caller. **Library func**, **Static
 func** and the color are notes the dialog and the command line keep;
 analysis does not read them, and the listing does not paint the color yet.
-The bounds come from analysis and cannot be changed here. Of the frame sizes
-NeverD shows the bytes x86's `ret imm` purges; the other sizes and the flags
+You can select and copy the bounds and any known frame sizes, but cannot
+edit them here. A dash means the size is unavailable, not zero. NeverD
+shows the bytes x86's `ret imm` purges; the other sizes and the flags
 **Far function**, **BP based frame**, **BP equals to SP**, **Fuzzy SP** and
 **Outlined code** describe IDA's frame model, which NeverD does not keep,
 and show disabled. The statements are kept in the function edits sidecar and
@@ -2394,6 +2432,10 @@ Filter by name, ID or path. If nothing matches, the previous details
 disappear and commands for that plugin are unavailable. Import remains
 available. Clear the filter to return to the last visible plugin, if it
 is still installed.
+
+Widen the manager to read the list and details side by side. Narrow it to
+put the details below the list. Text selected in the details remains selected
+as the layout changes.
 
 The details pane shows the version and ID beside the plugin name. Compare
 **Enabled on startup** with **Activation** to see whether the requested

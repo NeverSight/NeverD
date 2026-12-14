@@ -3076,8 +3076,8 @@ Double-click to go to the declaration.</source>
         <translation>文字列：</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>16 進バイト列（例：48 8B 05）：</translation>
+        <source>Hex bytes:</source>
+        <translation>16 進バイト列：</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3638,8 +3638,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>アドレス: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>アラインメント境界（マークする範囲はこの境界で終了）:</translation>
+        <source>Alignment (bytes):</source>
+        <translation>アラインメント（バイト）:</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3654,16 +3654,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>スタックポインターを変更</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>ビットフラグを組み合わせ、不明なビットは数値として保持</translation>
+        <source>Combine bit flags</source>
+        <translation>ビットフラグを組み合わせる</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>定義と静的値は命令実行前の状態、使用箇所は実行後からのものです。</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>要素数（初期化済みの範囲全体、最大 64 MiB）:</translation>
+        <source>Element count:</source>
+        <translation>要素数:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3682,8 +3682,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>列挙型オペランド</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>ローカル型で宣言された列挙型:</translation>
+        <source>Enum name:</source>
+        <translation>列挙型名:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3698,16 +3698,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>命令: %1、実行前の SP: %2、実行後の SP: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>整数（10 進数または 0x 付きの 16 進数、負数可）:</translation>
+        <source>Integer:</source>
+        <translation>整数：</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>スタックスロットのオフセットまたは幅が無効です</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>ローカル型名（任意、レイアウトは要素サイズと一致する必要があります）:</translation>
+        <source>Local type (optional):</source>
+        <translation>ローカル型（任意）:</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3786,8 +3786,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>リンクへジャンプ</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>リンク (neverd:// または ida://):</translation>
+        <source>Link:</source>
+        <translation>リンク：</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4018,6 +4018,46 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>オブジェクトインスペクター</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>合計バイト数</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>マークする範囲はこの境界で終わります。</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>「ローカル型」で宣言した列挙型を指定してください。未知のビットは数値のまま表示されます。</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>範囲全体が初期化済みで、%1 以下である必要があります。型を指定する場合は要素と同じサイズの型を選んでください。</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>配列が %1 を超えています。要素のサイズまたは数を減らしてください。</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>検索</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>ペインの配置のみ</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>例：%1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 または %2</translation>
     </message>
 </context>
 <context>
@@ -5433,8 +5473,8 @@ Target %1</source>
         <translation>色(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>サイズ（バイト単位）</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>フレームサイズ（バイト）</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5545,7 @@ Target %1</source>
         <translation>OK(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>既定</translation>
     </message>
     <message>
@@ -10023,8 +10063,8 @@ Secondary SHA-256: %3
         <translation>%1 バイトの準備ができました。</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1 バイトの準備ができました。プレビューは先頭 %2 バイトです。コピーと保存には範囲全体を使用します。</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1 バイトの準備ができました。先頭 %2 バイトをプレビューしています。</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

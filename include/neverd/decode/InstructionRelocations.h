@@ -19,16 +19,40 @@
 
 #include "neverd/decode/Decoder.h"
 
+#include <map>
 #include <optional>
 #include <vector>
 
 namespace neverd {
 
 struct BinaryImage;
+struct RelocatedAddressField;
 
 struct InstructionRelocations {
   std::vector<RelocatedAddressOperand> Addresses;
   std::vector<RelocatedScalarOperand> Scalars;
+};
+
+/// Walk a single immutable image. Nearby instructions usually need the
+/// same lower bound or its immediate successor. A jump in either direction
+/// can always seek again. Architecture-specific scalar fields are still
+/// selected on every read.
+class InstructionRelocationCursor {
+public:
+  explicit InstructionRelocationCursor(const BinaryImage &Image);
+  bool hasAddressField(va_t At, unsigned Size);
+  InstructionRelocations read(const DecodedInsn &DI);
+
+private:
+  struct Cursor {
+    using Fields = std::map<va_t, RelocatedAddressField>;
+    const Fields &All;
+    Fields::const_iterator Next;
+    va_t From = 0;
+    Fields::const_iterator seek(va_t At);
+  };
+  const BinaryImage &Img;
+  Cursor Data, Code;
 };
 
 /// The relocation fields inside \p DI, an instruction of \p Img.

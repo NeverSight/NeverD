@@ -3076,8 +3076,8 @@ Double-click to go to the declaration.</source>
         <translation>문자열:</translation>
     </message>
     <message>
-        <source>Hex bytes (e.g. 48 8B 05):</source>
-        <translation>16진수 바이트 (예: 48 8B 05):</translation>
+        <source>Hex bytes:</source>
+        <translation>16진수 바이트:</translation>
     </message>
     <message>
         <source>Search failed: %1 not found</source>
@@ -3638,8 +3638,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>주소: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>정렬 경계(표시된 범위는 이 경계에서 끝남):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>정렬 경계(바이트):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3654,16 +3654,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>스택 포인터 변경</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>비트 플래그를 조합하고 알 수 없는 비트는 숫자로 유지</translation>
+        <source>Combine bit flags</source>
+        <translation>비트 플래그 결합</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>정의와 정적 값은 명령어 실행 전을 기준으로 하며, 사용 위치는 실행 후부터 시작합니다.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>요소 수(전체 초기화된 범위, 최대 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>요소 수:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3682,8 +3682,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>열거형 피연산자</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>로컬 형식에 선언된 열거형:</translation>
+        <source>Enum name:</source>
+        <translation>열거형 이름:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3698,16 +3698,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>명령어: %1, 실행 전 SP: %2, 실행 후 SP: %3</translation>
     </message>
     <message>
-        <source>Integer (decimal or 0x hex; negative allowed):</source>
-        <translation>정수(10진수 또는 0x 16진수, 음수 허용):</translation>
+        <source>Integer:</source>
+        <translation>정수:</translation>
     </message>
     <message>
         <source>Invalid stack slot offset or width</source>
         <translation>잘못된 스택 슬롯 오프셋 또는 너비</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>로컬 형식 이름(선택 사항, 레이아웃이 요소 크기와 일치해야 함):</translation>
+        <source>Local type (optional):</source>
+        <translation>로컬 형식(선택 사항):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -3786,8 +3786,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>링크로 이동</translation>
     </message>
     <message>
-        <source>Link (neverd:// or ida://):</source>
-        <translation>링크 (neverd:// 또는 ida://):</translation>
+        <source>Link:</source>
+        <translation>링크:</translation>
     </message>
     <message>
         <source>Not a link to follow: %1</source>
@@ -4018,6 +4018,46 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>오브젝트 검사기</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>총 바이트 수</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>표시할 범위는 이 경계에서 끝납니다.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>로컬 형식에서 선언한 열거형을 입력하세요. 알 수 없는 비트는 숫자로 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>전체 범위가 초기화되어 있어야 하며 %1 이하여야 합니다. 형식 크기는 요소 크기와 일치해야 합니다.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>배열이 %1 한도를 초과합니다. 요소 크기나 개수를 줄이세요.</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>검색</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Pane arrangement only</source>
+        <translation>창 배치만 저장</translation>
+    </message>
+    <message>
+        <source>e.g. %1</source>
+        <translation>예: %1</translation>
+    </message>
+    <message>
+        <source>%1 or %2</source>
+        <translation>%1 또는 %2</translation>
     </message>
 </context>
 <context>
@@ -5433,8 +5473,8 @@ Target %1</source>
         <translation>색상(&amp;C)</translation>
     </message>
     <message>
-        <source>Enter size of (in bytes)</source>
-        <translation>크기 입력 (바이트 단위)</translation>
+        <source>Frame sizes (bytes)</source>
+        <translation>스택 프레임 크기(바이트)</translation>
     </message>
     <message>
         <source>Local &amp;variables area</source>
@@ -5505,7 +5545,7 @@ Target %1</source>
         <translation>확인(&amp;K)</translation>
     </message>
     <message>
-        <source>DEFAULT</source>
+        <source>Default</source>
         <translation>기본값</translation>
     </message>
     <message>
@@ -10023,8 +10063,8 @@ Secondary SHA-256: %3
         <translation>%1바이트 준비 완료.</translation>
     </message>
     <message>
-        <source>%1 bytes ready. Preview shows the first %2; copy and save use the complete range.</source>
-        <translation>%1바이트 준비 완료. 미리 보기에는 처음 %2바이트가 표시되며 복사 및 저장에는 전체 범위가 사용됩니다.</translation>
+        <source>%1 bytes ready. Preview shows the first %2.</source>
+        <translation>%1바이트가 준비되었습니다. 처음 %2바이트만 미리 표시합니다.</translation>
     </message>
     <message>
         <source>C byte array (decimal)</source>

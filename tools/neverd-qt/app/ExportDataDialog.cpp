@@ -11,6 +11,8 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "DialogReturnKey.h"
+#include "Icons.h"
 #include "Session.h"
 #include "Theme.h"
 
@@ -20,11 +22,14 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSizePolicy>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -38,38 +43,61 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
     : QDialog(parent), SessionRef(session) {
   setObjectName(QStringLiteral("exportDataDialog"));
   setWindowTitle(tr("Export data"));
+  setWindowIcon(icon(QStringLiteral("file_produce")));
   resize(::neverd::limits::gui_config::kExportDataDialogSize);
   setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(this);
   auto *form = new QFormLayout;
+  // Let a long translation take the next line rather than cutting off
+  // the file-only qualifier or squeezing an address down to a few digits.
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
   Start = new QLineEdit(hexAddress(first), this);
   Start->setObjectName(QStringLiteral("exportStart"));
   End = new QLineEdit(hexAddress(last), this);
   End->setObjectName(QStringLiteral("exportEnd"));
+  Start->setLayoutDirection(Qt::LeftToRight);
+  End->setLayoutDirection(Qt::LeftToRight);
   Format = new QComboBox(this);
   Format->setObjectName(QStringLiteral("exportFormat"));
   Format->addItems({tr("Hex string"), tr("Spaced hex string"),
                     tr("C string literal"), tr("C byte array (hex)"),
                     tr("C byte array (decimal)"), tr("Raw bytes (file only)")});
+  Start->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+  End->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+  Format->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   form->addRow(tr("Start address:"), Start);
   form->addRow(tr("End address (inclusive):"), End);
   form->addRow(tr("Format:"), Format);
   layout->addLayout(form);
+
+  auto *summary = new QHBoxLayout;
+  summary->setSpacing(
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
+  Status = new QLabel(this);
+  Status->setObjectName(QStringLiteral("exportStatus"));
+  Status->setTextFormat(Qt::PlainText);
+  Status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  Status->setWordWrap(true);
+  Status->setProperty("statusLine", true);
+  StatusIcon = new QLabel(this);
+  StatusIcon->setMinimumHeight(Status->fontMetrics().height());
+  summary->addWidget(StatusIcon, 0, Qt::AlignTop);
+  summary->addWidget(Status, 1);
+  layout->addLayout(summary);
   Preview = new QPlainTextEdit(this);
   Preview->setObjectName(QStringLiteral("exportPreview"));
   Preview->setReadOnly(true);
+  Preview->setLayoutDirection(Qt::LeftToRight);
   Preview->setFont(Theme::instance().codeFont());
   layout->addWidget(Preview, 1);
-  Status = new QLabel(this);
-  Status->setObjectName(QStringLiteral("exportStatus"));
-  Status->setWordWrap(true);
-  layout->addWidget(Status);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   Copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
   Copy->setObjectName(QStringLiteral("exportCopy"));
   Save = buttons->addButton(tr("Save as..."), QDialogButtonBox::ActionRole);
   Save->setObjectName(QStringLiteral("exportSave"));
   layout->addWidget(buttons);
+  leaveWithoutDefaultButton(*this);
+  showAsMainAction(*Copy);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(Copy, &QPushButton::clicked, this, [this] {
     if (Ready && Format->currentIndex() != Raw)
@@ -97,6 +125,12 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   scheduleRead();
 }
 
+void ExportDataDialog::setStatus(const QString &text, const QString &glyph) {
+  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+  StatusIcon->setPixmap(icon(glyph).pixmap(side, side));
+  Status->setText(text);
+}
+
 void ExportDataDialog::scheduleRead() {
   ++Serial;
   SessionRef.queries().unsubscribeOwner(this);
@@ -105,7 +139,7 @@ void ExportDataDialog::scheduleRead() {
   Copy->setEnabled(false);
   Save->setEnabled(false);
   Preview->clear();
-  Status->setText(tr("Reading bytes..."));
+  setStatus(tr("Reading bytes..."), QStringLiteral("refresh"));
   Debounce.start();
 }
 
@@ -115,7 +149,7 @@ void ExportDataDialog::fail(const QString &message) {
   Preview->clear();
   Copy->setEnabled(false);
   Save->setEnabled(false);
-  Status->setText(message);
+  setStatus(message, QStringLiteral("message_warning"));
 }
 
 void ExportDataDialog::readRange() {
@@ -212,19 +246,23 @@ QByteArray ExportDataDialog::formatted(const QByteArray &data) const {
 }
 
 void ExportDataDialog::updatePreview() {
+  // The format owns the accent, even while the range is being checked.
+  // Changing format must not clear a range error or enable either command.
+  const bool raw = Format->currentIndex() == Raw;
+  showAsMainAction(*Copy, !raw);
+  showAsMainAction(*Save, raw);
   if (!Ready)
     return;
-  const bool raw = Format->currentIndex() == Raw;
   const auto shown = Data.first(
       std::min(Data.size(), ::neverd::limits::gui::kExportDataPreviewBytes));
   Preview->setPlainText(
       QString::fromLatin1(raw ? shown.toHex(' ').toUpper() : formatted(shown)));
-  Status->setText(Data.size() > shown.size()
-                      ? tr("%1 bytes ready. Preview shows the first %2; copy "
-                           "and save use the complete range.")
-                            .arg(Data.size())
-                            .arg(shown.size())
-                      : tr("%1 bytes ready.").arg(Data.size()));
+  setStatus(Data.size() > shown.size()
+                ? tr("%1 bytes ready. Preview shows the first %2.")
+                      .arg(Data.size())
+                      .arg(shown.size())
+                : tr("%1 bytes ready.").arg(Data.size()),
+            QStringLiteral("bytes"));
   Copy->setEnabled(!raw);
   Save->setEnabled(true);
 }
@@ -237,10 +275,12 @@ bool ExportDataDialog::saveToFile(const QString &path) {
   const QByteArray output = formatted(Data);
   if (!file.open(QIODevice::WriteOnly) || file.write(output) != output.size() ||
       !file.commit()) {
-    Status->setText(tr("Could not save %1: %2").arg(path, file.errorString()));
+    setStatus(tr("Could not save %1: %2").arg(path, file.errorString()),
+              QStringLiteral("message_critical"));
     return false;
   }
-  Status->setText(tr("Saved %1 bytes to %2").arg(Data.size()).arg(path));
+  setStatus(tr("Saved %1 bytes to %2").arg(Data.size()).arg(path),
+            QStringLiteral("signatures"));
   return true;
 }
 } // namespace neverd::gui

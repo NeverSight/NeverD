@@ -18,13 +18,16 @@
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -1384,6 +1387,65 @@ private:
   }
 };
 
+/// A caller can pass the address of a local after initializing it. When
+/// the first push reserves that local, a later escape cannot observe the
+/// entry word. Require a straight-line prefix with no previous publication,
+/// reads, calls, registration frame or non-stack memory access.
+bool overwrittenBeforeExposure(const MedFunc &Func, const StackValues &Stack,
+                               int64_t Slot, size_t Push) {
+  constexpr int64_t Word = sizeof(uint32_t);
+  const MedBlock &Entry = Func.Blocks.front();
+  const auto &Ops = Entry.Ops;
+  if (Func.SkippedSSA || Func.AnalystStackFrame || Func.RegistrationStates ||
+      Func.ExceptionMetadata || Func.EntryKind != StackEntryKind::Call ||
+      !Entry.Preds.empty() || !Entry.Phis.empty() || Slot != -Word || !Push ||
+      Ops[Push].Addr != Func.Entry || Ops[Push].Inputs[1].Size != Word ||
+      Ops[Push].MemoryOrdering != NdMemoryOrdering::None ||
+      Ops[Push].MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const MedOp &Alloc = Ops[Push - 1];
+  if (Alloc.Dead || Alloc.Opcode != NdOp::INT_SUB || Alloc.NumInputs != 2 ||
+      Alloc.Output.Size != Word || Alloc.Inputs[0].Size != Word ||
+      Alloc.Addr != Func.Entry || Alloc.Output != Ops[Push].Inputs[0] ||
+      !Alloc.Inputs[1].isConst() || Alloc.Inputs[1].ConstVal != Word ||
+      Stack.find(Alloc.Inputs[0]) != 0)
+    return false;
+  for (size_t I = 0; I + 1 < Push; ++I)
+    if (Ops[I].Opcode != NdOp::COPY)
+      return false;
+  for (size_t I = Push + 1; I < Ops.size(); ++I) {
+    const MedOp &Op = Ops[I];
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+    case NdOp::SUBBYTES:
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+      // Do not treat a narrowed alias as the original stack address.
+      if (!Op.NumInputs || Op.Inputs[0].Size < Word || Op.Output.Size < Word)
+        return false;
+      continue;
+    case NdOp::STORE: {
+      if (Op.Dead || Op.NumInputs != 2 ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.Inputs[0].Size < Word || !Op.Inputs[1].isConst() ||
+          Op.Inputs[1].Size != Word)
+        return false;
+      const auto At = Stack.find(Op.Inputs[0]);
+      if (!At || *At > Slot || *At % Word)
+        return false;
+      if (*At == Slot)
+        return true;
+      break;
+    }
+    default:
+      return false;
+    }
+  }
+  return false;
+}
+
 /// Whether the word at \p Slot, written just before \p After in the entry
 /// block, is written again before anything reads it on every path.  A call
 /// could read it as its stack argument.
@@ -1457,9 +1519,141 @@ bool isReadElsewhere(const MedFunc &Func, const MedVar &LiveIn,
   return false;
 }
 
+/// The direct MSVC C++ frame reserves its SavedESP cell with PUSH ECX.
+/// The source continuation analysis has proved the stack the runtime
+/// resumes on. Check the two straight-line installation orders separately:
+/// neither exposes the reserved value to a call, an active try, or a read.
+/// This is a display proof only. Keep the physical frame untouched.
+bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image) {
+  if (!Func.AnalysisOnly || Func.SkippedSSA || Func.AnalystStackFrame ||
+      Func.EntryKind != StackEntryKind::Call || !Func.RegistrationStates ||
+      Func.RegistrationStates->AnalysisCxxContinuations.empty() ||
+      !Func.ExceptionMetadata || Image.Arch != Arch::X86 ||
+      Image.abiFormat() != BinaryFormat::COFF)
+    return false;
+  const auto &EH = *Func.ExceptionMetadata;
+  if (EH.Encoding != ExceptionEncoding::X86CxxFuncInfo ||
+      EH.ParseStatus != ExceptionParseStatus::Complete || !EH.Cxx ||
+      !EH.Cxx->hasValidStateGraph() || !EH.Registration ||
+      EH.CodeRange.Begin != Func.Entry || Func.Entry > UINT32_MAX ||
+      (EH.Personality != ExceptionPersonality::CxxFrameHandler3 &&
+       EH.Personality != ExceptionPersonality::CxxFrameHandlerX86) ||
+      EH.Registration->cxxRuntimeFrameOffset() != 0 ||
+      EH.Registration->RealignedFrame)
+    return false;
+  const auto &Chain = *EH.Registration;
+  auto &Entry = Func.Blocks.front();
+  if (Entry.StartAddr != Func.Entry || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty() || !Entry.Phis.empty() ||
+      Entry.Succs.size() != 1 ||
+      size_t(Entry.Succs.front()) >= Func.Blocks.size())
+    return false;
+  auto &Body = Func.Blocks[Entry.Succs.front()];
+  if (Body.Preds.size() != 1 || Body.Preds.front() != Entry.Id ||
+      !Body.ExceptionalPreds.empty() || !Body.Phis.empty() ||
+      Body.StartAddr != Entry.EndAddr)
+    return false;
+
+  va_t At = Func.Entry;
+  auto Take = [&](std::initializer_list<uint8_t> Expected) {
+    const auto *Bytes = Image.readVA(At, Expected.size());
+    if (!Bytes || !std::equal(Expected.begin(), Expected.end(), Bytes))
+      return false;
+    At += Expected.size();
+    return true;
+  };
+  // PUSH EBP; MOV EBP,ESP; PUSH -1; PUSH handler; PUSH FS:[0] via EAX.
+  if (!Take({0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68}))
+    return false;
+  const auto *Handler = Image.readVA(At, sizeof(uint32_t));
+  if (!Handler || llvm::support::endian::read32le(Handler) != Chain.HandlerVA)
+    return false;
+  At += sizeof(uint32_t);
+  if (!Take({0x64, 0xa1, 0, 0, 0, 0, 0x50}))
+    return false;
+  const bool InstallFirst = Chain.ChainInstallVA == At;
+  if (InstallFirst &&
+      (!Take({0x64, 0x89, 0x25, 0, 0, 0, 0}) || Body.StartAddr != At))
+    return false;
+  const va_t Push = At;
+  if (!Take({0x51, 0x83, 0xec}))
+    return false;
+  const auto *Allocation = Image.readVA(At++, 1);
+  if (!Allocation || int8_t(*Allocation) < int(sizeof(uint32_t)))
+    return false;
+  // Some GS frames place an extra copy of the cookie in a local
+  // before saving EBX, ESI and EDI. All three registers follow the
+  // allocation immediately in the other two layouts.
+  const bool SavedFirst = Take({0x53, 0x56, 0x57});
+  if (!InstallFirst) {
+    // The one load between the reservation and its overwrite must
+    // address the image, never the pending stack cell.
+    if (!Take({0xa1}))
+      return false;
+    const auto *Cookie = Image.readVA(At, sizeof(uint32_t));
+    if (!Cookie || !Image.readVA(llvm::support::endian::read32le(Cookie),
+                                 sizeof(uint32_t)))
+      return false;
+    At += sizeof(uint32_t);
+    if (!Take({0x33, 0xc5}) || (!SavedFirst && !Take({0x89, 0x45, 0xec})))
+      return false;
+  }
+  if (!SavedFirst && (InstallFirst || !Take({0x53, 0x56, 0x57})))
+    return false;
+  if (!InstallFirst &&
+      (!Take({0x50, 0x8d, 0x45, 0xf4}) || Chain.ChainInstallVA != At ||
+       !Take({0x64, 0xa3, 0, 0, 0, 0}) || Body.StartAddr != At))
+    return false;
+  const va_t Save = At;
+  if (!Take({0x89, 0x65, 0xf0}) || At > Body.EndAddr || At > EH.CodeRange.End)
+    return false;
+  constexpr int32_t Word = sizeof(uint32_t);
+  const int32_t Slot = *Chain.RegistrationOffset - Word;
+  const int32_t Saved = Slot - *Allocation - (InstallFirst ? 3 : 4) * Word;
+  // Nested catch returns restore their own stack. Require an independent
+  // parent continuation and agreement on every such return.
+  bool Parent = false;
+  for (const auto &C : Func.RegistrationStates->AnalysisCxxContinuations) {
+    if (C.SavedCallbackVA)
+      continue;
+    if (C.SavedStackOffset != Saved)
+      return false;
+    Parent = true;
+  }
+  if (!Parent)
+    return false;
+  // The two stores must still agree in SSA. Coordinates in StackValues
+  // include the word that saved EBP before establishing the frame.
+  StackValues Stack(Func);
+  auto &Ops = (InstallFirst ? Body : Entry).Ops;
+  auto It = llvm::find_if(Ops, [&](const auto &Op) {
+    return Op.Addr == Push && Op.Opcode == NdOp::STORE;
+  });
+  auto Store = llvm::find_if(Body.Ops, [&](const auto &Op) {
+    return Op.Addr == Save && Op.Opcode == NdOp::STORE;
+  });
+  const auto AtSlot = [&](const MedOp &Op) {
+    return !Op.Dead && Op.NumInputs == 2 && Op.Inputs[1].Size == Word &&
+           Op.MemoryOrdering == NdMemoryOrdering::None &&
+           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Stack.find(Op.Inputs[0]) == Slot - Word;
+  };
+  if (It == Ops.end() || Store == Body.Ops.end() || !AtSlot(*It) ||
+      !AtSlot(*Store) || It->Inputs[1].Kind != MedVar::Reg ||
+      It->Inputs[0].Kind != MedVar::Reg ||
+      It->Inputs[0].RegOff != x86reg::RSP ||
+      It->Inputs[1].RegOff != x86reg::RCX || It->Inputs[1].SSAVer != 0 ||
+      Store->Inputs[1].Kind != MedVar::Reg ||
+      Store->Inputs[1].RegOff != x86reg::RSP ||
+      Stack.find(Store->Inputs[1]) != Saved - Word)
+    return false;
+  Ops.erase(It);
+  return true;
+}
+
 } // namespace
 
-void dropReservingPushes(MedFunc &Func) {
+void dropReservingPushes(MedFunc &Func, const BinaryImage *Image) {
   if (Func.Blocks.empty())
     return;
   MedBlock &Entry = Func.Blocks.front();
@@ -1492,6 +1686,8 @@ void dropReservingPushes(MedFunc &Func) {
   std::optional<StackValues> Stack;
   llvm::SmallVector<size_t, 2> Dropped;
   llvm::SmallVector<uint64_t, 2> Registers;
+  if (Image && dropCxxStackReservation(Func, *Image))
+    Registers.push_back(x86reg::RCX);
   for (size_t I = 0; I < Entry.Ops.size(); ++I) {
     const MedOp &Op = Entry.Ops[I];
     // An authenticated returning entry probe precedes the prologue.
@@ -1513,7 +1709,9 @@ void dropReservingPushes(MedFunc &Func) {
     if (!Stack)
       Stack.emplace(Func);
     const auto Slot = Stack->find(Op.Inputs[0]);
-    if (!Slot || Stack->mayEscapeTo(*Slot) ||
+    if (!Slot ||
+        (Stack->mayEscapeTo(*Slot) &&
+         !overwrittenBeforeExposure(Func, *Stack, *Slot, I)) ||
         !wordIsWrittenBeforeRead(Func, *Stack, *Slot, I + 1))
       continue;
     Dropped.push_back(I);

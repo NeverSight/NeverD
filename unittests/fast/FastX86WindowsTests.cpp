@@ -26,10 +26,12 @@
 #include "FastTestImage.h"
 
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/fast/Limits.h"
 #include "neverd/loader/ExceptionFunction.h"
 #include "neverd/loader/LanguageEHRegistration.h"
 #include "neverd/types/HeaderLibrary.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -464,6 +466,397 @@ BinaryImage stackFixture(const std::vector<uint8_t> &Bytes) {
   return Image;
 }
 
+TEST(FastX86Windows, SeparatesSeveralStartsInsideOneImmediate) {
+  // JZ enters the literal as XOR EAX,EAX / INC EAX / INC EAX.
+  // The MOV path and the short instructions converge at RET.
+  const auto Image =
+      stackFixture({0x85, 0xc9, 0x74, 1, 0xb8, 0x31, 0xc0, 0x40, 0x40, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_35"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &F = View.Functions.front();
+  EXPECT_TRUE(F.LeftOut.empty()) << F.LeftOut;
+  EXPECT_NE(F.Text.find("Overlapping instruction streams"), std::string::npos)
+      << F.Text;
+  EXPECT_NE(F.Text.find("if ("), std::string::npos) << F.Text;
+  std::vector<va_t> Locations;
+  for (auto [At, Row] : F.Instructions)
+    Locations.push_back(At - Text);
+  EXPECT_EQ(Locations, (std::vector<va_t>{0, 2, 4, 5, 7, 8, 9}));
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("overlap"), std::string::npos) << Walk;
+}
+
+TEST(FastX86Windows, StopsOnlyAtAnUnprovedSharedContinuation) {
+  // TEST / JZ into the next body's interior. The local path returns 7.
+  // FXCH ST(1) in the shared suffix needs an unavailable second value.
+  std::vector<uint8_t> Code{0x85, 0xc9, 0x74, 7,    0xb8, 7,    0,
+                            0,    0,    0xc3, 0xc3, 0xd9, 0xc9, 0xc3};
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_46"}, {Text + 10, "nd_fixture_47"}};
+  const auto Image = stackFixture(Code);
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &F = View.Functions.front();
+  EXPECT_TRUE(F.LeftOut.empty()) << F.LeftOut;
+  EXPECT_NE(F.Text.find("shared continuation at 0x40100B"), std::string::npos)
+      << F.Text;
+  EXPECT_NE(F.Text.find("x87 register stack"), std::string::npos) << F.Text;
+  EXPECT_NE(F.Text.find("return 7;"), std::string::npos) << F.Text;
+  EXPECT_EQ(F.Instructions.size(), 4u);
+  EXPECT_EQ(View.Functions.back().Text.find("shared continuation"),
+            std::string::npos);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("x87 register stack"), std::string::npos) << Walk;
+  // A valid shared suffix still participates in the original full walk.
+  Code[11] = 0x31;
+  Code[12] = 0xc0;
+  const auto Full = fasttest::decompile(stackFixture(Code), Entries);
+  EXPECT_EQ(Full.find("shared continuation"), std::string::npos) << Full;
+  EXPECT_NE(Full.find("0 left out"), std::string::npos) << Full;
+}
+
+TEST(FastX86Windows, AnchorsAnOpenContinuationAtTheActualJump) {
+  // JMP past a separate RET into a suffix with an invalid floating input.
+  const auto Image = stackFixture({0xeb, 1, 0xc3, 0xd9, 0xc9, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_48"}, {Text + 2, "nd_fixture_49"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &F = View.Functions.front();
+  ASSERT_TRUE(F.LeftOut.empty()) << F.LeftOut;
+  EXPECT_NE(F.Text.find("goto *0x401003;"), std::string::npos) << F.Text;
+  ASSERT_EQ(F.Instructions.size(), 1u);
+  ASSERT_EQ(F.Lines.size(), 1u);
+  EXPECT_EQ(F.Instructions.front().first, Text);
+  EXPECT_EQ(F.Lines.front().second, Text);
+  EXPECT_EQ(F.Instructions.front().second, F.Lines.front().first);
+}
+
+TEST(FastX86Windows, KeepsTheUnverifiedReturnOnlyOnItsOwnPath) {
+  // One arm returns seven. The other pushes a register before RET 8.
+  auto Image = stackFixture(
+      {0x85, 0xc9, 0x74, 6, 0xb8, 7, 0, 0, 0, 0xc3, 0x50, 0xc2, 8, 0});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_36"}};
+  const auto Output = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Output.find("Partial listings: 1"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("return 7;"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("__asm__(\"ret 8\"); // Incomplete path"),
+            std::string::npos)
+      << Output;
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("stack pointer at the return"), std::string::npos)
+      << Walk;
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  EXPECT_TRUE(leftOut(fasttest::decompile(Image, Entries), "nd_fixture_36"));
+}
+
+TEST(FastX86Windows,
+     ListsAnEpilogueUsingTheIncomingFrameWithoutInferringCleanup) {
+  // MOV ESP, EBP / POP EBP / RET 8 and its LEAVE / RET counterpart.
+  const auto Image =
+      stackFixture({0x8b, 0xe5, 0x5d, 0xc2, 8, 0, 0xc9, 0xc3, 0x8b, 0xe1, 0x5d,
+                    0xc3, 0x55, 0x8b, 0xec, 0xc9, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_50"},
+      {Text + 6, "nd_fixture_51"},
+      {Text + 8, "nd_fixture_52"},
+      {Text + 12, "nd_fixture_53"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 4u);
+  for (unsigned I : {0u, 1u}) {
+    const auto &Page = View.Functions[I];
+    ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+    EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos);
+    EXPECT_NE(Page.Text.find(I ? "__asm__(\"ret\")" : "__asm__(\"ret 8\")"),
+              std::string::npos)
+        << Page.Text;
+    ASSERT_EQ(Page.Instructions.size(), I ? 2u : 3u);
+    EXPECT_EQ(Page.Instructions.back().first, Text + (I ? 7 : 3));
+  }
+  EXPECT_FALSE(View.Functions[2].LeftOut.empty());
+  EXPECT_TRUE(View.Functions[3].LeftOut.empty());
+  EXPECT_EQ(View.Functions[3].Text.find("Partial listing."), std::string::npos);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("stack pointer at the return at 0x401003"),
+            std::string::npos)
+      << Walk;
+}
+
+TEST(FastX86Windows, KeepsTheOtherArmWhenTheLocalFloatingStackIsEmpty) {
+  // TEST / JZ. Only the taken block tries to read the absent ST(1).
+  const auto Image = stackFixture({0x85, 0xc9, 0x74, 6, 0xb8, 7, 0, 0, 0, 0xc3,
+                                   0xd9, 0xc9, 0xc3, 0xd9, 0xc9, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_54"}, {Text + 13, "nd_fixture_55"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions[0];
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos);
+  EXPECT_NE(Page.Text.find("x87 register stack"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("return 7;"), std::string::npos) << Page.Text;
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 9);
+  EXPECT_FALSE(View.Functions[1].LeftOut.empty());
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("X 401000"), std::string::npos) << Walk;
+}
+
+TEST(FastX86Windows, StopsBeforeABlockedCallOnOneArmAndRejectsAnEmptyListing) {
+  // The direct callee pushes a register before returning. Only the
+  // fallthrough arm has a provable way back to the caller.
+  const auto Image = stackFixture(
+      {0x55, 0x8b, 0xec, 0x85, 0xc0, 0x74, 7, 0xb8, 7,    0,    0,   0,
+       0xc9, 0xc3, 0xe8, 2,    0,    0,    0, 0xc9, 0xc3, 0x50, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_56"}, {Text + 21, "nd_fixture_57"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos);
+  EXPECT_NE(Page.Text.find(
+                "what the call at 0x40100E takes off the stack is not known"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("return 7;"), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 7u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 13);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+  // A jump to an unreadable floating operand has no independent exit.
+  const auto Straight = stackFixture({0xeb, 1, 0x90, 0xd9, 0xc9, 0xc3});
+  EXPECT_TRUE(leftOut(fasttest::decompile(Straight, {{Text, "nd_fixture_58"}}),
+                      "nd_fixture_58"));
+}
+
+TEST(FastX86Windows, StopsAtIncompatibleFloatingDepthsOnlyWhenAnotherArmExits) {
+  // One path returns seven. Two others reach the same RET with zero
+  // and one floating values respectively.
+  const auto Image = stackFixture({0x85, 0xc9, 0x74, 6, 0xb8, 7, 0, 0, 0, 0xc3,
+                                   0x85, 0xc0, 0x74, 2, 0xd9, 0xe8, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_59"}};
+  const auto Output = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Output.find("Partial listings: 1"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("return 7;"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("where paths meet at 0x401010"), std::string::npos)
+      << Output;
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("where paths meet"), std::string::npos) << Walk;
+}
+
+TEST(FastX86Windows, KeepsIntegerWorkAcrossAnUnprovedFloatingCall) {
+  // FLD1 / CALL EDX / MOV EAX,7 / RET. The transfer need not consume ST0.
+  const auto Image =
+      stackFixture({0xd9, 0xe8, 0xff, 0xd2, 0xb8, 7, 0, 0, 0, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_60"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("x87 stack holds 1 value"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("__asm__(\".byte 0xD9, 0xE8\")"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("return 7;"), std::string::npos) << Page.Text;
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions.front().first, Text);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 9);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("x87 stack holds 1 value"), std::string::npos) << Walk;
+}
+
+TEST(FastX86Windows, ResolvedRegisterCallCannotReadAnUnplacedTop) {
+  // Only evaluation resolves the destination in EDX. The target consumes
+  // ST0, but the caller has already lost its floating register numbering.
+  const auto Image =
+      stackFixture({0xd9, 0xe8, 0xba, 0x0a, 0x10, 0x40, 0, 0xff, 0xd2, 0xc3,
+                    0x50, 0xdb, 0x1c, 0x24, 0x58, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_67"}, {Text + 10, "nd_fixture_68"}});
+  const auto Caller = functionText(Out, "nd_fixture_67");
+  EXPECT_NE(Caller.find("nd_fixture_68(__unknown_st0()"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Caller.find("nd_fixture_68(st0"), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, FloatingStoreInvalidatesThePreviousFrameWord) {
+  // PUSH 7 / FSTP [ESP] / FSTP [ESP] / POP EAX / RET. The second
+  // pop cannot read a second incoming floating argument.
+  const auto Image =
+      stackFixture({0x6a, 7, 0xd9, 0x1c, 0x24, 0xd9, 0x1c, 0x24, 0x58, 0xc3});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_61"}});
+  EXPECT_FALSE(leftOut(Out, "nd_fixture_61")) << Out;
+  EXPECT_NE(Out.find("__asm__(\".byte 0xD9, 0x1C, 0x24\")"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("return 7;"), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, KeepsAReturnPastTheIncomingAddressAsMachineCode) {
+  // POP ECX / MOV EAX,7 / RET 4. The word above the entry does not
+  // prove a return to the caller or an argument cleanup.
+  const auto Image = stackFixture({0x59, 0xb8, 7, 0, 0, 0, 0xc2, 4, 0});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_62"}});
+  EXPECT_FALSE(leftOut(Out, "nd_fixture_62")) << Out;
+  EXPECT_NE(Out.find("__asm__(\"ret 4\")"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("Stack pointer at RET"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("return 7;"), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, KeepsTheStoreBeforeACallWithNoProvedContinuation) {
+  // MOV [ECX],7 / PUSH EBP / MOV EBP,ESP / CALL / LEAVE / RET.
+  // The callee pushes a register and returns through that word.
+  const auto Image = stackFixture({0xc7, 1, 7, 0, 0, 0, 0x55, 0x89, 0xe5, 0xe8,
+                                   2, 0, 0, 0, 0xc9, 0xc3, 0x50, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_63"}, {Text + 16, "nd_fixture_64"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find(" = 7;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("takes off the stack is not known"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_EQ(Page.Text.find("nd_fixture_64("), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 3u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 7);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
+TEST(FastX86Windows, ConflictingCleanupDoesNotEraseAnIndependentReturn) {
+  // TEST / JZ. One arm returns seven. On the other, an unknown call
+  // would have to pop two bytes to balance a four-byte stack word.
+  const auto Image = stackFixture({0x85, 0xc9, 0x74, 6, 0xb8, 7, 0, 0, 0, 0xc3,
+                                   0x50, 0xff, 0xd2, 0x83, 0xc4, 2, 0xc3});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_65"}});
+  EXPECT_FALSE(leftOut(Out, "nd_fixture_65")) << Out;
+  EXPECT_NE(Out.find("return 7;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("take off the stack does not"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, FindsTheIncomingFloatingValueUnderALocalPush) {
+  // PUSH EAX / FLD1 / FADDP ST1,ST0 / FISTP [ESP] / POP EAX / RET.
+  // Exactly one incoming value makes every read and the exit balance.
+  const auto Image = stackFixture(
+      {0x50, 0xd9, 0xe8, 0xde, 0xc1, 0xdb, 0x1c, 0x24, 0x58, 0xc3});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_66"}});
+  EXPECT_FALSE(leftOut(Out, "nd_fixture_66")) << Out;
+  EXPECT_NE(Out.find("long double st0"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("Partial listing."), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, ExposesAComputedRegisterBeforeADisplacedReturn) {
+  // PUSH ECX / MOV EAX,7 / RET. The machine transfers through the
+  // pushed value. The assignment is visible without claiming a C return.
+  const auto Image = stackFixture({0x51, 0xb8, 7, 0, 0, 0, 0xc3, 0x51, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_69"}, {Text + 7, "nd_fixture_70"}});
+  const auto Computed = functionText(Out, "nd_fixture_69");
+  EXPECT_NE(Computed.find("eax = 7;"), std::string::npos) << Out;
+  EXPECT_NE(Computed.find("__asm__(\"ret\")"), std::string::npos) << Out;
+  EXPECT_EQ(Computed.find("return 7;"), std::string::npos) << Out;
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_70")) << Out;
+}
+
+TEST(FastX86Windows, KeepsARegisterWriteBeforeAnUnbalancedCall) {
+  // PUSH EBP / MOV EBP,ESP / MOV EAX,7 / CALL / LEAVE / RET.
+  // The callee returns through an unplaced word. Only the prefix is live.
+  const auto Image = stackFixture({0x55, 0x89, 0xe5, 0xb8, 7, 0, 0, 0, 0xe8, 2,
+                                   0, 0, 0, 0xc9, 0xc3, 0x51, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_71"}, {Text + 15, "nd_fixture_72"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("eax = 7;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("takes off the stack is not known"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_EQ(Page.Text.find("nd_fixture_72("), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 3u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 3);
+  EXPECT_TRUE(llvm::any_of(
+      Page.Lines, [](const auto &Line) { return Line.second == Text + 3; }));
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
+TEST(FastX86Windows, PartialOrOverwrittenRegistersCannotJustifyACut) {
+  // MOV AL,7 and MOV EAX,7 / MOV EAX,ECX leave no known whole
+  // register at the call. Both cleanups would have to be negative.
+  const auto Image =
+      stackFixture({0xb0, 7, 0xff, 0xd1, 0x83, 0xc4, 2,    0xc3, 0xb8, 7,   0,
+                    0,    0, 0x89, 0xc8, 0xff, 0xd1, 0x83, 0xc4, 2,    0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_74"}, {Text + 8, "nd_fixture_75"}});
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_74")) << Out;
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_75")) << Out;
+}
+
+TEST(FastX86Windows, StopsBeforeAContradictionWithAPreparedRegister) {
+  // MOV EDX,7 / CALL ECX / ADD ESP,2 / RET. The assignment is
+  // independent of the impossible cleanup. No C call may be inferred.
+  const auto Image =
+      stackFixture({0xba, 7, 0, 0, 0, 0xff, 0xd1, 0x83, 0xc4, 2, 0xc3});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_73"}});
+  EXPECT_FALSE(leftOut(Out, "nd_fixture_73")) << Out;
+  EXPECT_NE(Out.find("edx = 7;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("take off the stack does not"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, RendersALargeListingOnceWithAllInstructionStarts) {
+  std::vector<uint8_t> Code(fast::limits::kLargeListingInstructions, 0x90);
+  Code.insert(Code.end(), {0x85, 0xc9, 0x74, 2, 0x50, 0xc3, 0xc3});
+  const auto Image = stackFixture(Code);
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image, {{Text, "nd_fixture_37"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &F = View.Functions.front();
+  ASSERT_TRUE(F.LeftOut.empty()) << F.LeftOut;
+  EXPECT_NE(F.Text.find("__asm__(\"ret\");"), std::string::npos) << F.Text;
+  ASSERT_EQ(F.Instructions.size(), fast::limits::kLargeListingInstructions + 5);
+  EXPECT_EQ(F.Instructions.front().first, Text);
+  EXPECT_EQ(F.Instructions.back().first, Text + Code.size() - 1);
+}
+
 TEST(FastX86Windows, FollowsOnlyImmutableCasesInAFixedImage) {
   // CMP EAX,1 / JA default / JMP [EAX*4 + table]. The table is in code.
   auto Image =
@@ -480,6 +873,21 @@ TEST(FastX86Windows, FollowsOnlyImmutableCasesInAFixedImage) {
   EXPECT_FALSE(leftOut(Fixed, "nd_fixture_22")) << Fixed;
   EXPECT_NE(Fixed.find("case 0:"), std::string::npos) << Fixed;
   EXPECT_NE(Fixed.find("case 1:"), std::string::npos) << Fixed;
+  // Case zero is a separately listed entry. Keep case one's original
+  // index, with the machine target as the default arm.
+  const std::vector<std::pair<va_t, std::string>> Split{
+      {Text, "nd_fixture_38"}, {Text + 12, "nd_fixture_39"}};
+  const auto Mixed = fasttest::decompile(Image, Split);
+  const auto Branch = functionText(Mixed, "nd_fixture_38");
+  EXPECT_NE(Branch.find("destination at another function entry"),
+            std::string::npos)
+      << Mixed;
+  EXPECT_NE(Branch.find("case 1:"), std::string::npos) << Mixed;
+  EXPECT_EQ(Branch.find("case 0:"), std::string::npos) << Mixed;
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Split, OS)));
+  EXPECT_NE(Walk.find("another function starts"), std::string::npos) << Walk;
   Image.BaseRelocations.push_back({Text + 33, 3});
   EXPECT_TRUE(leftOut(Read(), "nd_fixture_22"));
   Image.BaseRelocations.clear();
@@ -548,6 +956,36 @@ TEST(FastX86Windows, KeepsTheFloatingStackOnTheLocalArmOfAConditionalExit) {
   EXPECT_NE(Output.find("0 left out"), std::string::npos) << Output;
   EXPECT_EQ(Output.find("x87 argument unavailable"), std::string::npos)
       << Output;
+}
+
+TEST(FastX86Windows, ListsAnOrdinaryCallAfterPoppingTheIncomingValue) {
+  // PUSH EAX / FISTP [ESP] / POP EAX consumes the incoming ST0 before CALL.
+  const auto Image = stackFixture({0x50, 0xdb, 0x1c, 0x24, 0x58, 0xe8, 1, 0, 0,
+                                   0, 0xc3, 0xb8, 7, 0, 0, 0, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_44"}, {Text + 11, "nd_fixture_45"}};
+  const auto Output = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Output.find("0 left out"), std::string::npos) << Output;
+  const auto From = functionText(Output, "nd_fixture_44");
+  EXPECT_NE(From.find("long double st0"), std::string::npos) << Output;
+  EXPECT_NE(From.find("nd_fixture_45()"), std::string::npos) << Output;
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("x87 input crosses an unproved call"), std::string::npos)
+      << Walk;
+}
+
+TEST(FastX86Windows, NeverForwardsAnAlreadyConsumedFloatingArgument) {
+  // FLD1 / FSTP ST0 / JMP consumer. The initial value was popped.
+  const auto Image = stackFixture(
+      {0xd9, 0xe8, 0xdd, 0xd8, 0xeb, 0, 0x50, 0xdb, 0x1c, 0x24, 0x58, 0xc3});
+  const auto Output = fasttest::decompile(
+      Image, {{Text, "nd_fixture_40"}, {Text + 6, "nd_fixture_41"}});
+  EXPECT_NE(Output.find("Partial listings: 1"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("x87 argument unavailable"), std::string::npos)
+      << Output;
+  EXPECT_EQ(Output.find("nd_fixture_41(1.0L)"), std::string::npos) << Output;
 }
 
 TEST(FastX86Windows, MarksOnlyTheConditionalExitMissingItsFloatingArgument) {

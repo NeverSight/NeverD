@@ -5632,6 +5632,127 @@ int main(void) {
   compileAndRun(withRuntimeMocks(Source), "-O0");
 }
 
+TEST(LLVMCValues, COFFRegisterThunkRequiresEntrySeedAndNoOtherEffects) {
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i64 @seed() memory(none) "neverd.source.unknown-value"
+declare i64 @second() "neverd.source.unknown-value"
+declare void @effect()
+define i64 @forward_word() !neverd.rewrite.source-identity !0 {
+  %v = call i64 @seed()
+  %p = inttoptr i64 %v to ptr
+  %r = call i64 %p()
+  %unused = call i64 @second()
+  ret i64 %r
+}
+!0 = !{i32 1, i64 4096}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Segment Code;
+  Code.VA = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0x20, 0x01, 0x1f, 0xd6};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(Code);
+  auto &Frame = Image.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {0x1000, 0x1004};
+  Frame.Encoding = ExceptionEncoding::ARM64Unpacked;
+  Frame.UnwindOperations.emplace_back().Kind = UnwindOperationKind::End;
+  Image.ExceptionMetadata.rebuildIndex();
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Image));
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((naked))"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__asm__(\"br x9\")"), Expected)
+        << Source;
+    if (Expected)
+      EXPECT_NE(Source.find("uint64_t forward_word(void);"), std::string::npos)
+          << Source;
+  };
+  Check(true);
+  auto &Text = Image.Segments.front();
+  Text.Data[0] = 0x40;
+  Check(false);
+  Text.Data[0] = 0x20;
+  Text.Flags = SegmentFlags::Readable;
+  Check(false);
+  Text.Flags = Code.Flags;
+  Frame.UnwindOperations.front().Kind = UnwindOperationKind::AllocateStack;
+  Check(false);
+  Frame.UnwindOperations.front().Kind = UnwindOperationKind::End;
+  auto &Block = Module->getFunction("forward_word")->front();
+  auto &Seed = llvm::cast<llvm::CallInst>(Block.front());
+  Seed.setCalledFunction(Module->getFunction("second"));
+  Check(false);
+  Seed.setCalledFunction(Module->getFunction("seed"));
+  llvm::IRBuilder<> B(Block.getTerminator());
+  B.CreateCall(Module->getFunction("effect"));
+  Check(false);
+}
+
+TEST(LLVMCValues, Win32PreciseMathRequiresOneFloatingRegisterAndAnExactImport) {
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare !neverd.rewrite.source-identity !0 i64 @_libm_sse2_exp_precise(i128)
+define i64 @apply_exp(i128 %x) {
+  %r = call i64 @_libm_sse2_exp_precise(i128 %x), !neverd.argument-banks !1
+  ret i64 %r
+}
+!0 = !{i32 1, i64 20480}
+!1 = !{i32 0, i32 1}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Imports.push_back(
+      {"api-ms-win-crt-math-l1-1-0.dll", "_libm_sse2_exp_precise", 0, 0x5000});
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Image));
+    EXPECT_EQ(llvm::StringRef(Source).contains(
+                  "__asm__(\"__libm_sse2_exp_precise\")"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
+              Expected);
+  };
+  Check(true);
+  Image.Imports.front().IsDelayImport = true;
+  Check(false);
+  Image.Imports.front().IsDelayImport = false;
+  Image.Imports.push_back({"other.dll", "_libm_sse2_exp_precise", 0, 0x6000});
+  Check(false);
+  Image.Imports.pop_back();
+  Image.Imports.front().IATAddr = 0x6000;
+  Check(false);
+  Image.Imports.front().IATAddr = 0x5000;
+  auto &Call = Module->getFunction("apply_exp")->getEntryBlock().front();
+  Call.setMetadata("neverd.argument-banks", nullptr);
+  Check(false);
+}
+
 TEST(LLVMCValues, AWeakImportIsDeclaredWeak) {
   // An ELF _init calls __gmon_start__ only where profiling linked it: the
   // weak reference's address is null otherwise, and the program links.
@@ -12142,4 +12263,93 @@ int main(void) {
 )c";
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Program, {Level});
+}
+
+TEST(LLVMCValues, APartialMergeThatOnlyFeedsItsLoopsReadsNoMissingState) {
+  // A byte merged into a register whose upper bytes were never recovered,
+  // carried around two loops and joined with the state a call leaves, reads
+  // nothing unless a reader of the merge does: here only a compare of the
+  // merged word observes the missing bytes.
+  using namespace llvm;
+  for (bool Compared : {false, true}) {
+    SCOPED_TRACE(Compared);
+    LLVMContext Context;
+    Module M("dead-merge-cycle", Context);
+    M.setDataLayout("e-p:64:64");
+    auto *I8 = Type::getInt8Ty(Context);
+    auto *I64 = Type::getInt64Ty(Context);
+    auto *Ptr = PointerType::getUnqual(Context);
+    auto *Flush = Function::Create(
+        FunctionType::get(Type::getVoidTy(Context), {Ptr}, false),
+        GlobalValue::ExternalLinkage, "flush", M);
+    auto *F = Function::Create(FunctionType::get(I64, {Ptr, I64}, false),
+                               GlobalValue::ExternalLinkage, "walk", M);
+    auto *Entry = BasicBlock::Create(Context, "entry", F);
+    auto *Outer = BasicBlock::Create(Context, "outer", F);
+    auto *Inner = BasicBlock::Create(Context, "inner", F);
+    auto *Merge = BasicBlock::Create(Context, "merge", F);
+    auto *Call = BasicBlock::Create(Context, "call", F);
+    auto *Join = BasicBlock::Create(Context, "join", F);
+    auto *Exit = BasicBlock::Create(Context, "exit", F);
+    IRBuilder<> B(Entry);
+    auto *Missing = neverd::llvm_source_unknown::createEntrySeed(B, I64);
+    B.CreateBr(Outer);
+    B.SetInsertPoint(Outer);
+    auto *OuterIndex = B.CreatePHI(I64, 2, "outer.index");
+    auto *OuterRegister = B.CreatePHI(I64, 2, "outer.register");
+    B.CreateBr(Inner);
+    B.SetInsertPoint(Inner);
+    auto *Index = B.CreatePHI(I64, 2, "index");
+    auto *Register = B.CreatePHI(I64, 2, "register");
+    auto *Byte = B.CreateLoad(I8, B.CreateGEP(I8, F->getArg(0), Index), "byte");
+    B.CreateCondBr(B.CreateICmpEQ(Byte, B.getInt8(0)), Call, Merge);
+    B.SetInsertPoint(Merge);
+    auto *Merged = B.CreateOr(B.CreateAnd(Register, B.getInt64(-256)),
+                              B.CreateZExt(Byte, I64), "merged");
+    auto *Next = B.CreateAdd(Index, B.getInt64(1), "next");
+    Value *More = B.CreateICmpULT(Next, F->getArg(1));
+    if (Compared)
+      More = B.CreateAnd(More, B.CreateICmpNE(Merged, B.getInt64(0)));
+    B.CreateCondBr(More, Inner, Join);
+    B.SetInsertPoint(Call);
+    B.CreateCall(Flush, {F->getArg(0)});
+    auto *After = neverd::llvm_source_unknown::create(B, I64);
+    auto *Skip = B.CreateAdd(Index, B.getInt64(1), "skip");
+    B.CreateBr(Join);
+    B.SetInsertPoint(Join);
+    auto *JoinIndex = B.CreatePHI(I64, 2, "join.index");
+    auto *JoinRegister = B.CreatePHI(I64, 2, "join.register");
+    B.CreateCondBr(B.CreateICmpULT(JoinIndex, F->getArg(1)), Outer, Exit);
+    B.SetInsertPoint(Exit);
+    B.CreateRet(JoinIndex);
+    OuterIndex->addIncoming(B.getInt64(0), Entry);
+    OuterIndex->addIncoming(JoinIndex, Join);
+    OuterRegister->addIncoming(Missing, Entry);
+    OuterRegister->addIncoming(JoinRegister, Join);
+    Index->addIncoming(OuterIndex, Outer);
+    Index->addIncoming(Next, Merge);
+    Register->addIncoming(OuterRegister, Outer);
+    Register->addIncoming(Merged, Merge);
+    JoinIndex->addIncoming(Next, Merge);
+    JoinIndex->addIncoming(Skip, Call);
+    JoinRegister->addIncoming(Merged, Merge);
+    JoinRegister->addIncoming(After, Call);
+    ASSERT_FALSE(verifyModule(M, &errs()));
+    neverd::CEmitterOptions Options;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    raw_string_ostream OS(Source);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+    EXPECT_EQ(Source.find("no recovered machine state") != std::string::npos,
+              Compared)
+        << Source;
+    if (!Compared)
+      for (StringRef Level : {"-O0", "-O2"})
+        compileAndRun(Source + "void flush(void *bytes) { (void)bytes; }\n"
+                               "int main(void) {\n"
+                               "  unsigned char bytes[] = {1, 0, 3, 4};\n"
+                               "  return walk(bytes, 4) != 4;\n"
+                               "}\n",
+                      Level, {}, true);
+  }
 }

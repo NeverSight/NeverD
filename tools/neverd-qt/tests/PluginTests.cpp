@@ -49,6 +49,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -402,6 +403,52 @@ raise SystemExit(run(handler))
         accented.append(button->objectName());
     }
     QCOMPARE(accented, QStringList{QStringLiteral("pluginManagerImport")});
+  }
+
+  void managerUsesWideSpaceWithoutLosingTheSelectedText() {
+    QTemporaryDir directory;
+    Session session(QStringLiteral(TEST_WORKER));
+    ActionRegistry registry;
+    AnalysisPlugins pane(session, registry);
+    QString error;
+    QVERIFY2(
+        pane.installPlugin(prepare(directory.filePath("wide"), false), error),
+        qPrintable(error));
+    PluginManagerDialog manager(session.pluginServices());
+    manager.resize(640, 560);
+    manager.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&manager));
+    auto *split = manager.findChild<QSplitter *>();
+    auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
+    auto *details = manager.findChild<QPlainTextEdit *>("pluginManagerDetails");
+    auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
+    QVERIFY(split && list && details && filter);
+    QCOMPARE(split->orientation(), Qt::Vertical);
+    details->selectAll();
+    const auto selected = details->textCursor().selectedText();
+    QVERIFY(!selected.isEmpty());
+    manager.resize(1440, 760);
+    QTRY_COMPARE(split->orientation(), Qt::Horizontal);
+    QVERIFY(!list->geometry().intersects(details->geometry()));
+    QCOMPARE(list->height(), details->height());
+    QCOMPARE(details->textCursor().selectedText(), selected);
+    split->setSizes({600, 750});
+    manager.resize(1500, 760);
+    QTRY_VERIFY(list->width() < details->width());
+    manager.resize(640, 560);
+    QTRY_COMPARE(split->orientation(), Qt::Vertical);
+    QVERIFY(list->geometry().bottom() < details->geometry().top());
+    QCOMPARE(details->textCursor().selectedText(), selected);
+    filter->setText("missing-plugin");
+    manager.resize(1440, 760);
+    QTRY_COMPARE(split->orientation(), Qt::Horizontal);
+    QVERIFY(!details->isVisible());
+    QCOMPARE(list->width(), split->contentsRect().width());
+    filter->clear();
+    // Restoring the hidden pane posts a layout request to the splitter.
+    QTRY_VERIFY(details->isVisible() && details->width() > 0 &&
+                list->width() > 0);
+    QVERIFY(!details->toPlainText().isEmpty());
   }
 
   void managerProjectsTheSharedCatalog() {

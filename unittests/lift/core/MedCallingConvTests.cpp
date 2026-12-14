@@ -21,6 +21,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedSwitchNorm.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -99,6 +100,62 @@ MedOp binary(NdOp Opcode, MedVar Output, MedVar Left, MedVar Right) {
 
 void addLiveIn(MedBlock &Entry, const MedVar &LiveIn) {
   Entry.Ops.push_back(unary(NdOp::COPY, LiveIn, LiveIn));
+}
+
+TEST(MedCallABI, EntryWordMayEscapeOnlyAfterACompleteOverwrite) {
+  enum class Before { None, Publish, Load, Partial, Call, Atomic, OtherUse };
+  for (Before Action :
+       {Before::None, Before::Publish, Before::Load, Before::Partial,
+        Before::Call, Before::Atomic, Before::OtherUse}) {
+    SCOPED_TRACE(static_cast<int>(Action));
+    MedFunc F;
+    F.Entry = 0x1000;
+    MedBlock &Entry = F.Blocks.emplace_back();
+    auto &Ops = Entry.Ops;
+    const MedVar ECX = reg(1, 0, 4, x86reg::RCX, Arch::X86);
+    const MedVar SP = reg(2, 0, 4, x86reg::RSP, Arch::X86);
+    const MedVar Slot = reg(2, 1, 4, x86reg::RSP, Arch::X86);
+    const MedVar Lower = reg(2, 2, 4, x86reg::RSP, Arch::X86);
+    const MedVar Address = temp(3, 1, 4, Arch::X86);
+    const auto Four = MedVar::makeConst(4, 4);
+    addLiveIn(Entry, SP);
+    addLiveIn(Entry, ECX);
+    Ops.push_back(binary(NdOp::INT_SUB, Slot, SP, Four));
+    Ops.back().Addr = F.Entry;
+    Ops.push_back(binary(NdOp::STORE, {}, Slot, ECX));
+    Ops.back().Addr = F.Entry;
+    Ops.push_back(binary(NdOp::INT_SUB, Lower, Slot, Four));
+    Ops.push_back(binary(NdOp::STORE, {}, Lower, MedVar::makeConst(42, 4)));
+    Ops.push_back(binary(NdOp::INT_ADD, Address, Lower, Four));
+    const auto Publish = binary(NdOp::STORE, {}, Lower, Address);
+    if (Action == Before::Publish)
+      Ops.push_back(Publish);
+    if (Action == Before::Load)
+      Ops.push_back(unary(NdOp::LOAD, temp(4, 1, 1, Arch::X86), Address));
+    if (Action == Before::Call)
+      Ops.push_back(unary(NdOp::CALL, {}, MedVar::makeConst(0x1234, 4)));
+    Ops.push_back(
+        binary(NdOp::STORE, {}, Address,
+               MedVar::makeConst(1, Action == Before::Partial ? 1 : 4)));
+    if (Action == Before::Atomic)
+      Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+    Ops.push_back(Publish);
+    if (Action == Before::OtherUse)
+      Ops.push_back(unary(NdOp::COPY, temp(5, 1, 4, Arch::X86), ECX));
+    med_calling_conv_detail::dropReservingPushes(F);
+    EXPECT_EQ(llvm::any_of(Ops,
+                           [&](const MedOp &Op) {
+                             return Op.Opcode == NdOp::STORE &&
+                                    Op.Inputs[1] == ECX;
+                           }),
+              Action != Before::None && Action != Before::OtherUse);
+    EXPECT_EQ(llvm::any_of(Ops,
+                           [&](const MedOp &Op) {
+                             return med_calling_conv_detail::isEntryLiveInCopy(
+                                 Op, x86reg::RCX);
+                           }),
+              Action != Before::None);
+  }
 }
 
 TEST(MedCallABI, LinuxSyscallSelectorArithmeticRespectsItsWidth) {
@@ -4571,6 +4628,82 @@ TEST(MedABIPass, CallStackOffsetArithmeticRejectsOverflow) {
   }
 }
 
+TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
+  enum class Lookup {
+    Stdio,
+    OtherModule,
+    OtherImport,
+    OtherSlot,
+    OtherIndex,
+    OtherResult,
+    Aliased
+  };
+  for (auto Kind : {Lookup::Stdio, Lookup::OtherModule, Lookup::OtherImport,
+                    Lookup::OtherSlot, Lookup::OtherIndex, Lookup::OtherResult,
+                    Lookup::Aliased}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    CallStackProofCase C;
+    BinaryImage Image;
+    Image.Arch = C.A;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    Import Stream;
+    Stream.Module = Kind == Lookup::OtherModule ? "other.dll" : "ucrtbase.dll";
+    Stream.Name = Kind == Lookup::OtherImport ? "other" : "__acrt_iob_func";
+    Stream.IATAddr = 0x3000;
+    Image.Imports.push_back(Stream);
+    const auto Word = C.constant(C.TRI.PointerSize);
+    auto SP = C.EntrySP;
+    const auto Push = [&](MedVar V) {
+      SP = C.setSP(NdOp::INT_SUB, SP, Word);
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(SP);
+      Store.addInput(V);
+      C.block().Ops.push_back(Store);
+    };
+    Push(C.constant(44));
+    Push(C.constant(0));
+    Push(C.constant(22));
+    Push(C.constant(Kind == Lookup::OtherIndex ? 9 : 1));
+    const auto Result = reg(40, 1, C.TRI.PointerSize, C.TRI.IntReturnReg, C.A);
+    MedOp Getter;
+    Getter.Opcode = NdOp::INDIR_CALL;
+    Getter.Output = Result;
+    Getter.Addr = C.F.Entry + 0x10;
+    Getter.CalleeStackArgs = 1;
+    Getter.addInput(C.constant(Stream.IATAddr));
+    C.block().Ops.push_back(Getter);
+    SP = C.setSP(NdOp::INT_ADD, SP,
+                 Kind == Lookup::OtherSlot ? C.constant(8) : Word);
+    if (Kind == Lookup::Aliased) {
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(Result);
+      Store.addInput(C.constant(55));
+      C.block().Ops.push_back(Store);
+    }
+    Push(Kind == Lookup::OtherResult ? C.constant(6) : Result);
+    C.call();
+    C.block().Ops.back().Addr = C.F.Entry + 0x20;
+    std::map<va_t, int> Registers{{C.Callee, 0}}, Total{{C.Callee, 4}};
+    recoverCallAbi(C.F, C.A,
+                   {{C.Callee, "send"}, {Stream.IATAddr, Stream.Name}}, &Image,
+                   &Registers, &Total);
+    ASSERT_EQ(C.F.CallInfos.size(), 2U);
+    const auto &Args = C.F.CallInfos.back().Args;
+    ASSERT_EQ(Args.size(), 4U);
+    for (size_t K = 1; K < Args.size(); ++K) {
+      if (Kind == Lookup::Stdio) {
+        ASSERT_TRUE(Args[K].isConst());
+        EXPECT_EQ(Args[K].ConstVal, K == 1 ? 22U : K == 2 ? 0U : 44U);
+      } else {
+        EXPECT_EQ(Args[K].Kind, MedVar::Unspecified);
+      }
+    }
+  }
+}
+
 TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
   constexpr Arch A = Arch::X86;
   constexpr va_t Callee = 0x2000;
@@ -5936,6 +6069,78 @@ TEST(MedTypePass, X86InfersFloatReturnFromX87CarrierExtension) {
   EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Float);
   EXPECT_EQ(Func.ReturnType->Size, 4u);
   EXPECT_TRUE(Func.FPReturnViaX87);
+}
+
+TEST(MedTypePass, X86HighReturnsTheFinalX87LoadInsteadOfEntryEAX) {
+  constexpr Arch A = Arch::X86;
+  const auto &TRI = getTargetRegInfo(A);
+  for (uint16_t Bytes : {sizeof(float), sizeof(double)}) {
+    SCOPED_TRACE(Bytes);
+    MedFunc Func;
+    Func.Name = "floating_return";
+    Func.Entry = 0x1000;
+    MedBlock &Block = Func.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Func.Entry;
+    const MedVar EntrySP = reg(1, 0, TRI.PointerSize, TRI.StackPointer, A);
+    addLiveIn(Block, EntrySP);
+    const MedVar Scalar = temp(2, 1, Bytes, A);
+    Block.Ops.push_back(binary(NdOp::FLOAT_INT2FLOAT, Scalar,
+                               MedVar::makeConst(42, 4),
+                               MedVar::makeConst(Bytes, 4)));
+    const MedVar Wide = temp(3, 1, x86reg::FPURegSize, A);
+    const MedVar Slot = reg(4, 1, Wide.Size, x86reg::ST7, A);
+    Block.Ops.push_back(unary(NdOp::FLOAT_FLOAT2FLOAT, Wide, Scalar));
+    Block.Ops.push_back(unary(NdOp::COPY, Slot, Wide));
+    Block.Ops.push_back(
+        binary(NdOp::INT_ADD, reg(1, 1, TRI.PointerSize, TRI.StackPointer, A),
+               EntrySP, MedVar::makeConst(Bytes, TRI.PointerSize)));
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Return.addInput(reg(5, 0, TRI.PointerSize, TRI.IntReturnReg, A));
+    Block.Ops.push_back(Return);
+
+    inferMedTypes(Func, A);
+    ASSERT_TRUE(Func.FPReturnViaX87);
+    ASSERT_FALSE(Func.ExplicitX87ReturnValue);
+    MedToHighConverter Converter;
+    const HighFunc High = Converter.convert(Func, A);
+    ASSERT_FALSE(High.Body.empty());
+    const auto &Last = High.Body.back();
+    ASSERT_EQ(Last.Kind, StmtKind::Return);
+    ASSERT_TRUE(Last.RetVal);
+    ASSERT_TRUE(Last.RetVal->Type);
+    EXPECT_EQ(Last.RetVal->Type->Kind, NdTypeKind::Float);
+    EXPECT_EQ(Last.RetVal->Type->Size, Bytes);
+
+    auto Result = [&]() {
+      return implicitX87LoadResult(Func, Block, Block.Ops.back(), A);
+    };
+    ASSERT_NE(Result(), nullptr);
+    EXPECT_EQ(*Result(), Slot);
+    Block.Ops.erase(Block.Ops.end() - 2);
+    ASSERT_NE(Result(), nullptr);
+    Func.ExplicitX87ReturnValue = true;
+    EXPECT_EQ(Result(), nullptr);
+    Func.ExplicitX87ReturnValue = false;
+    Func.ConsumesX87Argument = true;
+    EXPECT_EQ(Result(), nullptr);
+    Func.ConsumesX87Argument = false;
+    auto &Copy = Block.Ops[Block.Ops.size() - 2];
+    Copy.Inputs[0].SSAVer++;
+    EXPECT_EQ(Result(), nullptr);
+    Copy.Inputs[0] = Wide;
+    Copy.Output.Size = Bytes;
+    EXPECT_EQ(Result(), nullptr);
+    Copy.Output = Slot;
+    MedOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.addInput(MedVar::makeConst(0x2000, TRI.PointerSize));
+    Block.Ops.insert(Block.Ops.end() - 1, Call);
+    EXPECT_EQ(Result(), nullptr);
+    Block.Ops[Block.Ops.size() - 2] = unary(NdOp::COPY, Slot, Slot);
+    EXPECT_EQ(Result(), nullptr);
+  }
 }
 
 TEST(MedDCE, X86KeepsTheX87ReturnForReturnTyping) {

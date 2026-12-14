@@ -9,6 +9,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/Parallel.h"
 #include "neverd/support/StackSizeMain.h"
@@ -4493,6 +4494,52 @@ TEST(HighControlFlowSemantics, InlinedElseJoinPreservesPhiCopyBeforeWork) {
   EXPECT_EQ(OldTransfers, 0U);
   EXPECT_EQ(execute(F, 0, true), 28U);
   EXPECT_EQ(execute(F, 1, true), 11U);
+}
+
+TEST(HighControlFlowSemantics, CheckingACallbackDoesNotReplaceItsReceiver) {
+  // Both if (!fn) return; fn(device); and if (!ops) return;
+  // ops->notify(device); pass the original argument, not the guard.
+  MedVar Device;
+  Device.Kind = MedVar::Param;
+  Device.Id = 0;
+  Device.Size = 8;
+  const auto Type = NdType::makePtr(NdType::makeNamedRecord("device", 32));
+  for (bool Table : {false, true}) {
+    SCOPED_TRACE(Table);
+    HighFunc F;
+    F.Params = {{"device", Type}};
+    auto Receiver = HighExpr::makeVar(Device, Type);
+    const auto Field = [](ExprPtr Base) {
+      return HighExpr::makeLoad(
+          HighExpr::makeBinop(NdOp::INT_ADD, Base, HighExpr::makeConst(8, 8)),
+          NdType::makeInt(8));
+    };
+    auto Checked = Table ? Field(Receiver) : local(1);
+    auto Target = Table ? Field(Checked) : Checked;
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, Checked,
+                                     HighExpr::makeConst(0, 8));
+    Guard.Body = {result(0, nullptr)};
+    HighStmt Invoke;
+    Invoke.Kind = StmtKind::Call;
+    Invoke.CallExpr = HighExpr::makeCall("indirect", 0, {Receiver});
+    Invoke.CallExpr->IsIndirectCall = true;
+    Invoke.CallExpr->IndirectTarget = Target;
+    F.Body = {Guard, Invoke};
+    invertSkipGotos(F);
+    unsigned Calls = 0;
+    walkStmts(F.Body, [&](const HighStmt &S) {
+      if (S.Kind != StmtKind::Call)
+        return;
+      ++Calls;
+      ASSERT_TRUE(S.CallExpr && S.CallExpr->IndirectTarget);
+      ASSERT_EQ(S.CallExpr->Operands.size(), 1u);
+      EXPECT_TRUE(S.CallExpr->IndirectTarget->structuralEq(*Target));
+      EXPECT_EQ(S.CallExpr->Operands.front()->Var, Device);
+    });
+    EXPECT_EQ(Calls, 1u);
+  }
 }
 
 TEST(HighControlFlowSemantics, ExternalSkipInvertKeepsTakenPhiCopy) {
@@ -9631,6 +9678,121 @@ TEST(HighControlFlowSemantics, ARecordFieldTakesItsOwnTypeOfASlicedLocal) {
         Source.substr(Return, Source.find(";\n", Return) - Return);
     EXPECT_NE(Initializer.find(", (uint32_t)"), std::string::npos) << Source;
   }
+}
+
+TEST(HighControlFlowSemantics, COFFRegisterThunkRequiresExactTailAndFrame) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Code;
+  Code.VA = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0xff, 0xe0, 0xcc};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(Code);
+  auto &Frame = Image.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {0x1000, 0x1002};
+  Frame.Encoding = ExceptionEncoding::X64UnwindV1;
+  Image.ExceptionMetadata.rebuildIndex();
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  Options.Image = &Image;
+  HighFunc F;
+  F.Entry = Code.VA;
+  F.Name = "forward_word";
+  F.OriginalSize = Frame.CodeRange.size();
+  F.ExceptionMetadata = Frame;
+  F.ReturnType = NdType::makeInt(8);
+  MedVar Reg;
+  Reg.Kind = MedVar::Reg;
+  Reg.TheArch = Arch::X64;
+  Reg.RegOff = x86reg::RAX;
+  Reg.Size = 8;
+  auto Call = HighExpr::makeCall("indirect", 0, {});
+  Call->IsIndirectCall = Call->IsTailCall = true;
+  Call->CallSiteAddr = F.Entry;
+  Call->IndirectTarget = HighExpr::makeVar(Reg);
+  Call->Type = F.ReturnType;
+  F.Body = {assign(F.Entry, 1, 0), result(F.Entry, local(1))};
+  F.Body.front().Val = Call;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((naked))"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__asm__(\"jmpq *%rax\")"),
+              Expected)
+        << Source;
+  };
+  Check(true);
+  Image.Segments.front().Data[1] = 0xe1;
+  Check(false);
+  Image.Segments.front().Data[1] = 0xe0;
+  ++Frame.CodeRange.End;
+  Check(false);
+  --Frame.CodeRange.End;
+  Frame.PersonalityVA = 0x2100;
+  Check(false);
+  Frame.PersonalityVA = 0;
+  Call->IndirectTarget->Var.RegOff = x86reg::RCX;
+  Check(false);
+  Call->IndirectTarget->Var.RegOff = x86reg::RAX;
+  Call->IndirectTarget->Var.SSAVer = 1;
+  Check(false);
+  Call->IndirectTarget->Var.SSAVer = 0;
+  Call->IsTailCall = false;
+  Check(false);
+  Call->IsTailCall = true;
+  F.Body.insert(F.Body.begin(), assign(F.Entry, 2, 1));
+  Check(false);
+}
+
+TEST(HighControlFlowSemantics, Win32PreciseMathRequiresTheImportedXMMCall) {
+  const std::string Name = "_libm_sse2_log_precise";
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Imports.push_back({"ucrtbase.dll", Name, 0, 0x5000});
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  Options.Image = &Image;
+  HighFunc F;
+  F.Name = "apply_log";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeInt(16, false);
+  auto Input = HighExpr::makeConst(1, 16);
+  Input->Type = F.ReturnType;
+  auto Call = HighExpr::makeCall(Name, 0x5000, {Input});
+  Call->Type = F.ReturnType;
+  F.Body = {result(0x1010, Call)};
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Source).contains(
+                  "__asm__(\"__libm_sse2_log_precise\")"),
+              Expected)
+        << Source;
+    EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
+              Expected);
+  };
+  Check(true);
+  Call->CallAddr = 0x5100;
+  Check(false);
+  Call->CallAddr = 0x5000;
+  Input->Type = NdType::makeInt(8, false);
+  Check(false);
+  Input->Type = F.ReturnType;
+  Image.Imports.front().Module = "another.dll";
+  Check(false);
+  Image.Imports.push_back({"ucrtbase.dll", Name, 0, 0x5100});
+  Check(false);
 }
 
 TEST(HighControlFlowSemantics, AFunctionReturningNoValueFoldsNoReturnedCall) {
