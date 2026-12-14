@@ -281,7 +281,43 @@ def execution_timeout(test: dict) -> float:
     return float(timeout) + CTEST_STARTUP_ALLOWANCE_SECONDS
 
 
-def collect_case(build: Path, folder: Path, test: dict, gtest: str, owner: str) -> dict:
+def ctest_selection(build: Path, names: list[str], owner: str) -> list[str]:
+    escaped = [re.escape(name) for name in names]
+    name_filter = "^" + (escaped[0] if len(escaped) == 1 else
+                         "(" + "|".join(escaped) + ")") + "$"
+    return ["ctest", "--test-dir", str(build), "--build-config", "Release",
+            "--tests-regex", name_filter,
+            "--label-regex", "^" + re.escape(owner) + "$", "--no-tests=error"]
+
+
+def discover_cases(build: Path, folder: Path, tests: list[dict], owner: str) -> dict:
+    names = [test["name"] for test in tests]
+    if not names or len(set(names)) != len(names):
+        raise ValueError("Expected distinct retained CTest names")
+    command = ctest_selection(build, names, owner) + ["--show-only=json-v1"]
+    path = folder / "discovery.json"
+    with path.open("xb") as stdout, (folder / "discovery.stderr").open("xb") as stderr:
+        result = run_bounded(command, stdout, stderr,
+                             timeout=CTEST_STARTUP_ALLOWANCE_SECONDS)
+    receipt = {"command": command, "supervision": result}
+    if result["timed_out"] or result["returncode"] != 0:
+        return {**receipt, "error": "CTest discovery failed"}
+    try:
+        selected = read_json(path)["tests"]
+        by_name = {row["name"]: row for row in selected}
+        if (len(selected) != len(tests) or set(by_name) != set(names) or
+                any(any(by_name[test["name"]].get(key) != test.get(key)
+                        for key in ("name", "command", "config")) or
+                    properties(by_name[test["name"]]) != properties(test)
+                    for test in tests)):
+            raise ValueError("CTest selection does not exactly match the retained inventory row")
+        return receipt
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {**receipt, "error": str(error)}
+
+
+def collect_case(build: Path, folder: Path, test: dict, gtest: str, owner: str,
+                 discovery: dict | None = None) -> dict:
     folder.mkdir()
     function = gtest.rsplit("/", 1)[1]
     record = {"ctest_name": test["name"], "gtest": gtest, "owner": owner,
@@ -289,25 +325,17 @@ def collect_case(build: Path, folder: Path, test: dict, gtest: str, owner: str) 
               "commands": [], "errors": []}
     env = dict(os.environ, NEVERD_CI_FAILURE_SNAPSHOT_DIR=str(folder),
                NEVERD_CI_FAILURE_SNAPSHOT_FUNCTION=function)
-    command = ["ctest", "--test-dir", str(build), "--build-config", "Release",
-               "--tests-regex", "^" + re.escape(test["name"]) + "$",
-               "--label-regex", "^" + re.escape(owner) + "$", "--no-tests=error"]
+    command = ctest_selection(build, [test["name"]], owner)
     write_json(folder / "selection.json", record)
     try:
-        discovery = command + ["--show-only=json-v1"]
-        record["commands"].append(discovery)
-        with (folder / "discovery.json").open("xb") as stdout, (folder / "discovery.stderr").open("xb") as stderr:
-            result = run_bounded(discovery, stdout, stderr,
-                                 timeout=CTEST_STARTUP_ALLOWANCE_SECONDS)
+        if discovery is None:
+            discovery = discover_cases(build, folder, [test], owner)
+        record["commands"].append(discovery["command"])
+        result = discovery["supervision"]
         record["discovery_supervision"] = result
         record["discovery_exit"] = result["returncode"]
-        if result["timed_out"] or result["returncode"] != 0:
-            raise ValueError("CTest discovery failed")
-        selected = read_json(folder / "discovery.json")["tests"]
-        if (len(selected) != 1 or
-                any(selected[0].get(key) != test.get(key) for key in ("name", "command", "config")) or
-                properties(selected[0]) != properties(test)):
-            raise ValueError("CTest selection does not exactly match the retained inventory row")
+        if "error" in discovery:
+            raise ValueError(discovery["error"])
         execution = command + ["--parallel", "1", "--verbose", "--output-on-failure",
                                "--output-junit", str(folder / "results.xml"),
                                "--output-log", str(folder / "ctest.log")]
@@ -356,15 +384,28 @@ def main() -> int:
         inventory = read_json(args.inventory)
         write_json(output / "inventory.json", inventory)
         report["inventory_file"] = file_record(args.inventory)
+        groups = {}
         for gtest, owner in CASES[runner]:
             candidates = [t for t in inventory["tests"] if command_filter(t, owner) == gtest
                           and properties(t).get("LABELS") == [owner] and t.get("config") == "Release"]
             if len(candidates) != 1:
                 report["errors"].append(f"{gtest}: expected exactly one owned Release registration")
                 continue
-            report["cases"].append(collect_case(args.build_dir.resolve(),
-                                               output / gtest.rsplit("/", 1)[1],
-                                               candidates[0], gtest, owner))
+            groups.setdefault(owner, []).append((gtest, candidates[0]))
+        for owner, cases in groups.items():
+            discovery_folder = output / owner
+            discovery_folder.mkdir()
+            discovery = discover_cases(args.build_dir.resolve(), discovery_folder,
+                                       [row for _, row in cases], owner)
+            write_json(discovery_folder / "discovery-receipt.json", discovery)
+            # A batch mismatch must not suppress an independent valid case.
+            # Keep the shared receipt and retry the original exact selections.
+            if "error" in discovery:
+                discovery = None
+            for gtest, test in cases:
+                report["cases"].append(collect_case(args.build_dir.resolve(),
+                                                   output / gtest.rsplit("/", 1)[1],
+                                                   test, gtest, owner, discovery))
     except (OSError, ValueError, KeyError, TypeError) as error:
         report["errors"].append(str(error))
     complete = len(report["cases"]) == 2 and not report["errors"] and all(
