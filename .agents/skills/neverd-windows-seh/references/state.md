@@ -3,6 +3,38 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 arguments across an image store (2026-12-13)
+
+At `345ff8aafc`, the stack scan can cross a complete ordinary write to
+a proven writable, non-executable image object on a direct Win32 call
+with a known frame below entry SP. A scalar equal to a mapped address,
+an unknown or partial mapping, executable storage and atomics still
+block the scan. Recheck `MedABIPass.Win32PushSurvivesOnlyAProvenImageStore`.
+
+Six x86 callers in the C++ ABI probes pass a pushed 1 across such a
+write. The original instructions passed 1 and wrote it to the object
+in all four sampled states per caller. Both C views in both modes
+match their previous files after substituting this argument and
+renaming local temporaries. This accounts for 12 optimized observations.
+
+Against `7e76f8645e`, 2,446 of the 5,470 observations have recovered
+inputs or results and 44 redundant guards are gone. The 685 HighC and
+2,295 LLVM C observations still present include 48 required ARM32
+guards and two descriptions. Of the 2,930 open observations, 420
+have a local WinEH path with no explicit branch or earlier stop.
+Only 101 of those have a candidate direct chain from PE entry to the
+containing routine. Indirect calls, callbacks, exception dispatch and
+call returns need independent evidence. No chain does not prove a
+dead routine.
+
+In 67 function views covering 189 observations, Clang 23.1.2 first
+rejects a branch from an outlined finally to a parent label. The label
+is defined once in each parent. Four other HighC observations are in
+two ARM64 handlers without ordinary predecessors. The direct caller
+passes a null second argument and the first read faults before the
+protected call. Starting at the handler with a saved frame exercises
+both arms, but cannot establish Windows dispatch. Retain these cases.
+
 ## Windows filter and handler follow-up (2026-12-13)
 
 At `db92f40b25`, both optimized C views together retain 2,992 of the
