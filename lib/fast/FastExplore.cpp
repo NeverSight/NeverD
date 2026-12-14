@@ -754,6 +754,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           break;
         return Refuse(std::move(Why));
       }
+      if (Cur == StopBeforeStackUse &&
+          EndPath("unproved stack state at " + hex(Cur)))
+        break;
       if (StopAtSharedCode && Shared &&
           EndPath("shared continuation at " + hex(Cur)))
         break;
@@ -767,7 +770,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
       if (Templates.controlsEnabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
-        if (Control.Ops && !Control.Ops->empty() &&
+        if (Control.ready() &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
             Unrelocated(Cur, Control.Size)) {
@@ -775,22 +778,28 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Insn.Address = Cur;
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          Function.Ops.appendTemplate(Insn, *Control.Ops);
-          WalkOp &Last = Function.Ops.edit(Insn).back();
-          if (Last.Opcode == NdOp::RETURN) {
+          const auto &Ops = Control.Slot->Ops;
+          const NdOp Opcode = Ops.back().Opcode;
+          if (!Share || !Function.Ops.use(Insn, *Control.Slot, 0)) {
+            Function.Ops.appendTemplate(Insn, Ops);
+            if (Opcode != NdOp::RETURN) {
+              WalkOp &Last = Function.Ops.edit(Insn).back();
+              Last.Inputs[0] = NdVar::cst(Control.Target, 8);
+              Last.Bind = WalkOp::Binding::None;
+            }
+          }
+          if (Opcode == NdOp::RETURN) {
             Insn.Leaves = Transfer::Return;
             break;
           }
-          Last.Inputs[0] = NdVar::cst(Control.Target, 8);
-          if (Last.Opcode == NdOp::CALL) {
+          if (Opcode == NdOp::CALL) {
             DirectCall(Insn, Control.Target);
             if (Insn.CallNeverReturns)
               break;
           } else {
             Insn.Target = Control.Target;
-            Insn.Leaves = Last.Opcode == NdOp::BRANCH
-                              ? Transfer::Jump
-                              : Transfer::ConditionalJump;
+            Insn.Leaves = Opcode == NdOp::BRANCH ? Transfer::Jump
+                                                 : Transfer::ConditionalJump;
             FollowTarget(Insn, std::nullopt);
             if (Insn.Leaves == Transfer::Jump)
               break;
@@ -1529,9 +1538,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Refused)
         return;
       Function.Ops.append(Insn, Ops);
-      if (Control.Ops && Control.Ops->empty() && !Insn.Intrinsic &&
-          Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
-          Unrelocated(Cur, Insn.Size))
+      if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
+          Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size))
         Control.remember(DI, Function.Ops[Insn]);
       if (Vacant && Insn.Leaves == Transfer::None && !Insn.Calls &&
           !Insn.Intrinsic && Relocations.Addresses.empty() &&

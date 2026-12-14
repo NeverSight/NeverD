@@ -20,6 +20,7 @@
 #include "../../lib/fast/FastWalk.h"
 #include "FastTestImage.h"
 
+#include "neverd/Limits.h"
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
@@ -802,40 +803,48 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
   const llvm::DenseSet<va_t> NoReturnEntries = {Never};
-  fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
-  fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
-  Cached.setAlsoNeverReturn(&NoReturnEntries);
-  Plain.setAlsoNeverReturn(&NoReturnEntries);
-  size_t Budget = Code.size();
-  Plain.setReadBudget(&Budget, nullptr);
-  fast::ExploredFunction A, B;
-  for (va_t At : Entries) {
-    SCOPED_TRACE(At);
-    Cached.explore(At, A);
-    Plain.explore(At, B);
-    ASSERT_EQ(A.Refusal, B.Refusal);
-    if (At >= Fixup) {
-      EXPECT_FALSE(A.Refusal.empty());
-      continue;
-    }
-    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
-    ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    ASSERT_FALSE(A.Instructions.empty());
-    for (size_t I = 0; I < A.Instructions.size(); ++I) {
-      const auto &X = A.Instructions[I];
-      const auto &Y = B.Instructions[I];
-      EXPECT_EQ(X.Address, Y.Address);
-      EXPECT_EQ(X.Size, Y.Size);
-      EXPECT_EQ(X.Target, Y.Target);
-      EXPECT_EQ(X.Leaves, Y.Leaves);
-      EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
-      EXPECT_EQ(bool(X.CallNeverReturns), bool(Y.CallNeverReturns));
-      EXPECT_EQ(bool(X.LeavesFunction), bool(Y.LeavesFunction));
-      const auto Ops = A.Ops[X];
-      const auto Expected = B.Ops[Y];
-      ASSERT_EQ(Ops.size(), Expected.size());
-      for (size_t J = 0; J < Ops.size(); ++J)
-        EXPECT_EQ(Ops[J].expand(), Expected[J].expand());
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    fast::X64Templates::Table Table;
+    if (Shared)
+      Cached.shareTemplates(Table);
+    Cached.setAlsoNeverReturn(&NoReturnEntries);
+    Plain.setAlsoNeverReturn(&NoReturnEntries);
+    size_t Budget = Code.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    fast::ExploredFunction A, B;
+    for (va_t At : Entries) {
+      SCOPED_TRACE(At);
+      Cached.explore(At, A);
+      Plain.explore(At, B);
+      ASSERT_EQ(A.Refusal, B.Refusal);
+      if (At >= Fixup) {
+        EXPECT_FALSE(A.Refusal.empty());
+        continue;
+      }
+      ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+      ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+      ASSERT_FALSE(A.Instructions.empty());
+      if (Shared && At == Never)
+        EXPECT_NE(A.Instructions.front().Template, 0u);
+      for (size_t I = 0; I < A.Instructions.size(); ++I) {
+        const auto &X = A.Instructions[I];
+        const auto &Y = B.Instructions[I];
+        EXPECT_EQ(X.Address, Y.Address);
+        EXPECT_EQ(X.Size, Y.Size);
+        EXPECT_EQ(X.Target, Y.Target);
+        EXPECT_EQ(X.Leaves, Y.Leaves);
+        EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
+        EXPECT_EQ(bool(X.CallNeverReturns), bool(Y.CallNeverReturns));
+        EXPECT_EQ(bool(X.LeavesFunction), bool(Y.LeavesFunction));
+        const auto Ops = A.Ops[X];
+        const auto Expected = B.Ops[Y];
+        ASSERT_EQ(Ops.size(), Expected.size());
+        for (size_t J = 0; J < Ops.size(); ++J)
+          EXPECT_EQ(A.Ops.expand(X, Ops[J]), Expected[J].expand());
+      }
     }
   }
 }
@@ -3101,7 +3110,8 @@ TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
   Insn.Leaves = fast::Transfer::Return;
 
   // Slots 0 and 64 must be distinct. The temporary between slots 2
-  // and 3 is also live. The first definition of slot 0 is dead.
+  // and 3 is also live. The dead definitions of slot 0 span more
+  // than one byte-sized skip. Its final definition must still run.
   const NdVar First = NdVar::tmp(TmpBase, 8);
   const NdVar Last = NdVar::tmp(TmpBase + 63 * TmpStride, 8);
   const NdVar Beyond = NdVar::tmp(TmpBase + 64 * TmpStride, 8);
@@ -3117,7 +3127,8 @@ TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
     Op.addInput(Right);
   };
   const NdVar One = NdVar::cst(1, 8);
-  Add(First, One, One);
+  for (unsigned I = 0; I <= UINT8_MAX; ++I)
+    Add(First, One, One);
   Add(First, One, NdVar::cst(2, 8));
   Add(Beyond, One, NdVar::cst(3, 8));
   Add(Between, One, NdVar::cst(4, 8));
@@ -3134,7 +3145,7 @@ TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
   fast::BlockEvaluator Evaluator(Registers, Values);
   std::string Why;
   ASSERT_TRUE(Evaluator.evaluate(Function, Graph, nullptr, Body, Why)) << Why;
-  EXPECT_EQ(Evaluator.seenOperations(), Ops.size() - 1);
+  EXPECT_EQ(Evaluator.seenOperations(), Ops.size() - (UINT8_MAX + 1));
   ASSERT_EQ(Body.Statements.size(), 1u);
   const auto Return = Body.operands(Body.Statements.front());
   ASSERT_FALSE(Return.empty());
@@ -3662,6 +3673,38 @@ TEST(FastDecompile, LeavesTheStackProtectorOutAndSaysSo) {
   EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, HandlesTheLastPartialRangeOfSummaries) {
+  // Fill enough complete ranges to dispatch workers, then leave a single
+  // function in the last one. Only that function takes an argument.
+  constexpr size_t Last =
+      fast::limits::kCallersPerPiece * limits::kMinParallelIRWorkItems;
+  std::vector<uint8_t> Bytes(Last, 0xc3);
+  Bytes.insert(Bytes.end(), std::begin(Code), std::begin(Code) + 4);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (size_t I = 0; I < Last; ++I)
+    Functions.emplace_back(Image.Entry + I, "copy_" + std::to_string(I));
+  Functions.emplace_back(Image.Entry + Last, "add_one");
+
+  fast::FastViewPages Pages;
+  ASSERT_FALSE(static_cast<bool>(Pages.read(Image, Functions)));
+  ASSERT_EQ(Pages.Output.Functions.size(), Functions.size());
+  for (size_t I = 0; I <= Last; ++I) {
+    const auto &Page = Pages.Output.Functions[I];
+    ASSERT_EQ(Page.Entry, Functions[I].first);
+    ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  }
+  EXPECT_NE(Pages.Output.Functions.back().Text.find("add_one(uint64_t rdi)"),
+            std::string::npos);
 }
 
 TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {

@@ -153,7 +153,7 @@ public:
     }
     return Templates != nullptr;
   }
-  /// Retain a shared scalar lift. No two occurrences share evaluation bits.
+  /// Retain a shared lift. No two occurrences share evaluation bits.
   bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
            int64_t Delta) {
     static_assert(X64Templates::Slots <= UINT16_MAX);
@@ -172,10 +172,11 @@ public:
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
-  /// Only the verified COPY of the next PC and INT_ADD of the
-  /// displacement can bind a constant in a shared lift.
+  /// Bind only the operand validated at publication.
   static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
+    if (Op.Bind == WalkOp::Binding::Target)
+      return NdVar::cst(Insn.Target, 8);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;
     NdVar V = Op.Inputs[PC ? 0 : 1];
     V.Offset = PC ? Insn.Address + Insn.Size
@@ -188,7 +189,7 @@ public:
     if (Insn.Template) {
       Copy.Addr = Insn.Address;
       if (Op.Bind != WalkOp::Binding::None)
-        Copy.Inputs[Op.Bind == WalkOp::Binding::NextPC ? 0 : 1] =
+        Copy.Inputs[Op.Bind == WalkOp::Binding::Displacement ? 1 : 0] =
             boundInput(Insn, Op);
     }
     return Copy;
@@ -313,6 +314,9 @@ struct ExploredFunction {
   std::string Refusal;
   /// The original failure when the listing stops at a shared continuation.
   std::string SharedFailure;
+  /// An instruction whose stack inputs or continuation could not be
+  /// established. A partial listing can stop before it on a separate arm.
+  va_t UnprovedStackAt = InvalidVA;
   /// The reader can display an exact assembly leaf even when the lifter
   /// cannot assign a calling convention to the machine interaction.
   struct AssemblyLeaf {
@@ -360,6 +364,7 @@ struct ExploredFunction {
     Intrinsics = false;
     Refusal.clear();
     SharedFailure.clear();
+    UnprovedStackAt = InvalidVA;
     Assembly.reset();
     Unread = InvalidVA;
     UnreadWhy.clear();
@@ -489,9 +494,11 @@ public:
 
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
-  void setListing(bool Enabled, bool StopAtSharedBoundary = false) {
+  void setListing(bool Enabled, bool StopAtSharedBoundary = false,
+                  va_t Before = InvalidVA) {
     Listing = Enabled;
     StopAtSharedCode = StopAtSharedBoundary;
+    StopBeforeStackUse = Before;
     ReachedSharedCode = false;
   }
   bool reachedSharedCode() const { return ReachedSharedCode; }
@@ -564,6 +571,7 @@ private:
   bool Ready = false;
   bool Listing = false;
   bool StopAtSharedCode = false;
+  va_t StopBeforeStackUse = InvalidVA;
   bool ReachedSharedCode = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.

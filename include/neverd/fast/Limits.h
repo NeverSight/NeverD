@@ -53,6 +53,10 @@ inline constexpr size_t kMinScalarLivenessOps = 3;
 /// ordered index avoids scanning every earlier slot on each store.
 inline constexpr size_t kMaxLinearFrameSlots = 128;
 
+/// Larger walks need not keep their graph and printing buffers on a
+/// worker once it has moved on to smaller functions.
+inline constexpr size_t kRetainedListingInstructions = size_t{1} << 11;
+
 /// Keep at most one exceptionally large listing across argument rounds.
 /// Smaller bodies can share their worker's storage with the next function.
 inline constexpr size_t kLargeListingInstructions = size_t{1} << 16;
