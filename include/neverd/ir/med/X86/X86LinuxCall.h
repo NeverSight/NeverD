@@ -87,7 +87,7 @@ void markX86LinuxGuardReads(MedFunc &Func);
 
 /// After binding actual call operands, the unread high bytes of a
 /// byte or word merge no longer require the previous whole register.
-void foldI386UnreadMerges(MedFunc &Func);
+void foldX86LinuxUnreadMerges(MedFunc &Func, Arch TheArch);
 
 } // namespace neverd
 

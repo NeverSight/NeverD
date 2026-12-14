@@ -4374,6 +4374,8 @@ TEST(X86LinuxKernelSource, WarnResumesThroughAdjacentUd2ButBugDoesNot) {
         EXPECT_EQ(Text.count("661: ud2"), 2u) << Text.str();
         EXPECT_EQ(Text.count("__bug_table"), 2u);
         EXPECT_EQ(Text.count("\"i\"(__COUNTER__)"), 2u);
+        EXPECT_EQ(Text.count("noinline, minsize"), 1u);
+        EXPECT_EQ(Text.count("noinline, noclone"), 1u);
         EXPECT_EQ(Text.contains(".long 661b - ."), A == Arch::X64);
         EXPECT_EQ(Text.contains(".long %c0"), Verbose);
         EXPECT_TRUE(Text.contains("__builtin_trap")) << Text.str();
@@ -4420,6 +4422,36 @@ TEST(X86LinuxKernelSource, KeepIndependentFlagRecheckBeforeBugOrWarn) {
             EXPECT_GE(Text.count("volatile"), 2u) << Text.str();
         });
       }
+}
+
+TEST(X86LinuxKernelSource, RecomputedFieldGuardRequiresTheSameDisplacement) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Same : {true, false}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(Same);
+      // Two independent loads from base + offset, with separate BUG exits.
+      // i386 widens the effective address after adding the displacement.
+      uint8_t Address = A == Arch::X86 ? 0x50 : 0x57;
+      uint8_t Second = Same ? 12 : 16;
+      auto I = linkedSiteImage(A,
+                               {0x8b, Address, 12, 0x85, 0xd2, 0x74, 8, 0x8b,
+                                Address, Second, 0x85, 0xd2, 0x74, 3, 0xc3,
+                                0x0f, 0x0b, 0x0f, 0x0b},
+                               "__bug_table", 24);
+      bugRecord(I, 0, Entry + 15, true, 0);
+      bugRecord(I, 12, Entry + 17, true, 0);
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        unsigned Observed = 0;
+        for (const auto &Block : F.Blocks)
+          for (const auto &Op : Block.Ops)
+            Observed += !Op.Dead && Op.SourceObservedLoad;
+        EXPECT_EQ(Observed, Same ? 2u : 0u) << Text.str();
+        if (Same)
+          EXPECT_GE(Text.count("volatile"), 2u) << Text.str();
+        EXPECT_TRUE(Text.contains("__builtin_trap")) << Text.str();
+      });
+    }
 }
 
 TEST(X86LinuxKernelSource, NestedJumpLabelUsesItsMaterializedResultOnce) {
@@ -4541,6 +4573,8 @@ TEST(X86LinuxKernelSource, IndependentSitesCanUseTheSameStaticKey) {
       EXPECT_EQ(countSites(F, Intrinsic::X86LinuxJumpLabel), 2u);
       EXPECT_EQ(Text.count("__jump_table"), 2u) << Text.str();
       EXPECT_EQ(Text.count("\"i\"(__COUNTER__)"), 2u) << Text.str();
+      EXPECT_EQ(Text.count("noinline, minsize"), 1u);
+      EXPECT_EQ(Text.count("noinline, noclone"), 1u);
     });
   }
 }
@@ -5484,6 +5518,115 @@ TEST(X86LinuxKernelSource, StaticBranchCanReenterItsOwnColdStart) {
   }
 }
 
+TEST(X86LinuxKernelSource, StackCheckFailureDoesNotReadTheArgumentBank) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    auto I = image(A, BinaryFormat::ELF, {0xe8, 1, 0, 0, 0, 0xc3, 0x0f, 0x0b});
+    markLinkedKernel(I);
+    I.Symbols.front().Size = 6;
+    I.addSymbol("__stack_chk_fail", Entry + 6, 2, true).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+      unsigned Seen = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::CALL) {
+            ++Seen;
+            ASSERT_TRUE(Op.IntegerCallSignature);
+            EXPECT_TRUE(Op.IntegerCallSignature->Parameters.empty());
+            EXPECT_FALSE(Op.Output.Size);
+          }
+      EXPECT_EQ(Seen, 1u);
+      EXPECT_TRUE(C.contains("__stack_chk_fail("));
+      EXPECT_FALSE(C.contains("noinline, minsize"));
+      EXPECT_FALSE(C.contains("noinline, noclone"));
+      EXPECT_FALSE(C.contains("no recovered"));
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ByteStoreAfterSetccDoesNotReadUpperRegister) {
+  for (const bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    // Preserve the address across schedule(), then set DL and shift EDX.
+    // A byte store reads just the new bit, a dword store also needs old EDX.
+    const uint8_t StoreOpcode = Wide ? 0x89 : 0x88;
+    std::vector<uint8_t> B = {
+        0x53,        0x48, 0x89, 0xfb,    // push rbx; mov rbx,rdi
+        0xe8,        0,    0,    0,    0, // call schedule
+        0xf6,        0x03, 1,             // test byte ptr [rbx],1
+        0x0f,        0x94, 0xc2,          // sete dl
+        0xc1,        0xe2, 6,             // shl edx,6
+        StoreOpcode, 0x13,                // mov [rbx],dl/edx
+        0x31,        0xc0, 0x5b, 0xc3, 0xc3};
+    const auto Target = B.size() - 1;
+    llvm::support::endian::write32le(B.data() + 5, Target - 9);
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(B));
+    I.Symbols.front().Size = Target;
+    I.addSymbol("schedule", Entry + Target, 1, true).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      bool Merge = false, Store = false;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          Merge |= Op.Addr == Entry + 12 && Op.Opcode == NdOp::INT_OR;
+          Store |= Op.Addr == Entry + 18 && Op.Opcode == NdOp::STORE;
+        }
+      // HighC can project away unread bytes later in HighIR. Bound
+      // call sites must already have the right demand on MedIR.
+      if (Wide || !F.CallInfos.empty())
+        EXPECT_EQ(Merge, Wide) << Text.str();
+      EXPECT_TRUE(Store);
+      if (!Wide)
+        EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ConditionalFormatsRequireMatchingCarriers) {
+  for (bool Match : {true, false}) {
+    // Two read-only formats selected by CMOV, followed by a live conversion
+    // and a spare argument. A second conversion on one path needs the spare.
+    std::vector<uint8_t> B = {
+        0xba, 0,    0,    0,    0,    0xb8, 0, 0, 0,    0,    0x85, 0xff,
+        0x48, 0x0f, 0x45, 0xd0, 0xb9, 11,   0, 0, 0,    0x41, 0xb8, 12,
+        0,    0,    0,    0xe8, 1,    0,    0, 0, 0xc3, 0xc3};
+    llvm::support::endian::write32le(B.data() + 1, SiteTable);
+    llvm::support::endian::write32le(B.data() + 6, SiteTable + 4);
+    const auto Target = B.size() - 1;
+    auto I = linkedSiteImage(Arch::X64, std::move(B), ".rodata", 12);
+    I.Symbols.front().Size = Target;
+    I.addSymbol("snprintf", Entry + Target, 1, true).Origin =
+        NameOrigin::Stated;
+    auto &RO = I.Segments.back();
+    RO.Flags = SegmentFlags::Readable;
+    RO.Data[0] = RO.Data[4] = '%';
+    RO.Data[1] = 'u';
+    RO.Data[5] = 'x';
+    if (!Match) {
+      RO.Data[6] = '%';
+      RO.Data[7] = 'u';
+    }
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      if (Match && !F.CallInfos.empty()) {
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &Call = F.CallInfos.front();
+        EXPECT_EQ(Call.VarArgFixedCount, 3);
+        EXPECT_EQ(Call.Args.size(), 4u) << Text.str();
+      }
+      unsigned Seen = 0;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL) {
+            ++Seen;
+            EXPECT_EQ(Op.ExactArguments && Op.NumInputs == 5, Match)
+                << Text.str();
+          }
+      EXPECT_EQ(Seen, 1u);
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, IntegerLoggersKeepResultAndCorrectFormatPosition) {
   const std::pair<const char *, unsigned> Routines[] = {
       {"_printk", 1},        {"_printk_deferred", 1},
@@ -5671,6 +5814,11 @@ TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {
         EXPECT_EQ(Params.front().Register, x86reg::RAX);
         if (Op.Addr == Entry + Single)
           EXPECT_EQ(Params[4].Register, x86reg::R10);
+        // xen-asm.S preserves the syscall scratch registers, but not the
+        // payload carriers. The caller can still test CX on the error edge.
+        for (auto Reg : {x86reg::RCX, x86reg::R11})
+          EXPECT_NE(Op.CallPreservedGPRs & (1u << (Reg / 8)), 0u);
+        EXPECT_EQ(Op.CallPreservedGPRs & (1u << (x86reg::R10 / 8)), 0u);
         EXPECT_EQ(Op.Output.Size, 8u);
       }
     EXPECT_EQ(Found, 2u);

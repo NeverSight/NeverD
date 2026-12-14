@@ -3760,6 +3760,25 @@ TEST(HighExprSimplify, SharedObservableSeedsDoNotSpendBudgetPerRoot) {
   }
 }
 
+TEST(HighExprSimplify, VoidReturnDiscardsOnlyUnobservedResultBits) {
+  for (const bool DeclaresValue : {false, true}) {
+    auto Unknown = HighExpr::makeUndef(8);
+    auto Address = HighExpr::makeUndef(8);
+    auto Effect = HighExpr::makeLoad(Address, Unknown->Type);
+    auto Shared = HighExpr::makeBinop(NdOp::INT_OR, Unknown, Effect);
+    HighFunc F;
+    F.ReturnType = Unknown->Type;
+    F.ReturnsNoValue = true;
+    if (DeclaresValue)
+      F.SourceTypeHint.emplace().ReturnType = Unknown->Type;
+    F.Body = {returnValue(Shared)};
+    zeroUndemandedUnknownBytes(F, Arch::X64);
+    EXPECT_EQ(containsNode(F.Body.front().RetVal, Unknown), DeclaresValue);
+    EXPECT_TRUE(containsNode(F.Body.front().RetVal, Effect));
+    EXPECT_TRUE(containsNode(F.Body.front().RetVal, Address));
+  }
+}
+
 TEST(HighExprSimplify, SharedSeedsStillDemandEachRootsValue) {
   for (const bool Reverse : {false, true}) {
     auto Unknown = HighExpr::makeUndef(8);

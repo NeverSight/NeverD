@@ -17937,8 +17937,8 @@ BUGFLAG_WARNING resumes at the next instruction. The warning still executes
 UD2; both source routes retain the file relocation, line and flags (or the
 compact record), with a memory clobber. A fatal BUG or unmarked UD2 remains
 terminal. A hard function boundary conflicting with a WARN is incomplete.
-When two successive conditions read the same word through the same SSA
-pointer and the second guards a BUG or WARN, both source routes retain the
+When successive conditions read the same word through the same SSA base
+and displacement and the second guards a BUG or WARN, both routes retain the
 two machine reads as volatile accesses. In particular, a flag tested by
 both `page_has_buffers()` and `page_buffers()` may change between tests.
 This does not add an atomic ordering or strengthen alignment.
@@ -17953,8 +17953,22 @@ edge. These facts describe static alternatives, not the live kernel's
 current selection. In the generated C each WARN and selector has a separate
 compile-time immediate (`__COUNTER__`) to keep identical assembly on
 different paths from being merged. The immediate is not encoded in the
-instruction or table. Native patch output cannot move these sites without
+instruction or table. The token does not prevent duplication. Keep only
+the site-owning definitions out of line; discourage cloning with Clang
+`minsize` or GCC `noclone`. These attributes are not a proof of uniqueness.
+Check each optimized object's records against their original owners, flags
+and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
+
+On linked Linux x86, call setup follows the actual register contract.
+A Xen hypercall through the verified amd64 trampoline preserves RCX and R11;
+`__stack_chk_fail` consumes no arguments. Two constant formats selected
+within a block must agree on argument carriers, just like formats from
+separate predecessors. After calls are bound, a partial register write
+needs its old high bits only if a use reads them. In HighIR a void return
+does not itself read result bits, but still evaluates observable operands.
+A null check on an indirect target does not identify the first argument
+of the call.
 
 On linked x86 XSTATE paths, the exception table and the instruction
 must agree. A plain EX_TYPE_IMM_REG writes a signed error to the recorded

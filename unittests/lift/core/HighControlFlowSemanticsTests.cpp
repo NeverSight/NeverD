@@ -4495,6 +4495,52 @@ TEST(HighControlFlowSemantics, InlinedElseJoinPreservesPhiCopyBeforeWork) {
   EXPECT_EQ(execute(F, 1, true), 11U);
 }
 
+TEST(HighControlFlowSemantics, CheckingACallbackDoesNotReplaceItsReceiver) {
+  // Both if (!fn) return; fn(device); and if (!ops) return;
+  // ops->notify(device); pass the original argument, not the guard.
+  MedVar Device;
+  Device.Kind = MedVar::Param;
+  Device.Id = 0;
+  Device.Size = 8;
+  const auto Type = NdType::makePtr(NdType::makeNamedRecord("device", 32));
+  for (bool Table : {false, true}) {
+    SCOPED_TRACE(Table);
+    HighFunc F;
+    F.Params = {{"device", Type}};
+    auto Receiver = HighExpr::makeVar(Device, Type);
+    const auto Field = [](ExprPtr Base) {
+      return HighExpr::makeLoad(
+          HighExpr::makeBinop(NdOp::INT_ADD, Base, HighExpr::makeConst(8, 8)),
+          NdType::makeInt(8));
+    };
+    auto Checked = Table ? Field(Receiver) : local(1);
+    auto Target = Table ? Field(Checked) : Checked;
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, Checked,
+                                     HighExpr::makeConst(0, 8));
+    Guard.Body = {result(0, nullptr)};
+    HighStmt Invoke;
+    Invoke.Kind = StmtKind::Call;
+    Invoke.CallExpr = HighExpr::makeCall("indirect", 0, {Receiver});
+    Invoke.CallExpr->IsIndirectCall = true;
+    Invoke.CallExpr->IndirectTarget = Target;
+    F.Body = {Guard, Invoke};
+    invertSkipGotos(F);
+    unsigned Calls = 0;
+    walkStmts(F.Body, [&](const HighStmt &S) {
+      if (S.Kind != StmtKind::Call)
+        return;
+      ++Calls;
+      ASSERT_TRUE(S.CallExpr && S.CallExpr->IndirectTarget);
+      ASSERT_EQ(S.CallExpr->Operands.size(), 1u);
+      EXPECT_TRUE(S.CallExpr->IndirectTarget->structuralEq(*Target));
+      EXPECT_EQ(S.CallExpr->Operands.front()->Var, Device);
+    });
+    EXPECT_EQ(Calls, 1u);
+  }
+}
+
 TEST(HighControlFlowSemantics, ExternalSkipInvertKeepsTakenPhiCopy) {
   HighFunc F;
   F.Entry = 0x1000;
