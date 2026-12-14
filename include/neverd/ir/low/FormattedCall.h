@@ -19,14 +19,16 @@
 
 namespace neverd {
 
-/// One argument of a formatted call, in source order: the register carrying
-/// it and the bytes of its value.  A floating argument is the low lane of its
-/// vector register; a pointer one is an address the routine reads through.
+/// One argument of a formatted call, in source order. A floating argument
+/// is the low lane of its vector register. An amd64 kernel integer argument
+/// past the register bank occupies a stack slot above the return address.
 struct FormattedCallArgument {
   uint64_t Register = 0;
   uint16_t Bytes = 0;
   bool Floating = false;
   bool Pointer = false;
+  /// Zero for registers, otherwise the byte offset at callee entry.
+  uint32_t EntryStackOffset = 0;
 };
 
 /// Every argument a formatted call reads, its fixed parameters first and then

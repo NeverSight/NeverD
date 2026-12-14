@@ -278,7 +278,8 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           !Call->getType()->isVoidTy() &&
           validateAArch64AddressMemoryCall(Architecture, *Call);
       if (Call->isInlineAsm() && !Supervisor && !AddressLoad &&
-          !isAArch64SystemRegisterRead(Architecture, *Call))
+          !isAArch64SystemRegisterRead(Architecture, *Call) &&
+          !x86LinuxEntryRegister(Architecture, *Call))
         return false;
       if (Callee && Callee->isIntrinsic()) {
         // These integer intrinsics have total scalar C projections. Their
@@ -381,7 +382,11 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           case llvm::Intrinsic::umul_with_overflow:
             break;
           default:
-            return false;
+            // Native DIV/IDIV either faults at its original call or
+            // defines both words. Still prove every operand below.
+            if (!classifyX86DivRemNative(*Call, Architecture))
+              return false;
+            break;
           }
         for (const auto &Argument : Call->args()) {
           Users[Argument].push_back(Value);

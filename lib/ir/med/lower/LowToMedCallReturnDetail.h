@@ -15,10 +15,29 @@
 
 #include "neverd/ir/med/MedIR.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
 namespace neverd::lowtomed_detail {
+
+/// Post-SSA rewrites must allocate beyond implicit definitions too. A
+/// later call may kill a register without ever reading that version back.
+inline int nextDefinitionVersion(const MedFunc &Func) {
+  int Max = 0;
+  for (const auto &C : Func.CallClobbers)
+    Max = std::max(Max, C.Value.SSAVer);
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Op : B.Ops) {
+      Max = std::max(Max, Op.Output.SSAVer);
+      for (const auto &V : Op.IntrinsicOutputs)
+        Max = std::max(Max, V.SSAVer);
+    }
+    for (const auto &Phi : B.Phis)
+      Max = std::max(Max, Phi.Output.SSAVer);
+  }
+  return Max + 1;
+}
 
 /// Whether \p Ops[\p At] reads a register only to keep the bytes a write of
 /// its low bytes leaves, as a partial register write lowers: `t = R & mask`,

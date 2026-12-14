@@ -1683,6 +1683,9 @@ public:
   /// The definitions whose own names are a C library routine's, which they
   /// step aside from (copiesHeaderRoutine, libraryDeclaresDefinition).
   std::set<const HighFunc *> HeaderRoutineCopies;
+  /// Linked image callees whose bodies are omitted. Their assembler
+  /// labels can match libc, but their signatures belong to the image.
+  llvm::StringMap<std::optional<int>> ImageHeaderSymbols;
   /// Whether the signature \p Func is emitted with is one C takes for a
   /// hosted program's main.
   bool takesMainSignature(const HighFunc &Func) const;

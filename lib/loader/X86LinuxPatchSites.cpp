@@ -337,24 +337,28 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     const auto Contract =
         llvm::StringSwitch<Logger>(Name)
             .Cases({"_printk", "_printk_deferred"}, {1, true})
-            .Cases({"sysfs_emit", "dev_set_name", "sprintf"}, {2, true})
+            .Cases({"sysfs_emit", "dev_set_name", "sprintf", "add_uevent_var"},
+                   {2, true})
             .Cases({"snprintf", "scnprintf"},
                    {3, true, Logger::Prefix::Bounded})
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
             .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
             .Case("kobject_init_and_add", {4, true})
-            .Case("__warn_printk", {1, false})
+            .Cases({"__warn_printk", "vmcoreinfo_append_str", "acpi_os_printf"},
+                   {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},
                    {2, false})
             .Cases({"netdev_emerg", "netdev_alert", "netdev_crit", "netdev_err",
                     "netdev_warn", "netdev_notice", "netdev_info"},
                    {2, false})
-            .Cases({"seq_printf", "trace_seq_printf", "__dynamic_pr_debug"},
+            .Cases({"seq_printf", "trace_seq_printf", "__dynamic_pr_debug",
+                    "trace_event_printf", "audit_log_format", "bpf_log",
+                    "SEQ_printf"},
                    {2, false})
             .Cases({"_dev_printk", "netdev_printk", "__dynamic_dev_dbg",
                     "__dynamic_netdev_dbg", "__acpi_handle_debug",
-                    "acpi_handle_printk"},
+                    "acpi_handle_printk", "_ldm_printk"},
                    {3, false})
             .Default({0, false});
     if (Contract.FixedCount && Image.isCodeRange(S.Addr, S.Size) &&

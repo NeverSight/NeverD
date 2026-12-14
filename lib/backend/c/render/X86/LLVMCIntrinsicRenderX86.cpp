@@ -26,6 +26,7 @@
 #include "neverd/backend/llvm/X86/X86SystemRegisterAsm.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Constants.h"
@@ -329,9 +330,14 @@ renderX86ScalarSystemCall(Arch TheArch, BinaryFormat Format,
   } else if (Asm) {
     // The Microsoft spellings are not declared on ELF or Mach-O.
     const llvm::StringRef Text = Asm->getAsmString();
-    if (Format != BinaryFormat::COFF &&
-        (Text == "hlt" || Text == "cli" || Text == "sti")) {
+    static constexpr llvm::StringLiteral VoidGNUAsm[] = {
+#define G(ID, MNEMONIC) MNEMONIC,
+#include "neverd/ir/intrinsics/X86/intrinsics_x86_gnu_asm.inc"
+#undef G
+    };
+    if (Format != BinaryFormat::COFF && llvm::is_contained(VoidGNUAsm, Text)) {
       if ((TheArch != Arch::X86 && TheArch != Arch::X64) ||
+          (Text == "swapgs" && TheArch != Arch::X64) ||
           !Call.getType()->isVoidTy() || !Call.arg_empty() || !Args.empty() ||
           !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
           Call.hasOperandBundles() || Call.getFunctionType()->isVarArg() ||

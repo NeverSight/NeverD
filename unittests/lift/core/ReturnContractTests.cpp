@@ -2552,6 +2552,42 @@ TEST(ReturnContracts, AnAssignedThrowDoesNotNeedAFallthroughResult) {
   }
 }
 
+TEST(ReturnContracts, WideResultDoesNotReuseAnUnreadCallClobber) {
+  // A later void call owns the highest EAX version even when nobody
+  // reads it back. Its otherwise unused EDX id is also reserved.
+  auto Low = inRegister(x86reg::RAX, 4, 1, 1);
+  Low.TheArch = Arch::X86;
+  auto Call = operation(NdOp::CALL, Low, {MedVar::makeConst(CalleeEntry, 4)});
+  Call.CallSiteId = 1;
+  Call.Addr = CallerEntry;
+  auto Later =
+      operation(NdOp::CALL, {}, {MedVar::makeConst(CalleeEntry + 64, 4)});
+  Later.CallSiteId = 2;
+  Later.Addr = CallerEntry + 5;
+  auto F = function(CallerEntry,
+                    {block({Call, Later, operation(NdOp::RETURN, {}, {})})});
+  auto Killed = Low;
+  Killed.SSAVer = 2;
+  auto High = inRegister(x86reg::RDX, 4, 2, 3);
+  High.TheArch = Arch::X86;
+  F.CallClobbers = {{Killed, 2}, {High, 2}};
+  const std::set<va_t> Wide{CalleeEntry};
+  modelCallWideIntReturn(F, Arch::X86, &Wide);
+  const auto &Ops = F.Blocks.front().Ops;
+  ASSERT_EQ(Ops.size(), 5u);
+  EXPECT_EQ(Ops[0].Output.Size, 8u);
+  EXPECT_GT(Ops[0].Output.Id, High.Id);
+  ASSERT_EQ(Ops[1].Opcode, NdOp::SUBBYTES);
+  EXPECT_EQ(Ops[1].Output.Id, Low.Id);
+  EXPECT_NE(Ops[1].Output.SSAVer, Killed.SSAVer);
+  ASSERT_EQ(Ops[2].Opcode, NdOp::SUBBYTES);
+  EXPECT_EQ(Ops[2].Output.RegOff, x86reg::RDX);
+  EXPECT_NE(Ops[2].Output.SSAVer, High.SSAVer);
+  ASSERT_EQ(F.CallClobbers.size(), 2u);
+  EXPECT_EQ(F.CallClobbers[0].Value, Killed);
+  EXPECT_EQ(F.CallClobbers[1].Value, High);
+}
+
 TEST(ReturnContracts, AResultLowWordReachesAJoinThroughASplitEdge) {
   // The low word is live on one arm only. The SSA edge block contains
   // no uses of its own and the join names the old call result.

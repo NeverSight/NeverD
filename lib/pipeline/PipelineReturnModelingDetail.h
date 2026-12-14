@@ -173,7 +173,7 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
 
 /// Materialize retained and proven omitted x64 callees' register fields.
 void materializeX64RecordCallSites(
-    PipelineResult &Result, const TargetRegInfo &TRI,
+    const BinaryImage &Img, PipelineResult &Result,
     const std::map<va_t, std::vector<MedReturnReg>> &Omitted);
 
 /// Bind declared scalar floating results to their physical return register,

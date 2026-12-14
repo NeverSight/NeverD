@@ -4362,8 +4362,12 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   if (Msvc)
     return std::max(Declared, static_cast<unsigned>(msvcPrintedArgLimit(
                                   *Msvc, Have, UnknownAt, KeepExtra)));
-  // The arity tables know symbols; a C++ callee's C name is its stem.
+  // A distinct image routine already has its own declaration. Its
+  // undecorated link name cannot give it the host library's arity.
   const auto *Callee = Call.getCalledFunction();
+  if (Callee && HeaderRoutineCopies.count(Callee))
+    return Have;
+  // The arity tables know symbols; a C++ callee's C name is its stem.
   const unsigned WordBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
   auto Arity = libc::libcArityForSymbol(Callee ? Callee->getName() : CalleeName,
                                         libcVariant(), WordBytes);

@@ -573,6 +573,28 @@ renderX86SystemStateExpression(Arch TargetArch, const HighExpr &Expression,
   return Text + " })";
 }
 
+std::optional<uint64_t> x86LinuxEntryRegister(Arch TargetArch,
+                                              const llvm::CallInst &Call) {
+  const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (Asm && Asm->getAsmString() == X64GuestEntryAsm) {
+    if ((TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
+        Asm->hasSideEffects() && !Asm->canThrow() && !Asm->isAlignStack() &&
+        Asm->getDialect() == llvm::InlineAsm::AD_ATT && Call.arg_empty() &&
+        (Call.getType()->isIntegerTy(64) || Call.getType()->isIntegerTy(32)) &&
+        !Call.getNumOperandBundles() && !Call.doesNotReturn()) {
+      const auto Bytes = Call.getType()->getIntegerBitWidth() / 8;
+      for (uint64_t Register = x86reg::RAX; Register <= x86reg::R15;
+           Register += 8)
+        if (isX86EntryGPR(TargetArch, Register, Bytes) &&
+            Asm->getConstraintString() ==
+                x64GuestEntryConstraint(Register, Bytes))
+          return Register;
+    }
+    throw std::invalid_argument("invalid x86 guest entry capture");
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string>
 renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
                          const std::string &Result, bool ResultLive,
@@ -595,23 +617,11 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
     }
     throw std::invalid_argument("invalid x86 physical boot jump");
   }
-  if (Asm && Asm->getAsmString() == X64GuestEntryAsm) {
-    if ((TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
-        Asm->hasSideEffects() && !Asm->canThrow() && !Asm->isAlignStack() &&
-        Asm->getDialect() == llvm::InlineAsm::AD_ATT && Call.arg_empty() &&
-        (Call.getType()->isIntegerTy(64) || Call.getType()->isIntegerTy(32)) &&
-        !Call.getNumOperandBundles() && !Call.doesNotReturn()) {
-      const auto Bytes = Call.getType()->getIntegerBitWidth() / 8;
-      for (uint64_t Register = x86reg::RAX; Register <= x86reg::R15;
-           Register += 8)
-        if (isX86EntryGPR(TargetArch, Register, Bytes) &&
-            Asm->getConstraintString() ==
-                x64GuestEntryConstraint(Register, Bytes))
-          return (ResultLive ? Result + " = " : "") +
-                 renderX86LinuxEntry(TargetArch, Register, Bytes) + ";\n";
-    }
-    throw std::invalid_argument("invalid x86 guest entry capture");
-  }
+  if (const auto Register = x86LinuxEntryRegister(TargetArch, Call))
+    return (ResultLive ? Result + " = " : "") +
+           renderX86LinuxEntry(TargetArch, *Register,
+                               Call.getType()->getIntegerBitWidth() / 8) +
+           ";\n";
   if (Asm && llvm::StringRef(Asm->getAsmString()).starts_with("# x86 MSR: "))
     return renderMsrCall(TargetArch, Call, *Asm, Result, ResultLive, Arguments);
   if (!Asm || (TargetArch != Arch::X86 && TargetArch != Arch::X64))

@@ -914,6 +914,11 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
   Collect(Body, 0, 0, TryContext());
   if (Tails.empty())
     return false;
+  // A copy falling off an arm can introduce a jump to the next
+  // instruction. It may itself be a jump we replace in this round.
+  // Keep its entry even if no original goto named it.
+  for (const auto &[Entry, Tail] : Tails)
+    Targets.insert(Tail.back().GotoTarget);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &, const TryContext &)> Rewrite =
       [&](std::vector<HighStmt> &L, const TryContext &Ctx) {
@@ -921,9 +926,9 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
           if (L[I].Kind == StmtKind::Goto) {
             auto It = Tails.find(L[I].GotoTarget);
             if (It != Tails.end() && TailContexts.at(It->first) == Ctx) {
-              // The dispatcher enters a jump at its own address: an empty
-              // block keeps that address ahead of the copy.
-              const bool Entered = DispatcherEntries.count(L[I].Addr) != 0;
+              // A transfer enters the original jump, before the copy.
+              const bool Entered =
+                  Targets.count(L[I].Addr) || Pinned.count(L[I].Addr);
               HighStmt Anchor;
               Anchor.Kind = StmtKind::Block;
               Anchor.Addr = L[I].Addr;

@@ -637,6 +637,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       seedPublishedFrame(Blk, Before);
       for (uint64_t Slot : X87ReturnSlots)
         seedReachingDef(Blk, Before, Slot);
+      // A shared return thunk can sit in a block of its own. Its
+      // predecessors may write the two words in either order, and the
+      // RETURN operand names only the first. Keep the reaching second
+      // word for the later callee proof, not just the last return write
+      // across all register families. This does not declare a pair.
+      if (!Blk.Preds.empty() &&
+          (TargetArch == Arch::X64 || TargetArch == Arch::X86))
+        if (const auto Second = secondIntegerResultRegister(TRI);
+            Second && RegOffVars.contains(Second))
+          seedReachingDef(Blk, Before, Second);
       // What a return hands back is the newest write of its integer return
       // register on every path to it, however far up: AArch64's `mov w0,
       // wzr; b f` sets a filter's result before the tail-called body's
