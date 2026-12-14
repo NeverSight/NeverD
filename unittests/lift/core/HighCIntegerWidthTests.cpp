@@ -1263,6 +1263,19 @@ TEST(HighCIntegerWidths, SegmentedOffsetsDoNotAliasOverlappingImageBacking) {
                                       HighExpr::makeConst(Base, 8)),
                   U64, NdMemoryOrdering::None, NdMemoryAddressSpace::X86GS));
 
+  // The same constant is a flat address inside the load, but a numeric
+  // scale in the enclosing segmented offset.
+  HighFunc NestedRead;
+  NestedRead.Name = "read_gs_scaled_from_image";
+  NestedRead.ReturnType = U64;
+  auto Address = HighExpr::makeConst(Base, 8);
+  returnValue(
+      NestedRead,
+      HighExpr::makeLoad(
+          HighExpr::makeBinop(NdOp::INT_MULT, HighExpr::makeLoad(Address, U64),
+                              Address),
+          U64, NdMemoryOrdering::None, NdMemoryAddressSpace::X86GS));
+
   HighFunc SegmentedStore;
   SegmentedStore.Name = "write_gs_coincident";
   SegmentedStore.ReturnType = NdType::makeVoid();
@@ -1307,8 +1320,8 @@ TEST(HighCIntegerWidths, SegmentedOffsetsDoNotAliasOverlappingImageBacking) {
   returnValue(AtomicStore, Atomic);
 
   const std::string Source = emitFunctions(
-      {DefaultStore, DefaultRead, SegmentedRead, CompoundRead, SegmentedStore,
-       AssignedStore, ExpressionStore, AtomicStore},
+      {DefaultStore, DefaultRead, SegmentedRead, CompoundRead, NestedRead,
+       SegmentedStore, AssignedStore, ExpressionStore, AtomicStore},
       &Image);
   EXPECT_NE(Source.find("unsigned char g_140002000_bytes[10]"),
             std::string::npos)
@@ -1326,6 +1339,10 @@ TEST(HighCIntegerWidths, SegmentedOffsetsDoNotAliasOverlappingImageBacking) {
       return std::string();
     return Source.substr(Open, Close - Open);
   };
+  const auto NestedBody = Body(NestedRead.Name);
+  EXPECT_NE(NestedBody.find("g_140002000_bytes"), std::string::npos)
+      << NestedBody;
+  EXPECT_NE(NestedBody.find("0x140002000"), std::string::npos) << NestedBody;
   for (const std::string &Name :
        {"read_gs_coincident", "read_gs_compound", "write_gs_coincident",
         "assign_gs_coincident", "expression_gs_coincident",

@@ -1530,6 +1530,8 @@ bool x86UsesImplicitRegisterAsm(Intrinsic Id) {
 bool x86UsesGnuIntrinsicHeader(Intrinsic Id) {
   switch (Id) {
   case Intrinsic::PrefetchW:
+  case Intrinsic::Wbinvd:
+  case Intrinsic::Rdpmc:
   case Intrinsic::Rdtsc:
   case Intrinsic::Rdtscp:
   // __readeflags and __writeeflags (ia32intrin.h), which immintrin.h does
@@ -2386,6 +2388,14 @@ std::string renderX86IntrinsicCall(Intrinsic Id,
                               " __cpuid(cpuInfo, " + Leaf + "); " +
                               cpuidCompilerBarrier(false) + " }";
   }
+  case I::Rdpkru:
+  case I::Wrpkru:
+    return renderX86Pkru(Id, Ops);
+  case I::Rdpmc:
+    if (Ops.size() != 1)
+      throw std::invalid_argument("x86 RDPMC requires a counter selector");
+    HasCIntrinsics = true;
+    return (GnuToolchain ? "__rdpmc(" : "__readpmc(") + Ops.front() + ")";
   case I::Rdtscp: {
     HasCIntrinsics = true;
     return "({ uint32_t _aux; uint64_t _tsc = __rdtscp(&_aux); "

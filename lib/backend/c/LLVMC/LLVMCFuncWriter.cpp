@@ -4161,7 +4161,8 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
           Declared = Clamp(*Count);
   if (Msvc && Msvc->Kind == MsvcCalleeKind::Format && Have >= 2) {
     if (auto VA = imageDataVA(Call.getArgOperand(1))) {
-      if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/false)) {
+      if (auto Lit = stringLiteralAt(Img, Dbg, *VA, /*AllowEmpty=*/false,
+                                     Relocations)) {
         llvm::StringRef Body = *Lit;
         if (Body.consume_front("L"))
           Body.consume_front("\"");
@@ -7086,7 +7087,7 @@ bool LLVMCWriter::assignSelectElseIf(
       return false;
     const llvm::BasicBlock *Arm =
         straightLineTrueArm(Cont, Br->getSuccessor(0), true);
-    if (!Arm || !AssignTo(Arm, Join))
+    if (!Arm || !AssignTo(Arm, Join) || conditionNeedsStatements(Cont))
       return false;
     Conds.push_back(Cont);
     Arms.push_back(Arm);
@@ -7101,6 +7102,15 @@ bool LLVMCWriter::assignSelectElseIf(
     Cont = FalseT;
   }
   return false;
+}
+
+// A later operand of && / || or an unbraced "else if" has no place to
+// evaluate a materialized condition. This includes calls and inline asm,
+// even if the branch is the only consumer of the result.
+bool LLVMCWriter::conditionNeedsStatements(const llvm::BasicBlock *BB) {
+  return llvm::any_of(*BB, [&](const llvm::Instruction &I) {
+    return !I.isTerminator() && instructionIsPrinted(I);
+  });
 }
 
 bool LLVMCWriter::blockOnlyFeedsBranch(const llvm::BasicBlock *BB) {
@@ -7168,13 +7178,7 @@ bool LLVMCWriter::conditionChainElse(
       const auto *Br = llvm::dyn_cast<llvm::CondBrInst>(Cur->getTerminator());
       if (!Br || Br->getSuccessor(0) == Br->getSuccessor(1))
         return false;
-      // Only the first test keeps its statements. A materialized read on
-      // a later edge must execute conditionally before the test that names
-      // it; feeding only the branch does not make that read an expression.
-      if (!blockOnlyFeedsBranch(Cur) ||
-          (Prev && llvm::any_of(*Cur, [&](const llvm::Instruction &I) {
-             return llvm::isa<llvm::LoadInst>(I) && instructionIsPrinted(I);
-           })))
+      if (!blockOnlyFeedsBranch(Cur) || (Prev && conditionNeedsStatements(Cur)))
         return false;
       const unsigned ContIdx = ContinueOnFalse ? 1 : 0;
       const unsigned DefIdx = ContinueOnFalse ? 0 : 1;
@@ -8406,7 +8410,7 @@ bool LLVMCWriter::exclusiveSkipElseIf(
           const bool BShare = DestB && !DestB->getSinglePredecessor();
           if ((AShare && DestA == Miss && Private(Priv, DestB, HopB)) ||
               (BShare && DestB == Miss && Private(Priv, DestA, HopA)))
-            Extend = true;
+            Extend = !conditionNeedsStatements(Priv);
         }
         if (!Extend) {
           ArmEdge = Priv;

@@ -68,6 +68,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <stdexcept>
@@ -3262,6 +3263,69 @@ void checkKernelProjection(
 }
 } // namespace
 
+TEST(X86LinuxKernelSource, PkruReadFeedsTheWriteAndClearsEdx) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    // xor ecx,ecx; rdpkru; add eax,7; wrpkru; ret
+    auto I = image(
+        A, BinaryFormat::ELF,
+        {0x31, 0xc9, 0x0f, 0x01, 0xee, 0x83, 0xc0, 7, 0x0f, 0x01, 0xef, 0xc3});
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+      EXPECT_TRUE(F.Params.empty()) << Text.str();
+      EXPECT_TRUE(Text.contains("\"rdpkru\"")) << Text.str();
+      EXPECT_TRUE(Text.contains("\"wrpkru\"")) << Text.str();
+      EXPECT_TRUE(Text.contains("\"d\"((uint32_t)(0))")) << Text.str();
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, CacheWritebackIncludesItsOwnHeader) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    auto I = image(A, BinaryFormat::ELF, {0x0f, 0x09, 0xc3});
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+      EXPECT_TRUE(Text.contains("_wbinvd()")) << Text.str();
+      EXPECT_TRUE(Text.contains("<x86intrin.h>")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, PerformanceCounterUsesTargetHeaderSpelling) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    // mov ecx,7; rdpmc; ret
+    auto I = image(A, BinaryFormat::ELF, {0xb9, 7, 0, 0, 0, 0x0f, 0x33, 0xc3});
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+      EXPECT_FALSE(Text.contains("__readpmc(")) << Text.str();
+      EXPECT_TRUE(Text.contains("__rdpmc(")) << Text.str();
+      EXPECT_TRUE(Text.contains("<x86intrin.h>")) << Text.str();
+      EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, SegmentIndexScaleIsNotAnImagePointer) {
+  for (bool Wide : {true, false}) {
+    SCOPED_TRACE(Wide);
+    // The per-CPU segment begins at zero. Both the scale and displacement
+    // overlap ordinary image data: mov eax, gs:[rdi*8+40] or fs:[eax*8+40].
+    auto I =
+        image(Wide ? Arch::X64 : Arch::X86, BinaryFormat::ELF,
+              {static_cast<uint8_t>(Wide ? 0x65 : 0x64), 0x8b, 0x04,
+               static_cast<uint8_t>(Wide ? 0xfd : 0xc5), 40, 0, 0, 0, 0xc3});
+    Segment Data;
+    Data.VA = 0;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.resize(64);
+    Data.Size = Data.FileSz = Data.Data.size();
+    I.Segments.insert(I.Segments.begin(), std::move(Data));
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_TRUE(C.contains(Wide ? "gs" : "fs")) << C.str();
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      EXPECT_TRUE(C.contains("0x28") || C.contains("40")) << C.str();
+      EXPECT_FALSE(C.contains("unk_")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource,
      ProfileCallThroughReturnThunkKeepsIncomingRegisters) {
   // call probe; mov eax,edi; add eax,1; ret; probe: jmp thunk; thunk: ret
@@ -4358,6 +4422,61 @@ TEST(X86LinuxKernelSource, KeepIndependentFlagRecheckBeforeBugOrWarn) {
       }
 }
 
+TEST(X86LinuxKernelSource, NestedJumpLabelUsesItsMaterializedResultOnce) {
+  // if (arg) first(); else if (static_key) second(); finish();
+  // The second condition needs its own block. Its asm result is neither
+  // a second call nor a pointer to an unnamed function.
+  for (auto A : {Arch::X86, Arch::X64}) {
+    const bool Wide = A == Arch::X64;
+    std::vector<uint8_t> Code = {0x85,
+                                 uint8_t(Wide ? 0xff : 0xc0),
+                                 0x74,
+                                 7,
+                                 0xe8,
+                                 17,
+                                 0,
+                                 0,
+                                 0,
+                                 0xeb,
+                                 9,
+                                 uint8_t(Wide ? 0x66 : 0x89),
+                                 uint8_t(Wide ? 0x90 : 0xf6),
+                                 0xeb,
+                                 5,
+                                 0xe8,
+                                 7,
+                                 0,
+                                 0,
+                                 0,
+                                 0xe8,
+                                 3,
+                                 0,
+                                 0,
+                                 0,
+                                 0xc3,
+                                 0xc3,
+                                 0xc3,
+                                 0xc3};
+    auto I =
+        linkedSiteImage(A, std::move(Code), "__jump_table", Wide ? 16 : 12);
+    I.Symbols.front().Size = 26;
+    va_t Target = Entry + 26;
+    for (const char *Name : {"first", "second", "finish"})
+      I.addSymbol(Name, Target++, 1, true).Origin = NameOrigin::Stated;
+    jumpRecord(I, 0, Entry + 11, Entry + 15);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+      EXPECT_EQ(countSites(F, Intrinsic::X86LinuxJumpLabel), 1u);
+      EXPECT_EQ(Text.count("__jump_table"), 1u) << Text.str();
+      EXPECT_FALSE(Text.contains("(*)(")) << Text.str();
+      EXPECT_TRUE(Text.contains("first(")) << Text.str();
+      EXPECT_TRUE(Text.contains("second(")) << Text.str();
+      EXPECT_TRUE(Text.contains("finish(")) << Text.str();
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, JumpLabelsKeepBothPathsAndTheTaggedKey) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (bool Taken : {false, true})
@@ -4822,24 +4941,379 @@ TEST(X86LinuxKernelSource, ConditionalColdBranchRetainsTheParentFrame) {
     }
 }
 
+TEST(X86LinuxKernelSource, PerCpuCursorThroughLoopPhiIsAnOffset) {
+  for (const bool Wide : {true, false})
+    for (const bool Constant : {true, false})
+      for (const bool Flat : {false, true}) {
+        SCOPED_TRACE(Wide);
+        SCOPED_TRACE(Constant);
+        SCOPED_TRACE(Flat);
+        // LEA feeds a loop-carried cursor. Only an exclusively segmented
+        // cursor can use a raw displacement. A second, flat store through
+        // the same PHI must retain the image address.
+        std::vector<uint8_t> B;
+        if (Constant)
+          B.insert(B.end(), {0xb8, 3, 0, 0, 0});
+        else if (Wide)
+          B.insert(B.end(), {0x89, 0xf8});
+        B.insert(B.end(), {0xb9, 2, 0, 0, 0});
+        if (Wide)
+          B.push_back(0x48);
+        B.insert(B.end(), {0x8d, 0x14, 0x85, 0, 0, 0, 0});
+        llvm::support::endian::write32le(B.data() + B.size() - 4, SiteTable);
+        const auto Loop = B.size();
+        if (Flat)
+          B.insert(B.end(), {0x89, 0x02});
+        B.insert(B.end(), {uint8_t(Wide ? 0x65 : 0x64), 0x89, 0x02});
+        if (Wide)
+          B.push_back(0x48);
+        B.insert(B.end(), {0x83, 0xea, 4, 0xff, 0xc9, 0x75, 0});
+        B.back() = uint8_t(Loop - B.size());
+        B.insert(B.end(), {0x31, 0xc0, 0xc3});
+        auto I = linkedSiteImage(Wide ? Arch::X64 : Arch::X86, std::move(B),
+                                 ".data..percpu", 64);
+        I.LoadsAtLinkAddress = true;
+        I.addSymbol("cpu_words", SiteTable, 64, false).Origin =
+            NameOrigin::Stated;
+        auto Check = [&](const MedFunc &F) {
+          bool Seen = false;
+          auto Inspect = [&](const MedVar &V) {
+            if (!V.isConst() || V.ConstVal != SiteTable + (Constant ? 12 : 0))
+              return;
+            EXPECT_EQ(V.Provenance, Flat
+                                        ? ConstantAddressProvenance::DataAddress
+                                        : ConstantAddressProvenance::Scalar);
+            Seen = true;
+          };
+          for (const auto &Block : F.Blocks) {
+            for (const auto &Phi : Block.Phis)
+              for (const auto &[Pred, V] : Phi.Args)
+                Inspect(V);
+            for (const auto &Op : Block.Ops)
+              if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2)
+                Inspect(Op.Inputs[1]);
+          }
+          EXPECT_TRUE(Seen);
+        };
+        if (Flat) {
+          // This mixed-address PHI must not be authorized for raw LLVM
+          // emission. Check the shared representation before that refusal.
+          llvm::LLVMContext Ctx;
+          PipelineOptions O;
+          O.EmitDumpOutput = false;
+          O.SourceProjection = true;
+          O.OnlyFunctionEntries.insert(I.Entry);
+          auto R = Pipeline().run(I, Ctx, O);
+          ASSERT_TRUE(R.Success) << R.Error;
+          ASSERT_EQ(R.MedFuncs.size(), 1u);
+          Check(R.MedFuncs.front());
+          continue;
+        }
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+          Check(F);
+          EXPECT_TRUE(C.contains(Wide ? "gs" : "fs")) << C.str();
+          EXPECT_FALSE(C.contains("&cpu_words")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        });
+      }
+}
+
+TEST(X86LinuxKernelSource, RetpolineTailPreservesCallerContinuation) {
+  for (auto A : {Arch::X64, Arch::X86})
+    for (const bool ViaThunk : {false, true})
+      for (const bool Overwrite : {true, false}) {
+        SCOPED_TRACE(A == Arch::X64 ? "amd64" : "i386");
+        SCOPED_TRACE(ViaThunk);
+        SCOPED_TRACE(Overwrite);
+        // Call a wrapper that tail-jumps to a dispatch stub. The local
+        // call only comes back into the pause loop if its PC is intact.
+        std::vector<uint8_t> Code = {
+            0xe8, 6,    0,    0,    0,    0xb8, 42,   0,    0,   0,
+            0xc3, 0xe9, 1,    0,    0,    0,    0xcc, 0xe8, 7,   0,
+            0,    0,    0xf3, 0x90, 0x0f, 0xae, 0xe8, 0xeb, 0xf9};
+        if (Overwrite) {
+          if (A == Arch::X64)
+            Code.push_back(0x4c); // mov [rsp],r8
+          Code.insert(Code.end(), {0x89, 4, 0x24});
+        } else
+          Code.push_back(0x90);
+        if (ViaThunk)
+          Code.insert(Code.end(), {0xe9, 1, 0, 0, 0, 0xcc});
+        Code.push_back(0xc3);
+        // A register label in the linked array may have no STT_FUNC
+        // extent. The wrapper's preceding call is not part of the thunk.
+        const bool Unsized = ViaThunk && Overwrite;
+        if (Unsized) {
+          Code.insert(Code.begin() + 11, {0xe8, 0, 0, 0, 0});
+          llvm::support::endian::write32le(Code.data() + 12, Code.size() - 17);
+        }
+        const auto End = Code.size();
+        auto I = image(A, BinaryFormat::ELF, std::move(Code));
+        I.Symbols.front().Size = 11;
+        I.addSymbol("wrapper", Entry + 11, Unsized ? 10 : 5, true);
+        if (Unsized) {
+          I.addSymbol("dispatch", Entry + 22, 0, false);
+          I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+        } else
+          I.addSymbol("dispatch", Entry + 17, End - 17 - (ViaThunk ? 2 : 0),
+                      true);
+        if (ViaThunk)
+          I.addSymbol("plain_return", Entry + End - 1, 1, true);
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_NE(F.ReturnsNoValue, Overwrite) << C.str();
+          EXPECT_NE(C.contains_insensitive("noreturn") ||
+                        C.contains("__builtin_unreachable"),
+                    Overwrite)
+              << C.str();
+          EXPECT_EQ(C.contains_insensitive("0x2a") || C.contains("42"),
+                    Overwrite)
+              << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        });
+      }
+}
+
+TEST(X86LinuxKernelSource, RetpolineReadsTheEncodedTargetBeforeSSA) {
+  for (auto A : {Arch::X64, Arch::X86})
+    for (bool Tail : {true, false}) {
+      SCOPED_TRACE(A == Arch::X64 ? "amd64" : "i386");
+      SCOPED_TRACE(Tail);
+      // AMD64 uses R8 (REX.R), i386 EAX. The thunk consumes the original
+      // argument even though it is not passed as a C parameter to the stub.
+      const bool Wide = A == Arch::X64;
+      std::vector<uint8_t> Code;
+      if (Wide)
+        Code.insert(Code.end(), {0x49, 0x89, 0xf8}); // mov r8,rdi
+      Code.insert(Code.end(), {uint8_t(Tail ? 0xe9 : 0xe8), 1, 0, 0, 0, 0xc3});
+      const auto Stub = Code.size();
+      Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc});
+      if (Wide)
+        Code.push_back(0x4c);
+      Code.insert(Code.end(), {0x89, 4, 0x24, 0xc3});
+      const auto End = Code.size();
+      auto I = image(A, BinaryFormat::ELF, std::move(Code));
+      I.Symbols.front().Size = Stub;
+      I.addSymbol("dispatch", Entry + Stub, End - Stub, true);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        unsigned Calls = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::INDIR_CALL) {
+              ASSERT_GE(Op.NumInputs, 1);
+              EXPECT_FALSE(Op.Inputs[0].isConst());
+              EXPECT_EQ(Op.IsTailCall, Tail);
+              ++Calls;
+            }
+        EXPECT_EQ(Calls, 1u) << C.str();
+        EXPECT_FALSE(C.contains("dispatch(")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+}
+
+TEST(X86LinuxKernelSource, I386ReadAndReleaseHaveDifferentCarriers) {
+  auto I = image(Arch::X86, BinaryFormat::ELF, {0xc3, 0xc3, 0xc3});
+  markLinkedKernel(I);
+  I.Symbols.front().Size = 1;
+  I.addSymbol("atomic64_read_cx8", Entry + 1, 1, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("devres_release", Entry + 2, 1, true).Origin = NameOrigin::Stated;
+  const auto ABI = x86LinuxCalls(I);
+  ASSERT_TRUE(ABI);
+  const auto Read = ABI->Direct.find(Entry + 1);
+  ASSERT_NE(Read, ABI->Direct.end());
+  ASSERT_EQ(Read->second.Arguments.Parameters.size(), 1u);
+  EXPECT_EQ(Read->second.Arguments.Parameters[0].Register, x86reg::RCX);
+  EXPECT_TRUE(ABI->Pairs.contains(Entry + 1));
+  const auto Release = ABI->Direct.find(Entry + 2);
+  ASSERT_NE(Release, ABI->Direct.end());
+  const auto &Args = Release->second.Arguments.Parameters;
+  ASSERT_EQ(Args.size(), 4u);
+  EXPECT_EQ(Args[3].Kind, SourceABICarrierKind::Stack);
+  EXPECT_EQ(Args[3].StackOffset, 4);
+  EXPECT_FALSE(ABI->Pairs.contains(Entry + 2));
+}
+
+TEST(X86LinuxKernelSource, TypedDispatchSlotForwardsTheFourthWord) {
+  for (auto A : {Arch::X64, Arch::X86}) {
+    const bool Wide = A == Arch::X64;
+    SCOPED_TRACE(Wide);
+    // Load the callback into RAX/EBX, then tail-jump through its
+    // retpoline. The mutable slot, not its initial value, owns the ABI.
+    std::vector<uint8_t> Code;
+    if (Wide)
+      Code.push_back(0x48);
+    Code.insert(Code.end(), {0x8b, uint8_t(Wide ? 5 : 0x1d), 0, 0, 0, 0});
+    llvm::support::endian::write32le(Code.data() + Code.size() - 4,
+                                     Wide ? SiteTable - Entry - Code.size()
+                                          : SiteTable);
+    Code.insert(Code.end(), {0xe9, 1, 0, 0, 0, 0xcc});
+    const auto Stub = Code.size();
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc});
+    if (Wide)
+      Code.push_back(0x48);
+    Code.insert(Code.end(), {0x89, uint8_t(Wide ? 4 : 0x1c), 0x24, 0xc3});
+    const auto End = Code.size();
+    auto I = linkedSiteImage(A, std::move(Code), ".data.mutable", Wide ? 8 : 4);
+    I.Symbols.front().Size = Stub - 1;
+    I.Symbols.front().Name = "acpi_register_gsi";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("dispatch", Entry + Stub, End - Stub, true);
+    I.addSymbol("__acpi_register_gsi", SiteTable, Wide ? 8 : 4, false).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::INDIR_CALL) {
+            Found = true;
+            ASSERT_TRUE(Op.IntegerCallSignature) << Text.str();
+            const auto &Args = Op.IntegerCallSignature->Parameters;
+            ASSERT_EQ(Args.size(), 4u);
+            EXPECT_EQ(Args[3].Kind, Wide ? SourceABICarrierKind::IntegerRegister
+                                         : SourceABICarrierKind::Stack);
+            if (!Wide)
+              EXPECT_EQ(Args[3].StackOffset, 4);
+          }
+      EXPECT_TRUE(Found) << Text.str();
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, TailLoggerKeepsTheCalleeResultContract) {
+  for (const bool Warn : {true, false}) {
+    // mov edi, fmt; jmp log. The caller has no return instruction of its own.
+    auto I = linkedSiteImage(Arch::X64,
+                             {0xbf, 0, 0, 0, 0, 0xe9, 1, 0, 0, 0, 0xcc, 0xc3},
+                             ".rodata", 4);
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 1,
+                                     SiteTable);
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    I.Segments.back().Data[0] = '!';
+    I.Symbols.front().Size = 10;
+    const char *Name = Warn ? "__warn_printk" : "_printk";
+    I.addSymbol(Name, Entry + 11, 1, true).Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.ReturnsNoValue, Warn) << C.str();
+      EXPECT_TRUE(C.contains(Name)) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      if (Warn) {
+        EXPECT_FALSE(C.contains(")__warn_printk(")) << C.str();
+        EXPECT_FALSE(C.contains("return __warn_printk(")) << C.str();
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LoggerResultAndClobberReachTheSharedReturn) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    for (auto [Warn, Rewritten] :
+         {std::pair{true, false}, {true, true}, {false, false}}) {
+      SCOPED_TRACE(A == Arch::X86 ? "i386" : "amd64");
+      // xor eax,eax; test edx,edx; je done; pass fmt; call log;
+      // [mov eax,37]; done: ret. Only a void call reaching the join
+      // without a later EAX definition leaves no result.
+      std::vector<uint8_t> Code = {0x31,
+                                   0xc0,
+                                   0x85,
+                                   0xd2,
+                                   0x74,
+                                   0,
+                                   uint8_t(A == Arch::X86 ? 0x68 : 0xbf),
+                                   0,
+                                   0,
+                                   0,
+                                   0};
+      llvm::support::endian::write32le(Code.data() + 7, SiteTable);
+      const auto Call = Code.size();
+      Code.insert(Code.end(), {0xe8, 0, 0, 0, 0});
+      if (A == Arch::X86)
+        Code.insert(Code.end(), {0x83, 0xc4, 4});
+      if (Rewritten)
+        Code.insert(Code.end(), {0xb8, 37, 0, 0, 0});
+      Code[5] = static_cast<uint8_t>(Code.size() - 6);
+      Code.push_back(0xc3);
+      const auto Target = Code.size();
+      llvm::support::endian::write32le(Code.data() + Call + 1,
+                                       Target - Call - 5);
+      Code.insert(Code.end(), {0xb8, 1, 0, 0, 0, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".rodata", 4);
+      I.Symbols.front().Size = Target;
+      const char *Name = Warn ? "__warn_printk" : "_printk";
+      I.addSymbol(Name, Entry + Target, 6, true).Origin = NameOrigin::Stated;
+      I.Segments.back().Flags = SegmentFlags::Readable;
+      I.Segments.back().Data[0] = '!';
+      readX86LinuxPatchSites(I);
+      ASSERT_TRUE(I.X86LinuxSites);
+      EXPECT_EQ(I.X86LinuxSites->isVoidLogger(Entry + Target), Warn);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::CALL && Op.Addr == Entry + Call) {
+              Found = true;
+              EXPECT_EQ(Op.Output.Size == 0, Warn) << Text.str();
+            }
+        EXPECT_TRUE(Found);
+        EXPECT_TRUE(Text.contains(Name)) << Text.str();
+        if (F.CallInfos.empty()) {
+          // HighC can consume the register operands directly without
+          // running the module call-ABI pass.
+          ASSERT_EQ(A, Arch::X64);
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              if (Op.Opcode == NdOp::CALL) {
+                EXPECT_TRUE(Op.ExactArguments);
+                EXPECT_EQ(Op.NumInputs, 2u);
+              }
+        } else {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          EXPECT_EQ(F.CallInfos.front().Args.size(), 1u) << Text.str();
+        }
+        if (Warn)
+          EXPECT_TRUE(Text.contains("void __warn_printk(")) << Text.str();
+        EXPECT_FALSE(Text.contains("= __warn_printk(")) << Text.str();
+        EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+        EXPECT_EQ(F.ReturnsNoValue, Warn && !Rewritten) << Text.str();
+        if (Rewritten)
+          EXPECT_TRUE(Text.contains("37") || Text.contains("0x25"))
+              << Text.str();
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, DeviceLoggingBindsOnlyTheLiteralFormatInputs) {
   using llvm::support::endian::write32le;
-  for (const char *Name :
-       {"_dev_info", "__dynamic_dev_dbg", "seq_printf", "__dynamic_pr_debug"}) {
+  struct Example {
+    const char *Name;
+    unsigned Prefix;
+  };
+  constexpr Example Cases[] = {
+      {"__warn_printk", 1},        {"_dev_info", 2},
+      {"trace_seq_printf", 2},     {"_dev_notice", 2},
+      {"seq_printf", 2},           {"__dynamic_pr_debug", 2},
+      {"netdev_err", 2},           {"__dynamic_dev_dbg", 3},
+      {"__dynamic_netdev_dbg", 3}, {"_dev_printk", 3},
+      {"netdev_printk", 3},        {"__acpi_handle_debug", 3},
+      {"acpi_handle_printk", 3}};
+  for (const auto &[Name, Prefix] : Cases) {
     SCOPED_TRACE(Name);
-    const bool Dynamic = llvm::StringRef(Name) == "__dynamic_dev_dbg";
-    // Fill the next unused argument register too. It must not reach
-    // _dev_info(device, "%d", value) or its dynamic debug counterpart.
-    std::vector<uint8_t> Code = {0xbf, 4, 0, 0, 0};
-    if (Dynamic)
-      Code.insert(Code.end(), {0xbe, 5, 0, 0, 0});
+    // Fill one more argument register than the literal format consumes.
+    // The fixed parameters end in fmt, regardless of the result type.
+    std::vector<uint8_t> Code;
+    const uint8_t Mov[] = {0xbf, 0xbe, 0xba, 0xb9}; // edi, esi, edx, ecx
+    for (unsigned I = 0; I < Prefix - 1; ++I)
+      Code.insert(Code.end(), {Mov[I], uint8_t(4 + I), 0, 0, 0});
     const auto Offset = Code.size() + 1;
-    Code.insert(Code.end(), {uint8_t(Dynamic ? 0xba : 0xbe), 0, 0, 0, 0,
-                             uint8_t(Dynamic ? 0xb9 : 0xba), 7, 0, 0, 0});
-    if (Dynamic)
+    Code.insert(Code.end(),
+                {Mov[Prefix - 1], 0, 0, 0, 0, Mov[Prefix], 7, 0, 0, 0});
+    if (Prefix == 3)
       Code.insert(Code.end(), {0x41, 0xb8, 9, 0, 0, 0});
     else
-      Code.insert(Code.end(), {0xb9, 9, 0, 0, 0});
+      Code.insert(Code.end(), {Mov[Prefix + 1], 9, 0, 0, 0});
     const auto Call = Entry + Code.size();
     Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
     auto I = linkedSiteImage(Arch::X64, std::move(Code), ".rodata", 4);
@@ -4858,7 +5332,7 @@ TEST(X86LinuxKernelSource, DeviceLoggingBindsOnlyTheLiteralFormatInputs) {
           if (Op.Opcode == NdOp::CALL && Op.Addr == Call) {
             Found = true;
             EXPECT_TRUE(Op.ExactArguments) << Text.str();
-            EXPECT_EQ(Op.NumInputs, Dynamic ? 5 : 4) << Text.str();
+            EXPECT_EQ(Op.NumInputs, Prefix + 2) << Text.str();
             EXPECT_EQ(Op.Output.Size, 0u);
             EXPECT_EQ(Op.Output.Id, -1);
           }
@@ -4866,10 +5340,11 @@ TEST(X86LinuxKernelSource, DeviceLoggingBindsOnlyTheLiteralFormatInputs) {
       if (!F.CallInfos.empty()) {
         ASSERT_EQ(F.CallInfos.size(), 1u);
         EXPECT_EQ(F.CallInfos.front().TargetAddr, Call + 6);
-        EXPECT_EQ(F.CallInfos.front().VarArgFixedCount, Dynamic ? 3 : 2);
-        EXPECT_EQ(F.CallInfos.front().Args.size(), Dynamic ? 4u : 3u)
-            << Text.str();
+        EXPECT_EQ(F.CallInfos.front().VarArgFixedCount,
+                  static_cast<int>(Prefix));
+        EXPECT_EQ(F.CallInfos.front().Args.size(), Prefix + 1) << Text.str();
       }
+      EXPECT_FALSE(Text.contains("= " + std::string(Name) + "(")) << Text.str();
       EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
     });
   }
@@ -5009,40 +5484,57 @@ TEST(X86LinuxKernelSource, StaticBranchCanReenterItsOwnColdStart) {
   }
 }
 
-TEST(X86LinuxKernelSource, PrintkKeepsItsResultAndFirstRegisterFormat) {
-  auto I = linkedSiteImage(Arch::X64,
-                           {0xbf, 0, 0, 0, 0,    0xbe, 7, 0, 0, 0,    0xba,
-                            9,    0, 0, 0, 0xe8, 1,    0, 0, 0, 0xc3, 0xc3},
-                           ".rodata", 4);
-  I.Symbols.front().Size = 21;
-  I.addSymbol("_printk", Entry + 21, 1, true).Origin = NameOrigin::Stated;
-  auto &RO = I.Segments.back();
-  RO.Flags = SegmentFlags::Readable;
-  RO.Data[0] = '%';
-  RO.Data[1] = 'L';
-  RO.Data[2] = 'd';
-  llvm::support::endian::write32le(I.Segments.front().Data.data() + 1,
-                                   SiteTable);
-  readX86LinuxPatchSites(I);
-  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
-    if (!F.CallInfos.empty()) {
-      ASSERT_EQ(F.CallInfos.size(), 1u);
-      const auto &Call = F.CallInfos.front();
-      EXPECT_EQ(Call.VarArgFixedCount, 1);
-      EXPECT_EQ(Call.Args.size(), 2u) << Text.str();
+TEST(X86LinuxKernelSource, IntegerLoggersKeepResultAndCorrectFormatPosition) {
+  const std::pair<const char *, unsigned> Routines[] = {
+      {"_printk", 1},        {"_printk_deferred", 1},
+      {"sysfs_emit", 2},     {"dev_set_name", 2},
+      {"sprintf", 2},        {"kasprintf", 2},
+      {"devm_kasprintf", 3}, {"snprintf", 3},
+      {"scnprintf", 3},      {"kobject_init_and_add", 4}};
+  for (const auto &[Name, Prefix] : Routines) {
+    SCOPED_TRACE(Name);
+    // Set the prefix, the one conversion and a spare argument register.
+    // Recovering a save area instead of the format would read the spare.
+    constexpr uint8_t Mov[] = {0xbf, 0xbe, 0xba, 0xb9, 0xb8, 0xb9};
+    std::vector<uint8_t> Bytes;
+    for (unsigned K = 0; K < Prefix + 2; ++K) {
+      if (K >= 4)
+        Bytes.push_back(0x41);
+      Bytes.insert(Bytes.end(), {Mov[K], uint8_t(K + 4), 0, 0, 0});
     }
-    EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
-    bool Found = false;
-    for (const auto &B : F.Blocks)
-      for (const auto &Op : B.Ops)
-        if (Op.Opcode == NdOp::CALL) {
-          Found = true;
-          EXPECT_TRUE(Op.ExactArguments);
-          EXPECT_EQ(Op.NumInputs, 3u);
-          EXPECT_NE(Op.Output.Size, 0u);
-        }
-    EXPECT_TRUE(Found);
-  });
+    llvm::support::endian::write32le(Bytes.data() + (Prefix - 1) * 5 + 1,
+                                     SiteTable);
+    Bytes.insert(Bytes.end(), {0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
+    const auto Target = Bytes.size() - 1;
+    auto I = linkedSiteImage(Arch::X64, std::move(Bytes), ".rodata", 4);
+    I.Symbols.front().Size = Target;
+    I.addSymbol(Name, Entry + Target, 1, true).Origin = NameOrigin::Stated;
+    auto &RO = I.Segments.back();
+    RO.Flags = SegmentFlags::Readable;
+    RO.Data[0] = '%';
+    RO.Data[1] = 'L';
+    RO.Data[2] = 'd';
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      if (!F.CallInfos.empty()) {
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &Call = F.CallInfos.front();
+        EXPECT_EQ(Call.VarArgFixedCount, int(Prefix));
+        EXPECT_EQ(Call.Args.size(), Prefix + 1) << Text.str();
+      }
+      EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::CALL) {
+            Found = true;
+            EXPECT_TRUE(Op.ExactArguments);
+            EXPECT_EQ(Op.NumInputs, Prefix + 2);
+            EXPECT_NE(Op.Output.Size, 0u);
+          }
+      EXPECT_TRUE(Found);
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, TraceIteratorChecksDataAndStackBeforeBinding) {

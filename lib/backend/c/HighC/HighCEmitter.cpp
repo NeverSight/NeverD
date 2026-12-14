@@ -6369,6 +6369,13 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
   // rendering asks the local types for those an earlier one found.
   std::vector<TypeRef> Extra;
   std::set<std::string> Asked;
+  // Literal checks consult relocation ranges. Share one immutable index
+  // across the definitions and source-map renderings of this unit.
+  const bool Prepared = Opts.Image && Opts.Image == PreparedImage;
+  std::optional<RelocationProvenanceIndex> UnitRelocations;
+  const auto *Relocations = Prepared ? PreparedRelocations.get() : nullptr;
+  if (!Prepared && Opts.Image && Funcs.size() > 1)
+    Relocations = &UnitRelocations.emplace(*Opts.Image);
   auto Render = [&](llvm::raw_ostream &OS, CSourceRecorder *Recorder,
                     std::vector<TypeRef> *Wanted = nullptr,
                     std::set<std::string> *Support = nullptr) {
@@ -6396,7 +6403,6 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
           eliminateHighDeadPhiCopies(Func);
       }
     }
-    const bool Prepared = Opts.Image && Opts.Image == PreparedImage;
     // The prepared names use the image's own format and architecture, which
     // is what cNameOfSymbol reads. Another format on the same image builds
     // its names for that emission.
@@ -6410,8 +6416,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
                   SharedLinkNames ? &PreparedImageFunctionLinkNames : nullptr,
                   Prepared ? PreparedDataSymbolBindings.get() : nullptr,
                   Portable ? PortableInterface : nullptr,
-                  Prepared ? &PreparedNameIndex : nullptr,
-                  Prepared ? PreparedRelocations.get() : nullptr);
+                  Prepared ? &PreparedNameIndex : nullptr, Relocations);
     W.ExtraRecords = Extra;
     W.WantedRecords = Wanted;
     W.Opts.SupportFiles = Support;

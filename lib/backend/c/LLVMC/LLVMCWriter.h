@@ -62,6 +62,8 @@
 
 namespace neverd {
 
+class RelocationProvenanceIndex;
+
 using LLVMCInstructionAddresses =
     llvm::DenseMap<const llvm::Instruction *, std::optional<va_t>>;
 
@@ -98,10 +100,12 @@ public:
               DebugContext *Dbg, const BinaryImage *Img = nullptr,
               bool GuardAnalysisOnlyFunctions = true,
               CSourceRecorder *Recorder = nullptr,
-              const LLVMCInstructionAddresses *SourceAddresses = nullptr)
+              const LLVMCInstructionAddresses *SourceAddresses = nullptr,
+              const RelocationProvenanceIndex *Relocations = nullptr)
       : OS(OS), Opts(Opts), Dbg(Dbg), Img(Img),
         GuardAnalysisOnlyFunctions(GuardAnalysisOnlyFunctions),
-        SourceRecorder(Recorder), SourceAddresses(SourceAddresses) {
+        SourceRecorder(Recorder), SourceAddresses(SourceAddresses),
+        Relocations(Relocations) {
     if (Img)
       this->Opts.Image = Img;
     if (Img && itaniumCxxOnCOFF(*Img))
@@ -562,6 +566,8 @@ public:
                           const llvm::BasicBlock *&Def,
                           const llvm::BasicBlock *&Join, bool &InvertCond);
   bool blockOnlyFeedsBranch(const llvm::BasicBlock *BB);
+  bool conditionNeedsStatements(const llvm::BasicBlock *BB);
+  std::string nestedConditionText(const llvm::BasicBlock *BB);
   /// Next block's false edge rejoins this condition's true target, and its
   /// true edge is a straight arm. Null when the block has a printed
   /// statement, another entry, or a different rejoin.
@@ -1031,6 +1037,7 @@ public:
   bool GuardAnalysisOnlyFunctions;
   CSourceRecorder *SourceRecorder = nullptr;
   const LLVMCInstructionAddresses *SourceAddresses = nullptr;
+  const RelocationProvenanceIndex *Relocations = nullptr;
   /// The operation currently consuming an unavailable value. Inline rendering
   /// establishes its own context, so cached expressions never inherit a
   /// caller's address or the unknown seed's definition site.

@@ -11,6 +11,7 @@
 #include "X86SystemState.h"
 
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
+#include "neverd/backend/llvm/X86/X86SystemRegisterAsm.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 
@@ -428,6 +429,20 @@ std::string renderX86MonitorWait(Intrinsic Id, Arch TargetArch,
   return Text + " : \"memory\");\n";
 }
 
+std::string renderX86Pkru(Intrinsic Id, const std::vector<std::string> &Args) {
+  // Unlike the one-argument compiler builtin, keep the instruction's
+  // checked inputs even when a caller supplies a nonzero reserved value.
+  if (Id == Intrinsic::Rdpkru && Args.size() == 1)
+    return "({ uint32_t __neverd_pkru; __asm__ volatile(\"rdpkru\" : "
+           "\"=a\"(__neverd_pkru) : \"c\"((uint32_t)(" +
+           Args[0] + ")) : \"edx\", \"memory\"); __neverd_pkru; })";
+  if (Id == Intrinsic::Wrpkru && Args.size() == 3)
+    return "__asm__ volatile(\"wrpkru\" :: \"a\"((uint32_t)(" + Args[0] +
+           ")), \"c\"((uint32_t)(" + Args[1] + ")), \"d\"((uint32_t)(" +
+           Args[2] + ")) : \"memory\")";
+  throw std::invalid_argument("invalid x86 PKRU operands");
+}
+
 std::string renderX86Xsetbv(const std::string &Selector, const std::string &Low,
                             const std::string &High) {
   return "__asm__ volatile(\"xsetbv\" :: \"c\"((uint32_t)(" + Selector +
@@ -633,6 +648,26 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
               I == 0 && Monitor && TargetArch == Arch::X64 ? 64 : 32))
         throw std::invalid_argument("invalid x86 monitor or wait operand");
     return renderX86MonitorWait(Id, TargetArch, Arguments);
+  }
+  if (Asm->getAsmString() == "rdpkru" || Asm->getAsmString() == "wrpkru") {
+    const bool Read = Asm->getAsmString() == "rdpkru";
+    if (Asm->getConstraintString() !=
+            (Read ? X86ReadPkruConstraints : X86WritePkruConstraints) ||
+        !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+        Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
+        !(Read ? Call.getType()->isIntegerTy(32)
+               : Call.getType()->isVoidTy()) ||
+        !hasOrderedSystemEffects(Call) || Call.getNumOperandBundles() ||
+        Call.doesNotReturn() || Call.getFunctionType()->isVarArg() ||
+        Call.arg_size() != Arguments.size() ||
+        !llvm::all_of(Call.args(), [](const llvm::Use &U) {
+          return U->getType()->isIntegerTy(32);
+        }))
+      throw std::invalid_argument("invalid x86 PKRU completion contract");
+    return (Read && ResultLive ? Result + " = " : "") +
+           renderX86Pkru(Read ? Intrinsic::Rdpkru : Intrinsic::Wrpkru,
+                         Arguments) +
+           ";\n";
   }
   if (Asm->getAsmString() == "xsetbv") {
     if (Asm->getConstraintString() != "{ecx},{eax},{edx},~{memory}" ||

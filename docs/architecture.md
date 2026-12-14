@@ -17980,15 +17980,37 @@ trampoline name or the number of source parameters alone.
 Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier
 `L`. The fixed prefix distinguishes printk from seq_file and device
-logging, and includes the descriptor before a dynamic debug device.
-An unresolved format is not evidence for dropping operands. For a verified
-Xen static-call trampoline the operation is in AX and the fourth payload
+logging, and includes both context arguments before a dynamic device or
+ACPI handle format. The operand before the format can also be a native
+size in snprintf or a 32-bit allocation mask in kasprintf and
+devm_kasprintf. The allocating variants return a string, not a byte count.
+On i386 the variadic prefix is stack-based even for
+a regparm kernel. On both architectures the result is independent of
+that prefix: `_printk`
+returns an integer but `__warn_printk` returns void, even when its format
+cannot be resolved. A void call clobber reaching a shared return does not
+supply an integer; a later EAX definition does. An unresolved format is
+not evidence for dropping operands. For a verified Xen static-call trampoline the operation is in AX and the fourth payload
 word in R10, not CX. A dynamic operation retains all five payload words.
 An inferred callee arity cannot shorten a validated operand list.
 
-LLVMC keeps a materialized FS/GS read on its own conditional path. An
-otherwise empty block that defines the read is not a passthrough, and
-a shared non-duplicable warning stays at the join. On i386 a proved
+HighC prints factors and masks inside an FS/GS offset as integers, even
+when their values coincide with image addresses. A nested flat load still
+uses its own image object. A linked kernel may also initialize a per-CPU
+cursor with LEA before a loop. After SSA construction, follow the uses
+through PHIs, low-word views and constant strides. Only an exclusively
+segmented offset into writable `.data..percpu` keeps the raw displacement.
+A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
+RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
+
+LLVMC keeps a materialized FS/GS read, call or static-key selector on its
+own conditional path. A nested test reuses the result, not a second
+evaluation. A test needing a statement cannot become a later operand of
+`&&` or `||`. Shared non-duplicable warnings stay at the join. The
+[guest regression](../unittests/fixtures/x86/linux-sites/README.md) exercises
+continuation, report counts and key changes in a running kernel.
+
+On i386 a proved
 task-stack load after entry SP restoration in `entry_SYSENTER_32` uses
 the entry stack address, not an uninitialized local. A POP into EDX
 discarding an unwritten stack reservation is not evidence of a high
@@ -17997,6 +18019,16 @@ another register and consume the high word only at a shared CMP/SBB.
 Require the moved result on that incoming edge, a still-live EDX and
 a borrow from the low comparison feeding the high operation. This proof
 does not depend on whether the callee is also selected for emission.
+
+An unsized Linux x86 retpoline label is not evidence of a non-returning
+callee. Recognize a local call over the speculation stop only when the
+actual bytes overwrite the pushed PC with a full-width register and end
+in RET or a direct jump to a plain RET. Reuse the interior-call proof for
+the pushed slot and the caller's return address. An intact PC still
+resumes the loop. Preserve the original direct call in LowIR; before SSA
+recover the indirect register operand so that its definition is not dead.
+Do not substitute the caller's stack pointer for the value inside the
+thunk or infer an argument list from the thunk name.
 
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
 the status of a user store is in ECX, not EAX; a user load can produce

@@ -99,6 +99,7 @@
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/LLVMX86ShadowStackAsm.h"
 #include "neverd/backend/llvm/X86/LLVMX87NativeState.h"
+#include "neverd/backend/llvm/X86/X86SystemRegisterAsm.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
@@ -111,6 +112,7 @@
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/RelocationProvenance.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -1603,9 +1605,16 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
             // printed as _mm_* also need the ISA header on ELF and Mach-O.
             if (PrintsIntrinsic)
               HasCIntrinsics = true;
-            if (PrintsIntrinsic && Opts.Format == BinaryFormat::COFF &&
-                (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64))
-              Headers.insert("intrin.h");
+            if (PrintsIntrinsic &&
+                (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64)) {
+              const auto &Text = Asm->getAsmString();
+              if (Opts.Format == BinaryFormat::COFF)
+                Headers.insert("intrin.h");
+              else if (Text == "wbinvd" || Text == "rdpmc" ||
+                       Text == X64ReadPmcAsm || Text == "rdtscp" ||
+                       Text == "rdtsc")
+                Headers.insert("x86intrin.h");
+            }
             continue;
           }
           auto *Callee = CI->getCalledFunction();
@@ -2680,7 +2689,8 @@ void LLVMCWriter::writeReferencedImageObjects(
     if (Img && DeclaredCalleeNames.count(Name) && Img->findImportAt(Addr))
       return;
     if (!Name.empty() &&
-        !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true) && Spelled(Name))
+        !stringLiteralAt(Img, Dbg, Addr, /*AllowEmpty=*/true, Relocations) &&
+        Spelled(Name))
       Declare(Name, AddressType(Addr), /*Widen=*/false);
   };
   llvm::SmallPtrSet<const llvm::Constant *, 32> Seen;
@@ -4611,8 +4621,15 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       if (!Added && At->second != Observation.Occurrence.Address)
         At->second.reset();
     }
+  // All renderings of a multi-function unit use the same immutable image.
+  // A single selected definition need not index the rest of that image.
+  std::optional<RelocationProvenanceIndex> UnitRelocations;
+  const RelocationProvenanceIndex *Relocations = nullptr;
+  if (Img && !ProjectionOnly && Projection->size() > 1)
+    Relocations = &UnitRelocations.emplace(*Img);
   if (!Opts.SourceMap && (!Opts.EmitIncludes || !Opts.RecordDefinitions)) {
-    LLVMCWriter W(Out, EditedOpts, Dbg, Img, true, nullptr, &SourceAddresses);
+    LLVMCWriter W(Out, EditedOpts, Dbg, Img, true, nullptr, &SourceAddresses,
+                  Relocations);
     W.writeModule(*Projection, ProjectionOnly);
     return true;
   }
@@ -4620,8 +4637,8 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   std::optional<std::set<std::string>> AllowedRecords;
   for (;;) {
     llvm::raw_string_ostream OS(Ordinary);
-    LLVMCWriter Plain(OS, EditedOpts, Dbg, Img, true, nullptr,
-                      &SourceAddresses);
+    LLVMCWriter Plain(OS, EditedOpts, Dbg, Img, true, nullptr, &SourceAddresses,
+                      Relocations);
     Plain.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Plain.writeModule(*Projection, ProjectionOnly);
     if (Plain.DefinedAccessedRecords.size() == Plain.AccessedRecords.size())
@@ -4645,7 +4662,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     if (Sources)
       Recorder.prepareLLVMSources(*Sources);
     LLVMCWriter Marked(AnnotatedOS, EditedOpts, Dbg, Img, true, &Recorder,
-                       &SourceAddresses);
+                       &SourceAddresses, Relocations);
     Marked.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Marked.writeModule(*Projection, ProjectionOnly);
     Recorder.finish(Annotated, Ordinary);
@@ -4661,7 +4678,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     std::string Annotated;
     llvm::raw_string_ostream OS(Annotated);
     LLVMCWriter Marked(OS, EditedOpts, Dbg, Img, true, &Instructions,
-                       &SourceAddresses);
+                       &SourceAddresses, Relocations);
     Marked.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Marked.writeModule(*Projection, ProjectionOnly);
     Instructions.finish(Annotated, Ordinary);

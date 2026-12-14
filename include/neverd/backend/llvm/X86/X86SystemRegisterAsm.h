@@ -20,6 +20,17 @@
 
 namespace neverd {
 
+// On x86-64 the "=A" constraint does not form the EDX:EAX pair.
+inline constexpr char X64ReadPmcAsm[] =
+    "rdpmc\n\tshlq $$32, %rdx\n\torq %rdx, %rax";
+inline constexpr char X64ReadPmcConstraints[] = "={rax},{ecx},~{rdx},~{cc}";
+
+// PKRU uses the same implicit dwords in both guest modes. The read
+// clobbers EDX; the lifter separately records its known post-state.
+inline constexpr char X86ReadPkruConstraints[] =
+    "={eax},{ecx},~{edx},~{memory}";
+inline constexpr char X86WritePkruConstraints[] = "{eax},{ecx},{edx},~{memory}";
+
 struct X86SystemRegisterAsm {
   Intrinsic Id;
   std::string Register;

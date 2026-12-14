@@ -48,6 +48,7 @@
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/X86/X86FaultFetch.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -904,7 +905,8 @@ CFGBuilder::classifyOwnInteriorCalls(const BinaryImage &Img,
   // indirect tail transfer. Prove the architectural slot and the enclosing
   // ABI stack independently: a matching SP alone says nothing about either
   // PC. Keep the STORE and the eventual LOAD, including their fault effects.
-  if (Img.Arch == Arch::X64 && Func.hasCompleteLiftCoverage())
+  if ((Img.Arch == Arch::X64 || Img.Arch == Arch::X86) &&
+      Func.hasCompleteLiftCoverage())
     for (size_t B = 0; B < N; ++B) {
       const auto &Block = Func.Blocks[B];
       if (!FromEntry[B] || Block.Ops.empty())
@@ -912,11 +914,13 @@ CFGBuilder::classifyOwnInteriorCalls(const BinaryImage &Img,
       const va_t Address = Block.Ops.back().Addr;
       if (Block.Ops.back().Opcode != NdOp::RETURN)
         continue;
-      const auto *Segment = Img.getSegmentFor(Address);
-      if (!Segment || Address < Segment->VA ||
-          Address - Segment->VA >= Segment->Data.size() ||
-          Segment->Data[Address - Segment->VA] != 0xc3 ||
-          Block.EndAddr != Address + 1)
+      const auto *Code = Img.readVA(Address, 1);
+      if (!Code)
+        continue;
+      const bool Bare = *Code == 0xc3 && Block.EndAddr == Address + 1;
+      const bool Jump = *Code == 0xe9 && Block.EndAddr == Address + 5;
+      if (!(Bare && Img.Arch == Arch::X64) &&
+          !((Bare || Jump) && isX86LinuxPlainReturn(Img, Address)))
         continue;
       size_t ReturnIndex = Block.Ops.size() - 1;
       while (ReturnIndex && Block.Ops[ReturnIndex - 1].Addr == Address)
