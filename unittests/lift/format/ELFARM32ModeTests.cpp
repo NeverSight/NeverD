@@ -452,8 +452,10 @@ TEST_F(ELFARM32ModeTest, UnmarkedObjectRequiresAnExactFunctionMode) {
         const std::string Source(std::istreambuf_iterator<char>(SourceInput),
                                  {});
         ASSERT_NE(Source.find("sub_0("), std::string::npos) << Source;
+        // The fixture adds as 2 * (x | y) - (x ^ y): only symbolic
+        // simplification reads that as the sum.
         EXPECT_EQ(Source.find(" ^ ") == std::string::npos, Symbolic) << Source;
-        EXPECT_EQ(Source.find(" & ") == std::string::npos, Symbolic) << Source;
+        EXPECT_EQ(Source.find(" | ") == std::string::npos, Symbolic) << Source;
         const auto Harness = tmpFile("unmarked-mode-execute.c");
         std::ofstream(Harness) << Source << UnmarkedModeExecutionHarness;
         for (const char *Optimization : {"-O0", "-O2"}) {
@@ -571,9 +573,9 @@ thumb_call:
 .globl arm_leaf
 .type arm_leaf,%function
 arm_leaf:
-  eor r2, r0, r1
-  and r3, r0, r1
-  add r0, r2, r3, lsl #1
+  orr r2, r0, r1
+  eor r3, r0, r1
+  rsb r0, r3, r2, lsl #1
   bx lr
 .size arm_leaf, .-arm_leaf
 )";
@@ -662,9 +664,9 @@ arm_leaf:
     const auto LeafClose = Source.find('}', LeafOpen);
     ASSERT_NE(LeafClose, std::string::npos) << Source;
     const auto LeafBody = Source.substr(LeafOpen, LeafClose - LeafOpen);
-    EXPECT_NE(LeafBody.find('+'), std::string::npos) << LeafBody;
+    EXPECT_NE(LeafBody.find('-'), std::string::npos) << LeafBody;
     EXPECT_NE(LeafBody.find('^'), std::string::npos) << LeafBody;
-    EXPECT_NE(LeafBody.find('&'), std::string::npos) << LeafBody;
+    EXPECT_NE(LeafBody.find('|'), std::string::npos) << LeafBody;
     {
       std::ofstream Append(CFile, std::ios::app);
       Append << "\nint main(void) { return sub_"
