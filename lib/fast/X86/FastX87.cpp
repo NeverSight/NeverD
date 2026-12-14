@@ -30,6 +30,7 @@
 
 #include "../FastExplore.h"
 #include "../FastGraph.h"
+#include "../FastKeys.h"
 #include "../FastOperation.h"
 #include "../FastRegisters.h"
 #include "../FastSummary.h"
@@ -219,14 +220,15 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
                                    const CallFacts &Facts) {
   bool HasIntegerWork = false, HasCall = false, HasFloatingStore = false;
   for (ExploredInstruction &Insn : Function.Instructions) {
-    if (Insn.Calls || Insn.LeavesFunction || Insn.FallsIntoEntry) {
-      HasCall |= Insn.Calls;
-      if (((Insn.Calls || Insn.LeavesFunction) && Insn.Target != InvalidVA &&
-           Facts.StackInputs.contains(Insn.Target)) ||
-          (Insn.FallsIntoEntry &&
-           Facts.StackInputs.contains(Insn.Address + Insn.Size)))
-        Function.MissingStackInputs.insert(Insn.Address);
-    }
+    HasCall |= Insn.Calls;
+    // A conditional external arm has no argument snapshot. Other
+    // transfers check the final target when taking that snapshot.
+    if (Insn.Leaves == Transfer::ConditionalJump &&
+        ((Insn.LeavesFunction && isAddressKey(Insn.Target) &&
+          Facts.StackInputs.contains(Insn.Target)) ||
+         (Insn.FallsIntoEntry && isAddressKey(Insn.Address + Insn.Size) &&
+          Facts.StackInputs.contains(Insn.Address + Insn.Size))))
+      Function.MissingStackInputs.insert(Insn.Address);
     if (Insn.Gap)
       continue;
     const auto Ops = Function.Ops[Insn];

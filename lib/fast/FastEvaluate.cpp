@@ -1037,6 +1037,11 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
 }
 
 void BlockEvaluator::snapshotArguments(Statement &S) {
+  // Evaluation can resolve an indirect target the floating stack pass
+  // could not name. An opaque bank cannot supply that callee's ST0.
+  if (!Function->FloatingFailure.empty() && S.A == NoValue && !S.ThroughSlot &&
+      Facts && isAddressKey(S.Target) && Facts->StackInputs.contains(S.Target))
+    S.MissingStackInput = true;
   // The cells the convention passes arguments in, then the stack pointer,
   // above which the remaining arguments lie.
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());

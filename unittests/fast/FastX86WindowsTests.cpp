@@ -699,6 +699,20 @@ TEST(FastX86Windows, KeepsIntegerWorkAcrossAnUnprovedFloatingCall) {
   EXPECT_NE(Walk.find("x87 stack holds 1 value"), std::string::npos) << Walk;
 }
 
+TEST(FastX86Windows, ResolvedRegisterCallCannotReadAnUnplacedTop) {
+  // Only evaluation resolves the destination in EDX. The target consumes
+  // ST0, but the caller has already lost its floating register numbering.
+  const auto Image =
+      stackFixture({0xd9, 0xe8, 0xba, 0x0a, 0x10, 0x40, 0, 0xff, 0xd2, 0xc3,
+                    0x50, 0xdb, 0x1c, 0x24, 0x58, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_67"}, {Text + 10, "nd_fixture_68"}});
+  const auto Caller = functionText(Out, "nd_fixture_67");
+  EXPECT_NE(Caller.find("nd_fixture_68(__unknown_st0()"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Caller.find("nd_fixture_68(st0"), std::string::npos) << Out;
+}
+
 TEST(FastX86Windows, FloatingStoreInvalidatesThePreviousFrameWord) {
   // PUSH 7 / FSTP [ESP] / FSTP [ESP] / POP EAX / RET. The second
   // pop cannot read a second incoming floating argument.
