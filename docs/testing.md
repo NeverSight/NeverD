@@ -27242,6 +27242,9 @@ changed receiver, variadic, nonplatform and effect-barrier cases.
 quoted lookalikes and exact multiline mappings through a refused type conversion.
 `virtualTargetAnnotationsNavigateByAddress` in `NeverDGuiController` exercises
 native C/C++ annotation double-clicks and verifies the reached function address.
+`nativeProjectWatchIsDeferredUntilTheFirstRead` checks that constructing and
+clearing a session's watcher leaves native registration until the first read
+on its I/O thread. It also checks that clearing the project removes its watches.
 `projectIoDoesNotBlockOpeningOrAcceptAnOldSnapshot` holds the project's I/O
 thread while opening and switching projects, then releases the delayed reads
 and verifies that the old snapshot is ignored.

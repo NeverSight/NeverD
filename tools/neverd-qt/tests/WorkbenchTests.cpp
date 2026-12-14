@@ -88,6 +88,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileOpenEvent>
+#include <QFileSystemWatcher>
 #include <QFontDialog>
 #include <QFontInfo>
 #include <QFontMetricsF>
@@ -22193,6 +22194,23 @@ private slots:
              qPrintable(question));
     QVERIFY(databaseRenames().contains("first_name"));
     QVERIFY(!databaseRenames().contains("second_name"));
+  }
+
+  void nativeProjectWatchIsDeferredUntilTheFirstRead() {
+    // Session constructs the wrapper before moving it to the I/O thread.
+    ProjectFileWatcher watcher;
+    watcher.clear();
+    QVERIFY(!watcher.findChild<QFileSystemWatcher *>());
+    QTemporaryDir directory;
+    const auto input = writeFixture(directory, QStringLiteral("watched.bin"));
+    QVERIFY(!input.isEmpty());
+    watcher.read(input, 1);
+    const auto *native = watcher.findChild<QFileSystemWatcher *>();
+    QVERIFY(native);
+    QVERIFY(native->directories().contains(QFileInfo(input).absolutePath()));
+    watcher.clear();
+    QVERIFY(native->directories().isEmpty());
+    QVERIFY(native->files().isEmpty());
   }
 
   void projectIoDoesNotBlockOpeningOrAcceptAnOldSnapshot() {

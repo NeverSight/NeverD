@@ -26,7 +26,6 @@ class ProjectFileWatcher final : public QObject {
 public:
   using Files = QHash<QString, QByteArray>;
 
-  ProjectFileWatcher();
   void read(const QString &input, quint64 generation);
   void clear();
 
@@ -35,7 +34,7 @@ signals:
   void filesReady(quint64 generation, const Files &files);
 
 private:
-  QFileSystemWatcher Watcher;
+  QFileSystemWatcher *Watcher = nullptr;
   QString Input;
   quint64 Generation = 0;
 };
