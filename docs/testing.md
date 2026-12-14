@@ -6661,12 +6661,20 @@ coverage. Build `neverd-qt-lineage-tests`; set `NEVERD_LINEAGE_SCREENSHOTS` and
 run it separately at `QT_SCALE_FACTOR=1` and `1.5` to inspect both themes,
 ordinary/narrow geometry and large fonts. The desktop checks include 203
 snapshots across pages, preserving the selected snapshot when editing metadata,
-graph-to-table navigation and original evidence copy. Run the same binary with
+graph-to-table navigation and original evidence copy. The window checks also
+cover the first page request, clearing a page and resizing with a function
+selected. Run the same binary with
 `XDG_CURRENT_DESKTOP=GNOME python3 tools/neverd-qt/tests/run_wayland_docking.py
 --scale 1.5 <binary>` for real corner dragging and geometry restoration inside
 the disposable compositor. The native gesture case explicitly skips with the
 offscreen platform. These tests do not qualify fresh native authentication or
 automated patch presence.
+
+In `NeverDGuiComparison`, widen the inventory and instruction panes:
+the function name and both instructions should grow, not the trailing state
+and address. Narrowing the panes should allow horizontal scrolling. After
+resizing an instruction column by hand, verify that widening the pane
+preserves the chosen width.
 
 `referenceUncertaintySurvivesLineageTrace` checks that original uncertain
 reference evidence remains visible in English and Chinese through a real worker,
@@ -7512,6 +7520,15 @@ must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
 The shared frame tests separately exercise native edge gestures.
+`darkFieldsDistinguishTypingFromChoosing` samples rendered fields, including
+editable and noneditable combos, and checks that focus changes the edge,
+not the fill. `secondaryButtonsRestOnTheWindow` checks unfilled buttons and
+neutral feedback. `inspectorCopyCommandsLeaveTheAccentToClose` checks the
+two flat commands beside Close. In `NeverDGuiComparison`,
+`browseStaysInsideThePathAndKeyboardReachable` checks text clearance in
+both layout directions and Return on each file chooser button.
+`primaryActionGivesPressFeedbackWithoutLosingContrast` checks the pressed
+face and the enabled label contrast across the three primary states.
 `stringTypesReadAsMetadata` checks the encoding column's alignment, width
 and color. `stringListsKeepTheirTextInView` resizes Strings, String
 references and Computed strings from a wide pane to a narrow split and back,
@@ -28713,7 +28730,9 @@ NPH workflow qualifies Windows, Linux and macOS separately.
 The GUI's `NeverDGuiPlugins` test uses the fixture worker and actual external
 Python providers. It covers forms, task grouping, result controls, artifact
 checks, menu placement, activation/retirement, independent Session settings,
-manager diagnostics and query/event lifetimes after pane deletion. The shared
+manager diagnostics and query/event lifetimes after pane deletion. It checks
+the plugin manager at both sides of its layout change, including a text
+selection and a filter with no matches. The shared
 adversarial fixture is `unittests/plugin/process_provider.py`.
 `NeverDGuiPluginLaunch` checks startup argument handling. These offscreen cases
 do not establish native desktop gestures or screen-reader behavior. See

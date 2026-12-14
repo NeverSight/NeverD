@@ -1212,9 +1212,25 @@ Return; **Reset** always takes a click.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
-focus frame. In Binary comparison the commands for a function pair appear
-once a comparison is available and wrap in groups as the pane narrows.
-Standalone buttons such as **Browse…** and **Close** keep a thin outline.
+focus frame. In Instruction inspector, **Copy** and **Copy JSON** also use
+this style. Only the main action has a solid blue fill.
+
+In a dark form, boxes you can type in are darker than the panel. A drop-down
+that only offers a choice is slightly lighter. The field with focus has a
+blue edge, even when the pointer moves to another field.
+
+In Binary comparison use the folder at the end of either path to choose
+a file. With the folder focused, Return opens the chooser rather than
+starting a comparison. Commands for a function pair appear once a
+comparison is available and wrap in groups as the pane narrows.
+Widen the window to show more of each function name and both instructions.
+Drag an instruction column edge to choose your own width. On a narrow screen,
+scroll the table horizontally to see the other side.
+
+In the version comparison graph, extra space goes to snapshot labels, branches
+and function names. Paging controls appear when a page is requested. They stay
+available for an empty result or a failed request so you can change the page
+size or retry.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
@@ -2416,6 +2432,10 @@ Filter by name, ID or path. If nothing matches, the previous details
 disappear and commands for that plugin are unavailable. Import remains
 available. Clear the filter to return to the last visible plugin, if it
 is still installed.
+
+Widen the manager to read the list and details side by side. Narrow it to
+put the details below the list. Text selected in the details remains selected
+as the layout changes.
 
 The details pane shows the version and ID beside the plugin name. Compare
 **Enabled on startup** with **Activation** to see whether the requested

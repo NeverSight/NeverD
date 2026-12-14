@@ -170,7 +170,8 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   });
   Root->addWidget(Table, 1);
   auto *Navigation = new QHBoxLayout;
-  Status = new QLabel(tr("Choose a collection to begin."), this);
+  Table->setAccessibleDescription(tr("Choose a collection to begin."));
+  Status = new QLabel(this);
   Status->setObjectName("lineagePageStatus");
   Status->setTextFormat(Qt::PlainText);
   makeStatusLine(*Status);
@@ -258,7 +259,9 @@ void LineagePageView::clear() {
   Offset = 0;
   NextOffset = -1;
   Model->removeRows(0, Model->rowCount());
-  Status->setText(tr("Select evidence to view."));
+  Table->setAccessibleDescription(tr("Select evidence to view."));
+  Status->clear();
+  Status->setToolTip({});
   buttons();
 }
 void LineagePageView::refresh() { page(Offset); }
@@ -284,8 +287,15 @@ void LineagePageView::updateTableMinimumHeight() {
 void LineagePageView::buttons() {
   Previous->setArrowType(isRightToLeft() ? Qt::RightArrow : Qt::LeftArrow);
   Next->setArrowType(isRightToLeft() ? Qt::LeftArrow : Qt::RightArrow);
-  const bool Available = Session.ready() && !Session.cancelRequested() &&
-                         !Query.isEmpty() && !Pending;
+  // Until a page has a query its pane already explains what to select.
+  // Keep the controls in place during loading, on errors and for zero hits.
+  const bool HasQuery = !Query.isEmpty();
+  Status->setVisible(HasQuery);
+  RowsPerPage->setVisible(HasQuery);
+  for (auto *Button : {Previous, Next, Retry})
+    Button->setVisible(HasQuery);
+  const bool Available =
+      HasQuery && Session.ready() && !Session.cancelRequested() && !Pending;
   RowsPerPage->setEnabled(Available);
   Previous->setEnabled(Available && Offset > 0);
   Next->setEnabled(Available && NextOffset >= 0);
@@ -299,6 +309,7 @@ void LineagePageView::page(qint64 First) {
   const auto Selection =
       PreferredSelection.isEmpty() ? identity(selected()) : PreferredSelection;
   Pending = true;
+  Table->setAccessibleDescription({});
   buttons();
   Status->setText(tr("Loading evidence…"));
   auto Request = Query;

@@ -46,15 +46,18 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QLocale>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScreen>
 #include <QSettings>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QStyle>
 #include <QTabWidget>
 #include <QTableView>
 #include <QToolButton>
@@ -178,21 +181,98 @@ QWidget *group(QWidget *Parent, std::initializer_list<QPushButton *> Commands) {
     Row->addWidget(Command);
   return Together;
 }
-QTableView *table(QWidget *Parent, ComparisonModel *Model, const char *Name) {
-  auto *T = new QTableView(Parent);
-  T->setObjectName(Name);
-  T->setModel(Model);
-  T->setSelectionBehavior(QAbstractItemView::SelectRows);
-  T->setSelectionMode(QAbstractItemView::SingleSelection);
-  T->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  T->setAlternatingRowColors(true);
-  T->setWordWrap(false);
-  T->setShowGrid(false);
-  T->verticalHeader()->hide();
-  T->verticalHeader()->setDefaultSectionSize(T->fontMetrics().height() + 8);
-  T->horizontalHeader()->setStretchLastSection(true);
-  return T;
-}
+// Stretching the last section gives all the space to a state or address.
+// Instead expand the name or share the space between the two instructions.
+// Keep the sections interactive: once a reader sets a text width, leave it.
+class ComparisonTable final : public QTableView {
+public:
+  ComparisonTable(QWidget *Parent, ComparisonModel *Model, const char *Name,
+                  std::initializer_list<int> Text)
+      : QTableView(Parent) {
+    setObjectName(Name);
+    setModel(Model);
+    setSelectionBehavior(QAbstractItemView::SelectRows);
+    setSelectionMode(QAbstractItemView::SingleSelection);
+    setEditTriggers(QAbstractItemView::NoEditTriggers);
+    setAlternatingRowColors(true);
+    setWordWrap(false);
+    setShowGrid(false);
+    verticalHeader()->hide();
+    verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
+    for (int I : Text)
+      Columns.append(Column{I, 0});
+  }
+
+  void fitText() {
+    auto *Header = horizontalHeader();
+    int Space = viewport()->width() - Header->length();
+    for (const auto &[I, Fitted] : Columns) {
+      if (isColumnHidden(I) || (Fitted && columnWidth(I) != Fitted))
+        return;
+      Space += columnWidth(I);
+    }
+    int Left = static_cast<int>(Columns.size());
+    for (auto &[I, Fitted] : Columns) {
+      Fitted = std::max({Header->sectionSizeHint(I),
+                         Header->defaultSectionSize(), Space / Left});
+      setColumnWidth(I, Fitted);
+      Space -= Fitted;
+      --Left;
+    }
+  }
+
+protected:
+  void resizeEvent(QResizeEvent *Event) override {
+    QTableView::resizeEvent(Event);
+    fitText();
+  }
+
+private:
+  struct Column {
+    int Index;
+    int Fitted;
+  };
+  QList<Column> Columns;
+};
+
+/// Keep Browse in the path it acts on. A real tab stop lets Return on the
+/// folder open the chooser without taking the dialog's default action.
+class InputPath final : public QLineEdit {
+public:
+  explicit InputPath(QWidget *Parent)
+      : QLineEdit(Parent), Browse(new QToolButton(this)) {
+    Browse->setIcon(icon("open"));
+    Browse->setCursor(Qt::ArrowCursor);
+    Browse->setFocusPolicy(Qt::TabFocus);
+  }
+
+  QToolButton *const Browse;
+
+protected:
+  void resizeEvent(QResizeEvent *Event) override {
+    QLineEdit::resizeEvent(Event);
+    placeButton();
+  }
+
+  void changeEvent(QEvent *Event) override {
+    QLineEdit::changeEvent(Event);
+    if (Event->type() == QEvent::LayoutDirectionChange)
+      placeButton();
+  }
+
+private:
+  void placeButton() {
+    const int Edge =
+        style()->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, this);
+    const int Side = height() - 2 * Edge;
+    const QRect Box(width() - Side - Edge, Edge, Side, Side);
+    Browse->setGeometry(QStyle::visualRect(layoutDirection(), rect(), Box));
+    const int Room = Side + Edge;
+    setTextMargins(isRightToLeft() ? Room : 0, 0, isRightToLeft() ? 0 : Room,
+                   0);
+  }
+};
+
 QString changeList(const QJsonArray &Rows) {
   QStringList Text;
   for (const auto &V : Rows)
@@ -228,15 +308,19 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   for (int I = 0; I < 2; ++I) {
     const auto Name = I ? tr("Secondary") : tr("Primary");
     auto *Label = new QLabel(Name, this);
-    Paths[I] = new QLineEdit(this);
-    Paths[I]->setObjectName(I ? "comparisonSecondary" : "comparisonPrimary");
-    Paths[I]->setPlaceholderText(I ? tr("New binary or saved project")
-                                   : tr("Original binary or saved project"));
-    Paths[I]->setToolTip(
+    auto *Path = new InputPath(this);
+    Paths[I] = Path;
+    Path->setObjectName(I ? "comparisonSecondary" : "comparisonPrimary");
+    Path->setPlaceholderText(I ? tr("New binary or saved project")
+                               : tr("Original binary or saved project"));
+    Path->setToolTip(
         tr("Select a binary or an NDDB saved project. Saved projects use their "
            "stored load settings and a private working copy."));
-    Label->setBuddy(Paths[I]);
-    auto *Browse = new QPushButton(icon("open"), tr("Browse…"), this);
+    Label->setBuddy(Path);
+    auto *Browse = Path->Browse;
+    Browse->setText(tr("Browse…"));
+    Browse->setAccessibleName(tr("Select %1 input").arg(Name));
+    Browse->setToolTip(Browse->accessibleName());
     Loaders[I] = new QComboBox(this);
     Loaders[I]->setObjectName(I ? "secondaryLoader" : "primaryLoader");
     Loaders[I]->addItem(tr("Auto format"), "");
@@ -250,17 +334,16 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
     Bases[I]->setAccessibleName(Name + tr(" image base"));
     Bases[I]->setVisible(false);
     Inputs->addWidget(Label, I, 0);
-    Inputs->addWidget(Paths[I], I, 1);
-    Inputs->addWidget(Browse, I, 2);
-    Inputs->addWidget(Loaders[I], I, 3);
-    Inputs->addWidget(Bases[I], I, 4);
-    connect(Browse, &QPushButton::clicked, this, [this, I, Name] {
-      const auto Path = QFileDialog::getOpenFileName(
-          this, tr("Select %1 input").arg(Name), Paths[I]->text());
-      if (!Path.isEmpty())
-        Paths[I]->setText(Path);
+    Inputs->addWidget(Path, I, 1);
+    Inputs->addWidget(Loaders[I], I, 2);
+    Inputs->addWidget(Bases[I], I, 3);
+    connect(Browse, &QToolButton::clicked, this, [this, Path, Name] {
+      const auto Selected = QFileDialog::getOpenFileName(
+          this, tr("Select %1 input").arg(Name), Path->text());
+      if (!Selected.isEmpty())
+        Path->setText(Selected);
     });
-    connect(Paths[I], &QLineEdit::textChanged, this, &ComparisonDialog::update);
+    connect(Path, &QLineEdit::textChanged, this, &ComparisonDialog::update);
     connect(Loaders[I], &QComboBox::currentIndexChanged, this,
             [this, I](int Index) { Bases[I]->setVisible(Index != 0); });
   }
@@ -526,20 +609,23 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   InventoryLayout->addWidget(Search);
   Functions =
       new ComparisonModel(Session, ComparisonModel::Kind::Functions, this);
-  FunctionTable = table(Inventory, Functions, "comparisonFunctions");
+  auto *List =
+      new ComparisonTable(Inventory, Functions, "comparisonFunctions", {1});
+  FunctionTable = List;
   FunctionTable->setSortingEnabled(true);
   FunctionTable->horizontalHeader()->setSectionResizeMode(
       QHeaderView::Interactive);
   FunctionTable->setColumnHidden(0, true);
   FunctionTable->setColumnHidden(2, true);
-  FunctionTable->setColumnWidth(1, 125);
-  FunctionTable->setColumnWidth(3, 85);
-  FunctionTable->setColumnWidth(4, 85);
-  FunctionTable->setColumnWidth(5, 95);
   auto *Columns = FunctionTable->horizontalHeader();
+  Columns->ensurePolished();
+  Columns->setDefaultSectionSize(85);
+  for (int I : {3, 4, 5})
+    Columns->resizeSection(I, std::max(Columns->defaultSectionSize(),
+                                       Columns->sectionSizeHint(I)));
   Columns->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(Columns, &QHeaderView::customContextMenuRequested, this,
-          [this, Columns](const QPoint &Position) {
+          [this, Columns, List](const QPoint &Position) {
             QMenu Menu(Columns);
             for (int I = 0; I < Functions->columnCount(); ++I) {
               auto *Action = Menu.addAction(
@@ -547,8 +633,9 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
                       .toString());
               Action->setCheckable(true);
               Action->setChecked(!FunctionTable->isColumnHidden(I));
-              connect(Action, &QAction::toggled, this, [this, I](bool Visible) {
-                FunctionTable->setColumnHidden(I, !Visible);
+              connect(Action, &QAction::toggled, List, [List, I](bool Visible) {
+                List->setColumnHidden(I, !Visible);
+                List->fitText();
               });
             }
             Menu.exec(Columns->mapToGlobal(Position));
@@ -666,13 +753,18 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   DetailsLayout->addWidget(Tabs, 1);
   Instructions =
       new ComparisonModel(Session, ComparisonModel::Kind::Instructions, this);
-  InstructionTable = table(Tabs, Instructions, "comparisonInstructions");
-  InstructionTable->setColumnWidth(0, 100);
-  InstructionTable->setColumnWidth(1, 75);
-  InstructionTable->setColumnWidth(2, 175);
-  InstructionTable->setColumnWidth(3, 85);
-  InstructionTable->setColumnWidth(4, 175);
-  InstructionTable->setColumnWidth(5, 75);
+  InstructionTable =
+      new ComparisonTable(Tabs, Instructions, "comparisonInstructions", {4, 2});
+  auto *Header = InstructionTable->horizontalHeader();
+  Header->ensurePolished();
+  const int AddressWidth =
+      std::max({Header->defaultSectionSize(), Header->sectionSizeHint(0),
+                Header->sectionSizeHint(6)});
+  for (int I : {0, 6})
+    Header->resizeSection(I, AddressWidth);
+  for (int I : {1, 5})
+    Header->resizeSection(I, std::max(75, Header->sectionSizeHint(I)));
+  Header->resizeSection(3, std::max(85, Header->sectionSizeHint(3)));
   Tabs->addTab(InstructionTable, icon("text_view"), tr("Disassembly"));
   auto *Graphs = new QWidget(Tabs);
   auto *GraphLayout = new QVBoxLayout(Graphs);
@@ -743,9 +835,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Footer->addWidget(Progress);
   Root->addLayout(Footer);
 
-  // Qt makes the first button in a dialog its default, which was Browse, and
-  // then any button the keyboard reaches: each took the accent, and Return in
-  // the filter or a table pressed it.
+  // Keep the accent on Compare, not on each button the keyboard reaches.
   for (auto *B : findChildren<QPushButton *>())
     B->setAutoDefault(false);
   connect(Start, &QPushButton::clicked, this, [this] { run(); });

@@ -49,12 +49,14 @@ states").
 | `ComboBoxSelection` | `#383D42` | `#E2E8EC` | The candidate in a combo box popup, with `MenuSelectionText` |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted menu items |
 | `MenuSelectionText` | `#FFFFFF` | `#292929` | Highlighted text in menus and combo box popups |
-| `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window |
+| `ButtonPrimary`, `ButtonPrimaryHover`, `ButtonPrimaryPressed` | `#1F709B`, `#247BA5`, `#175878` | `#007ACC`, `#0062A3`, `#0062A3` | The one main button of a window |
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
-| `ButtonBorder` | `#444B52` | `#C8CED3` | Hairline around a standalone secondary button; no fill at rest |
-| `ButtonHover`, `ButtonPressed` | `#303F4B`, `#394E60` | `#E0E9F1`, `#CBDDEB` | Feedback on a secondary button; a checked command keeps the pressed fill |
+| `ButtonSecondaryText`, `ButtonBorder` | `#E4E4E5`, `#49494B` | `#3B3B3B`, `#C8CED3` | Standalone secondary button label and hairline; no fill at rest |
+| `ButtonHover`, `ButtonPressed` | `#39393B`, `#303031` | `#E0E9F1`, `#CBDDEB` | Feedback on a secondary button; a checked command keeps the pressed fill |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
-| `Input`, `InputBorder`, `FieldFocus` | `#2D2F32`, `#4B4F54`, `#729FC3` | `#FFFFFF`, `#C4C9CE`, `#426F94` | A field, its edge and the edge with focus |
+| `Input` | `#303031` | `#FFFFFF` | Form selectors and the Output command line |
+| `TextField` | `#1C1C1D` | `#FFFFFF` | Typing surface, unchanged under focus |
+| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#606063`, `#739FC0` | `#C4C9CE`, `#C4C9CE`, `#426F94` | Form field edges at rest, hovered and focused |
 | `PlaceholderText` | `#A0A6AC` | `#697078` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
@@ -505,7 +507,7 @@ looked unfinished to the user once pointed out.
   it does along the bars.
 - Separate neighbors of nearly the same tone. A list's quick filter
   (`chooserFilter`) keeps 4 pixels below the list: the horizontal scroll bar's
-  slider (`ScrollbarSlider`) and the field (`Input`) otherwise merged into one
+  slider (`ScrollbarSlider`) and the field (`TextField`) otherwise merged into one
   gray block. The field's edge lines up with the status line's text below.
 - Recolor what a theme change cannot reach. Content that stores colors, such
   as the output log's text formats, keeps each part's level or role and colors
@@ -579,8 +581,24 @@ rules below do, not from taste.
   icons and keep their translated verbs. Use `styleCommandButton` from
   `WorkbenchStyle.h` for a flat push button with a themed icon. Keep the
   button's role, focus policy and menu. In a button box, style individual
-  actions such as **Next page**, not the whole footer: **Close** keeps
-  `ButtonBorder`, as does a standalone **Browse…**.
+  actions such as **Next page**, not the whole footer. If **Close** is
+  the main action, keep its solid fill. In Instruction inspector, **Copy**
+  and **Copy JSON** are flat commands with a copy icon and translated text.
+- Reserve selected-row gray for rows. In a dark form a neutral typing
+  surface sits below the window, a choice just above it. Change only the
+  field edge on hover or focus; focus wins. Paint an editable combo or
+  spin box once, on the outer control. Do not turn a long focused path
+  into a banner. Leave the toolbar's frameless selectors frameless.
+- Binary comparison places Browse at the trailing end of each path, like
+  the [JetBrains built-in button](https://plugins.jetbrains.com/docs/intellij/built-in-button.html).
+  Preserve a real tab stop and a name that identifies the input. Test
+  Return on the folder separately from Return in the path. Try a long
+  path at the minimum width and reverse the layout: neither the text nor
+  the caret may run under the icon.
+- Use an unfilled secondary button on the actual surface, as in
+  [VS Code Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json).
+  Do not tint either its label or the hover fill with the primary color.
+  Check at least 4.5:1 label contrast at rest, hovered and pressed.
 - Check the commands that appear only after a comparison completes, in the
   version graph's inner tabs and on a second Object Inspector page. Let the
   icon use horizontal padding in dense rows, not the height of the target.
@@ -667,8 +685,8 @@ rules below do, not from taste.
   for it ("Auditing every window" lists the windows that needed it).
 - A spin box's arrow dims where its range ends. Qt marks that arrow `:off`,
   from `stepEnabled`, not `:disabled`.
-- Hover gives a secondary button a cool tint (`ButtonHover`); pressing it
-  or keeping it checked deepens that tint (`ButtonPressed`). A disabled
+- Hover reveals a secondary button's face (`ButtonHover`); pressing it
+  or keeping it checked changes the tone (`ButtonPressed`). A disabled
   control never reacts to the pointer. In a render test, send a mouse move
   over the button as well as setting `WA_UnderMouse`; see
   `AppearanceTests::secondaryButtonsRestOnTheWindow`.
@@ -1909,6 +1927,22 @@ instead of locking the whole dialog with `setFixedSize`.
   additional width expose more content and additional height expose more rows.
   Stable navigation or action panes can retain their width while the content
   pane expands.
+- Check where extra width actually goes. In Binary comparison, inspect the
+  two instruction columns at the same time. Expand them together, not the
+  last address, and let a reader override the split by dragging a heading.
+  Try a wide-to-narrow resize as well as a narrow start: a stretched column
+  can retain its old width once the other columns alone exceed the viewport.
+  Keep localized headings readable and scroll rather than hiding data.
+- In Version comparison graph, give the snapshot labels and branches room
+  beside the count and the function names room beside the address and totals.
+  Keep the paging controls out of a pane until it has a query. An empty
+  result, a pending request and a failed page all still have a query. Keep
+  the row count and retry action in place in those states.
+- Plugin manager puts the transcript beside its list when the splitter has
+  a full manager width to itself. At smaller sizes they stack. Turn the same
+  splitter so selecting text survives the change. Drag the handle, filter
+  to no results, resize and clear the filter. After the pending Qt layout,
+  check the actual widths of both panes, not just their visibility.
 - Remember a user's chosen size where useful. Bound restored dimensions to
   the available screen, and save normal geometry when closing a maximized
   window. Avoid persisting a size that makes controls unreachable.
