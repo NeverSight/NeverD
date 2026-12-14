@@ -18014,8 +18014,12 @@ and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
-A Xen hypercall through the verified amd64 trampoline preserves RCX and R11;
-`__stack_chk_fail` consumes no arguments. Two constant formats selected
+A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
+and R11. A known selector loaded immediately before the call can establish
+the number of payload words: two for multicall, three for a vCPU operation.
+Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
+payload registers can still be clobbered. `__stack_chk_fail` and
+`kernel_fpu_end` consume no arguments. Two constant formats selected
 within a block must agree on argument carriers, just like formats from
 separate predecessors. After calls are bound, a partial register write
 needs its old high bits only if a use reads them. In HighIR a void return
@@ -18065,6 +18069,18 @@ reserves the versions of unread call clobbers and secondary outputs too.
 A stack realignment can bound a call's footprint without providing an
 exact offset: rounding down by a power of two subtracts at most that
 alignment minus one. Both ends of the displaced range must fit.
+Subtracting a negative constant from SP can release outgoing arguments.
+That raises the stack bound; it does not reset the proof at a loop edge.
+
+In i386 ELF source projection an unlocked FS/GS `CMPXCHG8B` reads and
+writes the pair in one instruction, even on a failed comparison. HighC
+and LLVM require the load, comparison, choice and store to belong to the
+same instruction. Both C routes tie the observed pair to EDX:EAX and
+preserve the comparison result without adding `LOCK`. For REP counts a
+loop-carried scalar needs a proved initializer and updates; a cycle
+alone does not establish a numeric value. In the original address space,
+a scalar field offset inside an unrelated low-VA segment is not a pointer
+table. A partial read of an actual relocated pointer still fails.
 
 LLVM C can project a freeze of a validated x86 entry capture or a
 member of a native divide result. Division still executes and can fault;
@@ -18087,8 +18103,19 @@ logging, and includes both context arguments before a dynamic device or
 ACPI handle format. The operand before the format can also be a native
 size in snprintf or a 32-bit allocation mask in kasprintf and
 devm_kasprintf. The allocating variants return a string, not a byte count.
-On i386 the variadic prefix is stack-based even for
-a regparm kernel. A full aligned word in a required prefix slot is an
+The same fixed types drive operand recovery and C declarations. ACPICA
+diagnostics take a module string and a 32-bit line number, with an extra
+32-bit status for `acpi_exception`; `acpi_info` takes the format first.
+Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
+context pointer. The wait flag in `__request_module` occupies one byte.
+The ACPICA table operations `acpi_tb_resize_root_table_list`,
+`acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
+status without reading arguments, even after a logging call.
+On i386 the variadic prefix is stack-based even for a regparm kernel.
+A complete immutable format requiring only single-word arguments can
+exclude contiguous caller locals beyond the last argument. A wide
+conversion alone does not establish that bound.
+A full aligned word in a required prefix slot is an
 argument even when the caller pushes an incoming nonvolatile register.
 This does not reclassify saves outside the prefix. The prefix remains
 typed when later arguments spill to the stack. The amd64 binding uses
@@ -18133,6 +18160,12 @@ Require the moved result on that incoming edge, a still-live EDX and
 a borrow from the low comparison feeding the high operation. This proof
 does not depend on whether the callee is also selected for emission.
 
+An x86 far return ends the current instruction path, not necessarily its
+caller's continuation. An EFI mixed-mode thunk, for example, can transfer
+to a runtime service whose return trampoline restores the original stack.
+LowIR and MedIR keep the terminal CS:IP transfer but do not infer a
+non-returning call from it.
+
 An unsized Linux x86 retpoline label is not evidence of a non-returning
 callee. Recognize a local call over the speculation stop only when the
 actual bytes overwrite the pushed PC with a full-width register and end
@@ -18152,9 +18185,17 @@ the result of an unrelated callback. Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,
-the instruction, the pv_ops slot and the native implementation. For a
-callee-save vCPU predicate the thunk must save and restore the complete
-register set around the named native call. The i386 APIC ICR callback
+the instruction, the pv_ops slot and the native implementation. The
+ordinary paravirtual halt and cache-flush calls take no arguments; CR2
+and CR3 writes take one word in RDI. These void calls retain the normal
+caller-saved clobbers, even when the initial implementation happens to
+preserve those registers. A verified void call with no result register
+uses a void declaration on both C routes. Its clobber can reach a return
+through a join; an intervening EAX write establishes a new result. An
+unused call result alone does not prove void.
+For a callee-save vCPU predicate the thunk must
+save and restore the complete register set around the named native call.
+The i386 APIC ICR callback
 uses the linked table initializer to prove its field and EDX:EAX result;
 both mutable pointer loads remain. Stack argument joins require every
 normal predecessor; an exact forward MOVS

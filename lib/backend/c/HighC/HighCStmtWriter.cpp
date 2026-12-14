@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../COFFSEHTransfer.h"
+#include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
 
@@ -590,6 +591,11 @@ std::string HighCWriter::failClosedComment(llvm::StringRef Reason,
 }
 
 void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
+  writeMappedStmt(Stmt, [&] { writeStmtImpl(Stmt, Indent); });
+}
+
+void HighCWriter::writeMappedStmt(const HighStmt &Stmt,
+                                  llvm::function_ref<void()> Write) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, &Stmt);
   llvm::SaveAndRestore<va_t> Site(
       EmittingAddr, Stmt.sourceAddress() ? Stmt.sourceAddress() : EmittingAddr);
@@ -598,13 +604,13 @@ void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
                    : std::nullopt;
   if (Event && SourceRecorder->recordsPositions()) {
     const uint64_t Begin = OS.tell();
-    writeStmtImpl(Stmt, Indent);
+    Write();
     SourceRecorder->positionStatement(*Event, Begin, OS.tell());
     return;
   }
   if (Event)
     OS << SourceRecorder->begin(*Event);
-  writeStmtImpl(Stmt, Indent);
+  Write();
   if (Event)
     OS << SourceRecorder->end(*Event);
 }
@@ -2958,6 +2964,30 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       }
     }
     NextTryLeaveTargets.clear();
+    if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
+        S.Kind == StmtKind::Assign && S.Val && S.Val->Kind == ExprKind::Load &&
+        S.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default &&
+        I + 2 < End && isI386SegmentPair(S, Stmts[I + 1], Stmts[I + 2])) {
+      const HighStmt &Compare = Stmts[I + 1];
+      const HighStmt &Store = Stmts[I + 2];
+      writeMappedStmt(S, [&] {
+        const auto Desired = MemoryIdentifiers.allocate("desired_pair");
+        emitIndent(Indent);
+        OS << varName(S.Dst->Var) << " = __extension__ ({ uint64_t " << Desired
+           << " = (uint64_t)(" << exprStr(*Store.StoreVal->Operands[1]) << "); "
+           << renderI386SegmentPair({S.Val->MemoryAddressSpace},
+                                    addrStr(*S.Val->Operands[0], 0,
+                                            /*ProjectImageBacking=*/false),
+                                    Desired, Desired + " >> 32",
+                                    exprStr(*Compare.Val->Operands[1]),
+                                    MemoryIdentifiers.allocate("old_pair"))
+           << "; });\n";
+      });
+      writeStmt(Compare, Indent);
+      I += 2;
+      AfterNoReturn = false;
+      continue;
+    }
     if (S.Kind == StmtKind::SEHTry)
       NextTryLeaveTargets = tryLeaveTargets(Stmts, I);
     writeStmt(S, Indent);

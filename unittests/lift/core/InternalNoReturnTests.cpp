@@ -522,6 +522,29 @@ TEST(InternalNoReturn, CallToACalleeEndingInFastFailEndsItsBlock) {
   EXPECT_TRUE(callAtBaseEndsItsBlock(Image));
 }
 
+TEST(InternalNoReturn, FarTransferDoesNotProveItsCallerStops) {
+  // As in an EFI mode switch, the transfer is terminal locally but its
+  // destination may return through a trampoline to the original caller.
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    auto Code = callerThen(A == Arch::X64
+                               ? std::vector<uint8_t>{0x6a, 8, 0x57, 0x48, 0xcb}
+                               : std::vector<uint8_t>{0x6a, 8, 0x57, 0xcb});
+    // The caller's int3 forces the terminating-path proof even when the
+    // screening decoder already recognizes a return instruction.
+    auto Image = imageWith(std::move(Code),
+                           {{Base, "caller"}, {Base + 0x10, "transfer"}});
+    Image.Arch = A;
+    Image.Bits = A == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(A));
+    CFGBuilder Builder;
+    EXPECT_FALSE(detail::NoReturnProofTestAccess::prove(Builder, Image, Dec,
+                                                        Base + 0x10));
+    EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
+  }
+}
+
 TEST(InternalNoReturn, CalleeThatCanReturnKeepsTheFallThrough) {
   // callee: test ecx, ecx; jz +2; int 0x29; ret -- one path returns.
   const auto Image =

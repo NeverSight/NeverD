@@ -11,6 +11,8 @@
 
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 
+#include "../abi/MedABIPassDetail.h"
+
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -23,6 +25,7 @@
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSwitch.h"
@@ -44,7 +47,7 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
       Name == "fire_user_return_notifiers" || Name == "__stack_chk_fail" ||
       Name == "migrate_disable" || Name == "migrate_enable" ||
       Name == "cpus_read_lock" || Name == "cpus_read_unlock" ||
-      Name == "panic_on_rcu_stall")
+      Name == "panic_on_rcu_stall" || Name == "kernel_fpu_end")
     return 0;
   // arch/x86/lib/delay.c: dispatch through delay_fn is a void tail
   // transfer even if a scratch register reaches the return thunk.
@@ -202,6 +205,13 @@ X86LinuxCall registerGsiCall(Arch A) {
         {SourceABICarrierKind::IntegerRegister, Reg, 0,
          static_cast<uint16_t>(Reg == RDI ? 8 : 4)});
   return Call;
+}
+
+// ACPICA tbdata.c, tbutils.c and tbxfload.c: acpi_status (void).
+// In particular, no register left by a diagnostic in a loop is an input.
+bool acpiTableStatus(llvm::StringRef Name) {
+  return Name == "acpi_tb_resize_root_table_list" ||
+         Name == "acpi_tb_initialize_facs" || Name == "acpi_tb_load_namespace";
 }
 
 // include/linux/tracepoint.h: static_call(tp_func_NAME)(__data, args).
@@ -477,6 +487,8 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
+    if (acpiTableStatus(Name))
+      return registers({}, RAX, Volatile);
     // drivers/base/devres.c: dev, release, match, match_data.
     if (Name == "devres_release")
       return fourRegparmWords();
@@ -566,6 +578,45 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
   }
 }
 
+// include/xen/interface/xen.h and arch/x86/include/asm/xen/hypercall.h.
+// Counts are amd64 payload words, not C arguments of the inline wrapper.
+// sched_op has both a two-word and a three-word form (suspend); do not
+// infer its arity from the selector alone.
+unsigned xenPayloadWords(uint32_t Selector) {
+  switch (Selector) {
+  case 0: // set_trap_table
+  case 7: // platform_op
+  case 9: // get_debugreg
+    return 1;
+  case 2:  // set_gdt
+  case 8:  // set_debugreg
+  case 10: // update_descriptor
+  case 12: // memory_op
+  case 13: // multicall
+  case 15: // set_timer_op
+  case 17: // xen_version
+  case 21: // vm_assist
+  case 25: // set_segment_base
+  case 30: // callback_op
+  case 32: // event_channel_op
+  case 33: // physdev_op
+  case 34: // hvm_op
+  case 40: // xenpmu_op
+    return 2;
+  case 14: // update_va_mapping
+  case 18: // console_io
+  case 20: // grant_table_op
+  case 24: // vcpu_op
+  case 41: // dm_op
+    return 3;
+  case 1:  // mmu_update
+  case 26: // mmuext_op
+    return 4;
+  default:
+    return 5;
+  }
+}
+
 // A linked static-call trampoline is a transfer, not an ordinary SysV
 // implementation. Check the named target as well as the trampoline tag.
 bool xenTrampoline(const BinaryImage &Image, const Symbol &S) {
@@ -582,6 +633,60 @@ bool xenTrampoline(const BinaryImage &Image, const Symbol &S) {
   const auto Name = helperName(Image, *Jump->target());
   return Name == "xen_hypercall_hvm" || Name == "xen_hypercall_pv" ||
          Name == "xen_hypercall_amd" || Name == "xen_hypercall_intel";
+}
+
+// asm/paravirt.h: the zero-input halt and cache hooks and the one-word
+// CR2/CR3 writers are PVOP_VCALLs, not PVOP_VCALLEE calls. Match the whole
+// linked helper including its return, without assuming a pv_ops layout.
+std::optional<X86LinuxCalls::Paravirt::Contract>
+ordinaryParavirtCall(const BinaryImage &Image, const Symbol &S) {
+  using ABI = X86LinuxCalls::Paravirt::Contract;
+  const llvm::StringRef Name = S.Name;
+  if (!Name.starts_with("native_") && Name != "pv_native_write_cr2")
+    return std::nullopt;
+  const bool Halt = Name == "native_halt";
+  const bool SafeHalt = S.Name == "native_safe_halt";
+  const bool Cache = S.Name == "native_wbinvd";
+  const bool CR2 = S.Name == "pv_native_write_cr2";
+  if (!Halt && !SafeHalt && !Cache && !CR2 && S.Name != "native_write_cr3")
+    return std::nullopt;
+  if (!S.Size || !Image.isCodeRange(S.Addr, S.Size) ||
+      Image.hasBytePatchIn(S.Addr, S.Size))
+    return std::nullopt;
+  const auto *Code = Image.readVA(S.Addr, S.Size);
+  if (!Code)
+    return std::nullopt;
+  llvm::ArrayRef<uint8_t> Body(Code, S.Size);
+  if (Halt || SafeHalt) {
+    // x86_idle_clear_cpu_buffers: the unpatched short jump crosses one
+    // RIP-relative VERW. It changes neither the GPR inputs nor the result.
+    if (Body.size() >= 9 && Body[0] == 0xeb && Body[1] == 7 &&
+        Body[2] == 0x0f && Body[3] == 0x00 && Body[4] == 0x2d)
+      Body = Body.drop_front(9);
+    if (SafeHalt) {
+      if (Body.empty() || Body.front() != 0xfb)
+        return std::nullopt;
+      Body = Body.drop_front();
+    }
+    if (Body.empty() || Body.front() != 0xf4)
+      return std::nullopt;
+    Body = Body.drop_front();
+  } else if (Cache) {
+    if (Body.size() < 2 || Body[0] != 0x0f || Body[1] != 0x09)
+      return std::nullopt;
+    Body = Body.drop_front(2);
+  } else {
+    if (Body.size() < 3 || Body[0] != 0x0f || Body[1] != 0x22 ||
+        Body[2] != (CR2 ? 0xd7 : 0xdf))
+      return std::nullopt;
+    Body = Body.drop_front(3);
+  }
+  if (Body.empty() ||
+      Body.size() !=
+          (Body.front() == 0xc3 ? 1u : getDirectBranchLength(Image.Arch)) ||
+      !isX86LinuxPlainReturn(Image, S.Addr + (S.Size - Body.size())))
+    return std::nullopt;
+  return (Halt || SafeHalt || Cache) ? ABI::Void : ABI::VoidDI;
 }
 
 // A paravirt slot is mutable. Its initial contents alone do not prove a
@@ -622,11 +727,14 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         Calls.Direct.try_emplace(S.Addr, std::move(*ABI));
       continue;
     }
-    if (S.IsFunc && S.Name == "acpi_register_gsi" && S.Size &&
+    if (S.IsFunc &&
+        (S.Name == "acpi_register_gsi" || acpiTableStatus(S.Name)) && S.Size &&
         Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr)) {
       if (Selected.try_emplace(S.Addr, &S).second)
-        Calls.Direct.try_emplace(S.Addr, registerGsiCall(Image.Arch));
+        Calls.Direct.try_emplace(S.Addr, S.Name == "acpi_register_gsi"
+                                             ? registerGsiCall(Image.Arch)
+                                             : registers({}, RAX, Volatile));
       continue;
     }
     if (S.IsFunc && S.Name == "__SCT__xen_hypercall" &&
@@ -679,8 +787,12 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
           ((S.Name == "native_save_fl" && Body[0] == 0x9c && Body[1] == 0x58) ||
            (S.Name == "pv_native_irq_enable" && Body[0] == 0xfb) ||
            (S.Name == "pv_native_irq_disable" && Body[0] == 0xfa)))
-        Helpers.try_emplace(S.Addr, S.Name == "native_save_fl" ? ABI::Flags
-                                                               : ABI::Void);
+        Helpers.try_emplace(S.Addr, S.Name == "native_save_fl"
+                                        ? ABI::Flags
+                                        : ABI::CalleeSaveVoid);
+    } else if (S.IsFunc) {
+      if (auto Contract = ordinaryParavirtCall(Image, S))
+        Helpers.try_emplace(S.Addr, *Contract);
     }
   }
   discardConflictingAliases(Image, Calls, Selected);
@@ -795,6 +907,68 @@ bool loadsMember(const LowBlock &Block, size_t Index,
 }
 } // namespace
 
+bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
+  // CI.TargetName may be a selection-local placeholder. Use the original
+  // linked definition that provided the operand contract before SSA.
+  return Op.Opcode == NdOp::CALL && Op.IntegerCallSignature &&
+         !Op.Output.Size && !Op.SourceCallHint && !Op.IsTailCall &&
+         Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+         (Image.Arch == Arch::X86 || Image.Arch == Arch::X64) &&
+         Image.isELF() && isLinuxKernelTypeImage(Image) &&
+         x86LinuxVoidParameters(helperName(Image, Op.Inputs[0].ConstVal)) == 0;
+}
+
+void bindX86LinuxVoidCalls(const BinaryImage &Image,
+                           llvm::MutableArrayRef<MedFunc> Functions) {
+  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
+      !isLinuxKernelTypeImage(Image))
+    return;
+  // A bound integer argument list alone says nothing about the result.
+  // Use the actual declaration or patch site, never just a dead output.
+  // Only an indirect candidate needs the module-wide slot index.
+  std::shared_ptr<const X86LinuxCalls> Slots;
+  TypeRef NoArgs, OneWord;
+  for (MedFunc &F : Functions) {
+    std::optional<MedBlockIdIndex> Blocks;
+    for (MedCallInfo &CI : F.CallInfos) {
+      if (!CI.ArgumentsFromPrototype || CI.SourceCallHint ||
+          CI.SourceCalleeType || CI.VarArgFixedCount >= 0 || CI.Args.size() > 1)
+        continue;
+      if (CI.IsIndirect ? Image.Arch != Arch::X64 : !CI.Args.empty())
+        continue;
+      if (!Blocks)
+        Blocks.emplace(F);
+      const auto *B = Blocks->first(CI.BlockId);
+      if (!B || CI.OpIdx < 0 || size_t(CI.OpIdx) >= B->Ops.size())
+        continue;
+      const MedOp &Op = B->Ops[CI.OpIdx];
+      if (Op.Output.Size || !Op.IntegerCallSignature || Op.IsTailCall ||
+          !Op.NumInputs || !Op.Inputs[0].isConst())
+        continue;
+      if (CI.IsIndirect) {
+        if (!Slots)
+          Slots = x86LinuxCalls(Image);
+        const auto It = Slots->ParavirtSites.find(Op.Addr);
+        if (It == Slots->ParavirtSites.end() ||
+            It->second.Slot != Op.Inputs[0].ConstVal ||
+            !It->second.returnsVoid() ||
+            (It->second.ABI == X86LinuxCalls::Paravirt::Contract::VoidDI) !=
+                !CI.Args.empty())
+          continue;
+      } else if (!isX86LinuxBoundVoidHelper(Image, Op))
+        continue;
+      TypeRef &Signature = CI.Args.empty() ? NoArgs : OneWord;
+      if (!Signature) {
+        std::vector<TypeRef> Params;
+        if (!CI.Args.empty())
+          Params.push_back(NdType::makeInt(8, false));
+        Signature = NdType::makeFunc(NdType::makeVoid(), std::move(Params));
+      }
+      CI.SourceCalleeType = Signature;
+    }
+  }
+}
+
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
       !isLinuxKernelTypeImage(Image))
@@ -902,25 +1076,26 @@ std::optional<X86LinuxCall> X86LinuxCalls::siteCall(const BinaryImage &Image,
   };
   if (Target == XenTrampoline) {
     // asm/xen/hypercall.h: AX selects the operation, R10 (not CX)
-    // carries argument four. A dynamic selection consumes all five
-    // payload words. Only a proved __HYPERVISOR_multicall has two.
-    Add({RAX, RDI, RSI});
-    bool Multicall = false;
+    // carries argument four. A dynamic or unrecognized selection keeps
+    // all five payload words. Only shorten for an exact selector load.
+    constexpr uint64_t Payload[] = {RDI, RSI, RDX, R10, R8};
+    unsigned Words = std::size(Payload);
     if (!Block.Ops.empty()) {
       const va_t PC = Block.Ops.back().Addr;
       if (PC < Call.Addr && Call.Addr - PC == 5 &&
           !Image.hasBytePatchIn(PC, 5)) {
         const auto *P = Image.readVA(PC, 5);
-        constexpr unsigned MulticallNumber = 13;
-        Multicall = P && P[0] == 0xb8 &&
-                    llvm::support::endian::read32le(P + 1) == MulticallNumber;
+        if (P && P[0] == 0xb8)
+          Words = xenPayloadWords(llvm::support::endian::read32le(P + 1));
       }
     }
-    if (!Multicall)
-      Add({RDX, R10, R8});
-    // The Linux Xen inline-asm ABI keeps CX and R11 across the
-    // trampoline. In particular, the PV wrapper saves both around SYSCALL.
-    ABI.Preserved = family(RCX) | family(R11);
+    Add({RAX});
+    for (unsigned I = 0; I < Words; ++I)
+      Add({Payload[I]});
+    // Only the five payload carriers and AX are clobbered, even for
+    // short operations. R9 is not an argument and the PV wrapper saves
+    // CX and R11 around SYSCALL.
+    ABI.Preserved = family(RCX) | family(R9) | family(R11);
     ABI.Result = RAX;
     ABI.ResultBytes = 8;
     return ABI;

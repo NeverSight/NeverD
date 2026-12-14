@@ -396,11 +396,21 @@ public:
       if (Steps > kMaxProofSteps)
         return std::nullopt;
       if (Displacement.getUnsignedMax().isNegative()) {
-        // A fixed frame allocation may be ADD SP, -N rather than SUB SP, N.
-        // Require a checked native-width range (including any realignment)
-        // rather than a dynamic displacement or an unbounded backedge.
-        if (Subtract || !stableScalarConstant(Delta))
+        if (!stableScalarConstant(Delta) || !Displacement.isSingleElement())
           return std::nullopt;
+        if (Subtract) {
+          // SUB SP, -N cleans up outgoing arguments just like ADD SP, N.
+          // Keep this as a rising edge, not a new root: the complete cycle
+          // must still prove that every way back balances the pushes.
+          const auto Raise = safety::detail::checkedStackOffset(
+              0, Displacement.getUnsignedMax().getSExtValue(), true);
+          if (!Raise || !fitsPointerOffset(*Raise))
+            return std::nullopt;
+          Follow(Op->Inputs[BaseIndex], *Raise);
+          continue;
+        }
+        // ADD SP, -N is an allocation. Require checked native-width bounds
+        // (including any realignment) rather than an unbounded backedge.
         const auto Bounded = resolveRange(Current, 0);
         if (!Bounded || Steps > kMaxProofSteps)
           return std::nullopt;
@@ -1006,9 +1016,9 @@ private:
     if (!Base || Delta.Size != AddressBytes)
       return std::nullopt;
     const auto Displacement = scalarRange(Delta, Depth + 1);
-    if (Steps > kMaxProofSteps || (Displacement.getUnsignedMax().isNegative() &&
-                                   (Subtract || !stableScalarConstant(Delta) ||
-                                    !Displacement.isSingleElement())))
+    if (Steps > kMaxProofSteps ||
+        (Displacement.getUnsignedMax().isNegative() &&
+         (!stableScalarConstant(Delta) || !Displacement.isSingleElement())))
       return std::nullopt;
     const int64_t Min = Displacement.getUnsignedMin().getSExtValue();
     const int64_t Max = Displacement.getUnsignedMax().getSExtValue();

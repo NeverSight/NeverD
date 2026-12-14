@@ -17,6 +17,7 @@
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
+#include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
 #include "../render/X86/X86APXAtomic.h"
 #include "../render/X86/X86AmxState.h"
@@ -3912,7 +3913,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           if (!LateCond.empty()) {
             emitIndent(Indent);
             OS << "if (" << condStr(Br->getCondition()) << ") {\n";
-            writeCondTrueEdge(From, Then, Indent + 1);
+            writeCondTrueEdge(From, Then, Indent + 1, false);
             emitIndent(Indent);
             OS << "}\n";
             for (llvm::Instruction &LateInst :
@@ -3935,6 +3936,12 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             OS << "}\n";
             InlinedFallthroughBlocks.insert(Else);
             InlinedFallthroughBlocks.insert(WorkBB);
+            // Both late arms continue at the same join. Check the printed
+            // order only after moving the arms: inside a braced guard the
+            // late test itself may have been the last block of the region.
+            const auto *Join = WorkBB->getTerminator()->getSuccessor(0);
+            if (!joinPrintsNext(From, Join) || cursorForExitsAt(Join))
+              writeGoto(WorkBB, Join, Indent);
             return;
           }
         }
@@ -6580,6 +6587,17 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
                                            ArgStrs)) {
     emitIndent(Indent);
     OS << *Atomic;
+    return true;
+  }
+  if (const auto Pair = i386SegmentPairCall(Opts.TheArch, Call)) {
+    emitIndent(Indent);
+    if (ResultLive)
+      OS << Name << " = ";
+    OS << "__extension__ ({ "
+       << renderI386SegmentPair(*Pair, ArgStrs.at(0), ArgStrs.at(1),
+                                ArgStrs.at(2), ArgStrs.at(3),
+                                freshVar("old_pair"))
+       << "; });\n";
     return true;
   }
   if (const auto Plan = x86AtomicRmwCallPlan(Opts.TheArch, Call)) {

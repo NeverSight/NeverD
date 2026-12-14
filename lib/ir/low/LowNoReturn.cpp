@@ -76,10 +76,15 @@ bool lowFunctionNeverReturns(
       }
       for (uint64_t K = Insn.FirstOp;
            K < Insn.FirstOp + Insn.OpCount && K < Block.Ops.size(); ++K) {
-        if (Block.Ops[K].Opcode == NdOp::RETURN)
+        const LowOp &Op = Block.Ops[K];
+        if (Op.Opcode == NdOp::RETURN)
           return false;
-        if (isArchitecturalNoReturn(Block.Ops[K]))
+        if (isArchitecturalNoReturn(Op)) {
+          if (terminalMayResumeCaller(
+                  static_cast<Intrinsic>(Op.Inputs[0].Offset)))
+            return false;
           PathEnds = true;
+        }
       }
       if (PathEnds)
         break;

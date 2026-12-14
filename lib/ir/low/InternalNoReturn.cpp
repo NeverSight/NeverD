@@ -322,6 +322,9 @@ bool InternalNoReturnIndex::entryFlowNeverResumes(va_t Target) const {
     bool Ends = false, Branches = false;
     for (const LowOp &Op : Ops) {
       if (isArchitecturalNoReturn(Op)) {
+        if (terminalMayResumeCaller(
+                static_cast<Intrinsic>(Op.Inputs[0].Offset)))
+          return false;
         Ends = true;
         break;
       }

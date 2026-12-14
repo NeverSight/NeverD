@@ -924,6 +924,15 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   };
   llvm::Type *AggregateRetTy = inferAggregateReturnType();
   llvm::Type *DefaultRetTy = AggregateRetTy ? AggregateRetTy : RetTy;
+  // The bound operands and the source result are independent facts. Do
+  // not infer void from an unused integer call, or invent a result word
+  // when the verified declaration explicitly returns none.
+  const bool BoundVoid =
+      Op.IntegerCallSignature && !Op.Output.Size && CI->SourceCalleeType &&
+      CI->SourceCalleeType->RetType &&
+      CI->SourceCalleeType->RetType->Kind == NdTypeKind::Void;
+  if (BoundVoid)
+    DefaultRetTy = Builder.getVoidTy();
   const bool X87Result =
       Op.Output.Kind == MedVar::Reg && Op.Output.Size == 10 &&
       getTargetRegInfo(TargetArch).isX87StackReg(Op.Output.RegOff);
@@ -2396,7 +2405,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
     }
 
-    llvm::Type *IRetTy = RetTy; // recovered integer carrier width
+    llvm::Type *IRetTy = BoundVoid ? Builder.getVoidTy() : RetTy;
     if (Op.Output.Kind == MedVar::Reg && Op.Output.Size > 0 &&
         ITRI.isVectorReg(Op.Output.RegOff)) {
       IRetTy = Vec2; // scalar FP result returned in v0/d0

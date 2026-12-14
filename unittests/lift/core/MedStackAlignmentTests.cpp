@@ -679,6 +679,43 @@ TEST(MedStackAlignment, LinearChainsKeepTheirOffsetPastTheDepthLimit) {
     }
 }
 
+TEST(MedStackAlignment, SubtractNegativeCleansUpALoopedOutgoingFrame) {
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    auto F = frameWithEntrySP(A);
+    const unsigned Width = getTargetRegInfo(A).PointerSize;
+    auto Constant = [&](int64_t V) {
+      return MedVar::makeConst(Width == 4 ? uint32_t(V) : uint64_t(V), Width,
+                               ConstantAddressProvenance::Scalar);
+    };
+    F.Blocks[0].Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), Constant(48)));
+    F.Blocks[0].Succs = {1};
+    MedBlock Header;
+    Header.Id = 1;
+    Header.Preds = {0, 1};
+    Header.Succs = {1};
+    PhiNode Join;
+    Join.Output = reg(2, A);
+    Join.Args = {{0, reg(1, A)}, {1, reg(4, A)}};
+    Header.Phis.push_back(Join);
+    Header.Ops.push_back(
+        op(NdOp::INT_SUB, reg(3, A), reg(2, A), Constant(128)));
+    Header.Ops.push_back(
+        op(NdOp::INT_SUB, reg(4, A), reg(3, A), Constant(-128)));
+    F.Blocks.push_back(std::move(Header));
+    const auto Bound = [&] {
+      return entryStackOffsetUpperBounds(F, {reg(3, A)}, A, BinaryFormat::ELF)
+          .front();
+    };
+    EXPECT_EQ(Bound(), -176);
+    F.Blocks.back().Ops.back().Inputs[1] = Constant(-129);
+    EXPECT_FALSE(Bound());
+    F.Blocks.back().Ops.back().Inputs[1] =
+        Constant(Width == 4 ? INT32_MIN : INT64_MIN);
+    EXPECT_FALSE(Bound());
+  }
+}
+
 TEST(MedStackAlignment, NegativeFrameAddSeedsAStackJoinButNotAWrappingCycle) {
   const Arch A = Arch::X86;
   auto F = frameWithEntrySP(A);

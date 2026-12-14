@@ -312,6 +312,21 @@ public:
   ReturnRegisterLookup(const MedFunc &Func, const TargetRegInfo &TRI,
                        const BinaryImage &Img)
       : Func(Func), TRI(TRI), Image(Img) {
+    // A typed void slot can clobber AX even though the call has no
+    // output. Identify the occurrence, not every call to its initializer.
+    if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)
+      for (const MedCallInfo &CI : Func.CallInfos) {
+        if (!CI.ArgumentsFromPrototype || !CI.SourceCalleeType ||
+            !CI.SourceCalleeType->RetType ||
+            CI.SourceCalleeType->RetType->Kind != NdTypeKind::Void)
+          continue;
+        const auto *Block = blockById(CI.BlockId);
+        if (!Block || CI.OpIdx < 0 || size_t(CI.OpIdx) >= Block->Ops.size())
+          continue;
+        const auto &Op = Block->Ops[CI.OpIdx];
+        if (Op.IntegerCallSignature && !Op.Output.Size && !Op.DoesNotReturn)
+          BoundVoidCalls.insert(&Op);
+      }
     if (Img.AArch64LinuxKernel && Func.CompleteLiftCoverage &&
         Func.UnsafeIndirectBranchAddresses.empty()) {
       const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
@@ -321,6 +336,10 @@ public:
           !Img.functionHasBytePatch(Func.Entry))
         Poll = &*Img.AArch64LinuxKernel;
     }
+  }
+
+  bool leavesVoid(const MedOp &Op) const {
+    return BoundVoidCalls.contains(&Op) || leavesVoidCallClobber(Image, Op);
   }
 
   ReturnRegister at(const MedBlock &Block, size_t Index) {
@@ -391,6 +410,7 @@ private:
   const TargetRegInfo &TRI;
   const BinaryImage &Image;
   const AArch64LinuxKernelMetadata *Poll = nullptr;
+  llvm::SmallPtrSet<const MedOp *, 4> BoundVoidCalls;
   llvm::SmallDenseMap<const MedBlock *, ReturnRegister, 8> Ends;
   llvm::SmallDenseMap<int64_t, const MedBlock *, 8> SparseBlocks;
 
@@ -432,7 +452,7 @@ private:
       // clobber still determines what reaches the exit.
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
         continue;
-      const bool Void = leavesVoidCallClobber(Image, Op);
+      const bool Void = leavesVoid(Op);
       if ((Void || TRI.TheArch == Arch::AArch64) &&
           callClobbersRegister(Op, TRI.IntReturnReg, TRI.FullRegWidth, TRI,
                                Image.abiFormat()))
@@ -532,7 +552,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         if (!OmittedBodyDemand && Op.Output.Size && !Op.Output.isConst())
           Calls.push_back(&Op);
-        if (Op.CallSiteId && leavesVoidCallClobber(Img, Op))
+        if (Op.CallSiteId && ReturnRegisters.leavesVoid(Op))
           VoidSites.insert(Op.CallSiteId);
       }
     }

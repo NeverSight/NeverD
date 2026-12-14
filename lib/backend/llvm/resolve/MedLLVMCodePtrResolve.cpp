@@ -1397,6 +1397,15 @@ MedLLVMEmitter::ptrTableUniqueSegment(const MedVar &V,
       auto [Cur, ThroughFrameReload] = Work.back();
       Work.pop_back();
 
+      // In the original address space even a small field displacement can
+      // fall inside a low-VA segment with relocation slots. Once we have
+      // split a dynamic expression, a proven scalar leaf is not a table
+      // base. Still test whole folded expressions and actual address leaves.
+      if (Cur.isConst() &&
+          Cur.Provenance == ConstantAddressProvenance::Scalar &&
+          usesOriginalImageStorage())
+        continue;
+
       // A subexpression that folds to a single constant is a base or an offset:
       // a plain constant, `const + const`, or the ARM biased literal-pool base
       // `const_offset + ldr[pc]` (the table VA split as a constant plus a

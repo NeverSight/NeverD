@@ -10,6 +10,7 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
@@ -56,8 +57,20 @@ struct X86LinuxCalls {
   struct Paravirt {
     va_t Slot;
     va_t Native;
-    enum class Contract { Void, Flags, VcpuPreempted };
+    enum class Contract { CalleeSaveVoid, Flags, VcpuPreempted, Void, VoidDI };
     Contract ABI;
+
+    bool returnsVoid() const {
+      return ABI == Contract::CalleeSaveVoid || ABI == Contract::Void ||
+             ABI == Contract::VoidDI;
+    }
+
+    // PVOP_VCALL uses the ordinary caller-saved set. A native initializer
+    // that happens to preserve more registers is not a slot-wide guarantee.
+    bool calleeSave() const {
+      return ABI == Contract::CalleeSaveVoid || ABI == Contract::Flags ||
+             ABI == Contract::VcpuPreempted;
+    }
   };
   llvm::DenseMap<va_t, Paravirt> ParavirtSites;
   llvm::DenseMap<va_t, FixedIntegerCallArguments> WideSlots;
@@ -77,6 +90,14 @@ struct X86LinuxCalls {
 };
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
+
+/// A direct, fixed void(void) helper, including when the selected
+/// module has no name or call-argument pass for the omitted body.
+bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op);
+
+/// Publish proved void results after the last call-operand recovery.
+void bindX86LinuxVoidCalls(const BinaryImage &Image,
+                           llvm::MutableArrayRef<MedFunc> Functions);
 
 /// Bind only the machine inputs of a proved Linux exchange. Unknown protocols
 /// retain every implicit input. The original native effect stays in the IR.
