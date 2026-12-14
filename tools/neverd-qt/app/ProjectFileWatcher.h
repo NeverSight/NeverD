@@ -12,10 +12,11 @@
 #define NEVERD_TOOLS_GUI_APP_PROJECTFILEWATCHER_H
 
 #include <QByteArray>
-#include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
 #include <QString>
+
+class QFileSystemWatcher;
 
 namespace neverd::gui {
 
@@ -26,7 +27,6 @@ class ProjectFileWatcher final : public QObject {
 public:
   using Files = QHash<QString, QByteArray>;
 
-  ProjectFileWatcher();
   void read(const QString &input, quint64 generation);
   void clear();
 
@@ -35,7 +35,7 @@ signals:
   void filesReady(quint64 generation, const Files &files);
 
 private:
-  QFileSystemWatcher Watcher;
+  QFileSystemWatcher *Watcher = nullptr;
   QString Input;
   quint64 Generation = 0;
 };

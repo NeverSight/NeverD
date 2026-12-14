@@ -88,6 +88,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileOpenEvent>
+#include <QFileSystemWatcher>
 #include <QFontDialog>
 #include <QFontInfo>
 #include <QFontMetricsF>
@@ -123,6 +124,7 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QThread>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -22211,6 +22213,35 @@ private slots:
                 .value(QLatin1String(ProjectDatabase::BookmarksSuffix))
                 .isEmpty());
     QCOMPARE(changed.size(), 0);
+  }
+
+  void nativeProjectWatchStartsOnTheIoThread() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    // A native watcher created here would register its Windows event filter
+    // with the GUI dispatcher, which remains alive after the session closes.
+    auto instance = std::make_unique<ProjectFileWatcher>();
+    QVERIFY(!instance->findChild<QFileSystemWatcher *>());
+    instance->clear();
+    QVERIFY(!instance->findChild<QFileSystemWatcher *>());
+    QThread worker;
+    QPointer<ProjectFileWatcher> watcher = instance.release();
+    watcher->moveToThread(&worker);
+    connect(&worker, &QThread::finished, watcher, &QObject::deleteLater);
+    worker.start();
+    bool installed = false;
+    QMetaObject::invokeMethod(
+        watcher,
+        [&] {
+          watcher->read(dir.filePath("sample.bin"), 1);
+          auto *native = watcher->findChild<QFileSystemWatcher *>();
+          installed = native && native->thread() == &worker;
+        },
+        Qt::BlockingQueuedConnection);
+    worker.quit();
+    worker.wait();
+    QVERIFY(installed);
+    QVERIFY(watcher.isNull());
   }
 
   void closingASessionDoesNotJoinBlockedProjectIo() {
