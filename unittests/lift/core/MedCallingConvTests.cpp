@@ -102,6 +102,62 @@ void addLiveIn(MedBlock &Entry, const MedVar &LiveIn) {
   Entry.Ops.push_back(unary(NdOp::COPY, LiveIn, LiveIn));
 }
 
+TEST(MedCallABI, EntryWordMayEscapeOnlyAfterACompleteOverwrite) {
+  enum class Before { None, Publish, Load, Partial, Call, Atomic, OtherUse };
+  for (Before Action :
+       {Before::None, Before::Publish, Before::Load, Before::Partial,
+        Before::Call, Before::Atomic, Before::OtherUse}) {
+    SCOPED_TRACE(static_cast<int>(Action));
+    MedFunc F;
+    F.Entry = 0x1000;
+    MedBlock &Entry = F.Blocks.emplace_back();
+    auto &Ops = Entry.Ops;
+    const MedVar ECX = reg(1, 0, 4, x86reg::RCX, Arch::X86);
+    const MedVar SP = reg(2, 0, 4, x86reg::RSP, Arch::X86);
+    const MedVar Slot = reg(2, 1, 4, x86reg::RSP, Arch::X86);
+    const MedVar Lower = reg(2, 2, 4, x86reg::RSP, Arch::X86);
+    const MedVar Address = temp(3, 1, 4, Arch::X86);
+    const auto Four = MedVar::makeConst(4, 4);
+    addLiveIn(Entry, SP);
+    addLiveIn(Entry, ECX);
+    Ops.push_back(binary(NdOp::INT_SUB, Slot, SP, Four));
+    Ops.back().Addr = F.Entry;
+    Ops.push_back(binary(NdOp::STORE, {}, Slot, ECX));
+    Ops.back().Addr = F.Entry;
+    Ops.push_back(binary(NdOp::INT_SUB, Lower, Slot, Four));
+    Ops.push_back(binary(NdOp::STORE, {}, Lower, MedVar::makeConst(42, 4)));
+    Ops.push_back(binary(NdOp::INT_ADD, Address, Lower, Four));
+    const auto Publish = binary(NdOp::STORE, {}, Lower, Address);
+    if (Action == Before::Publish)
+      Ops.push_back(Publish);
+    if (Action == Before::Load)
+      Ops.push_back(unary(NdOp::LOAD, temp(4, 1, 1, Arch::X86), Address));
+    if (Action == Before::Call)
+      Ops.push_back(unary(NdOp::CALL, {}, MedVar::makeConst(0x1234, 4)));
+    Ops.push_back(
+        binary(NdOp::STORE, {}, Address,
+               MedVar::makeConst(1, Action == Before::Partial ? 1 : 4)));
+    if (Action == Before::Atomic)
+      Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+    Ops.push_back(Publish);
+    if (Action == Before::OtherUse)
+      Ops.push_back(unary(NdOp::COPY, temp(5, 1, 4, Arch::X86), ECX));
+    med_calling_conv_detail::dropReservingPushes(F);
+    EXPECT_EQ(llvm::any_of(Ops,
+                           [&](const MedOp &Op) {
+                             return Op.Opcode == NdOp::STORE &&
+                                    Op.Inputs[1] == ECX;
+                           }),
+              Action != Before::None && Action != Before::OtherUse);
+    EXPECT_EQ(llvm::any_of(Ops,
+                           [&](const MedOp &Op) {
+                             return med_calling_conv_detail::isEntryLiveInCopy(
+                                 Op, x86reg::RCX);
+                           }),
+              Action != Before::None);
+  }
+}
+
 TEST(MedCallABI, LinuxSyscallSelectorArithmeticRespectsItsWidth) {
   struct Case {
     uint16_t Bytes;

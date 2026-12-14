@@ -386,6 +386,27 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyKeepsTheNormalResult) {
   }
 }
 
+// The normal finally returns the low half of a multiplication. The outer
+// exception handler computes a different product on its own path.
+TEST(WindowsEHModesCorpus, RegistrationFinallyReturnsTheClonedWord) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/"
+      "windows-seh-tests/xframe_eh_dll-msvc-x86-native-no-gs-o0.dll";
+  auto Source = decompileToSource(Input, 240, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  StringRef Text(*Source);
+  const size_t At = Text.find("sub_10001070(uint32_t arg0, uint32_t arg1) {");
+  ASSERT_NE(At, StringRef::npos);
+  const StringRef Body = Text.substr(At).split("\n}").first;
+  EXPECT_TRUE(Body.contains("__finally"));
+  EXPECT_TRUE(Body.contains("__except"));
+  EXPECT_TRUE(Body.contains("0xB, 0)"));
+  EXPECT_TRUE(Body.contains("0x1D, 0)"));
+  EXPECT_TRUE(Body.contains("return EAX_"));
+  EXPECT_FALSE(Body.contains("no recovered machine state"));
+}
+
 enum class NativeTargetRecord : uint8_t {
   FH4,
   GSWrappedCxx,

@@ -39,6 +39,7 @@
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/ir/RegistrationDisplay.h"
 #include "neverd/ir/RegistrationState.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -491,6 +492,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     llvm::BasicBlock *BodyEntry = nullptr;
     std::vector<int> BodyCalls;
     std::optional<uint32_t> NormalResult;
+    bool ReturnsEAX = true;
     /// `__except`: the handler, and the filter's blocks that go.
     llvm::BasicBlock *Handler = nullptr;
     std::vector<llvm::BasicBlock *> FilterBlocks;
@@ -565,18 +567,22 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
         for (const int Pred : Block.Preds)
           if (!Body.count(Pred) || Id == RootId)
             return false;
-        // An ordinary call leaves EAX at the continuation. Keep a
-        // result only if all returning paths agree on a scalar word.
+        // A normal invocation can supply the same scalar on every exit,
+        // or a different word on each path through an explicit EAX return.
+        // Neither fact gives a runtime invocation a result.
         for (const MedOp &Op : Block.Ops) {
           if (Op.Opcode != NdOp::RETURN)
             continue;
           if (!Facts.FinallyReturns.count(Op.Addr))
             return false;
           if (Op.Dead || Op.NumInputs != 1) {
+            R.ReturnsEAX = false;
             AllKnown = false;
             continue;
           }
           const MedVar &V = Op.Inputs[0];
+          R.ReturnsEAX &= V.Kind == MedVar::Reg && V.RegOff == x86reg::RAX &&
+                          V.Size == sizeof(uint32_t) && V.SSAVer > 0;
           if (!V.isConst() || V.Size != sizeof(uint32_t) ||
               V.ConstVal > UINT32_MAX || V.AddressOwnerVA != InvalidVA ||
               (V.Provenance != ConstantAddressProvenance::Scalar &&
@@ -910,7 +916,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   // writer's finally guard runs the pad only on an exception: a normal C goto
   // cannot stand in for the runtime's local unwind.
   auto CopyBody = [&](const Region &R, llvm::BasicBlock *Next, int32_t Level,
-                      llvm::StringRef Suffix) {
+                      llvm::StringRef Suffix,
+                      llvm::CallInst *NormalCall = nullptr) {
     llvm::ValueToValueMapTy Copies;
     llvm::SmallVector<llvm::BasicBlock *, 8> Cloned;
     for (llvm::BasicBlock *Block : R.Body) {
@@ -922,6 +929,32 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       LevelOfBlock[Copy] = Level;
     }
     llvm::remapInstructionsInBlocks(Cloned, Copies);
+    // The normal call's users are stores in its freshly split continuation.
+    // Only returns in this copy enter it. Take the actual cloned word before
+    // replaceReturn drops the computations used only by the old terminator.
+    if (NormalCall && R.ReturnsEAX && !NormalCall->use_empty() &&
+        NormalCall->getType()->isIntegerTy(32)) {
+      llvm::SmallVector<llvm::ReturnInst *> Returns;
+      for (auto *Copy : Cloned)
+        if (auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(Copy->getTerminator()))
+          Returns.push_back(Ret);
+      if (!Returns.empty() && llvm::all_of(Returns, [&](auto *Ret) {
+            auto *Value = Ret->getReturnValue();
+            return Value && Value->getType() == NormalCall->getType() &&
+                   !llvm::isa<llvm::UndefValue>(Value);
+          })) {
+        llvm::Value *Result = Returns.front()->getReturnValue();
+        if (Returns.size() > 1) {
+          auto *Join =
+              llvm::PHINode::Create(NormalCall->getType(), Returns.size(),
+                                    "finally.result", Next->begin());
+          for (auto *Ret : Returns)
+            Join->addIncoming(Ret->getReturnValue(), Ret->getParent());
+          Result = Join;
+        }
+        NormalCall->replaceAllUsesWith(Result);
+      }
+    }
     for (llvm::BasicBlock *Copy : Cloned)
       for (llvm::Instruction &Inst : llvm::make_early_inc_range(*Copy)) {
         Inst.setMetadata(language_eh_md::InternalSourceCallAttachment, nullptr);
@@ -949,7 +982,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       if (R.NormalResult && Call->getType()->isIntegerTy(32))
         Call->replaceAllUsesWith(
             llvm::ConstantInt::get(Call->getType(), *R.NormalResult));
-      ReplaceCall(*Call, CopyBody(R, After, Plan.After, ".normal"));
+      ReplaceCall(*Call, CopyBody(R, After, Plan.After, ".normal", Call));
     }
   for (const auto &[Id, Plan] : Plans) {
     if (!Plan.Special || !Facts.LocalUnwinds.count(Plan.Special->Addr))

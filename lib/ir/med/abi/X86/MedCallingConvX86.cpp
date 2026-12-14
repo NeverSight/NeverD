@@ -1384,6 +1384,65 @@ private:
   }
 };
 
+/// A caller can pass the address of a local after initializing it. When
+/// the first push reserves that local, a later escape cannot observe the
+/// entry word. Require a straight-line prefix with no previous publication,
+/// reads, calls, registration frame or non-stack memory access.
+bool overwrittenBeforeExposure(const MedFunc &Func, const StackValues &Stack,
+                               int64_t Slot, size_t Push) {
+  constexpr int64_t Word = sizeof(uint32_t);
+  const MedBlock &Entry = Func.Blocks.front();
+  const auto &Ops = Entry.Ops;
+  if (Func.SkippedSSA || Func.AnalystStackFrame || Func.RegistrationStates ||
+      Func.ExceptionMetadata || Func.EntryKind != StackEntryKind::Call ||
+      !Entry.Preds.empty() || !Entry.Phis.empty() || Slot != -Word || !Push ||
+      Ops[Push].Addr != Func.Entry || Ops[Push].Inputs[1].Size != Word ||
+      Ops[Push].MemoryOrdering != NdMemoryOrdering::None ||
+      Ops[Push].MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const MedOp &Alloc = Ops[Push - 1];
+  if (Alloc.Dead || Alloc.Opcode != NdOp::INT_SUB || Alloc.NumInputs != 2 ||
+      Alloc.Output.Size != Word || Alloc.Inputs[0].Size != Word ||
+      Alloc.Addr != Func.Entry || Alloc.Output != Ops[Push].Inputs[0] ||
+      !Alloc.Inputs[1].isConst() || Alloc.Inputs[1].ConstVal != Word ||
+      Stack.find(Alloc.Inputs[0]) != 0)
+    return false;
+  for (size_t I = 0; I + 1 < Push; ++I)
+    if (Ops[I].Opcode != NdOp::COPY)
+      return false;
+  for (size_t I = Push + 1; I < Ops.size(); ++I) {
+    const MedOp &Op = Ops[I];
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+    case NdOp::SUBBYTES:
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+      // Do not treat a narrowed alias as the original stack address.
+      if (!Op.NumInputs || Op.Inputs[0].Size < Word || Op.Output.Size < Word)
+        return false;
+      continue;
+    case NdOp::STORE: {
+      if (Op.Dead || Op.NumInputs != 2 ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.Inputs[0].Size < Word || !Op.Inputs[1].isConst() ||
+          Op.Inputs[1].Size != Word)
+        return false;
+      const auto At = Stack.find(Op.Inputs[0]);
+      if (!At || *At > Slot || *At % Word)
+        return false;
+      if (*At == Slot)
+        return true;
+      break;
+    }
+    default:
+      return false;
+    }
+  }
+  return false;
+}
+
 /// Whether the word at \p Slot, written just before \p After in the entry
 /// block, is written again before anything reads it on every path.  A call
 /// could read it as its stack argument.
@@ -1513,7 +1572,9 @@ void dropReservingPushes(MedFunc &Func) {
     if (!Stack)
       Stack.emplace(Func);
     const auto Slot = Stack->find(Op.Inputs[0]);
-    if (!Slot || Stack->mayEscapeTo(*Slot) ||
+    if (!Slot ||
+        (Stack->mayEscapeTo(*Slot) &&
+         !overwrittenBeforeExposure(Func, *Stack, *Slot, I)) ||
         !wordIsWrittenBeforeRead(Func, *Stack, *Slot, I + 1))
       continue;
     Dropped.push_back(I);
