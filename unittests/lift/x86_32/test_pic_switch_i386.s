@@ -8,12 +8,16 @@
 //   spilled_got_switch  an aligned frame, the GOT register spilled and
 //                       reloaded around a foreign store and a PLT call;
 //                       an explicit restore owns the post-call ESP coordinate
+//   wide_switch       a long long index checked as gcc and clang do: the low
+//                     word compared, then `sbb` of the high word from zero
 // The linked library keeps no relocation for any of them; the PLT call gives
 // it a DT_PLTGOT besides its `_GLOBAL_OFFSET_TABLE_` symbol.  Two dispatches
 // whose register is not the GOT address on every path must stay unresolved:
 //   offset_anchor_switch     adds GOT+4, so every target is a case + 4
 //   clobbered_anchor_switch  one path replaces the GOT register
 //   escaped_got_switch       the spill's address reaches the PLT callee
+//   wide_switch_high_one     its high word is checked against 1, so the low
+//                            word is unbounded while the high word is zero
 
 	.text
 	.p2align 4
@@ -119,6 +123,96 @@ clang_switch_case3:
 	xorl	%eax, %eax
 	retl
 	.size	clang_switch, .-clang_switch
+
+	.p2align 4
+	.globl	wide_switch
+	.type	wide_switch, @function
+wide_switch:
+	pushl	%esi
+	calll	.Lws_pc
+.Lws_pc:
+	popl	%ecx
+.Lws_got:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Lws_got-.Lws_pc), %ecx
+	movl	8(%esp), %edx
+	movl	12(%esp), %eax
+	addl	$-100, %edx
+	adcl	$-1, %eax
+	movl	$3, %esi
+	cmpl	%edx, %esi
+	movl	$0, %esi
+	sbbl	%eax, %esi
+	jb	.Lws_default
+	movl	16(%esp), %eax
+	addl	.Lws_table@GOTOFF(%ecx,%edx,4), %ecx
+wide_switch_dispatch:
+	jmpl	*%ecx
+wide_switch_case0:
+	addl	$3, %eax
+	popl	%esi
+	retl
+wide_switch_case1:
+	shll	$2, %eax
+	popl	%esi
+	retl
+wide_switch_case2:
+	negl	%eax
+	popl	%esi
+	retl
+wide_switch_case3:
+	notl	%eax
+	popl	%esi
+	retl
+.Lws_default:
+	xorl	%eax, %eax
+	popl	%esi
+	retl
+	.size	wide_switch, .-wide_switch
+
+	.p2align 4
+	.globl	wide_switch_high_one
+	.type	wide_switch_high_one, @function
+wide_switch_high_one:
+	pushl	%esi
+	calll	.Lwh_pc
+.Lwh_pc:
+	popl	%ecx
+.Lwh_got:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Lwh_got-.Lwh_pc), %ecx
+	movl	8(%esp), %edx
+	movl	12(%esp), %eax
+	addl	$-100, %edx
+	adcl	$-1, %eax
+	movl	$3, %esi
+	cmpl	%edx, %esi
+	movl	$1, %esi
+	sbbl	%eax, %esi
+	jb	.Lwh_default
+	movl	16(%esp), %eax
+	addl	.Lwh_table@GOTOFF(%ecx,%edx,4), %ecx
+wide_switch_high_one_dispatch:
+	jmpl	*%ecx
+wide_switch_high_one_case0:
+	addl	$3, %eax
+	popl	%esi
+	retl
+wide_switch_high_one_case1:
+	shll	$2, %eax
+	popl	%esi
+	retl
+wide_switch_high_one_case2:
+	negl	%eax
+	popl	%esi
+	retl
+wide_switch_high_one_case3:
+	notl	%eax
+	popl	%esi
+	retl
+.Lwh_default:
+	xorl	%eax, %eax
+	popl	%esi
+	retl
+	.size	wide_switch_high_one, .-wide_switch_high_one
 
 	.p2align 4
 	.globl	saved_got_switch
@@ -350,6 +444,14 @@ escaped_got_switch_case3:
 .Loa_table:
 .irp n,0,1,2,3
 	.long	offset_anchor_switch_case\n@GOTOFF
+.endr
+.Lws_table:
+.irp n,0,1,2,3
+	.long	wide_switch_case\n@GOTOFF
+.endr
+.Lwh_table:
+.irp n,0,1,2,3
+	.long	wide_switch_high_one_case\n@GOTOFF
 .endr
 .Lca_table:
 .irp n,0,1,2,3

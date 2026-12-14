@@ -4290,6 +4290,69 @@ alias_done:
     return Finish(Expr);
   };
 
+  // A node whose exact definition is proven to be Opcode, with all of its
+  // Inputs collected.
+  auto provenDefinition = [&](const GuardSyntaxPtr &Node, NdOp Opcode,
+                              size_t Inputs) {
+    return Node && Node->HasDef && Node->InputsComplete &&
+           Node->Def.Opcode == Opcode && Node->Inputs.size() == Inputs &&
+           Node->DefQuery < ProofResults.size() &&
+           Node->DefQuery < ProofQueryComplete.size() &&
+           ProofQueryComplete[Node->DefQuery] && ProofResults[Node->DefQuery];
+  };
+  // Two uses of one value: the same proven definition of the same variable.
+  auto sameProvenValue = [&](const GuardSyntaxPtr &A, const GuardSyntaxPtr &B) {
+    const auto Proven = [&](const GuardSyntaxPtr &Node) {
+      return Node->DefQuery < ProofResults.size() &&
+             Node->DefQuery < ProofQueryComplete.size() &&
+             ProofQueryComplete[Node->DefQuery] && ProofResults[Node->DefQuery];
+    };
+    return A && B && A->HasDef && B->HasDef && A->Value == B->Value &&
+           A->Def == B->Def && Proven(A) && Proven(B);
+  };
+  // The borrow out of `z - a - b` for z zero, as an SBB of a register that
+  // holds zero computes it after a compare left the bit b, is
+  // `carry(a + b) || 0 <u a + b`: clear exactly when a and b are both zero.
+  // GCC and clang check a 64-bit index against a 32-bit bound so on i386,
+  // b comparing the low word and a being the high word. Where the table is
+  // reached only while the borrow is clear, the addend that holds the index
+  // is zero there, whatever the other holds: that addend bounds the index.
+  auto borrowedIndexAddend = [&](GuardSyntaxPtr Node) -> GuardSyntaxPtr {
+    for (uint32_t Copies = 0; provenDefinition(Node, NdOp::COPY, 1); ++Copies) {
+      if (Copies == limits::kMaxJumpTableGuardExpressionDepth)
+        return nullptr;
+      Node = Node->Inputs[0];
+    }
+    if (!provenDefinition(Node, NdOp::BOOL_OR, 2))
+      return nullptr;
+    for (unsigned Side = 0; Side != 2; ++Side) {
+      const GuardSyntaxPtr &Carry = Node->Inputs[Side];
+      const GuardSyntaxPtr &Borrow = Node->Inputs[1 - Side];
+      if (!provenDefinition(Carry, NdOp::INT_CARRY, 2) ||
+          !provenDefinition(Borrow, NdOp::INT_LESS, 2) ||
+          !provenDefinition(Borrow->Inputs[1], NdOp::INT_ADD, 2))
+        continue;
+      // The sum adds the carry's two addends, in either order.
+      const GuardSyntaxPtr &Sum = Borrow->Inputs[1];
+      if (!(sameProvenValue(Carry->Inputs[0], Sum->Inputs[0]) &&
+            sameProvenValue(Carry->Inputs[1], Sum->Inputs[1])) &&
+          !(sameProvenValue(Carry->Inputs[0], Sum->Inputs[1]) &&
+            sameProvenValue(Carry->Inputs[1], Sum->Inputs[0])))
+        continue;
+      const GuardExprPtr Minuend = Materialize(Borrow->Inputs[0], 1);
+      if (!Minuend || Minuend->ContainsIndex)
+        continue;
+      const std::optional<uint64_t> Zero = evaluateGuardExpr(Minuend, 0);
+      if (!Zero || *Zero != 0)
+        continue;
+      for (const GuardSyntaxPtr &Addend : Carry->Inputs)
+        if (const GuardExprPtr Value = Materialize(Addend, 1);
+            Value && Value->ContainsIndex)
+          return Addend;
+    }
+    return nullptr;
+  };
+
   std::vector<std::pair<GuardExprPtr, bool>> IndexGuards;
   if (!consumeGuardBuildWork(GuardRoots.size()))
     return failIncomplete();
@@ -4380,7 +4443,13 @@ alias_done:
     const bool HaveIndexGuard = completeIndexGuard();
     const size_t SyntaxBefore = GuardBuildWork;
     const bool ExhaustedBefore = GuardBuildExhausted;
-    GuardExprPtr Expr = Materialize(Root, /*Depth=*/0);
+    // A borrow the table path requires clear bounds the index by the addend
+    // that holds it (borrowedIndexAddend).
+    GuardSyntaxPtr Guard = Root;
+    if (!TableCondition)
+      if (GuardSyntaxPtr Addend = borrowedIndexAddend(Root))
+        Guard = std::move(Addend);
+    GuardExprPtr Expr = Materialize(Guard, /*Depth=*/0);
     if (HaveIndexGuard && Root && !Root->ContainsStructuralIndex &&
         (!Expr || !Expr->ContainsIndex)) {
       GuardBuildWork = SyntaxBefore;
@@ -4394,7 +4463,7 @@ alias_done:
         !completeIndexGuard()) {
       GuardBuildExhausted = false;
       GuardBuildWork = limits::kMaxJumpTableEvidenceWork;
-      Expr = Materialize(Root, /*Depth=*/0);
+      Expr = Materialize(Guard, /*Depth=*/0);
     }
     if (GuardBuildExhausted) {
       if (abandonUnrelatedGuard(Root)) {
