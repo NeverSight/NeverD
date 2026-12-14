@@ -14,10 +14,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT / "signatures/scripts"), str(ROOT / "pluginsdk/python")]
 from build_mapped_kernel import verify_matches
-from build_vmlinux import digest, load, reason, sha
+from build_vmlinux import ImageCheck, digest, load, reason, sha
 from check_vmlinux_matches import score
 from mapped_alternatives import AlternativeTable
-from mapped_branches import branch_target
+from mapped_branches import branch_counts, branch_target, check_body
+from mapped_references import ReferenceIndex
 from neverd_plugin.ffi import HostAPI
 
 
@@ -30,11 +31,56 @@ def paired_table(receipt, data, section, base):
     return AlternativeTable.from_image(data, (start, end))
 
 
-def check_branches(sites, receipt, data, code, *, table=None):
+def paired_references(proof, data, address, size, references):
+    """Reconstruct both instruction streams. The paired ELF owns target data and slots."""
+    if not references or not proof.get("references"):
+        return False
+    index, base = references
+    donor = bytearray(data[address:address + size])
+    for pos, word in proof.get("changes", []):
+        if not (0 <= pos <= size - 4 and pos % 4 == 0 and 0 <= word < 1 << 32):
+            return False
+        struct.pack_into("<I", donor, pos, word)
+    if sha(donor) != proof["donor_body_sha256"]:
+        return False
+
+    def paired_operand(src, dst, width):
+        item = index.locate(base + dst, width)
+        if not item:
+            return None
+        identity, raw = item
+        if "object" in identity:
+            start = dst - identity["field"]
+            if start < 0 or not data.startswith(raw, start):
+                return None
+            identity["sha256"] = sha(raw)
+            if (src, dst) in linked:
+                links = index.links(base + start, raw)
+                if not links:
+                    return None
+                identity["links"] = links
+        return identity
+
+    linked = {(int(r["donor_va"], 16), int(r["image_offset"], 16))
+              for r in proof["references"] if "links" in r}
+    entries = {}
+    for edge in proof["edges"]:
+        callee = {k: v for k, v in edge.items() if k.startswith("callee")}
+        entries[int(edge["donor_va"], 16)] = int(edge["image_offset"], 16), callee
+    rebuilt = check_body(donor, int(proof["donor_va"], 16), ImageCheck(data, {}, {}),
+                         address, entries, paired_operand)
+    return rebuilt == {k: v for k, v in proof.items() if k != "alternatives"}
+
+
+def check_branches(sites, receipt, data, code, *, table=None, references=None):
     """Recompute all external B/BL edges, including unchanged displacements."""
     linked = {a: s for a, s in sites.items() if "branch_proof" in s}
     if len(linked) != receipt.get("branch_check", {"sites": 0})["sites"]:
         raise ValueError("inconsistent branch site count")
+    count = sum("references" in s["branch_proof"] for s in linked.values())
+    if (count != receipt.get("reference_check", {"sites": 0})["sites"] or
+            ("reference_check" in receipt) != ("reference_map_sha256" in receipt)):
+        raise ValueError("inconsistent reference site count")
     if not linked:
         return
 
@@ -53,8 +99,12 @@ def check_branches(sites, receipt, data, code, *, table=None):
                 expected.append((pc - address, dest))
         proof = site["branch_proof"]
         edges = proof["edges"]
-        if (not 0 < proof["changed_words"] <= len(expected) or
-                [(e["offset"], int(e["image_offset"], 16)) for e in edges] != expected):
+        if "references" in proof or "changes" in proof:
+            if not paired_references(proof, data, address, size, references):
+                raise ValueError(f"unverified reference at {address:#x}")
+        elif not 0 < proof["changed_words"] <= len(expected):
+            raise ValueError(f"unsupported external branch at {address:#x}")
+        if [(e["offset"], int(e["image_offset"], 16)) for e in edges] != expected:
             raise ValueError(f"unsupported external branch at {address:#x}")
         for (_, dest), edge in zip(expected, edges):
             extents = entries.get(dest, {})
@@ -95,7 +145,7 @@ def check_branch_ends(sites, symbols, base, image_size):
             raise ValueError(f"unverified branch end at {address:#x}")
 
 
-def checked_sites(path, receipt, data, functions, *, code, table=None):
+def checked_sites(path, receipt, data, functions, *, code, table=None, references=None):
     """An external text map alone cannot authorize a function entry or length."""
     sites, donors = {}, set(receipt["donors"])
     with path.open(encoding="utf-8") as lines:
@@ -111,7 +161,7 @@ def checked_sites(path, receipt, data, functions, *, code, table=None):
             sites[address] = row
     if not sites or len(sites) != receipt["corroborated_sites"]:
         raise ValueError("incomplete site list")
-    check_branches(sites, receipt, data, code, table=table)
+    check_branches(sites, receipt, data, code, table=table, references=references)
     return sites
 
 
@@ -160,7 +210,8 @@ def audit(image, vmlinux, profile, sdk):
         copy.write_bytes(data)
         pat.write_bytes(patterns)
         linked = "branch_check" in receipt
-        target = load("target", vmlinux, copy, arm64_code=linked)
+        has_refs = "reference_check" in receipt
+        target = load("target", vmlinux, copy, arm64_code=linked, arm64_objects=has_refs)
         if not target.metadata["build_id"]:
             raise ValueError("paired replay requires a matching GNU build ID")
         base = next(s.address for s in target.sections.values() if s.name == ".head.text")
@@ -175,15 +226,19 @@ def audit(image, vmlinux, profile, sdk):
             if linked and section.is_code(offset, size):
                 code[key] = names
         table = paired_table(receipt, data, target.alternatives, base)
+        references = (ReferenceIndex.from_source(target), base) if has_refs else None
         sites = checked_sites(profile / "sites.jsonl", receipt, data, functions,
-                              code=code, table=table)
+                              code=code, table=table, references=references)
         symbols = subprocess.check_output(["llvm-nm", "--defined-only", "--no-sort", "-S",
                                            vmlinux.resolve()], text=True).splitlines()
-        if table is not None:
+        if table is not None or has_refs:
             check_branch_ends(sites, symbols, base, len(data))
         api = HostAPI(ctypes.CDLL(str(sdk.resolve(strict=True))))
         original = replay(api, copy, pat, ())
-        missing = sites.keys() - verify_matches(original, sites).keys()
+        seen = verify_matches(original, sites)
+        if has_refs and branch_counts(sites, seen, sites, references=True) != receipt["reference_check"]:
+            raise ValueError("inconsistent reference replay")
+        missing = sites.keys() - seen.keys()
         assisted = replay(api, copy, pat, sorted(missing)) if missing else original
         added = verify_replay(original, assisted, sites)
 

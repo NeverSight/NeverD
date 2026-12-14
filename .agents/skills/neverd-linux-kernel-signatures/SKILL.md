@@ -62,8 +62,9 @@ First record that byte-identical baseline. To test direct branch changes,
 repeat the command with the **same** donors, `--verify-branches` and a
 new output directory. Require every old address, alias, length and
 automatic name to survive. For each additional site inspect `branch_proof`:
-only B/BL displacements may change. Even unchanged external B/BLs must
-land on corresponding unique named starts. Check donor code mappings,
+with this switch alone, only B/BL displacements may change. Even
+unchanged external B/BLs must land on corresponding unique named starts.
+Check donor code mappings,
 a real label at the donor end, and no other copy of the target bytes.
 Never use the flag to infer data references or a target function size.
 
@@ -81,10 +82,25 @@ for which evidence exists. Replay exactly those settings in the gap audit.
   bounds. Check matching records in the donor ELF and Image, identical
   original and replacement bytes, and exact coverage of the gap to the
   next label. Do not include the replacement bytes in the function.
+- `--reference-map "$data_vas"`: use only a complete, independently
+  recovered data map of **this** Image. First line: linked hex VA of
+  `_text`, then `T _text`. Follow with every in-file `R/r/D/d/V/v` label
+  as `HEX_VA KIND NAME`, no `0x`, once per address and spelling. Keep
+  aliases and interior labels. These are **VAs**, unlike the text offsets.
+  Check page alignment and the actual `linux_banner` before running.
+  Never use an export list or a donor map. Compare both halves of each
+  ADRP + self-consuming ADD/load, even if just one changed. Require the
+  same named object and field. Check its whole contents or all named
+  address slots up to the donor-sized end. Reject all-zero objects:
+  a next label can hide zero padding and a different underlying size.
+  For a CFI slot check the BTI and actual branch destination; never infer a
+  function size from that slot. Unproved data, aliases or registers veto
+  the reference, not just the one word.
 
-Record alias edges and replacement records separately: both can occur
+Record alias edges, replacements and address pairs separately: all can occur
 at the same address. Change one setting at a time when attributing gains.
-For a run with both checks, pass the same arguments to both commands:
+For a run with all checks, pass the same arguments to both commands.
+Drop each optional check lacking its required evidence:
 
 ```sh
 (
@@ -92,7 +108,8 @@ For a run with both checks, pass the same arguments to both commands:
   skill=.agents/skills/neverd-linux-kernel-signatures
   # Repeat --source for all donors, including the baseline donors.
   set -- "$image" "$map" --source "$donor" --run "$cli" --verify-branches \
-    --verify-callee-aliases --alternatives "$start_hex" "$end_hex"
+    --verify-callee-aliases --alternatives "$start_hex" "$end_hex" \
+    --reference-map "$data_vas"
   python3 -B signatures/scripts/build_mapped_kernel.py "$@" --output "$work/extended"
   python3 -B "$skill/scripts/mapped_gaps.py" "$@" --catalog "$catalog" \
     --output "$work/extended.jsonl" > "$work/extended-summary.json"
@@ -129,8 +146,11 @@ that the Image, map, donor and PAT hashes agree with the receipt.
 `branch_words` counts changed words for an additional site, including
 one not returned by the CLI. The summary's `branch_check` counts only
 sites inside the selected catalog; the receipt covers the entire map.
-Optional `alias_edges` and `replacement_records` are counts within one
-site, not extra function hits. Reconcile `matched` plus all missed categories to the denominator. The
+Optional `alias_edges`, `replacement_records` and `reference_pairs` count
+evidence within one site, not extra hits. With a reference map, compare
+`reference_map_sha256` and the catalog subset of `reference_check` too.
+`branch_words` then counts all changed words, not just branches. Reconcile
+`matched` plus all missed categories to the denominator. The
 temporary PAT is discarded. Keep the per-offset JSONL local.
 
 | Observation | Next check |
@@ -183,8 +203,9 @@ For branch-checked sites it also decodes the target's complete external
 B/BL list and checks destinations and spellings against mapped function
 entries in the target ELF before replay. It rechecks alias extents,
 spellings and hashes, and the recorded table range, bytes and replacement
-layout against the target ELF. With table bounds, every branch site must
-end (including any proved storage) at the next text label in llvm-nm.
+layout against the target ELF. With table bounds or a reference map,
+every branch site must end (including any proved storage) at the next
+text label in llvm-nm.
 This verifies the target side; retain the donor ELFs to reproduce the
 projection.
 It checks the replay against the profile, ELF and llvm-nm. Any missing
@@ -192,6 +213,11 @@ site, unsupported spelling, size conflict or changed automatic name fails
 the run. Report `default_addresses` and the count of `paired_only_offsets`
 separately. Never attribute this gain to the public pack or a raw Image
 without that ELF. Keep the report private.
+
+For profiles with `reference_check`, the paired audit reconstructs the
+donor instruction stream from recorded changes and checks its hash,
+then replays the pairs against the paired ELF's own objects, code and
+slots before allowing entry hints.
 
 ## When changing the public library
 

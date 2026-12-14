@@ -30,6 +30,47 @@ class PairedEntriesTests(unittest.TestCase):
             return checked_sites(path, self.receipt, self.data, self.names,
                                  code=self.names if code is None else code)
 
+    def test_reference_replay_reconstructs_and_rechecks_both_instruction_words(self):
+        from copy import deepcopy
+        from build_vmlinux import Section, Source
+        from mapped_references import ReferenceIndex
+
+        old = struct.pack("<II", 0xb0000008, 0x91040108) + self.data[:16]
+        new = struct.pack("<II", 0xd0000008, 0x91080108) + self.data[:16]
+        data = new.ljust(0x2200, b"\0") + self.data
+        source = Source("t", "arm/64", {}, {}, (0, 0), {},
+                        objects=({2: Section(".data", 0x102200, self.data)},
+                                 [(2, 0, 16, "item"), (2, 16, 16, "next")]))
+        paired = ReferenceIndex.from_source(source), 0x100000
+        ref = {"page": 0, "low": 4, "donor_va": "0x2100", "image_offset": "0x2200",
+               "object": "item", "field": 0, "size": 16, "sha256": sha(self.data[:16])}
+        proof = {"edges": [], "changed_words": 2, "donor_body_sha256": sha(old),
+                 "changes": [[0, 0xb0000008], [4, 0x91040108]], "donor_va": "0x1000",
+                 "references": [ref]}
+        receipt = {"branch_check": {"sites": 1}, "reference_check": {"sites": 1},
+                   "reference_map_sha256": "a" * 64}
+
+        def check(p, evidence=paired):
+            site = {0: {"donor_size": 24, "branch_proof": p}}
+            check_branches(site, receipt, data, {(0, 24): {"x"}}, references=evidence)
+
+        check(proof)
+        with self.assertRaisesRegex(ValueError, "reference"):
+            check(proof, None)
+        for change in ({"object": "other"}, {"size": 8}, {"field": 4}, {"sha256": "wrong"},
+                       {"image_offset": "0x2208"}, {"donor_va": "0x2108"}, {"low": 0},
+                       {"links": None}, {"links": []}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "reference"):
+                check(proof | {"references": [ref | change]})
+        for bad in ({"changes": []}, {"references": []}, {"donor_body_sha256": "bad"},
+                    {"changed_words": 1}, {"changes": [[1, 0], [4, 1]]}):
+            with self.assertRaisesRegex(ValueError, "reference"):
+                check(proof | bad)
+        changed = deepcopy(proof)
+        changed["changes"][1][1] ^= 1
+        with self.assertRaisesRegex(ValueError, "reference"):
+            check(changed)
+
     def test_receipt_binds_image_and_pat_before_any_sdk_use(self):
         with tempfile.TemporaryDirectory() as root:
             profile = Path(root)

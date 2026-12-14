@@ -17,6 +17,37 @@ def donor(body, *names):
 
 
 class GapTests(unittest.TestCase):
+    def test_reference_settings_are_bound_to_the_map_and_catalog(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image, offsets, refs = root / "Image", root / "text", root / "data"
+            body = struct.pack("<II", 0xd0000008, 0x91080108) + A[:16]
+            head = bytes(56) + b"ARM\x64" + bytes(4)
+            image.write_bytes((head + body + b"Linux version 5\0").ljust(0x2200, b"\0") + B)
+            offsets.write_text("0 T _text\n40 t caller\n58 t end\n")
+            refs.write_text("100000 T _text\n100058 R linux_banner\n102200 D item\n102210 d next\n")
+            source = donor(struct.pack("<II", 0xb0000008, 0x91040108) + A[:16], "caller")
+            source.sections[1].code_ranges = ((0, 24),)
+            source.objects = ({2: Section(".data", 0x2100, B)},
+                              [(2, 0, 16, "item"), (2, 16, 16, "next")])
+            reply = [{"addr": "0x40", "name": "caller", "func_len": 24, "auto_name": ""}]
+            with patch("mapped_gaps.load", return_value=source), \
+                    patch("mapped_gaps.subprocess.check_output", return_value=json.dumps(reply)):
+                args = image, offsets, ["donor"], "neverd"
+                with self.assertRaisesRegex(ValueError, "requires --verify-branches"):
+                    audit(*args, None, reference_map=refs)
+                rows, summary = audit(*args, None, verify_branches=True, reference_map=refs)
+                self.assertEqual(summary["reference_map_sha256"], sha(refs.read_bytes()))
+                self.assertEqual(summary["reference_check"]["matched_addresses"], 1)
+                self.assertEqual((rows[1]["reference_pairs"], rows[1]["branch_words"]), (1, 2))
+                catalog = root / "catalog"
+                catalog.write_text("0\n")
+                rows, summary = audit(*args, catalog, verify_branches=True, reference_map=refs)
+                self.assertNotIn("reference_pairs", rows[0])
+                self.assertEqual(summary["reference_check"]["sites"], 0)
+
     def test_exclusions_mismatch_and_absence_are_different(self):
         image = ImageCheck(A + B + A, {0: {"x"}, 32: {"f"}, 64: {"g"}}, {})
         _, sites, reasons = explain(image, [donor(A, "f"), donor(A[:8], "g")])
