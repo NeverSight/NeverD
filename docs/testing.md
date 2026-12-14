@@ -26744,6 +26744,14 @@ compares complete SDK/CLI reports and guarded memory across O0/O2 callers,
 large finite counts, recovery at an exact IPv6 peer, exhausted inputs and
 failed-description reuse.
 
+With `NeverDAndroidFixtures` and `neverd-process-probe` built, run
+`python3 scripts/test_android_connect_replay.py --build build-release`.
+This offline check extends the [counted TCP input](linux-network-contracts.md#counted-tcp-failures)
+one peer at a time. It checks the complete native and raw call prefixes and
+guarded guest results, including a negative control that moves the failure
+run by omitting `after_connections`. Select `--backend hvf` on Apple Silicon
+to repeat the check with the signed native probe.
+
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,
 missing and null settings, signed integer defaults, mutable application fields,
