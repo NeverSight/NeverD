@@ -259,6 +259,9 @@ struct ExploredFunction {
   struct Gap {
     std::string Reason;
     llvm::SmallVector<uint64_t, 2> Writes;
+    /// An unplaced floating instruction has its original bytes here and
+    /// may observe or change memory in addition to the named registers.
+    bool OpaqueFloating = false;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
   /// Proven runtime exits with a source worth recording at the transfer.
@@ -315,6 +318,8 @@ struct ExploredFunction {
   std::string Refusal;
   /// The original failure when the listing stops at a shared continuation.
   std::string SharedFailure;
+  /// Listing only. No x87 value or depth is inferred after this failure.
+  std::string FloatingFailure;
   /// An instruction whose stack inputs or continuation could not be
   /// established. A partial listing can stop before it on a separate arm.
   va_t UnprovedStackAt = InvalidVA;
@@ -365,6 +370,7 @@ struct ExploredFunction {
     Intrinsics = false;
     Refusal.clear();
     SharedFailure.clear();
+    FloatingFailure.clear();
     UnprovedStackAt = InvalidVA;
     Assembly.reset();
     Unread = InvalidVA;

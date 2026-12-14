@@ -38,6 +38,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -209,6 +210,86 @@ va_t callSlot(llvm::ArrayRef<WalkOp> Ops) {
 
 } // namespace
 
+/// A failure to place TOP does not erase the integer instructions around it.
+/// Keep the entire affected register bank opaque. Retaining only the first
+/// bad operation could make a later instruction read a stale physical slot.
+bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
+                                   const BinaryImage &Image,
+                                   const RegisterModel &Registers,
+                                   const CallFacts &Facts) {
+  bool HasIntegerWork = false, HasCall = false, HasFloatingStore = false;
+  for (ExploredInstruction &Insn : Function.Instructions) {
+    if (Insn.Calls || Insn.LeavesFunction || Insn.FallsIntoEntry) {
+      HasCall |= Insn.Calls;
+      if (((Insn.Calls || Insn.LeavesFunction) && Insn.Target != InvalidVA &&
+           Facts.StackInputs.contains(Insn.Target)) ||
+          (Insn.FallsIntoEntry &&
+           Facts.StackInputs.contains(Insn.Address + Insn.Size)))
+        Function.MissingStackInputs.insert(Insn.Address);
+    }
+    if (Insn.Gap)
+      continue;
+    const auto Ops = Function.Ops[Insn];
+    const auto NamesStack = [](const WalkOp &Op) {
+      if (stackRegister(Op.Output) >= 0)
+        return true;
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (stackRegister(Op.Inputs[I]) >= 0)
+          return true;
+      return false;
+    };
+    if (Insn.StackIn == Insn.StackOut && !llvm::any_of(Ops, NamesStack) &&
+        !(Insn.Intrinsic && stackUse(Function, Insn).Empties)) {
+      // A bare transfer of an unplaced floating argument is not an
+      // independent integer computation.
+      HasIntegerWork |= !Insn.Calls && Insn.Leaves == Transfer::None &&
+                        llvm::any_of(Ops, [](const WalkOp &Op) {
+                          return Op.Output.isReg() || Op.Opcode == NdOp::STORE;
+                        });
+      continue;
+    }
+    if (!Insn.Size || Insn.Template || Insn.Calls ||
+        Insn.Leaves != Transfer::None || Insn.FallsIntoEntry)
+      return false;
+    const auto Bytes = readImmutableCodeBytes(Image, Insn.Address, Insn.Size);
+    if (!Bytes)
+      return false;
+    auto &Gap = Function.Gaps[Insn.Address];
+    Gap.OpaqueFloating = true;
+    Gap.Reason = "__asm__(\".byte ";
+    for (unsigned I = 0; I < Insn.Size; ++I) {
+      if (I)
+        Gap.Reason += ", ";
+      Gap.Reason += hex((*Bytes)[I]);
+    }
+    Gap.Reason += "\");";
+    for (const WalkOp &Op : Ops) {
+      HasFloatingStore |= Op.Opcode == NdOp::STORE;
+      const NdVar &Out = Op.Output;
+      if (!Out.isReg() || stackRegister(Out) >= 0)
+        continue;
+      // A status transfer can write part of an integer register. Lose
+      // every cell it touches, including individual condition flags.
+      for (unsigned I = 0; I < Out.Size; ++I) {
+        uint32_t Cell;
+        unsigned Within;
+        if (!Registers.locate(Out.Offset + I, Cell, Within) ||
+            Cell == Registers.StackPointer)
+          return false;
+        const auto Offset = Registers.cellOffset(Cell);
+        if (!llvm::is_contained(Gap.Writes, Offset))
+          Gap.Writes.push_back(Offset);
+      }
+    }
+    Insn.Gap = true;
+    Insn.Intrinsic = false;
+    Insn.Count = 0;
+  }
+  // A call followed by an opaque floating store still has two visible
+  // effects. A transfer on its own has no independently readable body.
+  return HasIntegerWork || (HasCall && HasFloatingStore);
+}
+
 std::string neverd::fast::x87StackName(unsigned Slot) {
   return "st" + std::to_string((EmptyTop - 1 - static_cast<int>(Slot)) &
                                (StackRegisters - 1));
@@ -267,23 +348,32 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
   // the same input. Check the entire walk at that depth before publishing.
   if (CanTakeInput && Graph.Entry != NoBlock) {
     const Block &Entry = Graph.Blocks[Graph.Entry];
+    int Local = 0;
     for (uint32_t I = Entry.First; I < Entry.First + Entry.Count; ++I) {
       const auto &Insn = Function.Instructions[I];
       if (Insn.Gap)
         break;
       if (Insn.Calls || Insn.LeavesFunction || Insn.FallsIntoEntry) {
-        TakesInput =
-            Consumes(Insn) && (Insn.Leaves != Transfer::ConditionalJump ||
-                               (Insn.LeavesFunction && Insn.FallsIntoEntry));
+        TakesInput = !Local && Consumes(Insn) &&
+                     (Insn.Leaves != Transfer::ConditionalJump ||
+                      (Insn.LeavesFunction && Insn.FallsIntoEntry));
         break;
       }
       const StackUse Use = stackUse(Function, Insn);
       if (Use.Partial || Use.Empties)
         break;
-      if (Use.Deepest >= 0 || Use.Pops) {
-        TakesInput = Use.Deepest == 0;
+      // Local pushes cover the incoming top. The first read just
+      // below them can still prove a single input. Check all paths
+      // with that extra value before publishing it to callers.
+      if (Use.Deepest >= Local || Use.Pops > Local) {
+        TakesInput = Use.Deepest == Local;
         break;
       }
+      Local -= Use.Pops;
+      // Once the local stack empties, a later transfer cannot prove
+      // an incoming value was forwarded across that pop.
+      if ((Use.Pops > 0 && !Local) || Local >= StackRegisters)
+        break;
     }
   }
   // The values the stack holds where each block starts, or -1 where no

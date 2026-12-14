@@ -1463,6 +1463,22 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
   }
 }
 
+bool FunctionBody::hasIndependentEffect(const ValueGraph &Values) const {
+  return llvm::any_of(Statements, [&](const Statement &S) {
+    if (S.Kind != StatementKind::Store)
+      return S.Kind == StatementKind::Call;
+    if (S.Space || !Values.isStackRelative(S.A))
+      return true;
+    // Preserve explicitly prepared data on the stack. Saving an incoming
+    // register or moving a return address is not such a computation.
+    const ValueNode &Stored = Values.node(S.B);
+    return Stored.Kind == ValueKind::Constant ||
+           Stored.Kind == ValueKind::Operation ||
+           (Stored.Kind == ValueKind::Load &&
+            !Values.isStackRelative(Stored.A));
+  });
+}
+
 // The listing may encounter a shared epilogue with a different incoming
 // frame. Stop that path at the actual near RET. Never turn it into a C
 // return or use it to infer a cleanup. A fragment can also unwind its
@@ -1486,9 +1502,15 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
     return Frame.Kind == ValueKind::Entry && Frame.B == Graph->Entry &&
            Frame.A == Registers.FramePointer;
   };
-  if (Insn.Address >= Function->Entry && !Function->OverlappingStreams &&
-      !UsesIncomingFrame() && !Body->UnverifiedReturn &&
-      !llvm::any_of(Graph->Order, [&](uint32_t Id) {
+  // ESP above the incoming address has already passed it. Below
+  // it, keep an independent call or store, never just frame setup.
+  // Neither case applies to an unknown call cleanup.
+  const bool KeepDisplaced =
+      !Body->UnverifiedReturn && Values.isStack(Top) &&
+      (Values.stackOffset(Top) > 0 || Body->hasIndependentEffect(Values));
+  if (!KeepDisplaced && Insn.Address >= Function->Entry &&
+      !Function->OverlappingStreams && !UsesIncomingFrame() &&
+      !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
         const Block &B = Graph->Blocks[Id];
         const auto &Last = Function->Instructions[B.First + B.Count - 1];
         return Last.Leaves == Transfer::ConditionalJump || B.CaseCount;
@@ -1515,7 +1537,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       Body->Statements[Id].Jump = JumpKind::Runtime;
       return true;
     }
-    for (uint64_t Offset : Function->Gaps.find(Insn.Address)->second.Writes) {
+    const auto &Gap = Function->Gaps.find(Insn.Address)->second;
+    if (Gap.OpaqueFloating) {
+      Body->OpaqueFloating = true;
+      Body->Statements[Id].ChangesMemory = true;
+      memoryChanged(false);
+    }
+    for (uint64_t Offset : Gap.Writes) {
       uint32_t Cell;
       unsigned Within;
       if (!Registers.locate(Offset, Cell, Within) || Within)
@@ -2551,7 +2579,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   DroppedCells = 0;
   NothingLeft = false;
   FailedReturn = ReturnStackFailure::None;
-  UnbalancedCallAt = InvalidVA;
+  UnbalancedCallAt = ConflictAt = InvalidVA;
   AllowSymbolicStack = Listing;
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
@@ -2670,6 +2698,12 @@ bool BlockEvaluator::solveStackEffects(bool &Found) {
   // What each call took off, by number; negative while not known.
   std::vector<int64_t> Took(Calls.size() + 1, -1);
   const auto Contradicts = [&](const StackEquation &E) {
+    // A listing may stop before the first implicated call if another
+    // path is independent. Never reuse a value from a rejected equation.
+    if (AllowSymbolicStack && !E.Terms.empty()) {
+      const auto First = std::min_element(E.Terms.begin(), E.Terms.end());
+      ConflictAt = Calls[First->first - 1].At;
+    }
     std::string Where;
     for (const auto &Term : E.Terms)
       Where += (Where.empty() ? "" : ", ") + hex(Calls[Term.first - 1].At);

@@ -466,7 +466,8 @@ public:
   void finishWalk() { Function.Ops.clear(); }
   bool needsPartialListingNote() const {
     return Body.UnverifiedReturn || !Function.Gaps.empty() ||
-           !Body.Unknowns.empty() || !Function.MissingStackInputs.empty();
+           !Function.FloatingFailure.empty() || !Body.Unknowns.empty() ||
+           !Function.MissingStackInputs.empty();
   }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
@@ -474,7 +475,11 @@ public:
 
 private:
   bool readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
-                const Refused *Known);
+                const Refused *Known,
+                const std::string *FloatingFailure = nullptr);
+  bool readIndependentArm(va_t Entry, const CallFacts &Facts,
+                          const Refused *Known);
+  bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;
@@ -532,28 +537,53 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   Explorer.setListing(Use == Purpose::Listing);
   if (readBody(Entry, Facts, Use, Known))
     return true;
-  // A single listing-only retry can cut off foreign code, or stop
-  // before a stack failure on a separate arm. Rebuild the graph from
-  // the entry so unreachable instructions cannot become navigation marks.
   if (Use != Purpose::Listing || Function.Refusal.empty() || Function.Assembly)
     return false;
+  const bool Floating = FailedFloating;
+  if (readIndependentArm(Entry, Facts, Known))
+    return true;
+  if (!Floating || Image.Arch != Arch::X86 ||
+      Image.Format != BinaryFormat::COFF)
+    return false;
+  // No independent exit survived. Retry just this listing with the
+  // floating bank opaque, keeping the original reason on either outcome.
+  auto Why = std::move(Function.Refusal);
+  Explorer.setListing(true);
+  if (readBody(Entry, Facts, Use, Known, &Why))
+    return true;
+  Function.Refusal = std::move(Why);
+  return false;
+}
+
+bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
+                                const Refused *Known) {
+  // Cut off foreign code or stop before a stack failure on a separate arm.
+  // Rebuild from the entry so unreachable instructions cannot become marks.
   const bool Shared = Explorer.reachedSharedCode();
   const va_t Before = Shared ? InvalidVA : Function.UnprovedStackAt;
+  bool BlockedCall = false;
   if (!Shared) {
     if (Before == InvalidVA || Image.Arch != Arch::X86 ||
         Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
       return false;
     const Block &Start = Graph.Blocks[Graph.Entry];
     const uint32_t Index = Function.indexOf(Before);
-    if (Index == UINT32_MAX ||
-        (Index >= Start.First && Index - Start.First < Start.Count))
+    if (Index == UINT32_MAX || Before == Entry)
+      return false;
+    // A known displacement leaves no proven continuation. Conflicting
+    // equations instead require an independent way out on another arm.
+    BlockedCall = !FailedFloating && Evaluator.hasUnbalancedCallee();
+    if (!BlockedCall && Index >= Start.First &&
+        Index - Start.First < Start.Count)
       return false;
   }
   auto Why = std::move(Function.Refusal);
   Explorer.setListing(true, Shared, Before);
-  // A diagnostic alone is not a recovered arm. Require another exit
-  // in the rebuilt body, not just a branch into the omitted instruction.
-  const auto HasIndependentExit = [&] {
+  // A branch into the diagnostic or a bare prologue gives no useful
+  // listing. A prior call or external store survives a blocked call.
+  const auto HasIndependentWork = [&] {
+    if (BlockedCall && Body.hasIndependentEffect(Values))
+      return true;
     return llvm::any_of(Body.Statements, [](const Statement &S) {
       return S.Kind == StatementKind::Return ||
              S.Kind == StatementKind::TailCall ||
@@ -562,8 +592,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
              S.Kind == StatementKind::ComputedJump;
     });
   };
-  if (!readBody(Entry, Facts, Use, Known) ||
-      (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentExit()))) {
+  if (!readBody(Entry, Facts, Purpose::Listing, Known) ||
+      (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentWork()))) {
     Function.Refusal = std::move(Why);
     return false;
   }
@@ -575,7 +605,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
 }
 
 bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
-                      const Refused *Known) {
+                      const Refused *Known,
+                      const std::string *FloatingFailure) {
+  FailedFloating = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
   // Code that only gives its caller the address it was called from, in a
@@ -611,10 +643,19 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
     // them, as they are read; and what it holds where the function leaves,
     // which its calls change even where nothing else of it uses the stack.
     if (Registers.RebaseStack) {
-      if (!Registers.RebaseStack(
-              Function, Graph, &Facts, Registers.hasStackInputSlot(),
-              Use == Purpose::Listing, ReturnsOnStack, Function.Refusal))
+      if (FloatingFailure) {
+        Function.FloatingFailure = *FloatingFailure;
+        if (!listUnplacedX87(Function, Image, Registers, Facts)) {
+          Function.Refusal = *FloatingFailure;
+          break;
+        }
+      } else if (!Registers.RebaseStack(Function, Graph, &Facts,
+                                        Registers.hasStackInputSlot(),
+                                        Use == Purpose::Listing, ReturnsOnStack,
+                                        Function.Refusal)) {
+        FailedFloating = true;
         break;
+      }
       Flow.setStackResult(Registers.StackResultsReturned
                               ? static_cast<int8_t>(ReturnsOnStack)
                               : -1);
@@ -629,7 +670,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
                             Use == Purpose::Listing)) {
       FailedReturn = Evaluator.returnStackFailure();
-      Function.UnprovedStackAt = Evaluator.unbalancedCallAt();
+      Function.UnprovedStackAt = Evaluator.unprovedCallAt();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {

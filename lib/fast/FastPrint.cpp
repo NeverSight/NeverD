@@ -2449,12 +2449,19 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     indent();
     followingTransfer(S);
     break;
-  case StatementKind::Gap:
+  case StatementKind::Gap: {
     indent();
-    Out->append("// Skipped ");
-    Out->append(Function->Gaps.find(S.Address)->second.Reason);
-    Out->append(". Written registers are unknown.\n");
+    const auto &Gap = Function->Gaps.find(S.Address)->second;
+    if (Gap.OpaqueFloating) {
+      Out->append(Gap.Reason);
+      Out->append(" // x87/MMX state and memory effects unknown.\n");
+    } else {
+      Out->append("// Skipped ");
+      Out->append(Gap.Reason);
+      Out->append(". Written registers are unknown.\n");
+    }
     break;
+  }
   case StatementKind::Stop:
     indent();
     Out->append("// execution stops here\n");
@@ -4692,7 +4699,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   if (F.OverlappingEntry)
     Text.append("    // Another listed entry starts inside a store immediate. "
                 "Both instruction streams are shown separately.\n");
-  if (Body->UnverifiedReturn || !F.Gaps.empty())
+  if (!F.FloatingFailure.empty()) {
+    Text.append("    // Partial listing. Floating stack not modeled because ");
+    Text.append(F.FloatingFailure);
+    Text.append(".\n");
+  } else if (Body->UnverifiedReturn || !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
   if (Unprototyped)

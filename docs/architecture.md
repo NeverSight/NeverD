@@ -16722,6 +16722,14 @@ it answers as the ordinary scan of every relocation does:
 | Text | `FastPrint` | Nested statements and expressions. |
 | Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
 
+For a whole-image read, the driver merges the sorted entries and unwind
+ranges once when the ranges are valid and disjoint. The resulting table
+includes entries inside a frame and gaps between frames. A tie, overlap
+or malformed range discards the table. Bounded reads and the fallback
+use the loader's exact entry and containing-range queries. Workers share
+the table for that read only. Each worker keeps its own liveness results
+keyed by immutable lift and outgoing flags, including single operations.
+
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
 file cut into cells as wide as its registers, four bytes on 32-bit x86,
@@ -16814,20 +16822,27 @@ call of an import the catalog says does, of a function whose own reading
 leaves the stack holding one, or of a stub of an import the image defines
 that does; and a call nothing says that of, where an instruction that
 follows it on some path before the next call reads or pops more than the
-empty stack holds. A function is left out where paths meet with the stack
-holding different counts, where an instruction reads a register the stack
-does not hold, pops more than it holds or pushes a ninth value, where a call
-is made with values on the stack, and where the function leaves with more
-than one value or with different counts; so is one that uses the MMX
-registers, which name x87's registers themselves. Where the function leaves
-with a value on the stack that value is its floating result, and its
-integer one is not; where it leaves the stack empty it returns no floating
-value, and the flow takes this over its guess from what an instruction wrote
-last. The text names the registers `st0`, `st1` and on by the order values
-are pushed on the empty stack, and every value of ten bytes, an
-intrinsic's operand or result among them, is a long double. A 64-bit
+empty stack holds. Strict analysis rejects paths that meet with the stack
+holding different counts, underflow, overflow, unproved values at a call,
+inconsistent exits and MMX aliases. An entry can read one incoming value
+beneath its local pushes. The first read must reach exactly that slot and
+all paths must validate at that depth before callers can use the fact.
+A single value left on the stack is the floating result. An empty stack
+rules out a floating result. The flow gives this evidence priority over
+the last register write. The text names the registers `st0`, `st1` and so
+on in push order. Every ten-byte value is a long double, including the
+operands and results of intrinsics. A 64-bit
 function that returns a long double on the stack is left out: its text
 returns what the convention returns a double in.
+
+A 32-bit PE listing can stop before a floating stack failure on a separate
+arm. If no independent exit survives, it can keep integer work around
+unplaced x87 or MMX instructions. It labels the failure and shows the
+original bytes of the affected operations. It discards the entire bank's
+values, invalidates other written register cells, clears saved frame
+values and keeps potentially observed stores. Calls cannot receive an
+argument from a stale floating register. A bare transfer cannot justify
+this recovery. These listings supply no new callee facts.
 
 32-bit ARM asks more of the walk, and its model says so. The image has ARM
 and Thumb code and says which an address is in, so each path of a walk starts
@@ -17090,7 +17105,12 @@ differences that are fixed in every solution. It retries with only those
 facts. Storage grows linearly with calls and constraints. The work limit
 `kMaxStackConstraintVisits` bounds repeated visits to them.
 
-A contradictory system still fails. A feasible but ambiguous system may
+A contradictory system cannot prove a cleanup. A 32-bit PE listing can
+stop before an implicated call when a different arm still reaches an exit.
+The rebuilt graph retains the diagnostic and omits the unproved path from
+navigation. When a known displaced callee blocks continuation, earlier
+effects such as a call or a store of a computed value can also survive.
+Saving registers alone does not suffice. A feasible but ambiguous system may
 produce a partial listing. Each unresolved call gets a note, and an
 address relative to its outgoing stack pointer uses
 `__stack_after_call` with the call site and a byte displacement. These
@@ -17120,6 +17140,10 @@ register only verifies the final position. An incorrect signature can
 still shift stack accesses between the call and the restore. An
 untracked save slot in an aligned frame cannot establish the position
 at return. The evaluator revisits callers when a callee's cleanup changes.
+The listing can also keep a verified near return as machine code when
+the pointer has passed the entry address on the stack or a displaced
+return ends a path with independent effects. This terminates the path
+without supplying a C return value or a cleanup amount.
 
 Compilers pass the arguments of a function whose every call they see in
 `eax`, `edx` and `ecx`, and not all in the same order: a function takes

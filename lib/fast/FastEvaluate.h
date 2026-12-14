@@ -320,6 +320,8 @@ struct FunctionBody {
   /// A path ends at a machine return whose destination is not proved
   /// to be the caller. Such an exit supplies no return value or ABI.
   bool UnverifiedReturn = false;
+  /// An unplaced floating instruction may read any frame slot.
+  bool OpaqueFloating = false;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
   /// An intrinsic was read as plain operations, which may be floating.
@@ -344,6 +346,7 @@ struct FunctionBody {
     Equations.clear();
     LeavesOutSigning = false;
     UnverifiedReturn = false;
+    OpaqueFloating = false;
     LeavesOutChecks = false;
     ReadIntrinsics = false;
     ReadSecondResults = false;
@@ -355,6 +358,9 @@ struct FunctionBody {
     Assumed.clear();
     Blocks.clear();
   }
+  /// An effect that survives even if the next transfer cannot be
+  /// followed. Frame setup alone gives no useful prefix.
+  bool hasIndependentEffect(const ValueGraph &Values) const;
   llvm::ArrayRef<CellValue> known(const BlockBody &B) const {
     return llvm::ArrayRef<CellValue>(Facts).slice(B.FirstKnown, B.KnownCount);
   }
@@ -433,7 +439,10 @@ public:
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
   ReturnStackFailure returnStackFailure() const { return FailedReturn; }
-  va_t unbalancedCallAt() const { return UnbalancedCallAt; }
+  va_t unprovedCallAt() const {
+    return UnbalancedCallAt != InvalidVA ? UnbalancedCallAt : ConflictAt;
+  }
+  bool hasUnbalancedCallee() const { return UnbalancedCallAt != InvalidVA; }
 
   /// Evaluates every reachable block of \p Function into \p Body, in the
   /// graph's order. Where a callee nothing is known of may take its
@@ -768,6 +777,7 @@ private:
   llvm::DenseMap<va_t, int32_t> TookOff;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   va_t UnbalancedCallAt = InvalidVA;
+  va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
