@@ -1108,6 +1108,29 @@ constexpr uint8_t LandingCode[] = {
 };
 } // namespace
 
+TEST(FastDecompile, MatchesInteriorFrameEntriesAndKeepsNestedLookup) {
+  auto Image = sysvCaller(LandingCode, "puts");
+  landsAt(Image, {0x400ff0, 0x401020, {{0x401006, 0x40100b}}, 0x40100d});
+  const auto Read = [&] {
+    return fasttest::decompile(
+        Image,
+        {{0x401050, "h"}, {0x401000, "f1"}, {0x401040, "g"}, {0x401020, "f2"}});
+  };
+  const auto Disjoint = Read();
+  EXPECT_NE(fasttest::functionText(Disjoint, "f1").find("eh_exception"),
+            std::string::npos)
+      << Disjoint;
+  EXPECT_EQ(fasttest::functionText(Disjoint, "f2").find("eh_exception"),
+            std::string::npos)
+      << Disjoint;
+  // The narrower frame contains the entry but has no landing pad.
+  landsAt(Image, {0x400ff8, 0x401010, {}, 0});
+  const auto Nested = Read();
+  EXPECT_EQ(fasttest::functionText(Nested, "f1").find("eh_exception"),
+            std::string::npos)
+      << Nested;
+}
+
 // A landing pad of a table of call sites starts with the exception object
 // and its selector in the integer result registers, and each register a
 // call keeps as it was at the call that threw: a constant every such call
@@ -5106,7 +5129,7 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   ASSERT_NE(First.Template, 0u);
   EXPECT_EQ(Last.Template, First.Template);
   ASSERT_EQ(A.Instructions[2].Template, First.Template);
-  ASSERT_GE(First.Count, fast::limits::kMinScalarLivenessOps);
+  ASSERT_EQ(First.Count, A.Ops[First].size());
   const auto Registers = fast::registerModel(Image);
   fast::FunctionGraph Graph;
   fast::ValueGraph Values;

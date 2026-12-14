@@ -1298,14 +1298,11 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         return 0;
       return uint64_t(1) << (Delta / TmpStride);
     };
-    const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
-    const size_t First = Function->Ops.offset(Insn);
     // Only the shared immutable lift has the same register and temporary
     // operands on every visit. Its live flags on exit must match as well.
     // A module save could also change Extra, which the memo does not store.
     Mark *Cached = nullptr;
-    if (Insn.Template && Ops.size() >= limits::kMinScalarLivenessOps &&
-        Registers.ModuleSave >= 64) {
+    if (Insn.Template && Registers.ModuleSave >= 64) {
       // Different live flag sets at the same lift otherwise evict one
       // another. Mix both into the index, then compare both in full.
       constexpr size_t Slots = limits::kScalarLivenessSlots;
@@ -1314,10 +1311,11 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       const uint32_t Hash = Insn.Template * 0x9e3779b9u ^ Flags * 0x85ebca77u;
       Cached = &Marks[Hash >> (32 - llvm::countr_zero(Slots))];
       if (Cached->Template == Insn.Template && Cached->Out == LiveFlags) {
-        // Every occurrence starts with zero skip counts. A lift with
-        // no dead outputs needs no copy in either direction.
-        if (Cached->Seen != Ops.size())
-          std::memcpy(Unseen.data() + First, Cached->Dead, Ops.size());
+        // The occurrence carries the count. A hit need not dereference
+        // the lift, or even locate its skip bytes if all outputs live.
+        if (Cached->Seen != Insn.Count)
+          std::memcpy(Unseen.data() + Function->Ops.offset(Insn), Cached->Dead,
+                      Insn.Count);
         SeenOperations += Cached->Seen;
         LiveFlags = Cached->In;
         Own |= Cached->Own;
@@ -1326,6 +1324,8 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       Cached->Template = Insn.Template;
       Cached->Out = LiveFlags;
     }
+    const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
+    const size_t First = Function->Ops.offset(Insn);
     uint64_t LiveSlots = 0;
     LiveTemps.clear();
     uint64_t LocalWrites = 0;

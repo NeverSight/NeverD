@@ -39,6 +39,7 @@
 namespace neverd {
 
 struct BinaryImage;
+struct ExceptionFunction;
 class ExecutableCodeOwnerIndex;
 
 namespace libc {
@@ -382,6 +383,11 @@ public:
                    const ExecutableCodeOwnerIndex &Owners,
                    const libc::NoReturnTargetIndex &NoReturn);
 
+  /// A disjoint table has at most one unwind record per listed entry.
+  void setUnwindRecords(llvm::ArrayRef<const ExceptionFunction *> Records) {
+    UnwindRecords = Records;
+  }
+
   /// Whether a decoder for the image could be set up.
   bool ready() const { return Ready; }
 
@@ -552,6 +558,7 @@ private:
 
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;
+  llvm::ArrayRef<const ExceptionFunction *> UnwindRecords;
   llvm::ArrayRef<va_t> ImportStubs;
   const llvm::DenseMap<va_t, va_t> *StubSlots = nullptr;
   const llvm::DenseSet<va_t> *NeverReturningStubs = nullptr;

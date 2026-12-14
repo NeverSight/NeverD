@@ -382,10 +382,15 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
 
   // The tables' handlers are reached by unwinding, which no instruction of
   // the function names.
-  const ExceptionFunction *Unwind =
-      Image.ExceptionMetadata.findFunctionEntry(Entry);
-  if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
-    Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  const auto *After = std::upper_bound(Entries.begin(), Entries.end(), Entry);
+  const ExceptionFunction *Unwind;
+  if (!UnwindRecords.empty() && After != Entries.begin() && After[-1] == Entry)
+    Unwind = UnwindRecords[After - Entries.begin() - 1];
+  else {
+    Unwind = Image.ExceptionMetadata.findFunctionEntry(Entry);
+    if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
+      Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  }
   // A 32-bit SEH registration is the frame of the function it starts, not
   // of another function of the list that lies among its code.
   if (Unwind && Unwind->Registration && Unwind->CodeRange.Begin != Entry &&
@@ -475,7 +480,6 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   // Every path starting in [Entry, EntryBoundary) has the same
   // fall-through boundary. Only [Entry, NextEntry) is free of other
   // listed entries. A jump in that gap can still name an import stub.
-  const auto *After = std::upper_bound(Entries.begin(), Entries.end(), Entry);
   NextEntry = After == Entries.end() ? InvalidVA : *After;
   EntryBoundary = boundaryFrom(After);
   Pending.push_back({Entry, std::nullopt});

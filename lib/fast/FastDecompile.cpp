@@ -74,6 +74,10 @@ using namespace neverd::fast;
 
 namespace {
 
+// Most per-function edge lists are empty. Keep a pointer and two compact
+// counts, with no inline elements in every summary and listing.
+using AddressList = llvm::SmallVector<va_t, 0>;
+
 /// What the first pass keeps of one function.
 struct Summary {
   /// The argument cells it reads as passed.
@@ -96,7 +100,7 @@ struct Summary {
     /// It also passes on the address of a result it was passed.
     bool ResultAddress;
   };
-  std::vector<Forward> Forwards;
+  llvm::SmallVector<Forward, 0> Forwards;
   /// Each value it passes, in a register it set, to a function of the
   /// image whose facts were still to come when it was read: the function,
   /// the argument position, and what the value is made from of what the
@@ -107,10 +111,10 @@ struct Summary {
     uint8_t Position;
     uint32_t From;
   };
-  std::vector<LaterPass> LaterPasses;
+  llvm::SmallVector<LaterPass, 0> LaterPasses;
   /// The functions it calls or jumps to, and the slots it does so through.
-  std::vector<va_t> Callees;
-  std::vector<va_t> SlotCallees;
+  AddressList Callees;
+  AddressList SlotCallees;
   /// The import slot it does nothing but jump through, or InvalidVA.
   va_t ThunkSlot = InvalidVA;
   /// Where the convention passes arguments on the stack: the bytes its
@@ -120,7 +124,7 @@ struct Summary {
   /// for by a jump, which return for it.
   static constexpr int NoReturns = -2;
   int OwnPops = NoReturns;
-  std::vector<va_t> Tails;
+  AddressList Tails;
   /// Where the words a call lists lie in room the caller keeps for them:
   /// bit K set where word K, as the function was passed it, reaches a jump
   /// of it that leaves for another function on some path. It takes of
@@ -129,7 +133,7 @@ struct Summary {
   /// Where a callee may take its arguments off the stack: the import slots
   /// it leaves through by a jump, and whether it leaves by a jump to what
   /// nothing is known of, or one the walk did not follow.
-  std::vector<va_t> SlotTails;
+  AddressList SlotTails;
   bool UnknownTail = false;
   /// Either failure leaves the cleanup of a call unknown. Only a
   /// proven displacement rules out a symbolic cleanup in its caller.
@@ -143,8 +147,8 @@ struct Summary {
   /// second result cell set, by an instruction or by a call or a jump to
   /// what returns a result there; and those calls and jumps, by function
   /// or stub and by slot.
-  std::vector<va_t> HighReads;
-  std::vector<va_t> SlotHighReads;
+  AddressList HighReads;
+  AddressList SlotHighReads;
   /// The second results it passes on to a call or a jump: a call's of what
   /// it calls, by function or stub or by slot, as argument Position of a
   /// transfer to another, a read where that one takes the argument.
@@ -156,7 +160,7 @@ struct Summary {
     bool Stack;
     uint8_t Position;
   };
-  std::vector<PassedHigh> HighPassed;
+  llvm::SmallVector<PassedHigh, 0> HighPassed;
   /// The integer argument positions whose registers, as the function was
   /// passed them, the second result cell holds or is made from where it
   /// returns: what it takes besides, where it returns both halves.
@@ -167,22 +171,22 @@ struct Summary {
   /// a way out leaves in the integer result cell nothing it wrote there to
   /// return, and whether one hands back what nothing is known of or a
   /// floating result.
-  std::vector<va_t> ResultReads;
-  std::vector<va_t> SlotResultReads;
-  std::vector<va_t> ResultFrom;
-  std::vector<va_t> SlotResultFrom;
+  AddressList ResultReads;
+  AddressList SlotResultReads;
+  AddressList ResultFrom;
+  AddressList SlotResultFrom;
   bool ResultUnset = false;
   bool ResultUnknown = false;
   /// A way out leaves in it what the function wrote there to return.
   bool ResultSet = false;
   /// The integer results it passes on in a register to a call or a jump,
   /// as PassedHigh has them: a read where that callee takes the argument.
-  std::vector<PassedHigh> ResultPassed;
+  llvm::SmallVector<PassedHigh, 0> ResultPassed;
   /// The functions whose entries its values hold, as addresses.
-  std::vector<va_t> Addresses;
+  AddressList Addresses;
   bool HighSet = false;
-  std::vector<va_t> HighFrom;
-  std::vector<va_t> SlotHighFrom;
+  AddressList HighFrom;
+  AddressList SlotHighFrom;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -193,7 +197,7 @@ struct Summary {
   /// pass through on the way, as sourcesOf counts them.
   bool ResultSourced = false;
   uint64_t ResultLargest = 0;
-  std::vector<va_t> ResultCallees;
+  AddressList ResultCallees;
   uint8_t ResultNarrowest = 8;
   uint8_t ResultNarrowestSigned = 8;
   bool Read = false;
@@ -247,8 +251,35 @@ private:
 /// belongs to this reading and outlives both passes.
 class WalkStorage {
 public:
+  /// Merge the two ordered lists once. With disjoint valid ranges the
+  /// containing record is unique, even for an entry inside a frame. A gap
+  /// therefore needs no backwards search through the widest frame on each
+  /// pass. Leave nested, tied and malformed ranges to the loader's lookup.
+  void indexUnwind(const ExceptionInfo &Info, llvm::ArrayRef<va_t> Entries) {
+    if (Info.FunctionIndex.empty())
+      return;
+    std::vector<const ExceptionFunction *> Records(Entries.size());
+    size_t Next = 0;
+    va_t End = 0;
+    for (size_t I : Info.FunctionIndex) {
+      if (I >= Info.Functions.size())
+        return;
+      const ExceptionFunction &F = Info.Functions[I];
+      if (!F.CodeRange.isValid() || F.CodeRange.Begin < End)
+        return;
+      End = F.CodeRange.End;
+      while (Next < Entries.size() && Entries[Next] < End) {
+        if (Entries[Next] >= F.CodeRange.Begin)
+          Records[Next] = &F;
+        ++Next;
+      }
+    }
+    UnwindRecords = std::move(Records);
+  }
+
   ExploredFunction take(FunctionExplorer &Explorer) {
     std::lock_guard<std::mutex> Hold(Lock);
+    Explorer.setUnwindRecords(UnwindRecords);
     Explorer.shareTemplates(Templates);
     if (Returns)
       Explorer.shareReturns(*Returns);
@@ -274,6 +305,7 @@ private:
   std::mutex Lock;
   X64Templates::Table Templates;
   std::vector<ExploredFunction> Free;
+  std::vector<const ExceptionFunction *> UnwindRecords;
 };
 
 /// What one worker thread holds: everything is reused from one function to
@@ -404,7 +436,7 @@ public:
   /// left out for what it does.
   void walkedCallees(Summary &Out) const;
   /// Dependencies for reprinting a body that only the listing can read.
-  void listedCallees(std::vector<va_t> &Direct, std::vector<va_t> &Slots) const;
+  void listedCallees(AddressList &Direct, AddressList &Slots) const;
   /// The words above the address its caller's call returns to that the
   /// function reads or writes, or, where they lie in room the caller keeps
   /// for them, those it reads before it stores to them (incomingWordsRead);
@@ -1421,7 +1453,7 @@ void Worker::pairEvidence(Summary &Out) const {
   Out.HighSet = false;
   if (!Registers.returnsPairs())
     return;
-  const auto Unique = [](std::vector<va_t> &List) {
+  const auto Unique = [](AddressList &List) {
     llvm::sort(List);
     List.erase(std::unique(List.begin(), List.end()), List.end());
   };
@@ -1665,7 +1697,7 @@ void Worker::resultEvidence(Summary &Out) const {
   Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
   Out.ResultPassed.clear();
   Out.Addresses.clear();
-  const auto Unique = [](std::vector<va_t> &List) {
+  const auto Unique = [](AddressList &List) {
     llvm::sort(List);
     List.erase(std::unique(List.begin(), List.end()), List.end());
   };
@@ -1997,8 +2029,7 @@ void Worker::walkedCallees(Summary &Out) const {
                     Out.Callees.end());
 }
 
-void Worker::listedCallees(std::vector<va_t> &Direct,
-                           std::vector<va_t> &Slots) const {
+void Worker::listedCallees(AddressList &Direct, AddressList &Slots) const {
   Direct.clear();
   Slots.clear();
   for (const Statement &S : Body.Statements)
@@ -2654,6 +2685,8 @@ llvm::Error run(const BinaryImage &Image,
       IndexOf.try_emplace(Entries[I], I);
   }
   WalkStorage Walks;
+  if (!Only)
+    Walks.indexUnwind(Image.ExceptionMetadata, Listed);
   // The whole-image index is final here. A bounded view still discovers
   // its callees and records each query through its local explorer.
   if (!Only && Image.decodesImportThunks())
@@ -4174,7 +4207,7 @@ llvm::Error run(const BinaryImage &Image,
   // and the result decision for a bounded view. Release the evidence used
   // to infer the facts before allocating the text and line maps.
   struct PrintCalls {
-    std::vector<va_t> Callees, SlotCallees;
+    AddressList Callees, SlotCallees;
     va_t ThunkSlot;
     bool Read;
     bool CanRefine;
