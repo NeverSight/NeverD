@@ -35,14 +35,19 @@ void LowToMedConverter::modelKnownWideCallReturns(
     MedFunc &Func, llvm::ArrayRef<va_t> LinuxWideSites) {
   const bool HaveDirect = I64Callees && !I64Callees->empty();
   const bool HaveIndirect = I64IndirectSites && !I64IndirectSites->empty();
-  const bool KernelI386 = LinuxCalls && !LinuxCalls->Pairs.empty();
+  const bool KernelX64 = TargetArch == Arch::X64;
+  if (KernelX64 && LinuxWideSites.empty())
+    return;
+  const bool KernelI386 =
+      TargetArch == Arch::X86 && LinuxCalls && !LinuxCalls->Pairs.empty();
   if (!HaveDirect && !HaveIndirect && !KernelI386 && LinuxWideSites.empty())
     return;
   const auto &TRI = getTargetRegInfo(TargetArch);
-  if (TRI.integerReturnWordBytes() != 4 || TRI.IntReturnReg2 == 0)
-    return;
   const uint64_t LoReg = TRI.IntReturnReg;
-  const uint64_t HiReg = TRI.IntReturnReg2;
+  const uint64_t HiReg =
+      KernelX64 ? secondIntegerResultRegister(TRI) : TRI.IntReturnReg2;
+  if ((!KernelX64 && TRI.integerReturnWordBytes() != 4) || !HiReg)
+    return;
   const uint16_t Half = static_cast<uint16_t>(TRI.PointerSize);
 
   // The high return register's pre-SSA variable id, shared with every other
@@ -57,6 +62,11 @@ void LowToMedConverter::modelKnownWideCallReturns(
   // i64 callee, or an indirect INDIR_CALL flagged as a threaded i64
   // accumulator.
   auto returnsPair = [&](const MedOp &Op) -> bool {
+    // On amd64 only the direct assembly helpers explicitly bound at
+    // this site are pairs. An ordinary i64 still lives in RAX alone.
+    if (KernelX64)
+      return Op.Opcode == NdOp::CALL &&
+             llvm::is_contained(LinuxWideSites, Op.Addr);
     if (Op.Opcode == NdOp::CALL)
       return Op.NumInputs >= 1 && Op.Inputs[0].isConst() &&
              ((HaveDirect && I64Callees->count(Op.Inputs[0].ConstVal)) ||
@@ -78,10 +88,10 @@ void LowToMedConverter::modelKnownWideCallReturns(
       if (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != LoReg)
         continue;
 
-      // Re-target the call to a fresh 64-bit temp, then SUBBYTES its low/high
-      // halves into the two return registers.  Pre-SSA (SSAVer 0): buildSsa
-      // versions these and inserts the high-half loop PHI on its own, so a
-      // threaded `acc = f(acc, ...)` carries both halves around the loop.
+      // Re-target the call to a fresh double-word temp, then SUBBYTES its
+      // low/high halves into the two return registers.  Pre-SSA (SSAVer 0):
+      // buildSsa versions these and inserts the high-half loop PHI on its own,
+      // so a threaded `acc = f(acc, ...)` carries both halves around the loop.
       MedVar OrigLo = Op.Output; // the low return register (EAX / R0)
       MedVar Tv;
       Tv.Kind = MedVar::Temp;
@@ -253,23 +263,30 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
   int HiId = -1;
   uint16_t HiBest = 0;
   int MaxVer = 0, MaxId = 0;
+  const auto reserve = [&](const MedVar &V) {
+    MaxId = std::max(MaxId, V.Id);
+    MaxVer = std::max(MaxVer, V.SSAVer);
+  };
+  // A clobber reserves an SSA identity but is not a high-word read.
+  for (const auto &C : Func.CallClobbers)
+    reserve(C.Value);
   auto consider = [&](const MedVar &V) {
     if (V.Kind == MedVar::Reg && V.RegOff == HiReg && V.Size > HiBest) {
       HiBest = V.Size;
       HiId = V.Id;
     }
-    MaxId = std::max(MaxId, V.Id);
+    reserve(V);
   };
   for (const auto &B : Func.Blocks) {
     for (const auto &Op : B.Ops) {
       consider(Op.Output);
-      MaxVer = std::max(MaxVer, Op.Output.SSAVer);
+      for (const auto &Output : Op.IntrinsicOutputs)
+        reserve(Output);
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
         consider(Op.Inputs[I]);
     }
     for (const auto &Phi : B.Phis) {
       consider(Phi.Output);
-      MaxVer = std::max(MaxVer, Phi.Output.SSAVer);
       for (const auto &A : Phi.Args)
         consider(A.second);
     }

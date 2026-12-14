@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../LowToMedCallReturnDetail.h"
+
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallClobber.h"
@@ -28,14 +30,7 @@ void LowToMedConverter::modelCallX87Return(MedFunc &Func) {
   if (TargetArch != Arch::X86 && TargetArch != Arch::X64)
     return;
 
-  int MaxVer = 0;
-  for (const auto &B : Func.Blocks) {
-    for (const auto &Op : B.Ops)
-      MaxVer = std::max(MaxVer, Op.Output.SSAVer);
-    for (const auto &Phi : B.Phis)
-      MaxVer = std::max(MaxVer, Phi.Output.SSAVer);
-  }
-  int NextVer = MaxVer + 1;
+  int NextVer = lowtomed_detail::nextDefinitionVersion(Func);
 
   for (auto &Blk : Func.Blocks) {
     for (size_t OI = 0; OI < Blk.Ops.size(); ++OI) {

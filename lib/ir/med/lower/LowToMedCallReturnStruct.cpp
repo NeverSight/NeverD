@@ -296,6 +296,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
   for (const auto &B : Func.Blocks) {
     for (const auto &Op : B.Ops) {
       bump(Op.Output);
+      for (const auto &Output : Op.IntrinsicOutputs)
+        bump(Output);
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
         bump(Op.Inputs[I]);
     }
@@ -305,6 +307,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
         bump(A.second);
     }
   }
+  for (const auto &C : Func.CallClobbers)
+    bump(C.Value);
   int NextVer = MaxVer + 1, NextId = MaxId + 1;
 
   for (auto &Blk : Func.Blocks) {

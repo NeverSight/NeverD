@@ -542,6 +542,42 @@ TEST(MedStackAlignment, ResidueJoinsNeedEverySeedAndMatchingAlternative) {
   EXPECT_EQ(Query(Func), (std::vector<std::optional<uint64_t>>{0, 0}));
 }
 
+TEST(MedStackAlignment,
+     AlignedFrameWithNegativeAddStaysBelowTheSavedRegisters) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    auto Func = frameWithEntrySP(A);
+    const unsigned Bytes = getTargetRegInfo(A).PointerSize;
+    const auto Word = [Bytes](uint64_t V) {
+      return MedVar::makeConst(V & (Bytes == 4 ? UINT32_MAX : UINT64_MAX),
+                               Bytes);
+    };
+    auto &Ops = Func.Blocks.front().Ops;
+    Ops.push_back(op(NdOp::INT_SUB, reg(1, A), reg(0, A), Word(48)));
+    Ops.push_back(op(NdOp::INT_AND, reg(2, A), reg(1, A), Word(-64)));
+    Ops.push_back(op(NdOp::INT_ADD, reg(3, A), reg(2, A), Word(-128)));
+    EXPECT_FALSE(entryStackOffset(Func, reg(3, A), A, BinaryFormat::ELF));
+    const auto Range = [&] {
+      return entryStackOffsetRanges(Func, {reg(3, A)}, A, BinaryFormat::ELF)
+          .front();
+    };
+    const auto Bound = Range();
+    ASSERT_TRUE(Bound);
+    EXPECT_EQ(Bound->Min, -48 - 63 - 128);
+    EXPECT_EQ(Bound->Max, -48 - 128);
+    EXPECT_EQ(
+        entryStackOffsetUpperBounds(Func, {reg(3, A)}, A, BinaryFormat::ELF)
+            .front(),
+        -48 - 128);
+    // Crossing the signed native coordinate or clearing noncontiguous
+    // bits cannot establish a stack-slot exclusion.
+    Ops.back().Inputs[1] = Word(uint64_t{1} << (Bytes * 8 - 1));
+    EXPECT_FALSE(Range());
+    Ops.back().Inputs[1] = Word(-128);
+    Ops[Ops.size() - 2].Inputs[1] = Word(-65);
+    EXPECT_FALSE(Range());
+  }
+}
+
 TEST(MedStackAlignment, BoundedDynamicOffsetsAreNotExactOffsets) {
   for (Arch Architecture : {Arch::X64, Arch::AArch64})
     for (BinaryFormat Format :

@@ -11691,6 +11691,57 @@ TEST(HighControlFlowSemantics, SmallJumpTailIsCopiedToItsJumps) {
     EXPECT_EQ(execute(F, X), std::optional<uint64_t>(Expected(X)));
 }
 
+TEST(HighControlFlowSemantics, MissingNumberedTemporaryFailsOnlyAtTheUse) {
+  auto F = enteredLoopFunction("absent_temporary");
+  auto Missing = local(19);
+  Missing->Var.SSAVer = 3;
+  HighStmt Guard;
+  Guard.Kind = StmtKind::If;
+  Guard.Cond = enteredLoopArgument();
+  Guard.Addr = 0x1000;
+  Guard.Body = {result(0x1010, Missing)};
+  F.Body = {Guard, result(0x1020, HighExpr::makeConst(7, 8))};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  EXPECT_EQ(Source.find("t19_3"), std::string::npos) << Source;
+  EXPECT_NE(
+      Source.find("__builtin_trap(); /* no recovered result at 0x1010 */"),
+      std::string::npos)
+      << Source;
+  EXPECT_LT(Source.find("if ("), Source.find("__builtin_trap()")) << Source;
+  EXPECT_NE(Source.find("return 7"), std::string::npos) << Source;
+}
+
+TEST(HighControlFlowSemantics, CopiedTailKeepsTheFollowingJumpEntry) {
+  // Two uses of the tail inside an arm cause copies to jump to its
+  // natural follow. That follow is itself a jump to another shared tail
+  // and gets rewritten during the same pass.
+  HighStmt Arm = conditional(0x1010, 0x1020);
+  Arm.Body = {result(0x1014, local(0)), assign(0x1020, 1, 7)};
+  HighFunc F;
+  F.Body = {conditional(0x1000, 0x1020),
+            jump(0x1004, 0x1020),
+            Arm,
+            jump(0x1024, 0x1030),
+            jump(0x1028, 0x1030),
+            assign(0x1030, 2, 9),
+            jump(0x1034, 0x1040),
+            result(0x1040, local(1))};
+  ASSERT_TRUE(duplicateSmallJumpTails(F.Body));
+  unsigned Jumps = 0, Labels = 0;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    Jumps += S.Kind == StmtKind::Goto && S.GotoTarget == 0x1024;
+    Labels += S.Addr == 0x1024;
+  });
+  EXPECT_EQ(Jumps, 2u);
+  EXPECT_EQ(Labels, 1u);
+  for (uint64_t X : {0, 1})
+    EXPECT_EQ(execute(F, X), std::optional<uint64_t>(7));
+}
+
 TEST(HighControlFlowSemantics, FiveAssignmentReturnTailIsCopied) {
   // if (x) goto T; v1 = 1; return v1; T: v1..v5 = ...; return v1; -- a tail
   // of limits::kMaxReturnTailStatements pure assignments still takes a copy.

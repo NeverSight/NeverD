@@ -397,14 +397,14 @@ public:
         return std::nullopt;
       if (Displacement.getUnsignedMax().isNegative()) {
         // A fixed frame allocation may be ADD SP, -N rather than SUB SP, N.
-        // Reuse the checked native-width offset as a root. Do not reinterpret
-        // a dynamic displacement or a backedge as a negative allocation.
+        // Require a checked native-width range (including any realignment)
+        // rather than a dynamic displacement or an unbounded backedge.
         if (Subtract || !stableScalarConstant(Delta))
           return std::nullopt;
-        const auto Exact = resolve(Current, 0);
-        if (!Exact || Steps > kMaxProofSteps)
+        const auto Bounded = resolveRange(Current, 0);
+        if (!Bounded || Steps > kMaxProofSteps)
           return std::nullopt;
-        N.Bound = *Exact;
+        N.Bound = Bounded->Max;
         N.Exact = true;
         continue;
       }
@@ -984,6 +984,18 @@ private:
       return std::nullopt;
     if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1)
       return resolveRange(Op->Inputs[0], Depth + 1);
+    if (const auto Mask = alignmentMask(*Op, AddressBytes)) {
+      // A stronger alignment than the entry ABI guarantees still only
+      // subtracts 0..alignment-1 bytes. Do not assume an exact residue.
+      const auto Base = resolveRange(Op->Inputs[Mask->BaseIndex], Depth + 1);
+      if (!Base)
+        return std::nullopt;
+      const auto Lower = safety::detail::checkedStackOffset(
+          Base->Min, static_cast<int64_t>(Mask->Alignment - 1), true);
+      if (!Lower || !fitsPointerOffset(*Lower))
+        return std::nullopt;
+      return EntryStackOffsetRange{*Lower, Base->Max};
+    }
     if ((Op->Opcode != NdOp::INT_ADD && Op->Opcode != NdOp::INT_SUB) ||
         Op->NumInputs != 2)
       return std::nullopt;
@@ -994,10 +1006,12 @@ private:
     if (!Base || Delta.Size != AddressBytes)
       return std::nullopt;
     const auto Displacement = scalarRange(Delta, Depth + 1);
-    if (Steps > kMaxProofSteps || Displacement.getUnsignedMax().isNegative())
+    if (Steps > kMaxProofSteps || (Displacement.getUnsignedMax().isNegative() &&
+                                   (Subtract || !stableScalarConstant(Delta) ||
+                                    !Displacement.isSingleElement())))
       return std::nullopt;
-    const int64_t Min = Displacement.getUnsignedMin().getZExtValue();
-    const int64_t Max = Displacement.getUnsignedMax().getZExtValue();
+    const int64_t Min = Displacement.getUnsignedMin().getSExtValue();
+    const int64_t Max = Displacement.getUnsignedMax().getSExtValue();
     const auto Lower = safety::detail::checkedStackOffset(
         Base->Min, Subtract ? Max : Min, Subtract);
     const auto Upper = safety::detail::checkedStackOffset(

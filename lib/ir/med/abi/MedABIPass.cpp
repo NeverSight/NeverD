@@ -2718,17 +2718,20 @@ void recoverCallAbi(
                holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Stored);
       };
       // A local AArch64 callee can fit its full signature in registers.
-      // A Win64 callee's entry summary can also prove that it reads no
-      // stack slots, including when only its caller was selected. A saved
-      // register can occupy the first slot above the Win64 home area.
+      // A fixed x64 callee's entry summary can also prove it reads no
+      // stack slots, including when only the caller was selected. A local
+      // can occupy the first outgoing slot on SysV or above Win64 home
+      // space. A logger's fixed prefix says nothing about its stack tail.
       const bool NoStackParameters =
           !CI.IsIndirect && !IsRelocExtern && !IsDirectImport &&
           !UseExternalArity && !HeaderVariadic && !OpenVariadicArity &&
           CalleeArgs <= static_cast<int>(IntParamRegs.size()) &&
           ((TheArch == Arch::AArch64 && CalleeRegArgs >= 0 &&
             CalleeArgs >= 0) ||
-           (Func.CC == CallingConv::Win64 && SummarizedIntegerOperands &&
-            Op.CalleeStackArgs == 0 && !CI.ArgumentsInCalleeRegisterOrder));
+           ((Func.CC == CallingConv::Win64 ||
+             (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF && !Logger)) &&
+            SummarizedIntegerOperands && Op.CalleeStackArgs == 0 &&
+            !CI.ArgumentsInCalleeRegisterOrder));
 
       // A value spilled to the call frame before the call (an outgoing `push` /
       // `str [sp,#k]` landing at or above the call SP) means the ABI has run
@@ -3538,7 +3541,13 @@ void recoverCallAbi(
                                         DefaultIntegerLayout.Registers,
                                         Prev.Inputs[1])))
           continue;
-        if (!CI.IsIndirect &&
+        // A split i386 caller can push a still-incoming nonvolatile
+        // register as a required cdecl context argument. The declared
+        // prefix proves the slot, not any saves above the argument area.
+        const bool RequiredLoggerWord =
+            Logger && TheArch == Arch::X86 && SlotOff % SlotSize == 0 &&
+            SlotIdx < Logger->FixedCount && Prev.Inputs[1].Size == SlotSize;
+        if (!CI.IsIndirect && !RequiredLoggerWord &&
             isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
           // *incoming* (live-in, SSA version 0) value, as `push {r11, lr}`

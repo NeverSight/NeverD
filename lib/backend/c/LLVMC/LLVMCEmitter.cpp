@@ -547,6 +547,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       // machine signature still belongs to that image, even when a host
       // header declares a library function under the same ordinary name.
       Stem = (CName + "_" + llvm::utohexstr(*ImageCalleeAddress)).str();
+      HeaderRoutineCopies.insert(&Fn);
     }
     if (!Stem.empty())
       CName = Stem;

@@ -23,6 +23,7 @@
 #include "GoCurrentGoroutine.h"
 #include "GoStackGrowth.h"
 #include "GoWrapperHandOff.h"
+#include "LowToMedCallReturnDetail.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 
@@ -659,6 +660,11 @@ bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
   for (const FormattedCallArgument &Argument : Call->second.Arguments) {
     if (Argument.Pointer)
       MOp.ExactPointerInputs |= uint64_t(1) << (MOp.NumInputs - 1);
+    if (Argument.EntryStackOffset) {
+      MOp.addInput(loadCallStackArgument(MB, LOp, Argument.EntryStackOffset,
+                                         Argument.Bytes, MOp.IsTailCall));
+      continue;
+    }
     if (!Argument.Floating) {
       MOp.addInput(
           ndVarToMedVar(NdVar::reg(Argument.Register, Argument.Bytes)));
@@ -2495,11 +2501,13 @@ MedFunc LowToMedConverter::convertFunction(
               MOp.Output.Id = -1;
           };
           if (auto It = LinuxCalls->Direct.find(Target);
-              !TailCall && It != LinuxCalls->Direct.end())
+              !TailCall && It != LinuxCalls->Direct.end()) {
             BindKernel(It->second);
-          else if (Image && Image->X86LinuxSites &&
-                   Image->X86LinuxSites->isVoidLogger(Target) &&
-                   !Image->functionHasBytePatch(Target)) {
+            if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
+              LinuxWideSites.push_back(MOp.Addr);
+          } else if (Image && Image->X86LinuxSites &&
+                     Image->X86LinuxSites->isVoidLogger(Target) &&
+                     !Image->functionHasBytePatch(Target)) {
             // The result is independent of the format. On i386, keep
             // recovering variadic arguments from the caller's stack.
             MOp.Output = MedVar{};
@@ -3216,12 +3224,7 @@ MedFunc LowToMedConverter::convertFunction(
     // but the current block has a PHI for a wider register (RSI), insert a
     // SUBBYTES and update the read to use the extracted value.
     {
-      int MaxSSAVer = 0;
-      for (auto &MB : Func.Blocks)
-        for (auto &Op : MB.Ops)
-          if (Op.Output.SSAVer > MaxSSAVer)
-            MaxSSAVer = Op.Output.SSAVer;
-      int NextVer = MaxSSAVer + 100;
+      int NextVer = lowtomed_detail::nextDefinitionVersion(Func);
 
       for (auto &MB : Func.Blocks) {
         if (MB.Phis.empty())

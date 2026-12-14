@@ -298,7 +298,10 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   // string makes it the address of that string.
   // A direct formatted call may take the exact-operand path without a
   // module ABI scan. Its validated format still names image data.
-  const auto *Logger = CurOp.ExactArguments && !CurOp.SourceCallHint
+  // A format that also consumes stack arguments may not fit the
+  // exact-register path. Its fixed prefix and result are still known.
+  const auto *Logger = !CurOp.SourceCallHint && !CurOp.IntegerCallSignature &&
+                               !CurOp.ScalarCallSignature
                            ? x86LinuxLogger(Image, Target)
                            : nullptr;
   if (Image && (Image->LoadsAtLinkAddress || Logger) && !CurOp.SourceCallHint)

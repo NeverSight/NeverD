@@ -3972,11 +3972,14 @@ formattedCallReadsOf(const BinaryImage &Img,
   Reads.reserve(Calls.size());
   for (const auto &[Address, Call] : Calls) {
     GPRReadWidths Widths{};
-    for (const FormattedCallArgument &Argument : Call.Arguments)
+    for (const FormattedCallArgument &Argument : Call.Arguments) {
+      if (Argument.EntryStackOffset)
+        continue;
       if (const auto Family = registerFamilyOf(Img.Arch, Argument.Register))
         Widths[Family->first] = std::max<uint8_t>(
             Widths[Family->first],
             static_cast<uint8_t>(Family->second + Argument.Bytes));
+    }
     Reads.emplace_back(Address, Widths);
   }
   return Reads;

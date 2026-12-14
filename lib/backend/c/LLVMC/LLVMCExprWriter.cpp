@@ -3816,11 +3816,21 @@ std::string LLVMCWriter::unknownValueText(llvm::StringRef Reason) const {
          " */)";
 }
 
+// Missing state is expressed as a trapping comma expression. Its zero
+// operand does not make it a C null pointer constant, including when a
+// named inttoptr was elided with the unavailable input.
+static std::string typedUnknownValue(const llvm::Value *V, std::string Text) {
+  if (V->getType()->isPointerTy())
+    return "(void *)(uintptr_t)" + Text;
+  return Text;
+}
+
 std::string LLVMCWriter::deferredValueText(const llvm::Value *V) {
   if (ReadingDeferredPayload || deferredValueAvailable(V))
     return getName(V);
   return "(" + DeferredUnknownFlags.at(V) + " ? " + getName(V) + " : " +
-         unknownValueText("no recovered machine state") + ")";
+         typedUnknownValue(V, unknownValueText("no recovered machine state")) +
+         ")";
 }
 
 std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
@@ -3846,7 +3856,8 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
     if (Call->arg_empty()) {
       if (Observed != ObservedKnownBits.end())
         return KnownValue();
-      return unknownValueText("no recovered machine state");
+      return typedUnknownValue(V,
+                               unknownValueText("no recovered machine state"));
     }
     if (Opts.PrecallMemory != Win64PrecallMemory::None &&
         Call->getFunction() != OnlyFunction)
@@ -3893,8 +3904,9 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
     const bool Missing =
         Call && Call->arg_empty() && llvm_source_unknown::isValue(Call);
     if (Named && (Missing || isCallClobberValue(Root)))
-      return unknownValueText(Missing ? "no recovered machine state"
-                                      : "no recovered semantics");
+      return typedUnknownValue(
+          V, unknownValueText(Missing ? "no recovered machine state"
+                                      : "no recovered semantics"));
   }
   if (UnassignedCallResults.count(V))
     return "((" + typeToCLLVM(V->getType()) + ")0)";
@@ -3936,7 +3948,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       return It->second;
   }
   if (isCallClobberValue(V))
-    return unknownValueText("no recovered semantics");
+    return typedUnknownValue(V, unknownValueText("no recovered semantics"));
   if (llvm::isa<llvm::FreezeInst>(V))
     return getName(V);
   if (auto Imm = foldImmediate(V)) {

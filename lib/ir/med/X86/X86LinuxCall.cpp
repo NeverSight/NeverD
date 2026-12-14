@@ -41,7 +41,10 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
   // parameters or turn the last task pointer into a return value.
   if (Name == "switch_fpu_return" || Name == "fpregs_assert_state_consistent" ||
       Name == "fpregs_mark_activate" || Name == "schedule" ||
-      Name == "fire_user_return_notifiers" || Name == "__stack_chk_fail")
+      Name == "fire_user_return_notifiers" || Name == "__stack_chk_fail" ||
+      Name == "migrate_disable" || Name == "migrate_enable" ||
+      Name == "cpus_read_lock" || Name == "cpus_read_unlock" ||
+      Name == "panic_on_rcu_stall")
     return 0;
   // arch/x86/lib/delay.c: dispatch through delay_fn is a void tail
   // transfer even if a scratch register reaches the return thunk.
@@ -139,6 +142,44 @@ X86LinuxCall registers(std::initializer_list<uint64_t> Inputs,
         {SourceABICarrierKind::IntegerRegister, Reg, 0, 4});
   Call.Result = Output;
   Call.Preserved = Volatile & ~Writes;
+  return Call;
+}
+
+// asm/arch_hweight.h and arch/x86/lib/hweight.S: the alternative to
+// POPCNT has one accumulator result. RDX is restored even when it was
+// scratch inside the helper. A later DL/EDX read is not a second result.
+std::optional<X86LinuxCall> hweightCall(const BinaryImage &Image,
+                                        const Symbol &S) {
+  const bool Wide = S.Name == "__sw_hweight64";
+  if ((!Wide && S.Name != "__sw_hweight32") || !S.IsFunc || !S.Size ||
+      !Image.isCodeRange(S.Addr, S.Size))
+    return std::nullopt;
+  const bool X64 = Image.Arch == Arch::X64;
+  const auto *Code = Image.readVA(S.Addr, S.Size);
+  if (!Code)
+    return std::nullopt;
+  // hweight32 starts by copying EDI to EAX on amd64. The 64-bit
+  // version saves RDI and RDX there, but only ECX on i386.
+  const auto Saved = !Wide ? 0x52 : X64 ? 0x57 : 0x51;
+  const unsigned Start = X64 && !Wide ? 2 : 0;
+  const unsigned Count = X64 && Wide ? 2 : 1;
+  const auto Return =
+      Code[S.Size - 1] == 0xc3 ? 1u : getDirectBranchLength(Image.Arch);
+  if (S.Size < Start + 2 * Count + Return ||
+      (Start && (Code[0] != 0x89 || Code[1] != 0xf8)) || Code[Start] != Saved ||
+      Code[S.Size - Return - 1] != Saved + 8 ||
+      (Count == 2 && (Code[1] != 0x52 || Code[S.Size - Return - 2] != 0x5a)) ||
+      !isX86LinuxPlainReturn(Image, S.Addr + S.Size - Return))
+    return std::nullopt;
+  if (!X64)
+    return Wide ? registers({RAX, RDX}, RAX, family(RAX))
+                : registers({RAX}, RAX, family(RAX));
+  X86LinuxCall Call;
+  Call.Result = RAX;
+  Call.ResultBytes = Wide ? 8 : 4;
+  Call.Preserved = 0xffffu & ~family(RAX);
+  Call.Arguments.Parameters.push_back(
+      {SourceABICarrierKind::IntegerRegister, RDI, 0, Call.ResultBytes});
   return Call;
 }
 
@@ -381,10 +422,47 @@ std::optional<X86LinuxCall> traceDispatch(const BinaryImage &Image,
   return std::nullopt;
 }
 
+// arch/x86/include/asm/atomic64_32.h binds the same carriers for the
+// original and alternative helpers. In particular the accumulator pair
+// can be an input/output, an early-clobber result or just scratch.
+std::optional<X86LinuxCall> atomic64Call(llvm::StringRef Name, bool &Pair) {
+  const bool Legacy = Name.consume_back("_386");
+  if (!Legacy && !Name.consume_back("_cx8"))
+    return std::nullopt;
+  if (Name == "set")
+    return registers({RSI, RBX, RCX}, std::nullopt, family(RAX) | family(RDX));
+  if (Name == "inc_not_zero")
+    return registers({RSI}, RAX, Volatile);
+  if (Name == "add_unless")
+    return registers({RSI, RAX, RDX, RCX, RDI}, RAX, Volatile);
+  if (Legacy && (Name == "inc" || Name == "dec"))
+    return registers({RSI}, std::nullopt, Volatile);
+  if (Legacy && (Name == "add" || Name == "sub"))
+    return registers({RAX, RDX, RCX}, std::nullopt, Volatile);
+  if (Name == "read" || Name == "xchg") {
+    Pair = true;
+    return Name == "read"
+               ? registers({RCX}, RAX, family(RAX) | family(RDX))
+               : registers({RSI, RBX, RCX}, RAX, family(RAX) | family(RDX));
+  }
+  if (Name == "add_return" || Name == "sub_return") {
+    Pair = true;
+    return registers({RAX, RDX, RCX}, RAX, Volatile);
+  }
+  if (Name == "inc_return" || Name == "dec_return" ||
+      Name == "dec_if_positive") {
+    Pair = true;
+    return registers({RSI}, RAX, Volatile);
+  }
+  return std::nullopt;
+}
+
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
-                                                  const Symbol &S) {
+                                                  const Symbol &S, bool &Pair) {
   const auto Target = S.Addr;
   const llvm::StringRef Name(S.Name);
+  if (auto ABI = hweightCall(Image, S))
+    return ABI;
   // arch/x86/lib/{get,put}user.S: get returns data:status in EDX:EAX.
   // put takes the pointer in ECX, which becomes its status, not EAX.
   if (userWord(Name, "__get_user_"))
@@ -393,10 +471,9 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     return registers({RAX, RCX}, RCX, family(RCX));
   if (Name == "__put_user_8" || Name == "__put_user_nocheck_8")
     return registers({RAX, RDX, RCX}, RCX, family(RCX));
-  // atomic64_32.h: read has only a "c" input; the early-clobber
-  // EDX:EAX pair is the result and EBX is not an argument.
-  if (Name == "atomic64_read_cx8" || Name == "atomic64_read_386")
-    return registers({RCX}, RAX, family(RAX) | family(RDX));
+  auto Atomic = Name;
+  if (Atomic.consume_front("atomic64_"))
+    return atomic64Call(Atomic, Pair);
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
@@ -404,13 +481,6 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     if (Name == "devres_release")
       return fourRegparmWords();
   }
-  // atomic64_32.h uses S, b, c as inputs and the early-clobber A pair.
-  if (Name == "atomic64_xchg_cx8" || Name == "atomic64_xchg_386")
-    return registers({RSI, RBX, RCX}, RAX, family(RAX) | family(RDX));
-  // inc/dec use ESI alone. ECX is scratch and the old EDX:EAX pair
-  // does not feed either operation.
-  if (Name == "atomic64_inc_return_cx8" || Name == "atomic64_dec_return_cx8")
-    return registers({RSI}, RAX, Volatile);
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size))
     if (auto Count = x86LinuxVoidParameters(Name))
       return *Count ? registers({RAX}, std::nullopt, Volatile)
@@ -427,13 +497,6 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   }
   if (isPreemptThunk(Image, Target, Name))
     return registers({}, std::nullopt, 0);
-  if (Name == "__sw_hweight32") {
-    const auto Size = S.Size;
-    const auto *Code = Size >= 3 ? Image.readVA(Target, Size) : nullptr;
-    if (Code && Code[0] == 0x52 && Code[Size - 2] == 0x5a &&
-        Code[Size - 1] == 0xc3)
-      return registers({RAX}, RAX, family(RAX));
-  }
   return std::nullopt;
 }
 
@@ -449,11 +512,6 @@ bool i386LinuxPairResult(llvm::StringRef Name, bool WidePhysical) {
            Name.find_first_not_of("0123456789") == llvm::StringRef::npos;
   return userWord(Name, "__get_user_") ||
          llvm::StringSwitch<bool>(Name)
-             .Cases({"atomic64_read_cx8", "atomic64_read_386",
-                     "atomic64_xchg_cx8", "atomic64_xchg_386"},
-                    true)
-             .Cases({"atomic64_inc_return_cx8", "atomic64_dec_return_cx8"},
-                    true)
              .Cases({"memparse", "simple_strtoull", "div64_u64"}, true)
              .Cases({"prb_next_seq", "pvclock_clocksource_read"}, true)
              .Default(false);
@@ -538,6 +596,32 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
+    // getuser.S consumes the pointer in RAX and returns status in
+    // RAX plus a zero-extended word in RDX. The caller can read DL, DX,
+    // EDX or RDX without changing the callee's return convention.
+    if (S.IsFunc &&
+        (userWord(S.Name, "__get_user_") || S.Name == "__get_user_8" ||
+         S.Name == "__get_user_nocheck_8")) {
+      if (S.Size && Image.isCodeRange(S.Addr, S.Size) &&
+          !Image.functionHasBytePatch(S.Addr) &&
+          Selected.try_emplace(S.Addr, &S).second) {
+        X86LinuxCall Call;
+        Call.Arguments.Parameters.push_back(
+            {SourceABICarrierKind::IntegerRegister, RAX, 0, 8});
+        Call.Result = RAX;
+        Call.ResultBytes = 8;
+        Call.Preserved = 0xffffu & ~(family(RAX) | family(RDX));
+        Calls.Direct.try_emplace(S.Addr, std::move(Call));
+        Calls.Pairs.insert(S.Addr);
+      }
+      continue;
+    }
+    if (auto ABI = hweightCall(Image, S)) {
+      if (!Image.functionHasBytePatch(S.Addr) &&
+          Selected.try_emplace(S.Addr, &S).second)
+        Calls.Direct.try_emplace(S.Addr, std::move(*ABI));
+      continue;
+    }
     if (S.IsFunc && S.Name == "acpi_register_gsi" && S.Size &&
         Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr)) {
@@ -760,8 +844,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     }
     if (S.Name == "native_apic_icr_read")
       Read = &S;
-    auto ABI = i386LinuxAssemblyCall(Image, S);
-    const bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
+    bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
+    auto ABI = i386LinuxAssemblyCall(Image, S, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||
         Image.functionHasBytePatch(S.Addr) ||
         !Selected.try_emplace(S.Addr, &S).second)

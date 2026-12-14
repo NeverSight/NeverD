@@ -3740,6 +3740,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       // A string or another pointer the machine passes as an integer still
       // converts to an integer parameter, as an element of a typed array of
       // pointers does.
+      // A stripped view can print an integer immediate even when the
+      // original operand was a pointer. Use the expression C receives.
+      if (ParamPtr && Imm && printsAsInteger(*Imm, Arg)) {
+        S += "(" + typeToC(Param) + ")" + uintptrOperand(Arg);
+        continue;
+      }
       const bool ArgPtr = Op->Type->Kind == NdTypeKind::Ptr ||
                           (!ParamPtr && (printsPointerValue(*Op, Arg) ||
                                          printsPointerElement(*Op, Arg)));
@@ -3956,7 +3962,9 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
   const std::string Name = callIdentifier(E);
   if (SourceNativeSignatures.count(Name) ||
       ConflictingSourceNativeSignatures.count(Name) ||
-      msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
+      msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI) ||
+      (Opts.Format == BinaryFormat::ELF &&
+       ImageHeaderSymbols.contains(E.CallTarget)))
     return {};
   // A symbol names the routine of its C name, which Mach-O and i386 COFF
   // spell with one more underscore and another format as it is: mingw-w64's
@@ -3982,6 +3990,8 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
 
 const libc::LibCPrototype *
 HighCWriter::prototypeForSymbol(llvm::StringRef Symbol) const {
+  if (Opts.Format == BinaryFormat::ELF && ImageHeaderSymbols.contains(Symbol))
+    return nullptr;
   // A symbol names the routine of its C name, which can differ from another
   // routine's C name by the format's underscore alone: i386 COFF links the
   // Universal CRT's `_set_app_type` as `__set_app_type`, the C name of the
@@ -5521,6 +5531,13 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
 std::optional<libc::LibCArity>
 HighCWriter::knownArity(llvm::StringRef Symbol,
                         llvm::StringRef Identifier) const {
+  if (Opts.Format == BinaryFormat::ELF)
+    if (auto It = ImageHeaderSymbols.find(Symbol);
+        It != ImageHeaderSymbols.end()) {
+      if (It->second)
+        return libc::LibCArity{*It->second};
+      return std::nullopt;
+    }
   // A separately named import slot keeps its flat machine signature. The
   // header's parameter count cannot declare that alias: a record may occupy
   // two registers or several stack slots after unused register positions.
@@ -7771,10 +7788,14 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
   // A temporary no statement assigns is unknown as well: the bytes of an
   // incoming register a partial write keeps, where the register is no
   // parameter (i386 `mov dl, 8; mov [esp + 44], edx`).  Nothing declares its
-  // name.
+  // name. A specialized entry can also leave a numbered use in a
+  // retained arm whose definition folded away with the original branch.
+  // Keep the diagnostic at that use; never add an uninitialized local.
   if (E.Kind == ExprKind::Var && E.Var.Kind == MedVar::Temp &&
-      E.Var.SSAVer == 0 && Name == RawName && !AssignedNames.count(RawName) &&
-      !isEmittedParamName(RawName))
+      Name == RawName && !AssignedNames.count(RawName) &&
+      !isEmittedParamName(RawName) &&
+      (E.Var.SSAVer == 0 ||
+       (!DeclaredCNames.count(Name) && !namedFrameSlot(E))))
     return unknownValueText(E, "value");
   return {};
 }

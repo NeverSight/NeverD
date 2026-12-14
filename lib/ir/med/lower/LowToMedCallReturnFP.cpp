@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "LowToMedCallReturnDetail.h"
+
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -119,14 +121,7 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
   const uint16_t FPReturnWidth =
       TRI.FPABIRegWidth != 0 ? std::min(VecSize, TRI.FPABIRegWidth) : VecSize;
 
-  int MaxVer = 0;
-  for (const auto &B : Func.Blocks) {
-    for (const auto &Op : B.Ops)
-      MaxVer = std::max(MaxVer, Op.Output.SSAVer);
-    for (const auto &Phi : B.Phis)
-      MaxVer = std::max(MaxVer, Phi.Output.SSAVer);
-  }
-  int NextVer = MaxVer + 1;
+  int NextVer = lowtomed_detail::nextDefinitionVersion(Func);
 
   // A SUBBYTES reading the FP-return register's wide vector form and writing a
   // narrower sub-register of it is an extraction/view of the current value —

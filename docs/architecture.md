@@ -18043,6 +18043,38 @@ guarded dispatch establish the incoming EDX/ECX views and consecutive stack
 words. A wide event argument can leave ECX unused. Never bind from the
 trampoline name or the number of source parameters alone.
 
+The x86 register contract distinguishes preserved registers from a
+second result. The Linux software population-count helpers save and
+restore their scratch registers. In contrast, amd64 `__get_user_*` takes
+its pointer in RAX and returns status in RAX and data in RDX. Reading DL
+does not shorten the helper's return type. On i386 the Linux atomic64
+set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
+accumulator pair without returning it. Exchange and the wide arithmetic
+helpers return EDX:EAX; the conditional increment returns EAX alone.
+For an omitted SysV x86-64 callee, a full pair read can propose a common carrier for narrower uses,
+but the callee must define both words on every return. DCE keeps the
+second word across shared return blocks for that proof. A missing word
+is not zero. An unresolved pointer keeps its trapping expression, cast
+to a pointer rather than passed as an integer. Post-SSA return modeling
+reserves the versions of unread call clobbers and secondary outputs too.
+A stack realignment can bound a call's footprint without providing an
+exact offset: rounding down by a power of two subtracts at most that
+alignment minus one. Both ends of the displaced range must fit.
+
+LLVM C can project a freeze of a validated x86 entry capture or a
+member of a native divide result. Division still executes and can fault;
+each operand must have a defined C projection. HighC keeps a use-site
+diagnostic for a numbered temporary with no definition or storage.
+
+ELF preserves leading underscores. A linked kernel routine sharing a
+name with a C header declaration or macro uses a distinct identifier
+and retains its recovered operands. GNU x86-64 C represents SWAPGS as
+volatile assembly with a memory clobber. Duplicating a short tail
+preserves any jump entry used by the original code or by another copy.
+For an unsized data label in a large linked x86 Linux mapping, HighC can
+refer to the original address rather than inventing an array extent.
+This requires the original mapping, not standalone storage.
+
 Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier
 `L`. The fixed prefix distinguishes printk from seq_file and device
@@ -18051,8 +18083,18 @@ ACPI handle format. The operand before the format can also be a native
 size in snprintf or a 32-bit allocation mask in kasprintf and
 devm_kasprintf. The allocating variants return a string, not a byte count.
 On i386 the variadic prefix is stack-based even for
-a regparm kernel. On both architectures the result is independent of
-that prefix: `_printk`
+a regparm kernel. A full aligned word in a required prefix slot is an
+argument even when the caller pushes an incoming nonvolatile register.
+This does not reclassify saves outside the prefix. The prefix remains
+typed when later arguments spill to the stack. The amd64 binding uses
+the callee-entry stack offsets from the same ABI layout as the registers.
+A fixed, register-only call does not consume a caller spill. At an i386
+join, an ESP PHI can bind stack slots on its individual incoming edges
+without assuming equal absolute depths. Every path must supply the slot.
+A scheduled CR or DR read does not overwrite a pushed argument.
+When a loop branches to the entry address, both C routes capture the
+register live-ins from the one-time preheader, not from the backedge. On both
+architectures the result is independent of that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
 cannot be resolved. A void call clobber reaching a shared return does not
 supply an integer; a later EAX definition does. An unresolved format is

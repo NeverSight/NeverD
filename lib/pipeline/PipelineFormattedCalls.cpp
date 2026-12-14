@@ -237,13 +237,18 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
     const SourceABIValueLocation &Location = Parameter.Location;
     const bool Floating =
         Location.Kind == SourceABICarrierKind::FloatingRegister;
-    // An argument the registers do not hold is on the stack, which this
-    // binding does not read: such a call keeps the ordinary argument scan.
-    if (!Floating && Location.Kind != SourceABICarrierKind::IntegerRegister)
+    // The amd64 kernel uses integer words only. Once the register bank
+    // fills, the same placement supplies the exact stack offsets. Other
+    // stack conventions still use the ordinary argument scan.
+    const bool Stack =
+        KernelLog && Location.Kind == SourceABICarrierKind::Stack;
+    if (!Stack && !Floating &&
+        Location.Kind != SourceABICarrierKind::IntegerRegister)
       return std::nullopt;
     Result.Arguments.push_back(
         {Location.RegisterOffset, Location.ValueBytes, Floating,
-         Parameter.Type && Parameter.Type->Kind == NdTypeKind::Ptr});
+         Parameter.Type && Parameter.Type->Kind == NdTypeKind::Ptr,
+         Stack ? static_cast<uint32_t>(Location.EntryStackOffset) : 0u});
     Vectors += Floating;
   }
   // The caller counts the vector arguments in AL; a format that disagrees
@@ -255,7 +260,7 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
   return Result;
 }
 
-/// Whether \p A and \p B pass their arguments in the same registers, each
+/// Whether \p A and \p B pass their arguments in the same locations, each
 /// of the same width and class.
 bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
   return A.Arguments.size() == B.Arguments.size() &&
@@ -263,7 +268,8 @@ bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
                     [](const FormattedCallArgument &X,
                        const FormattedCallArgument &Y) {
                       return X.Register == Y.Register && X.Bytes == Y.Bytes &&
-                             X.Floating == Y.Floating;
+                             X.Floating == Y.Floating &&
+                             X.EntryStackOffset == Y.EntryStackOffset;
                     });
 }
 
@@ -445,7 +451,7 @@ void collectFormattedCalls(const BinaryImage &Img,
   if (!Convention || !Convention->FormattedCallArguments || Blocks.empty())
     return;
   // A call that paths setting different formats share passes the one its
-  // path set: each must name the arguments in the same registers, and an
+  // path set: each must name the arguments in the same locations, and an
   // argument carries an address only where every format says so.
   const auto Bind = [&](const LowOp &Call, const PrintfCallee &Callee,
                         const std::set<uint64_t> &Formats,
