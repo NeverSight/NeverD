@@ -210,7 +210,8 @@ void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
 /// bound, to a routine whose pclntab record does not give it no argument
 /// word, may take any save.  Unwind data alone enters no block; a function
 /// with a personality, whose dispatcher may read what it saved, keeps its
-/// saves.
+/// saves. In the analysis-only EH3 view, the source registration owns a
+/// complete EBX, ESI, EDI group proved private across handler entries.
 void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
                             BinaryFormat Format,
                             const BinaryImage *Image = nullptr);

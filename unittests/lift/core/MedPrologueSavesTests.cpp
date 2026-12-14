@@ -957,6 +957,120 @@ TEST_P(MedPrologueSaves, APushedEntryValueIsAPrologueSave) {
   EXPECT_EQ(Func.Blocks[0].Ops.size(), 10u);
 }
 
+TEST(MedSourceStackAccesses, EH3SavesNeedAnUnobservedCompletePushGroup) {
+  enum class Use {
+    Private,
+    Native,
+    Realigned,
+    MissingStack,
+    DifferentStack,
+    HandlerRead,
+    BodyRead,
+    PartialWrite,
+    AddressTaken,
+    MissingOrigin,
+    WrongRegister,
+    NonPush,
+    ProtectedSlot,
+    FutureValue,
+    NonAdjacent,
+    Argument,
+    OtherPersonality
+  };
+  for (Use Case :
+       {Use::Private, Use::Native, Use::Realigned, Use::MissingStack,
+        Use::DifferentStack, Use::HandlerRead, Use::BodyRead, Use::PartialWrite,
+        Use::AddressTaken, Use::MissingOrigin, Use::WrongRegister, Use::NonPush,
+        Use::ProtectedSlot, Use::FutureValue, Use::NonAdjacent, Use::Argument,
+        Use::OtherPersonality}) {
+    SCOPED_TRACE(static_cast<unsigned>(Case));
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.CC = CallingConv::CDECL;
+    F.FrameSize = 64;
+    F.AnalysisOnly = Case != Use::Native;
+    auto &EH = F.ExceptionMetadata.emplace();
+    EH.CodeRange = {F.Entry, 0x1080};
+    EH.ParseStatus = ExceptionParseStatus::Complete;
+    EH.Encoding = ExceptionEncoding::X86ScopeTableEH3;
+    EH.Personality = ExceptionPersonality::ExceptHandler3;
+    EH.Registration.emplace();
+    auto &Facts = F.RegistrationStates.emplace().Display.emplace();
+    Facts.FrameFromEntry = -4;
+    Facts.StackFromEntry = -44;
+    Facts.RecordFromFrame = -16;
+    Facts.FrameAddressesTaken.insert(-28);
+    if (Case == Use::Realigned)
+      EH.Registration->RealignedFrame.emplace();
+    if (Case == Use::MissingStack)
+      Facts.StackFromEntry.reset();
+    if (Case == Use::DifferentStack)
+      Facts.StackFromEntry = -48;
+    if (Case == Use::HandlerRead)
+      Facts.FrameReads[-36] = {0x1060};
+    if (Case == Use::AddressTaken)
+      Facts.FrameAddressesTaken.insert(-38);
+    if (Case == Use::OtherPersonality)
+      EH.Personality = ExceptionPersonality::ExceptHandler4;
+    const auto SI = reg(4, x86reg::RSI, 0);
+    const auto DI = reg(5, x86reg::RDI, 0);
+    auto &Block = F.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = F.Entry;
+    const auto Word = MedVar::makeConst(4, 4);
+    auto &Ops = Block.Ops;
+    Ops = {op(NdOp::COPY, sp(0), {sp(0)}),
+           op(NdOp::COPY, rbx(0), {rbx(0)}),
+           op(NdOp::COPY, SI, {SI}),
+           op(NdOp::COPY, DI, {DI}),
+           op(NdOp::INT_SUB, sp(1), {sp(0), MedVar::makeConst(32, 4)}),
+           op(NdOp::INT_SUB, sp(2), {sp(1), Word}),
+           op(NdOp::STORE, none(), {sp(2), rbx(0)}),
+           op(NdOp::INT_SUB, sp(3), {sp(2), Word}),
+           op(NdOp::STORE, none(), {sp(3), SI}),
+           op(NdOp::INT_SUB, sp(4), {sp(3), Word}),
+           op(NdOp::STORE, none(), {sp(4), DI})};
+    for (unsigned I = 0; I < 3; ++I) {
+      Ops[5 + 2 * I].Addr = Ops[6 + 2 * I].Addr = 0x1010 + I;
+      Ops[6 + 2 * I].OriginSeq = 1;
+    }
+    if (Case == Use::MissingOrigin)
+      Ops[8].OriginSeq = -1;
+    if (Case == Use::WrongRegister)
+      Ops[8].Inputs[1] = DI;
+    if (Case == Use::NonPush)
+      ++Ops[7].Addr;
+    if (Case == Use::NonAdjacent)
+      Ops[9].Addr = Ops[10].Addr = 0x1014;
+    if (Case == Use::FutureValue)
+      Ops[6].Inputs[1] = rbx(2);
+    if (Case == Use::ProtectedSlot)
+      Facts.RecordFromFrame = -32;
+    if (Case == Use::PartialWrite)
+      Ops.push_back(op(NdOp::STORE, none(), {sp(3), Word}));
+    if (Case == Use::BodyRead)
+      Ops.push_back(op(NdOp::LOAD, temp(9), {sp(2)}));
+    Ops.push_back(
+        op(NdOp::RETURN, none(), {Case == Use::BodyRead ? temp(9) : Word}));
+    for (auto &Op : Ops) {
+      Op.Output.TheArch = Arch::X86;
+      if (Op.Output.Size)
+        Op.Output.Size = 4;
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        Op.Inputs[I].TheArch = Arch::X86;
+        Op.Inputs[I].Size = 4;
+      }
+    }
+    if (Case == Use::PartialWrite)
+      Ops[11].Inputs[1].Size = 1;
+    if (Case == Use::Argument)
+      F.CallInfos.emplace_back().Args.push_back(Ops[6].Inputs[0]);
+    markKeptRegisterSpills(F, Arch::X86, BinaryFormat::COFF);
+    for (unsigned I : {6, 8, 10})
+      EXPECT_EQ(Ops[I].PrologueSave, Case == Use::Private) << I;
+  }
+}
+
 TEST(MedSourceStackAccesses, Win32ReusesThePushSlotOutsideItsSaveLifetime) {
   enum class Use {
     Before,

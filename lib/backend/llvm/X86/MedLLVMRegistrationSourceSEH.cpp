@@ -51,6 +51,7 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/IR/ValueHandle.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/ValueMapper.h"
@@ -244,6 +245,21 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   const RegistrationChainInfo &Chain = *EH.Registration;
   const RegistrationDisplayFacts &Facts = *Func.RegistrationStates->Display;
   const std::vector<RegistrationScopeRecord> &Scopes = Chain.Scopes;
+
+  // Keep every occurrence available while reconstructing the registration.
+  // A rewritten or removed instruction no longer identifies the proven store.
+  using Origin = std::pair<va_t, int>;
+  llvm::SmallVector<std::pair<Origin, llvm::WeakVH>> SourceSaves;
+  if (Func.AnalysisOnly && !EH4)
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops) {
+        if (!Op.PrologueSave || Op.Opcode != NdOp::STORE || Op.OriginSeq < 0)
+          continue;
+        const auto It = RegistrationMemoryIR.find({Op.Addr, Op.OriginSeq});
+        SourceSaves.emplace_back(Origin{Op.Addr, Op.OriginSeq},
+                                 It == RegistrationMemoryIR.end() ? nullptr
+                                                                  : It->second);
+      }
 
   std::map<va_t, const MedBlock *> ByStart;
   std::map<int, const MedBlock *> ById;
@@ -1217,6 +1233,21 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       InParents(EndBB);
     }
   }
+
+  // Only a completed source __try takes ownership of these saves. Preserve
+  // an incomplete group, including a store made volatile by a protected range.
+  if (SourceSaves.size() == registration_display::EH3SaveWords &&
+      llvm::all_of(SourceSaves, [&](const auto &Save) {
+        llvm::Value *V = Save.second;
+        auto *Store = llvm::dyn_cast_or_null<llvm::StoreInst>(V);
+        return Store && Store->getFunction() == &Parent && Store->isSimple() &&
+               !RegistrationIncomingIR.count(Save.first);
+      }))
+    for (const auto &[Key, Handle] : SourceSaves) {
+      llvm::Value *V = Handle;
+      RegistrationMemoryIR.erase(Key);
+      llvm::cast<llvm::StoreInst>(V)->eraseFromParent();
+    }
 
   // Installing and removing the registration record is what `__try` says.
   for (llvm::BasicBlock &Block : Parent)

@@ -13,6 +13,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/RegistrationDisplay.h"
 #include "neverd/ir/SourceStackFrame.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
@@ -845,6 +846,21 @@ const FrameAccess *pairedCpuSaves(const MedFunc &Func, const FrameAccess &Save,
   return &*Again;
 }
 
+bool isStackPush(const MedBlock &Block, const FrameAccess &Save,
+                 const TargetRegInfo &TRI) {
+  const auto At = stackOpPosition(Block, Save.Op);
+  if (!At || !*At || Save.Size != TRI.PointerSize)
+    return false;
+  const MedOp &Alloc = Block.Ops[*At - 1];
+  return Alloc.Opcode == NdOp::INT_SUB && Alloc.NumInputs == 2 &&
+         Alloc.Addr == Save.Op->Addr && Alloc.Output == Save.Op->Inputs[0] &&
+         Alloc.Output.Kind == MedVar::Reg &&
+         Alloc.Output.RegOff == TRI.StackPointer &&
+         Alloc.Inputs[0].Kind == MedVar::Reg &&
+         Alloc.Inputs[0].RegOff == TRI.StackPointer &&
+         Alloc.Inputs[1].isConst() && Alloc.Inputs[1].ConstVal == Save.Size;
+}
+
 void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
                       StackEntryKind Entry, llvm::ArrayRef<FrameAccess> Loads,
                       llvm::ArrayRef<FrameAccess> Stores,
@@ -878,19 +894,6 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
   const auto EntryPosition = [&](const MedOp *Op) {
     return EntryBlock ? stackOpPosition(*EntryBlock, Op) : std::nullopt;
   };
-  const auto IsPush = [&](const MedBlock &Block, const FrameAccess &Save) {
-    const auto At = stackOpPosition(Block, Save.Op);
-    if (!At || !*At || Save.Size != TRI.PointerSize)
-      return false;
-    const MedOp &Alloc = Block.Ops[*At - 1];
-    return Alloc.Opcode == NdOp::INT_SUB && Alloc.NumInputs == 2 &&
-           Alloc.Addr == Save.Op->Addr && Alloc.Output == Save.Op->Inputs[0] &&
-           Alloc.Output.Kind == MedVar::Reg &&
-           Alloc.Output.RegOff == TRI.StackPointer &&
-           Alloc.Inputs[0].Kind == MedVar::Reg &&
-           Alloc.Inputs[0].RegOff == TRI.StackPointer &&
-           Alloc.Inputs[1].isConst() && Alloc.Inputs[1].ConstVal == Save.Size;
-  };
 
   size_t ReadBudget = limits::ir::kSourceEntrySpillWork;
   size_t ForwardBudget = limits::ir::kSourceEntrySpillWork;
@@ -920,7 +923,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       // FrameSize is relative to the *unaligned* entry SP. In the aligned
       // frame require the push itself to allocate this private word.
       if (!EntryBlock || Save.Offset > -int64_t(Saved.Size) ||
-          !IsPush(*EntryBlock, Save))
+          !isStackPush(*EntryBlock, Save, TRI))
         continue;
     } else if (!isPrivateFrameAccess(Func, Layout, Save.Offset, Saved.Size)) {
       continue;
@@ -975,7 +978,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
         continue;
       if (SaveAt) {
         // Require the register to be popped before leaving the block.
-        if (!IsPush(*EntryBlock, Save) ||
+        if (!isStackPush(*EntryBlock, Save, TRI) ||
             llvm::none_of(Loads, [&](const FrameAccess &Read) {
               if (Read.Offset != Save.Offset || Read.Size != Save.Size)
                 return false;
@@ -996,7 +999,7 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
         // with a possible call outside the entry block.
         bool Pushed = false, MayCall = false;
         for (const auto &Block : llvm::drop_begin(Func.Blocks)) {
-          Pushed |= IsPush(Block, Save);
+          Pushed |= isStackPush(Block, Save, TRI);
           MayCall |= llvm::any_of(Block.Ops, [](const MedOp &Op) {
             return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
           });
@@ -4129,8 +4132,105 @@ void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
       Store.Op->PrologueSave = true;
 }
 
+/// The EH3 prologue pushes EBX, ESI and EDI after publishing its chain.
+/// A source __try owns those saves. Keep all three when the body or any
+/// callback can observe a slot, or the entry and handler frames disagree.
+/// This proof is for a tentative source view only. It never changes the
+/// memory occurrences used to reconstruct a native registration.
+static void markEH3SourceSaves(MedFunc &Func) {
+  if (Func.SkippedSSA || Func.AnalystStackFrame || Func.SourceParametersBound ||
+      Func.EntryKind != StackEntryKind::Call || !Func.ExceptionMetadata ||
+      !Func.RegistrationStates || !Func.RegistrationStates->Display)
+    return;
+  const auto &EH = *Func.ExceptionMetadata;
+  if (EH.Encoding != ExceptionEncoding::X86ScopeTableEH3 ||
+      EH.ParseStatus != ExceptionParseStatus::Complete || !EH.Registration ||
+      EH.Registration->RealignedFrame)
+    return;
+  const auto &Facts = *Func.RegistrationStates->Display;
+  if (!Facts.FrameFromEntry || !Facts.StackFromEntry)
+    return;
+  constexpr uint64_t Registers[] = {x86reg::RDI, x86reg::RSI, x86reg::RBX};
+  constexpr int64_t Word = sizeof(uint32_t);
+  static_assert(std::size(Registers) == registration_display::EH3SaveWords);
+  const int64_t Bottom = *Facts.StackFromEntry;
+  const int64_t End = Bottom + Word * registration_display::EH3SaveWords;
+  const int64_t FrameEnd = End - *Facts.FrameFromEntry;
+  if (Func.FrameSize <= 0 || Bottom < -Func.FrameSize || End > 0 ||
+      FrameEnd > Facts.RecordFromFrame ||
+      End >
+          registration_display::exceptionPointersSlot(Facts, *EH.Registration) -
+              Word ||
+      (!Facts.FrameReads.empty() &&
+       Facts.FrameReads.begin()->first < FrameEnd) ||
+      (!Facts.FrameWrites.empty() &&
+       Facts.FrameWrites.begin()->first < FrameEnd) ||
+      (!Facts.FrameAddressesTaken.empty() &&
+       *Facts.FrameAddressesTaken.begin() < FrameEnd))
+    return;
+
+  // Require one consecutive push sequence at the proved bottom of the
+  // source frame. A mere store of a preserved register is insufficient.
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  std::vector<FrameAccess> Loads, Stores;
+  frameAccessesOf(Func, Arch::X86, BinaryFormat::COFF, Func.EntryKind, Loads,
+                  Stores);
+  MedOp *Group[std::size(Registers)] = {};
+  const MedBlock *Owner = nullptr;
+  for (const FrameAccess &Store : Stores) {
+    if (!Store.overlaps(Bottom, End))
+      continue;
+    if (Store.Offset < Bottom || Store.Size != Word ||
+        (Store.Offset - Bottom) % Word)
+      return;
+    const size_t I = (Store.Offset - Bottom) / Word;
+    MedOp &Op = *Store.Op;
+    if (Group[I] || Op.Dead || Op.PrologueSave || Op.OriginSeq < 0 ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.Inputs[1].Kind != MedVar::Reg ||
+        Op.Inputs[1].RegOff != Registers[I] ||
+        !isEntryLiveInValue(Func, Op.Inputs[1], Registers[I]))
+      return;
+    if (!Owner) {
+      auto It = llvm::find_if(Func.Blocks, [&](const MedBlock &B) {
+        return stackOpPosition(B, &Op).has_value();
+      });
+      if (It == Func.Blocks.end())
+        return;
+      Owner = &*It;
+    }
+    if (!isStackPush(*Owner, Store, TRI))
+      return;
+    Group[I] = &Op;
+  }
+  for (size_t I = 0; I < std::size(Group); ++I)
+    if (!Group[I] ||
+        (I && (Group[I - 1] - Group[I] != 2 || Group[I]->Addr == InvalidVA ||
+               Group[I]->Addr + 1 != Group[I - 1]->Addr)))
+      return;
+
+  // The same proof used for ordinary saved registers checks aliases,
+  // overlaps and all reads. Only pure saves qualify, never forwarded uses.
+  std::set<MedOp *> Pure;
+  std::vector<CalleeSaveRead> BodyReads;
+  markSavesInFrame(Func, Arch::X86, BinaryFormat::COFF, Func.EntryKind, Loads,
+                   Stores, ValueReads(Func), BodyReads, nullptr, nullptr, {},
+                   &Pure);
+  if (llvm::all_of(Group, [&](MedOp *Op) { return Pure.count(Op); }))
+    for (MedOp *Op : Group)
+      Op->PrologueSave = true;
+}
+
 void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
                             BinaryFormat Format, const BinaryImage *Image) {
+  if (Architecture == Arch::X86 && Format == BinaryFormat::COFF &&
+      Func.AnalysisOnly && Func.RegistrationStates && Func.ExceptionMetadata &&
+      Func.ExceptionMetadata->Personality ==
+          ExceptionPersonality::ExceptHandler3) {
+    markEH3SourceSaves(Func);
+    return;
+  }
   // Unwind data alone enters no block of the function: a personality's
   // dispatcher does, and may read what the function saved.
   if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
