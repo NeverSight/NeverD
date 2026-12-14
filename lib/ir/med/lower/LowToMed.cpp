@@ -57,6 +57,7 @@
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/low/X86ArithmeticFlags.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -1896,7 +1897,7 @@ MedFunc LowToMedConverter::convertFunction(
       }
       // A call through a slot that always holds one of the image's own
       // functions calls that function (BinaryImage::ConstantCodeSlots).
-      std::optional<LowOp> DirectCall;
+      std::optional<LowOp> ResolvedCall;
       std::optional<MedCallTarget> CachedTarget;
       if (const auto &Call = LB.Ops[LowOpIndex];
           QualifyMIPSReturns && Call.Opcode == NdOp::CALL && Call.NumInputs &&
@@ -1906,7 +1907,29 @@ MedFunc LowToMedConverter::convertFunction(
           throw LowToMedConversionError(
               "MIPS direct call target has conflicting or unknown instruction "
               "mode");
-      if (const LowOp &Call = LB.Ops[LowOpIndex];
+      // Preserve the physical CALL edge in LowIR. The thunk consumes
+      // its dispatch register, not an ordinary C argument. Put that
+      // read before SSA and use the same slot and argument proofs as a
+      // native indirect call. SP inside the stub is not the caller's SP.
+      const auto &Physical = LB.Ops[LowOpIndex];
+      if (LinuxCalls && SourceReturnProjectionEnabled && Image &&
+          Physical.Opcode == NdOp::CALL && Physical.NumInputs == 1 &&
+          Physical.Inputs[0].isConst()) {
+        const auto Address = Physical.Inputs[0].Offset;
+        if (const auto Reg = x86LinuxRetpolineRegister(*Image, Address);
+            Reg && *Reg != x86reg::RSP &&
+            (!UserPrototypeCallees || !UserPrototypeCallees->count(Address))) {
+          const auto Site = sourceCallOccurrenceKey(Physical);
+          if (!Site || !SourceCallSiteHints ||
+              !SourceCallSiteHints->count(*Site)) {
+            ResolvedCall = Physical;
+            ResolvedCall->Opcode = NdOp::INDIR_CALL;
+            ResolvedCall->Inputs[0] =
+                NdVar::reg(*Reg, ConventionRegs.PointerSize);
+          }
+        }
+      }
+      if (const LowOp &Call = ResolvedCall ? *ResolvedCall : Physical;
           Image && !isPowerPC64ELFv1(TheArch) &&
           Call.Opcode == NdOp::INDIR_CALL && Call.NumInputs == 1 &&
           !Call.Inputs[0].isConst()) {
@@ -1938,9 +1961,9 @@ MedFunc LowToMedConverter::convertFunction(
         if (CachedTarget && !CachedTarget->ThroughSlot && !AnalystSite &&
             CachedTarget->addressesImage(Image->IsRelocatable) &&
             Image->hasExecutableCodeOwnerAt(CachedTarget->Address)) {
-          DirectCall = Call;
-          DirectCall->Opcode = NdOp::CALL;
-          DirectCall->Inputs[0] =
+          ResolvedCall = Call;
+          ResolvedCall->Opcode = NdOp::CALL;
+          ResolvedCall->Inputs[0] =
               NdVar::cst(CachedTarget->Address, Call.Inputs[0].Size);
         }
       }
@@ -1956,11 +1979,11 @@ MedFunc LowToMedConverter::convertFunction(
             throw LowToMedConversionError(
                 "MIPS code slot target has conflicting or unknown instruction "
                 "mode");
-          DirectCall = Call;
-          DirectCall->Opcode = NdOp::CALL;
-          DirectCall->Inputs[0] = NdVar::cst(*Target, Call.Inputs[0].Size);
+          ResolvedCall = Call;
+          ResolvedCall->Opcode = NdOp::CALL;
+          ResolvedCall->Inputs[0] = NdVar::cst(*Target, Call.Inputs[0].Size);
         }
-      const LowOp &LOp = DirectCall ? *DirectCall : LB.Ops[LowOpIndex];
+      const LowOp &LOp = ResolvedCall ? *ResolvedCall : LB.Ops[LowOpIndex];
       while (BoundaryIndex < LB.InstructionBoundaries.size()) {
         const LowInstructionBoundary &Boundary =
             LB.InstructionBoundaries[BoundaryIndex];
@@ -2424,6 +2447,16 @@ MedFunc LowToMedConverter::convertFunction(
         for (unsigned K = 0; K <= LOp.X87ScratchSlots; ++K)
           MOp.X87ClobberedSlots |= uint8_t(1u << ((Slot + 8 - K) & 7));
       }
+      if (LinuxCalls && Image && CachedTarget && CachedTarget->ThroughSlot &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs &&
+          !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
+          !MOp.SourceCallHint && !X87Arguments &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry)))
+        if (const auto *Args = LinuxCalls->forwardedSlotArguments(
+                *Image, Func.Entry, CachedTarget->Address)) {
+          MOp.NumInputs = 1;
+          bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
+        }
       if (LinuxCalls && TheArch == Arch::X86 && !TailCall &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&

@@ -7,6 +7,7 @@
 #include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/X86LinuxJumpLabel.h"
@@ -25,6 +26,33 @@
 #include <optional>
 
 namespace neverd {
+
+bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
+  const auto *Code = Image.readVA(Target, 1);
+  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
+      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
+    return false;
+  if (*Code == 0xc3)
+    return Image.isCodeAddress(Target);
+  // A return thunk is reached by one direct jump. Follow neither a call
+  // (which writes another return PC) nor a relocation without linked bytes.
+  const size_t Length = getDirectBranchLength(Image.Arch);
+  const auto *Bytes = Image.readVA(Target, Length);
+  if (!Bytes || !Image.isCodeRange(Target, Length) ||
+      Image.hasBytePatchIn(Target, Length))
+    return false;
+  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
+                                       Target, {.Jumps = true});
+  if (!Jump)
+    return false;
+  const auto Destination = Jump->target();
+  if (!Destination || !Image.isCodeAddress(*Destination) ||
+      Image.hasBytePatchIn(*Destination, 1))
+    return false;
+  const auto *Thunk = Image.readVA(*Destination, 1);
+  return Thunk && *Thunk == 0xc3;
+}
+
 namespace {
 
 std::optional<va_t> relative(va_t Field, int64_t Delta) {
@@ -309,7 +337,12 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     const auto Contract =
         llvm::StringSwitch<Logger>(Name)
             .Cases({"_printk", "_printk_deferred"}, {1, true})
-            .Case("sysfs_emit", {2, true})
+            .Cases({"sysfs_emit", "dev_set_name", "sprintf"}, {2, true})
+            .Cases({"snprintf", "scnprintf"},
+                   {3, true, Logger::Prefix::Bounded})
+            .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
+            .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
+            .Case("kobject_init_and_add", {4, true})
             .Case("__warn_printk", {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},

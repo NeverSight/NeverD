@@ -20,6 +20,9 @@ class ELFObjectFileBase;
 namespace neverd {
 struct BinaryImage;
 
+/// An ordinary RET or a direct transfer to a bare RET, never RET imm.
+bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target);
+
 /// Immutable evidence from the linked ELF. File == InvalidVA denotes a
 /// compact bug_entry. Fatal BUG entries keep ordinary UD2 semantics.
 struct X86LinuxWarning {
@@ -68,6 +71,10 @@ struct X86LinuxPatchSites {
   struct Logger {
     uint8_t FixedCount;
     bool ReturnsValue;
+    // Context pointers precede the format except for a size_t capacity
+    // or a gfp_t allocation mask. The latter family returns a string.
+    enum class Prefix : uint8_t { Context, Bounded, Allocating };
+    Prefix Form = Prefix::Context;
   };
   llvm::DenseMap<va_t, Logger> Loggers;
   bool isVoidLogger(va_t Entry) const {

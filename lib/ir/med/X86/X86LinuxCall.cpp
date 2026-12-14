@@ -35,32 +35,6 @@
 
 namespace neverd {
 
-bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
-  const auto *Code = Image.readVA(Target, 1);
-  if (!Code || (*Code != 0xc3 && *Code != 0xe9) ||
-      !isLinuxKernelTypeImage(Image) || Image.hasBytePatchIn(Target, 1))
-    return false;
-  if (*Code == 0xc3)
-    return Image.isCodeAddress(Target);
-  // A return thunk is reached by one direct jump. Follow neither a call
-  // (which writes another return PC) nor a relocation without linked bytes.
-  const size_t Length = getDirectBranchLength(Image.Arch);
-  const auto *Bytes = Image.readVA(Target, Length);
-  if (!Bytes || !Image.isCodeRange(Target, Length) ||
-      Image.hasBytePatchIn(Target, Length))
-    return false;
-  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Length,
-                                       Target, {.Jumps = true});
-  if (!Jump)
-    return false;
-  const auto Destination = Jump->target();
-  if (!Destination || !Image.isCodeAddress(*Destination) ||
-      Image.hasBytePatchIn(*Destination, 1))
-    return false;
-  const auto *Thunk = Image.readVA(*Destination, 1);
-  return Thunk && *Thunk == 0xc3;
-}
-
 std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
   // asm/fpu/api.h, kernel/entry/common.c and asm/entry-common.h. A
   // call on a work-flag edge must not acquire the interrupted GPRs as
@@ -69,7 +43,10 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
       Name == "fpregs_mark_activate" || Name == "schedule" ||
       Name == "fire_user_return_notifiers")
     return 0;
-  if (Name == "exit_to_user_mode_prepare")
+  // arch/x86/lib/delay.c: dispatch through delay_fn is a void tail
+  // transfer even if a scratch register reaches the return thunk.
+  if (Name == "exit_to_user_mode_prepare" || Name == "__delay" ||
+      Name == "__const_udelay" || Name == "__udelay" || Name == "__ndelay")
     return 1;
   return std::nullopt;
 }
@@ -162,6 +139,27 @@ X86LinuxCall registers(std::initializer_list<uint64_t> Inputs,
         {SourceABICarrierKind::IntegerRegister, Reg, 0, 4});
   Call.Result = Output;
   Call.Preserved = Volatile & ~Writes;
+  return Call;
+}
+
+X86LinuxCall fourRegparmWords() {
+  auto Call = registers({RAX, RDX, RCX}, RAX, Volatile);
+  Call.Arguments.Parameters.push_back({SourceABICarrierKind::Stack, 0, 4, 4});
+  return Call;
+}
+
+// arch/x86/kernel/acpi/boot.c: the device pointer and three dwords
+// are passed unchanged to the registered implementation. The fourth
+// argument is on the stack only in the regparm kernel.
+X86LinuxCall registerGsiCall(Arch A) {
+  if (A == Arch::X86)
+    return fourRegparmWords();
+  X86LinuxCall Call;
+  Call.Result = RAX;
+  for (const auto Reg : {RDI, RSI, RDX, RCX})
+    Call.Arguments.Parameters.push_back(
+        {SourceABICarrierKind::IntegerRegister, Reg, 0,
+         static_cast<uint16_t>(Reg == RDI ? 8 : 4)});
   return Call;
 }
 
@@ -395,6 +393,17 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     return registers({RAX, RCX}, RCX, family(RCX));
   if (Name == "__put_user_8" || Name == "__put_user_nocheck_8")
     return registers({RAX, RDX, RCX}, RCX, family(RCX));
+  // atomic64_32.h: read has only a "c" input; the early-clobber
+  // EDX:EAX pair is the result and EBX is not an argument.
+  if (Name == "atomic64_read_cx8" || Name == "atomic64_read_386")
+    return registers({RCX}, RAX, family(RAX) | family(RDX));
+  if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
+    if (Name == "acpi_register_gsi")
+      return registerGsiCall(Image.Arch);
+    // drivers/base/devres.c: dev, release, match, match_data.
+    if (Name == "devres_release")
+      return fourRegparmWords();
+  }
   // atomic64_32.h uses S, b, c as inputs and the early-clobber A pair.
   if (Name == "atomic64_xchg_cx8" || Name == "atomic64_xchg_386")
     return registers({RSI, RBX, RCX}, RAX, family(RAX) | family(RDX));
@@ -440,7 +449,9 @@ bool i386LinuxPairResult(llvm::StringRef Name, bool WidePhysical) {
            Name.find_first_not_of("0123456789") == llvm::StringRef::npos;
   return userWord(Name, "__get_user_") ||
          llvm::StringSwitch<bool>(Name)
-             .Cases({"atomic64_xchg_cx8", "atomic64_xchg_386"}, true)
+             .Cases({"atomic64_read_cx8", "atomic64_read_386",
+                     "atomic64_xchg_cx8", "atomic64_xchg_386"},
+                    true)
              .Cases({"atomic64_inc_return_cx8", "atomic64_dec_return_cx8"},
                     true)
              .Cases({"memparse", "simple_strtoull", "div64_u64"}, true)
@@ -527,6 +538,13 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
+    if (S.IsFunc && S.Name == "acpi_register_gsi" && S.Size &&
+        Image.isCodeRange(S.Addr, S.Size) &&
+        !Image.functionHasBytePatch(S.Addr)) {
+      if (Selected.try_emplace(S.Addr, &S).second)
+        Calls.Direct.try_emplace(S.Addr, registerGsiCall(Image.Arch));
+      continue;
+    }
     if (S.IsFunc && S.Name == "__SCT__xen_hypercall" &&
         xenTrampoline(Image, S)) {
       Calls.XenTrampoline = S.Addr;
@@ -771,6 +789,20 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   if (Apic && Default && Read)
     indexIcrRead(Image, *Apic, *Default, *Read, *Calls);
   return Calls;
+}
+
+const FixedIntegerCallArguments *
+X86LinuxCalls::forwardedSlotArguments(const BinaryImage &Image, va_t Wrapper,
+                                      va_t Slot) const {
+  const auto It = Direct.find(Wrapper);
+  if (It == Direct.end() || helperName(Image, Wrapper) != "acpi_register_gsi")
+    return nullptr;
+  const auto *S = Image.findSymbolAt(Slot);
+  if (!S || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
+      S->Origin != NameOrigin::Stated || S->Name != "__acpi_register_gsi" ||
+      S->Size != Image.getPointerSize() || Image.hasBytePatchIn(Slot, S->Size))
+    return nullptr;
+  return &It->second.Arguments;
 }
 
 std::optional<X86LinuxCall> X86LinuxCalls::siteCall(const BinaryImage &Image,

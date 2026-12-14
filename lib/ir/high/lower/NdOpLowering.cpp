@@ -342,7 +342,8 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
     }
   if (Logger && !CallExpr->SourceCalleeType &&
       CallExpr->Operands.size() >= Logger->FixedCount)
-    CallExpr->SourceCalleeType = x86LinuxLoggerType(*Logger);
+    CallExpr->SourceCalleeType =
+        x86LinuxLoggerType(*Logger, Image->getPointerSize());
   if (auto Signature = boundFloatingCallArguments(
           CurOp, TargetArch,
           Image ? Image->abiFormat() : BinaryFormat::Unknown))

@@ -90,6 +90,8 @@ TypeRef fixedType(std::string_view Type) {
     return NdType::makeVoid();
   if (Type == "int")
     return NdType::makeInt(sizeof(int32_t), true);
+  if (Type == "unsigned int")
+    return NdType::makeInt(sizeof(uint32_t), false);
   if (Type == "size_t")
     return NdType::makeInt(sizeof(uint64_t), false);
   if (libc::isPointerType(Type))
@@ -121,15 +123,36 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
           "seq_printf", "void", {"void *", "const char *"}, 2};
       static constexpr libc::LibCPrintfFormat Dynamic{
           "__dynamic_dev_dbg", "void", {"void *", "void *", "const char *"}, 3};
+      static constexpr libc::LibCPrintfFormat Bounded{
+          "snprintf", "int", {"void *", "size_t", "const char *"}, 3};
+      static constexpr libc::LibCPrintfFormat Allocate{
+          "kasprintf", "char *", {"unsigned int", "const char *"}, 2};
+      static constexpr libc::LibCPrintfFormat Managed{
+          "devm_kasprintf",
+          "char *",
+          {"void *", "unsigned int", "const char *"},
+          3};
+      static constexpr libc::LibCPrintfFormat Kobject{
+          "kobject_init_and_add",
+          "int",
+          {"void *", "void *", "void *", "const char *"},
+          4};
       const auto &Logger = It->second;
-      const auto *Routine =
-          Logger.FixedCount == 1   ? (Logger.ReturnsValue ? &Printk : &Warn)
-          : Logger.FixedCount == 2 ? (Logger.ReturnsValue ? &Buffer : &Context)
-                                   : &Dynamic;
-      const auto Family =
-          formatRegister(Img.Arch, Routine->ParamCount == 1   ? x86reg::RDI
-                                   : Routine->ParamCount == 2 ? x86reg::RSI
-                                                              : x86reg::RDX);
+      using Prefix = X86LinuxPatchSites::Logger::Prefix;
+      const libc::LibCPrintfFormat *Routine;
+      if (Logger.Form == Prefix::Allocating)
+        Routine = Logger.FixedCount == 2 ? &Allocate : &Managed;
+      else if (Logger.Form == Prefix::Bounded)
+        Routine = &Bounded;
+      else if (Logger.FixedCount == 1)
+        Routine = Logger.ReturnsValue ? &Printk : &Warn;
+      else if (Logger.FixedCount == 2)
+        Routine = Logger.ReturnsValue ? &Buffer : &Context;
+      else
+        Routine = Logger.FixedCount == 3 ? &Dynamic : &Kobject;
+      const auto Family = formatRegister(
+          Img.Arch, getTargetRegInfo(Img.Arch).integerParamRegs(
+                        Img.abiFormat())[Routine->ParamCount - 1]);
       if (Family)
         return PrintfCallee{Routine, *Family, true};
     }

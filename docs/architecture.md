@@ -17976,7 +17976,10 @@ Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier
 `L`. The fixed prefix distinguishes printk from seq_file and device
 logging, and includes both context arguments before a dynamic device or
-ACPI handle format. On i386 the variadic prefix is stack-based even for
+ACPI handle format. The operand before the format can also be a native
+size in snprintf or a 32-bit allocation mask in kasprintf and
+devm_kasprintf. The allocating variants return a string, not a byte count.
+On i386 the variadic prefix is stack-based even for
 a regparm kernel. On both architectures the result is independent of
 that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
@@ -18011,6 +18014,16 @@ another register and consume the high word only at a shared CMP/SBB.
 Require the moved result on that incoming edge, a still-live EDX and
 a borrow from the low comparison feeding the high operation. This proof
 does not depend on whether the callee is also selected for emission.
+
+An unsized Linux x86 retpoline label is not evidence of a non-returning
+callee. Recognize a local call over the speculation stop only when the
+actual bytes overwrite the pushed PC with a full-width register and end
+in RET or a direct jump to a plain RET. Reuse the interior-call proof for
+the pushed slot and the caller's return address. An intact PC still
+resumes the loop. Preserve the original direct call in LowIR; before SSA
+recover the indirect register operand so that its definition is not dead.
+Do not substitute the caller's stack pointer for the value inside the
+thunk or infer an argument list from the thunk name.
 
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
 the status of a user store is in ECX, not EAX; a user load can produce

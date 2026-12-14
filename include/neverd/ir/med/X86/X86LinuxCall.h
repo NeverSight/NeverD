@@ -8,6 +8,7 @@
 #define NEVERD_IR_MED_X86_X86LINUXCALL_H
 
 #include "neverd/ir/IntegerCallArguments.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -23,9 +24,6 @@ struct MedBlock;
 struct MedOp;
 struct LowFunc;
 struct LowBlock;
-
-/// An ordinary RET or a direct transfer to a bare RET, never RET imm.
-bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target);
 
 /// Stable C declarations for linked kernel routines whose warning exits
 /// need not leave a result. Does not apply to architecture-specific thunks.
@@ -50,6 +48,11 @@ struct X86LinuxCalls {
                                        const MedFunc &Caller,
                                        const MedBlock &Block,
                                        const MedOp &Call) const;
+  /// A forwarding wrapper and its mutable, typed dispatch slot must
+  /// agree. Do not bind the routine stored there at link time.
+  const FixedIntegerCallArguments *
+  forwardedSlotArguments(const BinaryImage &Image, va_t Wrapper,
+                         va_t Slot) const;
   struct Paravirt {
     va_t Slot;
     va_t Native;

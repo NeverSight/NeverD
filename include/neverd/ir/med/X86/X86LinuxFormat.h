@@ -31,14 +31,23 @@ x86LinuxLogger(const BinaryImage *Image, va_t Target) {
 
 /// Context pointers precede the format. The caller supplies the variable
 /// arguments, not the save area of the linked callee.
-inline TypeRef x86LinuxLoggerType(const X86LinuxPatchSites::Logger &Logger) {
+inline TypeRef x86LinuxLoggerType(const X86LinuxPatchSites::Logger &Logger,
+                                  unsigned PointerBytes) {
   std::vector<TypeRef> Params(Logger.FixedCount,
                               NdType::makePtr(NdType::makeVoid()));
   Params.back() = NdType::makePtr(NdType::makeInt(1, true));
-  return NdType::makeFunc(
-      Logger.ReturnsValue ? NdType::makeInt(4, true) : NdType::makeVoid(),
-      std::move(Params), types::CallingConvention::Unspecified,
-      /*Variadic=*/true);
+  auto Result =
+      Logger.ReturnsValue ? NdType::makeInt(4, true) : NdType::makeVoid();
+  using Prefix = X86LinuxPatchSites::Logger::Prefix;
+  if (Logger.Form == Prefix::Bounded)
+    Params[Logger.FixedCount - 2] = NdType::makeInt(PointerBytes, false);
+  else if (Logger.Form == Prefix::Allocating) {
+    Params[Logger.FixedCount - 2] = NdType::makeInt(4, false);
+    Result = Params.back();
+  }
+  return NdType::makeFunc(std::move(Result), std::move(Params),
+                          types::CallingConvention::Unspecified,
+                          /*Variadic=*/true);
 }
 
 } // namespace neverd

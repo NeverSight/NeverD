@@ -5572,7 +5572,8 @@ void recoverCallAbi(
       if (Logger && CI.Args.size() >= Logger->FixedCount) {
         CI.VarArgFixedCount = Logger->FixedCount;
         if (!CI.SourceCalleeType)
-          CI.SourceCalleeType = x86LinuxLoggerType(*Logger);
+          CI.SourceCalleeType =
+              x86LinuxLoggerType(*Logger, Img->getPointerSize());
       }
       RecordCall();
     }
