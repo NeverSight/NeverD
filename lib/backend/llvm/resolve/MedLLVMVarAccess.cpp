@@ -1705,8 +1705,20 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
     Initial = llvm::ConstantInt::get(Ty, 0);
   else if (isX87ControlWord(TargetArch, V))
     Initial = emitX87ControlRead(AllocBuilder);
-  else if (V.Kind == MedVar::Reg && V.SSAVer == 0 &&
-           entryRegisterUnspecified(V))
+  else if (TargetArch == Arch::X86 && TargetFormat == BinaryFormat::COFF &&
+           CurMedFunc && CurMedFunc->CompleteLiftCoverage &&
+           !CurMedFunc->SkippedSSA && V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+           V.Size == getTargetRegInfo(TargetArch).PointerSize &&
+           getTargetRegInfo(TargetArch).isFramePointer(V.RegOff)) {
+    // Reading frame 1 on Windows i386 makes the prologue preserve EBP.
+    // Its saved word is exactly the register on entry, even if the
+    // caller used it for data. Never use it for later SSA versions.
+    auto *Frame = AllocBuilder.CreateIntrinsic(llvm::Intrinsic::frameaddress,
+                                               {AllocBuilder.getPtrTy()},
+                                               {AllocBuilder.getInt32(1)});
+    Initial = AllocBuilder.CreatePtrToInt(Frame, Ty);
+  } else if (V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+             entryRegisterUnspecified(V))
     Initial = AllocBuilder.CreateFreeze(llvm::PoisonValue::get(Ty));
   else
     Initial = llvm_source_unknown::createEntrySeed(

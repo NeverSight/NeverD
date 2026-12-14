@@ -49,6 +49,34 @@ void addCall(HighFunc &F, const HighFunc &Callee, bool ReadParameters) {
   F.Body.insert(F.Body.begin(), std::move(Call));
 }
 
+TEST(HighCParamUsage, OnlyTheWin32EntryFrameIsTheSavedCallerWord) {
+  for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF}) {
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X86;
+    Options.Format = Format;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    MedVar Word;
+    Word.Kind = MedVar::Reg;
+    Word.TheArch = Arch::X86;
+    Word.Size = 4;
+    Word.RegOff = getTargetRegInfo(Arch::X86).FramePointer;
+    Word.SSAVer = 0;
+    Word.RenameTag = -1;
+    auto Entry = HighExpr::makeVar(Word, NdType::makeInt(4));
+    EXPECT_EQ(Writer.isCallerFrameEntry(*Entry), Format == BinaryFormat::COFF);
+    Entry->Var.SSAVer = 1;
+    EXPECT_FALSE(Writer.isCallerFrameEntry(*Entry));
+    Entry->Var.SSAVer = 0;
+    Entry->Var.Size = 2;
+    EXPECT_FALSE(Writer.isCallerFrameEntry(*Entry));
+    Entry->Var.Size = 4;
+    Entry->Var.RegOff = getTargetRegInfo(Arch::X86).StackPointer;
+    EXPECT_FALSE(Writer.isCallerFrameEntry(*Entry));
+  }
+}
+
 TEST(HighCParamUsage, FilterNeedsBothTheRightRegistersAndAProvenFrameBase) {
   for (Arch Target : {Arch::X64, Arch::AArch64}) {
     SCOPED_TRACE(static_cast<int>(Target));

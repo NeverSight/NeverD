@@ -7684,8 +7684,10 @@ bool HighCWriter::isCallerFrameEntry(const HighExpr &E) const {
          E.Var.SSAVer == 0 && E.Var.RenameTag < 0 &&
          E.Var.Size == TRI.PointerSize && TRI.FramePointer &&
          TRI.isFramePointer(E.Var.RegOff) &&
-         (CapturedCallerFrame || (Opts.TheArch == Arch::X64 &&
-                                  CapturedEntryRegisters.count(E.Var.RegOff)));
+         (CapturedCallerFrame ||
+          (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF) ||
+          (Opts.TheArch == Arch::X64 &&
+           CapturedEntryRegisters.count(E.Var.RegOff)));
 }
 
 bool HighCWriter::isPlatformRegisterEntry(const HighExpr &E) const {
@@ -7754,10 +7756,7 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
     // The prologue the compiler gives a function that asks for it saves
     // that register, and __builtin_frame_address(1) reads the saved value
     // back, whatever the caller keeps in the register.
-    if ((CapturedCallerFrame || (Opts.TheArch == Arch::X64 &&
-                                 CapturedEntryRegisters.count(E.Var.RegOff))) &&
-        E.Var.Kind == MedVar::Reg && TRI.isFramePointer(E.Var.RegOff) &&
-        E.Var.Size == TRI.PointerSize)
+    if (isCallerFrameEntry(E))
       return "(uintptr_t)__builtin_frame_address(1)";
     // A context save stores the entry register and does not use it as a
     // value. The stored bits are that register, same as x18 above.

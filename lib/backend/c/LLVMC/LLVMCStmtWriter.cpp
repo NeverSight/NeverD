@@ -5038,9 +5038,12 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
         Call.arg_size() == 1
             ? llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0))
             : nullptr;
+    const bool SavedFrame =
+        Opts.TheArch == Arch::AArch64 ||
+        (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF);
     if (!Depth || (!Depth->isZero() &&
-                   !(Opts.TheArch == Arch::AArch64 &&
-                     IID == llvm::Intrinsic::frameaddress && Depth->isOne())))
+                   !(SavedFrame && IID == llvm::Intrinsic::frameaddress &&
+                     Depth->isOne())))
       throw std::runtime_error("unsupported frame/return-address depth");
     emitIndent(Indent);
     OS << getName(&Call) << " = "

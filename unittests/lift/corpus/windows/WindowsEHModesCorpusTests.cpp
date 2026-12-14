@@ -321,6 +321,29 @@ TEST(WindowsEHModesCorpus, DecompilesRegistrationCalleeProofCycles) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Win32CallbacksReadTheirSavedFrame) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/x86/native/gs/o0/"
+                     "abi-probe/cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  for (bool LLVMC : {false, true}) {
+    auto Source = decompileToSource(Input, 120, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    for (StringRef Name : {"sub_401180", "sub_40119F"}) {
+      SCOPED_TRACE(Name.str());
+      const size_t At =
+          Source->find(Name.str() + (LLVMC ? "() {" : "(void) {"));
+      ASSERT_NE(At, std::string::npos);
+      StringRef Body = StringRef(*Source).substr(At).split("\n}").first;
+      EXPECT_TRUE(Body.contains("__builtin_frame_address(1)"));
+      EXPECT_FALSE(Body.contains("no recovered"));
+      EXPECT_FALSE(Body.contains("incoming register has no definition"));
+      // The first callback has an actual UD2 on its null edge.
+      if (LLVMC && Name == "sub_401180")
+        EXPECT_TRUE(Body.contains("__builtin_trap();"));
+    }
+  }
+}
+
 enum class NativeTargetRecord : uint8_t {
   FH4,
   GSWrappedCxx,
