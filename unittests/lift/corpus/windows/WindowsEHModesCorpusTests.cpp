@@ -29,6 +29,7 @@
 #include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <array>
 #include <filesystem>
@@ -36,6 +37,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace llvm;
@@ -383,6 +385,67 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyKeepsTheNormalResult) {
     EXPECT_TRUE(Body.contains("__finally"));
     EXPECT_TRUE(Body.contains("switch (EAX_"));
     EXPECT_FALSE(Body.contains("no recovered machine state"));
+  }
+}
+
+// The direct C++ frame can install its registration before or after the
+// reservation. The runtime resumes on the saved stack, including after a
+// nested catch. The caller supplies only the stack argument in either case.
+TEST(WindowsEHModesCorpus, DirectCxxReservationIsNotAnECXArgument) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/x86/native";
+  for (const bool GS : {false, true}) {
+    const auto Input = Root / (GS ? "gs" : "no-gs") / "o0/abi-probe" /
+                       (GS ? "cxx_eh_probe-msvc-x86-native-gs-o0.exe"
+                           : "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+    SCOPED_TRACE(Input.string());
+    for (const bool LLVMC : {false, true}) {
+      auto Source = decompileToSource(Input, 120, {}, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      StringRef Text(*Source);
+      EXPECT_TRUE(Text.contains("sub_4011B0(7);"));
+      EXPECT_TRUE(Text.contains(GS ? "sub_401340();" : "sub_401330();"));
+      EXPECT_TRUE(Text.contains(GS ? "sub_4013F0(0xD);" : "sub_4013E0(0xD);"));
+      EXPECT_TRUE(Text.contains(GS ? "sub_4014D0();" : "sub_4014A0();"));
+    }
+  }
+}
+
+TEST(WindowsEHModesCorpus, DirectCxxReservationNeedsTheEntirePrefix) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  // Replace one load by a read of the reserved word, make the overwrite
+  // partial, or redirect the cookie store into SavedESP. Never execute
+  // these malformed copies.
+  for (auto [From, To] :
+       {std::pair{StringRef("\xA1\x04\x50\x40\0\x33\xC5\x89\x45\xEC", 10),
+                  StringRef("\x8B\x45\xF0\x90\x90\x33\xC5\x89\x45\xEC")},
+        std::pair{StringRef("\x89\x65\xF0\x6A\x40"),
+                  StringRef("\x88\x65\xF0\x6A\x40")},
+        std::pair{StringRef("\x89\x45\xEC\x53\x56\x57\x50"),
+                  StringRef("\x89\x45\xF0\x53\x56\x57\x50")}}) {
+    std::string Bytes = (*File)->getBuffer().str();
+    size_t At = StringRef(Bytes).find(From);
+    ASSERT_EQ(From.size(), To.size());
+    ASSERT_NE(At, StringRef::npos);
+    ASSERT_EQ(StringRef(Bytes).rfind(From), At);
+    Bytes.replace(At, From.size(), To.str());
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-cxx-stack", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    auto Source = decompileToSource(Path.str().str());
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    EXPECT_TRUE(
+        StringRef(*Source).contains("sub_4013F0(int32_t arg0, int32_t arg1)"));
   }
 }
 

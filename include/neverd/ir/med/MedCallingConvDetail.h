@@ -172,7 +172,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
 /// Remove the store of a prologue's `push ecx` that only makes room for a local
 /// the function writes before it reads, and the register's live-in if nothing
 /// else reads it: it is no parameter.  i386 only.
-void dropReservingPushes(MedFunc &Func);
+void dropReservingPushes(MedFunc &Func, const BinaryImage *Image = nullptr);
 
 /// Additional i386 integer inputs read through EBX, ESI or EDI. A saved
 /// register alone supplies no evidence: its incoming bits must reach a value
