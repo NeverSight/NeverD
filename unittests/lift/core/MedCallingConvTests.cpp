@@ -4571,6 +4571,74 @@ TEST(MedABIPass, CallStackOffsetArithmeticRejectsOverflow) {
   }
 }
 
+TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
+  constexpr Arch A = Arch::X86;
+  constexpr va_t Callee = 0x2000;
+  constexpr va_t Global = 0x4040b0;
+  const auto &TRI = getTargetRegInfo(A);
+  enum class Write { Object, Scalar, PastEnd, Unmapped, Executable, Atomic };
+  for (Write W : {Write::Object, Write::Scalar, Write::PastEnd, Write::Unmapped,
+                  Write::Executable, Write::Atomic}) {
+    SCOPED_TRACE(static_cast<int>(W));
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Format = BinaryFormat::COFF;
+    Img.Bits = Bitness::Bits32;
+    Segment Data;
+    Data.VA = Global;
+    Data.Size = W == Write::PastEnd ? 3 : 4;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    if (W == Write::Executable)
+      Data.Flags = Data.Flags | SegmentFlags::Executable;
+    if (W != Write::Unmapped)
+      Img.Segments.push_back(Data);
+
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(2);
+    MedBlock &Entry = F.Blocks.front();
+    Entry.Id = 0;
+    Entry.StartAddr = F.Entry;
+    Entry.Succs = {1};
+    const MedVar SP = reg(10, 0, TRI.PointerSize, TRI.StackPointer, A);
+    const MedVar Pushed = reg(10, 1, TRI.PointerSize, TRI.StackPointer, A);
+    addLiveIn(Entry, SP);
+    Entry.Ops.push_back(
+        binary(NdOp::INT_SUB, Pushed, SP, MedVar::makeConst(4, 4)));
+    MedOp Store;
+    Store.Opcode = NdOp::STORE;
+    Store.addInput(Pushed);
+    Store.addInput(MedVar::makeConst(17, 4));
+    Entry.Ops.push_back(Store);
+    Store.Inputs[0] = MedVar::makeConst(
+        Global, 8,
+        W == Write::Scalar ? ConstantAddressProvenance::Scalar
+                           : ConstantAddressProvenance::DataAddress);
+    Store.Inputs[1] = MedVar::makeConst(0, 4);
+    if (W == Write::Atomic)
+      Store.Opcode = NdOp::ATOMIC_XCHG;
+    Entry.Ops.push_back(Store);
+
+    MedBlock &Next = F.Blocks.back();
+    Next.Id = 1;
+    Next.StartAddr = F.Entry + 0x10;
+    Next.Preds = {0};
+    MedOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.Addr = Next.StartAddr;
+    Call.Output = reg(30, 0, TRI.PointerSize, TRI.IntReturnReg, A);
+    Call.addInput(MedVar::makeConst(Callee, TRI.PointerSize));
+    Next.Ops.push_back(Call);
+    std::map<va_t, int> Registers{{Callee, 0}}, Total{{Callee, 1}};
+    recoverCallAbi(F, A, {{Callee, "callee"}}, &Img, &Registers, &Total);
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos.front().Args;
+    const bool Recovered =
+        !Args.empty() && Args[0].isConst() && Args[0].ConstVal == 17;
+    EXPECT_EQ(Recovered, W == Write::Object);
+  }
+}
+
 TEST(MedABIPass, X86CdeclRecoversStackAddressesDefinedInPredecessor) {
   constexpr Arch TheArch = Arch::X86;
   constexpr va_t Callee = 0x2000;
