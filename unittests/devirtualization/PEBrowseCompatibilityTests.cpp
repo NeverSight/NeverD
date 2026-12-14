@@ -405,13 +405,56 @@ TEST(PEBrowseCompatibility, InvalidNamesAndReservedOrdinalBitsAreDiagnosed) {
 }
 
 TEST(PEBrowseCompatibility, UnterminatedDirectoryPublishesNoDescriptors) {
+  // The section's mapped bytes end right after the only descriptor, so no
+  // null descriptor follows it anywhere.
   Fixture F;
-  F.directory(IMPORT_TABLE, 0x2000, 20);
+  F.put32(F.IData + 0x1ec, 0x2100);
+  F.put32(F.IData + 0x1ec + 12, 0x2080);
+  F.put32(F.IData + 0x1ec + 16, 0x2180);
+  F.directory(IMPORT_TABLE, 0x21ec, 20);
   auto Image = load(F);
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   expectNoBindings(*Image);
   EXPECT_EQ(Image->LoadDiagnostics.back().Code,
             "pe.import_directory_unterminated");
+}
+
+TEST(PEBrowseCompatibility, ADirectorySizeShortOfItsTerminatorStillBinds) {
+  // An import table rebuilt into an image dumped from memory can declare its
+  // descriptors without the null one after them.  The loader reads on to
+  // that terminator and binds what it names.
+  for (const bool Wide : {false, true}) {
+    Fixture F(Wide);
+    F.directory(IMPORT_TABLE, 0x2000, 20);
+    auto Image = load(F);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    ASSERT_EQ(Image->Imports.size(), 1u);
+    EXPECT_EQ(Image->Imports[0].IATAddr, F.Base + 0x2180);
+    EXPECT_EQ(Image->Imports[0].Module, "example.dll");
+    EXPECT_TRUE(std::any_of(Image->LoadDiagnostics.begin(),
+                            Image->LoadDiagnostics.end(),
+                            [](const LoadDiagnostic &D) {
+                              return D.Code == "pe.import_directory_size_short";
+                            }));
+  }
+}
+
+TEST(PEBrowseCompatibility, RawBytesPastVirtualSizeMayLieUnderTheNextSection) {
+  // A dumped image keeps raw data past .text's virtual size, over the file
+  // bytes of .idata.  The loader maps none of it, so the base relocations
+  // still read and the imports still bind.
+  for (const bool Wide : {false, true}) {
+    Fixture F(Wide);
+    const size_t Text = Fixture::Optional + (Wide ? 240 : 224);
+    F.put32(Text + 16, 0x400);
+    F.put32(F.IData + 0x1c0, 0x1000);
+    F.put32(F.IData + 0x1c4, 12);
+    F.directory(BASE_RELOCATION_TABLE, 0x21c0, 12);
+    auto Image = load(F);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    ASSERT_EQ(Image->Imports.size(), 1u);
+    EXPECT_EQ(Image->Imports[0].Module, "example.dll");
+  }
 }
 
 TEST(PEBrowseCompatibility, ConflictingModulesAndPartialSlotsDoNotBind) {

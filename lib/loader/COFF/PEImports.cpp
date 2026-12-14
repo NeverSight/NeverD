@@ -188,7 +188,11 @@ void parseImports(const llvm::object::COFFObjectFile &Object,
     Image.addLoadDiagnostic("pe.import_directory_invalid", Message);
     return;
   }
-  const auto Bytes = Directory->take_front(D->Size);
+  // The Windows loader reads descriptors until the null one and never
+  // consults the directory's size.  An import table rebuilt into an image
+  // dumped from memory commonly declares only the descriptors before its
+  // terminator; reading on to the terminator binds what the loader binds.
+  const auto Bytes = D->Size ? *Directory : Directory->take_front(0);
   constexpr size_t DescriptorSize =
       sizeof(llvm::object::coff_import_directory_table_entry);
   std::vector<std::vector<Import>> Descriptors;
@@ -199,6 +203,11 @@ void parseImports(const llvm::object::COFFObjectFile &Object,
     if (std::all_of(Data.begin(), Data.end(),
                     [](uint8_t Byte) { return !Byte; })) {
       Terminated = true;
+      if (Offset >= D->Size)
+        Image.addLoadDiagnostic(
+            "pe.import_directory_size_short",
+            "PE import directory size ends before its null descriptor; "
+            "descriptors were read to the terminator, as the loader does.");
       break;
     }
     if (auto Error = Raw.account(DescriptorSize)) {
