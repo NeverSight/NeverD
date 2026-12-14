@@ -3638,8 +3638,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>アドレス: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>アラインメント境界（マークする範囲はこの境界で終了）:</translation>
+        <source>Alignment (bytes):</source>
+        <translation>アラインメント（バイト）:</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3654,16 +3654,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>スタックポインターを変更</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>ビットフラグを組み合わせ、不明なビットは数値として保持</translation>
+        <source>Combine bit flags</source>
+        <translation>ビットフラグを組み合わせる</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>定義と静的値は命令実行前の状態、使用箇所は実行後からのものです。</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>要素数（初期化済みの範囲全体、最大 64 MiB）:</translation>
+        <source>Element count:</source>
+        <translation>要素数:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3682,8 +3682,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>列挙型オペランド</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>ローカル型で宣言された列挙型:</translation>
+        <source>Enum name:</source>
+        <translation>列挙型名:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3706,8 +3706,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>スタックスロットのオフセットまたは幅が無効です</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>ローカル型名（任意、レイアウトは要素サイズと一致する必要があります）:</translation>
+        <source>Local type (optional):</source>
+        <translation>ローカル型（任意）:</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4018,6 +4018,26 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>オブジェクトインスペクター</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>合計バイト数</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>マークする範囲はこの境界で終わります。</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>「ローカル型」で宣言した列挙型を指定してください。未知のビットは数値のまま表示されます。</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>範囲全体が初期化済みで、%1 以下である必要があります。型を指定する場合は要素と同じサイズの型を選んでください。</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>配列が %1 を超えています。要素のサイズまたは数を減らしてください。</translation>
     </message>
 </context>
 <context>

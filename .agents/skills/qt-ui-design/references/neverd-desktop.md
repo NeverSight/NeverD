@@ -940,6 +940,17 @@ Commands and forms:
   edge, which cuts a control at the pane's. One pixel of the splitter's own
   right margin now does that, and `LineageTests::localizedWorkspace` holds
   it in Arabic at 760 pixels.
+- In Make array, Make alignment and Enum operand, use a role glyph beside
+  the selectable monospace address. Keep the address left-to-right even
+  when the form mirrors. Use `QFormLayout` buddies, wrap long rows and keep
+  explanations outside the labels. Tab follows the visible rows.
+  Make array pairs the requested byte count with the address, using wide
+  arithmetic and locale formatting. Wrap the caption and the number as
+  one group below the address when necessary. Account for the extra
+  height: neither the address nor the spin boxes should lose characters.
+  Explain the existing size limit when exceeded and restore the hint and
+  OK together when the size fits. Test both inputs, the limit, a larger
+  product and a narrow translated form.
 - Two `QFormLayout`s in one column size two label columns: Edit function's
   frame sizes started 17 pixels right of its name. Give every label of both
   the wider width.

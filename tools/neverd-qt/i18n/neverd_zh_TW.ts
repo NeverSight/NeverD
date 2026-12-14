@@ -3638,8 +3638,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>位址：%1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>對齊邊界（標記範圍結束於此邊界）：</translation>
+        <source>Alignment (bytes):</source>
+        <translation>對齊邊界（位元組）：</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3654,16 +3654,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>變更堆疊指標</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>組合位元旗標；以數值形式保留未知位元</translation>
+        <source>Combine bit flags</source>
+        <translation>合併位元旗標</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>定義與靜態值位於指令執行前；使用位置從執行後開始。</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>元素數量（完整的已初始化範圍，最多 64 MiB）：</translation>
+        <source>Element count:</source>
+        <translation>元素數量：</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3682,8 +3682,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>列舉運算元</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>在區域型別中宣告的列舉：</translation>
+        <source>Enum name:</source>
+        <translation>列舉名稱：</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3706,8 +3706,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>堆疊槽位移或寬度無效</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>區域型別名稱（選用；其配置必須與元素大小相符）：</translation>
+        <source>Local type (optional):</source>
+        <translation>本機型別（選填）：</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4018,6 +4018,26 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>物件檢查器</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>位元組總數</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>標記範圍會在選取的邊界結束。</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>請輸入在「本機型別」中宣告的列舉名稱。未知位元會保留為數值。</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>整個範圍必須已初始化，且不得超過 %1。指定型別時，其大小須與元素大小相符。</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>陣列大小超過 %1。請縮小元素大小或減少元素數量。</translation>
     </message>
 </context>
 <context>

@@ -3644,8 +3644,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Adresse: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Ausrichtungsgrenze (der markierte Bereich endet an dieser Grenze):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Ausrichtung (Byte):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Stapelzeiger ändern</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Bit-Flags kombinieren; unbekannte Bits numerisch beibehalten</translation>
+        <source>Combine bit flags</source>
+        <translation>Bitflags kombinieren</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Definitionen und statische Werte gelten vor der Anweisung; Verwendungen beginnen danach.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Elementanzahl (vollständig initialisierter Bereich, höchstens 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Elementanzahl:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Aufzählungsoperand</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>In den lokalen Typen deklarierte Aufzählung:</translation>
+        <source>Enum name:</source>
+        <translation>Name der Aufzählung:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3712,8 +3712,8 @@ Ihre Namen trotzdem laden? Namen an falschen Adressen führen die Analyse in die
         <translation>Ungültiger Offset oder ungültige Breite des Stapelslots</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Lokaler Typname (optional; sein Layout muss zur Elementgröße passen):</translation>
+        <source>Local type (optional):</source>
+        <translation>Lokaler Typ (optional):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4024,6 +4024,26 @@ Nachher:
     <message>
         <source>Object Inspector</source>
         <translation>Objektinspektor</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Byte gesamt</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>Der markierte Bereich endet an dieser Grenze.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Verwenden Sie eine unter „Lokale Typen“ deklarierte Aufzählung. Unbekannte Bits bleiben als Zahlen erhalten.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>Der gesamte Bereich muss initialisiert sein und darf %1 nicht überschreiten. Typ und Element müssen gleich groß sein.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>Das Array überschreitet %1. Verringern Sie die Elementgröße oder die Anzahl.</translation>
     </message>
 </context>
 <context>

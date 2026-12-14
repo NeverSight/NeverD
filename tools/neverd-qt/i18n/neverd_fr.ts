@@ -3644,8 +3644,8 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Adresse : %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Limite d’alignement (la plage marquée se termine à cette limite) :</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Alignement (octets) :</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Modifier le pointeur de pile</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Combiner les indicateurs de bits ; conserver les bits inconnus sous forme numérique</translation>
+        <source>Combine bit flags</source>
+        <translation>Combiner les indicateurs de bits</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Les définitions et valeurs statiques précèdent l’instruction ; les utilisations commencent après.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Nombre d’éléments (plage initialisée complète, au plus 64 MiB) :</translation>
+        <source>Element count:</source>
+        <translation>Nombre d’éléments :</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Opérande d’énumération</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Énumération déclarée dans les types locaux :</translation>
+        <source>Enum name:</source>
+        <translation>Nom de l’énumération :</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3712,8 +3712,8 @@ Charger quand même ses noms ? Des noms placés aux mauvaises adresses induisent
         <translation>Décalage ou largeur d’emplacement de pile invalide</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Nom du type local (facultatif ; sa disposition doit correspondre à la taille de l’élément) :</translation>
+        <source>Local type (optional):</source>
+        <translation>Type local (facultatif) :</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4024,6 +4024,26 @@ Après :
     <message>
         <source>Object Inspector</source>
         <translation>Inspecteur d’objets</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Total en octets</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>La plage marquée se termine sur cette limite.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Utilisez une énumération déclarée dans Types locaux. Les bits inconnus restent numériques.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>La plage doit être entièrement initialisée et ne pas dépasser %1. Le type doit avoir la même taille que l’élément.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>Le tableau dépasse %1. Réduisez la taille ou le nombre d’éléments.</translation>
     </message>
 </context>
 <context>

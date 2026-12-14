@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QCompleter>
 #include <QDataStream>
 #include <QDialogButtonBox>
@@ -28,6 +29,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -545,18 +547,60 @@ private slots:
                           : ActionId::EditMakeAlignment);
     QTRY_VERIFY(Action->isEnabled());
     bool Opened = false, Saved = false;
+    QString Target;
+    bool HasHint = false, Labelled = false;
+    QStringList Totals, Expected;
+    bool LimitFeedback = false;
     QTimer Editor;
     connect(&Editor, &QTimer::timeout, this, [&] {
       auto *Dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
       if (!Dialog || Dialog->objectName() != "dataPresentationDialog")
         return;
+      auto *Location = Dialog->findChild<QLabel *>("dataPresentationAddress");
+      if (Location && Location->isVisible() &&
+          Location->textInteractionFlags().testFlag(Qt::TextSelectableByMouse))
+        Target = Location->text();
+      auto *Hint = Dialog->findChild<QLabel *>("dataPresentationHint");
+      HasHint = Hint && Hint->isVisible() && Hint->wordWrap() &&
+                !Hint->text().isEmpty();
+      const auto HasLabel = [Dialog](QWidget *Field) {
+        for (auto *Label : Dialog->findChildren<QLabel *>())
+          if (Label->isVisible() && Label->buddy() == Field)
+            return true;
+        return false;
+      };
+      auto *Type = Dialog->findChild<QLineEdit *>("dataPresentationType");
       if (Kind == "enum") {
-        Dialog->findChild<QLineEdit *>("dataPresentationType")
-            ->setText("GUI_FLAGS");
+        Labelled = HasLabel(Type);
+        Type->setText("GUI_FLAGS");
         Dialog->findChild<QCheckBox *>("enumFlags")->setChecked(true);
       } else if (Kind == "array") {
-        Dialog->findChild<QSpinBox *>("arrayElementSize")->setValue(4);
-        Dialog->findChild<QSpinBox *>("arrayCount")->setValue(4);
+        auto *Width = Dialog->findChild<QSpinBox *>("arrayElementSize");
+        auto *Count = Dialog->findChild<QSpinBox *>("arrayCount");
+        Labelled = HasLabel(Width) && HasLabel(Count) && HasLabel(Type);
+        auto *Total = Dialog->findChild<QLabel *>("arrayTotalBytes");
+        const auto Record = [&] {
+          if (Total && Total->isVisible())
+            Totals.append(Total->text());
+          Expected.append(Dialog->locale().toString(qint64(Width->value()) *
+                                                    Count->value()));
+        };
+        auto *Ok = Dialog->findChild<QDialogButtonBox *>()->button(
+            QDialogButtonBox::Ok);
+        const auto NormalHint = Hint ? Hint->text() : QString();
+        Record();
+        Width->setValue(Width->maximum());
+        Count->setValue(Count->maximum());
+        Record(); // The product can exceed 32 bits.
+        const bool Warned =
+            !Ok->isEnabled() && Hint && Hint->text() != NormalHint;
+        Width->setValue(4);
+        LimitFeedback = Warned && Ok->isEnabled() && Hint->text() == NormalHint;
+        Record();
+        Count->setValue(4);
+        Record();
+      } else {
+        Labelled = HasLabel(Dialog->findChild<QComboBox *>("dataAlignment"));
       }
       Opened = true;
       Dialog->accept();
@@ -565,6 +609,12 @@ private slots:
     Action->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(Opened, 30000);
     Editor.stop();
+    QCOMPARE(Target, hexAddress(Address));
+    QVERIFY(HasHint);
+    QVERIFY(Labelled);
+    QCOMPARE(Totals, Expected);
+    if (Kind == "array")
+      QVERIFY(LimitFeedback);
     QTRY_VERIFY_WITH_TIMEOUT(
         ([&] {
           Session.read(

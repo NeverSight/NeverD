@@ -3668,8 +3668,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>العنوان: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>حد المحاذاة (ينتهي النطاق المحدد عند هذا الحد):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>المحاذاة (بالبايت):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3684,16 +3684,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>تغيير مؤشر المكدس</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>دمج أعلام البتات مع إبقاء البتات المجهولة بقيمها الرقمية</translation>
+        <source>Combine bit flags</source>
+        <translation>دمج أعلام البتات</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>التعريفات والقيم الثابتة تسبق التعليمة؛ وتبدأ الاستخدامات بعدها.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>عدد العناصر (النطاق المهيأ بالكامل، بحد أقصى 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>عدد العناصر:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3712,8 +3712,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>معامل تعداد</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>التعداد المعلن في الأنواع المحلية:</translation>
+        <source>Enum name:</source>
+        <translation>اسم التعداد:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3736,8 +3736,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>إزاحة خانة المكدس أو عرضها غير صالح</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>اسم النوع المحلي (اختياري؛ يجب أن يطابق تخطيطه حجم العنصر):</translation>
+        <source>Local type (optional):</source>
+        <translation>النوع المحلي (اختياري):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4048,6 +4048,26 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>فاحص الكائنات</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>إجمالي البايتات</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>ينتهي النطاق المحدد عند هذا الحد.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>استخدم تعدادًا مصرّحًا به في «الأنواع المحلية». تبقى البتات غير المعروفة قيمًا رقمية.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>يجب تهيئة النطاق بأكمله وألا يتجاوز %1. يجب أن يطابق حجم النوع حجم العنصر.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>يتجاوز حجم المصفوفة %1. قلّل حجم العنصر أو عدد العناصر.</translation>
     </message>
 </context>
 <context>

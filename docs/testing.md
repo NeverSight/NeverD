@@ -9088,7 +9088,11 @@ variable associations, including Y on a data item before decompilation and on
 global names in pseudocode, followed by member recovery in both C views and
 undo/redo. It
 also covers decimal, leading-zero decimal and explicit-hex
-stack slot/SP edits. It is registered only with
+stack slot/SP edits. Its `dataPresentationDialogs` cases check the selectable
+target, field labels and guidance in the array, alignment and enum dialogs,
+then confirm that the resulting edit still appears in the listing. The array
+case exercises both numeric fields, a product wider than 32 bits and recovery
+from an oversized request. The suite is registered only with
 `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`; fixture SDK builds keep it disabled.
 `NeverDWorkerGlobalTypes` compiles independent x64 and AArch64 DWARF fixtures
 and checks direct global type inspection, width/class refusals, explicit

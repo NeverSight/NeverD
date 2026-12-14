@@ -236,6 +236,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Add an edge to a receded fill only where the fill alone would be lost, which is usually the light theme (a 40% fill can sit within 1.05:1 of a light surface). On a dark surface an edge that faint glows more than it helps.
 - A primary (accent) control that cannot act keeps a faint accent, so the screen's next step stays recognizable. If the mode rules that action out entirely, move the accent to the action that applies. Do not make that action a Return shortcut as a side effect.
 - A known read-only value is not a disabled input. Present it as selectable text, keep keyboard focus visible, and distinguish missing data from a real zero.
+- In short forms, give each field a short, associated label. Move constraints to a wrapping line and show the combined effect of multiple fields where it can update without moving the inputs. Start focus on the first required value, not an optional field.
 
 **Measure a design system; do not quote it.**
 - Before writing "as Windows 11 draws it" or "as Visual Studio Code does", read the source of the values (theme resource files, CSS, token files), composite them over that system's own surface, and compare the numbers with yours, per theme. A claim can hold in the light theme and fail in the dark one.

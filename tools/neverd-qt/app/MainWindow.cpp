@@ -93,6 +93,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDropEvent>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -111,6 +112,7 @@
 #include <QLineEdit>
 #include <QList>
 #include <QListWidget>
+#include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -488,6 +490,26 @@ CorrectionButtons correctionButtons(QDialog &dialog) {
   QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   return {box, apply, reset};
 }
+
+// A narrow form needs more height when the summary or a field wraps.
+// QDialog otherwise lets the rows squeeze below the height of their text.
+class DataPresentationDialog final : public QDialog {
+public:
+  using QDialog::QDialog;
+
+protected:
+  bool event(QEvent *event) override {
+    const bool handled = QDialog::event(event);
+    if ((event->type() == QEvent::Resize ||
+         event->type() == QEvent::LayoutRequest) &&
+        hasHeightForWidth()) {
+      const int needed = heightForWidth(width());
+      if (needed != minimumHeight())
+        setMinimumHeight(needed);
+    }
+    return handled;
+  }
+};
 
 class ReferencesDialog final : public QDialog {
 public:
@@ -6163,16 +6185,48 @@ void MainWindow::editDataPresentation(const QString &kind) {
   const auto epoch = session_.epoch();
   const auto revision = session_.revision();
   const auto operand = disassembly_->currentOperand();
-  QDialog dialog(commandWindow());
+  DataPresentationDialog dialog(commandWindow());
   dialog.setObjectName("dataPresentationDialog");
   dialog.setWindowTitle(kind == "array"       ? tr("Make array")
                         : kind == "alignment" ? tr("Make alignment")
                                               : tr("Enum operand"));
   auto *layout = new QVBoxLayout(&dialog);
-  layout->addWidget(
-      new QLabel(tr("Address: %1").arg(hexAddress(*address)), &dialog));
-  auto *type = new QLineEdit(&dialog);
-  type->setObjectName("dataPresentationType");
+  auto *identity = new QWidget(&dialog);
+  auto *heading = new QHBoxLayout(identity);
+  heading->setContentsMargins(0, 0, 0, 0);
+  auto *mark = new QLabel(identity);
+  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+  const auto glyph = icon(kind == "array"       ? QStringLiteral("data_item")
+                          : kind == "alignment" ? QStringLiteral("jump_segment")
+                                                : QStringLiteral("type_enum"));
+  mark->setPixmap(glyph.pixmap(side, side));
+  heading->addWidget(mark);
+  auto *target = new QLabel(hexAddress(*address), identity);
+  target->setObjectName("dataPresentationAddress");
+  target->setAccessibleName(tr("Address: %1").arg(target->text()));
+  target->setFont(Theme::instance().codeFont());
+  target->setLayoutDirection(Qt::LeftToRight);
+  target->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  heading->addWidget(target);
+  heading->addStretch();
+  auto *header = new QFormLayout;
+  header->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  header->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  layout->addLayout(header);
+
+  auto *form = new QFormLayout;
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setLabelAlignment(Qt::AlignLeading | Qt::AlignVCenter);
+  layout->addLayout(form);
+  auto *hint = new QLabel(&dialog);
+  hint->setObjectName("dataPresentationHint");
+  hint->setTextFormat(Qt::PlainText);
+  hint->setWordWrap(true);
+  hint->setProperty("statusLine", true);
+  layout->addWidget(hint);
+
+  // Create the fields in reading order so Tab follows the visible rows.
   auto *width = new QSpinBox(&dialog);
   width->setObjectName("arrayElementSize");
   width->setRange(1, ::neverd::limits::gui::kMaxArrayElementBytes);
@@ -6181,6 +6235,9 @@ void MainWindow::editDataPresentation(const QString &kind) {
   count->setObjectName("arrayCount");
   count->setRange(1, ::neverd::limits::gui::kMaxArrayElements);
   count->setValue(::neverd::limits::gui_config::kDefaultArrayElements);
+  auto *type = new QLineEdit(&dialog);
+  type->setObjectName("dataPresentationType");
+  type->setClearButtonEnabled(true);
   auto *alignment = new QComboBox(&dialog);
   alignment->setObjectName("dataAlignment");
   for (int value = 2; value <= ::neverd::limits::gui::kMaxDataAlignment;
@@ -6188,41 +6245,73 @@ void MainWindow::editDataPresentation(const QString &kind) {
     alignment->addItem(QString::number(value), value);
   alignment->setCurrentIndex(
       alignment->findData(::neverd::limits::gui_config::kDefaultDataAlignment));
-  auto *flags = new QCheckBox(
-      tr("Combine bit flags; preserve unknown bits numerically"), &dialog);
+  auto *flags = new QCheckBox(tr("Combine bit flags"), &dialog);
   flags->setObjectName("enumFlags");
   type->setVisible(kind != "alignment");
   width->setVisible(kind == "array");
   count->setVisible(kind == "array");
   alignment->setVisible(kind == "alignment");
   flags->setVisible(kind == "enum");
-  if (kind == "array") {
-    layout->addWidget(new QLabel(tr("Element size in bytes:"), &dialog));
-    layout->addWidget(width);
-    layout->addWidget(new QLabel(
-        tr("Element count (complete initialized span, at most 64 MiB):"),
-        &dialog));
-    layout->addWidget(count);
-    layout->addWidget(new QLabel(tr("Local type name (optional; its layout "
-                                    "must match the element size):"),
-                                 &dialog));
-    layout->addWidget(type);
-  } else if (kind == "alignment") {
-    layout->addWidget(new QLabel(
-        tr("Alignment boundary (the marked span ends on this boundary):"),
-        &dialog));
-    layout->addWidget(alignment);
-  } else {
-    layout->addWidget(
-        new QLabel(tr("Enumeration declared in Local Types:"), &dialog));
-    layout->addWidget(type);
-    layout->addWidget(flags);
-  }
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  if (kind == "array") {
+    form->addRow(tr("Element size in bytes:"), width);
+    form->addRow(tr("Element count:"), count);
+    form->addRow(tr("Local type (optional):"), type);
+    // Wrap the total as a unit, never the address or individual digits.
+    auto *summary = new QHBoxLayout;
+    summary->addStretch();
+    auto *caption = new QLabel(tr("Total bytes"), &dialog);
+    caption->setProperty("statusLine", true);
+    summary->addWidget(caption);
+    auto *total = new QLabel(&dialog);
+    total->setObjectName("arrayTotalBytes");
+    total->setFont(Theme::instance().codeFont());
+    total->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    caption->setBuddy(total);
+    summary->addWidget(total);
+    header->addRow(identity, summary);
+    const auto limit = dialog.locale().formattedDataSize(
+        ::neverd::sdk::kMaxDataItemArrayBytes, 0);
+    const auto guidance =
+        tr("The entire range must be initialized and fit within %1. The type "
+           "must match the element size.")
+            .arg(limit);
+    const auto warning =
+        tr("The array exceeds %1. Reduce the element size or count.")
+            .arg(limit);
+    auto *ok = buttons->button(QDialogButtonBox::Ok);
+    const auto updateSize = [width, count, total, hint, ok, guidance, warning] {
+      // Each spin box fits an int, but their product need not.
+      const qint64 bytes = qint64(width->value()) * count->value();
+      total->setText(total->locale().toString(bytes));
+      const bool tooLarge = bytes > ::neverd::sdk::kMaxDataItemArrayBytes;
+      hint->setText(tooLarge ? warning : guidance);
+      ok->setEnabled(!tooLarge);
+    };
+    connect(width, &QSpinBox::valueChanged, &dialog, updateSize);
+    connect(count, &QSpinBox::valueChanged, &dialog, updateSize);
+    updateSize();
+    width->setFocus();
+    width->selectAll();
+  } else if (kind == "alignment") {
+    header->addRow(identity);
+    form->addRow(tr("Alignment (bytes):"), alignment);
+    hint->setText(tr("The marked range ends on this boundary."));
+    alignment->setFocus();
+  } else {
+    header->addRow(identity);
+    form->addRow(tr("Enum name:"), type);
+    form->addRow(flags);
+    hint->setText(
+        tr("Use an enum declared in Local Types. Unknown bits stay numeric."));
+    type->setFocus();
+  }
   connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   layout->addWidget(buttons);
+  dialog.resize(::neverd::limits::gui_config::kMainWindowInputDialogWidth,
+                dialog.sizeHint().height());
   if (dialog.exec() != QDialog::Accepted || session_.epoch() != epoch ||
       session_.revision() != revision || currentAddress() != address)
     return;

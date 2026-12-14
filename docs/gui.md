@@ -1139,6 +1139,7 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 | N | Rename the name under the cursor, or the address: a function at its entry, data, a label in code |
 | P | Create a function at the address (**Edit → Functions** also deletes the current one) |
 | D / A / U | Make data (again for the next size) / a string / bytes of the item |
+| `*` / L / M | Make an array / mark alignment / display an operand as an enumeration |
 | T | Show the operand as a structure offset, the local types ranked by the code's accesses |
 | Y | Inspect or set a global object's type in the data listing or pseudocode; set a local, parameter or current function type, checked as you type |
 | C | Define native instructions from the selected byte through a basic block |
@@ -1165,6 +1166,13 @@ There is one comment command: **Enter comment...**. Both `;` and `/`
 open the same editor and edit the same saved comment; `:` has no binding.
 Menus show only the primary key `;` to keep the shortcut column compact.
 Tooltips, shortcut help and the command palette list both bindings.
+
+**Make array**, **Make alignment** and **Enum operand** show the current
+address as selectable text. In Make array, Tab moves from element size
+to count to the optional local type. **Total bytes** updates as you edit
+either number. Above 64 MiB, the dialog explains what to reduce and disables
+OK until the size fits again. The total measures the requested size, not
+whether the whole range is initialized or the named type matches.
 
 **Edit comment** shows the address the note belongs to, or the source line
 number when the note belongs to the source alone. The count below the editor

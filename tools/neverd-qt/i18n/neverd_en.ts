@@ -3644,8 +3644,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Address: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Alignment boundary (the marked span ends on this boundary):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Alignment (bytes):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Change stack pointer</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Combine bit flags; preserve unknown bits numerically</translation>
+        <source>Combine bit flags</source>
+        <translation>Combine bit flags</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Definitions and static values are before the instruction; uses start after it.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Element count (complete initialized span, at most 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Element count:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Enum operand</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Enumeration declared in Local Types:</translation>
+        <source>Enum name:</source>
+        <translation>Enum name:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3712,8 +3712,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</trans
         <translation>Invalid stack slot offset or width</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Local type name (optional; its layout must match the element size):</translation>
+        <source>Local type (optional):</source>
+        <translation>Local type (optional):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4024,6 +4024,26 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>Object Inspector</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Total bytes</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>The marked range ends on this boundary.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Use an enum declared in Local Types. Unknown bits stay numeric.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>The entire range must be initialized and fit within %1. The type must match the element size.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>The array exceeds %1. Reduce the element size or count.</translation>
     </message>
 </context>
 <context>

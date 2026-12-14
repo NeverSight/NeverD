@@ -3644,8 +3644,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Dirección: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Límite de alineación (el intervalo marcado termina en este límite):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Alineación (bytes):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3660,16 +3660,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Cambiar el puntero de pila</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Combinar indicadores de bits; conservar numéricamente los bits desconocidos</translation>
+        <source>Combine bit flags</source>
+        <translation>Combinar indicadores de bits</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Las definiciones y los valores estáticos preceden a la instrucción; los usos comienzan después.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Número de elementos (intervalo inicializado completo, como máximo 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Número de elementos:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3688,8 +3688,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Operando de enumeración</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Enumeración declarada en los tipos locales:</translation>
+        <source>Enum name:</source>
+        <translation>Nombre de enumeración:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3712,8 +3712,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Desplazamiento o anchura de la ranura de pila no válido</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Nombre del tipo local (opcional; su disposición debe coincidir con el tamaño del elemento):</translation>
+        <source>Local type (optional):</source>
+        <translation>Tipo local (opcional):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4024,6 +4024,26 @@ Después:
     <message>
         <source>Object Inspector</source>
         <translation>Inspector de objetos</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Total de bytes</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>El intervalo marcado termina en este límite.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Usa una enumeración declarada en Tipos locales. Los bits desconocidos conservan su valor numérico.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>Todo el intervalo debe estar inicializado y no superar %1. El tipo y el elemento deben tener el mismo tamaño.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>El array supera %1. Reduce el tamaño o el número de elementos.</translation>
     </message>
 </context>
 <context>

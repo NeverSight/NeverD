@@ -3650,8 +3650,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Адрес: %1</translation>
     </message>
     <message>
-        <source>Alignment boundary (the marked span ends on this boundary):</source>
-        <translation>Граница выравнивания (отмеченный диапазон заканчивается на этой границе):</translation>
+        <source>Alignment (bytes):</source>
+        <translation>Выравнивание (байты):</translation>
     </message>
     <message>
         <source>Bytes</source>
@@ -3666,16 +3666,16 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Изменить указатель стека</translation>
     </message>
     <message>
-        <source>Combine bit flags; preserve unknown bits numerically</source>
-        <translation>Объединить битовые флаги; сохранить неизвестные биты численно</translation>
+        <source>Combine bit flags</source>
+        <translation>Объединять битовые флаги</translation>
     </message>
     <message>
         <source>Definitions and static values are before the instruction; uses start after it.</source>
         <translation>Определения и статические значения относятся к состоянию до инструкции; использования начинаются после неё.</translation>
     </message>
     <message>
-        <source>Element count (complete initialized span, at most 64 MiB):</source>
-        <translation>Число элементов (полный инициализированный диапазон, не более 64 MiB):</translation>
+        <source>Element count:</source>
+        <translation>Число элементов:</translation>
     </message>
     <message>
         <source>Element size in bytes:</source>
@@ -3694,8 +3694,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Операнд перечисления</translation>
     </message>
     <message>
-        <source>Enumeration declared in Local Types:</source>
-        <translation>Перечисление, объявленное в локальных типах:</translation>
+        <source>Enum name:</source>
+        <translation>Имя перечисления:</translation>
     </message>
     <message>
         <source>Immediate search</source>
@@ -3718,8 +3718,8 @@ Load its names anyway? Names at the wrong addresses mislead the analysis.</sourc
         <translation>Недопустимое смещение или ширина слота стека</translation>
     </message>
     <message>
-        <source>Local type name (optional; its layout must match the element size):</source>
-        <translation>Имя локального типа (необязательно; его структура должна соответствовать размеру элемента):</translation>
+        <source>Local type (optional):</source>
+        <translation>Локальный тип (необязательно):</translation>
     </message>
     <message>
         <source>Make alignment</source>
@@ -4030,6 +4030,26 @@ After:
     <message>
         <source>Object Inspector</source>
         <translation>Инспектор объектов</translation>
+    </message>
+    <message>
+        <source>Total bytes</source>
+        <translation>Всего байт</translation>
+    </message>
+    <message>
+        <source>The marked range ends on this boundary.</source>
+        <translation>Отмеченный диапазон заканчивается на этой границе.</translation>
+    </message>
+    <message>
+        <source>Use an enum declared in Local Types. Unknown bits stay numeric.</source>
+        <translation>Укажите перечисление из раздела «Локальные типы». Неизвестные биты останутся числами.</translation>
+    </message>
+    <message>
+        <source>The entire range must be initialized and fit within %1. The type must match the element size.</source>
+        <translation>Весь диапазон должен быть инициализирован и не превышать %1. Размер типа должен совпадать с размером элемента.</translation>
+    </message>
+    <message>
+        <source>The array exceeds %1. Reduce the element size or count.</source>
+        <translation>Размер массива превышает %1. Уменьшите размер или число элементов.</translation>
     </message>
 </context>
 <context>
