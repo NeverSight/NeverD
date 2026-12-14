@@ -91,6 +91,10 @@ void ValueGraph::clear(size_t Expected) {
       std::vector<Value>().swap(Index);
   }
   Nodes.clear();
+  // The same estimate that sizes the index avoids copying a large
+  // growing node array. Small walks reuse the existing allocation.
+  if (Expected > limits::kRetainedValueNodes)
+    Nodes.reserve(Expected + 1);
   Nodes.emplace_back();
   Watched.clear();
   Index.assign(Slots, NoValue);

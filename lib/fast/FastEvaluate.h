@@ -329,8 +329,9 @@ struct FunctionBody {
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
+  /// Sorted incoming and outgoing facts share storage. A successor with
+  /// one evaluated predecessor can refer to the same range by index.
   std::vector<CellValue> Facts;
-  std::vector<CellValue> Known;
   std::vector<CellValue> Assumed;
   std::vector<BlockBody> Blocks;
   /// The calls whose effect on the stack pointer is not known, and what
@@ -351,12 +352,11 @@ struct FunctionBody {
     Operands.clear();
     Outs.clear();
     Facts.clear();
-    Known.clear();
     Assumed.clear();
     Blocks.clear();
   }
   llvm::ArrayRef<CellValue> known(const BlockBody &B) const {
-    return llvm::ArrayRef<CellValue>(Known).slice(B.FirstKnown, B.KnownCount);
+    return llvm::ArrayRef<CellValue>(Facts).slice(B.FirstKnown, B.KnownCount);
   }
   llvm::ArrayRef<Statement> statements(const BlockBody &B) const {
     return llvm::ArrayRef<Statement>(Statements)
@@ -726,8 +726,8 @@ private:
   /// when the question crosses a block boundary.
   bool replacesStackBeforeUse();
   std::vector<uint8_t> ResetsStack;
-  /// By operation of the function: nonzero when markUnseen found that
-  /// nothing reads its result.
+  /// Consecutive dead operations from this one within its instruction,
+  /// capped at one byte. A live operation has count zero.
   std::vector<uint8_t> Unseen;
   /// A template number names an immutable lift only within its table.
   /// Retain that identity across evaluations, with no shared mutable state.

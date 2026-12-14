@@ -153,7 +153,7 @@ public:
     }
     return Templates != nullptr;
   }
-  /// Retain a shared scalar lift. No two occurrences share evaluation bits.
+  /// Retain a shared lift. No two occurrences share evaluation bits.
   bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
            int64_t Delta) {
     static_assert(X64Templates::Slots <= UINT16_MAX);
@@ -172,10 +172,11 @@ public:
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
-  /// Only the verified COPY of the next PC and INT_ADD of the
-  /// displacement can bind a constant in a shared lift.
+  /// Bind only the operand validated at publication.
   static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
+    if (Op.Bind == WalkOp::Binding::Target)
+      return NdVar::cst(Insn.Target, 8);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;
     NdVar V = Op.Inputs[PC ? 0 : 1];
     V.Offset = PC ? Insn.Address + Insn.Size
@@ -188,7 +189,7 @@ public:
     if (Insn.Template) {
       Copy.Addr = Insn.Address;
       if (Op.Bind != WalkOp::Binding::None)
-        Copy.Inputs[Op.Bind == WalkOp::Binding::NextPC ? 0 : 1] =
+        Copy.Inputs[Op.Bind == WalkOp::Binding::Displacement ? 1 : 0] =
             boundInput(Insn, Op);
     }
     return Copy;

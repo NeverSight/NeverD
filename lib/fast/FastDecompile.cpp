@@ -229,6 +229,10 @@ public:
   std::optional<FunctionExplorer::ReturnCache> Returns;
 
   void give(ExploredFunction &&Function) {
+    // Do not seed an unrelated worker with a single outlier's buffers.
+    if (Function.Instructions.capacity() >=
+        fast::limits::kLargeListingInstructions)
+      return;
     Function.clear();
     std::lock_guard<std::mutex> Hold(Lock);
     Free.push_back(std::move(Function));
@@ -4153,6 +4157,11 @@ llvm::Error run(const BinaryImage &Image,
     }
   });
   std::vector<Summary>().swap(Summaries);
+  std::vector<size_t>().swap(SameName);
+  std::vector<uint64_t>().swap(Writes);
+  std::vector<uint8_t>().swap(Declared);
+  std::vector<uint8_t>().swap(SavesAll);
+  std::vector<uint8_t>().swap(Implied);
 
   // The second pass: the text.
   Facts.Later = nullptr;
@@ -4217,6 +4226,15 @@ llvm::Error run(const BinaryImage &Image,
         const std::string &Name = *Names.Functions.find(Entries[I])->second;
         const bool Reuse =
             !First && DeferredBodyIndex.load(std::memory_order_relaxed) == I;
+        // Longest walks run first. Release their graph, statements and
+        // printer scratch before accumulating the rest of the output.
+        // A deferred listing owns its worker separately until rendering.
+        if (!Reuse && Local &&
+            Local->function().Instructions.size() >=
+                fast::limits::kLargeListingInstructions) {
+          Local.reset();
+          std::string().swap(Rendered);
+        }
         if (!Reuse && !Local)
           Local = std::make_unique<Worker>(Image, Listed, Owners, NoReturn,
                                            Registers, Names, NeverReturns,
