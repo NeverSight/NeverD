@@ -4923,6 +4923,11 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
     RecurrencePathProof Proof;
   };
   std::unordered_map<const PhiNode *, std::vector<NestedEdge>> NestedEdges;
+  // Long walks can revisit a wide PHI many times. Record each complete
+  // visit once and expand its feasible edges only if a cyclic candidate
+  // needs the final graph check. Each visit still contributes every edge,
+  // including duplicates, in argument order to the same proof budget.
+  llvm::SmallVector<std::pair<PointerNode, const PhiNode *>> DeferredInputs;
   uint64_t CycleVisits = 0;
   // Backtrack one active path. Copying a tree of all ancestors for every
   // recursive edge makes a bounded proof spend most of its time allocating
@@ -4943,6 +4948,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
     if (Depth == 0) {
       RecurrenceMemo.clear();
       NestedEdges.clear();
+      DeferredInputs.clear();
       PointerEdges.clear();
       PointerAnchors.clear();
     }
@@ -5004,7 +5010,8 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
             continue;
           }
           SawFeasible = true;
-          linkInput(NestedArg, NestedArg.isConst());
+          if (!Edges)
+            linkInput(NestedArg, NestedArg.isConst());
           RecurrencePathProof Arm;
           if (Cached && Cached->Depth == Depth) {
             if (!consume())
@@ -5027,6 +5034,8 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
           AllPreserve &= Arm.PreservesPointer;
           ReachesTarget |= Arm.ReachesExactTarget;
         }
+        if (Edges && SawFeasible)
+          DeferredInputs.emplace_back(Node, Nested);
         return {SawFeasible && AllPreserve, ReachesTarget};
       }
 
@@ -5144,6 +5153,14 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
           PointerInputs, Users;
       for (const auto &[From, To] : PointerEdges)
         PointerInputs[From].push_back(To);
+      for (const auto &[From, Nested] : DeferredInputs) {
+        auto &Inputs = PointerInputs[From];
+        const auto &Edges = NestedEdges.at(Nested);
+        size_t Index = 0;
+        for (const auto &[Pred, Input] : Nested->Args)
+          if (Edges[Index++].Class == PhiEdgeFeasibility::ProvenFeasible)
+            Inputs.push_back(pointerNode(Input, Input.isConst()));
+      }
       std::unordered_set<PointerNode, ProofKeyHash> Visited, Anchored;
       std::vector<PointerNode> Work{Node}, Anchors;
       while (!Work.empty()) {
