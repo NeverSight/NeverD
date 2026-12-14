@@ -3,6 +3,31 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 stack word lifetimes (2026-12-13)
+
+At `fd293ee081`, Win32 source recovery distinguishes the entry push
+from reuse after its restore and an entry argument from a later save.
+Recheck `MedSourceStackAccesses.Win32ReusesThePushSlotOutsideItsSaveLifetime`.
+The 78 optimized LLVM C sites include two of the 101 entry candidates
+where the entry returns before a separate root. Wine observed the push,
+saved word and restored register at 70 sites in 30 programs. The eight
+DLL sites have static evidence only. The two separate-root wrappers also
+ran as isolated Win32 C at O0 and O2 against recording callees.
+
+For 132 CRT normal exits, Wine saw the result reach the call. There are
+304 corresponding conditional uses across the two C views including 40
+Win32 stack writes. Isolated expressions accepted the observed value and
+trapped on a deliberately missing input at O0 and O2. Preserve the
+alternate predecessor. The 2,708 open observations include those 304
+and exclude the 48 necessary ARM32 guards. Clang still emits invalid
+local branches in 67 units covering 189 sites. Only the separate model
+verifies their 309 parent edges.
+
+At `69a93649c6`, a nested PHI arm can reuse its last complete proof at
+the same depth within one root. In four alternating pairs the median
+CPU cost of the two ARM Lua interpreter runs fell by 14.26% and 8.78%.
+The 1,536 Windows outputs match the build with just the lifetime change.
+
 ## Win32 stream arguments and outlined finally exits (2026-12-13)
 
 At `81ac076605`, a direct Win32 call can keep its older pushed words
