@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,10 +16,38 @@ sys.path[:0] = [str(ROOT / "signatures/scripts"), str(ROOT / "pluginsdk/python")
 from build_mapped_kernel import verify_matches
 from build_vmlinux import digest, load, reason, sha
 from check_vmlinux_matches import score
+from mapped_branches import branch_target
 from neverd_plugin.ffi import HostAPI
 
 
-def checked_sites(path, receipt, data, functions):
+def check_branches(sites, receipt, data, code):
+    """Recompute all external B/BL edges, including unchanged displacements."""
+    linked = {a: s for a, s in sites.items() if "branch_proof" in s}
+    if len(linked) != receipt.get("branch_check", {"sites": 0})["sites"]:
+        raise ValueError("inconsistent branch site count")
+    if not linked:
+        return
+
+    entries = {(a, name) for (a, _), names in code.items() for name in names}
+    for address, site in linked.items():
+        size = site["donor_size"]
+        if (address, size) not in code:
+            raise ValueError(f"branch caller outside mapped code at {address:#x}")
+        end = address + size
+        expected = []
+        for pc in range(address, end, 4):
+            dest = branch_target(pc, struct.unpack_from("<I", data, pc)[0])
+            if dest is not None and not address <= dest < end:
+                expected.append((pc - address, dest))
+        proof = site["branch_proof"]
+        edges = proof["edges"]
+        if (not 0 < proof["changed_words"] <= len(expected) or
+                [(e["offset"], int(e["image_offset"], 16)) for e in edges] != expected or
+                any((dest, e["callee"]) not in entries for (_, dest), e in zip(expected, edges))):
+            raise ValueError(f"unsupported external branch at {address:#x}")
+
+
+def checked_sites(path, receipt, data, functions, *, code):
     """An external text map alone cannot authorize a function entry or length."""
     sites, donors = {}, set(receipt["donors"])
     with path.open(encoding="utf-8") as lines:
@@ -34,6 +63,7 @@ def checked_sites(path, receipt, data, functions):
             sites[address] = row
     if not sites or len(sites) != receipt["corroborated_sites"]:
         raise ValueError("incomplete site list")
+    check_branches(sites, receipt, data, code)
     return sites
 
 
@@ -81,14 +111,22 @@ def audit(image, vmlinux, profile, sdk):
         copy, pat = Path(folder) / "Image", Path(folder) / name
         copy.write_bytes(data)
         pat.write_bytes(patterns)
-        target = load("target", vmlinux, copy)
+        linked = "branch_check" in receipt
+        target = load("target", vmlinux, copy, arm64_code=linked)
         if not target.metadata["build_id"]:
             raise ValueError("paired replay requires a matching GNU build ID")
         base = next(s.address for s in target.sections.values() if s.name == ".head.text")
-        functions = {(target.sections[i].address + offset - base, size): names
-                     for (i, offset, size), names in target.functions.items()
-                     if not reason(target, target.sections[i].address + offset, size)}
-        sites = checked_sites(profile / "sites.jsonl", receipt, data, functions)
+        functions, code = {}, {}
+        for (i, offset, size), names in target.functions.items():
+            section = target.sections[i]
+            address = section.address + offset
+            if reason(target, address, size):
+                continue
+            key = address - base, size
+            functions[key] = names
+            if linked and section.is_code(offset, size):
+                code[key] = names
+        sites = checked_sites(profile / "sites.jsonl", receipt, data, functions, code=code)
         api = HostAPI(ctypes.CDLL(str(sdk.resolve(strict=True))))
         original = replay(api, copy, pat, ())
         missing = sites.keys() - verify_matches(original, sites).keys()

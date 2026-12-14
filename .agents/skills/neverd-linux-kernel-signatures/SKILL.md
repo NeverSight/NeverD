@@ -58,6 +58,15 @@ python3 -B signatures/scripts/build_mapped_kernel.py "$image" "$map" \
   --source "$donor" --run "$cli" --output "$work/profile"
 ```
 
+First record that byte-identical baseline. To test direct branch changes,
+repeat the command with the **same** donors, `--verify-branches` and a
+new output directory. Require every old address, alias, length and
+automatic name to survive. For each additional site inspect `branch_proof`:
+only B/BL displacements may change. Even unchanged external B/BLs must
+land on corresponding unique named starts. Check donor code mappings,
+a real label at the donor end, and no other copy of the target bytes.
+Never use the flag to infer data references or a target function size.
+
 Keep the resulting PAT, site list and receipt private. Verify both Image
 and PAT hashes from the receipt before loading with `--sig-file`; the PAT
 format does not enforce the target digest. Do not install it under
@@ -83,7 +92,11 @@ python3 -B "$skill/scripts/mapped_gaps.py" "$image" "$map" \
 python3 -B "$skill/scripts/test_mapped_gaps.py" -v
 ```
 
-Check that the Image, map, donor and PAT hashes agree with the receipt.
+Use `--verify-branches` here **only if** used for that profile. Check
+that the Image, map, donor and PAT hashes agree with the receipt.
+`branch_words` counts changed words for an additional site, including
+one not returned by the CLI. The summary's `branch_check` counts only
+sites inside the selected catalog; the receipt covers the entire map.
 Reconcile `matched` plus all missed categories to the denominator. The
 temporary PAT is discarded. Keep the per-offset JSONL local.
 
@@ -91,7 +104,7 @@ temporary PAT is discarded. Keep the per-offset JSONL local.
 | --- | --- |
 | `no_name` | No exact donor spelling. Compare build configuration and linkage names. Never strip compiler suffixes to manufacture agreement. |
 | `ineligible:…` | All same-name extents failed the donor rules. Inspect the listed reasons, not just the shortest example. |
-| `bytes_differ` | At least one eligible name exists, but no entire donor body fits at that offset. Seek a closer linked build; do not mask bytes. |
+| `bytes_differ` | An eligible name exists but no whole literal donor body fits and no enabled branch check admitted the site. Seek a closer build; do not mask bytes. |
 | `unaligned_entry`, `competing_lengths`, `interior_label` | Check coordinates and linkage boundaries. Do not pick a shorter body or infer size from the next symbol. |
 | `disjoint_names`, `unverified_copy` | Inspect every occurrence, including those outside the catalog. A byte-only PAT applies at every copy. |
 | `not_returned` | A projected site did not appear in CLI output. Check actual entry discovery and pack selection before collecting more donors. |
@@ -133,6 +146,10 @@ python3 -B "$skill/scripts/test_paired_entries.py" -v
 [paired_entries.py](scripts/paired_entries.py) checks the receipt, build
 ID, executable sections and exact function extents before supplying
 **addresses only** to a separate in-memory session on a temporary copy.
+For branch-checked sites it also decodes the target's complete external
+B/BL list and checks destinations and spellings against mapped function
+entries in the target ELF before replay. This verifies the target side;
+retain the donor ELFs to reproduce the projection.
 It checks the replay against the profile, ELF and llvm-nm. Any missing
 site, unsupported spelling, size conflict or changed automatic name fails
 the run. Report `default_addresses` and the count of `paired_only_offsets`
