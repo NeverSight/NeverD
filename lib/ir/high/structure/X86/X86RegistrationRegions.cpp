@@ -522,9 +522,16 @@ private:
           !startsRuntimeEntry(Stmts, Groups, I))
         continue;
       Place At = Tree.normal(G.At);
-      // What does nothing can stay in the statement around it, unless what ran
-      // before it had to leave that statement.
-      if (Around != kFunctionPlace && G.DoesNothing && !PreviousMoved)
+      // Keep a finally's local RET with the handler that falls into it.
+      // Moving it into the enclosing try would leave a jump that threading
+      // later turns into a return from the parent function.
+      const bool ReturnsToInvoker =
+          Stmts[G.Begin].Kind == StmtKind::Return && isClause(At) &&
+          Falling == &Builds[scopeOf(At)].Clause &&
+          FallingEnd == Falling->size() && In.Scopes[scopeOf(At)].IsFinally &&
+          In.Facts.FinallyReturns.count(Stmts[G.Begin].Addr);
+      if (Around != kFunctionPlace && G.DoesNothing && !PreviousMoved &&
+          !ReturnsToInvoker)
         At = Around;
       // A jump structuring lifted out of the arms before it runs after them
       // all, whatever level its address had in one, and need not go anywhere to

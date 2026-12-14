@@ -344,6 +344,29 @@ TEST(WindowsEHModesCorpus, Win32CallbacksReadTheirSavedFrame) {
   }
 }
 
+// The inner termination handler stores zero and returns to its invoker.
+// Leaving the outer scope still stores ten and returns the parent's result.
+TEST(WindowsEHModesCorpus, NestedFinallyReturnsToItsInvoker) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-gs-o0.exe";
+  auto Source = decompileToSource(Input, /*TimeoutSeconds=*/240);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  for (StringRef Name : {"sub_405BC0", "sub_405D40"}) {
+    SCOPED_TRACE(Name.str());
+    const size_t At = Source->find(Name.str() + "(void) {");
+    ASSERT_NE(At, std::string::npos);
+    const StringRef Body = StringRef(*Source).substr(At).split("\n}").first;
+    const auto [Inner, After] = Body.split("__finally {").second.split('}');
+    EXPECT_TRUE(Inner.contains(" = 0;"));
+    EXPECT_FALSE(Inner.contains("__builtin_trap")) << Inner.str();
+    EXPECT_FALSE(Inner.contains("return"));
+    const auto [Outer, Tail] = After.split("__finally {").second.split('}');
+    EXPECT_TRUE(Outer.contains(" = 10;"));
+    EXPECT_TRUE(Tail.contains("return "));
+  }
+}
+
 // The normal finally subroutines zero EAX before returning to a loop.
 // Both backedges must supply the switch input after the body is copied.
 TEST(WindowsEHModesCorpus, RegistrationFinallyKeepsTheNormalResult) {
