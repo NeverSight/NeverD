@@ -5726,6 +5726,51 @@ TEST(X86LinuxKernelSource, ScheduledSystemReadKeepsPushedCdeclArguments) {
   });
 }
 
+TEST(X86LinuxKernelSource, CdeclFormatProvesIncomingAndJoinedWords) {
+  for (bool Split : {false, true}) {
+    SCOPED_TRACE(Split);
+    // Either push an inherited ESI or choose the first anonymous argument
+    // on two distinct incoming edges before the common format push.
+    std::vector<uint8_t> B;
+    if (Split)
+      B = {0x85, 0xc0, 0x74, 4, 0x6a, 7, 0xeb, 2, 0x6a, 11};
+    else
+      B = {0x56};
+    const auto Format = B.size();
+    B.insert(B.end(),
+             {0x68, 0, 0, 0, 0, 0xe8, 4, 0, 0, 0, 0x83, 0xc4, 8, 0xc3, 0xc3});
+    llvm::support::endian::write32le(B.data() + Format + 1, SiteTable);
+    const size_t Target = B.size() - 1;
+    auto I = linkedSiteImage(Arch::X86, std::move(B), ".rodata", 4);
+    I.Symbols.front().Size = Target;
+    I.addSymbol("acpi_info", Entry + Target, 1, true).Origin =
+        NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    I.Segments.back().Data[0] = '%';
+    I.Segments.back().Data[1] = 'u';
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      EXPECT_EQ(CI.VarArgFixedCount, 1);
+      ASSERT_EQ(CI.Args.size(), 2u) << Text.str();
+      EXPECT_EQ(CI.Args[0].ConstVal, SiteTable);
+      EXPECT_FALSE(CI.Args[1].isConst());
+      EXPECT_NE(CI.Args[1].Kind, MedVar::Unspecified);
+      if (!Split)
+        EXPECT_EQ(CI.Args[1].RegOff, x86reg::RSI);
+      else {
+        EXPECT_TRUE(Text.contains("7")) << Text.str();
+        EXPECT_TRUE(Text.contains("11") || Text.contains("0xB")) << Text.str();
+      }
+      EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RequiredCdeclWordIsNotAPrologueSave) {
   // Save EBX, then push fmt, the inherited device in ESI, and the
   // descriptor. The caller pops exactly the three cdecl arguments.

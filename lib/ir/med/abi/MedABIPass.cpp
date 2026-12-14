@@ -2815,11 +2815,28 @@ void recoverCallAbi(
                   CalleeArgs > 0
               ? Img
               : nullptr);
+      // A literal can prove anonymous cdecl slots before the scan drops
+      // incoming registers as alignment saves or discards predecessor
+      // joins. The declaration's fixed prefix does not change. Only use
+      // a full, unchanged word reaching the call on every incoming path.
+      std::optional<size_t> LoggerWords;
+      if (Logger && TheArch == Arch::X86 && StackOnlyCall) {
+        const auto It = ReachingStackStores.find(CallLayout.CallStackBase +
+                                                 (Logger->FixedCount - 1) * 4);
+        if (It != ReachingStackStores.end() && It->second.Size == 4 &&
+            It->second.isConst())
+          if (auto Named = formatIntegerArguments(
+                  *Img, It->second.ConstVal, /*SingleWord=*/true,
+                  /*PlainInitialText=*/false, RelocationSymbols))
+            LoggerWords = Logger->FixedCount + *Named;
+      }
+      const int RequiredWords =
+          LoggerWords ? static_cast<int>(*LoggerWords) : CalleeArgs;
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =
             StackPrefix +
             (Item.first - CallLayout.CallStackBase) / CallLayout.SlotBytes;
-        return Slot >= CalleeArgs || Slot >= MaxArgs ||
+        return Slot >= RequiredWords || Slot >= MaxArgs ||
                ((NeedsStackBoundary || RegparmStack) &&
                 StackJoins.Nodes[Item.second].Bytes != CallLayout.SlotBytes);
       });
@@ -3546,7 +3563,7 @@ void recoverCallAbi(
         // prefix proves the slot, not any saves above the argument area.
         const bool RequiredLoggerWord =
             Logger && TheArch == Arch::X86 && SlotOff % SlotSize == 0 &&
-            SlotIdx < Logger->FixedCount && Prev.Inputs[1].Size == SlotSize;
+            SlotIdx < RequiredWords && Prev.Inputs[1].Size == SlotSize;
         if (!CI.IsIndirect && !RequiredLoggerWord &&
             isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
@@ -3688,7 +3705,7 @@ void recoverCallAbi(
         const int64_t Slot =
             ReachingStackBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
-        if (Slot < 0 || Slot >= MaxArgs || Slot >= CalleeArgs ||
+        if (Slot < 0 || Slot >= MaxArgs || Slot >= RequiredWords ||
             (FoundMask[Slot] && !NeedsStackBoundary))
           continue;
         Found[Slot] = Materialize(Materialize, Index);
@@ -3727,7 +3744,9 @@ void recoverCallAbi(
         for (int K = MaxArgs - 1; K >= 0; --K) {
           if (!FoundMask[K] || !FromStackScan[K])
             continue;
-          if (!unsetIncoming(Found[K])) {
+          if ((LoggerWords && static_cast<size_t>(K) < *LoggerWords &&
+               Found[K].Size == 4) ||
+              !unsetIncoming(Found[K])) {
             OnTop = false;
           } else if (OnTop) {
             FoundMask[K] = false;
@@ -5357,29 +5376,18 @@ void recoverCallAbi(
           }
         }
       }
-      // An i386 cdecl logger can be followed on the stack by saved
-      // locals. Only bound a contiguous run of single-word arguments from
-      // an immutable format. A wide conversion may consume several slots.
-      if (Logger && TheArch == Arch::X86 && IntPart.empty() &&
-          FoundFP.empty() && StackPart.size() > Logger->FixedCount &&
+      // Discard adjacent locals only after the entire proved argument
+      // run is present. Wide conversions never supply this word bound.
+      if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
+          *LoggerWords < StackPart.size() &&
           StackPartOffsets.size() == StackPart.size()) {
-        const unsigned Fixed = Logger->FixedCount;
-        const auto &Format = StackPart[Fixed - 1];
-        if (Format.isConst()) {
-          const auto Named = formatIntegerArguments(
-              *Img, Format.ConstVal, /*SingleWord=*/true,
-              /*PlainInitialText=*/false, RelocationSymbols);
-          if (Named && Fixed + *Named < StackPart.size()) {
-            const size_t Keep = Fixed + *Named;
-            size_t I = 0;
-            while (I < Keep && StackPart[I].Size == 4 &&
-                   StackPartOffsets[I] == static_cast<int64_t>(4 * I))
-              ++I;
-            if (I == Keep) {
-              StackPart.resize(Keep);
-              StackPartOffsets.resize(Keep);
-            }
-          }
+        size_t I = 0;
+        while (I < *LoggerWords && StackPart[I].Size == 4 &&
+               StackPartOffsets[I] == static_cast<int64_t>(4 * I))
+          ++I;
+        if (I == *LoggerWords) {
+          StackPart.resize(I);
+          StackPartOffsets.resize(I);
         }
       }
       // A fixed positional call with a proved, full integer register prefix
