@@ -6268,6 +6268,10 @@ Cible %1</translation>
         <translation>Lire les déclarations (%1)</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>Ligne %1, colonne %2</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>Ligne %1, colonne %2 : %3</translation>
     </message>

@@ -1627,7 +1627,10 @@ without it, with a warning. The command line names a DWARF file with `--dwarf`.
 into its local types, opens the Local Types editor with a header file's text.
 The editor reads its declarations as it reads any, with object-like `#define`s
 and `#pragma pack`, shows a problem at its place, and declares the types when
-asked; undo takes them away again.
+asked; undo takes them away again. In the same editor, a blank draft shows
+a C/C++, Rust or Go example without inserting it. The footer tracks the
+cursor's line and column. Activate a diagnostic to return to its line.
+Editing the draft or changing language clears the old diagnostics.
 
 **File → Load file → PDB file...** selects a PDB anywhere on disk for the
 currently loaded PE. A matching CodeView identity applies its debug symbols and
@@ -1953,6 +1956,12 @@ against the local types, and the dialog then shows one of two things:
   slot it arrives in;
 - where the text stops reading and why (`At column 26: 'NOPE' names no type`),
   where Enter puts the cursor.
+
+The parameter list belongs to the current text only. It disappears when you
+edit and returns on a successful check if there are parameters. The parameter
+you are editing has an icon and a bold name. Hover over a shortened name or
+type to read it in full.
+
 Typing a name lists the local types it matches, ranked as the
 structure offset search ranks them; Ctrl+Space lists them at once. A
 declaration the user gave can go back to what analysis and the debug

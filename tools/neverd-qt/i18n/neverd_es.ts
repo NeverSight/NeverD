@@ -6268,6 +6268,10 @@ Destino %1</translation>
         <translation>Leer las declaraciones (%1)</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>Línea %1, columna %2</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>Línea %1, columna %2: %3</translation>
     </message>

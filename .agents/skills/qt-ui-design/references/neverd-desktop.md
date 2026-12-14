@@ -1273,6 +1273,23 @@ replacement and deletion with Cancel as the default.
   **Unassigned** in the model, filter and tooltip. Check a narrow window,
   RTL and zero results.
 
+### Type declaration editors
+
+- In Local Types, open the editor with Insert and with a populated declaration.
+  Keep C/C++, Rust and Go examples in the placeholder only. The cursor's line
+  and column need no new strip: use the space beside the buttons. Fit the
+  diagnostics into the editor area. A quiet line tint and an error icon locate
+  a problem without a paragraph of red; wrap long messages. Keep the draft
+  and language steady during submission. After a change, remove both the
+  message and its highlight. A message without a location leaves the caret
+  alone.
+- In Set type (Y), edit a function, then a parameter. Keep the ordinal and
+  location at their natural widths. Leave space for the name and type, and
+  distinguish the current parameter by shape and weight, not color alone.
+  Check a valid declaration, a typo, a clear, a completion and a function
+  without parameters. Retire the previous answer before the typing delay.
+  Neither an error nor an empty signature needs a table of old parameters.
+
 ### Opening a file and answering load questions
 
 - Put the file name above its quieter parent folder. Elide the lines

@@ -6249,6 +6249,10 @@ Target %1</source>
         <translation>讀取這些宣告（%1）</translation>
     </message>
     <message>
+        <source>Line %1, column %2</source>
+        <translation>第 %1 列，第 %2 欄</translation>
+    </message>
+    <message>
         <source>Line %1, column %2: %3</source>
         <translation>第 %1 列，第 %2 欄：%3</translation>
     </message>

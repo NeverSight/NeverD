@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "BidiText.h"
 #include "Icons.h"
 #include "Session.h"
 #include "Theme.h"
@@ -18,6 +19,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardItemModel>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -58,12 +60,14 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   subject_ = new QLabel(tr("Reading the declaration…"), this);
   subject_->setObjectName(QStringLiteral("setTypeSubject"));
   subject_->setProperty("statusLine", true);
+  subject_->setTextFormat(Qt::PlainText);
   subject_->setWordWrap(true);
   layout->addWidget(subject_);
 
   field_ = new QLineEdit(this);
   field_->setObjectName(QStringLiteral("setTypeField"));
   field_->setFont(code);
+  field_->setLayoutDirection(Qt::LeftToRight);
   field_->setEnabled(false);
   field_->setPlaceholderText(
       parameter_ || !variable_.isEmpty()
@@ -74,6 +78,8 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
 
   status_ = new QLabel(this);
   status_->setObjectName(QStringLiteral("setTypeStatus"));
+  status_->setTextFormat(Qt::PlainText);
+  status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   status_->setWordWrap(true);
   status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   layout->addWidget(status_);
@@ -87,7 +93,15 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   parameters_->setFont(code);
   parameters_->setHeaderLabels(
       {QStringLiteral("#"), tr("Name"), tr("Type"), tr("Arrives in")});
-  parameters_->header()->setStretchLastSection(true);
+  // Reserve the two short columns. Names and types share the remaining
+  // space, rather than stretching a register name across most of the table.
+  auto *header = parameters_->header();
+  header->setStretchLastSection(false);
+  header->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+  header->setSectionResizeMode(1, QHeaderView::Stretch);
+  header->setSectionResizeMode(2, QHeaderView::Stretch);
+  header->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+  parameters_->hide();
   layout->addWidget(parameters_, 1);
 
   auto *buttons = new QDialogButtonBox(this);
@@ -132,9 +146,23 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   completeTimer_.setInterval(
       ::neverd::limits::gui::kSetTypeDialogCompleteDebounceMs);
   connect(&completeTimer_, &QTimer::timeout, this, &SetTypeDialog::complete);
-  connect(field_, &QLineEdit::textEdited, this, [this] {
+  // The preview belongs to the exact edit that was checked. Retire both
+  // replies before the timers fire, including when inserting a completion.
+  connect(field_, &QLineEdit::textChanged, this, [this] {
+    ++checkSerial_;
+    ++completeSerial_;
+    checkedText_.clear();
+    acceptOnAnswer_ = false;
+    reads_ = false;
     apply_->setEnabled(false);
+    status_->clear();
+    status_->setProperty("column", 0);
+    parameters_->clear();
+    parameters_->hide();
     checkTimer_.start();
+  });
+  connect(field_, &QLineEdit::textEdited, this, [this] {
+    completer_->popup()->hide();
     completeTimer_.start();
   });
 
@@ -154,7 +182,6 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
 void SetTypeDialog::loaded(const QJsonObject &reply) {
   if (!variable_.isEmpty()) {
     reset_button_->setVisible(reply.value(QStringLiteral("stated")).toBool());
-    parameters_->hide();
     const bool global = variable_.contains(QStringLiteral("object_address"));
     if (global) {
       name_ = reply.value(QStringLiteral("name")).toString();
@@ -227,10 +254,7 @@ void SetTypeDialog::check() {
   const QString text = field_->text().trimmed();
   const quint64 serial = ++checkSerial_;
   if (text.isEmpty()) {
-    reads_ = false;
-    checkedText_ = text;
-    status_->clear();
-    apply_->setEnabled(false);
+    acceptOnAnswer_ = false;
     return;
   }
   QJsonObject request{{"address", hexAddress(function_)}};
@@ -285,12 +309,16 @@ void SetTypeDialog::checked(quint64 serial, const QString &text,
   const QJsonArray parameters =
       reply.value(QStringLiteral("parameters")).toArray();
   showParameters(parameters);
-  const QColor good = Theme::instance().color(ColorRole::FitExact);
-  status_->setStyleSheet(QStringLiteral("color: %1").arg(good.name()));
-  status_->setText(parameter_ || !variable_.isEmpty()
-                       ? QStringLiteral("✓ ") + proposal_
-                       : QStringLiteral("✓ ") + tr("Reads: %n parameters", "",
-                                                   int(parameters.size())));
+  const bool showType = parameter_ || !variable_.isEmpty();
+  status_->setAlignment(parameters.isEmpty()
+                            ? Qt::AlignCenter
+                            : Qt::AlignLeading | Qt::AlignVCenter);
+  status_->setStyleSheet({});
+  status_->setFont(showType ? Theme::defaultCodeFont() : subject_->font());
+  status_->setText(
+      QStringLiteral("✓ ") +
+      (showType ? proposal_
+                : tr("Reads: %n parameters", "", int(parameters.size()))));
   apply_->setEnabled(field_->text().trimmed() == checkedText_);
   if (std::exchange(acceptOnAnswer_, false) && apply_->isEnabled())
     accept();
@@ -311,6 +339,8 @@ void SetTypeDialog::refused(quint64 serial, const QString &text,
 }
 
 void SetTypeDialog::showProblem(const QString &message, int column) {
+  status_->setAlignment(Qt::AlignCenter);
+  status_->setFont(subject_->font());
   const QColor bad = Theme::instance().color(ColorRole::FitOutside);
   status_->setStyleSheet(QStringLiteral("color: %1").arg(bad.name()));
   status_->setText(column > 0
@@ -322,26 +352,31 @@ void SetTypeDialog::showProblem(const QString &message, int column) {
 }
 
 void SetTypeDialog::showParameters(const QJsonArray &parameters) {
-  parameters_->clear();
+  const auto &theme = Theme::instance();
   for (int index = 0; index < parameters.size(); ++index) {
     const QJsonObject parameter = parameters.at(index).toObject();
     auto *row = new QTreeWidgetItem(parameters_);
     row->setText(0, QString::number(index + 1));
     row->setText(1, parameter.value(QStringLiteral("name")).toString());
-    row->setText(2, parameter.value(QStringLiteral("type")).toString());
+    row->setText(
+        2, leftToRight(parameter.value(QStringLiteral("type")).toString()));
     const QString where =
         parameter.value(QStringLiteral("location")).toString();
     row->setText(3, where.isEmpty() ? QStringLiteral("—") : where);
-    // The parameter the dialog types stands out.
-    if (parameter_ && index == *parameter_)
-      for (int column = 0; column < parameters_->columnCount(); ++column) {
-        QFont bold = row->font(column);
-        bold.setBold(true);
-        row->setFont(column, bold);
-      }
+    row->setTextAlignment(0, Qt::AlignCenter);
+    row->setForeground(0, theme.chrome(QStringLiteral("SecondaryText")));
+    row->setForeground(2, theme.color(ColorRole::CodeType));
+    row->setForeground(3, theme.color(ColorRole::ListingRegister));
+    for (const int column : {1, 2})
+      row->setToolTip(column, Qt::convertFromPlainText(row->text(column)));
+    if (parameter_ && index == *parameter_) {
+      row->setIcon(1, rowIcon(QStringLiteral("type_typedef")));
+      QFont bold = parameters_->font();
+      bold.setBold(true);
+      row->setFont(1, bold);
+    }
   }
-  for (int column = 0; column < parameters_->columnCount() - 1; ++column)
-    parameters_->resizeColumnToContents(column);
+  parameters_->setVisible(!parameters.isEmpty());
 }
 
 std::pair<int, QString> SetTypeDialog::wordAtCursor() const {
@@ -376,8 +411,9 @@ void SetTypeDialog::complete() {
        {"limit", ::neverd::limits::gui::kSetTypeDialogCompletionLimit}},
       this,
       [this, serial](const QJsonObject &reply) { completed(serial, reply); },
-      [this](const QString &, const QString &) {
-        completer_->popup()->hide();
+      [this, serial](const QString &, const QString &) {
+        if (serial == completeSerial_)
+          completer_->popup()->hide();
       });
 }
 
@@ -419,8 +455,6 @@ void SetTypeDialog::insertCompletion(const QString &name) {
   text.replace(begin, word.size(), name);
   field_->setText(text);
   field_->setCursorPosition(begin + int(name.size()));
-  apply_->setEnabled(false);
-  checkTimer_.start();
 }
 
 bool SetTypeDialog::eventFilter(QObject *object, QEvent *event) {
