@@ -17,11 +17,14 @@ struct BinaryImage;
 /// next-entry bound; it retains local targets that the graph has not decoded.
 /// Image retains local-label table provenance through indexed loads, without
 /// proving their selector domain or publishing any switch targets.
+/// Delimited, the span from the entry to the next known one, bounds the
+/// function's frame description: one unwind row can describe a run of
+/// adjacent functions whose recipes are equal.
 std::set<va_t> restoredAArch64IndirectTailFrames(
     const LowFunc &Function, BinaryFormat Format,
     ExceptionAddressRange OwnedCode = {},
     size_t MaxWork = limits::kMaxIndirectTailFrameWork,
-    const BinaryImage *Image = nullptr);
+    const BinaryImage *Image = nullptr, ExceptionAddressRange Delimited = {});
 
 /// The same necessary condition for x86-64, whose return address the caller's
 /// CALL leaves on the stack: every reaching path must leave RSP at its

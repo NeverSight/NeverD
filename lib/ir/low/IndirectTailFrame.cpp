@@ -91,6 +91,8 @@ class TailFrameGuard {
   va_t CodeEnd = 0;
   ExceptionAddressRange OwnedCode;
   ExceptionAddressRange Described;
+  /// From the function's entry to the next known one.
+  ExceptionAddressRange Delimited;
   va_t Entry = InvalidVA;
   /// The function's frame description; a branch out of the frame must leave
   /// an unwind from it nothing of the frame to run.
@@ -586,10 +588,11 @@ class TailFrameGuard {
 
 public:
   TailFrameGuard(BinaryFormat Format, ExceptionAddressRange Owned,
-                 size_t MaxWork, const BinaryImage *Image)
+                 ExceptionAddressRange Between, size_t MaxWork,
+                 const BinaryImage *Image)
       : Preserved(TRI.callPreservedRanges(Format)),
         Remaining(std::min(MaxWork, limits::kMaxIndirectTailFrameWork)),
-        Image(Image), OwnedCode(Owned) {}
+        Image(Image), OwnedCode(Owned), Delimited(Between) {}
 
   std::set<va_t> run(const LowFunc &Function) {
     // A frame description that only unwinds the frame (a plain FDE, which
@@ -621,6 +624,15 @@ public:
     Described = Function.ExceptionMetadata
                     ? Function.ExceptionMetadata->CodeRange
                     : ExceptionAddressRange{};
+    // One unwind row can describe a run of adjacent functions whose
+    // recipes are equal; the known entries around this one delimit its own
+    // code, and its neighbours' entries are no labels of its own.
+    if (Described.isValid() && Delimited.isValid()) {
+      Described.Begin = std::max(Described.Begin, Delimited.Begin);
+      Described.End = std::min(Described.End, Delimited.End);
+      if (Described.Begin >= Described.End)
+        Described = {};
+    }
     Entry = Function.Entry;
     std::vector<std::optional<FrameState>> Seeds(Count), In(Count), Out(Count);
     int Entry = -1;
@@ -742,8 +754,10 @@ public:
 std::set<va_t>
 restoredAArch64IndirectTailFrames(const LowFunc &Function, BinaryFormat Format,
                                   ExceptionAddressRange OwnedCode,
-                                  size_t MaxWork, const BinaryImage *Image) {
-  return TailFrameGuard(Format, OwnedCode, MaxWork, Image).run(Function);
+                                  size_t MaxWork, const BinaryImage *Image,
+                                  ExceptionAddressRange Delimited) {
+  return TailFrameGuard(Format, OwnedCode, Delimited, MaxWork, Image)
+      .run(Function);
 }
 
 } // namespace neverd

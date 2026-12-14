@@ -2735,8 +2735,9 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   // never authorizes the mixed target set as a switch.
   auto ClassifyPhysicalBranchIdentity =
       [&](const JumpTableInfo &Candidate) -> std::optional<bool> {
-    if (!AuthoritativeCurrentFuncRange)
-      return std::nullopt;
+    // Without an authoritative range only callable entries, this function's
+    // own entry and its owned fragments classify; any other arm stays
+    // unclassified below.
     if (!consumeCandidateProducts({{Candidate.StorageRanges.size(), 4}}))
       return std::nullopt;
     size_t PhysicalSlots = 0;
@@ -2780,6 +2781,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
           !Img.hasExecutableCodeOwnerRange(Target, Align))
         return std::nullopt;
       const bool InAuthoritativeBody =
+          AuthoritativeCurrentFuncRange &&
           Target > AuthoritativeCurrentFuncRange->first &&
           Target < AuthoritativeCurrentFuncRange->second;
       const bool IsOwnedFragment = isExplicitlyOwnedFunctionFragment(
