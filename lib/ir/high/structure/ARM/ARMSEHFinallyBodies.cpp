@@ -260,11 +260,10 @@ private:
       Frame->ValueKind = SEHFuncletRegisterValue::Kind::EntryStackOffset;
       Frame->Offset = 0;
     }
-    const int MaxParam = Frame ? 1 : 0;
     const IntegerArgumentLayout Arguments =
         TRI.integerArgumentLayout(BinaryFormat::COFF);
     if (Handler.SourceTypeHint ||
-        Arguments.Registers.size() <= static_cast<size_t>(MaxParam) ||
+        Arguments.Registers.size() < (Frame ? 2u : 1u) ||
         Handler.Params.size() > Arguments.Registers.size())
       return std::nullopt;
     for (size_t I = 0; I < Handler.Params.size(); ++I) {
@@ -274,13 +273,20 @@ private:
       // A standalone nested ARM finally can take the inherited GPR in
       // place of an unused establisher frame in its source signature.
       const auto Held = Registers.find(Reg);
-      if (TargetArch != Arch::ARM || !UnwindTargets || I != 1 ||
-          !TRI.isCalleeSaveReg(Reg) || Held == Registers.end() ||
-          Held->second.ValueKind !=
-              SEHFuncletRegisterValue::Kind::EntryArgument)
+      if (!UnwindTargets || I != 1 || !TRI.isCalleeSaveReg(Reg) ||
+          Held == Registers.end())
         return std::nullopt;
+      using Kind = SEHFuncletRegisterValue::Kind;
+      if (TargetArch == Arch::AArch64) {
+        if ((Frame && Frame->ValueKind != Kind::EntryRegister) ||
+            Held->second.ValueKind != Kind::EntryStackOffset)
+          return std::nullopt;
+      } else if (Held->second.ValueKind != Kind::EntryArgument) {
+        return std::nullopt;
+      }
       Frame = Held->second;
     }
+    const int MaxParam = Frame ? 1 : 0;
     std::vector<HighStmt> Body = cloneStmts(Handler.Body);
     if (UnwindTargets) {
       jumpLocalUnwinds(Body, *UnwindTargets, TargetArch);

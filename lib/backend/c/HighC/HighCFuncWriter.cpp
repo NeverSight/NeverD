@@ -6780,7 +6780,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     for (const HighStmt &Stmt : Stmts) {
       if (!NeedsFrameStorage &&
           llvm::any_of(Stmt.EHClauses, [&](const auto &Clause) {
-            return sehFilterTakesEntrySP(Clause);
+            return sehFilterFrameOffset(Clause).has_value();
           }))
         NeedsFrameStorage = true;
       ConsiderFrameUse(Stmt);

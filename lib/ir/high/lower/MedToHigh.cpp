@@ -2321,9 +2321,10 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       HP.RegOff = MP.RegOff;
       HP.MedIndex = MP.Id;
       if (PI < Med.TypedParams.size() &&
-          (Med.SourceTypeHint || (TheArch == Arch::ARM && Image &&
-                                  Image->abiFormat() == BinaryFormat::COFF &&
-                                  TRI.isCalleeSaveReg(MP.RegOff)))) {
+          (Med.SourceTypeHint ||
+           ((TheArch == Arch::ARM || TheArch == Arch::AArch64) && Image &&
+            Image->abiFormat() == BinaryFormat::COFF &&
+            TRI.isCalleeSaveReg(MP.RegOff)))) {
         HP.Name = Med.TypedParams[PI].Name;
         HP.Type = Med.TypedParams[PI].Type;
       } else if (PI < Med.TypedParams.size() && Med.TypedParams[PI].Type &&

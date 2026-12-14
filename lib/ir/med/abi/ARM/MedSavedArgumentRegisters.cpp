@@ -1977,10 +1977,12 @@ void settleARMSourceSpills(const BinaryImage &Image,
 
 void bindARMSourceHandlerFrames(const BinaryImage &Image,
                                 std::vector<MedFunc> &Funcs) {
-  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
+  const bool Arm64 = Image.Arch == Arch::AArch64;
+  if ((!Arm64 && Image.Arch != Arch::ARM) ||
+      Image.abiFormat() != BinaryFormat::COFF || (Arm64 && Image.IsRelocatable))
     return;
 
-  // The runtime passes the parent's entry SP as the second parameter.
+  // The second parameter is entry SP on ARM and the parent's FP on ARM64.
   // Only use a register the parent has proved to hold one frame offset
   // throughout every protected range. Another parent, even one missing
   // from a selected decompilation, can give the same handler another frame.
@@ -2003,6 +2005,28 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
   }
   if (Owners.empty())
     return;
+  if (Arm64) {
+    // A normal call need not pass the frame in x1. Keep the calls
+    // modelSEHLocalUnwindExits synthesized for this exact handler and
+    // site: their argument setup is the dispatcher's own.
+    for (const auto &Func : Funcs) {
+      std::set<std::pair<va_t, va_t>> Dispatches;
+      for (const auto &Exit : Func.SEHLocalUnwindExits)
+        for (const auto &Handler : Exit.Handlers)
+          Dispatches.emplace(Exit.CallAddr, Handler.Entry);
+      for (const auto &Block : Func.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+              !Op.Inputs[0].isConst())
+            continue;
+          const va_t Target = Op.Inputs[0].ConstVal;
+          auto Owner = Owners.find(Target);
+          if (Owner != Owners.end() && (Owner->second != Func.Entry ||
+                                        !Dispatches.count({Op.Addr, Target})))
+            Owners.erase(Owner);
+        }
+    }
+  }
   using Bindings = std::map<uint64_t, SEHFuncletRegisterValue>;
   std::map<va_t, const Bindings *> Frames;
   std::map<va_t, const ExceptionFunction *> Bodies;
@@ -2022,7 +2046,8 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
   constexpr size_t FrameIndex = 1;
   const uint16_t Word = TRI.PointerSize;
   for (MedFunc &Callback : Funcs) {
-    projectNestedARMFinallyScopes(Image, Callback, Bodies, Owners);
+    if (!Arm64)
+      projectNestedARMFinallyScopes(Image, Callback, Bodies, Owners);
     const auto It = Frames.find(Callback.Entry);
     if (It == Frames.end() || !It->second || Callback.Blocks.empty() ||
         Image.functionHasBytePatch(Callback.Entry) || Callback.SourceTypeHint ||
@@ -2030,11 +2055,29 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
         Callback.Params.size() > FrameIndex + 1 ||
         Callback.TypedParams.size() != Callback.Params.size() ||
         !llvm::all_of(llvm::enumerate(Callback.Params), [&](const auto &Item) {
+          // The abnormal-termination flag can be a byte or W0. Only
+          // the second parameter must hold an entire frame address.
+          const auto Size = Item.value().Size;
           return Item.value().RegOff == Registers[Item.index()] &&
-                 Item.value().Size == Word;
+                 (Size == Word ||
+                  (Arm64 && Item.index() == 0 &&
+                   (Size == sizeof(uint8_t) || Size == sizeof(uint32_t))));
         }))
       continue;
 
+    // Every offset in the map is relative to the parent's entry SP.
+    // A register whose value is not proved cannot serve as a frame base.
+    int64_t Base = 0;
+    if (Arm64) {
+      const auto FP = It->second->find(TRI.FramePointer);
+      if (FP == It->second->end() ||
+          FP->second.ValueKind !=
+              SEHFuncletRegisterValue::Kind::EntryStackOffset ||
+          FP->second.Offset < std::numeric_limits<int32_t>::min() ||
+          FP->second.Offset > std::numeric_limits<int32_t>::max())
+        continue;
+      Base = FP->second.Offset;
+    }
     auto &Ops = Callback.Blocks.front().Ops;
     size_t Seeds = 0;
     while (Seeds < Ops.size() &&
@@ -2046,7 +2089,8 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
     for (size_t I = Seeds; I-- > 0;) {
       const auto &V = Ops[I].Output;
       if (V.Size != Word || V.SSAVer != 0 || !TRI.isCalleeSaveReg(V.RegOff) ||
-          V.RegOff < armreg::R4 || V.RegOff > armreg::R11)
+          (Arm64 ? V.RegOff < a64reg::X19 || V.RegOff > a64reg::X29
+                 : V.RegOff < armreg::R4 || V.RegOff > armreg::R11))
         continue;
       const auto Value = It->second->find(V.RegOff);
       if (Value == It->second->end() ||
@@ -2069,6 +2113,7 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
         Callback.TypedParams.push_back(
             {"arg" + std::to_string(Index), NdType::makeInt(Word, false)});
       }
+      const int64_t Offset = Value->second.Offset - Base;
       // The child may execute while this very callback is unwinding.
       // Its inherited value is relative to our frame argument, never to
       // the stack on which the dispatcher chose to run this callback.
@@ -2078,14 +2123,13 @@ void bindARMSourceHandlerFrames(const BinaryImage &Image,
               Input.RegOff == V.RegOff) {
             Input.ValueKind = SEHFuncletRegisterValue::Kind::EntryArgument;
             Input.RegOff = Registers[FrameIndex];
-            Input.Offset = Value->second.Offset;
+            Input.Offset = Offset;
           }
       --Seeds;
       if (I != Seeds)
         std::swap(Ops[I], Ops[Seeds]);
       MedOp &Seed = Ops[Seeds];
-      const auto Offset = Value->second.Offset;
-      const uint32_t Bits = static_cast<uint32_t>(Offset);
+      const uint64_t Bits = static_cast<uint64_t>(Offset);
       Seed.Opcode = Offset < 0 ? NdOp::INT_SUB : NdOp::INT_ADD;
       Seed.Inputs[0] = Callback.Params[FrameIndex];
       Seed.addInput(MedVar::makeConst(Offset < 0 ? 0u - Bits : Bits, Word,
@@ -2117,7 +2161,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
             (!New && It->second != EH.CodeRange.Begin))
           It->second = InvalidVA;
       }
-    if (!Arm64 && EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
+    if (EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
         isCxxPersonality(EH.Personality)) {
       for (const auto &Try : EH.Cxx->TryBlocks)
         for (const auto &Handler : Try.Handlers)
@@ -2150,17 +2194,30 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         !Image.functionHasBytePatch(Parent.CallInfos.front().TargetAddr) &&
         isLowSEHLocalUnwindImport(Image, Parent.CallInfos.front().TargetAddr))
       Standalone.insert(Parent.Entry);
-    if (Arm64 || Parent.Params.size() != 2 ||
-        Parent.Params[1].RegOff != Args[1])
+    if (!Arm64 &&
+        (Parent.Params.size() != 2 || Parent.Params[1].RegOff != Args[1]))
       continue;
     for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
       const auto It = FinallyOwners.find(Entry);
       if (It == FinallyOwners.end() || It->second != Parent.Entry)
         continue;
-      for (const auto &[Reg, Value] : Values)
-        if (Value.ValueKind == Kind::EntryArgument && Value.RegOff == Args[1] &&
-            TRI.isCalleeSaveReg(Reg) && !Nested.emplace(Entry, Reg).second)
+      // A protected range can prove a single saved GPR without
+      // proving X29. Use the GPR itself as the standalone source
+      // input. Its parent still supplies the proven stack address.
+      const auto FP = Values.find(TRI.FramePointer);
+      if (Arm64 && FP != Values.end() &&
+          FP->second.ValueKind != Kind::EntryRegister)
+        continue;
+      for (const auto &[Reg, Value] : Values) {
+        const bool Inherited =
+            Arm64 ? Value.ValueKind == Kind::EntryStackOffset &&
+                        Reg >= a64reg::X19 && Reg <= a64reg::X28
+                  : Value.ValueKind == Kind::EntryArgument &&
+                        Value.RegOff == Args[1];
+        if (Inherited && TRI.isCalleeSaveReg(Reg) &&
+            !Nested.emplace(Entry, Reg).second)
           Nested[Entry] = kNoParamReg;
+      }
     }
   }
   if (Standalone.empty() && Nested.empty())
@@ -2196,7 +2253,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         break;
       if ((Child != Nested.end() && V.RegOff != Child->second) ||
           V.Size != Word || V.SSAVer || !TRI.isCalleeSaveReg(V.RegOff) ||
-          (Arm64 ? V.RegOff < a64reg::X19 || V.RegOff > a64reg::X28
+          (Arm64 ? V.RegOff < a64reg::X19 || V.RegOff > a64reg::X29
                  : V.RegOff < armreg::R4 || V.RegOff > armreg::R11) ||
           llvm::any_of(Callback.Params,
                        [&](const MedVar &P) { return P.RegOff == V.RegOff; }))

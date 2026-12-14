@@ -418,7 +418,7 @@ public:
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
   void writeCExceptionRegion(const HighStmt &Stmt, int Indent);
   std::string sehFilterName(const HighEHClause &Clause);
-  bool sehFilterTakesEntrySP(const HighEHClause &Clause) const;
+  std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
   std::string sehFilterCallText(const HighEHClause &Clause);
   void writeUnstructuredSEHRegion(const HighStmt &Stmt, int Indent);
   /// The blocks the exception runtime enters for except clauses \p Entries of

@@ -769,7 +769,7 @@ TEST(ARMSEHCallbackFrame, ACallbackAloneReadsItsParentThroughItsFrame) {
   const std::string F = functionText(Source, Funclet);
   ASSERT_FALSE(F.empty()) << Source;
   EXPECT_TRUE(std::regex_search(
-      F, std::regex(R"(sub_140001080\(\w+ arg0, \w+ arg1\))")))
+      F, std::regex(R"(sub_140001080\(\w+ arg0, \w+\*? arg1\))")))
       << F;
   EXPECT_TRUE(std::regex_search(F, std::regex(R"(\(arg1 \+ 0x18\) = 99;)")))
       << F;
@@ -788,21 +788,30 @@ TEST(ARMSEHCallbackFrame, AnOffsetFromTheParentsRegisterFoldsIntoItsDistance) {
                                             Handler::StoresFourAboveX19)),
                    Funclet);
   ASSERT_FALSE(F.empty());
-  EXPECT_TRUE(std::regex_search(F, std::regex(R"(\(arg1 \+ 0x1C\) = 99;)")))
+  EXPECT_TRUE(std::regex_search(
+      F, std::regex(R"(\((arg1|\(uintptr_t\)\(arg1\)) \+ 0x1C\) = 99;)")))
       << F;
   EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
 }
 
-TEST(ARMSEHCallbackFrame, ACallbackOfAParentWithoutAFramePointerKeepsItsRead) {
-  // The parent never sets x29, whether it names it or not: nothing the
-  // runtime passes the handler says where its x19 points.
-  for (Parent P : {Parent::FrameAddress, Parent::BaseWithoutFramePointer}) {
-    SCOPED_TRACE(P == Parent::FrameAddress ? "unnamed" : "saved");
+TEST(ARMSEHCallbackFrame, WithoutAFramePointerOnlyTheProvenX19IsNamed) {
+  // Neither parent sets X29. The saved caller X29 cannot locate X19.
+  // The source callback must take the inherited register explicitly.
+  for (Parent P : {Parent::FrameAddress, Parent::BaseWithoutFramePointer,
+                   Parent::WrittenInRange}) {
+    SCOPED_TRACE(static_cast<int>(P));
     const std::string F = functionText(
         decompileHighC(makeImage(P, Handler::StoresThroughX19)), Funclet);
     ASSERT_FALSE(F.empty());
     EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
-    EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+    if (P == Parent::WrittenInRange) {
+      EXPECT_EQ(F.find("parent_X19"), std::string::npos) << F;
+      EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+      continue;
+    }
+    EXPECT_NE(F.find("parent_X19"), std::string::npos) << F;
+    EXPECT_NE(F.find("parent_X19 = 99;"), std::string::npos) << F;
+    EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
   }
 }
 
