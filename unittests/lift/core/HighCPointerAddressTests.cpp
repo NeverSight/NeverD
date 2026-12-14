@@ -17236,7 +17236,7 @@ TEST(LLVMCPointerAddresses, KeepsCallDeclWhenBodyUsesTheName) {
       << Source;
 }
 
-TEST(LLVMCPointerAddresses, PrintsCallInsideAssignSelectElseIf) {
+TEST(LLVMCPointerAddresses, PreservesConditionalCallAndEscapedStore) {
   llvm::LLVMContext Context;
   llvm::Module Module("llvm-c-assign-select-call", Context);
   llvm::Type *I64 = llvm::Type::getInt64Ty(Context);
@@ -17310,10 +17310,48 @@ TEST(LLVMCPointerAddresses, PrintsCallInsideAssignSelectElseIf) {
   ASSERT_NE(OtherAt, std::string::npos) << Source;
   EXPECT_EQ(Source.find("other_step(", OtherAt + 1), std::string::npos)
       << Source;
-  EXPECT_EQ(Source.find("other_call", BodyAt), std::string::npos) << Source;
   EXPECT_NE(Source.find("keep_slot(", BodyAt), std::string::npos) << Source;
-  EXPECT_NE(Source.find("else if", BodyAt), std::string::npos) << Source;
   EXPECT_NE(Source.find("use_picked(", BodyAt), std::string::npos) << Source;
+  // keep_slot makes the store observable by use_picked. Folding the call
+  // into an else-if condition used to lose that store. Check both skipped
+  // edges and both outcomes of the materialized call.
+  compileAndRunCallOrdering("#include <stdint.h>\n" + Source + R"c(
+static uint64_t *slot;
+static uint64_t result, picked, stored;
+static unsigned keeps, calls, uses;
+void keep_slot(void *p) {
+  ++keeps;
+  slot = p;
+  *slot = 99;
+}
+uint64_t other_step(void) {
+  ++calls;
+  return result;
+}
+void use_picked(uint64_t value) {
+  ++uses;
+  picked = value;
+  stored = *slot;
+}
+int main(void) {
+  for (unsigned skip = 0; skip != 2; ++skip)
+    for (unsigned flag = 0; flag != 2; ++flag)
+      for (unsigned nonzero = 0; nonzero != 2; ++nonzero) {
+        result = nonzero ? 0x100000000ULL : 0;
+        keeps = calls = uses = 0;
+        slot = 0;
+        assign_select_call(skip, flag);
+        unsigned taken = !skip && flag;
+        if (keeps != 1 || calls != taken || uses != 1)
+          return 1;
+        if (stored != (taken ? result : 99))
+          return 2;
+        if (picked != (skip ? 33 : !flag ? 11 : result ? 33 : 22))
+          return 3;
+      }
+  return 0;
+}
+)c");
 }
 
 TEST(LLVMCPointerAddresses, FoldsAssignSelectIntoElseIf) {
