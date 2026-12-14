@@ -71,6 +71,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/MedConstantDivision.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
@@ -3560,6 +3561,13 @@ MedFunc LowToMedConverter::convertFunction(
       propagateInvariantConstants(Func);
       runDce(Func);
       debugVerifyMedFunc(Func, "foldImmutableTableScans");
+    }
+    // A constant division reads as the C that writes it once SSA and
+    // propagation have settled its operations, before any selector plan
+    // binds them.
+    if (ConstantDivisionRecovery && recoverConstantDivisions(Func)) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "recoverConstantDivisions");
     }
     if (LinuxCalls && SourceReturnProjectionEnabled) {
       // Wait for copy propagation and dead flag elimination. Otherwise

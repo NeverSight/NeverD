@@ -1999,6 +1999,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setSourceReturnProjectionEnabled(Opts.usesSourceDeclarations());
     Local.setGoSupportLowering(Opts.usesSourceDeclarations() &&
                                Opts.allowsAnalysisRecovery());
+    Local.setConstantDivisionRecovery(Opts.usesSourceDeclarations());
     Local.setSEHRuntimeMemory(&SEHRuntimeMemory);
     Local.setObjCBlockCaptureCallFields(&Opts.ObjCBlockCaptureFields);
     Local.setObjCBlockParameterReceivers(&Opts.ObjCBlockParameterReceivers);

@@ -117,6 +117,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedStackGuard.cpp
   pass/MedCFGSimplify.cpp
   pass/MedConstantPropagation.cpp
+  pass/MedConstantDivision.cpp
   pass/MedGoResults.cpp
   pass/MedImmutableTableScans.cpp
   pass/MedDCE.cpp

@@ -1101,6 +1101,13 @@ inline constexpr int kMaxVariableEditNesting = 200;
 /// the arm brings as observed.
 inline constexpr unsigned kUnobservedArmWalkBlocks = 64;
 
+// lib/ir/med/pass/MedConstantDivision.cpp
+/// Definitions followed back from one value to the dividend of a constant
+/// division it may compute; past it the value keeps its operations.
+inline constexpr unsigned kConstantDivisionDefinitionDepth = 40;
+/// Definitions read for all of one function's candidate values together.
+inline constexpr unsigned kConstantDivisionFunctionWork = 20000;
+
 } // namespace neverd::limits::ir
 
 #endif // NEVERD_IR_LIMITS_H

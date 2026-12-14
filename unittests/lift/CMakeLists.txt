@@ -348,6 +348,10 @@ add_neverd_unittest(NeverDMedDceTests
   core/MedDceImplicitSpTests.cpp
   LINK_COMPONENTS IRMed)
 
+add_neverd_unittest(NeverDMedConstantDivisionTests
+  core/MedConstantDivisionTests.cpp
+  LINK_COMPONENTS IRMed)
+
 add_neverd_unittest(NeverDMedPhiRecompositionTests
   core/MedPhiRecompositionTests.cpp
   core/MedConstantPropagationTests.cpp
