@@ -3,6 +3,37 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Direct MSVC C++ SavedESP reservations (2026-12-14)
+
+At `f554df142f` only the source analysis of a direct Win32 C++ frame
+can discard the incoming ECX store that reserves SavedESP. Require
+an exact initial instruction sequence, the chain installation and
+state seed, a matching SSA overwrite, and agreement among the parent
+catch continuations. A nested catch resumes on a separate stack.
+The native path is unchanged. Check `*DirectCxxReservation*`.
+
+Against `0323d75d65`, 24 of 1,536 outputs changed. Both modes lost
+28 false inputs across six probe images, including six of the
+priority sites in optimized output. All 18 original prefixes under
+emulation overwrote the slot before reading it for 256 ECX values
+each. Six original programs and 48 local variants with other initial
+words passed under Wine. In 768 comparisons with controlled callees
+the generated caller matched the original caller on argument order
+and the success or failure path. An early read, a partial overwrite
+and a conflicting cookie store each kept the input in both writers.
+
+Of the 2,930 sites, 2,159 remain open, including 18 priority sites.
+The local WinEH paths contain 78 direct, 1,003 conditional, 957
+behind earlier stops, 42 EH, four without an SSA edge and 75 without
+verified IR. The 48 required ARM32 guards and 88 standalone outputs
+match. Of 12,070 tests, 12,010 passed and 60 skipped.
+
+All 67 original parent-transfer IR errors still reproduce. In an
+isolated experiment moving the same jump capture inside an enclosing
+try changed cleanup counts between Win32 and x64. All 134 experimental
+IR units verified but six failed object emission. Do not count the
+experiment as a fix or infer runtime equivalence from verification.
+
 ## Normal Win32 finally results and reserved words (2026-12-14)
 
 At `6e54a9c61b`, an ordinary call of a registration finally can
