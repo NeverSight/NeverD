@@ -51,6 +51,42 @@ class GapTests(unittest.TestCase):
         self.assertEqual(reasons, {0: "bytes_differ"})
         self.assertEqual(explain(image, [donor(A, "alias$abc")])[2], {0: "no_name"})
 
+    def test_verified_branch_counts_follow_the_catalog_and_require_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image, offsets, catalog = root / "Image", root / "map", root / "catalog"
+            image.write_bytes(bytes(56) + b"ARM\x64" + bytes(4) +
+                              bytes.fromhex("08000094") + A[:16] + bytes(12) + B)
+            offsets.write_text("0 T _text\n40 T caller\n54 t next\n60 t callee\n")
+            source = donor(bytes.fromhex("05000094") + A[:16] + B, "caller")
+            source.functions = {(1, 0, 20): {"caller"}, (1, 20, 32): {"callee"}}
+            source.sections[1].code_ranges = ((0, 52),)
+            results = [{"addr": "0x60", "name": "callee", "func_len": 32, "auto_name": ""}]
+            with patch("mapped_gaps.load", return_value=source) as load, \
+                    patch("mapped_gaps.subprocess.check_output") as cli:
+                args = image, offsets, ["donor"], "neverd"
+                cli.return_value = json.dumps(results)
+                rows, summary = audit(*args, None)
+                self.assertNotIn("branch_check", summary)
+                self.assertEqual(rows[1]["status"], "bytes_differ")
+                catalog.write_text("40\n")
+                rows, summary = audit(*args, catalog, verify_branches=True)
+                load.assert_called_with("donor", "donor", None, arm64_code=True)
+                self.assertEqual(rows[0]["status"], "not_returned")
+                self.assertEqual(rows[0]["branch_words"], 1)
+                self.assertEqual(summary["branch_check"],
+                                 {"sites": 1, "matched_addresses": 0, "automatic": 0})
+                results.append({"addr": "0x40", "name": "caller", "func_len": 20,
+                                "auto_name": "caller", "name_evidence": "image_symbol"})
+                cli.return_value = json.dumps(results)
+                _, summary = audit(*args, catalog, verify_branches=True)
+                self.assertEqual(summary["branch_check"],
+                                 {"sites": 1, "matched_addresses": 1, "automatic": 1})
+                catalog.write_text("60\n")
+                rows, summary = audit(*args, catalog, verify_branches=True)
+                self.assertNotIn("branch_words", rows[0])
+                self.assertEqual(summary["branch_check"]["sites"], 0)
+
     def test_catalog_and_actual_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

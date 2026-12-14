@@ -22,11 +22,12 @@ class PairedEntriesTests(unittest.TestCase):
         self.second = {"addr": "0x20", "name": "second", "aliases": ["alias"],
                        "func_len": 16, "auto_name": "", "name_evidence": "none"}
 
-    def read(self, rows):
+    def read(self, rows, *, code=None):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "sites.jsonl"
             path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-            return checked_sites(path, self.receipt, self.data, self.names)
+            return checked_sites(path, self.receipt, self.data, self.names,
+                                 code=self.names if code is None else code)
 
     def test_receipt_binds_image_and_pat_before_any_sdk_use(self):
         with tempfile.TemporaryDirectory() as root:
@@ -59,6 +60,28 @@ class PairedEntriesTests(unittest.TestCase):
                 self.read([self.rows[0], self.rows[1] | change])
         with self.assertRaises(ValueError):
             self.read(self.rows[:1])
+
+    def test_complete_external_edge_list_is_checked_against_the_target(self):
+        # BL to 0x20, followed by an internal B and three non-branches.
+        self.data = bytes.fromhex("08000094 ffffff17") + self.data[8:]
+        self.names = {(0, 20): {"first"}, (32, 16): {"second"}}
+        edge = {"offset": 0, "image_offset": "0x20", "callee": "second"}
+        proof = {"changed_words": 1, "edges": [edge]}
+        self.rows[0].update(donor_size=20, body_sha256=sha(self.data[:20]), branch_proof=proof)
+        self.rows[1]["sources"] = {"second": "donor"}
+        self.receipt["branch_check"] = {"sites": 1}
+        self.assertEqual(set(self.read(self.rows)), {0, 32})
+        for edges in ([], [edge, edge], [edge | {"callee": "first"}],
+                      [edge | {"image_offset": "0x24"}], [edge | {"offset": 4}]):
+            with self.subTest(edges=edges), self.assertRaisesRegex(ValueError, "branch"):
+                self.read([self.rows[0] | {"branch_proof": proof | {"edges": edges}},
+                           self.rows[1]])
+        for key in self.names:
+            with self.subTest(absent=key), self.assertRaisesRegex(ValueError, "branch"):
+                self.read(self.rows, code={key: self.names[key]})
+        self.rows[0].pop("branch_proof")
+        with self.assertRaisesRegex(ValueError, "branch"):
+            self.read(self.rows)
 
     def test_no_partial_results_or_new_or_changed_automatic_names(self):
         sites = self.read(self.rows)
