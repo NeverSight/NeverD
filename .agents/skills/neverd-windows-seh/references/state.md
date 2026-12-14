@@ -3,6 +3,19 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Nested PHI visits (2026-12-14)
+
+At `a8983de5e8`, expand repeated nested PHI inputs only when the cyclic
+pointer proof checks that every component has an anchor. Preserve the
+multiplicity of edges and the work charged for them. Run
+`LateNestedPhiMustConnectItsCycleToAnAnchor` for the orphan case.
+All 1,536 Windows C outputs matched the build with the Win32 math fix.
+The 88 ARM32 standalone cases and 48 required guards also matched. In
+three alternating pairs per ARM Lua interpreter, single-thread CPU
+medians fell from 70.04 to 61.97 s and 58.40 to 52.24 s. Four shorter
+controls varied by at most 1.14% in twelve pairs each. These are local
+CPU measurements under concurrent load.
+
 ## Win32 precise math and x87 returns (2026-12-14)
 
 At `f1c914998c`, both C writers preserve XMM0 across the two precise
