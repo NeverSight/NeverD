@@ -16,18 +16,22 @@
 #include "ComparisonDialog.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
+#include "DisassemblyView.h"
 #include "Docking.h"
 #include "ExportDataDialog.h"
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
+#include "InstructionInspectorDialog.h"
+#include "JVMRecoveryDialog.h"
 #include "Language.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
 #include "ScriptRecoveryDialog.h"
 #include "Session.h"
+#include "SetTypeDialog.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -89,6 +93,7 @@
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeView>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
 #include <algorithm>
@@ -128,6 +133,14 @@ qreal luminance(const QColor &color) {
 qreal contrast(const QColor &ink, const QColor &surface) {
   const qreal a = luminance(over(ink, surface)), b = luminance(surface);
   return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
+
+void addControlThemes() {
+  QTest::addColumn<int>("mode");
+  QTest::newRow("dark") << int(Theme::Mode::Dark);
+  QTest::newRow("light") << int(Theme::Mode::Light);
+  QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
+  QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
 }
 
 /// \p count rows of a list of functions.
@@ -200,6 +213,69 @@ private slots:
       }
       if (normal)
         QVERIFY(contrast(down, bar) > contrast(hover, bar));
+    }
+  }
+
+  void artifactPathKeepsItsOwnPicker_data() {
+    QTest::addColumn<QString>("prefix");
+    for (auto *name : {"lua", "python", "jvm"})
+      QTest::newRow(name) << QString::fromLatin1(name);
+  }
+
+  void artifactPathKeepsItsOwnPicker() {
+    QFETCH(QString, prefix);
+    const bool jvm = prefix == "jvm";
+    std::unique_ptr<QDialog> dialog;
+    if (jvm)
+      dialog = std::make_unique<JVMRecoveryDialog>(QString{});
+    else
+      dialog = std::make_unique<ScriptRecoveryDialog>(
+          QString{}, nullptr,
+          prefix == "python" ? ScriptLanguage::Python : ScriptLanguage::Lua);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    auto *path = dialog->findChild<QLineEdit *>(prefix + "Path");
+    QVERIFY(path);
+    auto *browse = path->findChild<QToolButton *>();
+    QVERIFY(browse && browse->isVisible() && !browse->icon().isNull());
+    QVERIFY(!browse->accessibleName().isEmpty() &&
+            !browse->toolTip().isEmpty());
+    auto *results = dialog->findChild<QComboBox *>(
+        prefix + (jvm ? "Results" : "Prototypes"));
+    QVERIFY(results && !results->count() && !results->isVisible());
+    if (!jvm) {
+      // The first view gives the unused export row back to the editor.
+      for (auto *suffix : {"Copy", "ExportSource", "ExportReport"}) {
+        auto *action = dialog->findChild<QPushButton *>(prefix + suffix);
+        QVERIFY(action && !action->isVisible());
+      }
+      if (prefix == "python") {
+        auto *native = dialog->findChild<QPushButton *>("pythonNative");
+        QVERIFY(native && !native->isVisible());
+      }
+    }
+
+    // The embedded button, not the window's primary action, owns Return.
+    QVERIFY(QObject::disconnect(browse, &QToolButton::clicked, dialog.get(),
+                                nullptr));
+    QSignalSpy clicks(browse, &QToolButton::clicked);
+    path->setFocus();
+    QTest::keyClick(path, Qt::Key_Tab);
+    QCOMPARE(dialog->focusWidget(), browse);
+    QTest::keyClick(browse, Qt::Key_Return);
+    QTest::keyClick(browse, Qt::Key_Enter, Qt::KeypadModifier);
+    QCOMPARE(clicks.size(), 2);
+    path->setEnabled(false);
+    QVERIFY(!browse->isEnabled());
+    auto *primary = dialog->findChild<QPushButton *>(
+        prefix + (jvm ? "Inspect" : "Recover"));
+    QVERIFY(primary);
+    if (jvm) {
+      QVERIFY(primary->property("mainAction").toBool());
+      for (auto *button : dialog->findChildren<QPushButton *>())
+        QVERIFY(!button->isDefault() && !button->autoDefault());
+    } else {
+      QVERIFY(primary->isDefault());
     }
   }
 
@@ -1071,6 +1147,113 @@ private slots:
              Theme::Choice::Dark);
   }
 
+  void fieldsDistinguishTypingFromChoosing_data() { addControlThemes(); }
+
+  void fieldsDistinguishTypingFromChoosing() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *field = new QLineEdit;
+    auto *choice = new QComboBox;
+    auto *editable = new QComboBox;
+    editable->setEditable(true);
+    auto *spin = new QSpinBox;
+    auto *notes = new QPlainTextEdit;
+    layout->addWidget(field);
+    layout->addWidget(choice);
+    layout->addWidget(editable);
+    layout->addWidget(spin);
+    layout->addWidget(notes);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    choice->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(choice->hasFocus());
+    // Sample the straight top edge and the fill above the label.
+    const auto color = [](QWidget *widget, int y) {
+      const QImage image = widget->grab().toImage();
+      return image.pixelColor(image.width() / 2,
+                              qRound(y * image.devicePixelRatio()));
+    };
+    field->setAttribute(Qt::WA_UnderMouse, false);
+    const auto input = color(field, 3);
+    const auto surface = theme.chrome("Window");
+    QCOMPARE(input, theme.chrome("TextField"));
+    QCOMPARE(color(editable, 3), input);
+    QCOMPARE(color(spin, 3), input);
+    QCOMPARE(color(notes, 3), input);
+    const auto option = color(choice, 3);
+    if (theme.highContrast()) {
+      // Preserve the desktop's black or white canvas. The arrow and the
+      // outline, not another shade, identify a selector.
+      QCOMPARE(input, surface);
+      QCOMPARE(option, surface);
+      for (const auto *role : {"InputBorder", "FieldHover", "FieldFocus"})
+        QVERIFY(contrast(theme.chrome(role), surface) >= 3.0);
+    } else if (theme.dark()) {
+      QVERIFY(luminance(input) < luminance(surface));
+      QVERIFY(luminance(option) > luminance(surface));
+    } else {
+      QVERIFY(luminance(input) > luminance(surface));
+      QVERIFY(luminance(option) < luminance(surface));
+    }
+    QCOMPARE(color(field, 0), theme.chrome("InputBorder"));
+    const auto restingEdge = color(field, 0);
+    field->setAttribute(Qt::WA_UnderMouse);
+    const auto hoverEdge = color(field, 0);
+    QCOMPARE(hoverEdge, theme.chrome("FieldHover"));
+    QVERIFY(hoverEdge != restingEdge);
+    QCOMPARE(color(field, 3), input);
+    field->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(field->hasFocus());
+    QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
+    QVERIFY(color(field, 0) != hoverEdge && color(field, 0) != restingEdge);
+    // Focus moves the edge. It must not tint a path or a whole editor.
+    QCOMPARE(color(field, 3), input);
+    notes->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(notes->hasFocus());
+    QCOMPARE(color(notes, 0), theme.chrome("FieldFocus"));
+    QCOMPARE(color(notes, 3), input);
+    for (const auto &fill : {input, color(choice, 3)}) {
+      QVERIFY(fill != theme.chrome("ListSelection"));
+      QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
+      QVERIFY(contrast(theme.chrome("FieldFocus"), fill) >= 3.0);
+    }
+  }
+
+  void typeResetKeepsItsRoleBesideApply() {
+    Session session(QStringLiteral("unused-worker"));
+    SetTypeDialog dialog(session, 0, std::nullopt, QStringLiteral("reader"));
+    auto *reset = dialog.findChild<QPushButton *>("setTypeReset");
+    auto *apply = dialog.findChild<QPushButton *>("setTypeApply");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(reset && apply && buttons);
+    QVERIFY(reset->isFlat() && !reset->icon().isNull());
+    QCOMPARE(buttons->buttonRole(reset), QDialogButtonBox::ResetRole);
+    QVERIFY(apply->isDefault());
+  }
+
+  void inspectorCopyCommandsLeaveTheAccentToClose() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    DisassemblyView view(session, space);
+    InstructionInspectorDialog dialog(session, view);
+    for (const auto *name : {"copyInstructionInspector", "copyInstructionIR"}) {
+      const auto *copy = dialog.findChild<QPushButton *>(name);
+      QVERIFY(copy && copy->isFlat() && !copy->icon().isNull());
+      QVERIFY(!copy->text().isEmpty());
+      QVERIFY(!copy->property("mainAction").toBool());
+    }
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(buttons && buttons->button(QDialogButtonBox::Close));
+    QVERIFY(buttons->button(QDialogButtonBox::Close)
+                ->property("mainAction")
+                .toBool());
+  }
+
   void secondaryButtonsRestOnTheWindow() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
@@ -1096,6 +1279,16 @@ private slots:
       const QPoint edge(0, center.y());
       const auto plain = face();
       QCOMPARE(plain.pixelColor(center), surface);
+      if (!theme.highContrast()) {
+        const auto ink = button.palette().color(QPalette::ButtonText);
+        QVERIFY(ink.saturation() < theme.chrome("ListSelection").saturation());
+        for (const auto &color : {surface, theme.chrome("ButtonHover"),
+                                  theme.chrome("ButtonPressed")}) {
+          QVERIFY(color.saturation() <
+                  theme.chrome("ListSelection").saturation());
+          QVERIFY(contrast(ink, color) >= 4.5);
+        }
+      }
       QVERIFY(plain.pixelColor(edge) != surface);
       button.setFlat(true);
       const auto command = face();
@@ -1121,6 +1314,48 @@ private slots:
       button.setAttribute(Qt::WA_UnderMouse, false);
       QCOMPARE(face(), disabled);
     }
+  }
+
+  void primaryActionGivesPressFeedbackWithoutLosingContrast_data() {
+    addControlThemes();
+  }
+
+  void primaryActionGivesPressFeedbackWithoutLosingContrast() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    QPushButton button;
+    button.setDefault(true);
+    button.resize(100, 32);
+    button.ensurePolished();
+    const auto fill = [&] {
+      const QImage image = button.grab().toImage();
+      return image.pixelColor(image.rect().center());
+    };
+    const auto normal = fill();
+    button.setAttribute(Qt::WA_UnderMouse);
+    const QPoint center = button.rect().center();
+    QMouseEvent move(QEvent::MouseMove, center, button.mapToGlobal(center),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&button, &move);
+    const auto hover = fill();
+    QCOMPARE(hover, theme.chrome("ButtonPrimaryHover"));
+    if (theme.highContrast()) {
+      const QImage image = button.grab().toImage();
+      QCOMPARE(image.pixelColor(0, image.height() / 2),
+               theme.chrome("ButtonHoverBorder"));
+    } else {
+      QVERIFY(normal != hover);
+    }
+    button.setDown(true);
+    const auto pressed = fill();
+    QVERIFY(pressed != normal && pressed != hover);
+    QCOMPARE(pressed, theme.chrome("ButtonPrimaryPressed"));
+    for (const auto &color : {normal, hover, pressed})
+      QVERIFY(contrast(theme.chrome("ButtonPrimaryText"), color) >=
+              (theme.highContrast() ? 7.0 : 4.5));
   }
 
   void aToolButtonThatIsOnTakesAQuietGray_data() {
@@ -1572,7 +1807,7 @@ private slots:
     const auto restore = qScopeGuard([&] { theme.setChoice(choice); });
     for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
       theme.setMode(mode);
-      const auto input = theme.chrome("Input");
+      const auto input = theme.chrome("TextField");
       const auto checked = theme.chrome("CheckboxChecked");
       QVERIFY(input != theme.chrome("Button"));
       QVERIFY(checked != theme.chrome("ButtonPrimary"));
@@ -1879,7 +2114,7 @@ private slots:
         {QStringLiteral(" "), QStringLiteral(" ")});
     if (kind == QLatin1String("field")) {
       control = new QLineEdit(&window);
-      allowed << theme.chrome("InputBorder") << theme.chrome("Input");
+      allowed << theme.chrome("InputBorder") << theme.chrome("TextField");
     } else if (kind == QLatin1String("button") ||
                kind == QLatin1String("default")) {
       auto *button = new QPushButton(&window);
@@ -2247,10 +2482,10 @@ private slots:
     };
     const QImage accepted = drawn(accept);
     QCOMPARE(drawn(main), accepted);
-    // And the accent is something to see where a theme fills it; a high
-    // contrast theme outlines every button alike.
+    // Even on a black canvas, the primary outline identifies the action.
+    // Disabled high contrast buttons share one subdued outline.
     const QImage ordinary = drawn(plain);
-    if (mode == int(Theme::Mode::Dark) || mode == int(Theme::Mode::Light))
+    if (enabled || !theme.highContrast())
       QVERIFY(ordinary != accepted);
     // Marked once it is shown, a button takes the accent just the same, and
     // gives it up again when a window passes it to another command.

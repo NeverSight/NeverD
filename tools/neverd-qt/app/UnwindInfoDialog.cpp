@@ -13,6 +13,7 @@
 #include "Icons.h"
 #include "QueryService.h"
 #include "UnwindInfoWords.h"
+#include "WorkbenchStyle.h"
 
 #include <QCoreApplication>
 #include <QDialogButtonBox>
@@ -118,6 +119,7 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
   setReportVisible(false);
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   Reload->setObjectName(kRefreshObject);
+  styleCommandButton(*Reload, QStringLiteral("refresh"));
   Reload->setEnabled(false);
   Buttons->addButton(Reload, QDialogButtonBox::ActionRole);
   connect(Buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

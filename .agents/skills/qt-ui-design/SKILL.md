@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.26"
+  version: "1.29"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Sections 1.7–1.8: distinguish pane focus from tab selection, toolbar choices from form fields, and empty results from commands. Add NeverD rendering and keyboard checks."
+  changelog: "Group export commands by scope. Check selection changes and narrow windows in both reading directions and every theme."
 ---
 # Qt UI Design
 
@@ -258,12 +258,16 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 
 **Command rows.**
 - Group commands by what they act on, in the order of use. Keep a group close and leave a wider gap between groups. Prefer the gap to a separator line.
+- In a result footer, keep actions on the current item together below the content. Put the action on the entire report at the trailing edge, even when it wraps. Switch items without reloading: a report may still be exportable when there is no text to copy. Check the empty state, keyboard focus and long translations in light, dark, both high contrast themes and System.
 - In a row of many commands, let each take its natural width and let the row wrap, a group whole. A grid that stretches a row of commands to its columns scatters them and hides the grouping; a row that cannot wrap is clipped by a long translation or a narrow window.
 - One command, or a small block of them, at the foot of a list may span the list. It reads as the list's foot, as a footer button does; cut down to its label it leaves the pane looking empty. Leave such a layout as its window has it.
 - Keyboard order follows the visual order.
 - A row of commands at the top of a view, such as a docked list, is that view's toolbar. Inset it as the view's other rows are inset. Put the main action first, in the accent, with what it reports beside it as a status line in the quieter text color, and put the commands that act on the selection at the row's end, faint until something is chosen. A button whose task has finished names that task again, faint; it does not offer to continue what has ended.
 - Give such a row a widget and a layout of its own, with margins and spacing set explicitly. A layout added inside another inherits that layout's spacing and has no margins: in a view that stacks its parts with no spacing, the row's buttons meet face to face, its text touches them, and they touch the tabs above and the headings below. Two plates of nearly one gray that meet read as one two-toned block, and the user calls the colors ugly.
-- In a command row, give each secondary action an icon and a verb, not a gray tile. In NeverD use `styleCommandButton` on the existing push button. Keep its translated text and shortcuts. At rest they sit directly on the window; a disabled one dims in place. Keep a thin edge on standalone or text-only buttons such as Browse and Close so they cannot be mistaken for labels.
+- In a command row, give each secondary action an icon and a verb, not a gray tile. In NeverD use `styleCommandButton` on the existing push button. Keep its translated text and shortcuts. At rest they sit directly on the window; a disabled one dims in place. Keep a thin edge on standalone text-only buttons so they cannot be mistaken for labels.
+- Test the shortest window with optional groups expanded, not just the opening view. A visible widget can be two pixels tall. Give the form a scrollable body before controls collapse, keep Stop and diagnostics reachable, and put away only fields that cannot apply in the selected mode. See [short windows](references/neverd-desktop.md#resizing-is-part-of-the-design).
+- Start from what the user does. A path owns its file picker (`FilePathEdit`); keep a separate folder command if directories mean something different. A filter owns a passive search cue and Clear (`makeFilterEdit`). A result picker with no results can wait; never hide the inputs or diagnostics needed to get there.
+- Preserve the distinction between typing, choosing, acting and selecting, not the same shade on every surface. In NeverD compare the same form in Dark+, Light+, both high contrast palettes and while following System. Keep list selection off button faces. Show input focus on the edge. Check that a primary-looking command does not accidentally take Return from an editor. See [control states](references/neverd-desktop.md#control-states).
 - Check the row at rest, under the pointer, pressed, checked and with keyboard focus. Keep the focus frame and high-contrast outlines. Check the populated result, not just the empty window: switch tabs, select a row and page forward. Compare the number of wrapped rows and room for the page count before and after adding icons, also at a narrow width with a long translation.
 
 **Read a tab and the toolbar below it together.**
@@ -311,6 +315,7 @@ A polished main screen says little about the rest. Defects collect in the window
 - In a picker that also accepts direct input, test a valid destination with zero name matches. A missing suggestion is not a failed resolution. Let the preview use the spare width, preserve the splitter when suggestions return and keep the actual destination beside the action.
 - In a declaration editor, try a blank draft in each language and verify that the example is not part of the document. Show a long diagnostic, correct it, then change language. Keep the action row still and retire both the obsolete message and its line highlight. A valid preview with no rows is different from a failed check.
 - Resize a table wide, narrow and wide again. When it fits, the selected row should reach the viewport edge. Give extra space to the name, not a short numeric field. When it cannot fit, keep the name and translated headings readable and let the table scroll.
+- In a wide comparison, let the two texts share the extra space. Drag a column and resize again. In a list with a details pane, select text before changing the layout and check that it stays selected. Try the same resize with a filter matching nothing.
 - In a settings window, group controls by what they affect. Put a live example next to the settings it reflects. Check the number of visible choices before and after adding headings or space: the same window size can conceal a shorter list. Test a long translation, a large font, Cancel and reopening.
 - In an opening or import dialog, try a long directory and a short file name, then the reverse. Distinguish values the file already supplies from choices the user must make. Switch both ways, check retained edits and the default action, and verify that expanding the dialog does not push the buttons below a small screen.
 - Run the commands from each kind of place they act on (a listing line, a source line that calls, a function with a frame), and record what a command said when it opened nothing, so "nothing to show here" stays apart from "missed".

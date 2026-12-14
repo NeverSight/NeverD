@@ -177,7 +177,7 @@ public:
   static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
     if (Op.Bind == WalkOp::Binding::Target)
-      return NdVar::cst(Insn.Target, 8);
+      return NdVar::cst(Insn.Target, Op.Inputs[0].Size);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;
     NdVar V = Op.Inputs[PC ? 0 : 1];
     V.Offset = PC ? Insn.Address + Insn.Size

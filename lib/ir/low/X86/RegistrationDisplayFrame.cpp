@@ -37,6 +37,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFSEH4Entry.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ExceptionFunction.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -228,6 +229,8 @@ private:
     }
   };
   std::vector<FinallyBody> Bodies;
+  /// Frame words whose register reloads the normal call bypassed.
+  std::map<va_t, std::map<Location, int64_t>> SkippedReloads;
   RegistrationDisplayFacts Facts;
 
   /// The blocks \p First runs through ordinary edges, short of \p Stop.
@@ -1218,6 +1221,193 @@ private:
     return true;
   }
 
+  // A plain cdecl fill leaves ESP at the arguments. The word proof
+  // starts afresh after the call, regardless of what the fill changed.
+  bool callsFrameFill(const LowOp &Op) const {
+    if (!Image || Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+        !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(uint32_t) ||
+        Image->functionHasBytePatch(Op.Inputs[0].Offset))
+      return false;
+    const Import *Callee = Image->findImportStubAt(Op.Inputs[0].Offset);
+    return Callee && Callee->Name == "memset" &&
+           coff_loader::isX86MemoryCleanupProvider(Callee->Module) &&
+           registration_abi::checkedImportSlot(*Image, Callee->IATAddr) ==
+               Callee;
+  }
+
+  // An exact sequence of immediate pushes supplies the argument words.
+  // Delegate the import, machine operand and absence of an argument
+  // array to the same ABI proof as native registration analysis.
+  bool raisesWithoutArray(const LowBlock &Block, size_t Index) const {
+    using namespace registration_state;
+    constexpr unsigned Words = 4;
+    constexpr unsigned Width = sizeof(uint32_t);
+    constexpr unsigned OpsPerPush = 2;
+    if (!Image || Index < Words * OpsPerPush)
+      return false;
+    FrameState Arguments;
+    Arguments.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+        FrameValue::frame(0);
+    for (unsigned K = 0; K < Words; ++K) {
+      const size_t At = Index - OpsPerPush * (K + 1);
+      const auto &Push = Block.Ops[At];
+      const auto &Store = Block.Ops[At + 1];
+      if (Push.Opcode != NdOp::INT_SUB || Push.Output != SP ||
+          Push.NumInputs != 2 || Push.Inputs[0] != SP ||
+          !Push.Inputs[1].isConst() || Push.Inputs[1].Offset != Width ||
+          Push.Addr != Store.Addr || Store.Opcode != NdOp::STORE ||
+          Store.NumInputs != 2 || Store.Inputs[0] != SP ||
+          !Store.Inputs[1].isConst() || Store.Inputs[1].Size != Width)
+        return false;
+      Arguments.store(
+          K * Width, Width,
+          FrameValue::constant(static_cast<uint32_t>(Store.Inputs[1].Offset)));
+    }
+    return registration_abi::hasClosedRegistrationRaise(
+        *Image, Block.Ops[Index], Arguments);
+  }
+
+  /// A frame can lend a buffer to memset before populating the saved
+  /// registers. Prove a word along the unique straight-line prefix without
+  /// treating every use of that buffer as a write to every later word.
+  bool heldOnLinearPath(const LowBlock &Site, size_t End, const NdVar &Reg,
+                        int64_t Word) const {
+    if (!Image || !Facts.FrameFromEntry || !Facts.StackFromEntry ||
+        isScratch(Reg) || Reg.Size != sizeof(uint32_t) ||
+        Word < int64_t(*Facts.StackFromEntry) - *Facts.FrameFromEntry)
+      return false;
+    size_t Budget = limits::kMaxRegistrationEHStateWork;
+    std::vector<const LowBlock *> Path;
+    const LowBlock *Current = &Site;
+    while (Current) {
+      if (Path.size() >= Func.Blocks.size())
+        return false;
+      const auto Cost = Current->Ops.size() + Chain.Scopes.size() + 1;
+      if (Cost > Budget)
+        return false;
+      Budget -= Cost;
+      Path.push_back(Current);
+      if (Current->StartAddr == Func.Entry)
+        break;
+      if (Current->Preds.size() != 1)
+        return false;
+      Current = ById.at(Current->Preds.front());
+      if (Current->Succs.size() != 1)
+        return false;
+    }
+    if (!Path.back()->Preds.empty())
+      return false;
+    // Exact distances start as equal bounds. A register masked by a
+    // constant may index a store anywhere in the resulting interval.
+    // A partial write or a store that might overlap cancels the equality.
+    std::map<Location, int64_t> Lower{
+        {locationOf(SP), -int64_t(*Facts.FrameFromEntry)}};
+    auto Upper = Lower;
+    std::map<Location, int64_t> Mask;
+    bool Holds = false;
+    bool Frame = false;
+    bool Initialized = false;
+    bool Raised = false;
+    va_t Address = InvalidVA;
+    for (const LowBlock *B : llvm::reverse(Path)) {
+      for (const RegistrationScopeRecord &S : Chain.Scopes)
+        if (S.FilterVA == B->StartAddr || S.HandlerVA == B->StartAddr)
+          return false;
+      for (size_t I = 0; I < (&Site == B ? End : B->Ops.size()); ++I) {
+        const LowOp &Op = B->Ops[I];
+        if (Address != Op.Addr) {
+          // Temporaries are local to their instruction.
+          Address = Op.Addr;
+          auto DropTemp = [](const auto &E) {
+            return E.first.first == VnodeSpace::TEMP;
+          };
+          std::erase_if(Lower, DropTemp);
+          std::erase_if(Upper, DropTemp);
+        }
+        if (isCall(Op)) {
+          if (!Frame || Raised)
+            return false;
+          if (!Initialized && callsFrameFill(Op)) {
+            Initialized = true;
+            Holds = false;
+          } else if (Initialized && Holds && raisesWithoutArray(*B, I)) {
+            // Only a continuation returns to this path. Dispatch to a
+            // handler enters a separate root with its own register loads.
+            Raised = true;
+            Lower.erase(locationOf(SP));
+            Upper.erase(locationOf(SP));
+          } else
+            return false;
+          for (uint64_t R : {x86reg::RAX, x86reg::RCX, x86reg::RDX}) {
+            auto Key = locationOf(NdVar::reg(R, 4));
+            Mask.erase(Key);
+            Lower.erase(Key);
+            Upper.erase(Key);
+          }
+          continue;
+        }
+        if (Op.Opcode == NdOp::INTRINSIC &&
+            !lowIntrinsicHasOnlyValueEffects(Op))
+          return false;
+        if (Op.Opcode == NdOp::STORE) {
+          if (Op.NumInputs != 2 || !Op.Inputs[1].Size)
+            return false;
+          if (!Initialized)
+            continue;
+          const auto At = locationOf(Op.Inputs[0]);
+          if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+              !Lower.count(At) || !Upper.count(At))
+            return false;
+          const int64_t L = Lower.at(At), H = Upper.at(At);
+          if (L < INT32_MIN || H > INT32_MAX || H < L)
+            return false;
+          if (L < Word + Reg.Size && Word < H + Op.Inputs[1].Size)
+            Holds = L == H && L == Word && Op.Inputs[1] == Reg;
+          continue;
+        }
+        if (!Op.Output.Size)
+          continue;
+        if (Raised && Op.Output == SP)
+          return false;
+        auto Out = locationOf(Op.Output);
+        if (Out == locationOf(Reg))
+          Holds = false;
+        if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+            Op.Output.isTemp() && Op.Output.Size == 4 &&
+            Op.Inputs[1].Size == 4 && Op.Inputs[1].isReg() &&
+            Mask.count(locationOf(Op.Inputs[1])) &&
+            Lower.count(locationOf(Op.Inputs[0])) &&
+            Upper.count(locationOf(Op.Inputs[0]))) {
+          Lower[Out] = Lower.at(locationOf(Op.Inputs[0]));
+          Upper[Out] = Upper.at(locationOf(Op.Inputs[0])) +
+                       Mask.at(locationOf(Op.Inputs[1]));
+        } else {
+          if (Op.Output.Size < sizeof(uint32_t)) {
+            Lower.erase(Out);
+            Upper.erase(Out);
+          } else {
+            note(Op, Lower);
+            note(Op, Upper);
+          }
+        }
+        if (Op.Output.isReg()) {
+          Mask.erase(Out);
+          if (Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+              Op.Output.Size == 4 && Op.Inputs[1].isConst() &&
+              Op.Inputs[1].Offset <= INT32_MAX)
+            Mask.emplace(Out, Op.Inputs[1].Offset);
+          if (Out == locationOf(FP)) {
+            if (Frame || !Lower.count(Out) || Lower.at(Out) != 0 ||
+                Upper.at(Out) != 0)
+              return false;
+            Frame = true;
+          }
+        }
+      }
+    }
+    return Holds && Raised;
+  }
+
   /// The normal path of an optimized frame calls a `__finally` body past the
   /// frame words its handler first reloads, `mov r, [ebp + k]`, into the
   /// registers the body reads: the runtime's call finds them unset, and the
@@ -1267,11 +1457,24 @@ private:
             if (Entered == C.Past.end())
               continue;
             bool Held = true;
-            for (size_t K = 0; K < Entered->second && Held; ++K)
-              Held = heldWords(*Site, I, C.Reloads[K].first)
-                         .count(C.Reloads[K].second) != 0;
+            bool ReturnsFromRaise = false;
+            for (size_t K = 0; K < Entered->second && Held; ++K) {
+              const auto &[Reg, Word] = C.Reloads[K];
+              if (!Facts.FrameAddressesTaken.empty() &&
+                  heldOnLinearPath(*Site, I, Reg, Word)) {
+                ReturnsFromRaise = true;
+                continue;
+              }
+              Held = heldWords(*Site, I, Reg).count(Word);
+            }
             if (Held) {
               Facts.InteriorCalls[Op.Addr] = C.Body->Root;
+              if (ReturnsFromRaise)
+                for (size_t K = 0; K < Entered->second; ++K) {
+                  const auto &[Reg, Word] = C.Reloads[K];
+                  if (!isScratch(Reg))
+                    SkippedReloads[Op.Addr][locationOf(Reg)] = Word;
+                }
               Changed = true;
             }
           }
@@ -1414,8 +1617,12 @@ private:
 
   bool reloadFinallyRegistersOnce() {
     bool Changed = false;
-    const std::array<uint64_t, 3> Scratch = {x86reg::RAX, x86reg::RCX,
-                                             x86reg::RDX};
+    // A proved interior call can also return through a nonvolatile
+    // register whose reload it skipped on entry. The body can update
+    // both that register and its frame word before returning.
+    const std::array<uint64_t, 6> Registers = {x86reg::RAX, x86reg::RCX,
+                                               x86reg::RDX, x86reg::RBX,
+                                               x86reg::RSI, x86reg::RDI};
     for (const FinallyBody &Body : Bodies) {
       if (!Body.Back)
         continue;
@@ -1429,8 +1636,12 @@ private:
         const size_t Index = CallAt - Site->Ops.begin();
         const LowOp Call = *CallAt;
         std::vector<LowOp> Reloads;
-        for (const uint64_t Offset : Scratch) {
+        for (const uint64_t Offset : Registers) {
           const NdVar Reg = NdVar::reg(Offset, sizeof(uint32_t));
+          const auto Skipped = SkippedReloads.find(Call.Addr);
+          if (!isScratch(Reg) && (Skipped == SkippedReloads.end() ||
+                                  !Skipped->second.count(locationOf(Reg))))
+            continue;
           // After the call, in this block or the next.
           bool Read = false;
           bool Decided = false;
@@ -1447,7 +1658,8 @@ private:
           if (!Read)
             continue;
           const std::optional<int64_t> Word = wordLeftByBody(Body, Reg);
-          if (!Word)
+          if (!Word ||
+              (!isScratch(Reg) && Skipped->second.at(locationOf(Reg)) != *Word))
             continue;
           // `t = ebp + word; r = load t`, at the call.
           const NdVar Address = NdVar::tmp(nextTemporary(), sizeof(uint32_t));

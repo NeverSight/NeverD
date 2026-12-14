@@ -221,6 +221,8 @@ private slots:
     QTRY_COMPARE(H.Sent.size(), 1);
     H.reply(0);
     auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    QVERIFY(Search && Search->isClearButtonEnabled());
+    QVERIFY(!Search->textMargins().isNull());
     Search->setFocus();
     QTest::keyClick(Search, Qt::Key_Return);
     QTest::qWait(50);
@@ -228,6 +230,7 @@ private slots:
     QVERIFY(Dialog.isVisible());
     // The button itself still takes the key.
     auto *Reload = Dialog.findChild<QPushButton *>("x87Reload");
+    QVERIFY(Reload && Reload->isFlat() && !Reload->icon().isNull());
     Reload->setFocus();
     QTest::keyClick(Reload, Qt::Key_Return);
     QTRY_COMPARE(H.Sent.size(), 2);

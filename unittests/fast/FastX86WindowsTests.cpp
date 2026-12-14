@@ -817,6 +817,146 @@ TEST(FastX86Windows, KeepsARegisterWriteBeforeAnUnbalancedCall) {
   EXPECT_FALSE(View.Functions.back().LeftOut.empty());
 }
 
+TEST(FastX86Windows, KeepsBothReasonsWhenAFloatingCallCannotBalance) {
+  // FLD1 / MOV EDX,7 / CALL ECX / ADD ESP,2 / RET. Even with the
+  // floating bank opaque, no word cleanup can establish the return.
+  const auto Image = stackFixture(
+      {0xd9, 0xe8, 0xba, 7, 0, 0, 0, 0xff, 0xd1, 0x83, 0xc4, 2, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image, {{Text, "nd_fixture_76"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Floating stack not modeled"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("__asm__(\".byte 0xD9, 0xE8\")"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("edx = 7;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos)
+      << Page.Text;
+  EXPECT_EQ(Page.Text.find("return "), std::string::npos) << Page.Text;
+  ASSERT_EQ(Page.Instructions.size(), 2u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 2);
+}
+
+TEST(FastX86Windows, KeepsExternalStoresWhenCleanupConflicts) {
+  // MOV [ECX],7 / PUSH EDX / CALL EDX / ADD ESP,2 / RET.
+  // The store is observable even if the listing stops before the call.
+  const auto Image = stackFixture(
+      {0xc7, 1, 7, 0, 0, 0, 0x52, 0xff, 0xd2, 0x83, 0xc4, 2, 0xc3});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_77"}});
+  EXPECT_NE(Out.find(" = 7;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("take off the stack does not"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, KeepsWholeRegisterComputationsAtAStackBoundary) {
+  // An external load before a conflicting call and an addition before
+  // a displaced RET. A copy from the caller's return slot is neither.
+  const auto Image =
+      stackFixture({0x8b, 1, 0xff, 0xd2, 0x83, 0xc4, 2, 0xc3, 0x83, 0xc0, 4,
+                    0x52, 0xc3, 0x8b, 4, 0x24, 0x52, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image,
+                                   {{Text, "nd_fixture_78"},
+                                    {Text + 8, "nd_fixture_79"},
+                                    {Text + 13, "nd_fixture_80"}},
+                                   View)));
+  ASSERT_EQ(View.Functions.size(), 3u);
+  const auto &Load = View.Functions[0];
+  ASSERT_TRUE(Load.LeftOut.empty()) << Load.LeftOut;
+  EXPECT_NE(Load.Text.find("eax = "), std::string::npos) << Load.Text;
+  EXPECT_NE(Load.Text.find("take off the stack does not"), std::string::npos)
+      << Load.Text;
+  ASSERT_EQ(Load.Instructions.size(), 1u);
+  EXPECT_EQ(Load.Instructions.front().first, Text);
+  const auto &Sum = View.Functions[1];
+  ASSERT_TRUE(Sum.LeftOut.empty()) << Sum.LeftOut;
+  EXPECT_NE(Sum.Text.find(" + 4"), std::string::npos) << Sum.Text;
+  EXPECT_NE(Sum.Text.find("__asm__(\"ret\")"), std::string::npos) << Sum.Text;
+  EXPECT_FALSE(View.Functions[2].LeftOut.empty());
+}
+
+TEST(FastX86Windows, RetainsAStoreBeforeAReturnThroughALoadedStack) {
+  // MOV ESP,[ECX] / MOV [EDX],7 / RET 8. The return address and
+  // cleanup remain unproved. The second entry only replaces ESP.
+  const auto Image = stackFixture(
+      {0x8b, 0x21, 0xc7, 2, 7, 0, 0, 0, 0xc2, 8, 0, 0x8b, 0x21, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_81"}, {Text + 11, "nd_fixture_82"}});
+  const auto Body = functionText(Out, "nd_fixture_81");
+  EXPECT_NE(Body.find(" = 7;"), std::string::npos) << Out;
+  EXPECT_NE(Body.find("__asm__(\"ret 8\")"), std::string::npos) << Out;
+  EXPECT_NE(Body.find("Stack pointer at RET"), std::string::npos) << Out;
+  EXPECT_EQ(Body.find("\n    return"), std::string::npos) << Out;
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_82")) << Out;
+}
+
+TEST(FastX86Windows, DistinguishesOverwritingTheReturnSlotFromSavingARegister) {
+  // Advancing ESP by one word makes the push overwrite the incoming
+  // return slot. A plain push before the same blocked call only saves ECX.
+  // LEAVE discards the stack position after the call on both paths.
+  const auto Image = stackFixture({0x8d, 0x64, 0x24, 4,    0x51, 0xe8, 10, 0,
+                                   0,    0,    0xc9, 0xc3, 0x51, 0xe8, 2,  0,
+                                   0,    0,    0xc9, 0xc3, 0x52, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image,
+                                   {{Text, "nd_fixture_83"},
+                                    {Text + 12, "nd_fixture_84"},
+                                    {Text + 20, "nd_fixture_85"}},
+                                   View)));
+  ASSERT_EQ(View.Functions.size(), 3u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find(" = ecx;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("takes off the stack is not known"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_EQ(Page.Text.find("nd_fixture_85("), std::string::npos) << Page.Text;
+  ASSERT_EQ(Page.Instructions.size(), 2u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 4);
+  EXPECT_FALSE(View.Functions[1].LeftOut.empty());
+  EXPECT_FALSE(View.Functions[2].LeftOut.empty());
+}
+
+TEST(FastX86Windows, CallerBalanceCannotProveADisplacedCalleeReturns) {
+  // An immediate RET in the caller requires a particular ESP at the
+  // continuation. The callee returns through a different word.
+  const auto Image = stackFixture(
+      {0x8d, 0x64, 0x24, 4, 0x51, 0xe8, 1, 0, 0, 0, 0xc3, 0x52, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_88"}, {Text + 11, "nd_fixture_89"}});
+  const auto Caller = functionText(Out, "nd_fixture_88");
+  EXPECT_NE(Caller.find("Partial listing."), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("Callee return unverified."), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("Continuation assumes"), std::string::npos) << Out;
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_89")) << Out;
+}
+
+TEST(FastX86Windows,
+     ShowsAnOpaqueFloatingReadAfterACallWithoutPassingStaleValues) {
+  // FLD1 / CALL ECX / FADD ST0,ST0 / RET. There is no proof of what
+  // the call leaves on the floating stack. The addition still has bytes.
+  const auto Image = stackFixture(
+      {0xd9, 0xe8, 0xff, 0xd1, 0xd8, 0xc0, 0xc3, 0xd9, 0xe8, 0xff, 0xd1, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_86"}, {Text + 7, "nd_fixture_87"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Floating stack not modeled"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("__asm__(\".byte 0xD8, 0xC0\")"), std::string::npos)
+      << Page.Text;
+  EXPECT_EQ(Page.Text.find("st0"), std::string::npos) << Page.Text;
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
 TEST(FastX86Windows, PartialOrOverwrittenRegistersCannotJustifyACut) {
   // MOV AL,7 and MOV EAX,7 / MOV EAX,ECX leave no known whole
   // register at the call. Both cleanups would have to be negative.

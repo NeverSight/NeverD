@@ -121,11 +121,11 @@ QComboBox QAbstractItemView::item { min-height: 22px; padding: 0 12px 0 8px; bor
 QComboBox QAbstractItemView::item:hover:!selected { background: transparent; border-color: transparent; }
 QComboBox QAbstractItemView::item:selected { background: ${ComboBoxSelection}; color: ${MenuSelectionText}; }
 QComboBox QAbstractItemView::item:disabled { color: ${DisabledText}; }
-/* WorkbenchStyle paints button faces. Only the default or main action
-   stays filled. Flat icon commands keep their hit height and need less
-   padding. Match the property so their metrics don't affect other buttons. */
-QPushButton { background: transparent; color: ${ButtonText}; border: 1px solid transparent; padding: 4px 14px; }
-QPushButton[flat="true"] { padding: 4px 9px; }
+/* WorkbenchStyle paints button faces. Reserve the secondary ink for
+   standalone actions. Flat icon commands keep their normal label color,
+   hit height and tighter padding. */
+QPushButton { background: transparent; color: ${ButtonSecondaryText}; border: 1px solid transparent; padding: 4px 14px; }
+QPushButton[flat="true"] { color: ${ButtonText}; padding: 4px 9px; }
 /* Let the icon use some of the old padding in dense rows. Keep room for
    the inspector's page count and wrap comparison commands by group. */
 QWidget#objectInspector > QPushButton[flat="true"],

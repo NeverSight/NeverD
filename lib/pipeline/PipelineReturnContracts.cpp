@@ -71,6 +71,7 @@
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
@@ -1373,7 +1374,8 @@ class ReturnContracts {
 public:
   ReturnContracts(const BinaryImage &Img, PipelineResult &Result,
                   const DebugContext *Dbg,
-                  MedByteDemand *OmittedBodyDemand = nullptr)
+                  MedByteDemand *OmittedBodyDemand = nullptr,
+                  MedStackProjection Projection = MedStackProjection::Machine)
       : Img(Img), Result(Result), Dbg(Dbg), TRI(getTargetRegInfo(Img.Arch)) {
     // The runtime calls each termination handler the exception directory
     // names as a PTERMINATION_HANDLER, which returns nothing, and so does
@@ -1420,6 +1422,8 @@ public:
                                        ArgumentSources, OmittedBodyDemand);
     });
     for (size_t I = 0; I < States.size(); ++I) {
+      if (Projection == MedStackProjection::Source && States[I].Settles)
+        States[I].PreservesInput = returnsIncomingX0(States[I].Facts);
       summarize(States[I], OmittedBodyDemand);
       for (const auto &[Callee, Use] : States[I].Facts.CallResults)
         if (const auto Found = IndexOf.find(Callee); Found != IndexOf.end()) {
@@ -1510,8 +1514,15 @@ public:
       passReadsDown();
       ground(Candidates);
     }
-    for (MedFunc &Func : Result.MedFuncs)
-      Func.ReturnsNoValue = States[IndexOf.find(Func.Entry)->second].NoValue;
+    for (MedFunc &Func : Result.MedFuncs) {
+      const State &S = States[IndexOf.find(Func.Entry)->second];
+      Func.ReturnsNoValue = S.NoValue;
+      if (S.PreservesInput && !S.NoValue && S.Func == &Func) {
+        Func.Params.front().Size = TRI.FullRegWidth;
+        Func.TypedParams.front().Type =
+            NdType::makeInt(TRI.FullRegWidth, false);
+      }
+    }
     zeroUnreadResults();
   }
 
@@ -1532,6 +1543,8 @@ private:
     /// Whether this pass settles it: nothing declares it and its type is an
     /// integer the lift inferred (settles).
     bool Settles = false;
+    /// A return phi carries the full first argument on an unwritten path.
+    bool PreservesInput = false;
     /// Whether what it returns may be what the integer return register
     /// holds (returnsInIntegerRegister).
     bool IntegerResult = true;
@@ -1561,6 +1574,7 @@ private:
   const TargetRegInfo &TRI;
   std::vector<State> States;
   std::map<va_t, size_t> IndexOf;
+  std::map<va_t, const LowFunc *> LowBodies;
   /// What each declared function's declaration says: true for none.
   std::map<va_t, bool> Declared;
   std::map<va_t, std::string> Names;
@@ -1629,6 +1643,122 @@ private:
           return false;
     }
     return Handler;
+  }
+
+  /// A narrow use of W0 on entry does not establish that the caller's high
+  /// bits were zero. Where a full-width return phi directly carries the
+  /// incoming X0, prove the physical register is intact before admitting
+  /// those bits in the source parameter. A call or an exceptional edge
+  /// can leave an equally undefined SSA input without preserving X0.
+  bool returnsIncomingX0(const FunctionFacts &F) {
+    const MedFunc &Func = *F.Func;
+    if (Img.Arch != Arch::AArch64 || Img.abiFormat() != BinaryFormat::COFF ||
+        F.Returns.size() != 1 || Func.Params.empty() ||
+        Func.Params.front().Kind != MedVar::Param ||
+        Func.Params.front().RegOff != TRI.IntReturnReg ||
+        !Func.Params.front().Size ||
+        Func.Params.front().Size >= TRI.FullRegWidth ||
+        !Func.CompleteLiftCoverage || Func.IsVariadic || !Func.ReturnType ||
+        Func.ReturnType->Size != TRI.FullRegWidth ||
+        Func.TypedParams.size() != Func.Params.size() ||
+        !Func.TypedParams.front().Type ||
+        Func.TypedParams.front().Type->Kind != NdTypeKind::Int ||
+        Img.functionHasBytePatch(Func.Entry))
+      return false;
+    const auto &Exit = F.Returns.front();
+    if (Exit.Origin != ReturnRegister::Origin::Definition || !Exit.Value ||
+        Exit.Value->Kind != MedVar::Reg ||
+        Exit.Value->RegOff != TRI.IntReturnReg ||
+        Exit.Value->Size != TRI.FullRegWidth)
+      return false;
+    const auto Found = F.Phis.find(keyOf(*Exit.Value));
+    if (Found == F.Phis.end() || Found->second.Block != Exit.Block ||
+        Found->second.Phi->ExceptionalEntry)
+      return false;
+    const PhiNode &Phi = *Found->second.Phi;
+    const auto Incoming = [&](const MedVar &V) {
+      return V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg &&
+             V.Size == TRI.FullRegWidth && V.SSAVer == -1;
+    };
+    if (llvm::none_of(Phi.Args,
+                      [&](const auto &A) { return Incoming(A.second); }))
+      return false;
+    if (LowBodies.empty())
+      for (const LowFunc &Low : Result.LowFuncs)
+        if (auto [It, Inserted] = LowBodies.try_emplace(Low.Entry, &Low);
+            !Inserted)
+          It->second = nullptr;
+    const auto Body = LowBodies.find(Func.Entry);
+    if (Body == LowBodies.end() || !Body->second ||
+        !Body->second->hasCompleteLiftCoverage())
+      return false;
+    std::map<int, const LowBlock *> Blocks;
+    for (const LowBlock &B : Body->second->Blocks)
+      if (!Blocks.emplace(B.Id, &B).second)
+        return false;
+    auto Keeps = [&](const LowBlock &B) {
+      if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty())
+        return false;
+      for (const LowOp &Op : B.Ops)
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            (Op.Opcode == NdOp::INTRINSIC &&
+             !lowIntrinsicHasOnlyValueEffects(Op) &&
+             !lowAArch64AddressLoadShapeIsValid(Op)) ||
+            (Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg))
+          return false;
+      return true;
+    };
+    // MedIR can fold a jump-only predecessor and renumber the blocks.
+    // Match by instruction address, requiring a unique low edge for
+    // each incoming arm.
+    const auto &Low = *Body->second;
+    const auto Join = llvm::find_if(Low.Blocks, [&](const LowBlock &B) {
+      return B.StartAddr == Exit.Block->StartAddr;
+    });
+    if (Join == Low.Blocks.end() || !Keeps(*Join) ||
+        Join->Preds.size() != Phi.Args.size() || !Join->Succs.empty())
+      return false;
+    std::map<va_t, const LowBlock *> IncomingEdges;
+    for (int Id : Join->Preds) {
+      if (!Blocks.count(Id))
+        return false;
+      const LowBlock *Edge = Blocks.at(Id);
+      if (!IncomingEdges.emplace(Edge->StartAddr, Edge).second)
+        return false;
+      if (Edge->Ops.size() == 1 && Edge->Ops.front().Opcode == NdOp::BRANCH &&
+          Edge->Preds.size() == 1 && Edge->Succs.size() == 1 &&
+          Blocks.count(Edge->Preds.front()))
+        if (!IncomingEdges
+                 .emplace(Blocks.at(Edge->Preds.front())->StartAddr, Edge)
+                 .second)
+          return false;
+    }
+    std::map<int, va_t> Starts;
+    for (const MedBlock &B : Func.Blocks)
+      if (!Starts.emplace(B.Id, B.StartAddr).second)
+        return false;
+    int Remaining = limits::ir::kMaxReturnRegisterWriteSearchBlocks;
+    std::set<const LowBlock *> Matched;
+    for (const auto &[Id, Arg] : Phi.Args) {
+      if (!Starts.count(Id))
+        return false;
+      auto Match = IncomingEdges.find(Starts.at(Id));
+      if (Match == IncomingEdges.end() || !Matched.insert(Match->second).second)
+        return false;
+      if (!Incoming(Arg))
+        continue;
+      const LowBlock *B = Match->second;
+      while (true) {
+        if (Remaining-- == 0 || !Keeps(*B))
+          return false;
+        if (B->StartAddr == Func.Entry && B->Preds.empty())
+          break;
+        if (B->Preds.size() != 1 || !Blocks.count(B->Preds.front()))
+          return false;
+        B = Blocks.at(B->Preds.front());
+      }
+    }
+    return true;
   }
 
   /// Works out what each path to a return of \p S hands back, once: only a
@@ -2536,8 +2666,9 @@ private:
 } // namespace
 
 void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
-                           const DebugContext *Dbg) {
-  ReturnContracts(Img, Result, Dbg).settle();
+                           const DebugContext *Dbg,
+                           MedStackProjection Projection) {
+  ReturnContracts(Img, Result, Dbg, nullptr, Projection).settle();
 }
 
 bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,

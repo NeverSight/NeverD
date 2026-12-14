@@ -330,7 +330,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // LLVM-to-C uses the same declared source returns as HighC. Binary lifting
   // keeps its machine contract; a display prototype cannot authorize a
   // different executable return ABI.
-  settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
+  settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
+                        medStackProjection(Opts));
 
   recoverModuleCallAbi(Img, Result, AllFuncNames,
                        Opts.SourceProjection && !Opts.PatchMode,
@@ -358,7 +359,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   propagateInternalNoReturn(Result.MedFuncs, Img.Arch, goStatedCallReturns(Img),
                             importCallAddresses(Img), &Img);
   // Call-setup recovery adds parameters the first settlement could not see.
-  settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
+  settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
+                        medStackProjection(Opts));
   // Which pairs' unset high halves no caller reads, over the records, calls
   // and returns the emitter lowers.
   proveUnsetRecordFieldsUnread(Img, Result, Result.CallersComplete);

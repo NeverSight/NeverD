@@ -19,6 +19,7 @@
 #include "QueryService.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -46,7 +47,7 @@ constexpr int SearchRole = Qt::UserRole + 2;
 IRReferenceDialog::IRReferenceDialog(Session &session, QWidget *parent,
                                      const QString &name,
                                      const std::optional<IRHelpRow> &row)
-    : QDialog(parent), session_(session), filter_(new QLineEdit(this)),
+    : QDialog(parent), session_(session), filter_(makeFilterEdit(this)),
       list_(new QTreeWidget(this)), help_(new IRHelpView(session, this)),
       copy_(new QPushButton(this)) {
   setObjectName(QStringLiteral("irReferenceDialog"));
@@ -62,7 +63,6 @@ IRReferenceDialog::IRReferenceDialog(Session &session, QWidget *parent,
   layout->setSpacing(kLoadQuestionDialogGroupSpacing);
 
   filter_->setObjectName(QStringLiteral("irReferenceFilter"));
-  filter_->setClearButtonEnabled(true);
   list_->setObjectName(QStringLiteral("irReferenceList"));
   list_->setHeaderHidden(true);
   list_->setUniformRowHeights(true);
@@ -86,6 +86,7 @@ IRReferenceDialog::IRReferenceDialog(Session &session, QWidget *parent,
   layout->addWidget(split, 1);
 
   copy_->setObjectName(QStringLiteral("copyIRReference"));
+  styleCommandButton(*copy_, QStringLiteral("copy"));
   copy_->setEnabled(false);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   buttons->addButton(copy_, QDialogButtonBox::ActionRole);

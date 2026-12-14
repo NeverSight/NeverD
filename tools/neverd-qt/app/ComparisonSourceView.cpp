@@ -15,6 +15,7 @@
 #include "Icons.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
 
@@ -33,6 +34,7 @@
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStringList>
@@ -169,6 +171,9 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   auto *Toolbar = new QHBoxLayout;
   auto *ViewLabel = new QLabel(tr("View:"), this);
   Representation = new QComboBox(this);
+  // Let the field follow a taller command icon without shifting its top
+  // below the page inset on small fonts.
+  Representation->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
   Representation->setObjectName("comparisonSourceRepresentation");
   Representation->addItem("C", "c");
   Representation->addItem("LLVM C", "llvmc");
@@ -182,8 +187,11 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   AlignmentMode->setChecked(true);
   auto *Reload = new QPushButton(tr("Reload source"), this);
   Reload->setObjectName("comparisonSourceReload");
+  styleCommandButton(*Reload, "refresh");
   auto *Options = new QToolButton(this);
   Options->setText(tr("Options"));
+  Options->setIcon(icon("options"));
+  Options->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   Options->setPopupMode(QToolButton::InstantPopup);
   auto *Menu = new QMenu(Options);
   Unlimited = Menu->addAction(icon(QStringLiteral("text_view")),
@@ -267,6 +275,7 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
     P.Anchors->setMinimumContentsLength(8);
     P.Anchors->setAccessibleName(tr("Original instruction anchors"));
     P.Instruction = new QPushButton(tr("Show instruction"), Container);
+    styleCommandButton(*P.Instruction, "jump_disassembly");
     P.Instruction->setObjectName(Side ? "comparisonSecondarySourceInstruction"
                                       : "comparisonPrimarySourceInstruction");
     Navigation->addWidget(P.Anchors, 1);

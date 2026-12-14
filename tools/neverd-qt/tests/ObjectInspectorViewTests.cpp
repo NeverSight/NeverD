@@ -179,6 +179,10 @@ private slots:
     auto *Previous = View.findChild<QPushButton *>("objectPreviousPage");
     auto *Next = View.findChild<QPushButton *>("objectNextPage");
     QVERIFY(Filter && Fields && Details && Status && Previous && Next);
+    auto *Tables = View.findChild<QLineEdit *>("objectStructureFilter");
+    QVERIFY(Tables && Tables->isClearButtonEnabled());
+    QVERIFY(!Filter->textMargins().isNull());
+    QCOMPARE(Tables->textMargins(), Filter->textMargins());
     QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 1, 15000);
     QVERIFY(!Previous->isVisible() && !Next->isVisible());
     const auto First = Details->toPlainText();

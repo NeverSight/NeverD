@@ -135,7 +135,8 @@ struct Statement {
   bool ChangesMemory = false;
   /// A cleanup amount can be known, immaterial because the caller
   /// replaces the pointer first, or symbolic in a partial listing.
-  enum class Cleanup : uint8_t { Known, Unused, Symbolic };
+  /// Conditional describes a caller constraint without a proved return.
+  enum class Cleanup : uint8_t { Known, Unused, Symbolic, Conditional };
   Cleanup PrintedCleanup = Cleanup::Known;
   /// For a statement with a register snapshot: the argument positions
   /// whose cell the block wrote before it and after any earlier call, and
@@ -320,6 +321,14 @@ struct FunctionBody {
   /// A path ends at a machine return whose destination is not proved
   /// to be the caller. Such an exit supplies no return value or ABI.
   bool UnverifiedReturn = false;
+  /// A listing can continue conditionally after a displaced callee, or
+  /// stop before it. Both can expose words in the caller's argument area.
+  bool ConditionalStack = false;
+  bool StoppedAtGap = false;
+  bool keepsIncomingStore(int64_t Offset) const {
+    return Offset >= 0 &&
+           (UnverifiedReturn || ConditionalStack || StoppedAtGap);
+  }
   /// An unplaced floating instruction may read any frame slot.
   bool OpaqueFloating = false;
   /// One listing-only stop can end the walk before a call. Keep the
@@ -353,6 +362,8 @@ struct FunctionBody {
     Equations.clear();
     LeavesOutSigning = false;
     UnverifiedReturn = false;
+    ConditionalStack = false;
+    StoppedAtGap = false;
     OpaqueFloating = false;
     BeforeCall = {};
     LeavesOutChecks = false;
@@ -368,7 +379,8 @@ struct FunctionBody {
   }
   /// An effect that survives even if the next transfer cannot be
   /// followed. Frame setup alone gives no useful prefix.
-  bool hasIndependentEffect(const ValueGraph &Values) const;
+  /// A cleanup conflict can implicate earlier calls and pushed words.
+  bool hasIndependentEffect(const ValueGraph &Values, bool IncludeStack) const;
   llvm::ArrayRef<CellValue> known(const BlockBody &B) const {
     return llvm::ArrayRef<CellValue>(Facts).slice(B.FirstKnown, B.KnownCount);
   }
@@ -787,8 +799,8 @@ private:
   va_t UnbalancedCallAt = InvalidVA;
   va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
-  uint32_t constantRegister() const;
-  void recordConstantWriter();
+  uint32_t preparedRegister() const;
+  void recordRegisterWriter();
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself

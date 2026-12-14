@@ -372,6 +372,11 @@ attempts to consume before the failures begin, from zero through the length of
 and `count: 3`, the guest gets the first exact result, three supplied failures,
 then the second exact result.
 
+When extending an input that ends in counted failures, set `after_connections`
+to the **old** length of `connections` before appending the next exact peer.
+Keep an existing explicit position unchanged. Otherwise the default moves the
+failures past the new entry and an earlier call may see a different result.
+
 During the failure run, each admitted blocking TCP connect to a canonical
 IPv4/IPv6 peer of the socket's family receives the supplied errno. Once the
 count is consumed, the next exact attempt requires its declared peer and owns

@@ -3,6 +3,112 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 source returns and nested termination handlers (2026-12-14)
+
+A low-byte entry test can leave the entire X0 intact for one arm of a
+return PHI. Widen an inferred source input only after matching every
+incoming edge back to LowIR. Each uninitialized arm must trace to the
+entry without a write, a call, an exceptional edge or unknown effects.
+All eight affected source views passed the original 48 comparisons and
+432 additional ARM64 emulations with controlled callees, including
+high-bit inputs, return words and memory effects.
+
+For an unambiguously owned nested termination leaf, expose the single
+inherited nonvolatile GPR it actually reads as a standalone source
+input. Project it back into the parent using the precise register or
+the proved offset from its frame argument. A first implementation
+lost some embedded clauses. The every-finally test caught it before
+publication. Compare the standalone body and the attached code
+separately. Fifteen leaves passed 3,840 comparisons against the ARM64
+machine code. Sixty extracted HighC fragments passed 1,920 controlled
+cases across both attachment levels and both optimization settings.
+These are instruction emulations and do not exercise OS dispatch.
+
+Relative to e8687190d8, 32 of 1,536 outputs changed. All 92 changed
+bodies passed IR and object checks at O0 and O2. The 67 isolated cases
+and the 3,805-transfer suite passed again. The source changes removed
+26 optimized diagnostics. There are 2,109 open sites including six
+priority sites and 470 unresolved guards. The separate 48 required
+ARM32 guards remain in place and the 163 removed guards stayed absent.
+In 31 local groups 12,026 tests passed and 60 skipped. The rebuilt
+CLI and shared engine matched the tested binaries byte for byte.
+
+Under the stopping model, 51 sites have a direct local path, 1,022
+need a branch, 42 require exception edges, 990 lie behind a stop and
+four lack an SSA edge. Following invoke edges separately moves six of
+the branch cases to the direct group on normal return and two into
+the exception group. Controlled tests reached and avoided 426 branch
+sites. Of 500 initialization sites, 146 require a result contradicted
+by the original callee under the normal-return assumptions. Keep those
+conditions until the generated code also proves the result. None of
+these local checks establishes reachability from the image entry.
+
+## Win32 normal and exceptional entries into cleanup code (2026-12-14)
+
+On top of `1b92c66b9a`, recover a normal call past the saved-register
+loads when a single-entry path proves their words through a bounded
+indexed store and a checked RaiseException call. Reload a skipped
+nonvolatile register only from the same word on every returning path.
+A moved handler with PHI assignments must jump past the normal edge's
+copies. A runtime cleanup immediately after a nonreturning call can
+discard a stale fallthrough only when the MedIR call, LLVM unreachable,
+empty LLVM predecessor set and enclosing level agree.
+
+114 of 1,536 outputs changed. There are 24 fewer unlowered functions
+counting raw and optimized outputs and 18 fewer optimized diagnostics.
+All 317 changed bodies in the two modes passed IR and object checks at
+O0 and O2, in addition to the full transfer suite. The six switches
+have an explicit default stop. The preceding unsigned range check and
+the six enumerated arms exclude it in both modes. Under Wine, 36 test
+programs each checked 256 inputs, including stores and return values.
+They use controlled callees, including a real RaiseException or a
+returning stand-in. 36 frame variants and six returning-callee variants
+kept the expected proof boundaries. 12,014 tests passed and 60 skipped.
+
+The 2,135 open sites include 66 direct, 1,030 conditional, 42 exceptional,
+993 behind another stop and four missing SSA edges. Six priority sites
+remain across three builds of two cases. One needs a nested finally in
+a handler. The other has two changes of active scope inside blocks
+and an unproved interior call. Eight ARM64 guards in four functions
+can stop when a return edge carries the full incoming X0 and the
+inferred input only covers a low part. Check the complete physical
+path before widening any inferred parameter.
+
+The PHI cache change alone preserved all 1,536 output hashes. In three
+alternating pairs the ARM and soft-float ARM luaV_execute CPU medians
+fell by 13.4% and 17.1%. Peak process RSS medians rose by 5.0% and
+7.4%. A shorter Windows ARM64 case varied from +8.4% CPU in the batch
+to -1.1% over 16 separate pairs.
+
+## Single-destination exits from finally under Clang (2026-12-14)
+
+A jump from an outlined cleanup to a parent label invalidated the
+Clang IR. Both C writers now resume inside the enclosing try and
+jump in the parent. Win32 uses the CRT registration chain. Win64 and
+Windows ARM use the saved thread context. HighC records normal exit
+when a surrounding abnormal-only cleanup would otherwise get folded
+at O2. Keep ordinary MSVC jumps. Only Clang Win32 functions with a
+transfer and an explicit FWAIT need the local optimization restriction.
+
+Against `8afd3a5f7b`, 208 of 1,536 outputs changed, with no change in
+body, skip, trap or diagnostic totals. All 67 previously failing
+functions (189 sites, 309 transfers) passed IR verification and object
+generation at O0 and O2. So did the grouped units for all 895 optimized
+and 895 raw functions (3,805 transfers). Tests use extracted bodies and
+compatible declarations. Multiple different resume targets in a single
+cleanup remain outside this proof.
+
+The nested cleanup excerpt passed 12 Windows 10 ARM32/ARM64 programs
+in QEMU and 12 Win32/Win64 cases under Wine, 32 repetitions each,
+including RaiseException, fallthrough and an early jump. An unmarked
+control reproduced the O2 discrepancy on both ARM architectures.
+12,011 of 12,071 tests passed, 60 skipped. The 48 required ARM32
+guards and 88 standalone views match. The incoming dev change
+`2e536db60a` resolved six priority frame-pointer inputs. Among the
+2,153 still open, verified local WinEH paths give 72 direct, 1,030
+conditional, 42 exceptional, 1,005 behind earlier stops and four
+without an SSA edge. These counts do not prove original PE execution.
+
 ## Direct MSVC C++ SavedESP reservations (2026-12-14)
 
 At `f554df142f` only the source analysis of a direct Win32 C++ frame

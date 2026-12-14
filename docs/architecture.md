@@ -16846,8 +16846,11 @@ unplaced x87 or MMX instructions. It labels the failure and shows the
 original bytes of the affected operations. It discards the entire bank's
 values, invalidates other written register cells, clears saved frame
 values and keeps potentially observed stores. Calls cannot receive an
-argument from a stale floating register. A bare transfer cannot justify
-this recovery. These listings supply no new callee facts.
+argument from a stale floating register. A local read of a floating
+operand or a floating store alongside a call can survive this way.
+A bare transfer cannot justify this recovery. If the new walk also
+encounters an unproved call boundary, the retained prefix carries both
+diagnostics. These listings supply no new callee facts.
 
 32-bit ARM asks more of the walk, and its model says so. The image has ARM
 and Thumb code and says which an address is in, so each path of a walk starts
@@ -17115,11 +17118,16 @@ stop before an implicated call when a different arm still reaches an exit.
 The rebuilt graph retains the diagnostic and omits the unproved path from
 navigation. When a known displaced callee blocks continuation, earlier
 effects such as a call or a store of a computed value can also survive.
-A full constant written to an integer argument register can survive
-either cutoff when the same block still holds it at the call. The
-printer anchors the assignment to its last write. The missing call
-supplies no instruction position and no evidence for a parameter.
-Saving registers alone does not suffice. A feasible but ambiguous
+An external store or a write over the incoming return or argument area
+can survive either cutoff. The listing keeps those writes even if the
+local code never reads them. A full integer argument register can also
+carry a constant, computation or non-frame load up to the cutoff. The
+printer anchors that assignment to its last write in the block. The
+missing call supplies no instruction position and no evidence for a
+parameter. Saving incoming registers below the entry stack alone does
+not suffice. When the caller constrains a continuation but the callee
+has a displaced return, the listing marks the continuation conditional.
+That local requirement supplies no callee cleanup fact. A feasible but ambiguous
 system may produce a partial listing. Each unresolved call gets a note,
 and an address relative to its outgoing stack pointer uses
 `__stack_after_call` with the call site and a byte displacement. These
@@ -17152,7 +17160,8 @@ at return. The evaluator revisits callers when a callee's cleanup changes.
 The listing can also keep a verified near return as machine code when
 the pointer has passed the entry address on the stack or a displaced
 return ends a path with independent effects or a known register
-assignment. This terminates the path without supplying a C return
+assignment. An unplaced stack can retain the machine return after an
+independent store. This terminates the path without supplying a C return
 value or a cleanup amount.
 
 Compilers pass the arguments of a function whose every call they see in
@@ -17448,9 +17457,12 @@ functions before consulting that answer. Unlisted targets and bounded
 requests keep their local lookup and dependency tracking.
 
 An unbudgeted x86 or x64 read shares a table of integer fallthroughs between
-workers and passes on that image. Each bucket offers two slots. A worker
-can claim an empty slot after validating its lift, then publishes the
-completed copy. Published slots stay immutable until all workers join.
+workers and passes on that image. Each bucket offers four slots. A worker
+records a small tag for a candidate in an empty slot. A repeated tag
+allows a validated lift to claim the slot. One-off immediates rarely
+occupy a permanent slot. A race or a tag collision can change which lift
+wins. Every hit still checks the full masked encoding. Published lifts
+stay immutable until all workers join.
 A concurrent reader of a slot still being filled can try the next slot
 or decode locally. A standalone explorer keeps its own table. Bounded
 foreground requests do not allocate one.
@@ -17458,36 +17470,38 @@ foreground requests do not allocate one.
 An exact hit in a shared table can refer directly to the stored operations.
 Each instruction keeps its own address and independent liveness bits. The
 walk keeps the table alive, and LowIR replay restores the occurrence PC.
-A changed displacement or an instruction-pointer-relative operand needs
-a private copy. The register stack pass edits only owned operations since
+The evaluator binds displacements and instruction-pointer-relative operands
+at each use. The register stack pass edits only owned operations since
 shared scalar templates never name stack registers.
 
 `X64Templates` compares up to eight bytes, including immediates. The 32-bit
-reader uses a smaller table and requires an exact encoding. Bytes 0x40
-through 0x4f are single-byte INC and DEC opcodes in this mode. A complete
+reader uses a smaller table. Bytes 0x40 through 0x4f are single-byte
+INC and DEC opcodes in this mode. A complete
 encoding of six bytes or more can refer to the instruction pointer, so the
 worker checks decoded memory operands before keeping an exact match.
 
-On x64, moves, extending loads, LEA, comparisons and register arithmetic
+On x86 and x64, moves, extending loads, LEA, comparisons and register arithmetic
 can share a lift across different nonzero displacements. All bytes before
 the displacement must match, including any REX prefix and SIB byte.
 Arithmetic that updates memory can form its address twice and needs
-an exact match. The original lift must add
-the signed displacement to the address temporary. For RIP-relative forms
-it must also copy the end address of the instruction. A hit updates those
-operands and the address on every operation in the new copy. A zero
+an exact match. The original lift must add the signed displacement to
+the address temporary. For RIP-relative forms it must also copy the end
+address of the instruction. A hit binds those operands and the current PC. A zero
 displacement can omit the addition and needs its own lift. The decoder
 also handles EIP-relative operands, relocations, operations with out-of-line
 inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
-Each worker retains one successful lift for each unprefixed x64 near
-return, relative call, direct jump and conditional jump encoding. Only the
-last operation takes a destination. Rebind it from the new instruction end
-and signed displacement, and decide function ownership and nonreturning
-calls again at that address. A call to the next instruction, a relocation
-field or an incomplete encoding always goes through the ordinary decoder.
-A budgeted foreground walk uses neither table.
+On x86 and x64 the table also holds one successful lift for each plain
+near return, relative call, direct jump and conditional jump encoding.
+Only the last operation takes a destination. Rebind it from the new
+instruction end and signed displacement, preserving the lift's operand
+width. A 32-bit call uses four bytes, while branches use eight. Resolve
+ownership and nonreturning calls again at the new destination. A call
+to the next instruction or to a routine that copies its return address,
+a wrapping 32-bit transfer, a relocation field or an incomplete encoding
+goes through the ordinary decoder. A budgeted foreground walk uses
+neither table.
 
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all

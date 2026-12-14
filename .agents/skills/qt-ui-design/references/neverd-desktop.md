@@ -49,13 +49,16 @@ states").
 | `ComboBoxSelection` | `#383D42` | `#E2E8EC` | The candidate in a combo box popup, with `MenuSelectionText` |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted menu items |
 | `MenuSelectionText` | `#FFFFFF` | `#292929` | Highlighted text in menus and combo box popups |
-| `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window |
+| `ButtonPrimary`, `ButtonPrimaryHover`, `ButtonPrimaryPressed` | `#1F709B`, `#247BA5`, `#175878` | `#1F709B`, `#1B5F85`, `#144D6F` | The one main button of a window |
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
-| `ButtonBorder` | `#444B52` | `#C8CED3` | Hairline around a standalone secondary button; no fill at rest |
-| `ButtonHover`, `ButtonPressed` | `#303F4B`, `#394E60` | `#E0E9F1`, `#CBDDEB` | Feedback on a secondary button; a checked command keeps the pressed fill |
+| `ButtonSecondaryText`, `ButtonBorder` | `#E4E4E5`, `#49494B` | `#3B3B3B`, `#C8CED3` | Standalone secondary button label and hairline; no fill at rest |
+| `ButtonHover`, `ButtonPressed` | `#39393B`, `#303031` | `#E5E5E7`, `#D8D8DB` | Feedback on a secondary button; a checked command keeps the pressed fill |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
-| `Input`, `InputBorder`, `FieldFocus` | `#2D2F32`, `#4B4F54`, `#729FC3` | `#FFFFFF`, `#C4C9CE`, `#426F94` | A field, its edge and the edge with focus |
-| `PlaceholderText` | `#A0A6AC` | `#697078` | A hint in an empty field |
+| `Input` | `#303031` | `#FFFFFF` | Output command line and progress track |
+| `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
+| `TextField` | `#1C1C1D` | `#FFFFFF` | Typing surface, unchanged under focus |
+| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#606063`, `#739FC0` | `#C4C9CE`, `#7F8389`, `#426F94` | Form field edges at rest, hovered and focused |
+| `PlaceholderText` | `#A0A6AC` | `#656C73` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
 The accent, the main button, keyboard focus and selection are four roles;
@@ -505,7 +508,7 @@ looked unfinished to the user once pointed out.
   it does along the bars.
 - Separate neighbors of nearly the same tone. A list's quick filter
   (`chooserFilter`) keeps 4 pixels below the list: the horizontal scroll bar's
-  slider (`ScrollbarSlider`) and the field (`Input`) otherwise merged into one
+  slider (`ScrollbarSlider`) and the field (`TextField`) otherwise merged into one
   gray block. The field's edge lines up with the status line's text below.
 - Recolor what a theme change cannot reach. Content that stores colors, such
   as the output log's text formats, keeps each part's level or role and colors
@@ -579,8 +582,57 @@ rules below do, not from taste.
   icons and keep their translated verbs. Use `styleCommandButton` from
   `WorkbenchStyle.h` for a flat push button with a themed icon. Keep the
   button's role, focus policy and menu. In a button box, style individual
-  actions such as **Next page**, not the whole footer: **Close** keeps
-  `ButtonBorder`, as does a standalone **Browse…**.
+  actions such as **Next page**, not the whole footer. If **Close** is
+  the main action, keep its solid fill. In Instruction inspector, **Copy**
+  and **Copy JSON** are flat commands with a copy icon and translated text.
+  The same applies to **Copy** in IR reference and **Refresh** in Unwind
+  information. Keep the role and Return behavior of Close.
+- Reserve selected-row gray for rows. Give the control its role before
+  picking a color. In a form the editable combo and spin box take the
+  typing surface once, on the outer control. Only the field edge changes
+  on hover or focus; focus wins. A toolbar's frameless selector is not a
+  form field. Check the same controls in the following states:
+
+  | Palette | Typing vs choosing | Main action |
+  | --- | --- | --- |
+  | Dark+ | Typing below the window tone, choices just above | Lift on hover, deepen on press |
+  | Light+ | White paper for typing, a fine neutral tint for choices | Deepen on hover and again on press |
+  | High contrast, dark and light | Black or white canvas; keep the arrow, distinct outlines and a visible focus edge | On black, a white primary outline stands apart from cyan secondary outlines. Change the outline on hover, the face on press. Keep 7:1 for the primary label |
+  | System | Reuse the resolved palette, never a fifth set of colors | Switch schemes and contrast while the same form is open |
+
+  Check a real secondary action, not a swatch: ordinary themes need quiet
+  neutral feedback distinct from selection, high contrast needs a visible
+  target even at rest. Changing a choice must not recolor the Output
+  command line, progress track or selected list row.
+- For a single-file path, reuse `FilePathEdit` as in Binary comparison.
+  Like the [JetBrains built-in button](https://plugins.jetbrains.com/docs/intellij/built-in-button.html),
+  Browse uses the trailing edge, not another column of repeated buttons.
+  Supply a translated purpose; in a table identify the command in each
+  button's accessible name. The dialog still owns file type, starting
+  directory and cancellation. For Python and for both model inputs,
+  keep the file glyph in the field and **Folder…** beside it. Identify
+  the target of each repeated picker to assistive technology.
+- Verify Tab from the editor, Return and keypad Enter on the icon, and
+  Return in the editor separately. Try a long path at minimum width and
+  reverse the layout: neither text nor caret may run under the icon.
+  A disabled path disables its picker. In a tools window do not let Qt
+  transfer the default to the next button when removing Browse.
+- Hide an empty result picker, not the inputs that produce the results.
+  Check the Lua, Python and JVM windows before the first result, after a
+  result arrives and when the input changes. Keep diagnostics visible.
+- In Python and Lua, show Copy source and Export source as one group with
+  the function or prototype picker. Export report belongs to the whole
+  result, even without a source row. Show the Python native command only
+  for a native component. Use flat `styleCommandButton` commands, not a
+  second primary action. Tab from Copy to Export source must not change
+  the default. Keep the high contrast outlines and the themed icons.
+  Change selection within one report: text → metadata → original bytes
+  → text. Only text can be copied; bytes can still be saved. Check the
+  same open window when System changes theme and after clearing the path.
+- Use an unfilled secondary button on the actual surface, as in
+  [VS Code Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json).
+  Do not tint either its label or the hover fill with the primary color.
+  Check at least 4.5:1 label contrast at rest, hovered and pressed.
 - Check the commands that appear only after a comparison completes, in the
   version graph's inner tabs and on a second Object Inspector page. Let the
   icon use horizontal padding in dense rows, not the height of the target.
@@ -649,7 +701,13 @@ rules below do, not from taste.
   each disables in place. Group a row of commands by what they act on, with
   a wider gap between groups than within one, at their natural widths in a
   `FlowLayout` that wraps a group whole; a grid stretched them to its columns
-  and scattered them.
+  and scattered them. For a result footer, give the last item
+  `Qt::AlignTrailing` in the flow. It can take a line of its own without
+  breaking up the pair at the leading edge. Check the full labels at
+  narrow widths in German and the mirrored edges in Arabic. A flow's
+  minimum height is one row. For a short, resizable dialog, check
+  `totalMinimumHeightForWidth()` with the frame and both rows present:
+  the input above can shrink even when the footer itself looks correct.
 - Give a window at most one default action, and only while it is the next
   step. Qt makes a dialog's first push button its default and then each
   button the keyboard reaches, so Binary comparison drew Browse in the accent
@@ -667,8 +725,8 @@ rules below do, not from taste.
   for it ("Auditing every window" lists the windows that needed it).
 - A spin box's arrow dims where its range ends. Qt marks that arrow `:off`,
   from `stepEnabled`, not `:disabled`.
-- Hover gives a secondary button a cool tint (`ButtonHover`); pressing it
-  or keeping it checked deepens that tint (`ButtonPressed`). A disabled
+- Hover reveals a secondary button's face (`ButtonHover`); pressing it
+  or keeping it checked changes the tone (`ButtonPressed`). A disabled
   control never reacts to the pointer. In a render test, send a mouse move
   over the button as well as setting `WA_UnderMouse`; see
   `AppearanceTests::secondaryButtonsRestOnTheWindow`.
@@ -687,9 +745,9 @@ rules below do, not from taste.
   gives draws none, as in Fusion (`State_KeyboardFocusChange`). Qt paints a
   tool button whose style sheet gives it a border without calling
   `PE_FrameFocusRect` (`CC_ToolButton` in `qstylesheetstyle.cpp`); a tool
-  button takes focus only from the keyboard (`Qt::TabFocus`), so
-  `QToolButton:focus` draws the frame as its border. Quick start's rows draw
-  the same frame themselves.
+  button takes its frame from `QToolButton:focus` instead. For a file
+  picker's child button use `Qt::StrongFocus`: Cocoa may skip a
+  `Qt::TabFocus`-only child. Quick start's rows draw their own frame.
 - Size a dialog's buttons as a row of equals: at least 75 pixels, the
   standard Windows command button (Fluent 2's buttons start at 64 and 96).
   `QDialogButtonBox QPushButton { min-width: 45px; }` is that width less the
@@ -897,10 +955,12 @@ plugin manager's own line of help names the import. So:
 - Kept as chosen: Compile to new binary in Rewrite function, Copy in Export
   data, Next in Find in view, Trace's own Return in the address of Call
   paths, and the accept buttons of questions.
-- `neverd_gui_web` is a library the workbench links, so Offline package
-  review cannot include the workbench's helper. It turns `autoDefault` off
-  on its own buttons, which is enough for a window that opens only modal
-  children, and sets the `mainAction` property itself.
+- Offline package review uses the same `leaveWithoutDefaultButton`,
+  `showAsMainAction`, `styleCommandButton` and `makeFilterEdit` as other
+  tools. Build the dialog in `neverd_gui_app`; keep the model, journal and
+  session in `neverd_gui_web`. Do not link that library back to the app or
+  copy its palette into the dialog. **Preview file…** owns the accent,
+  not Return in the filter.
 
 One thing drawn two ways:
 
@@ -1909,6 +1969,41 @@ instead of locking the whole dialog with `setFixedSize`.
   additional width expose more content and additional height expose more rows.
   Stable navigation or action panes can retain their width while the content
   pane expands.
+- Check height separately. At 640 × 480 in Offline package review, expand
+  the registry in archive mode. A visible combo box once had only two
+  pixels for its face; the registry fields had none. Keep full-height
+  fields and enough table for the header and a row. Scroll the body and
+  let command rows wrap at natural widths. Leave the review file commands,
+  Stop and the status outside that scroll area. Repeat right to left and
+  with a long translation; grow the window again and check that the
+  scrollbar leaves when it is no longer needed.
+- Hide the archive action and member together for a loose manifest; keep
+  Container in reach. The details and disposition belong to a report,
+  not to a filter match. At the default size, check the populated state:
+  the table and details share the available height so both the current
+  finding and its disposition fit. Try a filter before the rows arrive.
+  Select the first visible model index on reset, not a position picked
+  from a header that may still be laying out right to left. Filtering out
+  the last row clears the details and shows **No results** over the
+  viewport, never as a model row.
+  Keep the splitter and disposition in place. Verify Clear and Return,
+  including the high contrast and System themes.
+- Check where extra width actually goes. In Binary comparison, inspect the
+  two instruction columns at the same time. Expand them together, not the
+  last address, and let a reader override the split by dragging a heading.
+  Try a wide-to-narrow resize as well as a narrow start: a stretched column
+  can retain its old width once the other columns alone exceed the viewport.
+  Keep localized headings readable and scroll rather than hiding data.
+- In Version comparison graph, give the snapshot labels and branches room
+  beside the count and the function names room beside the address and totals.
+  Keep the paging controls out of a pane until it has a query. An empty
+  result, a pending request and a failed page all still have a query. Keep
+  the row count and retry action in place in those states.
+- Plugin manager puts the transcript beside its list when the splitter has
+  a full manager width to itself. At smaller sizes they stack. Turn the same
+  splitter so selecting text survives the change. Drag the handle, filter
+  to no results, resize and clear the filter. After the pending Qt layout,
+  check the actual widths of both panes, not just their visibility.
 - Remember a user's chosen size where useful. Bound restored dimensions to
   the available screen, and save normal geometry when closing a maximized
   window. Avoid persisting a size that makes controls unreachable.
@@ -1921,7 +2016,7 @@ instead of locking the whole dialog with `setFixedSize`.
 Use the real Qt implementation, fonts, and theme. A browser mockup or source
 diff does not establish the appearance of a Qt widget.
 
-1. Build the affected GUI targets and inspect real captures in both themes at
+1. Build the affected GUI targets and inspect real captures in all four palettes at
    100% and a fractional scale such as 125% or 150%. At 100%, thin lines and
    icon strokes must cover whole pixels, and at a fractional scale chrome
    borders and hairlines must still take whole device pixels (see "Crisp lines

@@ -34,15 +34,15 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 inline constexpr size_t kRetainedWalkChunks = 1;
 
 /// One table of short integer lifts per reading. The 32-bit decoder uses
-/// a smaller table. A second slot keeps
-/// a hash collision from excluding a common encoding for the entire read.
-inline constexpr unsigned kX86TemplateIndexBits = 10;
-inline constexpr unsigned kX64TemplateIndexBits = 14;
-inline constexpr size_t kX64TemplateWays = 2;
+/// a smaller table. Adjacent slots let recurring forms with the same
+/// index share the bucket even when their full encodings differ.
+inline constexpr unsigned kX86TemplateIndexBits = 9;
+inline constexpr unsigned kX64TemplateIndexBits = 13;
+inline constexpr size_t kX64TemplateWays = 4;
 
-/// Bound each copy by the size of a scalar operation and its flag writes.
+/// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
-inline constexpr size_t kMaxX64TemplateOps = 20;
+inline constexpr size_t kMaxX64TemplateOps = 24;
 
 /// Liveness of a shared scalar lift, indexed locally on each worker.
 inline constexpr size_t kScalarLivenessSlots = 1024;

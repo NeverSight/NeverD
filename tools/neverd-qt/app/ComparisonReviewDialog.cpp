@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
 
@@ -49,7 +50,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
                  ::neverd::limits::gui::kComparisonReviewMinimumHeight);
   auto *Root = new QVBoxLayout(this);
   auto *Filters = new QGridLayout;
-  CaseFilter = new QLineEdit(this);
+  CaseFilter = makeFilterEdit(this);
   CaseFilter->setObjectName("reviewCaseFilter");
   CaseFilter->setPlaceholderText(
       tr("Exact case identifier (empty: all cases)"));
@@ -59,6 +60,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Latest->setObjectName("reviewLatest");
   Refresh = new QPushButton(tr("Refresh history"), this);
   Refresh->setObjectName("reviewRefresh");
+  styleCommandButton(*Refresh, "refresh");
   Filters->addWidget(CaseFilter, 0, 0);
   Filters->addWidget(Latest, 0, 1);
   Filters->addWidget(Refresh, 0, 2);
@@ -139,6 +141,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   auto *Buttons = new QHBoxLayout;
   NewDraft = new QPushButton(tr("New draft for selected pair"), Form);
   NewDraft->setObjectName("reviewNewDraft");
+  styleCommandButton(*NewDraft, "comment");
   Append = new QPushButton(tr("Append assessment"), Form);
   Append->setObjectName("reviewAppend");
   Buttons->addWidget(NewDraft);

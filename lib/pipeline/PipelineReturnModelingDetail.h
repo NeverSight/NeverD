@@ -188,8 +188,12 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
 
 /// Settle which functions return no value a caller could rely on
 /// (MedFunc::ReturnsNoValue), once for both C backends.
-void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
-                           const DebugContext *Dbg = nullptr);
+/// On the source route, also retain any full-width incoming integer
+/// parameter proved to reach a returned value without a write.
+void settleReturnContracts(
+    const BinaryImage &Img, PipelineResult &Result,
+    const DebugContext *Dbg = nullptr,
+    MedStackProjection Projection = MedStackProjection::Machine);
 
 /// Source signature probe of one complete arm64 Linux idle poll body. Require
 /// an exit that supplies no result. Untyped calls and full-width scratch used

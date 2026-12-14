@@ -343,11 +343,9 @@ DeviceBox disabledFace() {
   return face;
 }
 
-/// A field's box: the input fill and gray outline, and the field focus
-/// outline while it has focus; a plate that recedes while it cannot take
-/// input (disabledFace).  A text edit, which the style sheet frames as it
-/// frames every scroll area, takes its outline only with focus and shows
-/// nothing while it cannot take input.
+/// Distinguish typing from choosing in a form. An editor or the Output
+/// command line takes an outline only on focus. A disabled editor shows
+/// no frame; other disabled fields keep a faint plate (disabledFace).
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
   face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
@@ -368,8 +366,8 @@ DeviceBox fieldFace(const QWidget &field) {
   }
   // A frameless selector belongs to a toolbar. Keep the chevron, but only
   // paint a face on interaction. High contrast keeps the field outline.
-  if (const auto *combo = qobject_cast<const QComboBox *>(&field);
-      combo && !combo->hasFrame() && !Theme::instance().highContrast()) {
+  const auto *combo = qobject_cast<const QComboBox *>(&field);
+  if (combo && !combo->hasFrame() && !Theme::instance().highContrast()) {
     const auto option = paintedOption<QComboBox, QStyleOptionComboBox>(*combo);
     if (option.state & (QStyle::State_On | QStyle::State_Sunken))
       face.fill = chrome("ToolButtonChecked");
@@ -379,22 +377,24 @@ DeviceBox fieldFace(const QWidget &field) {
       face.border = chrome("FieldFocus");
     return face;
   }
-  face.fill = chrome("Input");
-  // The Output command line already sits between two surfaces. Give it a
-  // quiet fill at rest; keep the full field outline for focus and contrast.
   const bool command = field.objectName() == QLatin1String("outputCommand") &&
                        !Theme::instance().highContrast();
-  if ((editor || command) && !field.hasFocus())
+  const bool focus = field.hasFocus();
+  // Paint the outer box once, including for spin boxes and editable combos.
+  const bool choice = combo && !combo->isEditable();
+  face.fill = chrome(command ? "Input" : choice ? "ChoiceField" : "TextField");
+  if (focus)
+    face.border = chrome("FieldFocus");
+  else if (editor || command)
     face.borderWidth = 0;
   else
-    face.border = chrome(field.hasFocus() ? "FieldFocus" : "InputBorder");
+    face.border = chrome(field.underMouse() ? "FieldHover" : "InputBorder");
   return face;
 }
 
-/// Only the primary action has a solid face at rest. A standalone command
-/// (Browse, Close) keeps an edge. Icon commands on a strip need neither
-/// until interaction, except in high contrast where the edge identifies
-/// the target. Neither presentation changes Return or keyboard focus.
+/// Only the primary action has a fill at rest. A standalone button keeps
+/// an edge. Flat commands need one only in high contrast. None of these
+/// choices changes Return or keyboard focus.
 DeviceBox pushButtonFace(const QPushButton &button) {
   const auto option = paintedOption<QPushButton, QStyleOptionButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -408,7 +408,10 @@ DeviceBox pushButtonFace(const QPushButton &button) {
       face.border = chrome("ButtonPrimaryDisabledBorder");
       return face;
     }
-    face.fill = chrome(hover ? "ButtonPrimaryHover" : "ButtonPrimary");
+    face.fill =
+        chrome(option.state & QStyle::State_Sunken ? "ButtonPrimaryPressed"
+               : hover                             ? "ButtonPrimaryHover"
+                                                   : "ButtonPrimary");
     face.border =
         hover ? chromeOr("ButtonHoverBorder", chrome("ButtonPrimaryBorder"))
               : chrome("ButtonPrimaryBorder");
@@ -1305,11 +1308,14 @@ void WorkbenchStyle::polish(QWidget *widget) {
   if (widget->isWindow() && (widget->windowType() == Qt::Popup ||
                              widget->windowType() == Qt::ToolTip))
     widget->setWindowFlag(Qt::NoDropShadowWindowHint);
+  // Let the field edge repaint on enter and leave without tracking moves.
+  if (qobject_cast<QLineEdit *>(widget) ||
+      qobject_cast<QAbstractSpinBox *>(widget))
+    widget->setAttribute(Qt::WA_Hover);
   // The combo box's own delegates draw items themselves; a styled delegate
   // draws them as the style sheet's item rules say, like a menu's.
   if (auto *combo = qobject_cast<QComboBox *>(widget)) {
-    if (!combo->hasFrame())
-      combo->setAttribute(Qt::WA_Hover);
+    combo->setAttribute(Qt::WA_Hover);
     if (!qobject_cast<QStyledItemDelegate *>(combo->itemDelegate()))
       combo->setItemDelegate(new QStyledItemDelegate(combo));
   }

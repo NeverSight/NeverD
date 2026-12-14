@@ -16,11 +16,11 @@
 #include <QJsonArray>
 class QComboBox;
 class QLabel;
-class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
 namespace neverd::gui {
+class FilePathEdit;
 enum class ScriptLanguage { Lua, Python };
 class ScriptRecoveryDialog final : public QDialog {
   Q_OBJECT
@@ -35,6 +35,7 @@ signals:
   void nativeReady(const QString &File);
 
 private:
+  bool event(QEvent *Event) override;
   int selectedComponent() const;
   void resetComponents();
   bool Python;
@@ -50,12 +51,13 @@ private:
   bool Ready = false;
   QString Active;
   QJsonObject Report;
-  QLineEdit *Path;
+  FilePathEdit *Path;
   QComboBox *Profile, *Prototypes;
   QLabel *Status;
   QPlainTextEdit *Source, *Evidence;
   QListWidget *Mappings;
-  QPushButton *Browse, *Recover, *Cancel, *Copy, *Save, *SaveReport;
+  QWidget *SourceActions;
+  QPushButton *Recover, *Cancel, *Copy, *Save, *SaveReport;
 };
 } // namespace neverd::gui
 #endif // NEVERD_GUI_APP_SCRIPTRECOVERYDIALOG_H

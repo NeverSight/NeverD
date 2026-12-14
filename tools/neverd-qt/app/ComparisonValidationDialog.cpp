@@ -14,6 +14,7 @@
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include "neverd/analysis/Limits.h"
 
@@ -71,6 +72,7 @@ ComparisonValidationDialog::ComparisonValidationDialog(ComparisonSession &S,
   showAsMainAction(*Run);
   Cancel = new QPushButton(tr("Cancel"), this);
   Cancel->setObjectName("validationCancel");
+  styleCommandButton(*Cancel, "cancel");
   Actions->addWidget(Run);
   Actions->addWidget(Cancel);
   Root->addLayout(Actions);

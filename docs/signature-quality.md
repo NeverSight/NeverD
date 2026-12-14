@@ -26,6 +26,21 @@ Correct suggestions remain available for inspection; deferring a false name
 is an abstention, not an increase in recognition coverage. The separately gated
 library-feature recognizer retains its explicit identity verifier.
 
+In a raw arm64 Linux Image, validated kallsyms text labels can contradict
+a candidate without proving a function. At a labeled entry, reject a standalone
+literal body if any of its names is absent there. The body must cover exactly
+the declared instruction-aligned length, meet the stated-byte minimum and
+name only offset zero. This check does not apply to references, wildcard or
+checksum patterns. An interior label does not truncate a known function.
+
+Before the pipeline publishes its function list, the signature pass also
+checks otherwise undiscovered text labels. Keep only a single such literal
+claim, with every spelling present and the entire body bounded by the next
+symbol. Do not shorten competing bodies to fit. These extra candidates are
+reported after reference resolution and name admission. They do not create
+functions, confirm other matches or supply automatic names. The next symbol
+is an upper bound, not independent proof of a function size.
+
 COFF source aliases are retained only when function symbols share one section
 and offset. Identical bytes at different locations remain separate claims.
 Canonical x86/x64 indirect import references can distinguish same-byte wrappers

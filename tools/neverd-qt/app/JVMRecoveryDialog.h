@@ -15,12 +15,12 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
-class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
 namespace neverd::gui {
+class FilePathEdit;
 class JVMRecoveryDialog final : public QDialog {
   Q_OBJECT
 public:
@@ -32,12 +32,11 @@ private:
   QString Active;
   QStringList Dependencies;
   bool Ready = false, Inventory = false;
-  QLineEdit *Path;
+  FilePathEdit *Path;
   QComboBox *Release, *Classes, *Methods, *Results;
   QCheckBox *Preview;
   QLabel *Status;
-  QPushButton *Browse, *Deps, *Clear, *Inspect, *Analyze, *Cancel, *Copy, *Save,
-      *Export;
+  QPushButton *Deps, *Clear, *Inspect, *Analyze, *Cancel, *Copy, *Save, *Export;
   QTabWidget *Tabs;
   class DetailView;
   QPlainTextEdit *Java;

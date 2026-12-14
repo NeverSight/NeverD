@@ -25,11 +25,13 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTextCharFormat>
@@ -40,6 +42,25 @@
 
 namespace neverd::gui {
 namespace {
+// Keep the list above the transcript at the normal dialog size. Once the
+// panes alone have a full manager width, put the selection beside its details.
+// Rotate the existing splitter rather than recreating the selectable document.
+class PluginPanes final : public QSplitter {
+public:
+  using QSplitter::QSplitter;
+
+protected:
+  void resizeEvent(QResizeEvent *Event) override {
+    const auto Direction =
+        Event->size().width() >= ::neverd::limits::gui::plugin::kManagerWidth
+            ? Qt::Horizontal
+            : Qt::Vertical;
+    if (Direction != orientation())
+      setOrientation(Direction);
+    QSplitter::resizeEvent(Event);
+  }
+};
+
 QString activationText(PluginJobs &Jobs, const QString &Id) {
   using neverd::plugin::OwnerPhase;
   if (Jobs.retiring(Id))
@@ -110,7 +131,9 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Filter->setPlaceholderText(tr("Filter by plugin name, ID or path"));
   Filter->setAccessibleName(tr("Filter plugins"));
   Layout->addWidget(Filter);
-  auto *Splitter = new QSplitter(Qt::Vertical, this);
+  auto *Splitter = new PluginPanes(Qt::Vertical, this);
+  Splitter->setChildrenCollapsible(false);
+  Splitter->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   Plugins = new QTreeWidget(Splitter);
   Plugins->setObjectName(QStringLiteral("pluginManagerList"));
   Plugins->setAccessibleName(tr("Installed plugins"));
@@ -142,10 +165,12 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Status->setWordWrap(true);
   Status->setText(tr("Import a plugin manifest to add workbench commands or "
                      "views."));
-  Layout->addWidget(Status);
+  auto *Footer = new QHBoxLayout;
+  Footer->addWidget(Status, 1);
   auto *Close = new QDialogButtonBox(QDialogButtonBox::Close, this);
   connect(Close, &QDialogButtonBox::rejected, this, &QDialog::reject);
-  Layout->addWidget(Close);
+  Footer->addWidget(Close);
+  Layout->addLayout(Footer);
   // Return in the filter would otherwise open the import chooser.  Importing
   // is still what the window is for, as its own line of help says.
   leaveWithoutDefaultButton(*this);

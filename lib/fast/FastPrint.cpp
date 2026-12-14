@@ -2372,6 +2372,9 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
           " // stack cleanup unknown, stack pointer replaced before use");
     else if (S.PrintedCleanup == Statement::Cleanup::Symbolic)
       Out->append(" // stack cleanup unknown, stack pointer kept symbolic");
+    else if (S.PrintedCleanup == Statement::Cleanup::Conditional)
+      Out->append(" // Callee return unverified. Continuation assumes the "
+                  "stack position required by this caller.");
     Out->push_back('\n');
     Others();
     break;
@@ -3860,7 +3863,8 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
          I != B.FirstStatement + B.StatementCount; ++I) {
       const Statement &S = Body->Statements[I];
       if (S.Kind == StatementKind::Store && S.Space == 0 &&
-          Values.isStack(S.A)) {
+          Values.isStack(S.A) &&
+          !Body->keepsIncomingStore(Values.stackOffset(S.A))) {
         const ValueNode &Stored = Values.node(S.B);
         // The value every landing pad starts with in the register, which
         // the blocks only pads lead to carry, is what the unwinder put back,
@@ -4705,7 +4709,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Text.append("    // Partial listing. Floating stack not modeled because ");
     Text.append(F.FloatingFailure);
     Text.append(".\n");
-  } else if (Body->UnverifiedReturn || !F.Gaps.empty())
+  } else if (Body->UnverifiedReturn || Body->ConditionalStack ||
+             !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
   if (Unprototyped)
