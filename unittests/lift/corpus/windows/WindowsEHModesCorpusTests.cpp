@@ -449,6 +449,49 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationNeedsTheEntirePrefix) {
   }
 }
 
+// A masked byte store cannot change the two frame words the normal
+// finally call skips reloading. The handler must bypass the normal
+// path's join copies after it updates the returned register.
+TEST(WindowsEHModesCorpus, RegistrationFinallyAfterFrameFill) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o2/"
+                     "abi-probe/seh_probe-msvc-x86-native-no-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  StringRef Text(*Source);
+  const size_t At = Text.find("sub_4010E0(uint32_t arg0) {");
+  ASSERT_NE(At, StringRef::npos);
+  const StringRef Body = Text.substr(At).split("\n}\n").first;
+  EXPECT_FALSE(Body.contains("no recovered"));
+  EXPECT_TRUE(Body.contains("RaiseException("));
+  EXPECT_TRUE(Body.contains("__finally"));
+  ASSERT_TRUE(Body.contains("__except"));
+  const auto Handler = Body.split("__except").second.split('}').first;
+  EXPECT_TRUE(Handler.contains("goto ")) << Handler.str();
+}
+
+// A call proved not to return ends immediately before a runtime cleanup
+// with a switch. The old fallthrough must not seed another try level.
+TEST(WindowsEHModesCorpus, RegistrationFinallyAfterTerminatingCall) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  StringRef Text(*Source);
+  const size_t At = Text.find("sub_405640(uint32_t arg0) {");
+  ASSERT_NE(At, StringRef::npos);
+  const StringRef Body = Text.substr(At).split("\n}\n").first;
+  EXPECT_FALSE(Body.contains("no recovered"));
+  const auto [Before, Cleanup] = Body.split("__finally {");
+  EXPECT_TRUE(Before.contains("sub_405620("));
+  EXPECT_TRUE(Before.contains("__builtin_unreachable"));
+  const auto [Switch, Handler] = Cleanup.split("__except");
+  EXPECT_TRUE(Switch.contains("switch ("));
+  EXPECT_TRUE(Switch.contains("case 5"));
+  EXPECT_TRUE(Handler.contains("return "));
+}
+
 // The normal finally returns the low half of a multiplication. The outer
 // exception handler computes a different product on its own path.
 TEST(WindowsEHModesCorpus, RegistrationFinallyReturnsTheClonedWord) {

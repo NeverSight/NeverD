@@ -3,6 +3,43 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 normal and exceptional entries into cleanup code (2026-12-14)
+
+On top of `1b92c66b9a`, recover a normal call past the saved-register
+loads when a single-entry path proves their words through a bounded
+indexed store and a checked RaiseException call. Reload a skipped
+nonvolatile register only from the same word on every returning path.
+A moved handler with PHI assignments must jump past the normal edge's
+copies. A runtime cleanup immediately after a nonreturning call can
+discard a stale fallthrough only when the MedIR call, LLVM unreachable,
+empty LLVM predecessor set and enclosing level agree.
+
+114 of 1,536 outputs changed. There are 24 fewer unlowered functions
+counting raw and optimized outputs and 18 fewer optimized diagnostics.
+All 317 changed bodies in the two modes passed IR and object checks at
+O0 and O2, in addition to the full transfer suite. The six switches
+have an explicit default stop. The preceding unsigned range check and
+the six enumerated arms exclude it in both modes. Under Wine, 36 test
+programs each checked 256 inputs, including stores and return values.
+They use controlled callees, including a real RaiseException or a
+returning stand-in. 36 frame variants and six returning-callee variants
+kept the expected proof boundaries. 12,014 tests passed and 60 skipped.
+
+The 2,135 open sites include 66 direct, 1,030 conditional, 42 exceptional,
+993 behind another stop and four missing SSA edges. Six priority sites
+remain across three builds of two cases. One needs a nested finally in
+a handler. The other has two changes of active scope inside blocks
+and an unproved interior call. Eight ARM64 guards in four functions
+can stop when a return edge carries the full incoming X0 and the
+inferred input only covers a low part. Check the complete physical
+path before widening any inferred parameter.
+
+The PHI cache change alone preserved all 1,536 output hashes. In three
+alternating pairs the ARM and soft-float ARM luaV_execute CPU medians
+fell by 13.4% and 17.1%. Peak process RSS medians rose by 5.0% and
+7.4%. A shorter Windows ARM64 case varied from +8.4% CPU in the batch
+to -1.1% over 16 separate pairs.
+
 ## Single-destination exits from finally under Clang (2026-12-14)
 
 A jump from an outlined cleanup to a parent label invalidated the

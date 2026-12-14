@@ -1718,7 +1718,8 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     // A first block that only jumps prints nothing; the clause prints its
     // jump.
     if (const auto Jump = EHRangeHandlerJumps.find(Clause.Body.front());
-        Jump != EHRangeHandlerJumps.end())
+        Jump != EHRangeHandlerJumps.end() &&
+        isPrintPassthrough(Clause.Body.front()))
       writeGoto(Jump->first, Jump->first->getTerminator()->getSuccessor(0),
                 Indent + 1, Jump->second);
     for (const llvm::BasicBlock *BB : Clause.Body)
@@ -6261,6 +6262,10 @@ LLVMCWriter::straightAssignArmJoin(const llvm::BasicBlock *Arm) const {
 bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
                                  const llvm::BasicBlock *Join) {
   if (!From || !Join || !From->getParent())
+    return false;
+  // A handler printed before the normal continuation may have been
+  // adjacent to its destination only in the original block order.
+  if (!EHRangeHandlerJumps.empty() && EHRangeHandlerJumps.count(From))
     return false;
   // A bridge that only branches is not printed, so the else target after
   // that bridge is still the next statement.
@@ -12071,6 +12076,27 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           EHInvokeNormalGotos.emplace(End, Target);
         else
           RangeExitGotos.try_emplace(End, Target);
+      }
+
+      // The catch body moves before Next. Even a nonempty handler whose
+      // branch fell through in LLVM order must skip the normal edge's
+      // copies when its actual continuation is farther on.
+      for (const llvm::BasicBlock *Handler : Clause.Body) {
+        const auto *Br =
+            llvm::dyn_cast<llvm::UncondBrInst>(Handler->getTerminator());
+        if (!Br || !Printed(*Handler) || isPrintPassthrough(Handler) ||
+            !PathCopies(Handler, Br->getSuccessor(0)))
+          continue;
+        const llvm::BasicBlock *Resume = printBranchTarget(Br->getSuccessor(0));
+        if (!Resume || Resume == Next ||
+            llvm::is_contained(Clause.Body, Resume) ||
+            !joinPrintsNext(Handler, Resume))
+          continue;
+        if (!Reaches(After, Resume))
+          throw std::runtime_error(
+              "LLVMC SEH range handler has no C jump to its continuation");
+        ReferencedBlocks.insert(Resume);
+        EHRangeHandlerJumps.emplace(Handler, true);
       }
 
       // The clause's first block has no jump that leads to it; the clause

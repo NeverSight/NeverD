@@ -343,6 +343,42 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     /// Levels at the outgoing edge, including a quiet trailing state change.
     std::vector<int32_t> ExitLevels;
   };
+  // The display graph predates return inference. A throw can still
+  // have a fallthrough into a finally at the next instruction, even
+  // though the emitted call ends in unreachable. Only the runtime enters
+  // that root, at the enclosing level. Keep requiring a single entry and
+  // agreement with the actual emitted control flow.
+  std::map<va_t, std::pair<int32_t, int32_t>> TerminatedFallthrough;
+  for (size_t I = 0; I < Scopes.size(); ++I) {
+    const auto &Scope = Scopes[I];
+    const auto Found = ByStart.find(Scope.HandlerVA);
+    if (!Scope.IsFinally || Found == ByStart.end())
+      continue;
+    const MedBlock &Handler = *Found->second;
+    if (Handler.Preds.size() != 1 || !Mapped.count(Handler.Id) ||
+        !llvm::pred_empty(Mapped.at(Handler.Id)))
+      continue;
+    const auto *Pred = ById.at(Handler.Preds.front());
+    if (Pred->EndAddr != Handler.StartAddr || Pred->Succs.size() != 1 ||
+        Pred->Succs.front() != Handler.Id || !Mapped.count(Pred->Id))
+      continue;
+    const auto *End = Mapped.at(Pred->Id)->getTerminator();
+    if (!llvm::isa_and_nonnull<llvm::UnreachableInst>(End))
+      continue;
+    const auto *Call =
+        llvm::dyn_cast_or_null<llvm::CallInst>(End->getPrevNode());
+    if (!Call || !llvm::any_of(Pred->Ops, [&](const MedOp &Op) {
+          const auto At = CallAt.find(Op.Addr);
+          return !Op.Dead && Op.Opcode == NdOp::CALL && Op.DoesNotReturn &&
+                 At != CallAt.end() && At->second == Call;
+        }))
+      continue;
+    TerminatedFallthrough.emplace(Scope.HandlerVA,
+                                  std::make_pair(Scope.EnclosingLevel < 0
+                                                     ? kNoScope
+                                                     : Scope.EnclosingLevel,
+                                                 static_cast<int32_t>(I)));
+  }
   std::map<int, BlockPlan> Plans;
   std::map<int, std::vector<int32_t>> SharedLevels;
   for (const MedBlock &Block : Func.Blocks) {
@@ -420,7 +456,19 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
          In.front().Levels.size() > 1 &&
          llvm::all_of(In, [](const Stretch &S) { return S.Quiet; })))
       Levels = sourceLevels(In.front().Levels);
-    if (!Before || Levels.size() > 1) {
+    const auto Runtime = TerminatedFallthrough.find(Plan.Owner);
+    if (Runtime != TerminatedFallthrough.end() && !Plan.Special &&
+        llvm::all_of(In, [&](const Stretch &S) {
+          const auto Active = sourceLevels(S.Levels);
+          return Active.size() == 2 &&
+                 Active.front() == Runtime->second.first &&
+                 Active.back() == Runtime->second.second;
+        })) {
+      // Only the entry ambiguity propagated unchanged through this body.
+      // A different or newly established level needs its own proof.
+      Plan.Level = Runtime->second.first;
+      Plan.ExitLevels = {Plan.Level};
+    } else if (!Before || Levels.size() > 1) {
       // Ordinary paths can share an exit while retaining different active
       // scopes. Specialize only a uniform state: changing or handler-owned
       // code needs a different proof, not a guessed common ancestor.
@@ -565,7 +613,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
             Exits.insert(Succ);
           }
         for (const int Pred : Block.Preds)
-          if (!Body.count(Pred) || Id == RootId)
+          if ((!Body.count(Pred) || Id == RootId) &&
+              !(Id == RootId && TerminatedFallthrough.count(Block.StartAddr)))
             return false;
         // A normal invocation can supply the same scalar on every exit,
         // or a different word on each path through an explicit EAX return.

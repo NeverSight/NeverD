@@ -197,6 +197,43 @@ catch:
   EXPECT_NE(Clause.find("goto L_join;"), llvm::StringRef::npos) << Function;
 }
 
+// In IR the handler immediately precedes the join. In C its catch body
+// precedes the normal path's writes, including the other PHI input.
+TEST(SEHRangeExit, AHandlerSkipsTheNormalPathsCopies) {
+  const std::string Function = printedFunction(R"ir(
+define i32 @handler_join() personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %dispatch
+body:
+  invoke void @work(i32 1) to label %end unwind label %dispatch
+end:
+  invoke void @llvm.seh.try.end() to label %normal unwind label %dispatch
+normal:
+  call void @work(i32 99)
+  br label %join
+handler:
+  call void @work(i32 31)
+  br label %join
+join:
+  %out = phi i32 [ 101, %normal ], [ 31, %handler ]
+  call void @work(i32 %out)
+  ret i32 %out
+dispatch:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "handler_join");
+  ASSERT_FALSE(Function.empty());
+  const llvm::StringRef Clause = braced(Function, "__except (");
+  ASSERT_FALSE(Clause.empty()) << Function;
+  EXPECT_TRUE(Clause.contains("goto L_join;")) << Function;
+  EXPECT_LT(Function.find("work(99)"), Function.find("L_join:")) << Function;
+  EXPECT_EQ(jumpIntoATry(Function), "") << Function;
+}
+
 // A __finally range whose end goes on at a block printed later. A goto out
 // of the try would run the termination code, so the jump follows the
 // statement, which only the try's end reaches. Before, the try's end ran
