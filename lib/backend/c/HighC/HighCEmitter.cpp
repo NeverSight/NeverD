@@ -2565,8 +2565,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (ParamCount == 0)
       Declarator += "void";
     WriteDefinitionAttributes(*Function);
-    if (Function->SourceTypeHint)
-      OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
+    OS << conventionPrefix(*Function, debugFunction(*Function));
     OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
     DeclareResultBody(*Function, ReturnType, Declarator);
   }
@@ -2628,8 +2627,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (WriteRecordDeclaration(*Function, ReturnType))
       continue;
     WriteDefinitionAttributes(*Function);
-    if (Function->SourceTypeHint)
-      OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
+    OS << conventionPrefix(*Function, debugFunction(*Function));
     if (Function->DoesNotReturn)
       OS << "_Noreturn ";
     std::string Declarator = Name + "(";

@@ -311,6 +311,37 @@ unsigned countedBits(const HighExpr &Operand) {
   }
 }
 
+std::string
+HighCWriter::conventionPrefix(const HighFunc &Func,
+                              const std::optional<FunctionSym> &DebugFn) const {
+  if (Func.SourceTypeHint)
+    return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
+  if (Opts.TheArch == Arch::X64 && DebugFn) {
+    // A Win64 member, an indirect result or a stated fastcall callee takes
+    // the Microsoft convention. On System V (ELF and Mach-O) nothing differs
+    // from the platform's one, which no attribute names.
+    const bool Win64 =
+        Opts.Format != BinaryFormat::ELF && Opts.Format != BinaryFormat::MachO;
+    const bool Member =
+        Win64 && !DebugFn->Params.empty() && DebugFn->Params[0].first == "this";
+    const bool Sret =
+        isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
+    DebugCallConv CC = DebugFn->CallConv;
+    if (CC == DebugCallConv::Thiscall)
+      CC = DebugCallConv::Fastcall;
+    if (!Win64 && CC == DebugCallConv::Fastcall)
+      CC = DebugCallConv::Unknown;
+    if (Member || Sret || CC == DebugCallConv::Fastcall)
+      return "__fastcall ";
+    if (CC != DebugCallConv::Cdecl && CC != DebugCallConv::Unknown)
+      return debugCallConvAttribute(CC).str();
+    return std::string();
+  }
+  if (DebugFn && DebugFn->CallConv != DebugCallConv::Unknown)
+    return debugCallConvAttribute(DebugFn->CallConv).str();
+  return std::string();
+}
+
 std::optional<FunctionSym>
 HighCWriter::debugFunction(const HighFunc &Function) const {
   const auto *Debug = functionDebugContext(Function);
@@ -7124,30 +7155,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn)
       OS << "_Noreturn ";
-    if (Func.SourceTypeHint)
-      OS << sourceConventionAttribute(Func.SourceTypeHint->Convention);
-    else if (Opts.TheArch == Arch::X64 && DebugFn) {
-      // A Win64 member, an indirect result or a stated fastcall callee
-      // takes the Microsoft convention. On System V (ELF and Mach-O)
-      // nothing differs from the platform's one, which no attribute names.
-      const bool Win64 = Opts.Format != BinaryFormat::ELF &&
-                         Opts.Format != BinaryFormat::MachO;
-      const bool Member = Win64 && !DebugFn->Params.empty() &&
-                          DebugFn->Params[0].first == "this";
-      const bool Sret =
-          isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
-      DebugCallConv CC = DebugFn->CallConv;
-      if (CC == DebugCallConv::Thiscall)
-        CC = DebugCallConv::Fastcall;
-      if (!Win64 && CC == DebugCallConv::Fastcall)
-        CC = DebugCallConv::Unknown;
-      if (Member || Sret || CC == DebugCallConv::Fastcall)
-        OS << "__fastcall ";
-      else if (CC != DebugCallConv::Cdecl && CC != DebugCallConv::Unknown)
-        OS << debugCallConvAttribute(CC);
-    } else if (DebugFn && DebugFn->CallConv != DebugCallConv::Unknown) {
-      OS << debugCallConvAttribute(DebugFn->CallConv);
-    }
+    OS << conventionPrefix(Func, DebugFn);
     CProjectionIdentifierAllocator ParameterIdentifiers;
     std::string Declarator = FName + "(";
     const std::vector<size_t> ParamIndices = emittedParamIndices(Func);

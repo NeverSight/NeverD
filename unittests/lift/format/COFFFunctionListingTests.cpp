@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -669,6 +670,78 @@ TEST_F(COFFFunctionListingTest,
     EXPECT_EQ(Functions[0]->Name,
               Symbol::makeFunc(imageBase(A) + TextRVA).Name);
     EXPECT_EQ(Functions[0]->Size, functionSize(A));
+  }
+}
+
+TEST_F(COFFFunctionListingTest, DeclarationsStateTheirDefinitionsConvention) {
+  // A definition's calling convention, whether a PDB or the Microsoft C++
+  // name states it, is its declarations' too: C takes no convention that a
+  // function's first declaration left out.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the i386 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("conventions.cpp");
+  std::ofstream(Source) << R"(
+struct Box {
+  int count;
+  __declspec(dllexport) __declspec(noinline) long add(int item, long long flags);
+};
+long Box::add(int item, long long flags) {
+  count += item;
+  return (long)(item + flags);
+}
+__declspec(dllexport) __declspec(noinline) int __stdcall weigh(int a, short b,
+                                                               char c) {
+  return a * 3 + b - c;
+}
+__declspec(dllexport) __declspec(noinline) int __fastcall clampi(int v, int lo,
+                                                                 int hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+extern "C" __declspec(dllexport) long drive(Box *box, int n) {
+  return box->add(n, n * 3LL) + weigh(n, (short)(n + 1), (char)(n + 2)) +
+         clampi(n, -5, 5);
+}
+)";
+  for (bool Debug : {false, true}) {
+    SCOPED_TRACE(Debug ? "PDB" : "decorated names");
+    const std::string Stem = Debug ? "conventions-pdb" : "conventions";
+    const fs::path Object = tmpFile(Stem + ".obj");
+    const fs::path DLL = tmpFile(Stem + ".dll");
+    const fs::path C = tmpFile(Stem + ".c");
+    std::vector<std::string> Compile{"--target=i686-pc-windows-msvc",
+                                     "-O1",
+                                     "-c",
+                                     Source.string(),
+                                     "-o",
+                                     Object.string()};
+    if (Debug)
+      Compile.insert(Compile.begin() + 1, {"-g", "-gcodeview"});
+    const auto Compiled = exec(NEVERD_TEST_CLANG, Compile);
+    ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+    std::vector<std::string> Link{"/dll",
+                                  "/noentry",
+                                  "/nodefaultlib",
+                                  "/machine:x86",
+                                  "/out:" + DLL.string(),
+                                  Object.string()};
+    if (Debug)
+      Link.push_back("/debug");
+    const auto Linked = exec("lld-link", Link);
+    ASSERT_TRUE(Linked.ok()) << Linked.err;
+    const auto Decompiled =
+        exec(ndBin(), {"decompile", "-o", C.string(), DLL.string()});
+    ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    EXPECT_NE(Text.find("__attribute__((stdcall)) int32_t weigh("),
+              std::string::npos)
+        << Text;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG, {"--target=i686-pc-windows-msvc",
+                                 "-fsyntax-only", "-w", "-x", "c", C.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
   }
 }
 

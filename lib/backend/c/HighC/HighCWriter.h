@@ -1098,6 +1098,11 @@ public:
   mipsRecordEntry(const HighFunc &Func, const FunctionSym &DebugFn,
                   const TypeRef &ReturnType) const;
   std::optional<FunctionSym> debugFunction(const HighFunc &Function) const;
+  /// The calling convention attribute that \p Func's definition carries,
+  /// \p DebugFn being debugFunction(Func): its declarations repeat it, as C
+  /// takes no convention a function's first declaration did not state.
+  std::string conventionPrefix(const HighFunc &Func,
+                               const std::optional<FunctionSym> &DebugFn) const;
   std::optional<FunctionSym> debugCallee(const HighExpr &E) const;
   /// The native debug declaration of \p Function, resolved once per
   /// output: the statement tests ask for the current function's on every
