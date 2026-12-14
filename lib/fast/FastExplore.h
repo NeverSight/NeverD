@@ -262,6 +262,9 @@ struct ExploredFunction {
     /// An unplaced floating instruction has its original bytes here and
     /// may observe or change memory in addition to the named registers.
     bool OpaqueFloating = false;
+    /// The undecoded suffix belongs in part to another entry. A prefix
+    /// without statements can still anchor this diagnostic.
+    bool CrossesEntry = false;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
   /// Proven runtime exits with a source worth recording at the transfer.

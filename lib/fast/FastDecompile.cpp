@@ -459,6 +459,10 @@ private:
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
                           const Refused *Known,
                           const std::string *FloatingFailure = nullptr);
+  bool readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
+                              const Refused *Known,
+                              const std::string *FloatingFailure,
+                              bool CutShared);
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
@@ -543,29 +547,47 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
 bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
                                 const Refused *Known,
                                 const std::string *FloatingFailure) {
-  // Cut off foreign code or stop before a stack failure on a separate arm.
-  // Rebuild from the entry so unreachable instructions cannot become marks.
-  const bool Shared = Explorer.reachedSharedCode();
-  const va_t Before = Shared ? InvalidVA : Function.UnprovedStackAt;
-  const bool CallBoundary = !Shared && !FailedFloating;
-  bool BlockedCall = false;
-  if (!Shared) {
-    if (Before == InvalidVA || Image.Arch != Arch::X86 ||
-        Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
-      return false;
-    const Block &Start = Graph.Blocks[Graph.Entry];
-    const uint32_t Index = Function.indexOf(Before);
-    if (Index == UINT32_MAX || Before == Entry)
-      return false;
-    // A call boundary can retain a prepared register even in the
-    // entry block. Floating failures try the opaque bank separately.
-    BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
-    if (FailedFloating && Index >= Start.First &&
-        Index - Start.First < Start.Count)
-      return false;
-  }
+  if (!Explorer.reachedSharedCode())
+    return readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, false);
+
+  // Removing shared code can leave a local stack failure.
+  // Retry that boundary once, without reintroducing the shared paths.
+  // A floating failure still gets its full opaque listing first.
+  const bool TryFloating = FailedFloating && !FloatingFailure;
   auto Why = std::move(Function.Refusal);
-  Explorer.setListing(true, Shared, Before);
+  Explorer.setListing(true, true);
+  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) &&
+      (TryFloating || FailedFloating ||
+       !readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, true))) {
+    Function.Refusal = std::move(Why);
+    return false;
+  }
+  if (Explorer.reachedSharedCode())
+    Function.SharedFailure = std::move(Why);
+  return true;
+}
+
+bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
+                                    const Refused *Known,
+                                    const std::string *FloatingFailure,
+                                    bool CutShared) {
+  const va_t Before = Function.UnprovedStackAt;
+  if (Before == InvalidVA || Before == Entry || Image.Arch != Arch::X86 ||
+      Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
+    return false;
+  const Block &Start = Graph.Blocks[Graph.Entry];
+  const uint32_t Index = Function.indexOf(Before);
+  if (Index == UINT32_MAX)
+    return false;
+  // A call boundary can retain a prepared register in the entry block.
+  // Floating failures try the opaque bank separately.
+  const bool CallBoundary = !FailedFloating;
+  const bool BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
+  if (FailedFloating && Index >= Start.First &&
+      Index - Start.First < Start.Count)
+    return false;
+  auto Why = std::move(Function.Refusal);
+  Explorer.setListing(true, CutShared, Before);
   // A branch into the diagnostic or a bare prologue gives no useful
   // listing. An external store survives even contradictory cleanup.
   // In that case avoid retaining the very calls or pushes in dispute.
@@ -583,14 +605,11 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
     });
   };
   if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) ||
-      (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentWork()))) {
+      !Function.Gaps.contains(Before) || !HasIndependentWork()) {
     Function.Refusal = std::move(Why);
     return false;
   }
-  if (Shared)
-    Function.SharedFailure = std::move(Why);
-  else
-    Function.Gaps.find(Before)->second.Reason = std::move(Why);
+  Function.Gaps.find(Before)->second.Reason = std::move(Why);
   return true;
 }
 

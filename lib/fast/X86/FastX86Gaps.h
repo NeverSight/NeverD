@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Register cells to invalidate when a decoded scalar cannot be lifted.
+/// Displaying decoded bytes and invalidating writes in incomplete x86 listings.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -15,11 +15,27 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/lift/X86/X86Regs.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace neverd::fast {
+
+/// An opaque instruction keeps the exact encoding, including prefixes.
+inline std::string x86AssemblyBytes(llvm::ArrayRef<uint8_t> Bytes) {
+  std::string Text = "__asm__(\".byte ";
+  for (size_t I = 0; I < Bytes.size(); ++I) {
+    if (I)
+      Text += ", ";
+    Text += "0x" + llvm::utohexstr(Bytes[I]);
+  }
+  Text += "\");";
+  return Text;
+}
 
 /// The unprefixed FF /5 reads a far pointer from memory. Capstone can
 /// call it either JMP or LJMP. Only the bytes, not a flat target or an

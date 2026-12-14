@@ -3380,10 +3380,12 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append(Raw->second);
             Out->push_back('\n');
           } else {
-            // A shared suffix has no decoded instruction at its boundary.
+            // A path can stop at a boundary with no decoded instruction.
             // A direct jump to it may be the only instruction in the
             // listing. Anchor the transfer, never the missing destination.
-            if (!Last.Size && !Function->SharedFailure.empty())
+            const bool MissingTarget = !Last.Size && Image.Arch == Arch::X86 &&
+                                       Image.Format == BinaryFormat::COFF;
+            if (MissingTarget)
               for (uint32_t Pred : Graph->preds(G)) {
                 const Block &From = Graph->Blocks[Pred];
                 const auto &Jump =
@@ -3397,8 +3399,14 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                 Out->append("; ");
                 break;
               }
+            // With only a straight prefix, there may be no printed
+            // statement to select. Anchor its last real instruction.
+            const auto &Gap = Function->Gaps.find(End->Address)->second;
+            if (Gap.CrossesEntry && G.Count > 1 && LineMarks &&
+                LineMarks->empty())
+              mark(Function->Instructions[G.First + G.Count - 2].Address);
             Out->append("// Incomplete path, ");
-            Out->append(Function->Gaps.find(End->Address)->second.Reason);
+            Out->append(Gap.Reason);
             Out->append(". Further path not followed.\n");
           }
         } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {

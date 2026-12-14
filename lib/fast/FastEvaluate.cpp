@@ -1551,14 +1551,16 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   };
   // ESP above the incoming address has already passed it. Below
   // it, require an independent effect or register value beyond frame setup.
-  // With no frame origin, only keep independent stores. Never resolve
-  // a symbolic post-call position by treating it as a displaced return.
+  // With no frame origin, a complete register write or external store
+  // can still stand alone. A symbolic post-call position cannot prove
+  // a displaced return.
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
            ? Values.stackOffset(Top) > 0 || preparedRegister() != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
-           : !basedStack(Top) && Body->hasIndependentEffect(Values, false));
+           : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
+                                  Body->hasIndependentEffect(Values, false)));
   if (!KeepEffects && Insn.Address >= Function->Entry &&
       !Function->OverlappingStreams && !UsesIncomingFrame() &&
       !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
