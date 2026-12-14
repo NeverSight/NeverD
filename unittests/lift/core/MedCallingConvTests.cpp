@@ -4571,6 +4571,82 @@ TEST(MedABIPass, CallStackOffsetArithmeticRejectsOverflow) {
   }
 }
 
+TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
+  enum class Lookup {
+    Stdio,
+    OtherModule,
+    OtherImport,
+    OtherSlot,
+    OtherIndex,
+    OtherResult,
+    Aliased
+  };
+  for (auto Kind : {Lookup::Stdio, Lookup::OtherModule, Lookup::OtherImport,
+                    Lookup::OtherSlot, Lookup::OtherIndex, Lookup::OtherResult,
+                    Lookup::Aliased}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    CallStackProofCase C;
+    BinaryImage Image;
+    Image.Arch = C.A;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    Import Stream;
+    Stream.Module = Kind == Lookup::OtherModule ? "other.dll" : "ucrtbase.dll";
+    Stream.Name = Kind == Lookup::OtherImport ? "other" : "__acrt_iob_func";
+    Stream.IATAddr = 0x3000;
+    Image.Imports.push_back(Stream);
+    const auto Word = C.constant(C.TRI.PointerSize);
+    auto SP = C.EntrySP;
+    const auto Push = [&](MedVar V) {
+      SP = C.setSP(NdOp::INT_SUB, SP, Word);
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(SP);
+      Store.addInput(V);
+      C.block().Ops.push_back(Store);
+    };
+    Push(C.constant(44));
+    Push(C.constant(0));
+    Push(C.constant(22));
+    Push(C.constant(Kind == Lookup::OtherIndex ? 9 : 1));
+    const auto Result = reg(40, 1, C.TRI.PointerSize, C.TRI.IntReturnReg, C.A);
+    MedOp Getter;
+    Getter.Opcode = NdOp::INDIR_CALL;
+    Getter.Output = Result;
+    Getter.Addr = C.F.Entry + 0x10;
+    Getter.CalleeStackArgs = 1;
+    Getter.addInput(C.constant(Stream.IATAddr));
+    C.block().Ops.push_back(Getter);
+    SP = C.setSP(NdOp::INT_ADD, SP,
+                 Kind == Lookup::OtherSlot ? C.constant(8) : Word);
+    if (Kind == Lookup::Aliased) {
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(Result);
+      Store.addInput(C.constant(55));
+      C.block().Ops.push_back(Store);
+    }
+    Push(Kind == Lookup::OtherResult ? C.constant(6) : Result);
+    C.call();
+    C.block().Ops.back().Addr = C.F.Entry + 0x20;
+    std::map<va_t, int> Registers{{C.Callee, 0}}, Total{{C.Callee, 4}};
+    recoverCallAbi(C.F, C.A,
+                   {{C.Callee, "send"}, {Stream.IATAddr, Stream.Name}}, &Image,
+                   &Registers, &Total);
+    ASSERT_EQ(C.F.CallInfos.size(), 2U);
+    const auto &Args = C.F.CallInfos.back().Args;
+    ASSERT_EQ(Args.size(), 4U);
+    for (size_t K = 1; K < Args.size(); ++K) {
+      if (Kind == Lookup::Stdio) {
+        ASSERT_TRUE(Args[K].isConst());
+        EXPECT_EQ(Args[K].ConstVal, K == 1 ? 22U : K == 2 ? 0U : 44U);
+      } else {
+        EXPECT_EQ(Args[K].Kind, MedVar::Unspecified);
+      }
+    }
+  }
+}
+
 TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
   constexpr Arch A = Arch::X86;
   constexpr va_t Callee = 0x2000;

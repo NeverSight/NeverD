@@ -30,6 +30,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/APInt.h"
@@ -218,6 +219,46 @@ bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
          !Img.findImportAt(Func.Entry);
 }
 
+/// Win32 can push the outer arguments, call __acrt_iob_func(1), pop its
+/// index, then push the returned stream over that same word. The CRT getter
+/// receives no pointer into the caller's argument area. Require both stores
+/// at the final call SP and verify the owner of the resolved import.
+static bool reusesWin32StreamSlot(const AbiCallContext &C,
+                                  const BinaryImage &Image, size_t Index,
+                                  const CallSetupStackValue &Stream) {
+  const auto &Op = C.Blk.Ops[Index];
+  if (Index == 0 || Op.Opcode != NdOp::INDIR_CALL || Op.IsTailCall ||
+      Op.SourceCallHint || Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
+      C.Func.CallInfos.empty() || C.Func.SkippedSSA ||
+      C.Layout.CallStackBase != 0 || C.Layout.SlotBytes != C.TRI.PointerSize ||
+      Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.Bits != Bitness::Bits32)
+    return false;
+  const auto &Call = C.Func.CallInfos.back();
+  const auto *Value = std::get_if<MedVar>(&Stream);
+  if (!Value || Value->Size != C.TRI.PointerSize || *Value != Op.Output ||
+      Op.Output.Size != C.TRI.PointerSize || Op.Output.Id < 0 ||
+      (Op.Output.Kind != MedVar::Reg && Op.Output.Kind != MedVar::Temp) ||
+      Call.BlockId != C.Blk.Id || Call.OpIdx != static_cast<int>(Index) ||
+      !Call.IsIndirect || Call.SourceCallHint ||
+      Call.TargetAddr != Op.Inputs[0].ConstVal || Call.Args.size() != 1 ||
+      !Call.Args.front().isConst() || Call.Args.front().ConstVal != 1 ||
+      Call.Args.front().Size != C.TRI.PointerSize)
+    return false;
+  const auto *Import = Image.findImportAt(Call.TargetAddr);
+  if (!Import || !coff_loader::isUCRTStdioProvider(Import->Module) ||
+      Import->Name != "__acrt_iob_func" ||
+      Image.hasBytePatchIn(Call.TargetAddr, C.TRI.PointerSize))
+    return false;
+  const auto &Push = C.Blk.Ops[Index - 1];
+  return Push.Opcode == NdOp::STORE && Push.NumInputs == 2 &&
+         Push.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Push.MemoryOrdering == NdMemoryOrdering::None &&
+         Push.Inputs[1].isConst() && Push.Inputs[1].ConstVal == 1 &&
+         Push.Inputs[1].Size == C.TRI.PointerSize &&
+         C.CallStackOffset(Push.Inputs[0]) == 0;
+}
+
 // The Win32 stack and a mapped image occupy separate storage. Only a
 // complete ordinary write with image provenance can cross the setup scan.
 static bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
@@ -332,6 +373,15 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       }
       --Remaining;
       const MedOp &Op = B.Ops[I - 1];
+      if (FrameImage && Depth == 0 && Op.Opcode == NdOp::INDIR_CALL &&
+          Op.MemoryOrdering == NdMemoryOrdering::None && Local.size() == 1 &&
+          Local.begin()->first == Base &&
+          reusesWin32StreamSlot(C, *FrameImage, I - 1, Local.begin()->second)) {
+        // Earlier arguments must be present in this very block. Never
+        // propagate the exception to a predecessor or an earlier call.
+        Inherit = false;
+        continue;
+      }
       if (endsCallStackSetup(Op) || Op.Opcode == NdOp::ATOMIC_XCHG ||
           Op.Opcode == NdOp::ATOMIC_ADD || Op.Opcode == NdOp::ATOMIC_CMPXCHG ||
           Op.MemoryOrdering != NdMemoryOrdering::None) {
