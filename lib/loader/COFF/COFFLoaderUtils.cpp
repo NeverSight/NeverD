@@ -6,6 +6,8 @@
 
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 
+#include "COFFObjectView.h"
+
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -1681,14 +1683,16 @@ readPETLSCallbackTable(const BinaryImage &Img) {
     return std::nullopt;
   const llvm::StringRef Bytes(
       reinterpret_cast<const char *>(Original.Raw.data()), Original.Raw.size());
-  auto Obj =
-      COFFObjectFile::create(llvm::MemoryBufferRef(Bytes, "<loaded-pe>"));
-  if (!Obj) {
-    llvm::consumeError(Obj.takeError());
+  // Read the directory through the loader's own view, which maps a section
+  // whose VirtualSize is zero where LLVM's reader alone would not.
+  auto View =
+      COFFObjectView::create(llvm::MemoryBufferRef(Bytes, "<loaded-pe>"));
+  if (!View) {
+    llvm::consumeError(View.takeError());
     return std::nullopt;
   }
   PETLSCallbackTable Table{};
-  visitTLSCallbacks(**Obj, Original, Table, [&](va_t Slot, va_t Addr) {
+  visitTLSCallbacks(View->object(), Original, Table, [&](va_t Slot, va_t Addr) {
     if (!Original.isRuntimeFunctionAt(Addr))
       return false;
     Table.Entries.emplace_back(Slot, Addr);
