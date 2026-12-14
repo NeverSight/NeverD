@@ -1484,6 +1484,41 @@ bool FunctionBody::hasIndependentEffect(const ValueGraph &Values) const {
   });
 }
 
+// At a runtime exit the flow keeps written registers live. Count only
+// a complete, unmodified constant from this block. Saving an input,
+// writing a subregister or inheriting a value proves nothing here.
+uint32_t BlockEvaluator::constantRegister() const {
+  for (uint32_t Cell : Registers.IntegerArguments) {
+    const CellState &S = Cells[Cell];
+    if (S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
+        S.V != NoValue && Values.isConstant(S.V) &&
+        Values.node(S.V).Size == Registers.cellBytes(Cell))
+      return Cell;
+  }
+  return UINT32_MAX;
+}
+
+void BlockEvaluator::recordConstantWriter() {
+  const uint32_t Cell = constantRegister();
+  if (Cell >= 64)
+    return;
+  // A register assignment has no statement of its own. Find the actual
+  // write while the lift is still available. The stop has no addressable
+  // bytes and must never become a navigation anchor.
+  const Block &B = Graph->Blocks[Current];
+  for (uint32_t I = Instruction - 1; I > B.First;) {
+    const auto &Insn = Function->Instructions[--I];
+    for (const WalkOp &Op : Function->Ops[Insn]) {
+      uint32_t First;
+      if (Op.Output.isReg() && Op.Output.Size &&
+          (outputCells(Registers, Op.Output, First) & (uint64_t(1) << Cell))) {
+        Body->BeforeCall = {Current, Cell, Insn.Address};
+        return;
+      }
+    }
+  }
+}
+
 // The listing may encounter a shared epilogue with a different incoming
 // frame. Stop that path at the actual near RET. Never turn it into a C
 // return or use it to infer a cleanup. A fragment can also unwind its
@@ -1508,11 +1543,12 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
            Frame.A == Registers.FramePointer;
   };
   // ESP above the incoming address has already passed it. Below
-  // it, keep an independent call or store, never just frame setup.
+  // it, require an independent effect or register value beyond frame setup.
   // Neither case applies to an unknown call cleanup.
   const bool KeepDisplaced =
       !Body->UnverifiedReturn && Values.isStack(Top) &&
-      (Values.stackOffset(Top) > 0 || Body->hasIndependentEffect(Values));
+      (Values.stackOffset(Top) > 0 || constantRegister() != UINT32_MAX ||
+       Body->hasIndependentEffect(Values));
   if (!KeepDisplaced && Insn.Address >= Function->Entry &&
       !Function->OverlappingStreams && !UsesIncomingFrame() &&
       !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
@@ -1540,6 +1576,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
     if (Insn.Leaves == Transfer::Stop) {
       Body->Statements[Id].Jump = JumpKind::Runtime;
+      if (!Insn.Size && FixedImage && FixedImage->Arch == Arch::X86 &&
+          FixedImage->Format == BinaryFormat::COFF)
+        recordConstantWriter();
       return true;
     }
     const auto &Gap = Function->Gaps.find(Insn.Address)->second;

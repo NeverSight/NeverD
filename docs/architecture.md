@@ -17110,9 +17110,13 @@ stop before an implicated call when a different arm still reaches an exit.
 The rebuilt graph retains the diagnostic and omits the unproved path from
 navigation. When a known displaced callee blocks continuation, earlier
 effects such as a call or a store of a computed value can also survive.
-Saving registers alone does not suffice. A feasible but ambiguous system may
-produce a partial listing. Each unresolved call gets a note, and an
-address relative to its outgoing stack pointer uses
+A full constant written to an integer argument register can survive
+either cutoff when the same block still holds it at the call. The
+printer anchors the assignment to its last write. The missing call
+supplies no instruction position and no evidence for a parameter.
+Saving registers alone does not suffice. A feasible but ambiguous
+system may produce a partial listing. Each unresolved call gets a note,
+and an address relative to its outgoing stack pointer uses
 `__stack_after_call` with the call site and a byte displacement. These
 addresses cannot name fixed frame slots. The listing retains potentially
 aliased stores and saves. An aligned stack with no entry-relative offset
@@ -17142,8 +17146,9 @@ untracked save slot in an aligned frame cannot establish the position
 at return. The evaluator revisits callers when a callee's cleanup changes.
 The listing can also keep a verified near return as machine code when
 the pointer has passed the entry address on the stack or a displaced
-return ends a path with independent effects. This terminates the path
-without supplying a C return value or a cleanup amount.
+return ends a path with independent effects or a known register
+assignment. This terminates the path without supplying a C return
+value or a cleanup amount.
 
 Compilers pass the arguments of a function whose every call they see in
 `eax`, `edx` and `ecx`, and not all in the same order: a function takes

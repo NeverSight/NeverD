@@ -2731,6 +2731,8 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         Blocked = J != I && !Done[J] && (Pending[J].Reads & Bit);
       if (Blocked)
         continue;
+      if (Id == Body->BeforeCall.Block && A.Cell == Body->BeforeCall.Cell)
+        mark(Body->BeforeCall.Address);
       indent();
       // A write of the register's low bytes over what it held where the
       // block started, which it holds until here, is a write of those

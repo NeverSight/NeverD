@@ -322,6 +322,13 @@ struct FunctionBody {
   bool UnverifiedReturn = false;
   /// An unplaced floating instruction may read any frame slot.
   bool OpaqueFloating = false;
+  /// One listing-only stop can end the walk before a call. Keep the
+  /// source of a live register assignment even when no store precedes it.
+  struct {
+    uint32_t Block = NoBlock;
+    uint32_t Cell = UINT32_MAX;
+    va_t Address = InvalidVA;
+  } BeforeCall;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
   /// An intrinsic was read as plain operations, which may be floating.
@@ -347,6 +354,7 @@ struct FunctionBody {
     LeavesOutSigning = false;
     UnverifiedReturn = false;
     OpaqueFloating = false;
+    BeforeCall = {};
     LeavesOutChecks = false;
     ReadIntrinsics = false;
     ReadSecondResults = false;
@@ -779,6 +787,8 @@ private:
   va_t UnbalancedCallAt = InvalidVA;
   va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
+  uint32_t constantRegister() const;
+  void recordConstantWriter();
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself

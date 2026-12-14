@@ -31,6 +31,7 @@
 #include "neverd/loader/LanguageEHRegistration.h"
 #include "neverd/types/HeaderLibrary.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -778,6 +779,66 @@ TEST(FastX86Windows, FindsTheIncomingFloatingValueUnderALocalPush) {
   EXPECT_FALSE(leftOut(Out, "nd_fixture_66")) << Out;
   EXPECT_NE(Out.find("long double st0"), std::string::npos) << Out;
   EXPECT_EQ(Out.find("Partial listing."), std::string::npos) << Out;
+}
+
+TEST(FastX86Windows, ExposesAComputedRegisterBeforeADisplacedReturn) {
+  // PUSH ECX / MOV EAX,7 / RET. The machine transfers through the
+  // pushed value. The assignment is visible without claiming a C return.
+  const auto Image = stackFixture({0x51, 0xb8, 7, 0, 0, 0, 0xc3, 0x51, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_69"}, {Text + 7, "nd_fixture_70"}});
+  const auto Computed = functionText(Out, "nd_fixture_69");
+  EXPECT_NE(Computed.find("eax = 7;"), std::string::npos) << Out;
+  EXPECT_NE(Computed.find("__asm__(\"ret\")"), std::string::npos) << Out;
+  EXPECT_EQ(Computed.find("return 7;"), std::string::npos) << Out;
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_70")) << Out;
+}
+
+TEST(FastX86Windows, KeepsARegisterWriteBeforeAnUnbalancedCall) {
+  // PUSH EBP / MOV EBP,ESP / MOV EAX,7 / CALL / LEAVE / RET.
+  // The callee returns through an unplaced word. Only the prefix is live.
+  const auto Image = stackFixture({0x55, 0x89, 0xe5, 0xb8, 7, 0, 0, 0, 0xe8, 2,
+                                   0, 0, 0, 0xc9, 0xc3, 0x51, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_71"}, {Text + 15, "nd_fixture_72"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("eax = 7;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("takes off the stack is not known"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_EQ(Page.Text.find("nd_fixture_72("), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 3u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 3);
+  EXPECT_TRUE(llvm::any_of(
+      Page.Lines, [](const auto &Line) { return Line.second == Text + 3; }));
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
+TEST(FastX86Windows, PartialOrOverwrittenRegistersCannotJustifyACut) {
+  // MOV AL,7 and MOV EAX,7 / MOV EAX,ECX leave no known whole
+  // register at the call. Both cleanups would have to be negative.
+  const auto Image =
+      stackFixture({0xb0, 7, 0xff, 0xd1, 0x83, 0xc4, 2,    0xc3, 0xb8, 7,   0,
+                    0,    0, 0x89, 0xc8, 0xff, 0xd1, 0x83, 0xc4, 2,    0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_74"}, {Text + 8, "nd_fixture_75"}});
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_74")) << Out;
+  EXPECT_TRUE(leftOut(Out, "nd_fixture_75")) << Out;
+}
+
+TEST(FastX86Windows, StopsBeforeAContradictionWithAPreparedRegister) {
+  // MOV EDX,7 / CALL ECX / ADD ESP,2 / RET. The assignment is
+  // independent of the impossible cleanup. No C call may be inferred.
+  const auto Image =
+      stackFixture({0xba, 7, 0, 0, 0, 0xff, 0xd1, 0x83, 0xc4, 2, 0xc3});
+  const auto Out = fasttest::decompile(Image, {{Text, "nd_fixture_73"}});
+  EXPECT_FALSE(leftOut(Out, "nd_fixture_73")) << Out;
+  EXPECT_NE(Out.find("edx = 7;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("take off the stack does not"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
 }
 
 TEST(FastX86Windows, RendersALargeListingOnceWithAllInstructionStarts) {

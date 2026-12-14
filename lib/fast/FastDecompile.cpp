@@ -561,6 +561,7 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   // Rebuild from the entry so unreachable instructions cannot become marks.
   const bool Shared = Explorer.reachedSharedCode();
   const va_t Before = Shared ? InvalidVA : Function.UnprovedStackAt;
+  const bool CallBoundary = !Shared && !FailedFloating;
   bool BlockedCall = false;
   if (!Shared) {
     if (Before == InvalidVA || Image.Arch != Arch::X86 ||
@@ -570,10 +571,10 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
     const uint32_t Index = Function.indexOf(Before);
     if (Index == UINT32_MAX || Before == Entry)
       return false;
-    // A known displacement leaves no proven continuation. Conflicting
-    // equations instead require an independent way out on another arm.
-    BlockedCall = !FailedFloating && Evaluator.hasUnbalancedCallee();
-    if (!BlockedCall && Index >= Start.First &&
+    // A call boundary can retain a prepared register even in the
+    // entry block. Floating failures try the opaque bank separately.
+    BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
+    if (FailedFloating && Index >= Start.First &&
         Index - Start.First < Start.Count)
       return false;
   }
@@ -584,7 +585,9 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   const auto HasIndependentWork = [&] {
     if (BlockedCall && Body.hasIndependentEffect(Values))
       return true;
-    return llvm::any_of(Body.Statements, [](const Statement &S) {
+    return llvm::any_of(Body.Statements, [&](const Statement &S) {
+      if (S.Kind == StatementKind::Gap && S.Address == Before)
+        return CallBoundary && S.Block == Body.BeforeCall.Block;
       return S.Kind == StatementKind::Return ||
              S.Kind == StatementKind::TailCall ||
              S.Kind == StatementKind::RunsInto ||
