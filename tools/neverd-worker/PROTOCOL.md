@@ -1,5 +1,21 @@
 # NeverD worker protocol 1.1
 
+The read-only `file_bytes` operation takes a hexadecimal `file_offset` and byte
+`size`. It reads the original input and returns hex `data`, `requested_size`,
+`bytes_read`, `file_size`, `eof` and `next_file_offset`. A window may end
+partway at EOF. An offset past EOF or a changed backing file returns an error.
+`binary_layout` takes `view`. The `headers` view returns the native header
+object. `sections`, `segments`, `exports` and `relocations` return the
+standard filtered page of SDK records, preserving file and virtual coordinates.
+
+Agent clients use the capability `analysis_tools_open` to open a native
+read-only tool session. Its payload takes `path`, `sha256` and, for an
+already open workbench, the optional local `attachment` descriptor. Its
+result lists the tool definitions. `analysis_tool_call` takes `name` and
+`arguments`. `analysis_tool_resource` reads a published `uri`. They use
+the same binary queries, result paging and revision checks as the MCP
+adapter. Normal worker framing, request IDs and cancellation apply.
+
 `neverd-worker` is a local child process, owns a native C ABI Session and an
 independent optional web session, and has no Qt
 or LLVM linkage of its own. The GUI must launch the bundled worker by explicit
@@ -1347,6 +1363,17 @@ starts. Renamed identifiers move `end_byte` as they move region spans. Clients
 may fold the prelude to one line; it is never a library region.
 
 ## CFG viewport contract
+
+Native `cfg`, `cfg_summary`, `cfg_viewport`, source and Low/Med/High IR
+pages may include `control_flow`. Its `status` describes only the coverage
+of the original LowIR graph. A `partial` graph can still be a complete
+page. The `unresolved_terminator_count` counts distinct indirect branches
+without proved targets, including those with no published edge. When nonzero,
+`first_unresolved_terminator` gives the address, kind and reason. An
+incomplete lift or an analysis-only graph also marks coverage partial.
+Known tail calls are already calls in LowIR. Missing coverage on older
+engines or other representations is unknown. It does not certify a source
+view's recovered expressions.
 
 `cfg_summary` returns `{address,layout_revision,bounds:{x,y,width,height},
 node_count,edge_count,resolved_edge_count,unresolved_edge_count,node_limit:256,

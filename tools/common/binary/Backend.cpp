@@ -1,4 +1,4 @@
-//===- Backend.cpp - Where the MCP server's queries run -------------------===//
+//===- Backend.cpp - Where binary analysis queries run -------------------===//
 //
 // NeverD Decompiler
 //
@@ -35,7 +35,7 @@
 #include <unistd.h>
 #endif
 
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 namespace {
 constexpr std::size_t MaxFrame = transport::MaxJsonBytes;
 
@@ -85,7 +85,7 @@ struct AttachBackend::Channel {
   int Socket = -1;
 #endif
   std::chrono::seconds Timeout{
-      ::neverd::limits::mcp::kDefaultAttachTimeoutSeconds};
+      ::neverd::limits::binary_tools::kDefaultAttachTimeoutSeconds};
   std::mutex Lock;
   std::condition_variable Arrived;
   std::deque<std::variant<Json, std::string>> Messages;
@@ -185,7 +185,8 @@ struct AttachBackend::Channel {
         if (Type == "heartbeat" || Type == "progress" || Type == "revision")
           continue;
         std::lock_guard Guard(Lock);
-        if (Messages.size() >= ::neverd::limits::mcp::kBackendMaxQueued)
+        if (Messages.size() >=
+            ::neverd::limits::binary_tools::kBackendMaxQueued)
           throw std::runtime_error("NeverD session sent more than was asked");
         Messages.emplace_back(std::move(Message));
         Arrived.notify_all();
@@ -353,4 +354,4 @@ Json AttachBackend::query(const std::string &Operation, const Json &Payload,
   }
 }
 
-} // namespace neverd::binmcp
+} // namespace neverd::binary_tools

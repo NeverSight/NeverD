@@ -1,4 +1,4 @@
-//===- Backend.h - Where the MCP server's queries run -----------*- C++ -*-===//
+//===- Backend.h - Where binary analysis queries run -----------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -27,7 +27,7 @@ namespace neverd::worker {
 class Engine;
 }
 
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 using transport::Json;
 
 class Backend {
@@ -51,10 +51,12 @@ public:
 
 /// An engine of this process with one input open read-only.
 class EngineBackend final : public Backend {
-  std::unique_ptr<worker::Engine> Engine;
+  std::unique_ptr<worker::Engine> OwnedEngine;
+  worker::Engine *Engine;
 
 public:
   explicit EngineBackend(const std::filesystem::path &Input);
+  explicit EngineBackend(worker::Engine &Session);
   ~EngineBackend() override;
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
@@ -76,7 +78,7 @@ public:
   explicit AttachBackend(
       const std::filesystem::path &Credentials,
       std::chrono::seconds Timeout = std::chrono::seconds(
-          ::neverd::limits::mcp::kBackendAttachBackendSeconds));
+          ::neverd::limits::binary_tools::kBackendAttachBackendSeconds));
   ~AttachBackend() override;
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
@@ -89,4 +91,4 @@ std::string encodeFrame(const Json &Message);
 /// The size a frame header announces; throws for zero or more than 8 MiB.
 std::uint32_t frameLength(const unsigned char Header[4]);
 
-} // namespace neverd::binmcp
+} // namespace neverd::binary_tools

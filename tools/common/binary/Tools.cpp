@@ -1,4 +1,4 @@
-//===- Tools.cpp - The MCP server's tools and what they return ------------===//
+//===- Tools.cpp - Shared binary tools and what they return ------------===//
 //
 // NeverD Decompiler
 //
@@ -11,7 +11,7 @@
 
 #include "Tools.h"
 
-#include "../common/reading/Reading.h"
+#include "../reading/Reading.h"
 #include "ResourceLimits.h"
 
 #include <algorithm>
@@ -19,9 +19,11 @@
 #include <map>
 #include <set>
 
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 namespace {
 using Ordered = nlohmann::ordered_json;
+using limits::binary_tools::DefaultOverviewRows;
+using limits::binary_tools::MaxFunctionSize;
 
 //===----------------------------------------------------------------------===//
 // The catalog
@@ -37,7 +39,7 @@ Tool tool(const char *Name, const char *Operation, const char *Description,
           std::vector<std::string> OneOf = {}) {
   // A revision guards the continuation of a page against analysis that
   // publishes a newer one meanwhile.
-  if (Properties.contains("offset"))
+  if (Properties.contains("offset") || Properties.contains("address"))
     Properties["expected_revision"] = {{"type", "string"}};
   Json Schema{{"type", "object"},
               {"properties", std::move(Properties)},
@@ -61,7 +63,7 @@ Tool tool(const char *Name, const char *Operation, const char *Description,
 // by: the "address" format, which validate() checks.
 Json address() {
   return {{"type", "string"},
-          {"maxLength", ::neverd::limits::mcp::kToolsAddressMaxLength},
+          {"maxLength", ::neverd::limits::binary_tools::kToolsAddressMaxLength},
           {"format", "address"}};
 }
 
@@ -70,43 +72,86 @@ Json page(Json Properties = Json::object()) {
   Json Page{
       {"offset", integer(0, 2147483647)},
       {"limit",
-       integer(1, ::neverd::limits::mcp::kToolsPagePageLimitIntegerMaximum)}};
+       integer(
+           1,
+           ::neverd::limits::binary_tools::kToolsPagePageLimitIntegerMaximum)}};
   Page.update(Properties);
   return Page;
 }
 
-const Json Filter{{"type", "string"},
-                  {"maxLength", ::neverd::limits::mcp::kToolsFilterMaxLength}};
+const Json Filter{
+    {"type", "string"},
+    {"maxLength", ::neverd::limits::binary_tools::kToolsFilterMaxLength}};
 // A function or import by name, or by exact hexadecimal address.
-const Json Node{{"type", "string"},
-                {"minLength", 1},
-                {"maxLength", ::neverd::limits::mcp::kToolsNodeMaxLength}};
+const Json Node{
+    {"type", "string"},
+    {"minLength", 1},
+    {"maxLength", ::neverd::limits::binary_tools::kToolsNodeMaxLength}};
 const Json Flag{{"type", "boolean"}};
 const Json CodeFormat{{"type", "string"}, {"enum", {"text", "json"}}};
 
 Json nodes() {
   return {{"type", "array"},
           {"items", Node},
-          {"maxItems", ::neverd::limits::mcp::kToolsNodesMaxItems}};
+          {"maxItems", ::neverd::limits::binary_tools::kToolsNodesMaxItems}};
 }
 
 std::vector<Tool> catalog() {
-  const auto Depth =
-      integer(1, ::neverd::limits::mcp::kToolsCatalogDepthIntegerMaximum);
+  const auto Depth = integer(
+      1, ::neverd::limits::binary_tools::kToolsCatalogDepthIntegerMaximum);
   return {
       tool("project_metadata", "metadata",
            "Read metadata for the explicitly opened NeverD input."),
+      tool("inspect_binary_overview", "binary_overview",
+           "Read one revision's binary identity, entry points, section "
+           "sample, function count and top function/import rows.",
+           {{"limit", integer(1, DefaultOverviewRows)}}),
+      tool("inspect_binary", "binary_layout",
+           "Read the engine's headers, sections, segments, exports or "
+           "relocations. "
+           "Table views support offset, limit and a name filter. Sections "
+           "include "
+           "the virtual address, on-disk offset, sizes and permissions.",
+           page({{"view",
+                  {{"type", "string"},
+                   {"enum",
+                    {"headers", "sections", "segments", "exports",
+                     "relocations"}}}},
+                 {"filter", Filter}}),
+           {"view"}),
+      tool(
+          "read_file_bytes", "file_bytes",
+          "Read original input bytes by 0x-prefixed file offset, including "
+          "headers and unmapped data. Returns hex data and the next file "
+          "offset.",
+          {{"file_offset",
+            {{"type", "string"}, {"maxLength", 18}, {"format", "file-offset"}}},
+           {"size", integer(1, ::neverd::limits::binary_tools::
+                                   kToolsCatalogReadBytesSizeIntegerMaximum)}},
+          {"file_offset"}),
       tool("list_functions", "functions",
-           "Read a bounded function page; preserve revision across pages.",
-           page({{"filter", Filter}})),
+           "Read a function page filtered by name, size or classification. "
+           "Preserve the revision and filters across pages.",
+           page({{"filter", Filter},
+                 {"sort",
+                  {{"type", "string"}, {"enum", {"address", "name", "size"}}}},
+                 {"descending", Flag},
+                 {"min_size", integer(0, MaxFunctionSize)},
+                 {"max_size", integer(0, MaxFunctionSize)},
+                 {"category",
+                  {{"type", "string"},
+                   {"enum", {"regular", "library", "thunk", "exported"}}}}})),
       tool("read_disassembly", "disasm",
            "Read an instruction window at an address (0x... or a name). "
-           "Returns a JSON header followed by assembly. With format=json "
-           "the instructions are in the text field of one JSON object.",
+           "Optionally match a mnemonic or operand text within that window; "
+           "next_address continues to the next window. Use format=json "
+           "for a single JSON object with a text field.",
            {{"address", address()},
             {"format", CodeFormat},
+            {"mnemonic", Filter},
+            {"operand_contains", Filter},
             {"limit",
-             integer(1, ::neverd::limits::mcp::
+             integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
       tool(
@@ -119,7 +164,7 @@ std::vector<Tool> catalog() {
           "format=json the code is in the text field of one JSON object.",
           page({{"limit",
                  integer(
-                     1, ::neverd::limits::mcp::
+                     1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDecompilationLimitIntegerMaximum)},
                 {"address", address()},
                 {"format", CodeFormat},
@@ -134,7 +179,7 @@ std::vector<Tool> catalog() {
       tool("read_bytes", "bytes",
            "Read up to 4096 mapped bytes at a virtual address.",
            {{"address", address()},
-            {"size", integer(1, ::neverd::limits::mcp::
+            {"size", integer(1, ::neverd::limits::binary_tools::
                                     kToolsCatalogReadBytesSizeIntegerMaximum)}},
            {"address"}),
       tool(
@@ -151,9 +196,37 @@ std::vector<Tool> catalog() {
                  {"text_limit",
                   integer(
                       1,
-                      ::neverd::limits::mcp::
+                      ::neverd::limits::binary_tools::
                           kToolsCatalogListStringsTextLimitIntegerMaximum)}})),
       tool("read_cfg", "cfg", "Read the control-flow graph for one function.",
+           {{"address", address()}}, {"address"}),
+      tool("read_cfg_summary", "cfg_summary",
+           "Read a function's basic-block and edge counts without returning "
+           "the entire control-flow graph.",
+           {{"address", address()}}, {"address"}),
+      tool("read_function_type", "function_type",
+           "Read a function's declaration, parameter types and ABI locations.",
+           {{"address", address()}}, {"address"}),
+      tool("read_stack_frame", "stack_frame",
+           "Read a function's stack frame, slots, available types and offsets.",
+           {{"address", address()}}, {"address"}),
+      tool("read_source_variables", "source_variables",
+           "Read named source variables and their storage for one function.",
+           {{"address", address()},
+            {"representation",
+             {{"type", "string"}, {"enum", {"c", "source", "llvmc"}}}}},
+           {"address"}),
+      tool("list_local_types", "local_types",
+           "List named local types and their origins, filtered by name.",
+           {{"filter", Filter}, {"origin", Filter}}),
+      tool("read_local_type", "local_type",
+           "Read a named type from the project, including a record's "
+           "fields, sizes and layout when known. Supply an address to read "
+           "the member bytes from the mapped image.",
+           {{"name", Node}, {"address", address()}}, {"name"}),
+      tool("read_unwind_frame", "unwind_frame",
+           "Read unwind metadata covering the exact address, including the "
+           "frame rules available for that address.",
            {{"address", address()}}, {"address"}),
       tool("list_imports", "imports",
            "Read imported symbols by module; filter matches name or module.",
@@ -175,7 +248,7 @@ std::vector<Tool> catalog() {
             {"shortest_only", Flag},
             {"data_refs", Flag},
             {"max_paths",
-             integer(1, ::neverd::limits::mcp::
+             integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogFindCallPathsMaxPathsIntegerMaximum)}},
            {"from", "to"}),
       tool("list_call_tree", "call_tree",
@@ -201,7 +274,7 @@ std::vector<Tool> catalog() {
            {"limit",
             integer(
                 1,
-                ::neverd::limits::mcp::kToolsCatalogSearchLimitIntegerMaximum)},
+                ::neverd::limits::binary_tools::kToolsCatalogSearchLimitIntegerMaximum)},
            {"case_sensitive", Flag}},
           {"kind", "pattern"}),
   };
@@ -287,9 +360,12 @@ bool fits(const Json &Value, const Json &Rule) {
       Enum != Rule.end() &&
       std::find(Enum->begin(), Enum->end(), Value) == Enum->end())
     return false;
-  if (const auto Format = Rule.find("format");
-      Format != Rule.end() && *Format == "address" && !namesAddress(Text))
-    return false;
+  if (const auto Format = Rule.find("format"); Format != Rule.end()) {
+    if (*Format == "address" && !namesAddress(Text))
+      return false;
+    if (*Format == "file-offset" && !hexAddress(Text))
+      return false;
+  }
   return true;
 }
 
@@ -483,14 +559,15 @@ Json cut(const Json &Text, std::size_t Limit = DefaultStringTextLimit) {
 }
 
 Ordered stringReferences(const Json &Payload, Ordered Out) {
-  return table(Payload, std::move(Out),
-               {"address", "function", "kind", "text", "via"},
-               [](const Json &Item) {
-                 return Ordered::array(
-                     {column(Item, "address"), column(Item, "function"),
-                      column(Item, "kind"), Ordered(cut(member(Item, "text"))),
-                      column(Item, "via")});
-               });
+  return table(
+      Payload, std::move(Out),
+      {"address", "function", "kind", "text", "via", "function_address"},
+      [](const Json &Item) {
+        return Ordered::array(
+            {column(Item, "address"), column(Item, "function"),
+             column(Item, "kind"), Ordered(cut(member(Item, "text"))),
+             column(Item, "via"), column(Item, "function_address")});
+      });
 }
 
 std::string disassembly(const Json &Payload, Ordered Out, bool AsJSON) {
@@ -509,7 +586,7 @@ std::string disassembly(const Json &Payload, Ordered Out, bool AsJSON) {
 }
 
 std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
-                          bool AsJSON) {
+                          bool AsJSON, const reading::TemporaryNames *Numbers) {
   Out["address"] = Ordered(member(Payload, "address"));
   const auto &Dialect = member(Payload, "dialect");
   const auto &Representation = member(Payload, "representation");
@@ -517,7 +594,7 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
   if (Representation == "fast")
     copy(Payload, Out, {"mapping_status", "reason", "left_out"});
-  for (const char *Key : {"prelude_lines", "offset", "total_lines",
+  for (const char *Key : {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
                           "next_offset", "complete", "unread"}) {
     const auto &Value = member(Payload, Key);
     if (!(Value.is_null() || (Value.is_array() && Value.empty()) ||
@@ -531,10 +608,7 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       (Out["representation"] == "c" || Out["representation"] == "llvmc") &&
       !Text.empty()) {
     // The same C in fewer tokens; the legend lists every abbreviation.
-    const auto &Function = member(Payload, "function_text");
-    auto View = reading::readingView(
-        Text, Function.is_string() ? Function.get_ref<const std::string &>()
-                                   : std::string_view());
+    auto View = Numbers ? reading::readingPage(Text, *Numbers) : reading::readingView(Text);
     Text = std::move(View.Text);
     if (!View.Legend.empty())
       Out["legend"] = View.Legend;
@@ -543,7 +617,7 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
 }
 
 Ordered cfg(const Json &Payload, Ordered Out) {
-  copy(Payload, Out, {"name", "entry", "complete"});
+  copy(Payload, Out, {"name", "entry", "complete", "control_flow"});
   Ordered Nodes = Ordered::array(), Edges = Ordered::array();
   if (const auto &All = member(Payload, "nodes"); All.is_array())
     for (const auto &Node : All) {
@@ -735,15 +809,15 @@ const std::vector<Tool> &workbenchTools() {
 
 void validate(const Json &Arguments, const Json &Schema) {
   if (!Arguments.is_object())
-    throw RpcError{-32602, "arguments must be an object"};
+    throw QueryError{-32602, "arguments must be an object"};
   const auto &Properties = Schema.at("properties");
   for (const auto &Item : Arguments.items())
     if (!Properties.contains(Item.key()))
-      throw RpcError{-32602, "Unknown tool argument: " + Item.key()};
+      throw QueryError{-32602, "Unknown tool argument: " + Item.key()};
   if (const auto Required = Schema.find("required"); Required != Schema.end())
     for (const auto &Name : *Required)
       if (!Arguments.contains(Name.get_ref<const std::string &>()))
-        throw RpcError{-32602, "Missing required tool argument: " +
+        throw QueryError{-32602, "Missing required tool argument: " +
                                    Name.get<std::string>()};
   if (const auto Alts = Schema.find("oneOf"); Alts != Schema.end()) {
     size_t Present = 0;
@@ -757,11 +831,11 @@ void validate(const Json &Arguments, const Json &Schema) {
       Names += Name;
     }
     if (Present != 1)
-      throw RpcError{-32602, "Give exactly one tool argument from: " + Names};
+      throw QueryError{-32602, "Give exactly one tool argument from: " + Names};
   }
   for (const auto &Item : Arguments.items())
     if (!fits(Item.value(), Properties.at(Item.key())))
-      throw RpcError{-32602, "Invalid argument: " + Item.key()};
+      throw QueryError{-32602, "Invalid argument: " + Item.key()};
 }
 
 bool hexAddress(std::string_view Text) {
@@ -775,7 +849,8 @@ bool hexAddress(std::string_view Text) {
 
 std::pair<std::string, bool> compactResult(const std::string &Operation,
                                            const Json &Arguments,
-                                           const Json &Response) {
+                                           const Json &Response,
+                                           const reading::TemporaryNames *Numbers) {
   if (!Response.is_object())
     return {Response.dump(-1, ' ', false, Json::error_handler_t::replace),
             true};
@@ -816,7 +891,7 @@ std::pair<std::string, bool> compactResult(const std::string &Operation,
   if (Operation == "decompile")
     return {decompilation(Payload, std::move(Out),
                           truthy(member(Arguments, "exact")),
-                          member(Arguments, "format") == "json"),
+                          member(Arguments, "format") == "json", Numbers),
             false};
   if (Operation == "call_paths")
     return {callPaths(Payload, std::move(Out)), false};
@@ -836,4 +911,4 @@ std::pair<std::string, bool> compactResult(const std::string &Operation,
   return {encode(Out), false};
 }
 
-} // namespace neverd::binmcp
+} // namespace neverd::binary_tools

@@ -12,7 +12,6 @@
 #include "../../common/reading/Reading.h"
 #include "Testing.h"
 
-using namespace neverd::binmcp;
 using neverd::binmcp::test::require;
 using neverd::reading::readingView;
 

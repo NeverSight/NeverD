@@ -146,9 +146,8 @@ std::set<std::string, std::less<>> identifierSet(std::string_view Text) {
 
 /// \p Code with each whole identifier in \p Names replaced; \p Changed set
 /// when one was.
-std::string replaceIdentifiers(
-    std::string_view Code,
-    const std::map<std::string_view, std::string_view, std::less<>> &Names,
+template <typename NameMap>
+std::string replaceIdentifiers(std::string_view Code, const NameMap &Names,
     bool *Changed = nullptr) {
   std::string Out;
   Out.reserve(Code.size());
@@ -388,12 +387,6 @@ struct Access {
   std::uint64_t Address;
 };
 
-struct ByteArray {
-  std::uint64_t Pad;
-  std::uint64_t Size;
-};
-using ByteArrays = std::map<std::uint64_t, ByteArray>;
-
 class Scanner {
   std::string_view Code;
   std::size_t I;
@@ -611,27 +604,60 @@ bool temporaryName(std::string_view Name) {
          Digits(Name.substr(Separator + 1));
 }
 
+} // namespace
+
+std::optional<std::size_t> bodyOffset(std::string_view Function) {
+  // Only recognize the engine's own C prologue. Keep initializers, local
+  // comments and unfamiliar constructs at the destination of the shortcut.
+  constexpr std::string_view Entry = "/* neverd.entry:";
+  auto Pos = Function.find(Entry);
+  if (Pos == std::string_view::npos || (Pos && Function[Pos - 1] != '\n'))
+    return std::nullopt;
+  const auto Open = Function.find(") {\n", Pos);
+  if (Open == std::string_view::npos)
+    return std::nullopt;
+  const auto First = Open + 4;
+  Pos = First;
+  if (const auto Frame = frameAt(Function, First - 1))
+    Pos = Frame->End;
+  while (Pos < Function.size()) {
+    auto End = Function.find('\n', Pos);
+    auto Line = Function.substr(Pos, End - Pos);
+    if (!Line.empty() && !declaration(Line)) {
+      if (Pos == First || Line == "}")
+        return std::nullopt;
+      const auto Prefix = Function.substr(0, Pos);
+      return std::count(Prefix.begin(), Prefix.end(), '\n');
+    }
+    if (End == std::string_view::npos)
+      break;
+    Pos = End + 1;
+  }
+  return std::nullopt;
+}
+
 /// The temporaries of \p Function numbered tN in the order it first uses
 /// them, past every tN name it uses already.
-std::map<std::string, std::string, std::less<>>
-temporaryNumbers(std::string_view Function) {
+TemporaryNames numberTemporaries(std::string_view Function) {
   const auto Taken = identifierSet(Function);
-  std::map<std::string, std::string, std::less<>> Numbers;
+  TemporaryNames Numbers;
   unsigned Next = 1;
   visitCode(Function, [&](std::size_t, std::string_view Code) {
+    collectByteArrays(Code, Numbers.Arrays);
     identifiers(Code, [&](std::size_t, std::string_view Name) {
-      if (!temporaryName(Name) || Numbers.count(Name))
+      if (!temporaryName(Name) || Numbers.Names.count(Name))
         return;
       std::string Short;
       do
         Short = "t" + std::to_string(Next++);
       while (Taken.count(Short));
-      Numbers.emplace(std::string(Name), std::move(Short));
+      Numbers.Names.emplace(std::string(Name), std::move(Short));
     });
   });
   return Numbers;
 }
 
+namespace {
 constexpr std::string_view X87Export = "neverd_x87_export_context((uint64_t)(";
 constexpr std::string_view X87Refresh =
     "neverd_x87_refresh_context((uint64_t)(";
@@ -749,6 +775,16 @@ std::optional<std::string> compactX87Calls(std::string_view Source) {
 }
 
 ReadingView readingView(std::string_view Text, std::string_view Function) {
+  auto Numbers = numberTemporaries(Function);
+  if (Function.empty())
+    visitCode(Text, [&](std::size_t, std::string_view Code) {
+      collectByteArrays(Code, Numbers.Arrays);
+    });
+  return readingPage(Text, Numbers);
+}
+
+ReadingView readingPage(std::string_view Text, const TemporaryNames &Numbers) {
+  const auto &Arrays = Numbers.Arrays;
   const auto Taken = identifierSet(Text);
   std::map<std::string_view, std::string_view, std::less<>> Short;
   for (const auto &Type : TypeNames)
@@ -771,13 +807,6 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   const bool SlotNamesFree =
       std::none_of(Taken.begin(), Taken.end(),
                    [](const std::string &Name) { return hexNamed(Name, "s"); });
-
-  ByteArrays Arrays;
-  if (Text.find("_bytes[") != Text.npos)
-    visitCode(Function.empty() ? Text : Function,
-              [&](std::size_t, std::string_view Code) {
-                collectByteArrays(Code, Arrays);
-              });
 
   // Each address used in a byte-array global, with the types it is read
   // and written as, in order of first use, and how often.
@@ -829,12 +858,6 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
     return Out;
   });
 
-  // Numbered across the whole function, or not at all.
-  const auto Numbers = temporaryNumbers(Function);
-  std::map<std::string_view, std::string_view, std::less<>> Temporaries;
-  for (const auto &[Long, Number] : Numbers)
-    Temporaries.emplace(Long, Number);
-
   bool FoldedX87 = false;
   View = mergeDeclarations(foldFrames(View));
   bool UsedTypes = false, UsedFrame = false, UsedSlots = false,
@@ -850,7 +873,7 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
     // and the accesses just made bare.
     if (FrameNamesFree && SlotNamesFree)
       Bare = shortSlotNames(Bare, &UsedSlots);
-    Bare = replaceIdentifiers(Bare, Temporaries, &UsedTemporaries);
+    Bare = replaceIdentifiers(Bare, Numbers.Names, &UsedTemporaries);
     if (auto Folded = foldX87Transport(Bare)) {
       Bare = std::move(*Folded);
       FoldedX87 = true;

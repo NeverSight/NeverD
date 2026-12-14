@@ -38,7 +38,28 @@ calls find that work done. The engine library must be the one the executable
 was built with. `--worker`, which named the worker an earlier Python adapter
 started, is refused.
 
-Tools: `project_metadata`, `list_functions`, `read_disassembly`,
+`read_file_bytes` reads a window of the original input using a 0x-prefixed
+`file_offset` and a `size` of up to 4096 bytes. Use `next_file_offset` to
+continue until `eof`. `read_bytes` takes a mapped virtual address.
+`inspect_binary` exposes the loader's structured `headers` and paged `sections`,
+`segments`, `exports` and `relocations` views. The `file_off` and `file_sz`
+fields in section records describe the on-disk range.
+
+`inspect_binary_overview` combines image metadata, section samples, the
+function count and a sample of functions and imports. `list_functions` can
+filter by size and category and sort by address, name or size.
+`read_disassembly` can filter its instruction window by mnemonic and operand
+text, keeping the window's continuation address.
+
+`read_cfg_summary` returns counts without the full graph. Use
+`read_function_type` for the signature and ABI parameter locations,
+`read_stack_frame` for available stack slots, `read_source_variables` for
+source variable associations and `read_unwind_frame` for unwind metadata.
+`list_local_types` searches type names. `read_local_type` returns a type's
+layout and, with an address, the mapped bytes of each available record member.
+Bit fields include their backing bytes and bit geometry.
+
+Other tools: `project_metadata`, `list_functions`, `read_disassembly`,
 `read_decompilation`, `read_bytes`, `list_xrefs`, `list_strings`, `read_cfg`,
 `list_imports`, `find_string_references` (instructions and data slots referring
 to matching strings), `find_call_paths` (call
@@ -52,9 +73,15 @@ function, and an immediate its instruction). `list_strings` and `list_imports` t
 with an ellipsis. In reference results, `candidate_offset` identifies an aligned
 field in a run of pointers to known strings or function entries. Loader-backed
 pointers retain kind `offset`. These candidates are used for navigation.
-Wherever a tool takes an `address`, a name the workbench
+String-reference rows report the use site in `address` and retain the owning\n`function_address` when available. Wherever a tool takes an `address`, a name the workbench
 shows, an import's name or a label also works; it is resolved first.
 `list_call_tree` takes its root in either `address` or `function`.
+When available, `control_flow` in native `read_cfg`, `read_cfg_summary`
+and `read_decompilation` describes LowIR graph coverage independently of
+the page cursor. A partial graph can have zero dangling edges. Inspect
+`first_unresolved_terminator.address` in that object for the first indirect
+branch without proved targets. An absent field means coverage is unknown.
+
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless
@@ -81,6 +108,17 @@ facts from other functions.
 programmatic readers. The returned text parses as one JSON object containing
 the page metadata and a `text` string, including its original line breaks.
 The default format keeps the JSON header and code on separate lines.
+
+The compact C view reuses one function's temporary numbering across pages.
+The project, revision, function, representation and source options must match.
+Changing the page offset or limit preserves the numbering. A session without
+a stable project and revision recomputes the mapping. Exact output bypasses it.
+
+A compact C page may include `body_offset` when the generated stack frame
+and uninitialized declarations extend into later pages. Pass it as `offset`
+with the returned revision to view the body. It is an optional original
+line coordinate. Initializers stay visible, and `next_offset` still visits
+every original page.
 
 Tool results are shaped for a model's context. They omit the worker's transport
 envelope and the presentation data the workbench maps code with (line anchors,

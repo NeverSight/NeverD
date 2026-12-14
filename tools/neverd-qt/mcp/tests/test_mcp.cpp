@@ -80,10 +80,11 @@ private slots:
     const auto response = readFrame(socket);
     QCOMPARE(response.value("request_id").toString(), "caller-id");
     QCOMPARE(response.value("revision").toString(), "71");
-    // Every read an MCP tool makes reaches the session, as through a server
-    // with its own worker.
-    for (const char *operation : {"resolve", "imports", "string_references",
-                                  "call_paths", "call_tree", "search"}) {
+    // The attached binary queries reach this same session.
+    for (const char *operation :
+         {"resolve", "imports", "string_references", "call_paths", "call_tree",
+          "search", "cfg_summary", "function_type", "stack_frame",
+          "source_variables", "local_types", "local_type", "unwind_frame"}) {
       const QString name = QString::fromLatin1(operation);
       sendFrame(socket, {{"protocol_major", 1},
                          {"request_id", name},

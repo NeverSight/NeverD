@@ -1,4 +1,4 @@
-//===- Tools.h - The MCP server's tools and what they return ----*- C++ -*-===//
+//===- Tools.h - Shared binary tools and what they return ----*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "../reading/Reading.h"
 #include "ResourceLimits.h"
 #include "common/transport/Json.h"
 
@@ -26,11 +27,11 @@
 #include <utility>
 #include <vector>
 
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 using transport::Json;
 
-/// A JSON-RPC error a client reads.
-struct RpcError {
+/// An invalid or unavailable query.
+struct QueryError {
   int Code;
   std::string Message;
 };
@@ -58,11 +59,11 @@ const std::vector<Tool> &workbenchTools();
 /// The lines a decompilation page holds at most, as the worker bounds it,
 /// and the pages read for one function's whole text.
 inline constexpr unsigned MaxDecompilationLines =
-    ::neverd::limits::mcp::kMaxDecompilationLines;
+    ::neverd::limits::binary_tools::kMaxDecompilationLines;
 inline constexpr unsigned MaxDecompilationPages =
-    ::neverd::limits::mcp::kMaxDecompilationPages;
+    ::neverd::limits::binary_tools::kMaxDecompilationPages;
 
-/// Throws RpcError -32602 unless \p Arguments is an object that fits the
+/// Throws QueryError -32602 unless \p Arguments is an object that fits the
 /// tool's input schema.
 void validate(const Json &Arguments, const Json &Schema);
 
@@ -77,16 +78,16 @@ bool hexAddress(std::string_view Text);
 
 /// The text an agent reads for one worker response, and whether it reports
 /// an error.  \p Arguments are the tool's, for the shape they ask for.
-std::pair<std::string, bool> compactResult(const std::string &Operation,
-                                           const Json &Arguments,
-                                           const Json &Response);
+std::pair<std::string, bool>
+compactResult(const std::string &Operation, const Json &Arguments,
+              const Json &Response, const reading::TemporaryNames *Numbers = nullptr);
 
-} // namespace neverd::binmcp
+} // namespace neverd::binary_tools
 
 // Preserve interface spellings; resource values are defined by Limits.h.
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 inline constexpr unsigned DefaultStringTextLimit =
-    ::neverd::limits::mcp::kToolsDefaultStringTextLimit;
+    ::neverd::limits::binary_tools::kToolsDefaultStringTextLimit;
 inline constexpr unsigned DefaultSearchLimit =
-    ::neverd::limits::mcp::kToolsDefaultSearchLimit;
-} // namespace neverd::binmcp
+    ::neverd::limits::binary_tools::kToolsDefaultSearchLimit;
+} // namespace neverd::binary_tools

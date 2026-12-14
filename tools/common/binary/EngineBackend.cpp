@@ -5,17 +5,17 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The worker's engine, run in the MCP server's own process: one binary, and
+/// The worker's engine, run in a query host process: one binary, and
 /// no process boundary or framing between a query and its answer.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "Backend.h"
-#include "Engine.h"
+#include "neverd-worker/Engine.h"
 
 #include <stdexcept>
 
-namespace neverd::binmcp {
+namespace neverd::binary_tools {
 namespace {
 std::string utf8(const std::filesystem::path &Path) {
   const auto Text = Path.u8string();
@@ -23,8 +23,11 @@ std::string utf8(const std::filesystem::path &Path) {
 }
 } // namespace
 
+EngineBackend::EngineBackend(worker::Engine &Session) : Engine(&Session) {}
+
 EngineBackend::EngineBackend(const std::filesystem::path &Input)
-    : Engine(std::make_unique<worker::Engine>()) {
+    : OwnedEngine(std::make_unique<worker::Engine>()),
+      Engine(OwnedEngine.get()) {
   std::error_code Error;
   if (!std::filesystem::is_regular_file(Input, Error))
     throw std::runtime_error("--file must name an existing local input file");
@@ -91,4 +94,4 @@ bool EngineBackend::idleStep() {
   }
 }
 
-} // namespace neverd::binmcp
+} // namespace neverd::binary_tools

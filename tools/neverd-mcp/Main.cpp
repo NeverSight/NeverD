@@ -9,7 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "Backend.h"
+#include "common/binary/Backend.h"
 #include "ResourceLimits.h"
 #include "Server.h"
 #include "StdioTransport.h"
@@ -38,6 +38,7 @@
 
 namespace {
 using namespace neverd::binmcp;
+using namespace neverd::binary_tools;
 
 constexpr const char *Usage =
     "Usage: neverd-mcp [--stdio] (--file INPUT | --attach CREDENTIAL_FILE)\n"

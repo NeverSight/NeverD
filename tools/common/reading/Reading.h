@@ -38,17 +38,38 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace neverd::reading {
 
+struct ByteArray {
+  std::uint64_t Pad;
+  std::uint64_t Size;
+};
+using ByteArrays = std::map<std::uint64_t, ByteArray>;
+
+struct TemporaryNames {
+  std::map<std::string, std::string, std::less<>> Names;
+  ByteArrays Arrays;
+};
+
 struct ReadingView {
   std::string Text;
   /// What the view abbreviates; empty when the view is the text itself.
   std::string Legend;
 };
+
+/// Stable per-function numbering. A page uses only its own text and this map.
+TemporaryNames numberTemporaries(std::string_view Function);
+/// Original zero-based line after the generated frame and plain declarations.
+/// A navigation hint only. It never changes page content or completeness.
+std::optional<std::size_t> bodyOffset(std::string_view Function);
+ReadingView readingPage(std::string_view Text, const TemporaryNames &Numbers);
 
 /// The view of \p Text, a page of \p Function, the whole function's text,
 /// when that is given.
