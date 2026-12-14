@@ -745,4 +745,50 @@ extern "C" __declspec(dllexport) long drive(Box *box, int n) {
   }
 }
 
+TEST_F(COFFFunctionListingTest, ADecoratedImportKeepsEveryCallDeclarable) {
+  // remote(int, long long, short), imported by its Microsoft C++ name. With
+  // a PDB the image keeps the import thunk, whose forwarding call passes
+  // none of its own arguments: the routine is declared as without the name,
+  // which every call the unit writes then fits.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the x64 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("decorated-import.cpp");
+  std::ofstream(Source) << R"(
+__declspec(dllimport) int remote(int a, long long b, short c);
+extern "C" __declspec(dllexport) long long drive(int n, long long m) {
+  return remote(n, m, (short)n) + m;
+}
+)";
+  const fs::path Def = tmpFile("remote.def"), Lib = tmpFile("remote.lib"),
+                 Object = tmpFile("decorated-import.obj"),
+                 DLL = tmpFile("decorated-import.dll"),
+                 C = tmpFile("decorated-import.c");
+  std::ofstream(Def) << "LIBRARY remote.dll\nEXPORTS\n?remote@@YAHH_JF@Z\n";
+  const auto Imported =
+      exec("lld-link", {"/lib", "/machine:x64", "/def:" + Def.string(),
+                        "/out:" + Lib.string()});
+  ASSERT_TRUE(Imported.ok()) << Imported.err;
+  const auto Compiled = exec(
+      NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-g", "-gcodeview",
+                          "-O1", "-c", Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Linked =
+      exec("lld-link",
+           {"/dll", "/noentry", "/nodefaultlib", "/machine:x64", "/debug",
+            "/out:" + DLL.string(), Object.string(), Lib.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  const auto Decompiled =
+      exec(ndBin(), {"decompile", "-o", C.string(), DLL.string()});
+  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+  std::ifstream Input(C);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  ASSERT_NE(Text.find("__imp__remote__YAHH_JF_Z("), std::string::npos) << Text;
+  const auto Checked =
+      exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc",
+                               "-fsyntax-only", "-w", "-x", "c", C.string()});
+  EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
+}
+
 } // namespace

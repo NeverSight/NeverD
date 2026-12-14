@@ -34,6 +34,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVEVectorState.h"
+#include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -3133,6 +3134,16 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
 
 void HighCWriter::noteDebugExtern(const std::string &Name,
                                   const FunctionSym &FS, const HighExpr &Call) {
+  // A call binds a routine known by its Microsoft C++ decorated name with
+  // the arguments it finds, not with the prototype the name states, which
+  // call binding does not read: a call of another number of them keeps the
+  // routine declared without that prototype, as an import thunk's
+  // forwarding call is.
+  if (FS.PrototypeLibrary == DecoratedNamePrototypeLibrary &&
+      Call.Operands.size() != FS.Params.size()) {
+    ConflictingDebugExternSigs.insert(Name);
+    return;
+  }
   // A prototype in signature order would not take a call's arguments, which
   // come in the convention's order; the callee is declared without it.
   if (!positionalDebugSignature(FS, &Call)) {
