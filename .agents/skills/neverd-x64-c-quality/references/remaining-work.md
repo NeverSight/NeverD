@@ -1,5 +1,18 @@
 # Remaining x64 C-quality work
 
+## Windows register evidence (2026-12-13)
+
+In the 384-image Windows sweep against `7e76f8645e`, 444 x64 LLVM C
+flag seeds were overwritten before every read. Check a full typed store,
+its position after the seed and dominance over every load. A partial
+store, an alias escape or an earlier load still requires the input.
+The replacement passed all 256 input bytes at each site. Among the 472
+remaining x64 diagnostics, 156 are direct register jumps whose targets
+are incoming RAX. Preserve the unknown target without call-site evidence.
+The Windows SEH state file records the other architectures and totals.
+
+## Other source inputs
+
 HighC now retains an available low byte or word across a scalar copy when the
 upper register bits are missing. Reads of wider slices still require the
 corresponding bytes. An indirect call with an unresolved target and prototype

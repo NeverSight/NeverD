@@ -3,6 +3,38 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows source reachability (2026-12-13)
+
+With the same 384 Windows images as `7e76f8645e`, the two optimized C views
+had 5,470 occurrences of `no recovered`. The count at `1781c83921` is 3,086
+(775 HighC and 2,311 LLVM C). Both optimization modes retain every definition.
+All 48 ARM32 images have identical outputs in the four comparisons. The
+separate 88-function projection checks preserve the 48 required guards.
+
+* `01e36b1771` removed 444 seed reads in x64 LLVM C. The original byte
+  load and test determine the zero flag before the conditional branch.
+* `6581a170b7` accounts for 126 ARM64 return reads. A complete leaf
+  without an X0 definition can still have a caller that observes X0.
+* `1118117d5f` binds 1,044 inherited register reads and 206 filter
+  frame arguments. Use the protected range's proven X29 in the emulated
+  frame. When X29 is absent or holds the caller's register, an uncalled
+  standalone finally may take one proven saved GPR explicitly in source.
+  The parent supplies that GPR's stack address. Keep ordinary calls and
+  native signatures intact.
+* `b4ea3f9916` reads 520 Win32 entry EBP uses through the saved word.
+  Do not extend that inference to partial registers or post-call inputs.
+* `1647283551` recovers 24 normal x86 finally observations where all
+  returns agree on the EAX literal. `1781c83921` removes 20 more guards
+  after proven terminal calls. Enter each except body independently and
+  retain addressed joins. A finally needs its own exit edges.
+
+The remaining counts are 2,241 x86, 472 x64, 325 ARM64 and 48 ARM32.
+Two ARM64 occurrences describe missing bodies or symbols. A conditional
+CFG route, a disconnected handler, or an earlier guarded observation
+cannot establish runtime reachability on its own. Keep the failures until
+the original input, a complete path proof, or a concrete counterexample
+is available. This series changes source projection only.
+
 ## Windows ARM64 callback and unwind arguments (2026-12-13)
 
 Against `c65c28b967`, the 66 omitted LLVM C bodies in the 384-image
