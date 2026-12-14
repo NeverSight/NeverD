@@ -538,6 +538,8 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
     ASSERT_TRUE(Y.Refusal.empty()) << Y.Refusal;
     ASSERT_EQ(X.Instructions.size(), 3u);
     ASSERT_EQ(Y.Instructions.size(), X.Instructions.size());
+    EXPECT_EQ(X.Floating, Y.Floating);
+    EXPECT_EQ(X.UsesUnfollowed, Y.UsesUnfollowed);
     EXPECT_EQ(X.Instructions[1].Template != 0, !Fixed);
     for (size_t I = 0; I < X.Instructions.size(); ++I) {
       const auto &Insn = X.Instructions[I];
@@ -547,6 +549,21 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
         EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
     }
   };
+  // A real NOP may be followed by different bytes at either occurrence.
+  Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // SETNE reads flags and writes only the low byte. IMUL has a wide product.
+  Compare(Arch::X64, false, {0x0f, 0x95, 0xc0, 0x0f, 0x95, 0xc0, 0xc3, 0xcc});
+  Compare(Arch::X64, false,
+          {0x48, 0x0f, 0xaf, 0xc1, 0x48, 0x0f, 0xaf, 0xc1, 0xc3});
+  // Scalar vector loads fill the upper lanes. Bind each signed displacement
+  // and, for the second pair, the address following that particular load.
+  Compare(Arch::X64, false,
+          {0xf3, 0x0f, 0x10, 0x41, 4, 0xf3, 0x0f, 0x10, 0x41, 0xf0, 0xc3});
+  Compare(Arch::X64, false,
+          {0xf2, 0x0f, 0x10, 5, 4, 0, 0, 0, 0xf2, 0x0f, 0x10, 5, 0xf0, 0xff,
+           0xff, 0xff, 0xc3});
+  Compare(Arch::X86, false,
+          {0x0f, 0x10, 0x49, 4, 0x0f, 0x10, 0x49, 0xf0, 0xc3});
   // An integer shift with its complete flag computation.
   Compare(Arch::X64, false, {0x48, 0xc1, 0xe8, 8, 0x48, 0xc1, 0xe8, 8, 0xc3});
   // A positive displacement followed by a negative one with a different PC.

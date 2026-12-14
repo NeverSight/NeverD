@@ -33,7 +33,7 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 /// can still grow to the full instruction limit.
 inline constexpr size_t kRetainedWalkChunks = 1;
 
-/// One table of short integer lifts per reading. The 32-bit decoder uses
+/// One table of short x86 lifts per reading. The 32-bit decoder uses
 /// a smaller table. Adjacent slots let recurring forms with the same
 /// index share the bucket even when their full encodings differ.
 inline constexpr unsigned kX86TemplateIndexBits = 9;

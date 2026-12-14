@@ -45,7 +45,7 @@ constexpr bool hasSingleAddress(uint8_t Opcode) {
 
 /// One reading uses one decoder configuration and one immutable image.
 /// Its workers share immutable lifts. Each walk binds its own targets.
-/// Only successful integer fallthroughs enter the scalar table. A plain
+/// Only successful fallthroughs without per-site state enter the table. A plain
 /// entry matches all bytes and excludes instruction-pointer operands.
 /// A single memory access can match through the ModRM and SIB and
 /// rebind its displacement and next PC. Neither form uses the x87 stack.
@@ -254,11 +254,14 @@ public:
     static constexpr auto Widths = [] {
       std::array<uint8_t, 256> Table{};
       for (unsigned Op = 0; Op < Table.size(); ++Op) {
-        if ((Op & 0xf0) == 0x50)
+        if ((Op & 0xf0) == 0x50 || Op == 0x90)
           Table[Op] = 1;
         else if ((Op & 0xf8) == 0xb8 || Op == 0x81 || Op == 0xc7 ||
                  Op == 0x68 || Op == 0xa9 || (Op < 0x40 && (Op & 7) == 5))
           Table[Op] = 5;
+        // Distinguish the opcode and register of common prefixed moves.
+        else if (Op == 0xf2 || Op == 0xf3 || Op == 0x66)
+          Table[Op] = 4;
         else if (x86detail::hasSingleAddress(Op))
           Table[Op] = Address;
         else if (Op == 0x83 || Op == 0x0f || Op == 0xc1 || Op == 0x69)
@@ -304,7 +307,25 @@ public:
     if (DI.Size > sizeof(Word) || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps)
       return;
+    bool SSEMoveForm = false;
     switch (DI.Id) {
+    case X86_INS_NOP:
+    case X86_INS_SETA:
+    case X86_INS_SETAE:
+    case X86_INS_SETB:
+    case X86_INS_SETBE:
+    case X86_INS_SETE:
+    case X86_INS_SETG:
+    case X86_INS_SETGE:
+    case X86_INS_SETL:
+    case X86_INS_SETLE:
+    case X86_INS_SETNE:
+    case X86_INS_SETNO:
+    case X86_INS_SETNP:
+    case X86_INS_SETNS:
+    case X86_INS_SETO:
+    case X86_INS_SETP:
+    case X86_INS_SETS:
     case X86_INS_MOV:
     case X86_INS_MOVZX:
     case X86_INS_MOVSX:
@@ -330,10 +351,20 @@ public:
     case X86_INS_INC:
     case X86_INS_DEC:
       break;
+    case X86_INS_MOVSS:
+    case X86_INS_MOVSD:
+    case X86_INS_MOVUPS:
+    case X86_INS_MOVUPD:
+      // Only the 0F 10/11 moves. MOVSD can also name a string operation.
+      if (!hasSSEMoveEncoding(Word, Cache->Wide))
+        return;
+      SSEMoveForm = true;
+      break;
     default:
       return;
     }
-    const Displacement Field = displacement(Word, DI, Ops, Cache->Wide);
+    const Displacement Field =
+        displacement(Word, DI, Ops, Cache->Wide, SSEMoveForm);
     const unsigned Matched = DI.Size - Field.Bytes;
     // Starting at six bytes, the same encoding can use a different PC.
     // Only the verified memory form knows how to move such an operand.
@@ -348,8 +379,12 @@ public:
     }
     // A third operand belongs to the walk's arena. All retained inputs
     // must be owned by the copy and no operation may need a second PC.
+    // Only a lane move or a widened integer product may exceed one word.
+    // In particular, do not omit the classification of x87 or wide bitwise
+    // operations that mark the function as using floating point.
     for (const WalkOp &Op : Ops)
-      if (Op.Inputs.More || Op.Addr != DI.Addr || Op.Output.Size > 8)
+      if (Op.Inputs.More || Op.Addr != DI.Addr ||
+          (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !SSEMoveForm))
         return;
     // A one-off immediate can otherwise occupy an immutable slot for
     // the entire read. Wait for a repeated tag before copying the lift.
@@ -383,16 +418,28 @@ public:
   }
 
 private:
+  static bool hasSSEMoveEncoding(uint64_t Word, bool Wide) {
+    const uint8_t Prefix = Word;
+    if (Prefix == 0x66 || Prefix == 0xf2 || Prefix == 0xf3)
+      Word >>= 8;
+    if (Wide && (Word & 0xf0) == 0x40)
+      Word >>= 8;
+    // After the mandatory prefix and optional REX, the direction bit
+    // distinguishes 0F 10 from 0F 11. The full encoding is still checked.
+    return (Word & 0xfeff) == 0x100f;
+  }
+
   // Keep register destinations and comparisons separate from memory
   // updates. The latter can build the address twice, once for each access.
   // Only rebind a trailing displacement with one address addition.
   static Displacement displacement(uint64_t Word, const DecodedInsn &DI,
-                                   llvm::ArrayRef<WalkOp> Ops, bool Wide) {
+                                   llvm::ArrayRef<WalkOp> Ops, bool Wide,
+                                   bool SSEMoveForm) {
     const bool Rex = Wide && (Word & 0xf0) == 0x40;
     const uint8_t Opcode = Word >> (Rex ? 8 : 0);
     const bool Extend =
         Opcode == 0x0f && (DI.Id == X86_INS_MOVZX || DI.Id == X86_INS_MOVSX);
-    if (!x86detail::hasSingleAddress(Opcode) && !Extend)
+    if (!x86detail::hasSingleAddress(Opcode) && !Extend && !SSEMoveForm)
       return {};
     const cs_x86 &X = DI.Raw->detail->x86;
     const uint8_t Bytes = X.encoding.disp_size;
