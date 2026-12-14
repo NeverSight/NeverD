@@ -6212,6 +6212,97 @@ TEST(X86LinuxKernelSource, ConditionalFormatsRequireMatchingCarriers) {
   }
 }
 
+TEST(X86LinuxKernelSource, MixedLoggerPrefixesDoNotConsumeSpareRegisters) {
+  // The module name is a pointer; a line number and an optional status
+  // are unsigned words. Device errors and buffer offsets are signed.
+  const struct {
+    const char *Name;
+    uint8_t Fixed;
+    bool Returns;
+    bool Signed;
+  } Cases[] = {
+      {"acpi_info", 1, false, false},
+      {"acpi_error", 3, false, false},
+      {"acpi_warning", 3, false, false},
+      {"acpi_bios_error", 3, false, false},
+      {"acpi_bios_warning", 3, false, false},
+      {"acpi_exception", 4, false, false},
+      {"xenbus_dev_error", 3, false, true},
+      {"xenbus_dev_fatal", 3, false, true},
+      {"sysfs_emit_at", 3, true, true},
+      {"__request_module", 2, true, false},
+  };
+  for (const auto &Test : Cases) {
+    SCOPED_TRACE(Test.Name);
+    for (Arch A : {Arch::X64, Arch::X86}) {
+      const unsigned Count = Test.Fixed + 1;
+      std::vector<uint8_t> B;
+      if (A == Arch::X64) {
+        // One more register than the format and prefix consume.
+        constexpr uint8_t Mov[] = {0xbf, 0xbe, 0xba, 0xb9, 0xb8, 0xb9};
+        for (unsigned K = 0; K <= Count; ++K) {
+          if (K >= 4)
+            B.push_back(0x41);
+          B.insert(B.end(), {Mov[K], uint8_t(K + 1), 0, 0, 0});
+        }
+        llvm::support::endian::write32le(B.data() + (Test.Fixed - 1) * 5 + 1,
+                                         SiteTable);
+      } else {
+        // Even under regparm(3) a variadic call is entirely stack based.
+        for (unsigned K = Count; K; --K)
+          B.insert(B.end(), {0x68, uint8_t(K), 0, 0, 0});
+        llvm::support::endian::write32le(B.data() + 6, SiteTable);
+      }
+      const size_t Call = B.size();
+      B.insert(B.end(), {0xe8, 0, 0, 0, 0});
+      if (A == Arch::X86)
+        B.insert(B.end(), {0x83, 0xc4, uint8_t(4 * Count)});
+      B.push_back(0xc3);
+      const auto Target = B.size();
+      llvm::support::endian::write32le(B.data() + Call + 1, Target - Call - 5);
+      B.push_back(0xc3);
+      auto I = linkedSiteImage(A, std::move(B), ".rodata", 4);
+      I.Symbols.front().Size = Target;
+      I.addSymbol(Test.Name, Entry + Target, 1, true).Origin =
+          NameOrigin::Stated;
+      I.Segments.back().Flags = SegmentFlags::Readable;
+      I.Segments.back().Data[0] = '%';
+      I.Segments.back().Data[1] = 'u';
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        unsigned Seen = 0;
+        for (const auto &Block : F.Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL) {
+              ++Seen;
+              EXPECT_EQ(Op.Output.Size != 0, Test.Returns) << C.str();
+              if (A == Arch::X64) {
+                EXPECT_TRUE(Op.ExactArguments);
+                EXPECT_EQ(Op.NumInputs, Count + 1) << C.str();
+              }
+            }
+        EXPECT_EQ(Seen, 1u);
+        if (F.CallInfos.empty())
+          return;
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &CI = F.CallInfos.front();
+        EXPECT_EQ(CI.Args.size(), Count) << C.str();
+        EXPECT_EQ(CI.VarArgFixedCount, Test.Fixed);
+        ASSERT_TRUE(CI.SourceCalleeType) << C.str();
+        const auto &Params = CI.SourceCalleeType->ParamTypes;
+        ASSERT_EQ(Params.size(), Test.Fixed);
+        EXPECT_EQ(Params.back()->Kind, NdTypeKind::Ptr);
+        for (unsigned K = Test.Fixed == 2 ? 0 : 1; K + 1 < Test.Fixed; ++K) {
+          EXPECT_EQ(Params[K]->Kind, NdTypeKind::Int);
+          EXPECT_EQ(Params[K]->Size, K ? 4u : 1u);
+          EXPECT_EQ(Params[K]->IsSigned, Test.Signed);
+        }
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, IntegerLoggersKeepResultAndCorrectFormatPosition) {
   const std::pair<const char *, unsigned> Routines[] = {
       {"_printk", 1},        {"_printk_deferred", 1},

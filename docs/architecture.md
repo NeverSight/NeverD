@@ -18096,6 +18096,11 @@ logging, and includes both context arguments before a dynamic device or
 ACPI handle format. The operand before the format can also be a native
 size in snprintf or a 32-bit allocation mask in kasprintf and
 devm_kasprintf. The allocating variants return a string, not a byte count.
+The same fixed types drive operand recovery and C declarations. ACPICA
+diagnostics take a module string and a 32-bit line number, with an extra
+32-bit status for `acpi_exception`; `acpi_info` takes the format first.
+Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
+context pointer. The wait flag in `__request_module` occupies one byte.
 On i386 the variadic prefix is stack-based even for
 a regparm kernel. A full aligned word in a required prefix slot is an
 argument even when the caller pushes an incoming nonvolatile register.

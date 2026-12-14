@@ -71,9 +71,16 @@ struct X86LinuxPatchSites {
   struct Logger {
     uint8_t FixedCount;
     bool ReturnsValue;
-    // Context pointers precede the format except for a size_t capacity
-    // or a gfp_t allocation mask. The latter family returns a string.
-    enum class Prefix : uint8_t { Context, Bounded, Allocating };
+    // The final fixed argument is the format. Earlier arguments are
+    // not necessarily pointers even when their carriers are pointer-sized.
+    enum class Prefix : uint8_t {
+      Context,
+      Bounded,    // buffer, size_t
+      Allocating, // optional context, gfp_t; returns a string
+      ModuleLine, // module, u32 line, optional acpi_status
+      ContextInt, // context, signed error or offset
+      WaitFlag    // bool wait
+    };
     Prefix Form = Prefix::Context;
   };
   llvm::DenseMap<va_t, Logger> Loggers;

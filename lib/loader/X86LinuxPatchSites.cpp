@@ -344,7 +344,16 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
             .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
             .Case("kobject_init_and_add", {4, true})
-            .Cases({"__warn_printk", "vmcoreinfo_append_str", "acpi_os_printf"},
+            .Case("__request_module", {2, true, Logger::Prefix::WaitFlag})
+            .Case("sysfs_emit_at", {3, true, Logger::Prefix::ContextInt})
+            .Cases({"xenbus_dev_error", "xenbus_dev_fatal"},
+                   {3, false, Logger::Prefix::ContextInt})
+            .Cases({"acpi_error", "acpi_warning", "acpi_bios_error",
+                    "acpi_bios_warning"},
+                   {3, false, Logger::Prefix::ModuleLine})
+            .Case("acpi_exception", {4, false, Logger::Prefix::ModuleLine})
+            .Cases({"__warn_printk", "vmcoreinfo_append_str", "acpi_os_printf",
+                    "acpi_info"},
                    {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},
