@@ -470,6 +470,29 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyAfterFrameFill) {
   EXPECT_TRUE(Handler.contains("goto ")) << Handler.str();
 }
 
+// A pushed ECX reserves the local which receives the result of a
+// four-argument import. It must not propagate through two callers.
+TEST(WindowsEHModesCorpus, ImportResultInitializesAWin32Local) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2026/x86/native/gs/o0/windows-seh-tests/"
+      "xframe_eh_exe-msvc-x86-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 240, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    StringRef Text(*Source);
+    for (StringRef Name : {"sub_401B40", "sub_401E40"}) {
+      const std::string Signature = Name.str() + (LLVM ? "() {" : "(void) {");
+      ASSERT_TRUE(Text.contains(Signature)) << Signature;
+    }
+    EXPECT_TRUE(Text.contains("sub_401B40();"));
+    EXPECT_TRUE(Text.contains("return sub_401E40();"));
+    EXPECT_TRUE(Text.contains("VirtualAlloc("));
+    EXPECT_FALSE(Text.contains("sub_401E40((__builtin_trap"));
+  }
+}
+
 // One arm of a finally only reads a narrow view of the incoming argument,
 // then returns the entire X0. The other arm defines its own result.
 TEST(WindowsEHModesCorpus, AArch64FinallyReturnsUnmodifiedX0) {

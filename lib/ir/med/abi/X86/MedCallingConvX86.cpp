@@ -1446,6 +1446,106 @@ bool overwrittenBeforeExposure(const MedFunc &Func, const StackValues &Stack,
   return false;
 }
 
+/// A framed i386 function can push a scratch register to make room for
+/// a local and then initialize it with an import's return value. Only
+/// cross a fixed, callee-cleaned call with a complete set of constant
+/// stack arguments below the local. Match the SSA loads as well as the
+/// declared locations, so no argument can contain a pointer to this slot.
+bool overwrittenByImportResult(const MedFunc &Func, const BinaryImage &Image,
+                               const StackValues &Stack, int64_t Slot,
+                               size_t Push) {
+  constexpr int64_t Word = sizeof(uint32_t);
+  const MedBlock &Entry = Func.Blocks.front();
+  const auto &Ops = Entry.Ops;
+  if (Slot != -2 * Word || Func.SkippedSSA || !Func.CompleteLiftCoverage ||
+      Func.AnalystStackFrame || Func.RegistrationStates ||
+      Func.ExceptionMetadata || Func.EntryKind != StackEntryKind::Call ||
+      !Entry.Preds.empty() || !Entry.ExceptionalPreds.empty() ||
+      !Entry.Phis.empty() || !Entry.ExceptionalSuccs.empty() ||
+      Image.Arch != Arch::X86 || Image.abiFormat() != BinaryFormat::COFF ||
+      Image.IsRelocatable || Image.functionHasBytePatch(Func.Entry))
+    return false;
+  auto Plain = [](const MedOp &Op) {
+    return !Op.Dead && Op.MemoryOrdering == NdMemoryOrdering::None &&
+           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  };
+  if (!Plain(Ops[Push]) || Ops[Push].Inputs[0].Size != Word ||
+      Ops[Push].Inputs[1].Size != Word)
+    return false;
+  size_t I = Push + 1;
+  int64_t Bottom = Slot;
+  while (I + 1 < Ops.size() && Ops[I].Opcode == NdOp::INT_SUB) {
+    const MedOp &Alloc = Ops[I++];
+    const MedOp &Store = Ops[I++];
+    if (Alloc.Dead || Alloc.NumInputs != 2 || Alloc.Inputs[0].Size != Word ||
+        Alloc.Output.Kind != MedVar::Reg ||
+        Alloc.Output.RegOff != x86reg::RSP || Alloc.Output.Size != Word ||
+        !Alloc.Inputs[1].isConst() || Alloc.Inputs[1].ConstVal != Word ||
+        Stack.find(Alloc.Inputs[0]) != Bottom ||
+        Stack.find(Alloc.Output) != Bottom - Word ||
+        Store.Opcode != NdOp::STORE || !Plain(Store) || Store.NumInputs != 2 ||
+        Store.Inputs[0].Size != Word || Store.Inputs[0] != Alloc.Output ||
+        !Store.Inputs[1].isConst() || Store.Inputs[1].Size != Word)
+      return false;
+    Bottom -= Word;
+  }
+  const size_t Count = static_cast<size_t>((Slot - Bottom) / Word);
+  if (!Count || Ops.size() - I < 2 * Count + 2)
+    return false;
+  const MedOp &Call = Ops[I + 2 * Count];
+  if (Call.Dead || Call.Opcode != NdOp::INDIR_CALL || Call.DoesNotReturn ||
+      !Call.IntegerCallSignature || Call.CalleeVariadicFrom >= 0 ||
+      Call.CalleeRegisterArgs != 0 || Call.CalleeVectorArgs != 0 ||
+      Call.NumInputs != Count + 1 || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].Size != Word || Call.CalleeStackArgs != int(Count) ||
+      Call.IntegerCallSignature->Parameters.size() != Count ||
+      Call.Output.Kind != MedVar::Reg || Call.Output.RegOff != x86reg::RAX ||
+      Call.Output.Size != Word)
+    return false;
+  const Import *Target = Image.findImportAt(Call.Inputs[0].ConstVal);
+  if (!Target || Target->IATAddr != Call.Inputs[0].ConstVal)
+    return false;
+  for (size_t J = 0; J != Count; ++J) {
+    // Signature offsets include the return address pushed by CALL.
+    const auto &Arg = Call.IntegerCallSignature->Parameters[J];
+    const MedOp &Address = Ops[I++];
+    const MedOp &Read = Ops[I++];
+    if (Arg.Kind != SourceABICarrierKind::Stack || Arg.Bytes != Word ||
+        Arg.StackOffset != int64_t(J + 1) * Word ||
+        Address.Opcode != NdOp::INT_ADD || Address.Dead ||
+        Address.NumInputs != 2 || Address.Addr != Call.Addr ||
+        Address.Output.Size != Word || Address.Inputs[0].Size != Word ||
+        Stack.find(Address.Output) != Bottom + Arg.StackOffset - Word ||
+        Read.Opcode != NdOp::LOAD || Read.NumInputs != 1 || !Plain(Read) ||
+        Read.Inputs[0].Size != Word || Read.Inputs[0] != Address.Output ||
+        Read.Output.Size != Word || Call.Inputs[J + 1].Size != Word ||
+        Read.Output != Call.Inputs[J + 1] || Read.Addr != Call.Addr)
+      return false;
+  }
+  ++I;
+  const MedOp &Pop = Ops[I++];
+  if (Pop.Dead || Pop.Opcode != NdOp::INT_ADD || Pop.Addr != Call.Addr ||
+      Pop.NumInputs != 2 || Pop.Inputs[0].Size != Word ||
+      Pop.Output.Kind != MedVar::Reg || Pop.Output.RegOff != x86reg::RSP ||
+      Pop.Output.Size != Word || !Pop.Inputs[1].isConst() ||
+      Pop.Inputs[1].ConstVal != Count * Word ||
+      Stack.find(Pop.Inputs[0]) != Bottom || Stack.find(Pop.Output) != Slot)
+    return false;
+  for (; I < Ops.size(); ++I) {
+    const MedOp &Op = Ops[I];
+    if (Op.Opcode == NdOp::STORE)
+      return Plain(Op) && Op.NumInputs == 2 && Op.Inputs[0].Size >= Word &&
+             Op.Inputs[1].Size == Word && Op.Inputs[1] == Call.Output &&
+             Stack.find(Op.Inputs[0]) == Slot;
+    if (!Op.NumInputs || Op.Inputs[0].Size < Word ||
+        (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ADD &&
+         Op.Opcode != NdOp::INT_ZEXT) ||
+        Op.Dead || !Stack.find(Op.Output) || Op.Output.Size < Word)
+      return false;
+  }
+  return false;
+}
+
 /// Whether the word at \p Slot, written just before \p After in the entry
 /// block, is written again before anything reads it on every path.  A call
 /// could read it as its stack argument.
@@ -1712,7 +1812,9 @@ void dropReservingPushes(MedFunc &Func, const BinaryImage *Image) {
     if (!Slot ||
         (Stack->mayEscapeTo(*Slot) &&
          !overwrittenBeforeExposure(Func, *Stack, *Slot, I)) ||
-        !wordIsWrittenBeforeRead(Func, *Stack, *Slot, I + 1))
+        (!wordIsWrittenBeforeRead(Func, *Stack, *Slot, I + 1) &&
+         (!Image ||
+          !overwrittenByImportResult(Func, *Image, *Stack, *Slot, I))))
       continue;
     Dropped.push_back(I);
     Registers.push_back(*Register);

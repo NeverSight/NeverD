@@ -3,6 +3,51 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 locals initialized by a fixed import (2026-12-14)
+
+A scratch push below the saved frame pointer can allocate a local
+whose first visible value is a call result. Only cross a checked
+indirect import whose constant argument pushes, fixed stack signature,
+SSA loads and callee pop all agree below the reserved word. The store
+must consume the full return register and overwrite the entire word.
+A one-byte store exposed a width error in the first trial. MedVar
+identity alone did not prove an equal width. Keep any other live use
+of the incoming register.
+
+Against b11e5dabc3, six Win32 images changed in both modes and both
+writers. The 92 changed bodies passed 184 IR and object checks. This
+removed 16 optimized diagnostics, four direct and twelve conditional.
+The 5,376 machine-code comparisons cover the affected leaf, its first
+caller and two standalone outer callers, with controlled imports and
+unrelated callees. They compare argument words, call order, writes,
+return values, preserved registers and stack balance on return. They
+do not execute the enclosing CRT's complete exception dispatcher.
+The 31 local test groups passed 12,029 tests and skipped 60. All 36
+separate i386 call-contract tests passed.
+
+Of 2,093 open sites, 47 are locally direct, 1,010 conditional and 42
+exception-dependent. Another 990 follow an earlier stop and four
+have no SSA edge. In 2,664 controlled prefix runs, 732 of the sites
+behind stops have observable writes in the original code. A stopped
+generated path cannot prove the original code unreachable.
+
+For the six remaining priority cases, the unoptimized nested normal
+calls add one, three and five. Entering with the corresponding abnormal
+flag set skips that update. The optimized interior entry skips an EAX
+reload. In each build 10 of 16 controlled word pairs produced different
+results at the two entries. The preceding call reaches _longjmpex
+on the tested normal path. Twelve Win32 programs under Wine ran the
+generated callee 384 times. Both a real raise and a returning stand-in
+for RaiseException reached the saved continuation with the expected
+four increments including the caller. In the original prefix, replacing
+_longjmpex with a returning stub admits the interior path. This checks
+one predecessor under its import contract. It does not prove all
+exceptional edges in the enclosing function.
+
+Six known callers pass one to a routine which can appear to read two
+extra arguments after a resumable trap. This path did not read them in
+144 controlled trials. Other inputs enter a different arm.
+
 ## ARM64 source returns and nested termination handlers (2026-12-14)
 
 A low-byte entry test can leave the entire X0 intact for one arm of a

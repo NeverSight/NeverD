@@ -102,6 +102,109 @@ void addLiveIn(MedBlock &Entry, const MedVar &LiveIn) {
   Entry.Ops.push_back(unary(NdOp::COPY, LiveIn, LiveIn));
 }
 
+TEST(MedCallABI, FixedImportCanInitializeAReservedWord) {
+  enum class Change {
+    None,
+    UnknownImport,
+    MissingContract,
+    MoreArguments,
+    Pointer,
+    MissingLoad,
+    WrongSlot,
+    WrongInput,
+    WrongPop,
+    Partial,
+    PrecedingRead,
+    Atomic,
+    ExtraUse,
+    Incomplete,
+    Unwind
+  };
+  for (Change C : {Change::None, Change::UnknownImport, Change::MissingContract,
+                   Change::MoreArguments, Change::Pointer, Change::MissingLoad,
+                   Change::WrongSlot, Change::WrongInput, Change::WrongPop,
+                   Change::Partial, Change::PrecedingRead, Change::Atomic,
+                   Change::ExtraUse, Change::Incomplete, Change::Unwind}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    constexpr Arch A = Arch::X86;
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Format = BinaryFormat::COFF;
+    Import Imported;
+    Imported.Name = "GetStdHandle";
+    Imported.IATAddr = 0x2000;
+    if (C != Change::UnknownImport)
+      Image.Imports.push_back(Imported);
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.CompleteLiftCoverage = C != Change::Incomplete;
+    MedBlock &Entry = F.Blocks.emplace_back();
+    if (C == Change::Unwind)
+      Entry.ExceptionalSuccs.emplace_back();
+    auto &Ops = Entry.Ops;
+    auto SP = [](int Version) {
+      return reg(1, Version, 4, x86reg::RSP, Arch::X86);
+    };
+    const MedVar ECX = reg(2, 0, 4, x86reg::RCX, A);
+    const MedVar EBP = reg(3, 0, 4, x86reg::RBP, A);
+    const MedVar EAX = reg(4, 1, 4, x86reg::RAX, A);
+    const MedVar Arg = temp(5, 1, 4, A);
+    const MedVar Address = temp(6, 1, 4, A);
+    const MedVar Word = MedVar::makeConst(4, 4);
+    addLiveIn(Entry, SP(0));
+    addLiveIn(Entry, ECX);
+    addLiveIn(Entry, EBP);
+    Ops.push_back(binary(NdOp::INT_SUB, SP(1), SP(0), Word));
+    Ops.push_back(binary(NdOp::STORE, {}, SP(1), EBP));
+    Ops.push_back(binary(NdOp::INT_SUB, SP(2), SP(1), Word));
+    Ops.push_back(binary(NdOp::STORE, {}, SP(2), ECX));
+    Ops.push_back(binary(NdOp::INT_SUB, SP(3), SP(2), Word));
+    Ops.push_back(
+        binary(NdOp::STORE, {}, SP(3),
+               C == Change::Pointer ? SP(2) : MedVar::makeConst(1, 4)));
+    Ops.push_back(
+        binary(NdOp::INT_ADD, Address, SP(3), MedVar::makeConst(0, 4)));
+    if (C != Change::MissingLoad)
+      Ops.push_back(unary(NdOp::LOAD, Arg, Address));
+    auto Call = binary(NdOp::INDIR_CALL, EAX, MedVar::makeConst(0x2000, 4),
+                       C == Change::WrongInput ? EBP : Arg);
+    auto Signature = std::make_shared<FixedIntegerCallArguments>();
+    Signature->Parameters.push_back(
+        {SourceABICarrierKind::Stack, 0, C == Change::WrongSlot ? 8 : 4, 4});
+    if (C != Change::MissingContract)
+      Call.IntegerCallSignature = Signature;
+    Call.CalleeStackArgs = C == Change::MoreArguments ? 2 : 1;
+    Call.CalleeRegisterArgs = Call.CalleeVectorArgs = 0;
+    Ops.push_back(Call);
+    Ops.push_back(
+        binary(NdOp::INT_ADD, SP(4), SP(3),
+               C == Change::WrongPop ? MedVar::makeConst(8, 4) : Word));
+    if (C == Change::PrecedingRead)
+      Ops.push_back(unary(NdOp::LOAD, temp(7, 1, 4, A), SP(2)));
+    auto Result = EAX;
+    if (C == Change::Partial)
+      Result.Size = 1;
+    Ops.push_back(binary(NdOp::STORE, {}, SP(4), Result));
+    if (C == Change::Atomic)
+      Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+    if (C == Change::ExtraUse)
+      Ops.push_back(unary(NdOp::COPY, temp(8, 1, 4, A), ECX));
+    med_calling_conv_detail::dropReservingPushes(F, &Image);
+    EXPECT_EQ(llvm::any_of(Ops,
+                           [&](const MedOp &Op) {
+                             return Op.Opcode == NdOp::STORE &&
+                                    Op.Inputs[1] == ECX;
+                           }),
+              C != Change::None && C != Change::ExtraUse);
+    EXPECT_EQ(llvm::any_of(Ops,
+                           [&](const MedOp &Op) {
+                             return med_calling_conv_detail::isEntryLiveInCopy(
+                                 Op, x86reg::RCX);
+                           }),
+              C != Change::None);
+  }
+}
+
 TEST(MedCallABI, EntryWordMayEscapeOnlyAfterACompleteOverwrite) {
   enum class Before { None, Publish, Load, Partial, Call, Atomic, OtherUse };
   for (Before Action :
