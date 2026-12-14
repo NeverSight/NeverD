@@ -571,6 +571,47 @@ TEST(MedConstantDivision, ASignedRoundingSelectDividesByAPowerOfTwo) {
   expectDivision(B.def(Eax2), NdOp::INT_SDIV, Edi, 8);
 }
 
+TEST(MedConstantDivision, ARegistersLowHalfDividesWhereNothingElseIsRead) {
+  // RISC-V's unsigned 32-bit x / 1000: slli a1, a0, 32; mulhu a0, a1, M << 32;
+  // srli a0, a0, 38.  The shift leaves only a0's low half in the product, so
+  // that half is the dividend, which a view the pass makes holds.
+  const MedVar A0 = reg(10, 0, 8, Rdi), T1 = temp(1, 8), T2 = temp(2, 16),
+               T3 = temp(3, 16), T4 = temp(4, 16), T5 = temp(5, 8),
+               Result = reg(10, 1, 8, Rdi);
+  {
+    Builder B(A0);
+    B.op(NdOp::INT_LEFT, T1, {A0, number(32, 8)});
+    B.op(NdOp::INT_ZEXT, T2, {T1});
+    B.op(NdOp::INT_ZEXT, T3, {number(0x10624DD300000000ull, 8)});
+    B.op(NdOp::INT_MULT, T4, {T2, T3});
+    B.op(NdOp::SUBBYTES, T5, {T4, number(8, 4)});
+    B.op(NdOp::INT_RIGHT, Result, {T5, number(38, 8)});
+    EXPECT_TRUE(neverd::recoverConstantDivisions(B.Func));
+    const MedOp &Root = B.def(Result);
+    EXPECT_EQ(Root.Opcode, NdOp::INT_ZEXT);
+    ASSERT_EQ(Root.NumInputs, 1u);
+    const MedOp &Quotient = B.def(Root.Inputs[0]);
+    ASSERT_EQ(Quotient.Opcode, NdOp::INT_DIV);
+    ASSERT_EQ(Quotient.NumInputs, 2u);
+    EXPECT_EQ(Quotient.Inputs[1].ConstVal, 1000u);
+    EXPECT_EQ(Quotient.Inputs[1].Size, 4u);
+    const MedOp &View = B.def(Quotient.Inputs[0]);
+    EXPECT_EQ(View.Opcode, NdOp::SUBBYTES);
+    ASSERT_EQ(View.NumInputs, 2u);
+    EXPECT_EQ(View.Inputs[0], A0);
+    EXPECT_EQ(View.Output.Size, 4u);
+  }
+  // A product of the whole register reads its upper half too, which no
+  // narrower dividend states: it stays as it is.
+  {
+    Builder B(A0);
+    B.op(NdOp::INT_MULT, T1, {A0, number(0x10624DD3, 8)});
+    B.op(NdOp::INT_RIGHT, Result, {T1, number(38, 8)});
+    EXPECT_FALSE(neverd::recoverConstantDivisions(B.Func));
+    EXPECT_EQ(B.def(Result).Opcode, NdOp::INT_RIGHT);
+  }
+}
+
 TEST(MedConstantDivision, AProductThatCanWrapOrAMultiplierOffByOneStays) {
   // imul eax, edi, 0xcccd; shr eax, 18 is x / 5 only for x below 2^16,
   // which nothing in it states: 0x50000 gives 1.

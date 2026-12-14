@@ -454,9 +454,11 @@ bool isLowMask(uint64_t Mask, uint16_t Size) {
 /// Reads values of one function as Forms of one dividend.
 class Reader {
 public:
+  /// \p LeafBits, where nonzero, takes the dividend to be the low bits of
+  /// \p Leaf's register that many, its upper bits unknown.
   Reader(const llvm::DenseMap<VarKey, const MedOp *> &Defs, const MedVar &Leaf,
-         const Bounds &Range, unsigned &Work)
-      : Defs(Defs), Leaf(Leaf), Range(Range), Work(Work) {}
+         const Bounds &Range, unsigned &Work, unsigned LeafBits = 0)
+      : Defs(Defs), Leaf(Leaf), Range(Range), Work(Work), LeafBits(LeafBits) {}
 
   std::optional<Value> read(const MedVar &V) { return read(V, 0); }
 
@@ -469,7 +471,13 @@ private:
   MedVar Leaf;
   Bounds Range;
   unsigned &Work;
+  unsigned LeafBits;
   llvm::DenseMap<VarKey, std::optional<Value>> Memo;
+
+  /// The bits of \p Bits a register holding the dividend agrees on.
+  unsigned leafAgreed(unsigned Bits) const {
+    return LeafBits ? std::min(LeafBits, Bits) : Bits;
+  }
 
   Bounds rangeOf(const Value &V) const {
     return constant_division::bounds(V.F, Range.Low, Range.High);
@@ -521,7 +529,8 @@ std::optional<Value> Reader::read(const MedVar &V, unsigned Depth) {
   if (keyOf(V) == keyOf(Leaf)) {
     Value X;
     X.F = constant_division::leaf();
-    X.Bits = X.Agreed = Bits;
+    X.Bits = Bits;
+    X.Agreed = leafAgreed(Bits);
     return X;
   }
   // A wider live-in value of the dividend's register holds the dividend in
@@ -533,7 +542,7 @@ std::optional<Value> Reader::read(const MedVar &V, unsigned Depth) {
     Value X;
     X.F = constant_division::leaf();
     X.Bits = Bits;
-    X.Agreed = 8u * Leaf.Size;
+    X.Agreed = leafAgreed(8u * Leaf.Size);
     return X;
   }
   if (Depth >= limits::ir::kConstantDivisionDefinitionDepth || !Work)
@@ -735,7 +744,9 @@ std::optional<Value> Reader::readOp(const MedOp &Op, unsigned Depth) {
     const std::optional<unsigned> K = ShiftAmount();
     if (!A || !K)
       return std::nullopt;
-    return Make(constant_division::scale(A->F, pow2Bits(*K)), A->Agreed);
+    // The low K bits are zero in the word and in K multiples of 2^K alike:
+    // the bits agreed on move up with the shift.
+    return Make(constant_division::scale(A->F, pow2Bits(*K)), A->Agreed + *K);
   }
   case NdOp::INT_RIGHT:
   case NdOp::INT_ASHR: {
@@ -993,9 +1004,11 @@ dividendOf(const llvm::DenseMap<VarKey, const MedOp *> &Defs,
 /// defines it.
 std::optional<Bounds>
 leafRange(const llvm::DenseMap<VarKey, const MedOp *> &Defs, const MedVar &Leaf,
-          bool Signed) {
+          bool Signed, unsigned LeafBits = 0) {
   if (!isIntegerSize(Leaf.Size) || Leaf.Size > 8)
     return std::nullopt;
+  if (LeafBits)
+    return wordRange(LeafBits, Signed);
   const auto Def = Defs.find(keyOf(Leaf));
   if (Def != Defs.end() && Def->second->Opcode == NdOp::INT_AND &&
       Def->second->NumInputs == 2 && Def->second->Inputs[1].isConst() &&
@@ -1018,6 +1031,9 @@ struct Rewrite {
   /// division runs at the dividend's width, before the root, which extends
   /// its result.
   NdOp Extend = NdOp::NOP;
+  /// The register whose low bytes hold a dividend no value of the function
+  /// does: a SUBBYTES of it, before the division, makes the dividend.
+  std::optional<MedVar> ViewOf;
 };
 
 } // namespace
@@ -1062,59 +1078,85 @@ bool recoverConstantDivisions(MedFunc &Func,
       const std::optional<MedVar> Leaf = dividendOf(Defs, In);
       if (!In.Divides || !Leaf)
         continue;
-      for (bool Signed : {false, true}) {
-        const std::optional<Bounds> Range = leafRange(Defs, *Leaf, Signed);
-        if (!Range)
-          continue;
-        Reader Read(Defs, *Leaf, *Range, Work);
-        const std::optional<Value> Root = Read.read(Op.Output);
-        if (!Root || !Root->exact())
-          continue;
-        const std::optional<Division> Proved =
-            constant_division::prove(Root->F, Range->Low, Range->High, Signed);
-        if (!Proved)
-          continue;
-        // A shift or mask of an unsigned value is what C writes for it.
-        const APInt Magnitude = Proved->Divisor.abs();
-        if (!Signed && Magnitude.isPowerOf2())
-          break;
-        // The dividend is a value of the operation's width that reads as x
-        // there, and the divisor a word that reads as the divisor.  A wider
-        // root is the dividend's quotient, or remainder, extended: it fits
-        // the dividend's width in the dividend's signedness.
-        const unsigned LeafBits = 8u * Leaf->Size;
-        uint16_t Width = Op.Output.Size;
-        std::optional<MedVar> Dividend;
-        NdOp Extend = NdOp::NOP;
-        if (Leaf->Size == Op.Output.Size) {
-          Dividend = *Leaf;
-        } else if (Leaf->Size < Op.Output.Size &&
-                   word(Proved->Divisor, LeafBits, Signed) == Proved->Divisor) {
-          Dividend = *Leaf;
-          Width = Leaf->Size;
-          Extend = Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT;
+      // A 64-bit register's low half divides where the code reads no more
+      // of it, as RISC-V shifts a 32-bit value up before mulhu.
+      std::optional<Rewrite> Found;
+      for (unsigned Narrow : {0u, 32u})
+        for (bool Signed : {false, true}) {
+          if (Found || (Narrow && 8u * Leaf->Size <= Narrow))
+            break;
+          const std::optional<Bounds> Range =
+              leafRange(Defs, *Leaf, Signed, Narrow);
+          if (!Range)
+            continue;
+          Reader Read(Defs, *Leaf, *Range, Work, Narrow);
+          const std::optional<Value> Root = Read.read(Op.Output);
+          if (!Root || !Root->exact())
+            continue;
+          const std::optional<Division> Proved = constant_division::prove(
+              Root->F, Range->Low, Range->High, Signed);
+          if (!Proved)
+            continue;
+          // A shift or mask of an unsigned value is what C writes for it.
+          const APInt Magnitude = Proved->Divisor.abs();
+          if (!Signed && Magnitude.isPowerOf2())
+            break;
+          // The dividend is a value of the operation's width that reads as x
+          // there, and the divisor a word that reads as the divisor.  A wider
+          // root is the dividend's quotient, or remainder, extended: it fits
+          // the dividend's width in the dividend's signedness.
+          const unsigned LeafBits = Narrow ? Narrow : 8u * Leaf->Size;
+          const uint16_t LeafBytes = static_cast<uint16_t>(LeafBits / 8);
+          uint16_t Width = Op.Output.Size;
+          std::optional<MedVar> Dividend;
+          std::optional<MedVar> ViewOf;
+          NdOp Extend = NdOp::NOP;
+          // A view the code reads of a narrower dividend, else one to make.
+          if (Narrow) {
+            for (const MedVar &View : Read.Views)
+              if (!Dividend && View.Size == LeafBytes)
+                Dividend = View;
+            if (!Dividend)
+              ViewOf = *Leaf;
+          }
+          if (LeafBytes == Op.Output.Size) {
+            if (!Narrow)
+              Dividend = *Leaf;
+          } else if (LeafBytes < Op.Output.Size &&
+                     word(Proved->Divisor, LeafBits, Signed) ==
+                         Proved->Divisor) {
+            if (!Narrow)
+              Dividend = *Leaf;
+            Width = LeafBytes;
+            Extend = Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT;
+          } else if (Narrow) {
+            break;
+          }
+          if (ViewOf)
+            Dividend = *ViewOf;
+          for (const MedVar &View : Read.Views)
+            if (!Dividend && View.Size == Op.Output.Size)
+              Dividend = View;
+          if (!Dividend ||
+              word(Proved->Divisor, 8u * Width, Signed) != Proved->Divisor)
+            break;
+          Rewrite R;
+          R.Block = BlockIndex;
+          R.Index = OpIndex;
+          R.Extend = Extend;
+          R.Opcode = Proved->Remainder
+                         ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
+                         : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
+          R.Dividend = *Dividend;
+          R.Divisor = MedVar::makeConst(
+              Proved->Divisor.trunc(8u * Width).zext(64).getZExtValue(), Width,
+              ConstantAddressProvenance::Scalar);
+          R.Divisor.TheArch = Op.Output.TheArch;
+          R.ViewOf = ViewOf;
+          Found = R;
         }
-        for (const MedVar &View : Read.Views)
-          if (!Dividend && View.Size == Op.Output.Size)
-            Dividend = View;
-        if (!Dividend ||
-            word(Proved->Divisor, 8u * Width, Signed) != Proved->Divisor)
-          break;
-        Rewrite R;
-        R.Block = BlockIndex;
-        R.Index = OpIndex;
-        R.Extend = Extend;
-        R.Opcode = Proved->Remainder
-                       ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
-                       : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
-        R.Dividend = *Dividend;
-        R.Divisor = MedVar::makeConst(
-            Proved->Divisor.trunc(8u * Width).zext(64).getZExtValue(), Width,
-            ConstantAddressProvenance::Scalar);
-        R.Divisor.TheArch = Op.Output.TheArch;
-        Rewrites.push_back(R);
-        break;
-      }
+      if (Found)
+        Rewrites.push_back(*Found);
     }
   // Without the converter's numbering, new temporaries follow every one the
   // function names.
@@ -1129,26 +1171,46 @@ bool recoverConstantDivisions(MedFunc &Func,
             [](const Rewrite &A, const Rewrite &B) {
               return std::tie(A.Block, A.Index) > std::tie(B.Block, B.Index);
             });
+  const auto Temporary = [&](const MedVar &Like, uint16_t Size) {
+    MedVar Temp;
+    Temp.Kind = MedVar::Temp;
+    Temp.TheArch = Like.TheArch;
+    Temp.Id = NewTempId ? NewTempId() : NextTemp++;
+    Temp.SSAVer = 1;
+    Temp.Size = Size;
+    return Temp;
+  };
   for (const Rewrite &R : Rewrites) {
     std::vector<MedOp> &Ops = Func.Blocks[R.Block].Ops;
+    const va_t Addr = Ops[R.Index].Addr;
+    // The dividend's low bytes, where the code holds them in no value.
+    std::optional<MedOp> View;
+    MedVar Dividend = R.Dividend;
+    if (R.ViewOf) {
+      View.emplace();
+      View->Opcode = NdOp::SUBBYTES;
+      View->Addr = Addr;
+      View->Output = Temporary(*R.ViewOf, R.Divisor.Size);
+      View->addInput(*R.ViewOf);
+      View->addInput(MedVar::makeConst(0, 4));
+      Dividend = View->Output;
+    }
     MedOp Division;
     Division.Opcode = R.Opcode;
-    Division.Addr = Ops[R.Index].Addr;
-    Division.addInput(R.Dividend);
+    Division.Addr = Addr;
+    Division.addInput(Dividend);
     Division.addInput(R.Divisor);
     if (R.Extend == NdOp::NOP) {
       MedOp &Root = Ops[R.Index];
       Root.Opcode = R.Opcode;
       Root.Inputs = std::move(Division.Inputs);
       Root.NumInputs = Division.NumInputs;
+      if (View)
+        Ops.insert(Ops.begin() + static_cast<std::ptrdiff_t>(R.Index),
+                   std::move(*View));
       continue;
     }
-    MedVar Quotient;
-    Quotient.Kind = MedVar::Temp;
-    Quotient.TheArch = R.Dividend.TheArch;
-    Quotient.Id = NewTempId ? NewTempId() : NextTemp++;
-    Quotient.SSAVer = 1;
-    Quotient.Size = R.Dividend.Size;
+    const MedVar Quotient = Temporary(Dividend, R.Divisor.Size);
     Division.Output = Quotient;
     MedOp &Root = Ops[R.Index];
     Root.Opcode = R.Extend;
@@ -1157,6 +1219,9 @@ bool recoverConstantDivisions(MedFunc &Func,
     Root.addInput(Quotient);
     Ops.insert(Ops.begin() + static_cast<std::ptrdiff_t>(R.Index),
                std::move(Division));
+    if (View)
+      Ops.insert(Ops.begin() + static_cast<std::ptrdiff_t>(R.Index),
+                 std::move(*View));
   }
   return !Rewrites.empty();
 }
