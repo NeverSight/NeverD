@@ -10,6 +10,7 @@
 #include "ModelScanDialog.h"
 
 #include "FilePathEdit.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "Language.h"
 #include "WorkbenchStyle.h"
@@ -61,16 +62,18 @@ QTreeWidgetItem *evidenceRow(QTreeWidgetItem *Group, const QJsonObject &Obj) {
 }
 } // namespace
 ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
-    : QDialog(Parent) {
+    : ReportDialog(Parent) {
   setWindowTitle(tr("Model Security Scan"));
   resize(fontMetrics().averageCharWidth() * 100, fontMetrics().height() * 35);
-  auto *L = new QVBoxLayout(this);
   auto *Form = new QFormLayout;
-  L->addLayout(Form);
+  Form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  Layout->addLayout(Form);
   auto inputRow = [&](const QString &Title) {
     const auto Target = withoutMnemonic(Title);
     const auto FilePrompt = tr("Select model file");
     auto *Line = new FilePathEdit(tr("File…"), FilePrompt, this);
+    // Move a long label above the field before only the picker fits.
+    Line->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     Line->Browse->setIcon(icon("file"));
     Line->Browse->setAccessibleName(Target + ": " + FilePrompt);
     auto *Folder = new QPushButton(tr("Folder…"), this);
@@ -115,19 +118,21 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   ScaleKiB->setRange(0, std::numeric_limits<int>::max());
   ScaleKiB->setSpecialValueText(tr("Off"));
   Form->addRow(tr("&Quantization sample (KiB)"), ScaleKiB);
-  auto *Controls = new QHBoxLayout;
-  L->addLayout(Controls);
+  auto *Controls = new FlowLayout;
+  Layout->addLayout(Controls);
   Run = new QPushButton(tr("Scan"), this);
   Run->setObjectName("runModelScan");
   Run->setDefault(true);
-  Cancel = new QPushButton(tr("Cancel scan"), this);
-  styleCommandButton(*Cancel, "cancel");
   Controls->addWidget(Run);
-  Controls->addWidget(Cancel);
   Rebuild = new QPushButton(tr("Rebuild GGUF…"), this);
   styleCommandButton(*Rebuild, "package");
   Rebuild->setAutoDefault(false);
   Controls->addWidget(Rebuild);
+  Cancel = new QPushButton(tr("Cancel scan"), this);
+  styleCommandButton(*Cancel, "cancel");
+  Cancel->setAutoDefault(false);
+  Controls->addWidget(Cancel);
+  Controls->setAlignment(Cancel, Qt::AlignTrailing);
   connect(Rebuild, &QPushButton::clicked, this, [this] {
     auto Options =
         QJsonDocument::fromJson(OptionsJSON->text().toUtf8()).object();
@@ -149,11 +154,10 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
     Status->setText(tr("Reading model artifacts…"));
     updateActions();
   });
-  Controls->addStretch();
   Status = new QLabel(tr("Starting analysis worker…"), this);
   Status->setTextFormat(Qt::PlainText);
   Status->setWordWrap(true);
-  L->addWidget(Status);
+  Layout->addWidget(Status);
   auto *Split = new QSplitter(Qt::Horizontal, this);
   Evidence = new QTreeWidget(Split);
   Evidence->setObjectName("modelEvidence");
@@ -168,16 +172,27 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   Detail = new QPlainTextEdit(Right);
   Detail->setReadOnly(true);
   Detail->setAccessibleName(tr("Selected evidence"));
-  L->addWidget(Split, 1);
-  auto *Footer = new QDialogButtonBox(QDialogButtonBox::Close, this);
-  L->addWidget(Footer);
-  Previous =
-      Footer->addButton(tr("Previous page"), QDialogButtonBox::ActionRole);
-  Next = Footer->addButton(tr("Next page"), QDialogButtonBox::ActionRole);
-  Save = Footer->addButton(tr("Export report…"), QDialogButtonBox::ActionRole);
+  Layout->addWidget(Split, 1);
+  auto *Actions = new FlowLayout;
+  Previous = new QPushButton(tr("Previous page"), this);
+  Previous->setObjectName("modelPrevious");
+  Next = new QPushButton(tr("Next page"), this);
+  Next->setObjectName("modelNext");
   styleCommandButton(*Previous, isRightToLeft() ? "forward" : "back");
   styleCommandButton(*Next, isRightToLeft() ? "back" : "forward");
+  PageActions = commandPair(Previous, Next);
+  Actions->addWidget(PageActions);
+  auto *Footer = new QDialogButtonBox(QDialogButtonBox::Close, this);
+  // The box measures its buttons on insertion. Set flat padding first.
+  Save = new QPushButton(tr("Export report…"), Footer);
+  Save->setObjectName("modelExportReport");
   styleCommandButton(*Save, "file_produce");
+  Save->setAutoDefault(false);
+  Footer->addButton(Save, QDialogButtonBox::ActionRole);
+  Footer->button(QDialogButtonBox::Close)->setAutoDefault(false);
+  Actions->addWidget(Footer);
+  Actions->setAlignment(Footer, Qt::AlignTrailing);
+  Layout->addLayout(Actions);
   connect(Footer, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(Run, &QPushButton::clicked, this, [this] {
     Offset = 0;
@@ -322,11 +337,13 @@ void ModelScanDialog::receive(const QJsonObject &M) {
     return;
   Active.clear();
   Report = {};
+  SerializedReport.clear();
   if (M["status"] == "ok") {
     SerializedReport =
         M["payload"].toObject()["report_json"].toString().toUtf8();
     Report = QJsonDocument::fromJson(SerializedReport).object();
-    Status->setText(Report["error"].toString(Report["status"].toString()));
+    Status->setText(
+        Report.value("error").toString(Report.value("status").toString()));
   } else
     Status->setText(M["status"] == "cancelled"
                         ? tr("Cancelled")
@@ -349,15 +366,15 @@ void ModelScanDialog::showReport() {
     }
     G->setExpanded(true);
   };
-  if (Report["schema"] == "neverd.gguf-rebuild.v1") {
+  if (Report.value("schema") == "neverd.gguf-rebuild.v1") {
     auto *Root = new QTreeWidgetItem(
-        Evidence, {tr("Rebuild GGUF…"), Report["status"].toString()});
+        Evidence, {tr("Rebuild GGUF…"), Report.value("status").toString()});
     Root->setData(0, Qt::UserRole, Report);
-    group(Root, tr("Tensors"), Report["tensors"].toArray());
-    group(Root, tr("Metadata"), Report["changed_fields"].toArray());
+    group(Root, tr("Tensors"), Report.value("tensors").toArray());
+    group(Root, tr("Metadata"), Report.value("changed_fields").toArray());
     Root->setExpanded(true);
   }
-  for (auto Value : Report["packages"].toArray()) {
+  for (auto Value : Report.value("packages").toArray()) {
     auto P = Value.toObject();
     auto *Root = new QTreeWidgetItem(
         Evidence, {P["id"].toString(),
@@ -418,7 +435,7 @@ void ModelScanDialog::showReport() {
     }
   }
   if (Report.contains("comparison")) {
-    auto C = Report["comparison"].toObject();
+    auto C = Report.value("comparison").toObject();
     auto *G = new QTreeWidgetItem(Evidence, {tr("Baseline comparison")});
     G->setData(0, Qt::UserRole, C);
     G->setExpanded(true);
@@ -504,9 +521,11 @@ void ModelScanDialog::updateActions() {
   Rebuild->setEnabled(CanRebuild && Ready && Idle &&
                       QFileInfo(Input->text()).isFile());
   Cancel->setEnabled(!Idle);
+  Save->setVisible(!Report.isEmpty());
   Save->setEnabled(Idle && !Report.isEmpty());
-  qint64 Total = Report["comparison"].toObject()["total_rows"].toInteger();
-  for (auto V : Report["packages"].toArray()) {
+  qint64 Total =
+      Report.value("comparison").toObject()["total_rows"].toInteger();
+  for (auto V : Report.value("packages").toArray()) {
     auto P = V.toObject();
     Total = std::max({Total, P["matching_tensor_count"].toInteger(),
                       P["metadata_count"].toInteger(),
@@ -515,6 +534,8 @@ void ModelScanDialog::updateActions() {
     for (auto G : P["graphs"].toArray())
       Total = std::max(Total, G.toObject()["matching_node_count"].toInteger());
   }
+  // A cancelled request on a later page must still offer a way back.
+  PageActions->setVisible(Offset > 0 || Total > PageSize);
   Previous->setEnabled(Ready && Idle && Offset > 0);
   Next->setEnabled(Ready && Idle && Offset + PageSize < Total);
 }

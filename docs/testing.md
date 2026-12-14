@@ -7543,10 +7543,25 @@ that no export commands appear before a result. The Lua dialog test
 `commandsWrapByScope` clears and restores the selection, wraps a long
 report label and widens the window in both layout directions. The Python
 dialog tests check the secondary buttons, native component and path reset.
-`NeverDGuiUnits` checks the trailing edge with one row and with several.
+`NeverDGuiUnits` checks the trailing edge with one row and with several,
+and a zero minimum when all the commands are hidden.
 When reviewing themes, switch between text, metadata and byte-only rows
 without reloading. Verify Copy and Export source separately; Export report
 must remain available.
+
+In the JVM dialog, `physicalSelectionAndViews` checks that no report
+can be saved before a result or after clearing the path. It checks an
+inventory, then an empty tab with a report still available. In the model
+dialog, `noReportLeavesOnlyClose` and `evidenceMatchesCLI` check the
+initial, single-page and cleared states. They also send Return to Close
+and keypad Enter to Export and verify that neither starts a job. The
+x87 test `reloadKeepsItsWidthAcrossThemes` measures Reload before and
+after theme changes in one open window. The workbench test
+`modelScanSeparatesPageActionsFromClose` checks the button roles.
+Also check a narrow two-page result: Tab from Next to Export report,
+cancel a page request and verify Previous remains available without an
+export. Repeat with right-to-left layout and with System following both
+normal and high contrast themes.
 
 When `NeverDGuiWebReview` is enabled, `archiveFieldsRemainUsableInAShortWindow`
 expands Offline package review at 640 × 480 in both layout directions. It

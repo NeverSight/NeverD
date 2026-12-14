@@ -746,6 +746,10 @@ private slots:
     QCOMPARE(RightToLeft ? widgets[3]->geometry().right()
                          : widgets[3]->geometry().left(),
              leading);
+    for (auto *widget : widgets)
+      widget->hide();
+    QCOMPARE(flow->minimumSize(), QSize(0, 0));
+    QCOMPARE(flow->heightForWidth(narrow), 0);
   }
 
   void flowLayoutCentersOddAndEvenHeights_data() {

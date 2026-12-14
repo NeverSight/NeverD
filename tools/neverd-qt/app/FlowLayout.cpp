@@ -46,7 +46,8 @@ int FlowLayout::heightForWidth(int width) const {
 
 QSize FlowLayout::minimumSize() const {
   // As narrow as its widest item, which then has a row to itself.
-  QSize size;
+  // A hidden command row contributes zero, not QSize()'s invalid -1.
+  QSize size(0, 0);
   for (const QLayoutItem *item : items_)
     if (!item->isEmpty())
       size = size.expandedTo(item->minimumSize());

@@ -13,6 +13,7 @@
 #include "../Config.h"
 #include "DialogReturnKey.h"
 #include "FilePathEdit.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "WorkbenchStyle.h"
 
@@ -212,11 +213,11 @@ private:
 };
 
 JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
-    : QDialog(Parent) {
+    : ReportDialog(Parent) {
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(tr("Inspect JVM classes and JARs"));
-  auto *Layout = new QVBoxLayout(this);
-  auto *Form = new QFormLayout;
+  Form = new QFormLayout;
+  Form->setRowWrapPolicy(QFormLayout::WrapLongRows);
   const auto Prompt = tr("Open JVM artifact");
   Path = new FilePathEdit(tr("Browse…"), Prompt, this);
   Path->setObjectName("jvmPath");
@@ -254,7 +255,7 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   Form->addRow(tr("Class or member"), Classes);
   Form->addRow(tr("Method"), Methods);
   Layout->addLayout(Form);
-  auto *Controls = new QHBoxLayout;
+  auto *Controls = new FlowLayout;
   Inspect = new QPushButton(tr("Inspect inventory"));
   Inspect->setObjectName("jvmInspect");
   Analyze = new QPushButton(tr("Analyze selection"));
@@ -266,7 +267,7 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   Controls->addWidget(Inspect);
   Controls->addWidget(Analyze);
   Controls->addWidget(Cancel);
-  Controls->addStretch();
+  Controls->setAlignment(Cancel, Qt::AlignTrailing);
   Layout->addLayout(Controls);
   Status = new QLabel;
   Status->setObjectName("jvmStatus");
@@ -312,16 +313,20 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   Split->setStretchFactor(0, 3);
   Split->setStretchFactor(1, 1);
   Layout->addWidget(Split, 1);
-  auto *Actions = new QHBoxLayout;
-  Copy = new QPushButton(icon("copy"), tr("Copy view"));
+  auto *Actions = new FlowLayout;
+  Copy = new QPushButton(tr("Copy view"), this);
   Copy->setObjectName("jvmCopy");
-  Save = new QPushButton(icon("save"), tr("Export view…"));
-  Export = new QPushButton(icon("file_produce"), tr("Export report…"));
-  Actions->addStretch();
-  for (auto *B : {Copy, Save, Export}) {
-    B->setFlat(true);
-    Actions->addWidget(B);
-  }
+  styleCommandButton(*Copy, "copy");
+  Save = new QPushButton(tr("Export view…"), this);
+  Save->setObjectName("jvmExportView");
+  styleCommandButton(*Save, "save");
+  ViewActions = commandPair(Copy, Save);
+  Actions->addWidget(ViewActions);
+  Export = new QPushButton(tr("Export report…"), this);
+  Export->setObjectName("jvmExportReport");
+  styleCommandButton(*Export, "file_produce");
+  Actions->addWidget(Export);
+  Actions->setAlignment(Export, Qt::AlignTrailing);
   Layout->addLayout(Actions);
   // Return in an editor must not start a job or open a dependency picker.
   leaveWithoutDefaultButton(*this);
@@ -431,7 +436,7 @@ void JVMRecoveryDialog::classes() {
   QSignalBlocker Guard(Classes);
   Classes->clear();
   Classes->addItem(tr("Selected runtime view"), -1);
-  for (auto V : Index["components"].toArray()) {
+  for (auto V : Index.value("components").toArray()) {
     auto C = V.toObject();
     if (C["kind"] != "class" && C["kind"] != "source")
       continue;
@@ -441,11 +446,14 @@ void JVMRecoveryDialog::classes() {
                      C["id"].toInt());
   }
   methods();
+  // Keep the selectors together when switching between classes.
+  Form->setRowVisible(Classes, Classes->count() > 1);
+  Form->setRowVisible(Methods, Classes->count() > 1);
 }
 void JVMRecoveryDialog::methods() {
   Methods->clear();
   Methods->addItem(tr("All methods"), QString());
-  for (auto V : Index["components"].toArray()) {
+  for (auto V : Index.value("components").toArray()) {
     auto C = V.toObject();
     if (C["id"].toInt() != Classes->currentData().toInt())
       continue;
@@ -497,7 +505,7 @@ void JVMRecoveryDialog::receive(const QJsonObject &M) {
   {
     QSignalBlocker G(Results);
     Results->clear();
-    for (auto V : Report["functions"].toArray()) {
+    for (auto V : Report.value("functions").toArray()) {
       auto F = V.toObject();
       Results->addItem(F["class"].toString() + QStringLiteral(" ") +
                        F["name"].toString() + F["descriptor"].toString());
@@ -508,7 +516,10 @@ void JVMRecoveryDialog::receive(const QJsonObject &M) {
   updateActions();
 }
 QJsonObject JVMRecoveryDialog::currentFunction() const {
-  return Report["functions"].toArray().at(Results->currentIndex()).toObject();
+  return Report.value("functions")
+      .toArray()
+      .at(Results->currentIndex())
+      .toObject();
 }
 void JVMRecoveryDialog::select(bool ChooseTab) {
   const auto F = currentFunction();
@@ -530,8 +541,9 @@ void JVMRecoveryDialog::select(bool ChooseTab) {
     Item->setData(Qt::UserRole, Lines);
     Mappings->addItem(Item);
   }
-  auto Flags = QStringList{Report["status"].toString(), F["status"].toString(),
-                           diagnostics(Report), diagnostics(F)};
+  auto Flags =
+      QStringList{Report.value("status").toString(), F["status"].toString(),
+                  diagnostics(Report), diagnostics(F)};
   Flags.removeAll(QString());
   Flags.removeDuplicates();
   Status->setText(Flags.join(QStringLiteral(" · ")));
@@ -604,14 +616,18 @@ void JVMRecoveryDialog::updateActions() {
   Analyze->setEnabled(Can);
   Cancel->setEnabled(!Idle);
   Deps->setEnabled(Idle);
-  Clear->setEnabled(Idle);
+  Clear->setVisible(!Dependencies.isEmpty());
+  Clear->setEnabled(Idle && !Dependencies.isEmpty());
   Path->setEnabled(Idle);
   Release->setEnabled(Idle);
   Preview->setEnabled(Idle && Release->currentData().toInt() >= 12);
   Classes->setEnabled(Idle);
   Methods->setEnabled(Idle);
   Results->setVisible(Results->count() > 0);
-  Export->setEnabled(!Report.isEmpty());
+  const bool HasReport = !Report.isEmpty();
+  ViewActions->setVisible(HasReport);
+  Export->setVisible(HasReport);
+  Export->setEnabled(HasReport);
 }
 void JVMRecoveryDialog::updateViewActions() {
   bool Has = Tabs->currentWidget() == Java
@@ -619,6 +635,7 @@ void JVMRecoveryDialog::updateViewActions() {
                  : !qobject_cast<QPlainTextEdit *>(Tabs->currentWidget())
                         ->document()
                         ->isEmpty();
-  Copy->setEnabled(Has);
-  Save->setEnabled(Has);
+  const bool CanExportView = !Report.isEmpty() && Has;
+  Copy->setEnabled(CanExportView);
+  Save->setEnabled(CanExportView);
 }

@@ -11,8 +11,8 @@
 #define NEVERD_GUI_APP_SCRIPTRECOVERYDIALOG_H
 
 #include "EngineClient.h"
+#include "ReportDialog.h"
 
-#include <QDialog>
 #include <QJsonArray>
 class QComboBox;
 class QLabel;
@@ -22,7 +22,7 @@ class QPushButton;
 namespace neverd::gui {
 class FilePathEdit;
 enum class ScriptLanguage { Lua, Python };
-class ScriptRecoveryDialog final : public QDialog {
+class ScriptRecoveryDialog final : public ReportDialog {
   Q_OBJECT
 public:
   explicit ScriptRecoveryDialog(const QString &Worker,
@@ -35,7 +35,6 @@ signals:
   void nativeReady(const QString &File);
 
 private:
-  bool event(QEvent *Event) override;
   int selectedComponent() const;
   void resetComponents();
   bool Python;

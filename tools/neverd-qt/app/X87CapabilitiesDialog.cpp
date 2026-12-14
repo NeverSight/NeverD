@@ -130,10 +130,11 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
   connect(Table->selectionModel(), &QItemSelectionModel::currentRowChanged,
           this, &X87CapabilitiesDialog::showDetails);
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-  Reload = Buttons->addButton(tr("&Reload"), QDialogButtonBox::ActionRole);
+  Reload = new QPushButton(tr("&Reload"), Buttons);
   Reload->setObjectName("x87Reload");
   styleCommandButton(*Reload, "refresh");
   Reload->setEnabled(false);
+  Buttons->addButton(Reload, QDialogButtonBox::ActionRole);
   connect(Reload, &QPushButton::clicked, this, &X87CapabilitiesDialog::refresh);
   connect(Buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   // An inventory to read: Return in its filter is no reason to fetch it

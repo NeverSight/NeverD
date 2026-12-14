@@ -587,6 +587,12 @@ rules below do, not from taste.
   and **Copy JSON** are flat commands with a copy icon and translated text.
   The same applies to **Copy** in IR reference and **Refresh** in Unwind
   information. Keep the role and Return behavior of Close.
+- Give a secondary button its icon and flat style **before** inserting
+  it into a `QDialogButtonBox`. The box can measure a text button with
+  regular padding, then lose ten pixels on the first theme change. Check
+  x87 Reload and model report export both on first show and after a
+  System switch. Test Return on Close and keypad Enter on Export: they
+  must activate the focused command once, not the default job.
 - Reserve selected-row gray for rows. Give the control its role before
   picking a color. In a form the editable combo and spin box take the
   typing surface once, on the outer control. Only the field edge changes
@@ -629,6 +635,16 @@ rules below do, not from taste.
   Change selection within one report: text → metadata → original bytes
   → text. Only text can be copied; bytes can still be saved. Check the
   same open window when System changes theme and after clearing the path.
+- In Inspect JVM classes and JARs, keep Copy view and Export view
+  together. Switch from an inventory with Evidence to an empty tab and
+  back. Only the pair disables: Export report is independent of the tab.
+  Clear the path: neither the footer nor empty class selectors remain.
+- In Model Security Scan, keep Previous and Next in reading order in a
+  separate group from the button box. Leave Close in its native role
+  with Export report. Check a single page, the last page and a cancelled
+  page request. After cancellation Previous can be the only way back.
+  Do not let reading a missing JSON key create a report: use
+  `QJsonObject::value()` on a mutable report, not `operator[]`.
 - Use an unfilled secondary button on the actual surface, as in
   [VS Code Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json).
   Do not tint either its label or the hover fill with the primary color.
@@ -708,6 +724,11 @@ rules below do, not from taste.
   minimum height is one row. For a short, resizable dialog, check
   `totalMinimumHeightForWidth()` with the frame and both rows present:
   the input above can shrink even when the footer itself looks correct.
+  Python, Lua, JVM and Model Security Scan share this sizing rule in
+  `ReportDialog`. Use its `commandPair` for two buttons that must wrap
+  together without taking the default from the main action. With every
+  group hidden, the flow's minimum must be zero plus its margins; a
+  default-constructed `QSize` starts at (-1, -1).
 - Give a window at most one default action, and only while it is the next
   step. Qt makes a dialog's first push button its default and then each
   button the keyboard reaches, so Binary comparison drew Browse in the accent

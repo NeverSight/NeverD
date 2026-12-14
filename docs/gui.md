@@ -1248,6 +1248,18 @@ whole report, even if there is no source. It stays at the other end of
 the row and moves to its own line in a narrow window. Changing the input
 clears the result and hides these commands.
 
+In **Inspect JVM classes and JARs**, the class and method selectors
+appear when there are classes or members to choose from. **Copy view**
+and **Export view…** act on the current tab. If that tab is empty, you
+can still use **Export report…** to save the full result, including an
+inventory without any methods.
+
+In **Model Security Scan**, **Previous page** and **Next page** appear
+together when there are multiple pages. **Export report…** appears
+beside **Close** when a report is available. If you cancel a later page
+request, you can still go back. The previous report is no longer
+offered for export.
+
 In Binary comparison, commands for a function pair appear once a
 comparison is available and wrap in groups as the pane narrows.
 Widen the window to show more of each function name and both instructions.

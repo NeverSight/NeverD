@@ -9,6 +9,7 @@
 
 #include "ModelScanDialog.h"
 
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QGraphicsItem>
 #include <QGraphicsView>
@@ -18,6 +19,7 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
@@ -27,6 +29,32 @@
 class ModelScanDialogTests final : public QObject {
   Q_OBJECT
 private slots:
+  void noReportLeavesOnlyClose() {
+    neverd::gui::ModelScanDialog Dialog(TEST_MODEL_WORKER, nullptr);
+    Dialog.show();
+    auto *Path = Dialog.findChild<QLineEdit *>("modelPath");
+    auto *Run = Dialog.findChild<QPushButton *>("runModelScan");
+    auto *Box = Dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(Path && Run && Box);
+    Path->setText("example");
+    QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
+    for (auto *Name : {"modelPrevious", "modelNext", "modelExportReport"}) {
+      auto *Button = Dialog.findChild<QPushButton *>(Name);
+      QVERIFY(Button && !Button->isVisible() && !Button->isEnabled());
+    }
+    auto *Close = Box->button(QDialogButtonBox::Close);
+    QVERIFY(Close && Close->isVisible() && !Close->isFlat());
+    QVERIFY(Run->isDefault());
+    // A secondary button must not pass Return to the default action.
+    QVERIFY(QObject::disconnect(Run, &QPushButton::clicked, &Dialog, nullptr));
+    QSignalSpy Runs(Run, &QPushButton::clicked);
+    Close->setFocus(Qt::TabFocusReason);
+    QCOMPARE(Dialog.focusWidget(), Close);
+    QTest::keyClick(Close, Qt::Key_Return);
+    QCOMPARE(Runs.count(), 0);
+    QVERIFY(!Dialog.isVisible());
+  }
+
   void evidenceMatchesCLI() {
     QTemporaryDir Root;
     QVERIFY(Root.isValid());
@@ -75,13 +103,31 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
     Run->click();
     QTRY_COMPARE_WITH_TIMEOUT(Tree->topLevelItemCount(), 1, 15000);
+    auto *Save = Dialog.findChild<QPushButton *>("modelExportReport");
+    QVERIFY(Save && Save->isVisible() && Save->isEnabled());
+    QVERIFY(!Save->autoDefault() && Save->isFlat() && !Save->icon().isNull());
+    for (auto *Name : {"modelPrevious", "modelNext"}) {
+      auto *Page = Dialog.findChild<QPushButton *>(Name);
+      QVERIFY(Page && !Page->isVisible());
+    }
     auto Items = Tree->findItems(Expected["rule"].toString(),
                                  Qt::MatchExactly | Qt::MatchRecursive);
     QCOMPARE(Items.size(), 1);
     Tree->setCurrentItem(Items.first());
     QCOMPARE(QJsonDocument::fromJson(Details->toPlainText().toUtf8()).object(),
              Expected);
+    QVERIFY(QObject::disconnect(Save, &QPushButton::clicked, &Dialog, nullptr));
+    QVERIFY(QObject::disconnect(Run, &QPushButton::clicked, &Dialog, nullptr));
+    QSignalSpy Exports(Save, &QPushButton::clicked);
+    QSignalSpy Runs(Run, &QPushButton::clicked);
+    Save->setFocus(Qt::TabFocusReason);
+    QCOMPARE(Dialog.focusWidget(), Save);
+    QTest::keyClick(Save, Qt::Key_Enter, Qt::KeypadModifier);
+    QCOMPARE(Exports.count(), 1);
+    QCOMPARE(Runs.count(), 0);
+    QVERIFY(Run->isDefault());
     Path->clear();
+    QVERIFY(!Save->isVisible() && !Save->isEnabled());
     QVERIFY(!Run->isEnabled());
     QCOMPARE(Tree->topLevelItemCount(), 0);
   }

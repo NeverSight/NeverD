@@ -4032,16 +4032,17 @@ private slots:
     QVERIFY(footer && scan && scan->isDefault());
     auto *close = footer->button(QDialogButtonBox::Close);
     QVERIFY(close && !close->isFlat());
-    int actions = 0;
-    for (auto *button : footer->buttons()) {
-      if (footer->buttonRole(button) != QDialogButtonBox::ActionRole)
-        continue;
-      auto *command = qobject_cast<QPushButton *>(button);
+    auto *previous = dialog.findChild<QPushButton *>("modelPrevious");
+    auto *next = dialog.findChild<QPushButton *>("modelNext");
+    auto *save = dialog.findChild<QPushButton *>("modelExportReport");
+    for (auto *command : {previous, next, save}) {
       QVERIFY(command && command->isFlat());
       QVERIFY(!command->icon().isNull() && !command->text().isEmpty());
-      ++actions;
+      QVERIFY(!command->autoDefault() && !command->isDefault());
     }
-    QCOMPARE(actions, 3);
+    QCOMPARE(previous->parentWidget(), next->parentWidget());
+    QVERIFY(previous->parentWidget() != footer);
+    QCOMPARE(footer->buttonRole(save), QDialogButtonBox::ActionRole);
   }
 
   void commandButtonsExposeTheirKeys_data() {

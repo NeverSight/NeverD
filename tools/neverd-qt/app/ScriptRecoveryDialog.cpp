@@ -20,7 +20,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
-#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -52,7 +51,7 @@ QString diagnostics(const QJsonObject &Object) {
 ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
                                            QWidget *Parent,
                                            ScriptLanguage Language)
-    : QDialog(Parent), Python(Language == ScriptLanguage::Python),
+    : ReportDialog(Parent), Python(Language == ScriptLanguage::Python),
       Operation(Python ? QStringLiteral("python_recover")
                        : QStringLiteral("lua_recover")) {
   setAttribute(Qt::WA_DeleteOnClose);
@@ -60,9 +59,6 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
                         : tr("Recover Lua source"));
   const QString Prefix =
       Python ? QStringLiteral("python") : QStringLiteral("lua");
-  auto *Layout = new QVBoxLayout(this);
-  // The frame fits the title; also leave room for the widest command group.
-  Layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
   auto *Inputs = new QFormLayout;
   auto *FileRow = new QHBoxLayout;
   const auto Prompt =
@@ -159,17 +155,13 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   // Keep both actions on the current source together below the editor.
   // The report covers the whole artifact and can take a row of its own.
   auto *Exports = new FlowLayout;
-  SourceActions = new QWidget(this);
-  auto *Pair = new QHBoxLayout(SourceActions);
-  Pair->setContentsMargins(0, 0, 0, 0);
-  Copy = new QPushButton(tr("Copy source"), SourceActions);
+  Copy = new QPushButton(tr("Copy source"), this);
   Copy->setObjectName(Prefix + QStringLiteral("Copy"));
   styleCommandButton(*Copy, "copy");
-  Save = new QPushButton(tr("Export source…"), SourceActions);
+  Save = new QPushButton(tr("Export source…"), this);
   Save->setObjectName(Prefix + QStringLiteral("ExportSource"));
   styleCommandButton(*Save, "save");
-  Pair->addWidget(Copy);
-  Pair->addWidget(Save);
+  SourceActions = commandPair(Copy, Save);
   Exports->addWidget(SourceActions);
   if (Python) {
     Native = new QPushButton(tr("Open in native analysis…"), this);
@@ -191,8 +183,8 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   Exports->addWidget(SaveReport);
   Exports->setAlignment(SaveReport, Qt::AlignTrailing);
   Layout->addLayout(Exports);
-  for (auto *Button : {Cancel, Copy, Save, SaveReport})
-    Button->setAutoDefault(false);
+  Cancel->setAutoDefault(false);
+  SaveReport->setAutoDefault(false);
   connect(Path->Browse, &QToolButton::clicked, this, [this, Prompt] {
     auto F = QFileDialog::getOpenFileName(this, Prompt);
     if (!F.isEmpty())
@@ -272,22 +264,6 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   updateActions();
   resize(860, 560);
   Client.start(Worker);
-}
-
-bool ScriptRecoveryDialog::event(QEvent *Event) {
-  // Other events, notably DeferredDelete, can destroy this dialog.
-  if (Event->type() != QEvent::Show && Event->type() != QEvent::Resize &&
-      Event->type() != QEvent::LayoutRequest)
-    return QDialog::event(Event);
-  const bool Handled = QDialog::event(Event);
-  if (isVisible()) {
-    // A one-row minimum lets a wrapped footer squeeze the input fields.
-    const int Needed = std::max(minimumSizeHint().height(),
-                                layout()->totalMinimumHeightForWidth(width()));
-    if (minimumHeight() != Needed)
-      setMinimumHeight(Needed);
-  }
-  return Handled;
 }
 
 void ScriptRecoveryDialog::resetComponents() {
