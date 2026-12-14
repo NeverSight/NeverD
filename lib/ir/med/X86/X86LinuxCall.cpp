@@ -207,6 +207,13 @@ X86LinuxCall registerGsiCall(Arch A) {
   return Call;
 }
 
+// ACPICA tbdata.c, tbutils.c and tbxfload.c: acpi_status (void).
+// In particular, no register left by a diagnostic in a loop is an input.
+bool acpiTableStatus(llvm::StringRef Name) {
+  return Name == "acpi_tb_resize_root_table_list" ||
+         Name == "acpi_tb_initialize_facs" || Name == "acpi_tb_load_namespace";
+}
+
 // include/linux/tracepoint.h: static_call(tp_func_NAME)(__data, args).
 // The iterator replaces __data when there are multiple listeners. Its
 // ordinary live-ins therefore cannot prove the trampoline's first word.
@@ -480,6 +487,8 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
+    if (acpiTableStatus(Name))
+      return registers({}, RAX, Volatile);
     // drivers/base/devres.c: dev, release, match, match_data.
     if (Name == "devres_release")
       return fourRegparmWords();
@@ -566,6 +575,45 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
       Calls.Pairs.erase(S.Addr);
     }
     Selected.erase(It);
+  }
+}
+
+// include/xen/interface/xen.h and arch/x86/include/asm/xen/hypercall.h.
+// Counts are amd64 payload words, not C arguments of the inline wrapper.
+// sched_op has both a two-word and a three-word form (suspend); do not
+// infer its arity from the selector alone.
+unsigned xenPayloadWords(uint32_t Selector) {
+  switch (Selector) {
+  case 0: // set_trap_table
+  case 7: // platform_op
+  case 9: // get_debugreg
+    return 1;
+  case 2:  // set_gdt
+  case 8:  // set_debugreg
+  case 10: // update_descriptor
+  case 12: // memory_op
+  case 13: // multicall
+  case 15: // set_timer_op
+  case 17: // xen_version
+  case 21: // vm_assist
+  case 25: // set_segment_base
+  case 30: // callback_op
+  case 32: // event_channel_op
+  case 33: // physdev_op
+  case 34: // hvm_op
+  case 40: // xenpmu_op
+    return 2;
+  case 14: // update_va_mapping
+  case 18: // console_io
+  case 20: // grant_table_op
+  case 24: // vcpu_op
+  case 41: // dm_op
+    return 3;
+  case 1:  // mmu_update
+  case 26: // mmuext_op
+    return 4;
+  default:
+    return 5;
   }
 }
 
@@ -679,11 +727,14 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         Calls.Direct.try_emplace(S.Addr, std::move(*ABI));
       continue;
     }
-    if (S.IsFunc && S.Name == "acpi_register_gsi" && S.Size &&
+    if (S.IsFunc &&
+        (S.Name == "acpi_register_gsi" || acpiTableStatus(S.Name)) && S.Size &&
         Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr)) {
       if (Selected.try_emplace(S.Addr, &S).second)
-        Calls.Direct.try_emplace(S.Addr, registerGsiCall(Image.Arch));
+        Calls.Direct.try_emplace(S.Addr, S.Name == "acpi_register_gsi"
+                                             ? registerGsiCall(Image.Arch)
+                                             : registers({}, RAX, Volatile));
       continue;
     }
     if (S.IsFunc && S.Name == "__SCT__xen_hypercall" &&
@@ -1027,27 +1078,24 @@ std::optional<X86LinuxCall> X86LinuxCalls::siteCall(const BinaryImage &Image,
     // asm/xen/hypercall.h: AX selects the operation, R10 (not CX)
     // carries argument four. A dynamic or unrecognized selection keeps
     // all five payload words. Only shorten for an exact selector load.
-    constexpr uint32_t Multicall = 13;
-    constexpr uint32_t VcpuOp = 24;
-    std::optional<uint32_t> Selector;
+    constexpr uint64_t Payload[] = {RDI, RSI, RDX, R10, R8};
+    unsigned Words = std::size(Payload);
     if (!Block.Ops.empty()) {
       const va_t PC = Block.Ops.back().Addr;
       if (PC < Call.Addr && Call.Addr - PC == 5 &&
           !Image.hasBytePatchIn(PC, 5)) {
         const auto *P = Image.readVA(PC, 5);
         if (P && P[0] == 0xb8)
-          Selector = llvm::support::endian::read32le(P + 1);
+          Words = xenPayloadWords(llvm::support::endian::read32le(P + 1));
       }
     }
-    Add({RAX, RDI, RSI});
-    if (Selector != Multicall) {
-      Add({RDX});
-      if (Selector != VcpuOp)
-        Add({R10, R8});
-    }
-    // The Linux Xen inline-asm ABI keeps CX and R11 across the
-    // trampoline. In particular, the PV wrapper saves both around SYSCALL.
-    ABI.Preserved = family(RCX) | family(R11);
+    Add({RAX});
+    for (unsigned I = 0; I < Words; ++I)
+      Add({Payload[I]});
+    // Only the five payload carriers and AX are clobbered, even for
+    // short operations. R9 is not an argument and the PV wrapper saves
+    // CX and R11 around SYSCALL.
+    ABI.Preserved = family(RCX) | family(R9) | family(R11);
     ABI.Result = RAX;
     ABI.ResultBytes = 8;
     return ABI;

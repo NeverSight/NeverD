@@ -18009,9 +18009,11 @@ and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
-A Xen hypercall through the verified amd64 trampoline preserves RCX and R11.
-A proved multicall selector consumes two payload words, a vCPU operation
-three; dynamic selectors retain all five. `__stack_chk_fail` and
+A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
+and R11. A known selector loaded immediately before the call can establish
+the number of payload words: two for multicall, three for a vCPU operation.
+Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
+payload registers can still be clobbered. `__stack_chk_fail` and
 `kernel_fpu_end` consume no arguments. Two constant formats selected
 within a block must agree on argument carriers, just like formats from
 separate predecessors. After calls are bound, a partial register write
@@ -18101,8 +18103,14 @@ diagnostics take a module string and a 32-bit line number, with an extra
 32-bit status for `acpi_exception`; `acpi_info` takes the format first.
 Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
-On i386 the variadic prefix is stack-based even for
-a regparm kernel. A full aligned word in a required prefix slot is an
+The ACPICA table operations `acpi_tb_resize_root_table_list`,
+`acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
+status without reading arguments, even after a logging call.
+On i386 the variadic prefix is stack-based even for a regparm kernel.
+A complete immutable format requiring only single-word arguments can
+exclude contiguous caller locals beyond the last argument. A wide
+conversion alone does not establish that bound.
+A full aligned word in a required prefix slot is an
 argument even when the caller pushes an incoming nonvolatile register.
 This does not reclassify saves outside the prefix. The prefix remains
 typed when later arguments spill to the stack. The amd64 binding uses

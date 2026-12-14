@@ -6249,14 +6249,16 @@ TEST(X86LinuxKernelSource, MixedLoggerPrefixesDoNotConsumeSpareRegisters) {
                                          SiteTable);
       } else {
         // Even under regparm(3) a variadic call is entirely stack based.
+        // One older word is a caller local, not another vararg.
+        B.insert(B.end(), {0x6a, 0x7b});
         for (unsigned K = Count; K; --K)
           B.insert(B.end(), {0x68, uint8_t(K), 0, 0, 0});
-        llvm::support::endian::write32le(B.data() + 6, SiteTable);
+        llvm::support::endian::write32le(B.data() + 8, SiteTable);
       }
       const size_t Call = B.size();
       B.insert(B.end(), {0xe8, 0, 0, 0, 0});
       if (A == Arch::X86)
-        B.insert(B.end(), {0x83, 0xc4, uint8_t(4 * Count)});
+        B.insert(B.end(), {0x83, 0xc4, uint8_t(4 * (Count + 1))});
       B.push_back(0xc3);
       const auto Target = B.size();
       llvm::support::endian::write32le(B.data() + Call + 1, Target - Call - 5);
@@ -6266,6 +6268,9 @@ TEST(X86LinuxKernelSource, MixedLoggerPrefixesDoNotConsumeSpareRegisters) {
       I.addSymbol(Test.Name, Entry + Target, 1, true).Origin =
           NameOrigin::Stated;
       I.Segments.back().Flags = SegmentFlags::Readable;
+      for (auto &Section : I.Sections)
+        if (Section.Name == ".rodata")
+          Section.Flags = SegmentFlags::Readable;
       I.Segments.back().Data[0] = '%';
       I.Segments.back().Data[1] = 'u';
       readX86LinuxPatchSites(I);
@@ -6301,6 +6306,35 @@ TEST(X86LinuxKernelSource, MixedLoggerPrefixesDoNotConsumeSpareRegisters) {
       });
     }
   }
+}
+
+TEST(X86LinuxKernelSource, AcpiTableStatusDoesNotConsumeScratchRegisters) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (const char *Name :
+         {"acpi_tb_resize_root_table_list", "acpi_tb_initialize_facs",
+          "acpi_tb_load_namespace"}) {
+      SCOPED_TRACE(Name);
+      // A live caller-saved word precedes a status(void) call.
+      auto I = image(A, BinaryFormat::ELF,
+                     {uint8_t(A == Arch::X64 ? 0xbf : 0xb8), 9, 0, 0, 0, 0xe8,
+                      1, 0, 0, 0, 0xc3, 0x31, 0xc0, 0xc3});
+      I.Symbols.front().Size = 11;
+      I.addSymbol(Name, Entry + 11, 3, true).Origin = NameOrigin::Stated;
+      checkKernelProjection(I, [Name](const MedFunc &F, llvm::StringRef C) {
+        unsigned Seen = 0;
+        for (const auto &Block : F.Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL) {
+              ++Seen;
+              ASSERT_TRUE(Op.IntegerCallSignature) << C.str();
+              EXPECT_TRUE(Op.IntegerCallSignature->Parameters.empty());
+              EXPECT_EQ(Op.Output.Size, 4u);
+            }
+        EXPECT_EQ(Seen, 1u);
+        EXPECT_TRUE(C.contains(std::string(Name) + "()")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
 }
 
 TEST(X86LinuxKernelSource, IntegerLoggersKeepResultAndCorrectFormatPosition) {
@@ -6454,7 +6488,9 @@ TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {
     // A decoy RCX and a distinct R10 expose accidental SysV rebinding.
     B.insert(B.end(), {0xbf, 1, 0, 0, 0, 0xbe, 2, 0, 0, 0});
     if (Selector) {
-      if (*Selector == 24)
+      if (*Selector == 1 || *Selector == 29)
+        B.insert(B.end(), {0x41, 0xba, 4, 0, 0, 0, 0x41, 0xb8, 5, 0, 0, 0});
+      if (*Selector == 24 || *Selector == 1 || *Selector == 29)
         B.insert(B.end(), {0x31, 0xd2});
       B.insert(B.end(), {0xb8, *Selector, 0, 0, 0});
     } else
@@ -6467,10 +6503,14 @@ TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {
   };
   const auto Multi = Setup(13);
   const auto Vcpu = Setup(24);
+  const auto Platform = Setup(7);
+  const auto Event = Setup(32);
+  const auto Update = Setup(1);
+  const auto Sched = Setup(29); // Ambiguous two/three-word variant.
   const auto Single = Setup(std::nullopt);
   B.push_back(0xc3);
   const auto Trampoline = B.size();
-  for (auto Site : {Multi, Vcpu, Single})
+  for (auto Site : {Multi, Vcpu, Platform, Event, Update, Sched, Single})
     llvm::support::endian::write32le(B.data() + Site + 1,
                                      Trampoline - Site - 5);
   B.insert(B.end(), {0xe9, 3, 0, 0, 0, 0x0f, 0xb9, 0xcc, 0xc3});
@@ -6490,22 +6530,25 @@ TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {
         ++Found;
         ASSERT_TRUE(Op.IntegerCallSignature);
         const auto &Params = Op.IntegerCallSignature->Parameters;
-        ASSERT_EQ(Params.size(), Op.Addr == Entry + Multi  ? 3u
-                                 : Op.Addr == Entry + Vcpu ? 4u
-                                                           : 6u);
+        ASSERT_EQ(Params.size(),
+                  Op.Addr == Entry + Platform                            ? 2u
+                  : Op.Addr == Entry + Update                            ? 5u
+                  : Op.Addr == Entry + Multi || Op.Addr == Entry + Event ? 3u
+                  : Op.Addr == Entry + Vcpu                              ? 4u
+                                                                         : 6u);
         if (Op.Addr == Entry + Vcpu)
           EXPECT_EQ(Params.back().Register, x86reg::RDX);
         EXPECT_EQ(Params.front().Register, x86reg::RAX);
-        if (Op.Addr == Entry + Single)
+        if (Params.size() >= 5)
           EXPECT_EQ(Params[4].Register, x86reg::R10);
         // xen-asm.S preserves the syscall scratch registers, but not the
         // payload carriers. The caller can still test CX on the error edge.
-        for (auto Reg : {x86reg::RCX, x86reg::R11})
+        for (auto Reg : {x86reg::RCX, x86reg::R9, x86reg::R11})
           EXPECT_NE(Op.CallPreservedGPRs & (1u << (Reg / 8)), 0u);
         EXPECT_EQ(Op.CallPreservedGPRs & (1u << (x86reg::R10 / 8)), 0u);
         EXPECT_EQ(Op.Output.Size, 8u);
       }
-    EXPECT_EQ(Found, 3u);
+    EXPECT_EQ(Found, 7u);
     EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
     // Check the final call expressions too: a declaration must not
     // silently undo the operand proof during LLVM argument coercion.
@@ -6515,7 +6558,7 @@ TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {
     for (auto Line : Lines)
       if (Line.starts_with(" ") && Line.contains("__SCT__xen_hypercall("))
         Commas.push_back(Line.count(','));
-    EXPECT_EQ(Commas, (std::vector<size_t>{2, 3, 5})) << Text.str();
+    EXPECT_EQ(Commas, (std::vector<size_t>{2, 3, 1, 2, 4, 5, 5})) << Text.str();
   });
 }
 

@@ -5357,6 +5357,31 @@ void recoverCallAbi(
           }
         }
       }
+      // An i386 cdecl logger can be followed on the stack by saved
+      // locals. Only bound a contiguous run of single-word arguments from
+      // an immutable format. A wide conversion may consume several slots.
+      if (Logger && TheArch == Arch::X86 && IntPart.empty() &&
+          FoundFP.empty() && StackPart.size() > Logger->FixedCount &&
+          StackPartOffsets.size() == StackPart.size()) {
+        const unsigned Fixed = Logger->FixedCount;
+        const auto &Format = StackPart[Fixed - 1];
+        if (Format.isConst()) {
+          const auto Named = formatIntegerArguments(
+              *Img, Format.ConstVal, /*SingleWord=*/true,
+              /*PlainInitialText=*/false, RelocationSymbols);
+          if (Named && Fixed + *Named < StackPart.size()) {
+            const size_t Keep = Fixed + *Named;
+            size_t I = 0;
+            while (I < Keep && StackPart[I].Size == 4 &&
+                   StackPartOffsets[I] == static_cast<int64_t>(4 * I))
+              ++I;
+            if (I == Keep) {
+              StackPart.resize(Keep);
+              StackPartOffsets.resize(Keep);
+            }
+          }
+        }
+      }
       // A fixed positional call with a proved, full integer register prefix
       // also has an unambiguous stack tail. Retain its observed byte offsets
       // for source records passed after the Win64 home area.
