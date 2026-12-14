@@ -3,6 +3,24 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 CPU query restores (2026-12-13)
+
+At `bf2eaa8b18`, the first EBX restore in two CPUID sequences
+can supply the second save. Both loads must otherwise feed dead values.
+Other loads need a separate complete overwrite and a returned frame
+address blocks removal. Recheck
+`MedSourceStackAccesses.Win32PairedCpuQueriesNeedTwoDeadRestores`.
+
+The two queries ran in all 72 EXEs under Wine. The saved words and
+register values matched and the generated C reproduced the return and
+observed global writes. The other 12 DLLs have only cross-view evidence.
+All 336 generated functions ran at O0 and O2 with two feature inputs.
+The optimized LLVM C sweep dropped 56 more observations, of which 48
+have original execution evidence. HighC dropped 60 other incoming
+register traps tracked separately. The 2,652 open observations include
+the 304 conditional uses described below. The 48 required guards and
+189 raw IR failures are unchanged.
+
 ## Win32 stack word lifetimes (2026-12-13)
 
 At `fd293ee081`, Win32 source recovery distinguishes the entry push
