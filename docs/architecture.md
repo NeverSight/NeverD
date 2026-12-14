@@ -14883,7 +14883,12 @@ LLVM C stores the same value wherever a store of that entry frame pointer
 stays because something may read it, on x86 as on AArch64: Go 1.16 and
 earlier pointer wrappers publish the address of their saved RBP in the
 panic's `argp`, and that save read as missing machine state and trapped on
-every call.
+every call. HighC keeps such a save too when the function hands its address
+on, stored to memory or passed to a call, on every architecture, as MedIR's
+callee-save observers count both; it resolves an address that renaming gave
+a local of its own through that local's only assignment. A callee-saved
+register that a handed-on address reaches, as x86 C++ exception handling's
+saved ESP does, stays the ABI's to restore, as C keeps its own.
 A function that hands that frame pointer back keeps its caller's frame the
 same way (`isCallerFrameEntry`): Go's `runtime.getfp` is `mov rax, rbp;
 ret`, from which `getcallerfp` and `traceStack` walk the frames. The return
