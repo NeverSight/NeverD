@@ -58,13 +58,22 @@ void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds) {
     return;
   auto &Function = *Seeds.front()->getFunction();
   std::optional<llvm::DominatorTree> Dominators;
+  const auto Dominates = [&](const llvm::Instruction *A,
+                             const llvm::Instruction *B) {
+    if (A->getParent() == B->getParent())
+      return A->comesBefore(B);
+    if (!Dominators)
+      Dominators.emplace(Function);
+    return Dominators->dominates(A, B);
+  };
   for (auto *Seed : Seeds) {
     auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(Seed->getPointerOperand());
     // An SEH marker may precede the block containing the private
     // allocations. Require the seed to belong to its own allocation's
     // block, then check dominance over the complete exceptional CFG.
     if (!Slot || Seed->getParent() != Slot->getParent() || !Seed->isSimple() ||
-        Seed->hasMetadata() || Slot->hasMetadata())
+        Seed->hasMetadata() || Slot->hasMetadata() ||
+        Seed->getValueOperand()->getType() != Slot->getAllocatedType())
       continue;
 
     llvm::StoreInst *Definition = nullptr;
@@ -73,16 +82,26 @@ void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds) {
       if (User == Seed)
         continue;
       if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(User)) {
-        if (Definition || !Store->isSimple() || Store->hasMetadata() ||
+        if (!Store->isSimple() || Store->hasMetadata() ||
             Store->getPointerOperand() != Slot ||
-            Store->getValueOperand() == Slot) {
+            Store->getValueOperand() == Slot ||
+            Store->getValueOperand()->getType() != Slot->getAllocatedType()) {
           Private = false;
           break;
         }
-        Definition = Store;
+        // Flag lowering can write a result and its simplified form back
+        // to back. The first full write in that block already kills the
+        // seed. Do not infer a kill by combining incomparable paths.
+        if (Definition && Definition->getParent() != Store->getParent()) {
+          Private = false;
+          break;
+        }
+        if (!Definition || Store->comesBefore(Definition))
+          Definition = Store;
       } else if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(User)) {
         if (!Load->isSimple() || Load->hasMetadata() ||
-            Load->getPointerOperand() != Slot) {
+            Load->getPointerOperand() != Slot ||
+            Load->getType() != Slot->getAllocatedType()) {
           Private = false;
           break;
         }
@@ -91,15 +110,11 @@ void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds) {
         break;
       }
     }
-    if (!Private || !Definition)
-      continue;
-    if (!Dominators)
-      Dominators.emplace(Function);
-    if (!Dominators->dominates(Seed, Definition))
+    if (!Private || !Definition || !Dominates(Seed, Definition))
       continue;
     for (auto *User : Slot->users()) {
       if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(User);
-          Load && !Dominators->dominates(Definition, Load)) {
+          Load && !Dominates(Definition, Load)) {
         Private = false;
         break;
       }

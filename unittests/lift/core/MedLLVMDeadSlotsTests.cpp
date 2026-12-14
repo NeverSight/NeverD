@@ -232,6 +232,45 @@ TEST_F(MedLLVMDeadSlots, AnExceptionMarkerMayPrecedeThePrivateSlot) {
   EXPECT_EQ(Slot->getNumUses(), 2u);
 }
 
+TEST_F(MedLLVMDeadSlots, TwoFlagWritesPrecedeTheFirstObservation) {
+  auto *Slot = Builder.CreateAlloca(Builder.getInt8Ty());
+  auto *Initial = neverd::llvm_source_unknown::createEntrySeed(
+      Builder, Builder.getInt8Ty());
+  llvm::WeakTrackingVH InitialHandle(Initial);
+  auto *Seed = Builder.CreateStore(Initial, Slot);
+  llvm::WeakTrackingVH SeedHandle(Seed);
+  Builder.CreateStore(Builder.getInt8(0), Slot);
+  Builder.CreateStore(Builder.getInt8(1), Slot);
+  auto *Flag = Builder.CreateLoad(Builder.getInt8Ty(), Slot);
+  Builder.CreateRet(Builder.CreateZExt(Flag, Builder.getInt32Ty()));
+  neverd::discardOverwrittenMedLLVMSeeds({Seed});
+  EXPECT_EQ(SeedHandle, nullptr);
+  EXPECT_EQ(InitialHandle, nullptr);
+  EXPECT_EQ(Slot->getNumUses(), 3u);
+}
+
+TEST_F(MedLLVMDeadSlots, NarrowStoreLeavesSomeEntryBytesObservable) {
+  auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
+  auto *Seed = Builder.CreateStore(Builder.getInt32(0x100), Slot);
+  llvm::WeakTrackingVH SeedHandle(Seed);
+  Builder.CreateStore(Builder.getInt8(1), Slot);
+  Builder.CreateRet(Builder.CreateLoad(Builder.getInt32Ty(), Slot));
+  neverd::discardOverwrittenMedLLVMSeeds({Seed});
+  EXPECT_NE(SeedHandle, nullptr);
+}
+
+TEST_F(MedLLVMDeadSlots, AReadBeforeBothWritesStillObservesEntryState) {
+  auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
+  auto *Seed = Builder.CreateStore(Builder.getInt32(11), Slot);
+  llvm::WeakTrackingVH SeedHandle(Seed);
+  auto *Value = Builder.CreateLoad(Builder.getInt32Ty(), Slot);
+  Builder.CreateStore(Builder.getInt32(41), Slot);
+  Builder.CreateStore(Builder.getInt32(42), Slot);
+  Builder.CreateRet(Value);
+  neverd::discardOverwrittenMedLLVMSeeds({Seed});
+  EXPECT_NE(SeedHandle, nullptr);
+}
+
 TEST_F(MedLLVMDeadSlots, PreservesASeedObservedBeforeTheStoreInTheSameBlock) {
   auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
   auto *Seed = Builder.CreateStore(Builder.getInt32(11), Slot);
