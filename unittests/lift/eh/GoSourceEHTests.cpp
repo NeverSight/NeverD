@@ -1187,4 +1187,109 @@ TEST(GoSourceEH, StackABITargetsSayWhyTheirFlowStaysReadable) {
   }
 }
 
+#if defined(__linux__) && defined(__x86_64__)
+/// A cgo call's C function writes the call's result through the address of
+/// the `_Cfunc_` wrapper's argument words, in its caller's frame, where the
+/// views' call returns none: a function that recovers and reads such a
+/// result keeps its readable form in both views, marked analysis-only with
+/// the reason, where its C would read a word nothing wrote. One whose cgo
+/// call returns nothing states its flow as C.
+TEST(GoSourceEH, ACgoResultKeepsItsReaderReadable) {
+  constexpr const char *Source = R"go(package main
+
+// static int twice(int x) { return 2 * x; }
+// static void ping(void) {}
+import "C"
+
+import "fmt"
+
+//go:noinline
+func viaCgo(n int) (r int) {
+	defer func() {
+		if recover() != nil {
+			r = -1
+		}
+	}()
+	return int(C.twice(C.int(n)))
+}
+
+//go:noinline
+func pingCgo(n int) (r int) {
+	defer func() {
+		if recover() != nil {
+			r = -1
+		}
+	}()
+	C.ping()
+	return n + 1
+}
+
+func main() {
+	fmt.Println(viaCgo(21), pingCgo(1))
+}
+)go";
+  std::string Go, Why;
+  if (!runsHere(Go, Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  ASSERT_TRUE(writeFile(Dir.file("main.go"), Source));
+  std::string Output, Release;
+  ASSERT_EQ(run(Go, {"version"}, Dir, Release), 0) << Release;
+  std::smatch Version;
+  ASSERT_TRUE(std::regex_search(Release, Version, std::regex(R"(go1\.(\d+))")))
+      << Release;
+  const int Minor = std::stoi(Version[1].str());
+  if (Minor < 20)
+    GTEST_SKIP() << Release << " has no go build -C";
+  ASSERT_TRUE(writeFile(Dir.file("go.mod"),
+                        "module fixture\n\ngo 1." +
+                            std::to_string(std::min(Minor, 22)) + "\n"));
+  // cgo builds the C part with the host clang.
+  std::vector<std::string> Variables;
+  for (const char *Name : {"PATH", "HOME", "TMPDIR"})
+    if (const char *Value = std::getenv(Name))
+      Variables.push_back(std::string(Name) + "=" + Value);
+  Variables.push_back("GOCACHE=" + Dir.file("gocache"));
+  Variables.push_back("GOPATH=" + Dir.file("gopath"));
+  Variables.push_back("GOFLAGS=-mod=mod");
+  Variables.push_back("GOTOOLCHAIN=local");
+  Variables.push_back("CGO_ENABLED=1");
+  Variables.push_back(std::string("CC=") + NEVERD_TEST_CLANG);
+  std::vector<llvm::StringRef> Environment(Variables.begin(), Variables.end());
+  const std::string Original = Dir.file("original");
+  ASSERT_EQ(run(Go,
+                {"build", "-C", Dir.Path.str().str(), "-trimpath", "-o",
+                 Original, "."},
+                Dir, Output, Environment),
+            0)
+      << Output;
+  for (const View Into : {View::HighC, View::LLVMC})
+    for (const char *Function : {"main.viaCgo", "main.pingCgo"}) {
+      SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+      SCOPED_TRACE(Function);
+      const std::string C = Dir.file("unit.c");
+      (void)llvm::sys::fs::remove(C);
+      std::vector<std::string> Arguments = {"decompile", "--func", Function};
+      if (Into == View::LLVMC)
+        Arguments.push_back("--llvm");
+      Arguments.insert(Arguments.end(), {"--language=c", "-o", C, Original});
+      ASSERT_EQ(run(NEVERD_BINARY, Arguments, Dir, Output), 0) << Output;
+      auto Text = llvm::MemoryBuffer::getFile(C);
+      ASSERT_TRUE(static_cast<bool>(Text));
+      const std::string Unit = (*Text)->getBuffer().str();
+      if (llvm::StringRef(Function) == "main.viaCgo") {
+        EXPECT_NE(Unit.find("neverd.analysis-only"), std::string::npos) << Unit;
+        EXPECT_NE(Unit.find("a word of the argument words of its call of "
+                            "main._Cfunc_twice"),
+                  std::string::npos)
+            << Unit;
+      } else {
+        EXPECT_EQ(Unit.find("neverd.analysis-only"), std::string::npos) << Unit;
+        EXPECT_NE(Unit.find("neverd_go_"), std::string::npos) << Unit;
+      }
+    }
+}
+#endif
+
 } // namespace

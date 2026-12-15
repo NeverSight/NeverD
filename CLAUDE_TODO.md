@@ -1254,9 +1254,15 @@ Open, in order:
   program does not link. A cgo call goes through a `_Cfunc_` wrapper, which
   Go compiles under the stack ABI (`cgo_unsafe_args`) without the pclntab's
   assembly flag, so NeverD takes it for register-ABI code; its C function
-  writes the result through the address of the wrapper's argument words, and
-  both views read that word where nothing wrote it (the general "results
-  written through an address" case of Go's stack results). A hardware fault
+  writes the result through the address of the wrapper's argument words. A
+  function whose defer, panic and recover flow reads such a result keeps its
+  readable form, analysis-only, with the reason
+  (`goUnreturnedCallWordRead`); any other function still reads that word
+  where nothing wrote it (the general "results written through an address"
+  case of Go's stack results). The Darwin runtime calls libc the same way
+  (`runtime.nanotime1` is `cgo_unsafe_args` over `libcCall`), so its callers
+  that defer, panic or recover are analysis-only in the macOS Go probes. Running cgo would need the wrapper's
+  argument words in C and `runtime.cgocall` from the support library. A hardware fault
   in translated Go, such as a nil dereference a deferred recover would stop,
   ends the program where Go would panic.
   Go code on its stack-based internal ABI (386, arm, amd64 before Go 1.17)

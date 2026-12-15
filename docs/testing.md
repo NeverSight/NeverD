@@ -24296,6 +24296,13 @@ views. Each must stay readable with the reason `goSourceFlow` gives, or its
 decompilation must fail; none may print its runtime calls as plain calls. Some
 arm functions do not decode yet: the code after a `RET` that only reaches
 `runtime.deferreturn` stops the decoder.
+`GoSourceEH.ACgoResultKeepsItsReaderReadable` builds, on x86-64 Linux, a cgo
+fixture whose C part the host clang compiles. A function that recovers and
+returns a cgo call's result must stay readable in both views with the reason
+`goSourceFlow` gives: the call's C function writes the result through the
+address of the `_Cfunc_` wrapper's argument words, where the views' call
+returns none. A function whose cgo call returns nothing must state its flow
+through the support library.
 `GoSourceEH.EveryResultReachesACallerOutsideTheRun` translates, on x86-64
 Linux, three functions no translated caller reads every result of: one whose
 deferred call recovers a panic and sets its error beside its count, one that

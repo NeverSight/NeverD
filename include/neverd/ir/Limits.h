@@ -898,6 +898,9 @@ inline constexpr unsigned kGoIndirectCallTargetBlocks = 8;
 /// How many bytes of its caller's frame goStackFrameUse follows a Go
 /// stack-ABI function into where its record gives its arguments no size.
 inline constexpr uint32_t kGoUnrecordedFrameBytes = 0x400;
+/// How many bytes of a Go function's frame goUnreturnedCallWordRead follows,
+/// from the lowest argument word of the calls it follows to the highest.
+inline constexpr uint32_t kGoCallWordBytesFollowed = 0x10000;
 inline constexpr int kMedABIPassSupportAuthenticatedStackOffsetDepthLimit = 128;
 inline constexpr int kMedABIPassSupportPreservesSpillAcrossCallDepthLimit = 16;
 inline constexpr int kMedABIPassSupportStackPtrDeltaAtDepthLimit = 128;

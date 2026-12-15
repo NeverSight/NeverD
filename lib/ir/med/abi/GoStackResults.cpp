@@ -25,6 +25,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -624,6 +625,171 @@ bool goLeavesItsStack(const MedFunc &Func, Arch A, BinaryFormat F) {
         return true;
   }
   return false;
+}
+
+std::optional<GoUnreturnedCallWord> goUnreturnedCallWordRead(
+    const MedFunc &Func, Arch A, BinaryFormat F,
+    llvm::function_ref<std::optional<GoCallWords>(const MedOp &)> CallWords) {
+  if (Func.Blocks.empty())
+    return std::nullopt;
+  size_t Budget = limits::ir::kSourceCallReturnReadWork;
+  const std::map<const MedOp *, MedVar> Stacks =
+      sourceCallStackPointers(Func, A, Budget);
+  MedEntryStackOffsets Offsets(Func, A, F);
+  const int64_t Base = goStackArgumentLayout(A).CallStackBase;
+  // The words of each call followed, from the entry stack pointer, and
+  // whether the call returns values in them.
+  struct Area {
+    int64_t Begin;
+    int64_t End;
+    bool Returns;
+  };
+  std::map<const MedOp *, Area> Areas;
+  int64_t Low = std::numeric_limits<int64_t>::max();
+  int64_t High = std::numeric_limits<int64_t>::min();
+  bool Leaves = false;
+  for (const auto &[Call, Stack] : Stacks) {
+    if (!isCall(*Call) || Call->Dead || Call->DoesNotReturn || Call->IsTailCall)
+      continue;
+    const std::optional<GoCallWords> Words = CallWords(*Call);
+    if (!Words || !Words->Bytes)
+      continue;
+    const std::optional<int64_t> At = Offsets.query(Stack);
+    if (!At)
+      continue;
+    const int64_t Begin = *At + Base;
+    const int64_t End = Begin + static_cast<int64_t>(Words->Bytes);
+    Areas.emplace(Call, Area{Begin, End, Words->Returns});
+    Leaves |= !Words->Returns;
+    Low = std::min(Low, Begin);
+    High = std::max(High, End);
+  }
+  if (!Leaves || High - Low > limits::ir::kGoCallWordBytesFollowed)
+    return std::nullopt;
+  const auto Span = static_cast<uint32_t>(High - Low);
+  // The bytes of those words an address names from its own on, as many as
+  // \p Size, counted from the lowest.
+  using Run = std::pair<uint32_t, uint32_t>;
+  const auto Bytes = [&](const MedVar &Address,
+                         int64_t Size) -> std::optional<Run> {
+    if (Address.Kind != MedVar::Temp && Address.Kind != MedVar::Reg)
+      return std::nullopt;
+    const std::optional<int64_t> At = Offsets.query(Address);
+    if (!At || *At >= High || *At + Size <= Low)
+      return std::nullopt;
+    return std::pair(static_cast<uint32_t>(std::max(*At, Low) - Low),
+                     static_cast<uint32_t>(std::min(*At + Size, High) - Low));
+  };
+  // Each block's events in order: a read, a call that leaves its words with
+  // no value, an address handed on, from which a callee may write every byte
+  // above, and a store, or a call that returns values in its words.
+  struct Event {
+    enum : uint8_t { Read, Leave, Escape, Write } What;
+    uint32_t Begin;
+    uint32_t End;
+    const MedOp *Op;
+  };
+  llvm::DenseMap<int, size_t> Index;
+  for (size_t I = 0; I < Func.Blocks.size(); ++I)
+    Index[Func.Blocks[I].Id] = I;
+  std::vector<std::vector<Event>> Events(Func.Blocks.size());
+  for (size_t I = 0; I < Func.Blocks.size(); ++I)
+    for (const MedOp &Op : Func.Blocks[I].Ops) {
+      const std::optional<med_calling_conv_detail::StackMemoryRead> Read =
+          med_calling_conv_detail::stackMemoryRead(Op);
+      if (Read)
+        if (const auto At = Bytes(Op.Inputs[Read->AddressInput],
+                                  std::max<int64_t>(Read->Bytes, 1)))
+          Events[I].push_back({Event::Read, At->first, At->second, &Op});
+      if (const auto Found = Areas.find(&Op); Found != Areas.end())
+        Events[I].push_back(
+            {Found->second.Returns ? Event::Write : Event::Leave,
+             static_cast<uint32_t>(Found->second.Begin - Low),
+             static_cast<uint32_t>(Found->second.End - Low), &Op});
+      if (!carriesAddress(Op.Opcode))
+        for (uint8_t K = 0; K < Op.NumInputs; ++K) {
+          if (((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
+               K == 0) ||
+              (Read && K == Read->AddressInput))
+            continue;
+          if (const auto At = Bytes(Op.Inputs[K], High - Low))
+            Events[I].push_back({Event::Escape, At->first, Span, &Op});
+        }
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        if (const auto At =
+                Bytes(Op.Inputs[0], std::max<int64_t>(Op.Inputs[1].Size, 1)))
+          Events[I].push_back({Event::Write, At->first, At->second, &Op});
+    }
+  // The bytes some path to a block's end left with no value: none at the
+  // entry, or where the runtime enters a block no other leads to.
+  std::vector<llvm::BitVector> Out(Func.Blocks.size(), llvm::BitVector(Span));
+  const auto In = [&](size_t I) {
+    llvm::BitVector State(Span);
+    if (I != 0)
+      for (const int Pred : Func.Blocks[I].Preds)
+        if (const auto Found = Index.find(Pred); Found != Index.end())
+          State |= Out[Found->second];
+    return State;
+  };
+  const auto Apply = [](llvm::BitVector &State, const Event &E) {
+    if (E.What == Event::Leave)
+      State.set(E.Begin, E.End);
+    else if (E.What != Event::Read)
+      State.reset(E.Begin, E.End);
+  };
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      if (Budget < Events[I].size() + 1)
+        return std::nullopt;
+      Budget -= Events[I].size() + 1;
+      llvm::BitVector State = In(I);
+      for (const Event &E : Events[I])
+        Apply(State, E);
+      if (State != Out[I]) {
+        Out[I] = std::move(State);
+        Changed = true;
+      }
+    }
+  }
+  for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+    llvm::BitVector State = In(I);
+    const MedOp *Newest = nullptr;
+    for (const Event &E : Events[I]) {
+      if (E.What != Event::Read) {
+        if (E.What == Event::Leave)
+          Newest = E.Op;
+        Apply(State, E);
+        continue;
+      }
+      for (uint32_t Byte = E.Begin; Byte < E.End; ++Byte) {
+        if (!State.test(Byte))
+          continue;
+        // The call whose words hold the byte: the block's newest such call,
+        // else one whose words do.
+        const int64_t At = Low + Byte;
+        const auto Holds = [&](const MedOp *Call) {
+          const auto Found = Areas.find(Call);
+          return Found != Areas.end() && !Found->second.Returns &&
+                 Found->second.Begin <= At && At < Found->second.End;
+        };
+        const MedOp *Call = Newest && Holds(Newest) ? Newest : nullptr;
+        for (const auto &Area : Areas)
+          if (!Call && Holds(Area.first))
+            Call = Area.first;
+        GoUnreturnedCallWord Found;
+        Found.Read = E.Op->Addr;
+        if (Call) {
+          Found.Call = Call->Addr;
+          if (Call->NumInputs && Call->Inputs[0].isConst())
+            Found.Callee = Call->Inputs[0].ConstVal;
+        }
+        return Found;
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 unsigned dropGoStackResultParameters(MedFunc &Func, Arch A) {

@@ -7124,7 +7124,15 @@ arm64 code keeps its frame pointer's word there too, mimicking x86), whether
 the function calls recover() or is a
 wrapper the toolchain generated (`GoModuleInfo::WrapperEntries`, internal/abi's
 FuncIDWrapper, the last FuncID), and why the flow has no C form where it has
-none. LLVM C lowers it as it emits the function (`emitSourceGo`,
+none. A call of Go assembly returns its results in its argument words, which
+the views store (`storeGoStackCallResults`); a call of compiled Go code,
+which NeverD gives Go's registers, returns none there. A flow that reads a
+word such a call left there with no value refuses
+(`goUnreturnedCallWordRead`), as a cgo call's result does, which its C
+function writes through the address of the `_Cfunc_` wrapper's argument
+words. Go compiles that wrapper, as it compiles the Darwin runtime's libc
+calls (`runtime.nanotime1`), under the stack ABI (`cgo_unsafe_args`) without
+the pclntab's assembly flag, so NeverD takes it for register-ABI code. LLVM C lowers it as it emits the function (`emitSourceGo`,
 `MedLLVMSourceGo.cpp`), HighC from the HighIR function MedToHigh gives it
 (`HighFunc::GoSource`, `HighCGoSupport.cpp`), each checking only what its own
 form can say, with the routines' names both read (`GoSupportRoutines.h`).
