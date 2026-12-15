@@ -3,6 +3,28 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win64 literal print arguments (2026-12-14)
+
+Two clang-cl nested exception programs forward register homes to UCRT
+even for a literal without conversions. Check the wrapper, list pointer,
+both imports, security cookie, helper and options leaf. For a caller
+outside the selected body require the forwarded entry word to have no
+other use. Both the call operation and its recovered arguments must
+agree. Keep supplied values and reject a changed home, import, consuming
+format or exceptional input to the recovered literal.
+
+Relative to 5754c40499, only eight of 1,536 outputs changed. Five
+functions per backend and optimization mode lost 18 diagnostics in
+each mode. Both writers passed 24 negative decompilations and the
+standalone checks. Eight Win64 executables under Wine compared return
+values and output for two literal strings and a three-integer control
+with three input vectors at O0 and O2. This executes the generated
+forwarders with UCRT and controlled cookie and options leaves. It does
+not exercise platform exception dispatch. Of the 955 remaining sites
+27 stop from entry, 650 require branches, 42 need exception edges,
+232 follow another stop and four have no recovered SSA edge. The 406
+conditional guards and separate 48 ARM32 guards are unchanged.
+
 ## Nested Win32 cleanup and filter frames (2026-12-14)
 
 The six candidate EH3 chains in xcpt4 now run the cleanup inside its

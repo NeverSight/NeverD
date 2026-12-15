@@ -45,6 +45,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -126,6 +127,14 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
       return std::nullopt;
     Limit = std::min(Limit, Data->second - (Address - Data->first));
   }
+  if (SingleWord && Img.Arch == Arch::X64 &&
+      Img.abiFormat() == BinaryFormat::COFF) {
+    // A literal and its terminator must fit in the same immutable range.
+    if (!Sec || !Sec->isReadable() || Sec->isExecutable() || Sec->IsImageHeader)
+      return std::nullopt;
+    Limit = std::min({Limit, Seg->Size - (Address - Seg->VA),
+                      Sec->Size - (Address - Sec->VA)});
+  }
   std::vector<uint16_t> Units;
   for (;;) {
     if (Units.size() >= Limit || Address > InvalidVA - Units.size())
@@ -185,6 +194,10 @@ constantsHeld(const MedVar &V, MedDefSiteIndex &Defs, int Depth = 0) {
   if (Site.Ambiguous)
     return std::nullopt;
   if (Site.Phi) {
+    // An exceptional entry supplies a value outside the normal predecessors.
+    // Do not infer a format from just the normal incoming constants.
+    if (Site.Phi->ExceptionalEntry)
+      return std::nullopt;
     std::set<uint64_t> Joined;
     for (const auto &Arg : Site.Phi->Args) {
       const auto Each = constantsHeld(Arg.second, Defs, Depth + 1);
@@ -268,6 +281,160 @@ std::optional<size_t> armPrintWords(const BinaryImage &Image, const MedVar &V,
     Words = std::max(Words, *Count);
   }
   return Words;
+}
+
+// Win64 reserves four argument homes. A local printf can spill the
+// three anonymous words even when the literal format consumes none.
+// Only fill a missing value after following that exact va_list to UCRT.
+bool win64LiteralPrint(const BinaryImage &Image, const MedCallInfo &Call,
+                       MedDefSiteIndex &Defs, const std::set<va_t> &Wrappers) {
+  if (!Wrappers.count(Call.TargetAddr) || Call.Args.size() != 4 ||
+      Call.ArgumentsFromPrototype || Call.SourceCallHint ||
+      Call.ArgumentsInCalleeRegisterOrder || Call.IsIndirect ||
+      Call.FloatingRegisterArgCount > 0)
+    return false;
+  const auto Formats = constantsHeld(Call.Args[0], Defs);
+  return Formats && Formats->size() == 1 &&
+         formatIntegerArguments(Image, *Formats->begin(), true) == 0u;
+}
+
+// A selected caller may omit the forwarding body. When it is present,
+// prove that the incoming register has no observer except the one slot
+// in the first print. This includes exceptional phi arguments.
+void bindWin64PrintWords(const BinaryImage &Image, std::vector<MedFunc> &Funcs,
+                         llvm::ArrayRef<MedFunc> Bodies) {
+  if (Image.Arch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
+      !llvm::any_of(Image.Imports, [](const Import &I) {
+        return I.Name == "__stdio_common_vfprintf" &&
+               coff_loader::isX64CRTStdioProvider(I.Module);
+      }))
+    return;
+  const auto Regs =
+      getTargetRegInfo(Arch::X64).integerParamRegs(Image.abiFormat());
+  if (Regs.size() != 4)
+    return;
+  std::set<va_t> Wrappers;
+  llvm::DenseSet<va_t> Seen;
+  for (const auto &F : Bodies)
+    for (const auto &C : F.CallInfos)
+      if (C.Args.size() == 4 && !C.IsIndirect && !C.SourceCallHint &&
+          !C.ArgumentsFromPrototype && Seen.insert(C.TargetAddr).second &&
+          med_calling_conv_detail::win64PrintForwarder(Image, C.TargetAddr))
+        Wrappers.insert(C.TargetAddr);
+  if (Wrappers.empty())
+    return;
+  std::map<va_t, unsigned> Optional;
+  for (const auto &F : Bodies) {
+    if (F.CallInfos.empty() ||
+        !Wrappers.contains(F.CallInfos.front().TargetAddr) ||
+        F.Params.size() != 4 || F.IsVariadic || F.SourceParametersBound ||
+        F.SourceTypeHint || F.AnalysisOnly || F.SkippedSSA ||
+        !F.CompleteLiftCoverage || !F.UnsafeIndirectBranchAddresses.empty() ||
+        !F.IntegerArgumentRegisters.empty() || F.HasUnresolvedSEHFrame ||
+        F.Blocks.empty() || Image.functionHasBytePatch(F.Entry))
+      continue;
+    const auto &First = F.CallInfos.front();
+    const auto &B = F.Blocks.front();
+    if (B.Id != First.BlockId || B.StartAddr != F.Entry || First.OpIdx < 0 ||
+        static_cast<size_t>(First.OpIdx) >= B.Ops.size())
+      continue;
+    MedDefSiteIndex Defs(F);
+    if (!win64LiteralPrint(Image, First, Defs, Wrappers))
+      continue;
+    const auto &Forward = B.Ops[First.OpIdx];
+    if (Forward.Opcode != NdOp::CALL || Forward.NumInputs != 5 ||
+        !Forward.Inputs[0].isConst() ||
+        Forward.Inputs[0].ConstVal != First.TargetAddr ||
+        Forward.Inputs[1] != First.Args[0])
+      continue;
+    for (size_t I = 1; I < 4; ++I) {
+      const auto &P = F.Params[I];
+      if (P.Kind != MedVar::Param || P.RegOff != Regs[I] || P.Id < 0 ||
+          P.Size != sizeof(uint64_t))
+        continue;
+      const auto Used = [&](const MedVar &V) {
+        return (V.Kind == MedVar::Reg || V.Kind == MedVar::Param) &&
+               !V.SSAVer && (V.Id == P.Id || V.RegOff == P.RegOff);
+      };
+      if (!Used(First.Args[I]) || First.Args[I].Id != P.Id ||
+          Forward.Inputs[I + 1] != First.Args[I])
+        continue;
+      bool Other = false;
+      for (const auto &C : F.CallInfos)
+        for (size_t J = 0; J < C.Args.size(); ++J)
+          if ((&C != &First || I != J) && Used(C.Args[J]))
+            Other = true;
+      for (const auto &Block : F.Blocks) {
+        for (const auto &Phi : Block.Phis) {
+          Other |= Phi.ExceptionalEntry && Used(*Phi.ExceptionalEntry);
+          for (const auto &[Pred, Arg] : Phi.Args)
+            Other |= Used(Arg);
+        }
+        for (const auto &Op : Block.Ops) {
+          // ABI setup may copy an entry argument onto itself.
+          if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+              Op.Output == Op.Inputs[0])
+            continue;
+          for (unsigned J = 0; J < Op.NumInputs; ++J)
+            if ((&Op != &Forward || J != I + 1) && Used(Op.Inputs[J]))
+              Other = true;
+        }
+      }
+      if (!Other)
+        Optional[F.Entry] |= 1u << I;
+    }
+  }
+  for (auto &F : Funcs) {
+    if (F.CallClobbers.empty() || F.CallInfos.empty() || F.SkippedSSA ||
+        !F.CompleteLiftCoverage || F.AnalysisOnly ||
+        !F.UnsafeIndirectBranchAddresses.empty() ||
+        Image.functionHasBytePatch(F.Entry))
+      continue;
+    std::optional<ValuesLeftByCalls> Left;
+    std::optional<MedDefSiteIndex> Defs;
+    llvm::DenseMap<int, MedBlock *> Blocks;
+    for (auto &C : F.CallInfos) {
+      if (C.Args.size() != 4 || C.IsIndirect || C.SourceCallHint ||
+          C.ArgumentsInCalleeRegisterOrder || C.ArgumentsFromPrototype ||
+          C.FloatingRegisterArgCount > 0)
+        continue;
+      unsigned Mask = 0;
+      if (Wrappers.contains(C.TargetAddr)) {
+        if (!Defs)
+          Defs.emplace(F);
+        if (win64LiteralPrint(Image, C, *Defs, Wrappers))
+          Mask = (1u << Regs.size()) - 1;
+      } else if (auto It = Optional.find(C.TargetAddr); It != Optional.end())
+        Mask = It->second;
+      if (!Mask)
+        continue;
+      // Selected LLVM bodies can still read the operands on the operation.
+      // Require the two views to agree before changing either of them.
+      if (Blocks.empty())
+        for (auto &B : F.Blocks)
+          Blocks.try_emplace(B.Id, &B);
+      auto *B = Blocks.lookup(C.BlockId);
+      if (!B || C.OpIdx < 0 || static_cast<size_t>(C.OpIdx) >= B->Ops.size())
+        continue;
+      auto &Op = B->Ops[C.OpIdx];
+      if (Op.Opcode != NdOp::CALL || Op.NumInputs != C.Args.size() + 1 ||
+          !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != C.TargetAddr ||
+          Op.Inputs[1] != C.Args[0])
+        continue;
+      if (!Left)
+        Left.emplace(F);
+      for (size_t I = 1; I < C.Args.size(); ++I) {
+        auto &Arg = C.Args[I];
+        if (!(Mask & (1u << I)) || Arg.Kind != MedVar::Reg ||
+            Arg.Size != sizeof(uint64_t) || Op.Inputs[I + 1] != Arg ||
+            !Left->containsForRegister(Arg, Regs[I]))
+          continue;
+        Arg = MedVar::makeConst(0, sizeof(uint64_t),
+                                ConstantAddressProvenance::Scalar);
+        Op.Inputs[I + 1] = Arg;
+      }
+    }
+  }
 }
 
 // A register can be promoted solely to fill an anonymous slot of
@@ -5894,9 +6061,11 @@ void recoverCallAbi(
     inferMedTypes(Func, TheArch, CalleeFPReturnSize);
 }
 
-void med_calling_conv_detail::bindARMOmittedPrintWords(
+void med_calling_conv_detail::bindOmittedPrintWords(
     const BinaryImage &Image, std::vector<MedFunc> &Funcs,
     llvm::ArrayRef<MedFunc> Omitted) {
+  if (Image.Arch == Arch::X64 && !Omitted.empty())
+    bindWin64PrintWords(Image, Funcs, Omitted);
   if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF ||
       Omitted.empty())
     return;
@@ -5905,8 +6074,10 @@ void med_calling_conv_detail::bindARMOmittedPrintWords(
                           armOptionalPrintWords(Omitted, Image, Wrappers));
 }
 
-void med_calling_conv_detail::boundARMSourcePrintCalls(
+void med_calling_conv_detail::boundSourcePrintCalls(
     const BinaryImage &Image, std::vector<MedFunc> &Funcs) {
+  if (Image.Arch == Arch::X64)
+    bindWin64PrintWords(Image, Funcs, Funcs);
   if (Image.Arch == Arch::ARM)
     boundARMPrintCalls(Funcs, Image);
 }

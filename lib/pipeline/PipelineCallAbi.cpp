@@ -688,14 +688,15 @@ std::vector<va_t> directCallTargets(const MedFunc &F) {
 
 /// A selected caller can reach a local printf through another function.
 /// Keep only the forwarding chain already admitted by the callee reader.
-/// This selects candidates. The ARM ABI pass checks the actual transfers,
+/// This selects candidates. The ABI pass checks the actual transfers,
 /// import, format and every other use before accepting any optional word.
 std::set<size_t>
-omittedARMPrintSupport(const BinaryImage &Image, const PipelineResult &Result,
-                       llvm::ArrayRef<std::shared_ptr<const MedFunc>> Bodies) {
+omittedPrintSupport(const BinaryImage &Image, const PipelineResult &Result,
+                    llvm::ArrayRef<std::shared_ptr<const MedFunc>> Bodies) {
   std::set<size_t> Support;
-  if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF ||
-      Bodies.empty() || !llvm::any_of(Image.Imports, [](const Import &I) {
+  if ((Image.Arch != Arch::ARM && Image.Arch != Arch::X64) ||
+      Image.abiFormat() != BinaryFormat::COFF || Bodies.empty() ||
+      !llvm::any_of(Image.Imports, [](const Import &I) {
         return I.Name == "__stdio_common_vfprintf";
       }))
     return Support;
@@ -727,6 +728,16 @@ omittedARMPrintSupport(const BinaryImage &Image, const PipelineResult &Result,
     if (First == Ops.end() || First->Opcode != NdOp::CALL ||
         !First->NumInputs || !First->Inputs[0].isConst())
       continue;
+    if (Image.Arch == Arch::X64) {
+      // The Win64 proof reads the wrapper and helper directly from the
+      // image. Only the forwarding caller needs recovered register uses.
+      const auto Target = First->Inputs[0].ConstVal;
+      if (!Result.CallPrototypeArguments.count(Target) &&
+          !Result.CallUserPrototypes.count(Target) &&
+          med_calling_conv_detail::win64PrintForwarder(Image, Target))
+        Support.insert(I);
+      continue;
+    }
     const auto Wrapper = ByEntry.find(First->Inputs[0].ConstVal);
     if (Wrapper == ByEntry.end())
       continue;
@@ -3273,7 +3284,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     for (auto &F : Result.MedFuncs)
       foldX86LinuxUnreadMerges(F, Img.Arch);
 
-  const auto Support = omittedARMPrintSupport(Img, Result, OmittedCallees);
+  const auto Support = omittedPrintSupport(Img, Result, OmittedCallees);
   if (Support.empty())
     return;
   // An arity-only memo cannot establish where a register went. Reuse the
@@ -3288,8 +3299,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       recover(Proof.MedFuncs.emplace_back(*OmittedCallees[I]));
   }
   matchCallsToCalleeSignatures(Img, Proof);
-  med_calling_conv_detail::bindARMOmittedPrintWords(Img, Result.MedFuncs,
-                                                    Proof.MedFuncs);
+  med_calling_conv_detail::bindOmittedPrintWords(Img, Result.MedFuncs,
+                                                 Proof.MedFuncs);
 }
 
 void matchCallsToCalleeSignatures(const BinaryImage &Img,

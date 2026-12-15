@@ -913,7 +913,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     // A variadic callee takes its call sites' overflow arguments as trailing
     // stack parameters, which MedToHigh seeds where its va_arg walk reads
     // them, as lift mode does for the LLVM emitter.
-    med_calling_conv_detail::boundARMSourcePrintCalls(Img, Result.MedFuncs);
+    med_calling_conv_detail::boundSourcePrintCalls(Img, Result.MedFuncs);
     finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
                             Img.Exports, &Img, &Result.callArgumentSources());
   } else {

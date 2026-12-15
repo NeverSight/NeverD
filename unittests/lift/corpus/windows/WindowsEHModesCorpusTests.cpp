@@ -1410,6 +1410,90 @@ TEST(WindowsEHModesCorpus, Arm64OutlinedUnwindsKeepTheirParentTargets) {
   }
 }
 
+// Neither literal asks vfprintf for an argument. R9 reaches the first
+// print only through a caller whose other parameters remain observable.
+TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/clang-cl/x86_64/fh3/gs";
+  for (bool Optimized : {false, true}) {
+    const std::string Opt = Optimized ? "o2" : "o0";
+    const auto Input =
+        Root / Opt / "windows-seh-tests" /
+        ("nested_collided-clang-cl-x86_64-fh3-gs-" + Opt + ".exe");
+    SCOPED_TRACE(Input.string());
+    const StringRef Print = Optimized ? "sub_1400012B0(" : "sub_1400014B0(";
+    const StringRef Forward =
+        Optimized ? "sub_140001190(0," : "sub_1400011E0(0,";
+    for (bool LLVMC : {false, true}) {
+      SCOPED_TRACE(LLVMC);
+      auto Source = decompileToSource(Input, 120, {}, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef Text(*Source);
+      const auto Second =
+          Text.split("Nested Exception test... ").second.split('\n').first;
+      EXPECT_TRUE(Second.contains(", 0, 0, 0)")) << Second.str();
+      const auto First = Text.split(Forward).second.split('\n').first;
+      EXPECT_TRUE(First.contains(", 0)")) << First.str();
+      EXPECT_FALSE(First.contains("no recovered")) << First.str();
+      const std::array<StringRef, 1> Select{Optimized ? "--func=0x140001190"
+                                                      : "--func=0x1400011e0"};
+      auto Alone = decompileToSource(Input, 120, Select, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Alone)) << toString(Alone.takeError());
+      EXPECT_TRUE(StringRef(*Alone).contains(Print));
+      EXPECT_FALSE(StringRef(*Alone).contains("no recovered"));
+      if (!Optimized) {
+        const std::array<StringRef, 1> Caller{"--func=0x140001bec"};
+        auto Tail = decompileToSource(Input, 120, Caller, LLVMC);
+        ASSERT_TRUE(static_cast<bool>(Tail)) << toString(Tail.takeError());
+        EXPECT_TRUE(StringRef(*Tail).contains(
+            LLVMC ? "sub_1400011E0(0," : "sub_1400011E0((uint64_t)0,"));
+        EXPECT_FALSE(StringRef(*Tail).contains("no recovered"));
+      }
+    }
+    // Either format may consume an argument. Changing the va_list home or
+    // import must also invalidate the proof. Only decompile these copies.
+    const StringRef Home =
+        Optimized ? "\x48\x8d\x7c\x24\x58" : "\x48\x8d\x44\x24\x68";
+    auto File = MemoryBuffer::getFile(Input.string());
+    ASSERT_TRUE(File);
+    for (StringRef Needle : std::array<StringRef, 4>{
+             "Nested Exception test... ", "Collided Unwind test... ",
+             "__stdio_common_vfprintf", Home}) {
+      SCOPED_TRACE(Needle.str());
+      const bool FirstFormat = Needle.starts_with("Collided");
+      auto Bytes = (*File)->getBuffer().str();
+      size_t At = StringRef(Bytes).find(Needle);
+      ASSERT_NE(At, StringRef::npos);
+      if (Needle.starts_with("Nested") || FirstFormat)
+        Bytes.replace(At, 2, "%d");
+      else if (Needle == Home)
+        Bytes[At + Home.size() - 1] += 8;
+      else
+        Bytes[At] = 'X';
+      SmallString<128> Path;
+      int FD;
+      ASSERT_FALSE(
+          sys::fs::createTemporaryFile("neverd-printf-home", "exe", FD, Path));
+      FileRemover Remove(Path);
+      raw_fd_ostream OS(FD, true);
+      OS << Bytes;
+      OS.close();
+      ASSERT_FALSE(OS.has_error());
+      auto Source = decompileToSource(Path.str().str(), 120, {}, true);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const auto Second = StringRef(*Source)
+                              .split("sted Exception test... ")
+                              .second.split('\n')
+                              .first;
+      EXPECT_EQ(Second.contains("no recovered"), !FirstFormat) << Second.str();
+      const auto First =
+          StringRef(*Source).split(Forward).second.split('\n').first;
+      EXPECT_EQ(First.contains("no recovered"), !Needle.starts_with("Nested"))
+          << First.str();
+    }
+  }
+}
+
 // Two xcpt4 routines forward R1 and R2 only as unnamed register slots
 // in a local printf. Neither word is supplied here. The selected view
 // still needs the complete forwarding proof from the omitted routines.
