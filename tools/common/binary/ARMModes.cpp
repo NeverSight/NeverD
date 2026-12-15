@@ -1,0 +1,73 @@
+//===- ARMModes.cpp - ARM and Thumb modes as an agent reads them ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The asserted function modes of a load choice, and the engine's failures
+/// for want of a mode in an agent's words.
+///
+//===----------------------------------------------------------------------===//
+
+#include "ARMModes.h"
+
+#include "Tools.h"
+
+#include "neverd/loader/ARM/ARMModeCLIStrings.h"
+
+#include <string>
+#include <string_view>
+
+namespace neverd::binary_tools::arm_modes {
+namespace {
+/// The code of a failure for want of an instruction mode.
+constexpr char UnknownModeCode[] = "instruction_mode_unknown";
+/// The engine's words where no instruction decodes at an address for want
+/// of a mode, or because two modes claim it.
+constexpr std::string_view UndecodedAddress =
+    "unknown or conflicting instruction mode";
+
+/// Who supplies a missing mode, and what an agent does meanwhile.
+std::string remedy() {
+  const std::string Entry = "0xADDRESS:";
+  return "The person who loaded the image can assert a function's mode, "
+         "under ARM/Thumb function modes, as " +
+         Entry + arm_mode_cli::ARM + " or " + Entry + arm_mode_cli::Thumb +
+         ". Until then read the bytes, and say in your answer which "
+         "function and mode you infer.";
+}
+} // namespace
+
+Json asserted(const Json &Metadata) {
+  const auto &Modes =
+      member(member(Metadata, "load_options"), "arm_function_modes");
+  return Modes.is_object() && !Modes.empty() ? Modes : Json(nullptr);
+}
+
+void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage) {
+  if (!Response.is_object())
+    return;
+  const auto Error = Response.find("error");
+  if (Error == Response.end() || !Error->is_object())
+    return;
+  const auto &Given = member(*Error, "message");
+  if (!Given.is_string())
+    return;
+  std::string Said = Given.get<std::string>();
+  // A function without a mode: the engine names the function, then the
+  // option of its command line that asserts one.
+  const auto Option = Said.find(std::string("--") + arm_mode_cli::Option);
+  if (Option != std::string::npos) {
+    const auto Clause = Said.rfind(';', Option);
+    Said.erase(Clause == std::string::npos ? Option : Clause);
+  } else if (Said.find(UndecodedAddress) == std::string::npos || !ARMImage()) {
+    return;
+  }
+  while (!Said.empty() && (Said.back() == ' ' || Said.back() == '\n'))
+    Said.pop_back();
+  (*Error)["code"] = UnknownModeCode;
+  (*Error)["message"] = Said + ". " + remedy();
+}
+
+} // namespace neverd::binary_tools::arm_modes

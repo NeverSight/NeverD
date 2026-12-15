@@ -102,6 +102,12 @@ not given the host's file system declares the experimental client capability
 file names only. What the image itself records, such as the PDB path in its
 debug directory, is unchanged.
 
+A 32-bit ARM image may not record whether a function is ARM or Thumb code.
+Reads there fail with `instruction_mode_unknown`, and the message says who can
+supply the mode: the person who loaded the image, under ARM/Thumb function
+modes. `project_metadata` lists the modes asserted that way as
+`arm_function_modes`, since they are that person's word and not the image's.
+
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless

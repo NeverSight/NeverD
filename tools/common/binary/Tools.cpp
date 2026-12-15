@@ -12,6 +12,7 @@
 #include "Tools.h"
 
 #include "../reading/Reading.h"
+#include "ARMModes.h"
 #include "ResourceLimits.h"
 
 #include <algorithm>
@@ -479,9 +480,15 @@ Ordered metadata(const Json &Payload, Ordered Out) {
           ? member(Payload, "sha256")
           : member(member(member(Payload, "project"), "input"), "sha256");
   Ordered Kept = Ordered::object();
-  for (const auto &[Key, Value] : Payload.items())
+  for (const auto &[Key, Value] : Payload.items()) {
     if (!bookkeeping(Key) && Key != "sha256")
       Kept[Key] = Ordered(Value);
+    // Of the load choice, what changes how code is decoded is shown: the
+    // function modes asserted for a 32-bit ARM image.
+    if (Key == "load_options")
+      if (const auto Modes = arm_modes::asserted(Payload); !Modes.is_null())
+        Kept["arm_function_modes"] = Ordered(Modes);
+  }
   const auto Shown = pruned(Kept);
   for (const auto &[Key, Value] : Shown.items())
     Out[Key] = Value;

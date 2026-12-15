@@ -223,6 +223,81 @@ MCP_TEST(AClientMayAskForFilesByName) {
           "the headers name the input and keep the image's own record");
 }
 
+MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  // The modes a person asserted are their word, not the image's: they show,
+  // and the rest of the load choice stays the workbench's bookkeeping.
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "42"},
+      {"payload",
+       {{"architecture", "arm"},
+        {"load_options",
+         {{"loader", "auto"}, {"arm_function_modes", {{"0x1874", "arm"}}}}}}}};
+  auto Metadata = transport::parseJson(text(call(Service, "project_metadata")));
+  require(Metadata["arm_function_modes"]["0x1874"] == "arm" &&
+              !Metadata.contains("load_options"),
+          "asserted modes show: " + Metadata.dump());
+  Session.Response["payload"]["load_options"] = {{"loader", "auto"}};
+  Metadata = transport::parseJson(text(call(Service, "project_metadata")));
+  require(!Metadata.contains("arm_function_modes"),
+          "an image with none asserted says nothing of them");
+
+  const Json ARM{{"status", "ok"},
+                 {"revision", "42"},
+                 {"payload", {{"architecture", "arm"}}}};
+  const Json MIPS{{"status", "ok"},
+                  {"revision", "42"},
+                  {"payload", {{"architecture", "mips"}}}};
+  const auto Failure = [](const char *Code, const char *Message) {
+    return Json{{"status", "error"},
+                {"revision", "42"},
+                {"error", {{"code", Code}, {"message", Message}}}};
+  };
+  const auto Read = [&](const char *Tool, std::deque<Json> Replies) {
+    Session.Calls.clear();
+    Session.Replies = std::move(Replies);
+    const auto Result = call(Service, Tool, {{"address", "0x1874"}});
+    require(Result["isError"] == true, "a failure stays one");
+    Session.Replies.clear();
+    return transport::parseJson(text(Result))["error"];
+  };
+  // The engine names its command line's option for a function without a
+  // mode. An agent has no command line.
+  auto Error =
+      Read("read_decompilation",
+           {Failure("analysis_failed",
+                    "ARM/Thumb mode cannot be established for function at "
+                    "0x1874; supply --arm-function-mode=0xADDRESS:arm|thumb")});
+  auto Message = Error["message"].get<std::string>();
+  require(Error["code"] == "instruction_mode_unknown" &&
+              Message.rfind("ARM/Thumb mode cannot be established for "
+                            "function at 0x1874. The person who loaded",
+                            0) == 0 &&
+              Message.find("--") == std::string::npos &&
+              Message.find("0xADDRESS:arm or 0xADDRESS:thumb") !=
+                  std::string::npos,
+          "the remedy is one an agent can pass on: " + Message);
+  require(Session.Calls.size() == 1, "which needs no second question");
+  // No instruction decodes at an address: on a 32-bit ARM image for want of
+  // a mode, on another for its own reasons.
+  const char *Undecoded = "unknown or conflicting instruction mode at address";
+  Error = Read("read_disassembly", {Failure("engine_error", Undecoded), ARM});
+  Message = Error["message"].get<std::string>();
+  require(Error["code"] == "instruction_mode_unknown" &&
+              Message.rfind(std::string(Undecoded) + ". The person", 0) == 0,
+          "an ARM image's reader is told who supplies the mode: " + Message);
+  Error = Read("read_disassembly", {Failure("engine_error", Undecoded), MIPS});
+  require(Error["code"] == "engine_error" && Error["message"] == Undecoded,
+          "another image's failure is the engine's: " + Error.dump());
+  Error =
+      Read("read_disassembly", {Failure("engine_error", "no such address")});
+  require(Error["message"] == "no such address" && Session.Calls.size() == 1,
+          "and any other failure is left alone");
+}
+
 MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
   FakeBackend Session;
   Server Service(Session);
