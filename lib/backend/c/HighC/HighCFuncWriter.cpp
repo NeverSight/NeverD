@@ -7343,7 +7343,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     const bool EntryStack = Opts.TheArch == Arch::X86 && Opts.Image &&
                             Func.Name == "entry_SYSENTER_32" &&
                             isI386LinuxSysenter(*Opts.Image, Func.Entry);
-    if (Func.UsesNativeVariadicStack || EntryStack)
+    const bool NativeEntry =
+        Func.UsesNativeVariadicStack && Opts.TheArch == Arch::AArch64;
+    if (NativeEntry || EntryStack)
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn)
       OS << "_Noreturn ";
@@ -7490,7 +7492,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       OS << *UD0Entry;
       return;
     }
-    if (Func.UsesNativeVariadicStack || EntryStack) {
+    if (NativeEntry || EntryStack) {
       emitIndent(1);
       OS << llvm::formatv(
           c_stack::kStackIntrinsicDecl.data(), c_stack::kNativeEntrySPName,

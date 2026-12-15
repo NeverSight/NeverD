@@ -1886,6 +1886,26 @@ std::string renderX86TypedIntrinsicCall(
                      "U");
     return x86_linux::stateC(TheArch, *State, Values);
   }
+  if (Call.IntrinsicId == I::X86LinuxStackPointer ||
+      Call.IntrinsicId == I::X86LinuxStackCall) {
+    const bool Read = Call.IntrinsicId == I::X86LinuxStackPointer;
+    const auto &Args = Call.Operands;
+    const bool Valid =
+        TheArch == Arch::X64
+            ? !Read && Args.size() == 3
+            : TheArch == Arch::X86 &&
+                  (Read ? Args.empty() : Args.size() == 4 || Args.size() == 5);
+    if (!Valid || Call.DoesNotReturn ||
+        llvm::any_of(Args, [](const auto &V) { return !V; }))
+      throw std::invalid_argument("invalid x86 Linux stack transfer");
+    if (Read)
+      return x86_linux::stackPointerC();
+    llvm::SmallVector<std::string, 5> Values;
+    for (const auto &Arg : Args)
+      Values.push_back(ExprFn(*Arg));
+    return TheArch == Arch::X64 ? x86_linux::irqStackC(Values)
+                                : x86_linux::stackCallC(Values);
+  }
   if (Call.IntrinsicId == I::X86LinuxWarn ||
       Call.IntrinsicId == I::X86LinuxJumpLabel) {
     const bool Label = Call.IntrinsicId == I::X86LinuxJumpLabel;

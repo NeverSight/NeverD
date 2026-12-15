@@ -25,6 +25,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHParentExit.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -558,7 +559,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           KeepUnresolvedRegisterSetup = true;
         }
       }
-      seedParamWrites(Blk, static_cast<int>(I) - 1, DirectCall);
+      // Converting a retpoline into an indirect call must not erase
+      // the EAX setup before ABI recovery can check a frame argument.
+      // Retain the local writes, not speculative live-ins.
+      const bool DispatchSetup =
+          LinuxCalls && TargetArch == Arch::X86 && Image &&
+          Call.Opcode == NdOp::INDIR_CALL && !Call.IsTailCall &&
+          Call.NumInputs == 1 && !Call.Inputs[0].isConst() &&
+          Func.CallInfos.empty() && i386LinuxDispatchRegister(*Image, Call);
+      seedParamWrites(Blk, static_cast<int>(I) - 1,
+                      DirectCall || DispatchSetup);
       // An indirect call into Go code by the internal ABI takes its arguments
       // in Go's registers, which the platform's need not name: RAX and RBX
       // are neither System V's nor Win64's (goIndirectCallTakesGoRegisters).

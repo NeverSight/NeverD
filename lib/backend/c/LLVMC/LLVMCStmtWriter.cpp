@@ -70,6 +70,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/c/render/NativeVectorCall.h"
+#include "neverd/backend/c/render/X86/X86LinuxSitesC.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/c/render/X86/X87ContextRender.h"
 #include "neverd/backend/c/render/X86/X87GuardedValueRender.h"
@@ -3261,6 +3262,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
       FoldedJoinArms.insert(Else);
       if (!joinPrintsNext(From, ThenJoin))
         writeGoto(From, ThenJoin, Indent);
+      else if (isPrintPassthrough(ThenJoin))
+        // The arm copies reached the common block. Its own edge still
+        // selects the incoming values at the first printed successor.
+        writeGoto(ThenJoin, ThenJoin->getTerminator()->getSuccessor(0), Indent,
+                  /*EmitGoto=*/false);
       return;
     }
     {
@@ -5134,6 +5140,21 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
        << valueStr(Call.getArgOperand(2)) << ");\n";
     return true;
   }
+  if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF &&
+      (IID == llvm::Intrinsic::vastart || IID == llvm::Intrinsic::vaend)) {
+    const auto *Owner = Call.getFunction();
+    if (!Owner->isVarArg() || Owner->arg_empty() || Call.arg_size() != 1 ||
+        !Call.getArgOperand(0)->getType()->isPointerTy())
+      throw std::invalid_argument("invalid x64 va_list lifetime");
+    emitIndent(Indent);
+    OS << x86_linux::vaListC(
+              valueStr(Call.getArgOperand(0)),
+              IID == llvm::Intrinsic::vastart
+                  ? valueStr(Owner->getArg(Owner->arg_size() - 1))
+                  : "")
+       << ";\n";
+    return true;
+  }
   if (IID == llvm::Intrinsic::lifetime_start ||
       IID == llvm::Intrinsic::lifetime_end)
     return true;
@@ -6671,6 +6692,12 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
     return true;
   }
 
+  if (auto Transfer =
+          renderX86LinuxStackTransfer(Opts.TheArch, Call, Name, ArgStrs)) {
+    emitIndent(Indent);
+    OS << Transfer->Code;
+    return true;
+  }
   if (auto Prefetch = renderX86PrefetchCall(Opts.TheArch, Call, ArgStrs)) {
     emitIndent(Indent);
     OS << Prefetch->Code;

@@ -99,6 +99,12 @@ renderX86SystemRegisterCall(Arch TheArch, BinaryFormat Format,
                             const llvm::CallBase &Call,
                             const std::string &ResultName, bool ResultLive,
                             const std::vector<std::string> &Args);
+/// Validate both the physical register contract and the dead callback
+/// outputs before emitting a native interrupt-stack transition.
+std::optional<InlineAsmRender>
+renderX86LinuxStackTransfer(Arch TheArch, const llvm::CallBase &Call,
+                            const std::string &Name,
+                            const std::vector<std::string> &Args);
 /// Preserve the exact prefetch hint, address and segment of owned assembly.
 std::optional<InlineAsmRender>
 renderX86PrefetchCall(Arch TheArch, const llvm::CallBase &Call,

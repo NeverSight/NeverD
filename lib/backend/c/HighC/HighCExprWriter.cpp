@@ -58,6 +58,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64WritebackMemoryC.h"
+#include "neverd/backend/c/render/X86/X86LinuxSitesC.h"
 #include "neverd/backend/c/render/X86/X87GuardedValueRender.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/SourceABI.h"
@@ -2430,6 +2431,16 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
 }
 
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
+  if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
+      E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
+    if (Opts.TheArch != Arch::X64 || !CurrentFunc ||
+        !CurrentFunc->UsesNativeVariadicStack || VaStartLastNamed.empty() ||
+        E.Operands.size() != 1 || !E.Operands[0])
+      throw std::invalid_argument("invalid Linux va_list lifetime");
+    return x86_linux::vaListC(
+        exprStr(*E.Operands[0]),
+        E.IntrinsicId == Intrinsic::X86LinuxVaStart ? VaStartLastNamed : "");
+  }
   // A call that may unwind into a landing pad prints only in its thunk.
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
@@ -7912,6 +7923,15 @@ TypeRef HighCWriter::indirectCallFunctionType(const HighExpr &Call) const {
     return nullptr;
   const auto Callee = debugCallee(Call);
   if (!Callee) {
+    // A bound scalar prototype also owns the indirect call cast. In
+    // particular an i386 IRQ descriptor arrives in EAX, not on the stack.
+    if (Call.SourceCalleeType && !Call.SourceCalleeType->FunctionVariadic &&
+        Call.SourceCalleeType->RetType &&
+        (Call.SourceCalleeType->RetType->Kind == NdTypeKind::Void ||
+         Call.SourceCalleeType->RetType->Kind == NdTypeKind::Int) &&
+        Call.SourceCalleeType->ParamTypes.size() == Call.Operands.size() &&
+        hasCSpelling(NdType::makePtr(Call.SourceCalleeType)))
+      return Call.SourceCalleeType;
     // A member's declared function type already owns its named arguments.
     // Keep its ellipsis in the callee cast as well: an unprototyped call can
     // place the unnamed values differently, as on Darwin AArch64.

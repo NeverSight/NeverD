@@ -15,8 +15,10 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallTarget.h"
@@ -28,6 +30,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Endian.h"
 
@@ -38,7 +41,52 @@
 
 namespace neverd {
 
-std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
+std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
+                                                  const MedOp &Call) {
+  const auto Size = getDirectBranchLength(Arch::X86);
+  const auto *Code = Image.readVA(Call.Addr, Size);
+  if (!Code || Image.hasBytePatchIn(Call.Addr, Size))
+    return {};
+  const auto Branch = decodeDirectBranch(Arch::X86, Image.Mode, Code, Size,
+                                         Call.Addr, {.Calls = true});
+  if (!Branch || !Branch->target())
+    return {};
+  const auto Target = x86LinuxRetpolineRegister(Image, *Branch->target());
+  return Target && *Target != x86reg::RSP ? Target : std::nullopt;
+}
+
+static X86LinuxCall::Stack i386StackTransfer(llvm::StringRef Name) {
+  using Stack = X86LinuxCall::Stack;
+  return llvm::StringSwitch<Stack>(Name)
+      .Case("call_on_stack", Stack::Callback)
+      .Case("__handle_irq", Stack::Interrupt)
+      .Case("do_softirq_own_stack", Stack::SoftIRQ)
+      .Default(Stack::None);
+}
+
+std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
+                                               Arch TheArch) {
+  // DEFINE_IDTENTRY_IRQ takes regs and an unsigned long. Its inner
+  // helper takes regs and the extracted u32 vector. Neither returns AX.
+  if (Name == "common_interrupt" || Name == "__common_interrupt")
+    return 2;
+  // PMU/HFI polling and the hibernation delay loop can exit on either a
+  // test result or a void delay. Neither carries an integer return.
+  if (TheArch == Arch::X64) {
+    if (Name == "amd_pmu_check_overflow" || Name == "hfi_disable" ||
+        Name == "hibernation_debug_sleep")
+      return 0;
+    if (Name == "amd_pmu_disable_event")
+      return 1;
+  }
+  if (TheArch == Arch::X86) {
+    // arch/x86/kernel/irq_32.c: C regparm, not the raw interrupt frame.
+    const auto Stack = i386StackTransfer(Name);
+    if (Stack == X86LinuxCall::Stack::SoftIRQ)
+      return 0;
+    if (Stack != X86LinuxCall::Stack::None)
+      return 2;
+  }
   // asm/fpu/api.h, kernel/entry/common.c and asm/entry-common.h. A
   // call on a work-flag edge must not acquire the interrupted GPRs as
   // parameters or turn the last task pointer into a return value.
@@ -47,7 +95,12 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name) {
       Name == "fire_user_return_notifiers" || Name == "__stack_chk_fail" ||
       Name == "migrate_disable" || Name == "migrate_enable" ||
       Name == "cpus_read_lock" || Name == "cpus_read_unlock" ||
-      Name == "panic_on_rcu_stall" || Name == "kernel_fpu_end")
+      Name == "panic_on_rcu_stall" || Name == "kernel_fpu_end" ||
+      Name == "irq_enter_rcu" || Name == "irq_exit_rcu")
+    return 0;
+  // kernel/cgroup/cpuset.c: this notifier owns its lock pair and does
+  // not forward a register bank to the final cpus_read_unlock().
+  if (Name == "rebuild_sched_domains")
     return 0;
   // arch/x86/lib/delay.c: dispatch through delay_fn is a void tail
   // transfer even if a scratch register reaches the return thunk.
@@ -487,16 +540,24 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
+    // drivers/thermal/thermal_helpers.c: the second word is the output
+    // pointer forwarded unchanged to tz->ops->get_temp.
+    if (Name == "__thermal_zone_get_temp")
+      return registers({RAX, RDX}, RAX, Volatile);
     if (acpiTableStatus(Name))
       return registers({}, RAX, Volatile);
     // drivers/base/devres.c: dev, release, match, match_data.
     if (Name == "devres_release")
       return fourRegparmWords();
+    if (auto Count = x86LinuxVoidParameters(Name, Image.Arch)) {
+      auto ABI = *Count == 2 ? registers({RAX, RDX}, std::nullopt, Volatile)
+                 : *Count    ? registers({RAX}, std::nullopt, Volatile)
+                             : registers({}, std::nullopt, Volatile);
+      // A declaration alone never proves that this build changes stacks.
+      ABI.Transfer = i386StackTransfer(Name);
+      return ABI;
+    }
   }
-  if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size))
-    if (auto Count = x86LinuxVoidParameters(Name))
-      return *Count ? registers({RAX}, std::nullopt, Volatile)
-                    : registers({}, std::nullopt, Volatile);
   // These PnP queries have prototypes (void). A partial AL definition
   // (the boolean result or a byte-wide port write in the body) does not
   // consume an EAX argument.
@@ -750,7 +811,8 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
       Calls.TaskPrinters.insert(S.Addr);
       continue;
     }
-    const auto Count = S.IsFunc ? x86LinuxVoidParameters(S.Name) : std::nullopt;
+    const auto Count =
+        S.IsFunc ? x86LinuxVoidParameters(S.Name, Image.Arch) : std::nullopt;
     if (S.IsFunc && (Count || S.Name == "__SCT__preempt_schedule" ||
                      S.Name == "__SCT__preempt_schedule_notrace")) {
       if (!S.Size || !Image.isCodeRange(S.Addr, S.Size) ||
@@ -761,6 +823,10 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         if (*Count)
           Call.Arguments.Parameters.push_back(
               {SourceABICarrierKind::IntegerRegister, RDI, 0, 8});
+        if (*Count == 2)
+          Call.Arguments.Parameters.push_back(
+              {SourceABICarrierKind::IntegerRegister, RSI, 0,
+               uint16_t(S.Name == "__common_interrupt" ? 4 : 8)});
       } else if (isPreemptThunk(Image, S.Addr, S.Name))
         Call.Preserved = 0xffffu;
       else
@@ -907,15 +973,162 @@ bool loadsMember(const LowBlock &Block, size_t Index,
 }
 } // namespace
 
+bool isX86LinuxNullaryVoidHelper(const BinaryImage &Image, va_t Target) {
+  return (Image.Arch == Arch::X86 || Image.Arch == Arch::X64) &&
+         Image.isELF() && isLinuxKernelTypeImage(Image) &&
+         x86LinuxVoidParameters(helperName(Image, Target), Image.Arch) == 0;
+}
+
+// A selected .cold continuation inherits its parent's frame. On i386 we
+// need EBP - ESP to separate a spill from pushed arguments. On amd64,
+// which may omit the frame pointer, we need the depth below the parent's
+// return PC to prove that the first word belongs to the frame instead.
+std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
+                                         const MedFunc &Func) {
+  const bool Wide = Image.Arch == Arch::X64;
+  if ((!Wide && Image.Arch != Arch::X86) || !Image.X86LinuxSites)
+    return std::nullopt;
+  const auto &Parts = Image.X86LinuxSites->ColdParts;
+  const auto It = Parts.find(Func.Entry);
+  if (It == Parts.end())
+    return std::nullopt;
+  // Reuse the loader's compilation-unit identity and validated code ranges.
+  const auto &Part = It->second;
+  if (Part.ParentSize > limits::ir::kSourceFrameAnalysisRemaining ||
+      (Wide && Part.Size > limits::ir::kSourceFrameAnalysisRemaining -
+                               Part.ParentSize) ||
+      Image.hasBytePatchIn(Part.Parent, Part.ParentSize) ||
+      Image.hasBytePatchIn(Func.Entry, Part.Size))
+    return std::nullopt;
+  const auto *Bytes = Image.readVA(Part.Parent, Part.ParentSize);
+  const auto *Cold = Wide ? Image.readVA(Func.Entry, Part.Size) : nullptr;
+  Decoder Dec;
+  if (!Bytes || (Wide && !Cold) || !Dec.init(Image.Arch))
+    return std::nullopt;
+
+  // Only linked, caller-cleaned kernel C calls preserve the frame.
+  // Use one fact per reachable instruction, not a path enumeration.
+  using Depth = std::optional<int64_t>;
+  llvm::SmallDenseMap<va_t, Depth, 32> Seen;
+  llvm::SmallVector<va_t, 8> Work;
+  auto Reach = [&](va_t PC, Depth D) {
+    if (PC != Func.Entry && PC - Part.Parent >= Part.ParentSize &&
+        (!Wide || PC - Func.Entry >= Part.Size))
+      return false;
+    auto [It, Fresh] = Seen.try_emplace(PC, D);
+    if (Fresh && PC != Func.Entry)
+      Work.push_back(PC);
+    return It->second == D;
+  };
+  Reach(Part.Parent, Wide ? Depth(0) : std::nullopt);
+  while (!Work.empty()) {
+    const auto PC = Work.pop_back_val();
+    // A different exit can target the interior of the same partition and
+    // rejoin hot code. Account for that path too, not just linear bytes.
+    const bool Hot = PC - Part.Parent < Part.ParentSize;
+    const auto At = PC - (Hot ? Part.Parent : Func.Entry);
+    const auto Left = (Hot ? Part.ParentSize : Part.Size) - At;
+    Depth D = Seen.find(PC)->second;
+    DecodedInsn I;
+    if (!Dec.decodeOne((Hot ? Bytes : Cold) + At, Left, PC, I))
+      return std::nullopt;
+    const auto &X = I.Raw->detail->x86;
+    const auto &A = X.operands[0], &B = X.operands[1];
+    if (I.Id == X86_INS_RET)
+      continue;
+    if (I.Id == X86_INS_CALL ||
+        cs_insn_group(Dec.getHandle(), I.Raw, CS_GRP_JUMP)) {
+      if (X.op_count != 1 || A.type != X86_OP_IMM)
+        return std::nullopt;
+      const va_t Target = Wide ? va_t(A.imm) : uint32_t(A.imm);
+      if (I.Id == X86_INS_CALL) {
+        if (Target - Func.Entry < Part.Size ||
+            Target - Part.Parent < Part.ParentSize ||
+            !Image.isCodeAddress(Target))
+          return std::nullopt;
+        if (Wide && helperName(Image, Target) == "__stack_chk_fail")
+          continue;
+      } else {
+        if (!Reach(Target, D)) {
+          if (Wide && I.Id == X86_INS_JMP &&
+              Target - Part.Parent >= Part.ParentSize &&
+              Target - Func.Entry >= Part.Size &&
+              isX86LinuxPlainReturn(Image, PC))
+            continue;
+          return std::nullopt;
+        }
+        if (I.Id == X86_INS_JMP)
+          continue;
+      }
+    } else if (!Wide && I.Id == X86_INS_MOV && X.op_count == 2 &&
+               A.type == X86_OP_REG && A.reg == X86_REG_EBP &&
+               B.type == X86_OP_REG && B.reg == X86_REG_ESP)
+      D = 0;
+    else if (I.Id == X86_INS_PUSH && X.op_count == 1 &&
+             A.size == Image.getPointerSize()) {
+      if (D)
+        *D += A.size;
+    } else if (Wide && I.Id == X86_INS_POP && X.op_count == 1 &&
+               A.type == X86_OP_REG && A.size == 8 && A.reg != X86_REG_RSP) {
+      if (D)
+        *D -= A.size;
+    } else if ((I.Id == X86_INS_ADD || I.Id == X86_INS_SUB) &&
+               X.op_count == 2 && A.type == X86_OP_REG &&
+               A.reg == (Wide ? X86_REG_RSP : X86_REG_ESP) &&
+               B.type == X86_OP_IMM) {
+      if (D)
+        *D += I.Id == X86_INS_SUB ? B.imm : -B.imm;
+    } else {
+      cs_regs Read, Written;
+      uint8_t NR, NW;
+      if (cs_regs_access(Dec.getHandle(), I.Raw, Read, &NR, Written, &NW) !=
+          CS_ERR_OK)
+        return std::nullopt;
+      for (auto R : llvm::ArrayRef(Written, NW)) {
+        const auto Reg = mapCapstoneReg(static_cast<x86_reg>(R));
+        if ((!Wide && Reg.Offset == RBP) || Reg.Offset == RSP)
+          D.reset();
+      }
+    }
+    if ((D && (*D < 0 || *D > limits::ir::kSourceFrameAnalysisMaxFrame)) ||
+        I.Size == Left || !Reach(PC + I.Size, D))
+      return std::nullopt;
+  }
+  return Seen.lookup(Func.Entry);
+}
+
 bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
   // CI.TargetName may be a selection-local placeholder. Use the original
   // linked definition that provided the operand contract before SSA.
-  return Op.Opcode == NdOp::CALL && Op.IntegerCallSignature &&
-         !Op.Output.Size && !Op.SourceCallHint && !Op.IsTailCall &&
-         Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
-         (Image.Arch == Arch::X86 || Image.Arch == Arch::X64) &&
-         Image.isELF() && isLinuxKernelTypeImage(Image) &&
-         x86LinuxVoidParameters(helperName(Image, Op.Inputs[0].ConstVal)) == 0;
+  if (Op.Opcode != NdOp::CALL || !Op.IntegerCallSignature || Op.Output.Size ||
+      Op.SourceCallHint || !Op.NumInputs || !Op.Inputs[0].isConst())
+    return false;
+  const auto &Params = Op.IntegerCallSignature->Parameters;
+  const auto Target = Op.Inputs[0].ConstVal;
+  if (Op.NumInputs == 1)
+    return Params.empty() && isX86LinuxNullaryVoidHelper(Image, Target);
+  if (Op.IsTailCall || Op.NumInputs != 3 || Params.size() != 2 ||
+      (Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
+      !isLinuxKernelTypeImage(Image))
+    return false;
+  const auto Name = helperName(Image, Target);
+  if (x86LinuxVoidParameters(Name, Image.Arch) != 2)
+    return false;
+  const auto Word = Image.getPointerSize();
+  const bool Wide = Image.Arch == Arch::X64;
+  return Params[0].Kind == SourceABICarrierKind::IntegerRegister &&
+         Params[0].Register == (Wide ? RDI : RAX) && Params[0].Bytes == Word &&
+         Params[1].Kind == SourceABICarrierKind::IntegerRegister &&
+         Params[1].Register == (Wide ? RSI : RDX) &&
+         Params[1].Bytes == (Name == "__common_interrupt" ? 4 : Word);
+}
+
+TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature) {
+  std::vector<TypeRef> Params;
+  Params.reserve(Signature.Parameters.size());
+  for (const auto &P : Signature.Parameters)
+    Params.push_back(NdType::makeInt(P.Bytes, false));
+  return NdType::makeFunc(NdType::makeVoid(), std::move(Params));
 }
 
 void bindX86LinuxVoidCalls(const BinaryImage &Image,
@@ -927,14 +1140,18 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
   // Use the actual declaration or patch site, never just a dead output.
   // Only an indirect candidate needs the module-wide slot index.
   std::shared_ptr<const X86LinuxCalls> Slots;
-  TypeRef NoArgs, OneWord;
+  std::array<TypeRef, 3> Signatures;
+  TypeRef VectorHandler;
   for (MedFunc &F : Functions) {
     std::optional<MedBlockIdIndex> Blocks;
     for (MedCallInfo &CI : F.CallInfos) {
       if (!CI.ArgumentsFromPrototype || CI.SourceCallHint ||
-          CI.SourceCalleeType || CI.VarArgFixedCount >= 0 || CI.Args.size() > 1)
+          CI.SourceCalleeType || CI.VarArgFixedCount >= 0 ||
+          CI.Args.size() >= Signatures.size())
         continue;
-      if (CI.IsIndirect ? Image.Arch != Arch::X64 : !CI.Args.empty())
+      if (CI.Args.size() == 2 && CI.IsIndirect)
+        continue;
+      if (!CI.IsIndirect && CI.Args.size() == 1)
         continue;
       if (!Blocks)
         Blocks.emplace(F);
@@ -942,10 +1159,29 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
       if (!B || CI.OpIdx < 0 || size_t(CI.OpIdx) >= B->Ops.size())
         continue;
       const MedOp &Op = B->Ops[CI.OpIdx];
-      if (Op.Output.Size || !Op.IntegerCallSignature || Op.IsTailCall ||
-          !Op.NumInputs || !Op.Inputs[0].isConst())
+      if (Op.Output.Size || !Op.IntegerCallSignature ||
+          (CI.IsIndirect && Op.IsTailCall) || !Op.NumInputs)
         continue;
-      if (CI.IsIndirect) {
+      if (CI.IsIndirect && Image.Arch == Arch::X86) {
+        // Only the in-place sibling of a proved stack transfer has
+        // the descriptor bound to EAX and no machine result.
+        const auto &Params = Op.IntegerCallSignature->Parameters;
+        if (Params.size() != 1 || CI.Args.size() != 1 ||
+            Params.front().Kind != SourceABICarrierKind::IntegerRegister ||
+            Params.front().Register != RAX || Params.front().Bytes != 4 ||
+            !llvm::any_of(F.Blocks, [](const MedBlock &Block) {
+              return llvm::any_of(Block.Ops, [](const MedOp &Transfer) {
+                return Transfer.Opcode == NdOp::INTRINSIC &&
+                       Transfer.NumInputs == 6 &&
+                       Transfer.Inputs[0].isConst() &&
+                       Transfer.Inputs[0].ConstVal ==
+                           unsigned(Intrinsic::X86LinuxStackCall);
+              });
+            }))
+          continue;
+      } else if (CI.IsIndirect) {
+        if (!Op.Inputs[0].isConst())
+          continue;
         if (!Slots)
           Slots = x86LinuxCalls(Image);
         const auto It = Slots->ParavirtSites.find(Op.Addr);
@@ -955,15 +1191,15 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
             (It->second.ABI == X86LinuxCalls::Paravirt::Contract::VoidDI) !=
                 !CI.Args.empty())
           continue;
-      } else if (!isX86LinuxBoundVoidHelper(Image, Op))
+      } else if (Op.NumInputs != CI.Args.size() + 1 ||
+                 !isX86LinuxBoundVoidHelper(Image, Op))
         continue;
-      TypeRef &Signature = CI.Args.empty() ? NoArgs : OneWord;
-      if (!Signature) {
-        std::vector<TypeRef> Params;
-        if (!CI.Args.empty())
-          Params.push_back(NdType::makeInt(8, false));
-        Signature = NdType::makeFunc(NdType::makeVoid(), std::move(Params));
-      }
+      const bool Vector = CI.Args.size() == 2 && Image.Arch == Arch::X64 &&
+                          Op.IntegerCallSignature->Parameters.size() == 2 &&
+                          Op.IntegerCallSignature->Parameters[1].Bytes == 4;
+      TypeRef &Signature = Vector ? VectorHandler : Signatures[CI.Args.size()];
+      if (!Signature)
+        Signature = x86LinuxVoidType(*Op.IntegerCallSignature);
       CI.SourceCalleeType = Signature;
     }
   }

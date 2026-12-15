@@ -3154,9 +3154,16 @@ std::string LLVMCWriter::indexExprStr(const llvm::Value *V) {
   }
   if (const auto *I = llvm::dyn_cast<llvm::Instruction>(V)) {
     if (!Analysis.Inlinable.count(I)) {
-      if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(I);
-          LI && computedAllocaLoadIsForwarded(LI))
-        return {};
+      if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(I)) {
+        // A load replaced by a frame member or a forwarded value has no
+        // assigned temporary. Let ordinary operand rendering read it at
+        // the remainder, not a second time after the slot may change.
+        const auto Text = ValueTexts.find(LI);
+        if (computedAllocaLoadIsForwarded(LI) ||
+            Analysis.ForwardedLoads.count(LI) ||
+            (Text != ValueTexts.end() && !Text->second.empty()))
+          return {};
+      }
       if (auto Name = ValNames.find(V); Name != ValNames.end())
         return Name->second;
     }

@@ -2280,7 +2280,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::Eret;
         if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None) {
           const std::string Name = callIdentifier(E);
-          if (E.SourceCalleeType) {
+          // An indirect prototype owns only this call's cast. It is not
+          // a declaration of a shared external named "indirect".
+          if (!E.IsIndirectCall && E.SourceCalleeType) {
             const auto [It, New] =
                 SourceCalleeTypes.emplace(Name, E.SourceCalleeType);
             if (!New && !sameDeclaration(It->second, E.SourceCalleeType))

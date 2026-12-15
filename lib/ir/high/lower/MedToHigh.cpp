@@ -2122,8 +2122,10 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       Med.DoesNotReturn && !(Image && goCallResumesAfter(*Image, Med.Entry));
   Func.ReturnsNoValue = Med.ReturnsNoValue;
   Func.IsVariadic = Med.IsVariadic;
-  Func.UsesNativeVariadicStack = usesDarwinVariadicEntryStack(
-      Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
+  Func.UsesNativeVariadicStack =
+      Med.NativeIntegerVaList ||
+      usesDarwinVariadicEntryStack(
+          Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   Func.VaListDisplacement = Med.VaListDisplacement;
   Func.VaRegisterSaveArea = Med.VaRegisterSaveArea;
   Func.VaNamedIntegerRegisters = Med.VaNamedIntegerRegisters;

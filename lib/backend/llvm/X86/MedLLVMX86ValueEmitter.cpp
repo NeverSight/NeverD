@@ -597,6 +597,15 @@ llvm::Value *MedLLVMEmitter::emitX86IntrinsicValue(const MedOp &Op,
             x86_linux::stateConstraints(TargetArch, *State), true),
         Args, "xstate.status");
   }
+  if (IC == I::X86LinuxStackPointer) {
+    if (TargetArch != Arch::X86 || Op.NumInputs != 1 || Op.Output.Size != 4)
+      throw std::invalid_argument("invalid i386 Linux stack read");
+    auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(), false);
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(Type, x86_linux::StackReadAsm,
+                             x86_linux::StackReadConstraints, true),
+        {}, "interrupted.esp");
+  }
   if (IC == I::X86LinuxJumpLabel) {
     if (Op.Output.Size != 4 || Op.NumInputs != 4 || !Op.Inputs[1].isConst() ||
         Op.Inputs[1].Size != (TargetArch == Arch::X64 ? 8 : 4) ||

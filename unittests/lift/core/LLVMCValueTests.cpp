@@ -1208,6 +1208,46 @@ int main(void) {
     compileAndRun(Source, Opt);
 }
 
+TEST(LLVMCValues, RejoiningConditionKeepsStoresAndOutgoingLoads) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+define i32 @checked(i32 %skip, i32 %take, ptr %base) {
+entry:
+  %early = icmp ne i32 %skip, 0
+  br i1 %early, label %join, label %check
+check:
+  %flag = getelementptr i32, ptr %base, i64 1
+  store i32 17, ptr %flag
+  %slot = getelementptr i32, ptr %base, i64 2
+  %word = load i32, ptr %slot
+  %late = icmp ne i32 %take, 0
+  br i1 %late, label %work, label %join
+join:
+  ret i32 0
+work:
+  ret i32 %word
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"c(
+int main(void) {
+  uint32_t data[] = { 0, 1, 77 };
+  if (checked(1, 1, data) || data[1] != 1) return 1;
+  if (checked(0, 0, data) || data[1] != 17) return 2;
+  data[1] = 2;
+  if (checked(0, 1, data) != 77 || data[1] != 17) return 3;
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
+}
+
 TEST(LLVMCValues, SameTargetBranchesGroupCompoundSkipConditions) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

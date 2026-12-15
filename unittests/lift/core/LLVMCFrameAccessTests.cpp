@@ -123,6 +123,97 @@ TEST(LLVMCFrameAccess, EqualWidthIntegerAccessesPreserveFrameRecordBytes) {
                                               {Level, "-fno-strict-aliasing"});
 }
 
+TEST(LLVMCFrameAccess, CallKeepsMaterializedStackCursor) {
+  // A long chain of pushes can put the callback argument exactly at an
+  // expression split. Synthesizing a frame field must not drop its producer.
+  llvm::LLVMContext Context;
+  llvm::Module Module("stack-cursor", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *I64 = B.getInt64Ty();
+  auto *Read = llvm::Function::Create(
+      llvm::FunctionType::get(I64, {I64}, false),
+      llvm::GlobalValue::ExternalLinkage, "read_slot", Module);
+  auto *Function = llvm::Function::Create(llvm::FunctionType::get(I64, false),
+                                          llvm::GlobalValue::ExternalLinkage,
+                                          "read_frame", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Function));
+  auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 160),
+                               nullptr, "frame");
+  auto *End =
+      B.CreateInBoundsGEP(B.getInt8Ty(), Frame, B.getInt64(136), "frame_end");
+  llvm::Value *Cursor = B.CreatePtrToInt(End, I64, "rsp_init");
+  for (unsigned I = 0; I < 15; ++I)
+    Cursor = B.CreateSub(Cursor, B.getInt64(8), "push");
+  B.CreateStore(B.getInt64(12345),
+                B.CreateInBoundsGEP(B.getInt8Ty(), Frame, B.getInt64(16)));
+  B.CreateRet(B.CreateCall(Read, {Cursor}));
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options));
+  const std::string Program = Source + R"(
+    uint64_t read_slot(uint64_t address) {
+      uint64_t value;
+      __builtin_memcpy(&value, (void *)(uintptr_t)address, sizeof(value));
+      return value;
+    }
+    int main(void) { return read_frame() != 12345; }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-Werror=uninitialized"});
+}
+
+TEST(LLVMCFrameAccess, RemainderReadsTheActualFrameMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare void @fill(ptr)
+    declare void @observe(ptr)
+    define i32 @read_tail() {
+      %frame = alloca [64 x i8], align 16
+      %frame_end = getelementptr i8, ptr %frame, i64 40
+      %rsp_init = ptrtoint ptr %frame_end to i64
+      %at = sub i64 %rsp_init, 16
+      %slot = inttoptr i64 %at to ptr
+      call void @fill(ptr %slot)
+      %word = load i32, ptr %slot
+      %tail = urem i32 %word, 1000
+      %rounded = sub i32 %word, %tail
+      store i32 %rounded, ptr %slot
+      call void @observe(ptr %slot)
+      ret i32 %tail
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  const std::string Program = Source + R"(
+    void fill(void *address) {
+      uint32_t value = 12345;
+      __builtin_memcpy(address, &value, sizeof(value));
+    }
+    static uint32_t rounded;
+    void observe(void *address) {
+      __builtin_memcpy(&rounded, address, sizeof(rounded));
+    }
+    int main(void) { return read_tail() != 345 || rounded != 12000; }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-Werror=uninitialized"});
+}
+
 TEST(LLVMCFrameAccess, MsvcInvokeCanReadBeyondTheLocalAtItsFrameAddress) {
   FrameRecordDebug Debug;
   llvm::LLVMContext Context;

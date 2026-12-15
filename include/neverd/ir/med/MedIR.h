@@ -832,6 +832,10 @@ struct MedFunc {
   /// the convention saves none.
   int VariadicFirstVectorRegister = -1;
 
+  /// A proved integer-only SysV register save area is supplied by native
+  /// va_start / va_end, not six fixed arguments and a simulated overflow.
+  bool NativeIntegerVaList = false;
+
   /// System V x86-64 va_start, where the prologue initializes one va_list:
   /// the va_list's and the register save area's displacements from the entry
   /// stack pointer, and how many integer argument registers carry named

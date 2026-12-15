@@ -297,6 +297,9 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
+  if (Op.IsTailCall && !Op.DoesNotReturn &&
+      isX86LinuxBoundVoidHelper(Image, Op))
+    return true;
   return Image.X86LinuxSites && Op.Opcode == NdOp::CALL && !Op.DoesNotReturn &&
          !Op.Output.Size && Op.NumInputs && Op.Inputs[0].isConst() &&
          (!Op.SourceCallHint || isReturningVoidSourceCall(Op)) &&
@@ -2118,7 +2121,7 @@ private:
       // Neither is a selected return value. Do not impose a parameter list:
       // user_namespace/idmap and inode arguments vary by kernel generation.
       if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
-          (x86LinuxVoidParameters(Func.Name) ||
+          (x86LinuxVoidParameters(Func.Name, Img.Arch) ||
            (Img.X86LinuxSites && Img.X86LinuxSites->isVoidLogger(Func.Entry)) ||
            Func.Name == "ima_post_create_tmpfile" ||
            Func.Name == "ima_inode_post_setattr") &&

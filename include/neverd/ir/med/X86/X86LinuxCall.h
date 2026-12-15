@@ -7,6 +7,7 @@
 #ifndef NEVERD_IR_MED_X86_X86LINUXCALL_H
 #define NEVERD_IR_MED_X86_X86LINUXCALL_H
 
+#include "neverd/Common.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
@@ -26,15 +27,30 @@ struct MedOp;
 struct LowFunc;
 struct LowBlock;
 
+/// Dispatch register of a verified direct call to an i386 kernel thunk.
+std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
+                                                  const MedOp &Call);
+
+/// Restore a kernel integer-only SysV va_list with its named arguments.
+void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image);
+
+/// Frame depth on a direct transfer into a separately selected cold part.
+/// Measured from EBP on i386 or from the parent's entry RSP on amd64.
+std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
+                                         const MedFunc &Func);
+
 /// Stable C declarations for linked kernel routines whose warning exits
 /// need not leave a result. Does not apply to architecture-specific thunks.
-std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name);
+std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
+                                               Arch TheArch);
 
 /// Machine operands of an assembly helper, not a C regparm prefix.
 struct X86LinuxCall {
   FixedIntegerCallArguments Arguments;
   uint32_t Preserved = 0;
   std::optional<uint64_t> Result;
+  enum class Stack : uint8_t { None, Callback, Interrupt, SoftIRQ };
+  Stack Transfer = Stack::None;
   uint16_t ResultBytes = 4;
 };
 
@@ -91,9 +107,15 @@ struct X86LinuxCalls {
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 
-/// A direct, fixed void(void) helper, including when the selected
-/// module has no name or call-argument pass for the omitted body.
+/// A checked linked declaration. This excludes thunks with a separate ABI.
+bool isX86LinuxNullaryVoidHelper(const BinaryImage &Image, va_t Target);
+
+/// An exact linked void helper, including when the selected module has
+/// no call-argument pass for the omitted body.
 bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op);
+
+/// The register widths of a verified void contract own its C declaration.
+TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature);
 
 /// Publish proved void results after the last call-operand recovery.
 void bindX86LinuxVoidCalls(const BinaryImage &Image,

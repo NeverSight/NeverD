@@ -616,6 +616,62 @@ const char *lookupX86AsmToC(const char *Mnem) {
 }
 
 std::optional<InlineAsmRender>
+renderX86LinuxStackTransfer(Arch TheArch, const llvm::CallBase &Call,
+                            const std::string &Name,
+                            const std::vector<std::string> &Args) {
+  const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (!Asm || (TheArch != Arch::X86 && TheArch != Arch::X64))
+    return std::nullopt;
+  const llvm::StringRef Text = Asm->getAsmString();
+  const bool Read = Text == x86_linux::StackReadAsm;
+  if (!Read && Text != x86_linux::StackCallAsm &&
+      Text != x86_linux::IRQStackAsm)
+    return std::nullopt;
+  if (Call.arg_size() != Args.size() || Call.getFunctionType()->isVarArg() ||
+      Call.getNumOperandBundles() || Call.doesNotReturn() ||
+      Call.getCallingConv() != llvm::CallingConv::C ||
+      Call.getMemoryEffects() != llvm::MemoryEffects::unknown() ||
+      !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+      Asm->getDialect() != llvm::InlineAsm::AD_ATT)
+    throw std::invalid_argument("invalid x86 Linux stack transfer");
+  if (TheArch == Arch::X64) {
+    if (Text != x86_linux::IRQStackAsm || Args.size() != 3 ||
+        Asm->getConstraintString() != x86_linux::IRQStackConstraints ||
+        !Call.getType()->isVoidTy() ||
+        llvm::any_of(Call.args(), [](const llvm::Use &Arg) {
+          return !Arg->getType()->isIntegerTy(64);
+        }))
+      throw std::invalid_argument("invalid amd64 IRQ stack transfer");
+    return InlineAsmRender{x86_linux::irqStackC(Args) + ";\n", false};
+  }
+  if (Read) {
+    if (Asm->getConstraintString() != x86_linux::StackReadConstraints ||
+        !Args.empty() || !Call.getType()->isIntegerTy(32) ||
+        (!Call.use_empty() && Name.empty()))
+      throw std::invalid_argument("invalid i386 interrupted stack pointer");
+    return InlineAsmRender{(Call.use_empty() ? "" : Name + " = ") +
+                               x86_linux::stackPointerC() + ";\n",
+                           false};
+  }
+  // The four tied outputs express clobbers, not a C return value.
+  const auto *Ret = llvm::dyn_cast<llvm::StructType>(Call.getType());
+  if (Text != x86_linux::StackCallAsm || !Ret || Ret->getNumElements() != 4 ||
+      Ret->isPacked() || !Call.use_empty() ||
+      llvm::any_of(Ret->elements(),
+                   [](llvm::Type *T) { return !T->isIntegerTy(32); }) ||
+      llvm::any_of(Call.args(),
+                   [](const llvm::Use &Arg) {
+                     return !Arg->getType()->isIntegerTy(32);
+                   }) ||
+      !((Args.size() == 5 &&
+         Asm->getConstraintString() == x86_linux::InterruptConstraints) ||
+        (Args.size() == 4 &&
+         Asm->getConstraintString() == x86_linux::CallbackConstraints)))
+    throw std::invalid_argument("invalid i386 Linux stack callback");
+  return InlineAsmRender{x86_linux::stackCallC(Args) + ";\n", false};
+}
+
+std::optional<InlineAsmRender>
 renderX86PrefetchCall(Arch TheArch, const llvm::CallBase &Call,
                       const std::vector<std::string> &Args) {
   const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());

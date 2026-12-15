@@ -596,6 +596,14 @@ enum class Intrinsic : uint16_t {
 #define NEVERD_LINUX_XSTATE(Id, ...) Id,
 #include "neverd/ir/X86/LinuxXstate.def"
 
+  // i386 kernel source projection: the physical stack cursor and the
+  // complete returning call on an alternate stack.
+  X86LinuxStackPointer,
+  X86LinuxStackCall,
+  // Linked kernel integer-only SysV va_list lifetime.
+  X86LinuxVaStart,
+  X86LinuxVaEnd,
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"

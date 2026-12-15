@@ -1748,8 +1748,14 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       // Appending this block's adjacent locals can revive parameters removed
       // by the shared callee bound, or turn a required unknown into a stale
       // value from the emitter's independent setup scan.
+      // The kernel callback's proved register prefix and stack tail
+      // already describe the entire call. A stack-only rescan would
+      // discard that prefix, including any address-taken frame input.
       const bool CompleteSetup =
           CI->ArgumentsFromPrototype ||
+          (TargetArch == Arch::X86 && CI->IsIndirect &&
+           CI->ArgumentsInCalleeRegisterOrder && CI->SourceCalleeType &&
+           !CI->SourceCallHint) ||
           (!CI->IsIndirect &&
            (SetupConvention ||
             (Convention && Convention->StackArgumentSummary)));

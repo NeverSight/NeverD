@@ -344,11 +344,13 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           Info->IndirectResultArgument &&
           CallExpr->Operands.size() == Info->Args.size();
     }
-  // A selected direct caller with no setup operands need not have a
-  // module call summary. Preserve the checked declaration in that path.
-  if (Image && !CallExpr->SourceCalleeType && CallExpr->Operands.empty() &&
+  // A selected direct caller need not have a module call summary.
+  // Preserve the checked declaration and its exact carrier widths.
+  if (Image && !CallExpr->SourceCalleeType && CurOp.IntegerCallSignature &&
+      CallExpr->Operands.size() ==
+          CurOp.IntegerCallSignature->Parameters.size() &&
       isX86LinuxBoundVoidHelper(*Image, CurOp))
-    CallExpr->SourceCalleeType = NdType::makeFunc(NdType::makeVoid(), {});
+    CallExpr->SourceCalleeType = x86LinuxVoidType(*CurOp.IntegerCallSignature);
   if (Logger && !CallExpr->SourceCalleeType &&
       CallExpr->Operands.size() >= Logger->FixedCount)
     CallExpr->SourceCalleeType =
