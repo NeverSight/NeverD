@@ -477,6 +477,9 @@ private slots:
     QCOMPARE(advertises(server.Requests[step], "tool_search"), !eager);
     QVERIFY(advertises(server.Requests[step], "inspect_binary_overview"));
     QVERIFY(advertises(server.Requests[step], "search"));
+    // Instructions and mapped bytes need no discovery in either mode.
+    QVERIFY(advertises(server.Requests[step], "read_disassembly"));
+    QVERIFY(advertises(server.Requests[step], "read_bytes"));
     if (!eager && !explicitTool) {
       server.respond(step,
                      response({toolCall("tool_search", "discover",
@@ -499,6 +502,19 @@ private slots:
     QVERIFY2(output["evidence_complete"].toBool(), qPrintable(result));
     QVERIFY2(!output.contains("error") && !output["isError"].toBool(),
              qPrintable(result));
+    // The connected engine has its reading pseudocode beside the exact
+    // source, and the source stays the default.
+    for (const auto &entry : server.Requests[step]["tools"].toArray()) {
+      const auto tool = entry.toObject();
+      if (tool["name"] != "read_decompilation")
+        continue;
+      const auto representation = tool["parameters"]
+                                      .toObject()["properties"]
+                                      .toObject()["representation"]
+                                      .toObject();
+      QVERIFY(representation["enum"].toArray().contains("fast"));
+      QCOMPARE(representation["default"].toString(), "source");
+    }
     const auto firstTools = server.Requests.first()["tools"].toArray();
     qsizetype totalBytes = 0;
     for (const auto &request : server.Requests)

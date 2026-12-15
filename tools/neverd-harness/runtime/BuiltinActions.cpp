@@ -341,17 +341,21 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                    limits::binary_tools::kToolsPagePageLimitIntegerMaximum),
            revision},
           inspect("list_functions"), {"list_functions"});
+    // The exact source can carry inline assembly where C cannot say what an
+    // instruction does. The engine's reading pseudocode is the plain view of
+    // the same function, so both are offered and the engine decides which
+    // it has.
     add("read_decompilation",
-        "Read source or IR. Continue at next_offset or skip declarations with "
-        "body_offset.",
+        "Read exact source, fast pseudocode for reading, or IR. Continue at "
+        "next_offset or skip declarations with body_offset.",
         {objectId, param("address", "Function name or hex VA"),
          QJsonObject{
              {"id", "representation"},
              {"type", "choice"},
-             {"title", "Pseudocode or IR representation"},
+             {"title", "Exact source, reading pseudocode (fast) or IR"},
              {"default", "source"},
-             {"choices", QJsonArray{"source", "c", "rust", "go", "llvmc", "low",
-                                    "med", "high", "llvm"}}},
+             {"choices", QJsonArray{"source", "fast", "c", "rust", "go",
+                                    "llvmc", "low", "med", "high", "llvm"}}},
          offset,
          integer("limit", "Maximum output lines", 50, 1,
                  limits::binary_tools::
@@ -519,9 +523,6 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     return;
   const QHash<QString, QStringList> aliases{
       {"project_metadata", {"binary metadata", "文件概况", "文件信息"}},
-      {"read_disassembly", {"assembly", "instructions", "汇编", "反汇编"}},
-      {"read_bytes",
-       {"mapped bytes", "virtual address", "地址字节", "内存数据"}},
       {"read_cfg", {"cfg", "control flow graph", "控制流", "基本块", "流程图"}},
       {"read_cfg_summary",
        {"cfg summary", "block count", "控制流摘要", "基本块数量"}},
@@ -545,9 +546,13 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     const auto name = QString::fromStdString(definition.name());
     if (registered.contains(name))
       continue;
+    // Instructions and mapped bytes are what a doubtful decompilation is
+    // checked against. A model that has to discover them falls back on
+    // decoding raw file bytes by hand, so they are offered from the start.
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
-        name == "read_decompilation" || name == "search";
+        name == "read_decompilation" || name == "read_disassembly" ||
+        name == "read_bytes" || name == "search";
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};

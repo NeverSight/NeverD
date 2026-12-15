@@ -75,9 +75,11 @@ unavailable view carries its own error.
 ### Tool discovery
 
 Project and object conversations start with common analysis and delivery tools.
-The native worker makes `inspect_binary_overview` and `search` available from
-the first request. An explicitly requested capability can also load its tool
-with the first request.
+The native worker makes `inspect_binary_overview`, `search`,
+`read_disassembly` and `read_bytes` available from the first request.
+Instructions and mapped bytes are what a doubtful decompilation is checked
+against, so a conversation never has to discover them first. An explicitly
+requested capability can also load its tool with the first request.
 `tool_search` searches additional tools by name or specialty. Its result lists
 matching names, and the next model request includes their input definitions.
 Definitions stay visible for the run while their exact registrations remain
@@ -715,7 +717,10 @@ requests expose the ND actions supported by that session. Discovery uses the
 already-needed object connection. A multi-object project can still offer an
 action when another in-scope object supports it or awaits discovery.
 Once discovery resolves the in-scope decompilers, their advertised source and
-IR representations constrain the model's choices. Grouped function previews
+IR representations constrain the model's choices. `read_decompilation` also
+offers the engine's `fast` reading pseudocode where the engine has it. The
+exact source stays the default; `fast` is the plain view of a function whose
+exact source carries inline assembly. Grouped function previews
 share the captured object and revision in model context. Their complete
 results and evidence remain in the execution record.
 
