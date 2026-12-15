@@ -2137,6 +2137,11 @@ void Worker::print(llvm::StringRef Name, std::string &Text,
   if (Page)
     Marks.clear();
   Printer.setLineMarks(Page ? &Marks : nullptr);
+  if (Function.Instructions.size() >= fast::limits::kLargeListingInstructions) {
+    constexpr size_t Bytes = fast::limits::kLargeStatementBytes;
+    constexpr size_t Max = fast::limits::kMaxListingReserveBytes / Bytes;
+    Text.reserve(std::min(Body.Statements.size(), Max) * Bytes);
+  }
   Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
   Printer.setLineMarks(nullptr);
   if (!Page || Marks.empty())
@@ -4487,9 +4492,17 @@ llvm::Error run(const BinaryImage &Image,
           W.analyzeReturns(Facts,
                            Emit && Facts.VoidResults.contains(Entries[I]));
           if (Emit && !Defer) {
-            Rendered.clear();
-            W.print(Name, Rendered, Page, Maps ? &(*Maps)[I] : nullptr);
-            Output = Rendered;
+            // A large listing relinquishes its worker before the next
+            // function. Build it in its destination and reuse that space
+            // if argument refinement asks for another rendering.
+            const bool RenderLargeBody =
+                W.function().Instructions.size() >=
+                fast::limits::kLargeListingInstructions;
+            std::string &Buffer = RenderLargeBody ? Output : Rendered;
+            Buffer.clear();
+            W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr);
+            if (!RenderLargeBody)
+              Output = Rendered;
           }
           Taken[I] = W.takes();
           if (Calls[I].CheckResults)

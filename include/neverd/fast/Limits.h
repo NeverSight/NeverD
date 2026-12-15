@@ -59,6 +59,13 @@ inline constexpr size_t kRetainedListingInstructions = size_t{1} << 10;
 /// Smaller bodies can share their worker's storage with the next function.
 inline constexpr size_t kLargeListingInstructions = size_t{1} << 16;
 
+/// Estimate for preallocating a large listing. A statement often
+/// needs a line for a temporary as well as the side effect itself.
+/// This is a reserve hint, never a limit on emitted text.
+inline constexpr size_t kLargeStatementBytes = 96;
+/// Bound speculative space when most of a large body's stores disappear.
+inline constexpr size_t kMaxListingReserveBytes = size_t{8} << 20;
+
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
