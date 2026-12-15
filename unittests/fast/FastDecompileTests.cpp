@@ -206,6 +206,30 @@ std::string decompile(const BinaryImage &Image,
   return fasttest::decompile(Image, fixtureFunctions(), Stats);
 }
 
+TEST(FastDecompile, SharedRegistersPreservePaddingAndExistingFloatingSkips) {
+  fast::RegisterModel Registers;
+  for (bool Shared : {false, true}) {
+    Registers.SharesArgumentPositions = Shared;
+    for (unsigned Integers : {0u, 1u, 4u, 8u, 9u})
+      for (unsigned Floats : {0u, 2u, 4u, 8u, 9u})
+        for (uint8_t Padding : {0, 0x55, 0xff}) {
+          fast::ArgumentShape Shape;
+          Shape.Integers = Integers;
+          Shape.Floats = Floats;
+          Shape.Skipped = Padding;
+          Shape.FloatSkipped = 0x42;
+          unsigned Expected = Shape.FloatSkipped;
+          if (Shared)
+            for (unsigned P = 0; P < 8; ++P)
+              if (P < Integers && P < Floats && !(Padding & (1u << P)))
+                Expected |= 1u << P;
+          fast::sharedArgumentPositions(Registers, Shape);
+          EXPECT_EQ(Shape.FloatSkipped, Expected);
+          EXPECT_EQ(Shape.Skipped, Padding);
+        }
+  }
+}
+
 TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
   const std::string Text = decompile(fixtureImage());
   const std::string Function = functionText(Text, "add_one");

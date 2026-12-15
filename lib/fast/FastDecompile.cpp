@@ -3518,9 +3518,11 @@ llvm::Error run(const BinaryImage &Image,
   const auto HasArguments = [&](size_t I) {
     return Summaries[I].Read || Declared[I];
   };
-  std::atomic<size_t> WithArguments{0};
+  // Count edges while the workers already have each summary in hand.
+  // Filtering during resolution may leave a shorter list.
+  std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
   eachCallerRange(Count, [&](size_t Begin, size_t End) {
-    size_t Local = 0;
+    size_t Local = 0, Forwards = 0, Later = 0;
     for (size_t I = Begin; I < End; ++I) {
       SavesAll[I] = Summaries[I].Variadic;
       Shape[I] = Summaries[I].Arguments;
@@ -3537,7 +3539,14 @@ llvm::Error run(const BinaryImage &Image,
           Declared[I] = 1;
         }
       Local += HasArguments(I);
+      if (!Declared[I]) {
+        Forwards += Summaries[I].Forwards.size();
+        if (!SavesAll[I])
+          Later += Summaries[I].LaterPasses.size();
+      }
     }
+    ForwardCount.fetch_add(Forwards, std::memory_order_relaxed);
+    LaterCount.fetch_add(Later, std::memory_order_relaxed);
     WithArguments.fetch_add(Local, std::memory_order_relaxed);
   });
   // The integer positions counted only because ones after them are taken,
@@ -3646,6 +3655,7 @@ llvm::Error run(const BinaryImage &Image,
   };
   std::vector<ResolvedForward> Forwards;
   const auto ResolveForwards = [&] {
+    Forwards.reserve(ForwardCount.load(std::memory_order_relaxed));
     for (size_t I = 0; I < Count; ++I)
       for (const Summary::Forward &F : Summaries[I].Forwards) {
         const ArgumentShape *Callee = nullptr;
@@ -3664,46 +3674,48 @@ llvm::Error run(const BinaryImage &Image,
   const auto Positions = [](unsigned Count, uint8_t Skipped) {
     return ((1u << std::min(Count, 8u)) - 1) & ~unsigned(Skipped);
   };
-  const auto Takes = [&](ArgumentShape Of, unsigned Position) {
-    sharedArgumentPositions(Registers, Of);
-    return Position < Integers
-               ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
-               : Position - Integers < Of.Floats &&
-                     !((Of.FloatSkipped >> (Position - Integers)) & 1);
+  const auto Takes = [&](const ArgumentShape &Of, unsigned Position) {
+    if (Position < Integers)
+      return Position < Of.Integers && !((Of.Skipped >> Position) & 1);
+    const unsigned P = Position - Integers;
+    return P < Of.Floats && !((floatingSkips(Registers, Of) >> P) & 1);
   };
   // What the callee of each later pass takes, found once as the forwards'
   // are: whether it takes the position whatever its shape, or does as the
   // shape of the function the pass reaches says.
   struct ResolvedLater {
     size_t Function;
-    const Summary::LaterPass *L;
-    size_t Callee;
-    bool Always;
+    // Shape has stable storage. A null pointer denotes a pass that
+    // always reads the value. Never-read imports have no edge.
+    const ArgumentShape *Callee;
+    uint32_t From;
+    uint8_t Position;
   };
   std::vector<ResolvedLater> Laters;
   const auto ResolveLater = [&] {
+    Laters.reserve(LaterCount.load(std::memory_order_relaxed));
     for (size_t I = 0; I < Count; ++I) {
       if (SavesAll[I] || Declared[I])
         continue;
       for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
-        ResolvedLater Resolved{I, &L, NoFunction, true};
+        const ArgumentShape *Target = nullptr;
         const size_t Callee = Defined(L.Target);
         if (Callee != NoFunction && HasArguments(Callee)) {
           if (Summaries[Callee].ThunkSlot == InvalidVA) {
             if (!SavesAll[Callee])
-              Resolved.Callee = Callee;
+              Target = &Shape[Callee];
           } else if (SameName[Callee] != NoFunction) {
             if (!SavesAll[SameName[Callee]])
-              Resolved.Callee = Callee;
+              Target = &Shape[Callee];
           } else {
             const CalleeFacts *Import =
                 Facts.find(Summaries[Callee].ThunkSlot, true);
-            Resolved.Always = !Import || !Import->ArgumentsKnown ||
-                              Import->Variadic ||
-                              Takes(Import->Arguments, L.Position);
+            if (Import && Import->ArgumentsKnown && !Import->Variadic &&
+                !Takes(Import->Arguments, L.Position))
+              continue;
           }
         }
-        Laters.push_back(Resolved);
+        Laters.push_back({I, Target, L.From, L.Position});
       }
     }
   };
@@ -3743,6 +3755,10 @@ llvm::Error run(const BinaryImage &Image,
     // not known may write anything.
     std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
     for (size_t I = 0; I < Count; ++I) {
+      if (Writes[I] == ~uint64_t(0)) {
+        CalleeFrom[I + 1] = CalleeOf.size();
+        continue;
+      }
       for (va_t Callee : Summaries[I].Callees) {
         if (NeverReturns.contains(Callee))
           continue;
@@ -3823,8 +3839,10 @@ llvm::Error run(const BinaryImage &Image,
     }
     for (const ResolvedForward &F : Forwards) {
       const size_t I = F.Function;
-      ArgumentShape Callee = *F.Callee;
-      sharedArgumentPositions(Registers, Callee);
+      const ArgumentShape &Callee = *F.Callee;
+      // A self-edge must see the positions from before any updates.
+      const unsigned Floats =
+          Positions(Callee.Floats, floatingSkips(Registers, Callee));
       if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
         Shape[I].ResultAddress = true;
         Changed = true;
@@ -3849,9 +3867,7 @@ llvm::Error run(const BinaryImage &Image,
           Changed = true;
         }
       }
-      for (unsigned Left = (F.Positions >> 8) &
-                           Positions(Callee.Floats, Callee.FloatSkipped);
-           Left; Left &= Left - 1)
+      for (unsigned Left = (F.Positions >> 8) & Floats; Left; Left &= Left - 1)
         Changed |= TakeFloat(I, llvm::countr_zero(Left));
     }
     // What it passes a function whose facts came later, made from what it
@@ -3860,12 +3876,9 @@ llvm::Error run(const BinaryImage &Image,
     // definition as that, one of an import as the import. One left out, a
     // stub of an import nothing is known of, or one that saves its
     // argument registers for a variable list may take any.
-    for (const ResolvedLater &Resolved : Laters) {
-      const size_t I = Resolved.Function;
-      const Summary::LaterPass &L = *Resolved.L;
-      if (Resolved.Callee == NoFunction
-              ? !Resolved.Always
-              : !Takes(Shape[Resolved.Callee], L.Position))
+    for (const ResolvedLater &L : Laters) {
+      const size_t I = L.Function;
+      if (L.Callee && !Takes(*L.Callee, L.Position))
         continue;
       ArgumentShape &Own = Shape[I];
       for (unsigned Left = L.From & UINT8_MAX; Left; Left &= Left - 1) {
@@ -3894,6 +3907,8 @@ llvm::Error run(const BinaryImage &Image,
       }
     }
     // The positions the integer arguments now take have no floating one.
+    if (!Registers.SharesArgumentPositions)
+      continue;
     for (ArgumentShape &Of : Shape) {
       const uint8_t Before = Of.FloatSkipped;
       sharedArgumentPositions(Registers, Of);
