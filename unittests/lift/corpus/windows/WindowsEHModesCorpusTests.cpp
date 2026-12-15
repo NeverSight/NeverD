@@ -1474,6 +1474,28 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
       EXPECT_TRUE(Body.contains("parent_X25"));
       EXPECT_FALSE(Body.contains("__builtin_trap"));
     }
+    // These filters use the same word as the termination handlers.
+    // Losing any one of them drops the parent's LLVM C scopes.
+    if (LLVMC)
+      EXPECT_FALSE(StringRef(*Parent).contains(
+          "neverd.seh: not lowered: no __try here"));
+    for (StringRef Text : {StringRef(*Source), StringRef(*Parent)}) {
+      if (LLVMC) {
+        for (StringRef Entry : {"140005C0C", "140005C70", "140005C84"}) {
+          const auto At = Text.find("__except (sub_" + Entry.str() + "(");
+          ASSERT_NE(At, StringRef::npos);
+          const auto Clause = Text.substr(At).split('\n').first;
+          EXPECT_TRUE(Clause.contains("GetExceptionInformation()"));
+          EXPECT_TRUE(Clause.contains("&frame0.var_m1D0 + 0)"));
+        }
+      } else {
+        EXPECT_TRUE(Text.contains("__except (stack_storage.var_m1D0 - 3)"));
+      }
+    }
+    auto Filter = decompileToSource(Input, 120, {"--func=0x140005C84"}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Filter)) << toString(Filter.takeError());
+    EXPECT_TRUE(StringRef(*Filter).contains("parent_X25"));
+    EXPECT_FALSE(StringRef(*Filter).contains("__builtin_trap"));
     auto Leaf = decompileToSource(Input, 120, {"--func=0x1400058C4"}, LLVMC);
     ASSERT_TRUE(static_cast<bool>(Leaf)) << toString(Leaf.takeError());
     EXPECT_TRUE(StringRef(*Leaf).contains("parent_X25"));

@@ -270,13 +270,17 @@ private:
       const uint64_t Reg = Handler.Params[I].RegOff;
       if (Reg == Arguments.Registers[I])
         continue;
-      // A standalone nested ARM finally can take the inherited GPR in
-      // place of an unused establisher frame in its source signature.
+      // An outlined callback can name an inherited GPR in place of
+      // the unused establisher frame in its source signature.
       const auto Held = Registers.find(Reg);
-      if (!UnwindTargets || I != 1 || !TRI.isCalleeSaveReg(Reg) ||
-          Held == Registers.end())
+      if (I != 1 || !TRI.isCalleeSaveReg(Reg) || Held == Registers.end())
         return std::nullopt;
       using Kind = SEHFuncletRegisterValue::Kind;
+      // A filter must be projected from the protected frame itself.
+      // Nested cleanup arguments do not apply to its exception pointers.
+      if (!UnwindTargets && (TargetArch != Arch::AArch64 ||
+                             Held->second.ValueKind != Kind::EntryStackOffset))
+        return std::nullopt;
       if (TargetArch == Arch::AArch64) {
         // The nested handler may take its parent's inherited register as
         // its source input. Use that exact parameter, or a proved offset

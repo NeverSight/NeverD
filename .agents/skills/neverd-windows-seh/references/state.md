@@ -3,6 +3,35 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 filters using a parent stack word (2026-12-14)
+
+Three leaf filters read the same protected word as the nine cleanups
+below. Keep the owner and scope kind together. Reject conflicting kinds
+and ordinary calls. The first argument is the exception pointers for a
+filter. The second may name the one proven saved GPR. HighC still folds
+the filter value into the same parent expression. LLVM C now emits the
+parent's scopes and its resume edges in both selections and both modes.
+
+Four of 1,536 files changed from e6090a2901. Each mode lost three
+diagnostics. The optimized ledger retains 823 sites (15 direct, 530
+conditional, 42 exceptional, 232 behind a stop and four without an SSA
+edge). All 406 and 48 guards remain. Of the 15 direct sites, three
+read saved registers in bodies with no matching owner in the scope
+tables. Do not infer one from adjacent addresses. Twelve are paired
+Win32 caller diagnostics in six programs. The ARM64 parent still has
+a separate unavailable call input.
+
+[Windows ARM64 run 49490115048](https://github.com/gmh5225/test_mac_intel/actions/runs/49490115048)
+checked the original public program (87 passes, skips 58, 61 and 62)
+and eight MSVC builds of controlled tests using the generated callbacks.
+Windows dispatched 192 filter checks and the driver checked 896 normal
+and abnormal cleanup sequences. This is not a whole recompiled parent
+run. The first attempt used a parser that missed indented test names.
+The full parent passed all 16 IR and object checks. The instruction
+comparison passed 3,840 callback and 784 extracted sequence cases.
+All 78 negative checks declined the unproven binding. The same 31
+test groups and 36 separate i386 checks passed with 62 skips overall.
+
 ## ARM64 local unwinds using a saved register (2026-12-14)
 
 The nine xcpt4 cleanups reached from seven local unwinds use X25 at

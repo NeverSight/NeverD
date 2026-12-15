@@ -1875,6 +1875,11 @@ void projectNestedARMFinallyScopes(
   });
 }
 
+struct ARMHandlerOwner {
+  va_t Entry;
+  SEHScopeKind Kind;
+};
+
 struct ARMUnwindCall {
   MedCallInfo *Call;
   MedOp *Op;
@@ -1887,7 +1892,7 @@ using ARMUnwindCalls = std::map<va_t, llvm::SmallVector<ARMUnwindCall, 2>>;
 /// the frame only if the same entry-stack address is proved throughout
 /// the protected range and available in the parent's entry block.
 void collectARMHandlerCalls(const BinaryImage &Image, MedFunc &F,
-                            const std::map<va_t, va_t> &Owners,
+                            const std::map<va_t, ARMHandlerOwner> &Owners,
                             std::set<va_t> &Standalone,
                             std::map<va_t, uint64_t> &Nested,
                             ARMUnwindCalls &Unwinds) {
@@ -1913,7 +1918,8 @@ void collectARMHandlerCalls(const BinaryImage &Image, MedFunc &F,
       return false;
     const auto Owner = Owners.find(Target);
     const auto Inherited = F.SEHFuncletRegisters.find(Target);
-    if (Owner == Owners.end() || Owner->second != F.Entry ||
+    if (Owner == Owners.end() || Owner->second.Entry != F.Entry ||
+        Owner->second.Kind != SEHScopeKind::Finally ||
         Inherited == F.SEHFuncletRegisters.end())
       return false;
     const auto Value = Inherited->second.find(Reg);
@@ -2257,7 +2263,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       Image.abiFormat() != BinaryFormat::COFF || (Arm64 && Image.IsRelocatable))
     return;
   std::set<va_t> Standalone;
-  std::map<va_t, va_t> FinallyOwners;
+  std::map<va_t, ARMHandlerOwner> Owners;
   for (const ExceptionFunction &EH : Image.ExceptionMetadata.Functions) {
     // A shared scope table can list the same nested range both on the
     // original function and on the funclet that actually covers it.
@@ -2265,13 +2271,17 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       for (const auto &Scope : EH.SEH->Scopes) {
         if (!Scope.FilterOrFinallyVA || !EH.ownsCode(Scope.GuardedRange))
           continue;
-        auto [It, New] =
-            FinallyOwners.emplace(Scope.FilterOrFinallyVA, EH.CodeRange.Begin);
-        if (Scope.Kind != SEHScopeKind::Finally ||
+        auto [It, New] = Owners.try_emplace(Scope.FilterOrFinallyVA,
+                                            EH.CodeRange.Begin, Scope.Kind);
+        // Sharing a body between a filter and a finally changes the
+        // first argument. Neither kind can establish a common signature.
+        if ((Scope.Kind != SEHScopeKind::Finally &&
+             (!Arm64 || Scope.Kind != SEHScopeKind::Filter)) ||
             EH.ParseStatus != ExceptionParseStatus::Complete ||
             Scope.ParseStatus != ExceptionParseStatus::Complete ||
-            (!New && It->second != EH.CodeRange.Begin))
-          It->second = InvalidVA;
+            (!New && (It->second.Entry != EH.CodeRange.Begin ||
+                      It->second.Kind != Scope.Kind)))
+          It->second.Entry = InvalidVA;
       }
     if (EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
         isCxxPersonality(EH.Personality)) {
@@ -2302,7 +2312,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
             ExceptionParseStatus::Complete &&
         Parent.Blocks.size() == 1 && Parent.CallInfos.size() == 1 &&
         !Parent.CallInfos.front().IsIndirect &&
-        !FinallyOwners.contains(Parent.Entry) &&
+        !Owners.contains(Parent.Entry) &&
         !Image.functionHasBytePatch(Parent.CallInfos.front().TargetAddr) &&
         isLowSEHLocalUnwindImport(Image, Parent.CallInfos.front().TargetAddr))
       Standalone.insert(Parent.Entry);
@@ -2310,8 +2320,8 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         (Parent.Params.size() != 2 || Parent.Params[1].RegOff != Args[1]))
       continue;
     for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
-      const auto It = FinallyOwners.find(Entry);
-      if (It == FinallyOwners.end() || It->second != Parent.Entry)
+      const auto It = Owners.find(Entry);
+      if (It == Owners.end() || It->second.Entry != Parent.Entry)
         continue;
       // A protected range can prove a single saved GPR without
       // proving X29. Use the GPR itself as the standalone source
@@ -2352,29 +2362,33 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
   // owner is in this selection. Ordinary calls below still take priority.
   if (Arm64) {
     for (const MedFunc &Leaf : Funcs) {
-      const auto Parent = FinallyOwners.find(Leaf.Entry);
-      if (Parent == FinallyOwners.end() || Parent->second == InvalidVA ||
-          Parent->second == Leaf.Entry || Nested.contains(Leaf.Entry) ||
+      const auto Parent = Owners.find(Leaf.Entry);
+      if (Parent == Owners.end() || Parent->second.Entry == InvalidVA ||
+          Parent->second.Entry == Leaf.Entry || Nested.contains(Leaf.Entry) ||
           !Leaf.CompleteLiftCoverage || Leaf.Blocks.empty() ||
           !Leaf.CallInfos.empty() || !Leaf.ExceptionMetadata ||
           Leaf.ExceptionMetadata->ParseStatus !=
               ExceptionParseStatus::Complete ||
           Leaf.ExceptionMetadata->SEH || Leaf.ExceptionMetadata->Cxx)
         continue;
-      const auto Outer = FinallyOwners.find(Parent->second);
+      const auto Owner = Parent->second.Entry;
+      const auto Outer = Owners.find(Owner);
       // A selected leaf can name the inherited register without assuming
       // an offset in a frame outside the selection. Its owner must still
       // be unambiguous in the complete scope table.
-      const bool Alone = Funcs.size() == 1 && Outer == FinallyOwners.end() &&
+      const bool Alone = Funcs.size() == 1 && Outer == Owners.end() &&
                          Leaf.Blocks.size() == 1 && !Leaf.SkippedSSA &&
                          Leaf.Params.empty() &&
                          Leaf.UnsafeIndirectBranchAddresses.empty() &&
                          !Leaf.HasUnresolvedSEHFrame;
-      if (Image.functionHasBytePatch(Parent->second) ||
+      if (Image.functionHasBytePatch(Owner) ||
           (!Alone &&
-           (Outer == FinallyOwners.end() || Outer->second == InvalidVA ||
-            Outer->second == Parent->second || Outer->second == Leaf.Entry ||
-            Image.functionHasBytePatch(Outer->second))))
+           (Parent->second.Kind != SEHScopeKind::Finally ||
+            Outer == Owners.end() ||
+            Outer->second.Kind != SEHScopeKind::Finally ||
+            Outer->second.Entry == InvalidVA || Outer->second.Entry == Owner ||
+            Outer->second.Entry == Leaf.Entry ||
+            Image.functionHasBytePatch(Outer->second.Entry))))
         continue;
       std::optional<uint64_t> Input;
       for (const MedOp &Seed : Leaf.Blocks.front().Ops) {
@@ -2401,8 +2415,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
   // one ordinary call disqualifies the callback, regardless of scan order.
   ARMUnwindCalls Unwinds;
   for (auto &F : Funcs)
-    collectARMHandlerCalls(Image, F, FinallyOwners, Standalone, Nested,
-                           Unwinds);
+    collectARMHandlerCalls(Image, F, Owners, Standalone, Nested, Unwinds);
   const uint16_t Word = TRI.PointerSize;
   for (auto &Callback : Funcs) {
     const auto Child = Nested.find(Callback.Entry);
@@ -2416,6 +2429,19 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       if (Child->second == kNoParamReg ||
           (!Callback.Params.empty() &&
            Callback.Params.front().RegOff != Args[0]))
+        continue;
+      // Expose an inherited input on a filter only when it is a
+      // complete leaf. Its parent folds the same read into __except.
+      const auto Owner = Owners.find(Callback.Entry);
+      if (Owner != Owners.end() && Owner->second.Kind == SEHScopeKind::Filter &&
+          (!Callback.CompleteLiftCoverage || Callback.SkippedSSA ||
+           Callback.Blocks.size() != 1 || !Callback.CallInfos.empty() ||
+           !Callback.UnsafeIndirectBranchAddresses.empty() ||
+           !Callback.ExceptionMetadata ||
+           Callback.ExceptionMetadata->ParseStatus !=
+               ExceptionParseStatus::Complete ||
+           Callback.ExceptionMetadata->Cxx || Callback.ExceptionMetadata->SEH ||
+           Image.functionHasBytePatch(Owner->second.Entry)))
         continue;
       // Preparing a selected parent a second time can recover X0/X29
       // again. Rebind those calls without appending another parameter.
@@ -2442,7 +2468,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       if (!Reads(Callback, V))
         continue;
       if (Child != Nested.end() && Callback.Params.empty()) {
-        // The first slot still carries the runtime's abnormal-exit flag.
+        // Preserve the exception pointers or abnormal-exit flag in X0.
         MedVar Flag;
         Flag.Kind = MedVar::Param;
         Flag.TheArch = Image.Arch;
