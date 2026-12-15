@@ -152,5 +152,7 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
   add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
-  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
+  # Close to 200 cases, one of them a script that runs into its 10 s limit.
+  # One run took 46 s on Linux and 67 s on Windows.
+  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
 endif()
