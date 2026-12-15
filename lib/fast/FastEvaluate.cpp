@@ -1494,19 +1494,31 @@ bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
 
 // At a runtime exit the flow keeps written registers live. Require a
 // complete value from this block that survives up to the transfer.
-uint32_t BlockEvaluator::preparedRegister() const {
-  for (uint32_t Cell : Registers.IntegerArguments) {
+uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
+  const auto Prepared = [&](uint32_t Cell) {
     const CellState &S = Cells[Cell];
-    if (S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
-        S.V != NoValue && isPreparedValue(Values, S.V) &&
-        Values.node(S.V).Size == Registers.cellBytes(Cell))
+    return S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
+           S.V != NoValue && isPreparedValue(Values, S.V) &&
+           Values.node(S.V).Size == Registers.cellBytes(Cell);
+  };
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (Prepared(Cell))
       return Cell;
-  }
+  // An unfinished PE32 path can also leave a computation in a saved
+  // register. Exclude frame setup and copies of incoming values.
+  if (IncludeSaved)
+    for (uint32_t Cell = 0; Cell < Registers.CellCount && Cell < 64; ++Cell)
+      if (Registers.CallPreserved[Cell] && Cell != Registers.StackPointer &&
+          Cell != Registers.FramePointer &&
+          Registers.cellBytes(Cell) == Registers.AddressBytes && Prepared(Cell))
+        return Cell;
   return UINT32_MAX;
 }
 
 void BlockEvaluator::recordRegisterWriter() {
-  const uint32_t Cell = preparedRegister();
+  const auto Gap = Function->Gaps.find(InstructionAt);
+  const uint32_t Cell = preparedRegister(Gap != Function->Gaps.end() &&
+                                         Gap->second.StackBoundary);
   if (Cell >= 64)
     return;
   // A register assignment has no statement of its own. Find the actual

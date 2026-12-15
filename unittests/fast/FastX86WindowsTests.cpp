@@ -1137,6 +1137,46 @@ TEST(FastX86Windows, KeepsExternalStoresWhenCleanupConflicts) {
   EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
 }
 
+TEST(FastX86Windows, KeepsASavedRegisterCalculationBeforeConflictingCleanup) {
+  // MOV ESI,[ECX] / CALL EDX / ADD ESP,2 / RET. A copy of the
+  // incoming ECX in the same saved register has no independent effect.
+  const auto Image =
+      stackFixture({0x8b, 0x31, 0xff, 0xd2, 0x83, 0xc4, 2, 0xc3, 0x89, 0xce,
+                    0xff, 0xd2, 0x83, 0xc4, 2, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_114"}, {Text + 8, "nd_fixture_115"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("esi = "), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 1u);
+  EXPECT_EQ(Page.Instructions.front().first, Text);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+
+  // A saved register alone cannot justify a return through another
+  // stack. Only an explicit cutoff should look for such a register.
+  const auto StackOnlyFixture = stackFixture({0x8b, 0x31, 0x8b, 0x21, 0xc3});
+  EXPECT_TRUE(
+      leftOut(fasttest::decompile(StackOnlyFixture, {{Text, "nd_fixture_118"}}),
+              "nd_fixture_118"));
+}
+
+TEST(FastX86Windows, RetainsAnEarlierBalancedCallAtAConflictingCleanup) {
+  // The known callee returns without popping any arguments. Only the
+  // second, indirect call is involved in the impossible equation.
+  const auto Image =
+      stackFixture({0xe8, 6, 0, 0, 0, 0xff, 0xd2, 0x83, 0xc4, 2, 0xc3, 0xc3});
+  const auto Out = fasttest::decompile(
+      Image, {{Text, "nd_fixture_116"}, {Text + 11, "nd_fixture_117"}});
+  const auto Caller = functionText(Out, "nd_fixture_116");
+  EXPECT_NE(Caller.find("nd_fixture_117("), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("take off the stack does not"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Caller.find("return "), std::string::npos);
+}
+
 TEST(FastX86Windows, KeepsWholeRegisterComputationsAtAStackBoundary) {
   // An external load before a conflicting call and an addition before
   // a displaced RET. A copy from the caller's return slot is neither.

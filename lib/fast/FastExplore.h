@@ -266,6 +266,8 @@ struct ExploredFunction {
     /// The undecoded suffix belongs in part to another entry. A prefix
     /// without statements can still anchor this diagnostic.
     bool CrossesEntry = false;
+    /// A retry stops here before using an unproved stack position.
+    bool StackBoundary = false;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
   /// Proven runtime exits with a source worth recording at the transfer.

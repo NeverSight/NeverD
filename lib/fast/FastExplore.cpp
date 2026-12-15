@@ -765,8 +765,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse(std::move(Why));
       }
       if (Cur == StopBeforeStackUse &&
-          EndPath("unproved stack state at " + hex(Cur)))
+          EndPath("unproved stack state at " + hex(Cur))) {
+        Function.Gaps.find(Cur)->second.StackBoundary = true;
         break;
+      }
       if (StopAtSharedCode && Shared &&
           EndPath("shared continuation at " + hex(Cur)))
         break;

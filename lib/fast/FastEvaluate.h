@@ -808,7 +808,7 @@ private:
   va_t UnbalancedCallAt = InvalidVA;
   va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
-  uint32_t preparedRegister() const;
+  uint32_t preparedRegister(bool IncludeSaved = false) const;
   void recordRegisterWriter();
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;

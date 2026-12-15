@@ -613,6 +613,11 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
       if (S.Kind == StatementKind::Gap && S.Address == Before)
         return IntegerStack && S.Block == Body.BeforeCall.Block;
+      // A previous call with known cleanup is independent of the
+      // disputed one. The prefix ends before the latter executes.
+      if (IntegerStack && S.Kind == StatementKind::Call && S.A == NoValue &&
+          S.PrintedCleanup == Statement::Cleanup::Known)
+        return true;
       return S.Kind == StatementKind::Return ||
              S.Kind == StatementKind::TailCall ||
              S.Kind == StatementKind::RunsInto ||
