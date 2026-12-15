@@ -461,7 +461,19 @@ In Object Inspector, show Previous and Next together only for a table
 with more than one page. Keep both in place but disabled while paging,
 including when going back to page one. Check zero, one, exactly 100
 and 101 results, filtering away the selected table and an unavailable
-worker.
+worker. In a narrow dock keep the slice with the filter, and move the
+commands below them. Let the structure filter set the initial sidebar
+width. Let the field table scroll before its first column shrinks below
+the default section width.
+
+Keep the range beside the two page buttons. In `ObjectInspectorView`
+use `FlowLayout::addLayout` to move related controls together. The
+trailing commands can wrap again between the two hex actions and the
+pair that opens or extracts the selection. Use the first expanding item
+for the space a row has left. Measure wrapped text at that width. Check
+both reading directions with all the actions visible, then hide paging
+and widen the window. Keep the existing command icons and status color
+across all four palettes and System.
 
 In Pathfinder, Insert adds a waypoint or an exclusion depending on which
 list has focus. Label these adjacent buttons with their actions rather
@@ -2019,7 +2031,15 @@ instead of locking the whole dialog with `setFixedSize`.
   beside the count and the function names room beside the address and totals.
   Keep the paging controls out of a pane until it has a query. An empty
   result, a pending request and a failed page all still have a query. Keep
-  the row count and retry action in place in those states.
+  the row count and retry action in place in those states. In
+  `LineagePageView`, share one row between a short range and the page
+  controls. In a narrow pane or under a long diagnostic, move the controls
+  down together. Keep the message in plain text and let it wrap. Check the
+  narrow snapshot pane and the wider function pane in the same window.
+  After switching to Releases, check both the selected row and every
+  visible button against its ancestors in the same `QTRY_VERIFY2`. The row
+  can fit before Qt adjusts the outer window. Run without screenshots too:
+  a wait before a grab can hide an early geometry check.
 - Plugin manager puts the transcript beside its list when the splitter has
   a full manager width to itself. At smaller sizes they stack. Turn the same
   splitter so selecting text survives the change. Drag the handle, filter

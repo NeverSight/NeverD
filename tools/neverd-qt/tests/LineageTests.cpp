@@ -159,6 +159,13 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && !functions->rows().isEmpty(),
                              Timeout);
     QVERIFY(rows->isVisible() && next->isVisible());
+    auto *range = functions->findChild<QLabel *>("lineagePageStatus");
+    QVERIFY(range && range->isVisible());
+    // A short range shares the navigation row in the wider pane.
+    QTRY_VERIFY(qAbs(range->geometry().center().y() -
+                     next->geometry().center().y()) <= 1);
+    QVERIFY(range->width() >=
+            range->fontMetrics().horizontalAdvance(range->text()));
     auto *left = versions->table();
     auto *right = functions->table();
     QTRY_VERIFY(left->horizontalHeader()->length() <=
@@ -170,6 +177,11 @@ private slots:
     view.resize(1600, 860);
     QTRY_VERIFY(right->columnWidth(0) > name);
     QCOMPARE(right->columnWidth(3), count);
+    // In a narrow pane a long message wraps above the controls.
+    range->setText(QStringLiteral("Refresh this page to retry. ").repeated(4));
+    functions->setMaximumWidth(functions->minimumSizeHint().width());
+    QTRY_VERIFY(range->geometry().bottom() < next->geometry().top());
+    QVERIFY(range->height() >= range->heightForWidth(range->width()));
     QCOMPARE(functions->selected(), selected);
     functions->clear();
     QVERIFY(!next->isVisible());
@@ -916,14 +928,11 @@ private slots:
       QTest::qWait(60);
       QVERIFY(View.grab().save(Output + "/release-layout-" + Locale + ".png"));
     }
-    QTRY_VERIFY2(SelectedRowVisible(Releases), qPrintable(RowGeometry()));
     for (const auto *Name :
          {"lineageReleaseAdd", "lineageReleaseEdit", "lineageReleaseRemove",
           "lineageReleaseSnapshot"}) {
       const auto *Button = View.findChild<QPushButton *>(Name);
       QVERIFY(Button && Button->isVisible());
-      QVERIFY(View.rect().contains(
-          QRect(Button->mapTo(&View, QPoint()), Button->size())));
     }
     const auto ActionGeometry = [&]() -> QString {
       for (const auto *Button : View.findChildren<QPushButton *>()) {
@@ -947,6 +956,10 @@ private slots:
       }
       return {};
     };
+    // Selecting the tab can change the dialog minimum. The selected row
+    // may already fit before Qt delivers the outer layout request.
+    QTRY_VERIFY2(SelectedRowVisible(Releases) && ActionGeometry().isEmpty(),
+                 qPrintable(ActionGeometry() + ' ' + RowGeometry()));
     const auto CaptureRelease = [&](const QString &Name,
                                     LineagePageView *Page) {
       const auto Output = qEnvironmentVariable("NEVERD_LINEAGE_SCREENSHOTS");

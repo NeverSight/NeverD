@@ -12,10 +12,10 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "LineageSession.h"
-#include "ShrinkableRow.h"
 #include "SingleLineText.h"
 
 #include <QAction>
@@ -174,8 +174,13 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   Status = new QLabel(this);
   Status->setObjectName("lineagePageStatus");
   Status->setTextFormat(Qt::PlainText);
-  makeStatusLine(*Status);
-  Root->addWidget(Status);
+  // Counts normally fit beside the controls. A longer diagnostic can use
+  // the full width above them without losing the end of the message.
+  Status->setProperty("statusLine", true);
+  Status->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  Status->setWordWrap(true);
+  auto *Footer = new FlowLayout;
+  Footer->addWidget(Status);
   RowsPerPage = new QSpinBox(this);
   RowsPerPage->setObjectName("lineagePageRows");
   RowsPerPage->setAccessibleName(tr("Rows per page"));
@@ -203,7 +208,8 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   Navigation->addWidget(Previous);
   Navigation->addWidget(Next);
   Navigation->addWidget(Retry);
-  Root->addLayout(Navigation);
+  Footer->addLayout(Navigation);
+  Root->addLayout(Footer);
   connect(Previous, &QToolButton::clicked, this,
           [this] { page(std::max<qint64>(0, Offset - RowsPerPage->value())); });
   connect(Next, &QToolButton::clicked, this, [this] { page(NextOffset); });

@@ -12,6 +12,7 @@
 #include "ObjectInspectorView.h"
 
 #include "../ResourceLimits.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "WorkbenchStyle.h"
 
@@ -105,31 +106,36 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Summary->setWordWrap(true);
   Layout->addWidget(Summary);
 
-  auto *Controls = new QHBoxLayout;
+  auto *Controls = new FlowLayout;
+  auto *Search = new QHBoxLayout;
+  auto *Commands = new QHBoxLayout;
   Slices = new QComboBox(this);
   Slices->setAccessibleName(tr("Architecture slice"));
   Slices->hide();
-  Controls->addWidget(Slices);
+  Search->addWidget(Slices);
   Filter = makeFilterEdit(this);
   Filter->setObjectName(QStringLiteral("objectFilter"));
   Filter->setAccessibleName(tr("Filter fields"));
   Filter->setPlaceholderText(tr("Filter fields and press Enter"));
-  Controls->addWidget(Filter, 1);
+  Search->addWidget(Filter, 1);
+  Controls->addLayout(Search);
   PlanMenu = new QToolButton(this);
   PlanMenu->setText(tr("Edit Plan"));
   PlanMenu->setIcon(icon("extensions_tasks"));
   PlanMenu->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   PlanMenu->setPopupMode(QToolButton::InstantPopup);
   setupPlanMenu();
-  Controls->addWidget(PlanMenu);
+  Commands->addWidget(PlanMenu);
   auto *Settings = new QPushButton(tr("Input options…"), this);
   styleCommandButton(*Settings, "options");
   connect(Settings, &QPushButton::clicked, this,
           &ObjectInspectorView::changeOptions);
-  Controls->addWidget(Settings);
+  Commands->addWidget(Settings);
   Cancel = new QPushButton(tr("Cancel"), this);
   styleCommandButton(*Cancel, "cancel");
-  Controls->addWidget(Cancel);
+  Commands->addWidget(Cancel);
+  Controls->addLayout(Commands);
+  Controls->setAlignment(Commands, Qt::AlignTrailing);
   Layout->addLayout(Controls);
 
   auto *Split = new QSplitter(Qt::Horizontal, this);
@@ -146,6 +152,9 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Structure->setObjectName(QStringLiteral("objectStructure"));
   Structure->setHeaderLabels({tr("Structure")});
   Structure->setRootIsDecorated(false);
+  // Let the filter set the initial sidebar width, not QTreeView's generic
+  // hint. The splitter still lets the reader give long table names room.
+  Structure->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
   SidebarLayout->addWidget(Structure, 1);
   connect(StructureFilter, &QLineEdit::textChanged, this,
           &ObjectInspectorView::filterStructure);
@@ -159,8 +168,13 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   Table->setAlternatingRowColors(true);
   Table->verticalHeader()->hide();
-  Table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-  Table->horizontalHeader()->setSectionsClickable(true);
+  // Scroll to the later columns rather than squeeze every field name
+  // down to the width of the translated heading.
+  Table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+  auto *Header = Table->horizontalHeader();
+  Header->setMinimumSectionSize(Header->defaultSectionSize());
+  Header->setSectionResizeMode(0, QHeaderView::Stretch);
+  Header->setSectionsClickable(true);
   auto *Copy = new QShortcut(QKeySequence::Copy, Table);
   connect(Copy, &QShortcut::activated, this, [this] {
     const auto Row = selection();
@@ -195,7 +209,7 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Split->setStretchFactor(1, 1);
   Layout->addWidget(Split, 1);
 
-  auto *Footer = new QHBoxLayout;
+  auto *Footer = new FlowLayout;
   Previous = new QPushButton(tr("Previous"), this);
   Previous->setObjectName(QStringLiteral("objectPreviousPage"));
   Next = new QPushButton(tr("Next"), this);
@@ -221,11 +235,24 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   styleCommandButton(*ShowTarget, "hex");
   styleCommandButton(*Disassemble, "jump_disassembly");
   styleCommandButton(*Extract, "file_produce");
-  for (auto *Button : {Previous, Next})
-    Footer->addWidget(Button);
-  Footer->addWidget(Status, 1);
-  for (auto *Button : {ShowEncoding, ShowTarget, Disassemble, Extract})
-    Footer->addWidget(Button);
+  // Keep the range with its page buttons. Never leave it a sliver between
+  // the two sets of commands: a short count used to occupy six lines.
+  auto *Page = new QHBoxLayout;
+  Page->addWidget(Previous);
+  Page->addWidget(Next);
+  Page->addWidget(Status, 1);
+  Footer->addLayout(Page);
+  auto *Actions = new FlowLayout;
+  auto *HexActions = new QHBoxLayout;
+  HexActions->addWidget(ShowEncoding);
+  HexActions->addWidget(ShowTarget);
+  Actions->addLayout(HexActions);
+  auto *OpenActions = new QHBoxLayout;
+  OpenActions->addWidget(Disassemble);
+  OpenActions->addWidget(Extract);
+  Actions->addLayout(OpenActions);
+  Footer->addLayout(Actions);
+  Footer->setAlignment(Actions, Qt::AlignTrailing);
   Layout->addLayout(Footer);
 
   connect(Slices, &QComboBox::currentIndexChanged, this, [this] {

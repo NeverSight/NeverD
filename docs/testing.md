@@ -7563,6 +7563,17 @@ cancel a page request and verify Previous remains available without an
 export. Repeat with right-to-left layout and with System following both
 normal and high contrast themes.
 
+In `NeverDGuiObjectInspector`, `commandsFitNarrowViews` shows the page and
+member actions together, narrows the inspector to 480 logical pixels and
+widens it again in both reading directions. It checks the filter, field
+column, page range, buttons and table viewport. In `NeverDGuiLineage`,
+`snapshotsAndFunctionsUseTheirWidthForNames` checks that a short range
+shares the navigation row, a long message wraps above it and the selected
+row survives resizing. In `localizedWorkspace`, switching to Releases can
+change the dialog minimum. Wait for the selected row and button bounds
+together, even when not capturing screenshots. Compare both panes at once
+with a long translation and System following each of the four palettes.
+
 When `NeverDGuiWebReview` is enabled, `archiveFieldsRemainUsableInAShortWindow`
 expands Offline package review at 640 × 480 in both layout directions. It
 checks the field heights, scrollable results, fixed footer and return to a

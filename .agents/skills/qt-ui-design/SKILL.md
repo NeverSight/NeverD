@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.30"
+  version: "1.31"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate view, page and report commands. Check the empty state, cancellation and keyboard focus after wrapping."
+  changelog: "Fit the page range beside its controls, wrap long messages and keep field names readable in narrow panes."
 ---
 # Qt UI Design
 
@@ -260,6 +260,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - Group commands by what they act on, in the order of use. Keep a group close and leave a wider gap between groups. Prefer the gap to a separator line.
 - In a result footer, keep commands on the current view or the two paging buttons together at the leading edge. Put report export at the trailing edge, beside Close if present. Wrap each group as a unit. Tab across the break and check long translations in both reading directions, light, dark, both high contrast themes and System.
 - Hide export until a report exists and paging until there is another page. Keep both page buttons in place on the last page. An empty tab disables its own commands, not the report. Clear the input and cancel a page request separately: neither should offer an obsolete export, but the latter still needs a way back.
+- A short page range belongs beside its controls, not on a line of its own or squeezed between buttons. Wrap a command group before breaking the count. Give a longer message the width of the pane. Resize both ways with the longest translation and check the first column, the last line of the message and the space left for results.
 - In a row of many commands, let each take its natural width and let the row wrap, a group whole. A grid that stretches a row of commands to its columns scatters them and hides the grouping; a row that cannot wrap is clipped by a long translation or a narrow window.
 - One command, or a small block of them, at the foot of a list may span the list. It reads as the list's foot, as a footer button does; cut down to its label it leaves the pane looking empty. Leave such a layout as its window has it.
 - Keyboard order follows the visual order.

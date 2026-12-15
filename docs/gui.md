@@ -403,6 +403,11 @@ these commands replaces your named layouts.
 
 Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
 
+In a narrow inspector, commands move below the filter and the page range
+stays beside **Previous** and **Next**. Scroll the field table horizontally
+to see columns beyond the field name, or drag the divider beside the
+structure tree.
+
 **Unwind information** opens with a short status message for the selected
 address. A report expands the window to show its sources. If just one
 source is absent, its section says so alongside the available information.
@@ -1273,7 +1278,8 @@ scroll the table horizontally to see the other side.
 In the version comparison graph, extra space goes to snapshot labels, branches
 and function names. Paging controls appear when a page is requested. They stay
 available for an empty result or a failed request so you can change the page
-size or retry.
+size or retry. Each pane shows the range beside the controls when there is
+room. Longer messages wrap above the controls.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.
