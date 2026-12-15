@@ -18,6 +18,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -264,6 +265,33 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
       !Opts.MaxFunctions && Img.Arch == Arch::AArch64 &&
       Img.Format == BinaryFormat::COFF)
     FuncDetector::addWindowsArm64Callbacks(Img, Dec, FuncEntries);
+
+  // A leaf destructor may have no pdata and no callers in the text.
+  // The nested throw descriptor names its entry. Lift that actual body,
+  // including a lone RET, so the generated table retains the callback.
+  if (Img.Arch == Arch::AArch64 && Img.isCOFF() &&
+      Opts.usesSourceDeclarations() && Opts.OnlyFunctionEntries.empty() &&
+      !Opts.MaxFunctions) {
+    bool Added = false;
+    for (const auto &EH : Img.ExceptionMetadata.Functions) {
+      if (!EH.Cxx || EH.Cxx->IPMap.empty() ||
+          EH.Cxx->IPMap.front().IP != EH.CodeRange.Begin)
+        continue;
+      auto Plan = coff_loader::arm64NestedCatch(Img, EH);
+      if (!Plan || llvm::any_of(FuncEntries, [&](const auto &F) {
+            return F.first == Plan->Destructor;
+          }))
+        continue;
+      FuncEntries.emplace_back(
+          Plan->Destructor,
+          (kAutoFuncPrefix + llvm::utohexstr(Plan->Destructor)).str());
+      Added = true;
+    }
+    if (Added)
+      llvm::stable_sort(FuncEntries, [](const auto &L, const auto &R) {
+        return L.first < R.first;
+      });
+  }
 
   // Registration callbacks are not ordinary ABI entries. Analysis may show
   // their checked code independently without proving a replacement frame.

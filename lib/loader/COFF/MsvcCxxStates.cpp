@@ -7,6 +7,7 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
@@ -78,8 +79,13 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
     }
     int32_t Previous = -1;
     for (const auto &[Low, High] : Ranges) {
-      if (Low <= Previous)
+      if (Low <= Previous) {
+        // A local catch may return into its enclosing catch only when
+        // the two levels and their common frame have been proved.
+        if (arm64NestedCatch(*Image, EH))
+          return {};
         return Refusal;
+      }
       Previous = High;
     }
     return {};

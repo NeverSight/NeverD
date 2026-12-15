@@ -50,6 +50,7 @@
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
@@ -1621,7 +1622,9 @@ struct ARM64SourceFrames {
   std::map<va_t, std::optional<uint64_t>> Funclets;
   std::map<va_t, coff_loader::ARM64UnwindFrame> Parents;
 
-  void collect(const BinaryImage &Image) {
+  std::map<va_t, coff_loader::ARM64NestedCatch> Nested;
+
+  void collect(const BinaryImage &Image, bool OnlyNested) {
     for (const auto &EH : Image.ExceptionMetadata.Functions) {
       if (!EH.Cxx || EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
           !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
@@ -1629,11 +1632,18 @@ struct ARM64SourceFrames {
               coff_loader::MsvcCxxRole::Parent ||
           !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty())
         continue;
+      const auto Plan = coff_loader::arm64NestedCatch(Image, EH);
+      if (OnlyNested && !Plan)
+        continue;
       const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
       if (!Frame || !Frame->FramePointerBytes)
         continue;
       const uint64_t Bytes = *Frame->FramePointerBytes;
       Parents.emplace(EH.CodeRange.Begin, *Frame);
+      if (Plan) {
+        Nested.emplace(Plan->Catch, *Plan);
+        Nested.emplace(Plan->Parent, *Plan);
+      }
       auto Add = [&](va_t Entry) {
         const auto [It, New] = Funclets.emplace(Entry, Bytes);
         if (!New && It->second != Bytes)
@@ -1670,11 +1680,22 @@ struct ARM64SourceFrames {
         ++Boundary.FirstOp;
     };
     auto Result = std::make_unique<LowFunc>(Low);
+    const auto Group = Nested.find(Low.Entry);
     if (Child != Funclets.end()) {
       if (!Child->second || Parent != Parents.end())
         throw std::runtime_error("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
            TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+      // Recreate the address in the successor, after the void constructor.
+      // X29 is nonvolatile. The constructor and its base were both proved
+      // to leave the object address in X0. Keep the call and its EH state.
+      if (Group != Nested.end()) {
+        const auto &Plan = Group->second;
+        for (auto &B : Result->Blocks)
+          if (B.StartAddr == Plan.AfterConstructor && B.Preds.size() == 1)
+            Seed(B, TRI.integerParamRegs(BinaryFormat::COFF)[0],
+                 TRI.FramePointer, Plan.ObjectBelowFP, -1);
+      }
       // Project the proven ABI value, not the LR used to transfer control.
       if (Low.CxxContinuationExitAnalysisComplete) {
         std::map<std::pair<va_t, int>, va_t> Returns;
@@ -1694,8 +1715,13 @@ struct ARM64SourceFrames {
         Entries.insert(Entry.Target);
       for (auto &B : Result->Blocks)
         if (Entries.count(B.StartAddr)) {
-          if (!B.Preds.empty())
+          if (!B.Preds.empty()) {
+            // MedSSA restores the incoming-frame coordinate at the join.
+            if (Group != Nested.end() &&
+                B.StartAddr == Group->second.SharedReturn)
+              continue;
             throw std::runtime_error("shared ARM64 C++ continuation entry");
+          }
           // Both registers are relative to the incoming SP. Prepend the
           // FP definition last so it reads SP before the stack allocation.
           Seed(B, TRI.StackPointer, TRI.StackPointer, Parent->second.StackBytes,
@@ -1779,8 +1805,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
   }
   ARM64SourceFrames CxxFrames;
-  if (!Opts.usesMachineMedIR() && Img.Arch == Arch::AArch64 && Img.isCOFF())
-    CxxFrames.collect(Img);
+  if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
+      Img.isCOFF())
+    CxxFrames.collect(Img, Opts.usesMachineMedIR());
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.

@@ -31,6 +31,7 @@
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImageModel.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ExceptionInfo.h"
@@ -216,7 +217,12 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   std::set<int> NonEntryRootLiveIns;
   // How many leading ops of the function entry are its live-in copies.
   size_t EntrySeedPrefix = 0;
-  std::map<int, std::pair<MedVar, uint64_t>> SharedCxxStackFrames;
+  struct SharedFrame {
+    MedVar Output;
+    MedVar IncomingSP;
+    uint64_t Bytes;
+  };
+  std::map<int, SharedFrame> SharedCxxStackFrames;
   std::vector<bool> IsRoot(N, false);
   auto AddRoot = [&](int Root) {
     if (Root < 0 || Root >= N || IsRoot[Root])
@@ -824,6 +830,36 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           SEHFrameOffsets[B] =
               static_cast<uint64_t>(*Low.ExceptionMetadata->Go->FrameSize);
     }
+    // The ARM64 catch-all may resume at the same result load as the
+    // ordinary cleanup. X29 on both edges names the incoming SP minus
+    // the fixed offset, even when a direct resume bypasses the PHI copies.
+    if (TargetArch == Arch::AArch64 && Image && Low.ExceptionMetadata &&
+        !Low.CxxContinuationEntries.empty()) {
+      auto Plan = coff_loader::arm64NestedCatch(*Image, *Low.ExceptionMetadata);
+      if (Plan && Plan->Parent == Low.Entry &&
+          llvm::any_of(Low.CxxContinuationEntries, [&](const auto &E) {
+            return E.Target == Plan->SharedReturn;
+          })) {
+        const auto SP = llvm::find_if(RegVarOfId, [&](const auto &V) {
+          return IsFullStackPointer(V.second);
+        });
+        if (SP != RegVarOfId.end())
+          for (int B = 1; B < N; ++B) {
+            if (IsRoot[B] || Func.Blocks[B].StartAddr != Plan->SharedReturn)
+              continue;
+            for (int Id : LiveIn[B]) {
+              const auto V = VarOfId.find(Id);
+              if (V != VarOfId.end() && V->second.Kind == MedVar::Reg &&
+                  V->second.RegOff == TRI.FramePointer &&
+                  V->second.Size == TRI.PointerSize) {
+                SharedCxxStackFrames.emplace(
+                    B, SharedFrame{V->second, SP->second, Plan->FPBelowSP});
+                break;
+              }
+            }
+          }
+      }
+    }
     if (TargetArch == Arch::X64 && Low.ExceptionMetadata &&
         Low.ExceptionMetadata->Cxx && !Low.CxxContinuationEntries.empty()) {
       for (int B = 1; B < N; ++B) {
@@ -851,7 +887,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               if (V == VarOfId.end() || !IsFullStackPointer(V->second))
                 continue;
               SharedCxxStackFrames.emplace(
-                  B, std::make_pair(V->second, *FrameBytes));
+                  B, SharedFrame{V->second, V->second, *FrameBytes});
               break;
             }
           continue;
@@ -1188,12 +1224,12 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   }
 
   for (const auto &[BlockId, Frame] : SharedCxxStackFrames) {
-    const auto &[Stack, FrameBytes] = Frame;
+    const auto &[Output, IncomingSP, FrameBytes] = Frame;
     MedBlock &Block = Func.Blocks[BlockId];
     MedOp Restore;
     Restore.Opcode = NdOp::INT_SUB;
-    Restore.Output = Stack;
-    Restore.addInput(Stack);
+    Restore.Output = Output;
+    Restore.addInput(IncomingSP);
     Restore.addInput(MedVar::makeConst(FrameBytes, TRI.PointerSize));
     Restore.Addr = Block.StartAddr;
     Block.Ops.insert(Block.Ops.begin(), Restore);

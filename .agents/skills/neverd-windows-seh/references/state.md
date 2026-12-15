@@ -3,6 +3,33 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 nested reference catches on a shared FH3 frame (2026-12-15)
+
+The last two optimized sites in the 1,017-site ledger throw a second
+object at FP minus 40. Match the complete state graph, all four unwind
+ranges, both constructors and their X0 behavior, descriptors, cleanup
+targets and continuations. Keep the leaf destructor named only by the
+throw record. Resume a local catch inside its owner. For a constructor
+exception escaping that catch, give the enclosing catch-all its own
+search frame and a single owner of the remaining cleanup.
+
+[Windows ARM64 run 49612152303](https://github.com/gmh5225/test_mac_intel/actions/runs/49612152303)
+passed 16 runs of the two original images. Both C writers, both
+optimization modes and both selections produced 16 groups of parent,
+catch and helper bodies. The 32 /Od and /O2 builds passed 1,536 trials
+with real exception delivery, observed throw addresses and types, and
+cleanup values 10 then 1. Input 31 returned 42. Other inputs returned
+-200. An additional injected constructor escape returned -300. These
+are instrumented function groups, with independent whole-image
+diagnostics outside their scope. All 168 broken variants declined the
+projection and 16 controls retained it.
+
+Across 384 images, 8 of 1,536 files changed from the startup fix.
+Only 48 separate ARM32 guards remain in optimized output. Raw LLVM C
+also reports 122 Win32 stack writes in 50 functions. All 536 tracked
+IR and object checks passed. The regression groups passed 12,097
+tests with 62 skips, plus 36 i386 call contract tests.
+
 ## Windows startup reports that return (2026-12-15)
 
 The MSVC startup error paths share exit with the normal return from

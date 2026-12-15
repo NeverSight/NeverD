@@ -52,6 +52,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -2637,7 +2638,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     bool CompleteModule = true,
     const std::vector<std::pair<va_t, va_t>> *FH4Candidates = nullptr,
     const LowSEHWritableImageRanges *SEHWritable = nullptr,
-    bool SourceProjection = true) {
+    bool SourceProjection = true, bool OnlyNestedARM64 = false) {
   EHContinuationRootDiscovery Result;
   Result.CxxContinuationExitsByFunction.assign(Funcs.size(), {});
   Result.CxxContinuationExitAnalysisCompleteByFunction.assign(Funcs.size(),
@@ -3074,11 +3075,20 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         continue;
       // Adding a disconnected continuation without projecting its parent
       // frame would turn the saved X29 into a spurious input of the caller.
-      if (ARM64 &&
-          (coff_loader::msvcCxxPart(*Owner->Cxx, Owner->CodeRange.Begin).Role !=
-               coff_loader::MsvcCxxRole::Parent ||
-           !coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty()))
-        continue;
+      if (ARM64) {
+        const auto Entry = Owner->CodeRange.Begin;
+        const auto Part = coff_loader::msvcCxxPart(*Owner->Cxx, Entry);
+        if (OnlyNestedARM64 || Part.Role != coff_loader::MsvcCxxRole::Parent) {
+          const auto Plan = coff_loader::arm64NestedCatch(Img, *Owner);
+          if (!Plan ||
+              (Entry != Plan->Parent &&
+               (Entry != Plan->Catch || SourceLow.Entry != Plan->Inner ||
+                Target != Plan->InnerResume)))
+            continue;
+        }
+        if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty())
+          continue;
+      }
       // The owner names this funclet as a handler that continues where it
       // returns: one that records no continuation address.
       const bool DeclaresSource = std::any_of(
@@ -6977,7 +6987,8 @@ void Pipeline::buildLowIR(
               Opts.OnlyFunctionEntries.empty() && !Opts.MaxFunctions &&
                   Opts.FunctionEdits.empty(),
               Shared ? &Inventory->fh4ContinuationCandidates(Img) : nullptr,
-              Inputs.SEHWritable.get(), !Opts.usesMachineMedIR());
+              Inputs.SEHWritable.get(), Opts.usesSourceDeclarations(),
+              Opts.usesMachineMedIR());
       if (!Discovered.AnalysisComplete) {
         clearContinuationRoots();
         return false;
