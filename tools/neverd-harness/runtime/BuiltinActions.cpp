@@ -947,6 +947,26 @@ const AnalysisObject *ResearchRuntime::objectForTool(const QString &bound,
       requested.isEmpty() ? (bound.isEmpty() ? SelectedId : bound) : requested;
   if (id.isEmpty() && ProjectValue.Objects.size() == 1)
     id = ProjectValue.Objects.first().Id;
+  const auto known = [&](const QString &candidate) {
+    return std::any_of(
+        ProjectValue.Objects.cbegin(), ProjectValue.Objects.cend(),
+        [&](const AnalysisObject &object) { return object.Id == candidate; });
+  };
+  if (!requested.isEmpty() && !known(requested)) {
+    // The instructions and list_objects show each object's name beside its
+    // ID, and a model sends either. A name that one object in scope answers
+    // to is that object; the runtime does not choose between several.
+    QStringList named;
+    for (const auto &candidate : ProjectValue.Objects)
+      if (candidate.Name == requested && objectInScope(bound, candidate.Id))
+        named.append(candidate.Id);
+    if (named.size() > 1) {
+      error = "Several objects are named " + requested + ". Use an object_id.";
+      return nullptr;
+    }
+    if (named.size() == 1)
+      id = named.first();
+  }
   if (!objectInScope(bound, id)) {
     error = "Object is outside this agent's analysis scope.";
     return nullptr;

@@ -517,6 +517,95 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  // The instructions list objects as ID and name, and a model sometimes
+  // sends the name where a tool takes the ID.
+  void toolsFindAnObjectByItsUniqueName() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Names", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    const auto add = [&](const QString &relative, const QByteArray &content) {
+      const QFileInfo info(QDir(project->Directory).filePath(relative));
+      if (!QDir().mkpath(info.absolutePath()))
+        return false;
+      QFile file(info.absoluteFilePath());
+      if (!file.open(QIODevice::WriteOnly) ||
+          file.write(content) != content.size())
+        return false;
+      file.close();
+      return ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(info.absoluteFilePath()), error);
+    };
+    QVERIFY2(add("first.bin", "AAAA-first") && add("second.bin", "BBBB-second"),
+             qPrintable(error));
+    QVERIFY2(add("left/twin.bin", "CCCC-left") &&
+                 add("right/twin.bin", "DDDD-right"),
+             qPrintable(error));
+    QCOMPARE(project->Objects[1].Name, QString("second.bin"));
+    QCOMPARE(project->Objects[2].Name, project->Objects[3].Name);
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Read each file", {}, {},
+                           error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto read = [](const QString &callId, const QString &object) {
+      return toolCall("read_file_bytes", callId,
+                      {{"size", 4}, {"object_id", object}});
+    };
+    server.respond(
+        0, response({read("name", "second.bin"),
+                     read("id", project->Objects[0].Id),
+                     read("twin", "twin.bin"), read("none", "third.bin")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[1]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto data = [&](const QString &callId) {
+      QJsonObject record;
+      QString issue;
+      if (!EvidenceStore::read(*project,
+                               output(callId)["evidence_id"].toString(), record,
+                               issue))
+        return issue;
+      return QJsonDocument::fromJson(record["text"].toString().toUtf8())
+          .object()["data"]
+          .toString();
+    };
+    QCOMPARE(data("name"), QString::fromLatin1(QByteArray("BBBB").toHex()));
+    QCOMPARE(data("id"), QString::fromLatin1(QByteArray("AAAA").toHex()));
+    QCOMPARE(output("twin")["error"].toString(),
+             "Several objects are named twin.bin. Use an object_id.");
+    QCOMPARE(output("none")["error"].toString(), "Unknown object ID.");
+    server.respond(
+        1,
+        response({submission(
+            "done", "Read",
+            QJsonArray{QJsonObject{
+                {"claim", "Both files were read"},
+                {"evidence_ids", QJsonArray{output("name")["evidence_id"],
+                                            output("id")["evidence_id"]}}}})}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+  }
+
   void builtinsUseTheNativeToolLoop_data() {
     QTest::addColumn<bool>("delegate");
     QTest::addColumn<bool>("implicit");

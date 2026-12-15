@@ -40,6 +40,8 @@ The CLI and desktop conversations share the following built-in tools.
 
 The conversation can use the selected or sole object directly and choose
 an in-scope object with `object_id`. Binary queries return evidence IDs.
+Where a tool takes `object_id`, the name of an object is accepted when one
+object in scope has that name; a name shared by several is refused.
 
 `spawn_subagent` takes a nonblank `task` and an optional `object_id`.
 An omitted ID inherits a bound or selected object, or uses a sole object.
