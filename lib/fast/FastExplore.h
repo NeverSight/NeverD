@@ -163,13 +163,13 @@ public:
     Insn.Displacement = static_cast<int32_t>(Delta);
     Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
     Insn.First = static_cast<uint32_t>(SharedSize);
-    Insn.Count = static_cast<uint32_t>(Slot.Ops.size());
+    Insn.Count = static_cast<uint32_t>(Slot.Count);
     SharedSize += Insn.Count;
     return true;
   }
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
     if (Insn.Template)
-      return Templates->Entries[Insn.Template - 1].Ops;
+      return Templates->Entries[Insn.Template - 1].ops();
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }

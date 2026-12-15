@@ -595,7 +595,10 @@ TEST(FastDecompile, RelocationCursorCanSeekBackAcrossBothInventories) {
 }
 
 TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
-  const auto Compare = [](Arch A, bool Fixed, std::vector<uint8_t> Code) {
+  const auto Compare = [](Arch A, bool Fixed, std::vector<uint8_t> Code,
+                          bool ExpectSharedLift = true) {
+    SCOPED_TRACE(unsigned(Code.front()));
+    SCOPED_TRACE(Code.size());
     constexpr va_t Entry = 0x401000;
     BinaryImage Image;
     Image.Arch = A;
@@ -626,18 +629,42 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
     ASSERT_EQ(X.Instructions.size(), 3u);
     ASSERT_EQ(Y.Instructions.size(), X.Instructions.size());
     EXPECT_EQ(X.Floating, Y.Floating);
+    EXPECT_EQ(X.Intrinsics, Y.Intrinsics);
     EXPECT_EQ(X.UsesUnfollowed, Y.UsesUnfollowed);
-    EXPECT_EQ(X.Instructions[1].Template != 0, !Fixed);
+    EXPECT_EQ(X.Instructions[1].Template != 0, ExpectSharedLift);
     for (size_t I = 0; I < X.Instructions.size(); ++I) {
       const auto &Insn = X.Instructions[I];
+      EXPECT_EQ(Insn.Calls, Y.Instructions[I].Calls);
+      EXPECT_EQ(Insn.Intrinsic, Y.Instructions[I].Intrinsic);
+      EXPECT_EQ(Insn.CallNeverReturns, Y.Instructions[I].CallNeverReturns);
       auto Actual = X.Ops[Insn], Expected = Y.Ops[Y.Instructions[I]];
       ASSERT_EQ(Actual.size(), Expected.size());
       for (size_t J = 0; J < Actual.size(); ++J)
         EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
     }
+    if (ExpectSharedLift && X.Instructions[1].Calls) {
+      const va_t Site = X.Instructions[1].Address;
+      Cached.setEndingCalls({Site});
+      Cached.explore(Entry, X);
+      ASSERT_TRUE(X.Refusal.empty()) << X.Refusal;
+      ASSERT_EQ(X.Instructions.size(), 2u);
+      EXPECT_FALSE(X.Instructions.front().CallNeverReturns);
+      EXPECT_TRUE(X.Instructions.back().CallNeverReturns);
+    }
   };
   // A real NOP may be followed by different bytes at either occurrence.
   Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // A short segment tail has no readable bytes beyond the return.
+  Compare(Arch::X64, false, {0x59, 0x59, 0xc3});
+  Compare(Arch::X64, false, {0xff, 0xd0, 0xff, 0xd0, 0xc3});
+  Compare(Arch::X64, false, {0xff, 0x51, 8, 0xff, 0x51, 16, 0xc3});
+  // Equal RIP-relative call encodings refer to different slots.
+  Compare(Arch::X64, false,
+          {0xff, 0x15, 4, 0, 0, 0, 0xff, 0x15, 4, 0, 0, 0, 0xc3}, false);
+  Compare(Arch::X64, false, {0x0f, 0x28, 0x41, 16, 0x0f, 0x28, 0x41, 32, 0xc3});
+  Compare(Arch::X64, false,
+          {0xf3, 0x0f, 0x58, 0x41, 4, 0xf3, 0x0f, 0x58, 0x41, 8, 0xc3});
+  Compare(Arch::X64, false, {0x0f, 0x57, 0xc9, 0x0f, 0x57, 0xc9, 0xc3});
   // SETNE reads flags and writes only the low byte. IMUL has a wide product.
   Compare(Arch::X64, false, {0x0f, 0x95, 0xc0, 0x0f, 0x95, 0xc0, 0xc3, 0xcc});
   Compare(Arch::X64, false,
@@ -657,11 +684,22 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
   Compare(
       Arch::X64, false,
       {0x48, 0x8b, 5, 4, 0, 0, 0, 0x48, 0x8b, 5, 0xf2, 0xff, 0xff, 0xff, 0xc3});
-  // Leave enough bytes at the second load for a complete lookup key.
-  Compare(Arch::X86, false, {0x8b, 0x41, 4, 0x8b, 0x41, 0xf0, 0xc3, 0xcc});
+  Compare(Arch::X86, false, {0x8b, 0x41, 4, 0x8b, 0x41, 0xf0, 0xc3});
   // In a fixed image 0x401000 is an address, even without a relocation.
   Compare(Arch::X86, true,
-          {0x8b, 0x81, 4, 0, 0, 0, 0x8b, 0x81, 0, 0x10, 0x40, 0, 0xc3});
+          {0x8b, 0x81, 4, 0, 0, 0, 0x8b, 0x81, 0, 0x10, 0x40, 0, 0xc3}, false);
+}
+
+TEST(FastDecompile, ShortLookupDoesNotCompleteATruncatedOperandWithZeroes) {
+  fast::X64Templates::Entry Slot;
+  Slot.Size = 3;
+  Slot.Mask = 0xffffff;
+  Slot.Bytes = 0x41ff;
+  constexpr uint8_t Tail[] = {0xff, 0x41};
+  int64_t Delta = 0;
+  const auto Key = fast::X64Templates::word(Tail, std::size(Tail));
+  EXPECT_EQ(Key, Slot.Bytes);
+  EXPECT_FALSE(Slot.matches(Key, Tail, std::size(Tail), Delta));
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
