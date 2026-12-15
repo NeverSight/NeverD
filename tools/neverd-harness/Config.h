@@ -39,7 +39,9 @@ inline constexpr int kStringFilterGroupSize = 8;
 inline constexpr int kMaxStringFilterTerms = 4 * kStringFilterGroupSize;
 inline constexpr int kProjectSearchPage = 80;
 inline constexpr int kProjectSearchExcerpt = 320;
-inline constexpr int kScriptSeconds = 10;
+// Brute-force checks that ran into a 10 s limit in recorded analysis runs
+// finished in 11 to 37 s when replayed; a few never finish.
+inline constexpr int kScriptSeconds = 60;
 inline constexpr int kScriptMemoryMiB = 64;
 inline constexpr int kScriptOutputBytes = 48 * 1024;
 // Copy check of a script's literals against the records of its task. An

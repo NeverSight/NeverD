@@ -125,10 +125,10 @@ QJsonObject findMatches(const QString &directory, const QString &glob,
               : page(false);
 }
 
-QString scriptTimeout() {
+QString scriptTimeout(int seconds) {
   return QStringLiteral("Python exceeded its wall-time limit. "
                         "This call had %1 seconds. The task can continue.")
-      .arg(kScriptSeconds);
+      .arg(seconds);
 }
 
 constexpr QLatin1StringView kScriptName{"analysis.py"};
@@ -156,7 +156,8 @@ public:
   ScriptProcess(QObject *owner, Done done)
       : QObject(owner), Callback(std::move(done)) {}
   void start(const QString &code, const QJsonObject &inputs,
-             const QJsonValue &evidence, const QJsonObject &sources) {
+             const QJsonValue &evidence, const QJsonObject &sources,
+             int seconds) {
     if (code.trimmed().isEmpty()) {
       finish({{"error", "Provide Python code. Use print() for results."}});
       return;
@@ -208,7 +209,7 @@ public:
                                       Process.errorString()}});
             });
     connect(&Process, &QProcess::finished, this,
-            [this](int exitCode, QProcess::ExitStatus status) {
+            [this, seconds](int exitCode, QProcess::ExitStatus status) {
               drain();
               if (!Failure.isEmpty()) {
                 finish({{"error", Failure},
@@ -220,7 +221,7 @@ public:
                 // The runtime enforces the same wall-time limit as the timer
                 // below and may report it first.
                 if (message.contains("feed time limit exceeded"))
-                  finish({{"error", scriptTimeout()},
+                  finish({{"error", scriptTimeout(seconds)},
                           {"error_code", "python_timeout"},
                           {"cancelled", false}});
                 else
@@ -233,13 +234,14 @@ public:
                 finish({{"stdout", QString::fromUtf8(Output)},
                         {"exit_code", exitCode}});
             });
-    QTimer::singleShot(kScriptSeconds * 1000, this,
-                       [this] { stop("python_timeout", scriptTimeout()); });
+    QTimer::singleShot(seconds * 1000, this, [this, seconds] {
+      stop("python_timeout", scriptTimeout(seconds));
+    });
     // Name the script relative to its directory: a traceback goes to the
     // model, and the temporary folder's path names the user's account.
     Process.start(helper,
                   {"--max-memory", QString::number(kScriptMemoryMiB) + "MB",
-                   "--max-feed-duration", QString::number(kScriptSeconds),
+                   "--max-feed-duration", QString::number(seconds),
                    "--max-total-sleep", "0", kScriptName});
   }
   void cancel() {
@@ -302,9 +304,9 @@ Cancel search(QObject *owner, const QString &directory, const QString &glob,
 }
 Cancel runPython(QObject *owner, const QString &code, const QJsonObject &inputs,
                  const QJsonValue &evidence, Done done,
-                 const QJsonObject &sources) {
+                 const QJsonObject &sources, int seconds) {
   QPointer<ScriptProcess> process = new ScriptProcess(owner, std::move(done));
-  process->start(code, inputs, evidence, sources);
+  process->start(code, inputs, evidence, sources, seconds);
   return [process] {
     if (process)
       process->cancel();

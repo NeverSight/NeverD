@@ -184,7 +184,7 @@ expression is an iterator, so `next(x for x in items if test(x))` works; its
 items are computed when it is evaluated. `random.randrange` and
 `random.randint` take bounds of any size. A script that fails reports
 CPython's traceback.
-Each call has a fresh interpreter, a ten-second wall limit, a 64 MiB
+Each call has a fresh interpreter, a one-minute wall limit, a 64 MiB
 guest-memory budget and a 48 KiB combined output limit. Host paths, network,
 external commands and installed Python packages are unavailable in the guest.
 Timeouts, memory failures and oversized output have distinct error codes.

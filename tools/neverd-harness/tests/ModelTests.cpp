@@ -3959,12 +3959,16 @@ private slots:
                            [&](auto row) { result = row; });
     cancel();
     QTRY_VERIFY(result["cancelled"].toBool());
+    // The wall-time limit, shortened here from its minute.
     result = {};
-    builtin::runPython(this, "while True:\n pass", {}, QJsonValue::Null,
-                       [&](auto row) { result = row; });
+    builtin::runPython(
+        this, "while True:\n pass", {}, QJsonValue::Null,
+        [&](auto row) { result = row; }, {}, 1);
     QTRY_VERIFY_WITH_TIMEOUT(result.contains("error"), 15000);
     QVERIFY(!result["cancelled"].toBool());
     QCOMPARE(result["error_code"].toString(), "python_timeout");
+    QVERIFY2(result["error"].toString().contains("This call had 1 seconds"),
+             qPrintable(result["error"].toString()));
   }
   // A saved key belongs to its server, and no key crosses the network in
   // clear text: saving, testing and sending all hold to it.
