@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -33,12 +34,15 @@ namespace {
 QJsonObject findMatches(const QString &directory, const QString &glob,
                         const QString &query, int offset, int limit,
                         const std::atomic_bool &stop) {
-  const QDir root(directory);
+  // Compare entries with the same spelling of the root when a parent is
+  // a symlink, as with /var and /private/var on macOS.
+  const auto canonical = QFileInfo(directory).canonicalFilePath();
+  const QDir root(canonical);
   const QRegularExpression pattern(
       QRegularExpression::wildcardToRegularExpression(
           glob.isEmpty() ? QStringLiteral("*") : glob));
-  if (!root.exists() || !pattern.isValid() || glob.contains('/') ||
-      glob.contains('\\') || query.contains('\n'))
+  if (canonical.isEmpty() || !root.exists() || !pattern.isValid() ||
+      glob.contains('/') || glob.contains('\\') || query.contains('\n'))
     return {{"error", "Use an existing project, a filename glob and a "
                       "single-line literal query."}};
   QStringList pending{root.absolutePath()};

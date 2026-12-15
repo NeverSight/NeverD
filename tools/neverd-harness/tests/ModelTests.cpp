@@ -515,6 +515,33 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+#ifdef Q_OS_UNIX
+  void searchKeepsPathsRelativeThroughALinkedParent() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath("real/project/.nd-harness"));
+    QVERIFY(QFile::link(root.filePath("real"), root.filePath("alias")));
+    QFile notes(root.filePath("real/project/notes.txt"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("Log\nobserved\n");
+    notes.close();
+    QVERIFY(notes.copy(root.filePath("real/project/.nd-harness/private.txt")));
+    QVERIFY(notes.link(root.filePath("real/project/duplicate.txt")));
+
+    QJsonObject result;
+    QObject owner;
+    builtin::search(&owner, root.filePath("alias/project"), "*.txt", "observed",
+                    0, kProjectSearchPage,
+                    [&](QJsonObject page) { result = page; });
+    QTRY_VERIFY(!result.isEmpty());
+    const auto matches = result.value("matches").toArray();
+    QCOMPARE(matches.size(), 1);
+    QCOMPARE(matches.first().toObject().value("path").toString(), "notes.txt");
+    QCOMPARE(matches.first().toObject().value("line").toInt(), 2);
+  }
+#endif
+
   void builtinsUseTheNativeToolLoop_data() {
     QTest::addColumn<bool>("delegate");
     QTest::addColumn<bool>("implicit");
@@ -612,6 +639,7 @@ private slots:
     QVERIFY(advertises(server.Requests[step], "submit_result"));
     QVERIFY(advertises(server.Requests[step], "read_evidence"));
     const auto page = output("s1");
+    QCOMPARE(page["matches"].toArray().size(), 1);
     QCOMPARE(page["matches"].toArray().first().toObject()["line"].toInt(), 2);
     QCOMPARE(page["next_offset"].toInt(), 1);
     const auto bytes = output("r");
