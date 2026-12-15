@@ -25,6 +25,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/process_test.py"
         "$<TARGET_FILE:neverd-plugin-host>" "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui")
     set_tests_properties(NeverDPluginCLI PROPERTIES TIMEOUT 60)
+    if(WIN32)
+      # Competing compiler jobs on hosted Windows can exhaust the child process deadlines.
+      set_property(TEST NeverDPluginCLI PROPERTY RUN_SERIAL TRUE)
+    endif()
     add_test(NAME NeverDToolsConsumer
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools_consumer_test.py"
         "$<TARGET_FILE:neverd-plugin-host>")
