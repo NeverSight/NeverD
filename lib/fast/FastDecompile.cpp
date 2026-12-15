@@ -3230,7 +3230,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<size_t> Todo(Count);
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
-  std::vector<uint64_t> TodoWeight = Weight;
+  std::vector<uint64_t> TodoWeight;
   // Summary and listing rounds both revisit callers in entry order.
   // Inspect disjoint ranges and gather only the changed callers.
   std::vector<uint8_t> Revisit;
@@ -3251,7 +3251,9 @@ llvm::Error run(const BinaryImage &Image,
   const auto Schedule = [&](auto Work) {
     if (Todo.size() != Count || CalledFunctions ||
         Count < neverd::limits::kMinParallelIRWorkItems) {
-      parallelForEachWeighted(TodoWeight, Work,
+      // A full visit always uses entry order. Only a subset needs a
+      // separate array of weights.
+      parallelForEachWeighted(Todo.size() == Count ? Weight : TodoWeight, Work,
                               fast::limits::kMinParallelFunctions, Threads);
       return;
     }
@@ -3522,32 +3524,41 @@ llvm::Error run(const BinaryImage &Image,
   // The stubs that stand for each function, found once, in the order the
   // passes below that tell them what it takes go through them: those that
   // only jump to it by its name, by entry, and the stubs of its own.
-  std::vector<size_t> NamedStubFrom(Count + 1, 0), OwnStubFrom(Count + 1, 0);
-  for (size_t T = 0; T < Count; ++T)
-    if (SameName[T] != NoFunction)
-      ++NamedStubFrom[SameName[T] + 1];
-  for (const auto &[Stub, Own] : StubsOfOwn)
-    ++OwnStubFrom[Own + 1];
-  for (size_t I = 0; I < Count; ++I) {
-    NamedStubFrom[I + 1] += NamedStubFrom[I];
-    OwnStubFrom[I + 1] += OwnStubFrom[I];
-  }
-  std::vector<size_t> NamedStubs(NamedStubFrom[Count]);
-  std::vector<va_t> OwnStubs(OwnStubFrom[Count]);
-  {
+  std::vector<size_t> NamedStubFrom, OwnStubFrom, NamedStubs;
+  std::vector<va_t> OwnStubs;
+  if (llvm::any_of(SameName, [](size_t I) { return I != NoFunction; })) {
+    NamedStubFrom.resize(Count + 1);
+    for (size_t I : SameName)
+      if (I != NoFunction)
+        ++NamedStubFrom[I + 1];
+    for (size_t I = 0; I < Count; ++I)
+      NamedStubFrom[I + 1] += NamedStubFrom[I];
+    NamedStubs.resize(NamedStubFrom.back());
     std::vector<size_t> Next(NamedStubFrom.begin(), NamedStubFrom.end() - 1);
     for (size_t T = 0; T < Count; ++T)
       if (SameName[T] != NoFunction)
         NamedStubs[Next[SameName[T]]++] = T;
-    Next.assign(OwnStubFrom.begin(), OwnStubFrom.end() - 1);
+  }
+  if (!StubsOfOwn.empty()) {
+    OwnStubFrom.resize(Count + 1);
+    for (const auto &[Stub, Own] : StubsOfOwn)
+      ++OwnStubFrom[Own + 1];
+    for (size_t I = 0; I < Count; ++I)
+      OwnStubFrom[I + 1] += OwnStubFrom[I];
+    OwnStubs.resize(OwnStubFrom.back());
+    std::vector<size_t> Next(OwnStubFrom.begin(), OwnStubFrom.end() - 1);
     for (const auto &[Stub, Own] : StubsOfOwn)
       OwnStubs[Next[Own]++] = Stub;
   }
   const auto NamedStubsOf = [&](size_t I) {
+    if (NamedStubs.empty())
+      return llvm::ArrayRef<size_t>();
     return llvm::ArrayRef<size_t>(NamedStubs)
         .slice(NamedStubFrom[I], NamedStubFrom[I + 1] - NamedStubFrom[I]);
   };
   const auto OwnStubsOf = [&](size_t I) {
+    if (OwnStubs.empty())
+      return llvm::ArrayRef<va_t>();
     return llvm::ArrayRef<va_t>(OwnStubs).slice(
         OwnStubFrom[I], OwnStubFrom[I + 1] - OwnStubFrom[I]);
   };
@@ -4356,6 +4367,7 @@ llvm::Error run(const BinaryImage &Image,
     bool CheckVoid;
     bool CheckResults;
     bool Listed = false;
+    bool Grew = false;
   };
   std::vector<PrintCalls> Calls(Count);
   if (Registers.ArgumentsOnStack)
@@ -4408,7 +4420,6 @@ llvm::Error run(const BinaryImage &Image,
   // takes, which may read more of what the function was passed. Then the
   // function takes more than its callers were told, and they are written
   // again with that said, until every heading and every call agree.
-  std::vector<ArgumentShape> Taken(Count);
   bool CallerDependent = false;
   // Refinement changes register argument reads and result liveness, not
   // stack widths, control flow or the evaluated operations of a listing
@@ -4419,7 +4430,7 @@ llvm::Error run(const BinaryImage &Image,
   Todo.resize(Count);
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
-  TodoWeight = Weight;
+  TodoWeight.clear();
   for (bool First = true; !Todo.empty(); First = false) {
     llvm::DenseSet<va_t> Needed;
     std::mutex NeededLock;
@@ -4436,6 +4447,7 @@ llvm::Error run(const BinaryImage &Image,
       uint64_t Insns = 0, Ops = 0, Seen = 0;
       for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
         const size_t I = Todo[Slot];
+        Calls[I].Grew = false;
         FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
         if (Page) {
           // A caller may be printed again after its callee takes more
@@ -4543,16 +4555,21 @@ llvm::Error run(const BinaryImage &Image,
             if (!RenderLargeBody)
               Output = Rendered;
           }
-          Taken[I] = W.takes();
           if (Calls[I].CheckResults)
             W.usedResults(Facts, Used);
+          if (!Calls[I].CanRefine)
+            continue;
+          // Workers own disjoint shapes. All call sites still read the
+          // previous round's facts until the workers have joined.
+          ArgumentShape &Told = Shape[I];
+          const ArgumentShape Reads = W.takes();
           if (!Emit && Calls[I].CheckVoid) {
             // Outside callers may decide whether this body returns void.
             // Its callers only observe the argument refinement. Prove
             // both choices refine it identically before publishing.
             W.analyzeReturns(Facts, true);
-            ArgumentShape WithValue = Shape[I], WithoutValue = Shape[I];
-            refineArguments(Registers, WithValue, Taken[I]);
+            ArgumentShape WithValue = Told, WithoutValue = Told;
+            refineArguments(Registers, WithValue, Reads);
             refineArguments(Registers, WithoutValue, W.takes());
             CallerDependent |=
                 WithValue.Integers != WithoutValue.Integers ||
@@ -4562,6 +4579,7 @@ llvm::Error run(const BinaryImage &Image,
                 WithValue.ResultAddress != WithoutValue.ResultAddress;
             W.analyzeReturns(Facts, false);
           }
+          Calls[I].Grew = refineArguments(Registers, Told, Reads);
         }
       }
       if (!Used.empty()) {
@@ -4592,20 +4610,16 @@ llvm::Error run(const BinaryImage &Image,
       }
     };
     for (size_t I : Todo) {
-      if (!Calls[I].CanRefine)
-        continue;
-      const ArgumentShape &Reads = Taken[I];
-      ArgumentShape &Told = Shape[I];
-      if (!refineArguments(Registers, Told, Reads))
+      if (!Calls[I].Grew)
         continue;
       Tell(I);
       // A stub that only jumps to it takes what it takes.
       for (size_t T : NamedStubsOf(I)) {
-        Shape[T] = Told;
+        Shape[T] = Shape[I];
         Tell(T);
       }
       for (va_t Stub : OwnStubsOf(I)) {
-        Facts.Functions[Stub].Arguments = Told;
+        Facts.Functions[Stub].Arguments = Shape[I];
         Grown.insert(Stub);
       }
     }
