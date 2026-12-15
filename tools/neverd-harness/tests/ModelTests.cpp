@@ -238,6 +238,32 @@ private slots:
     QCOMPARE(done.size(), 2);
   }
 
+  void modelListOutlivesASaveThatFails() {
+    // The settings form waits for the list it asked for and cancels it when
+    // it closes. A save that fails leaves the form open.
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(
+        5, {{"url", server.url()}, {"protocol", "responses"}}, {}, false);
+    QVERIFY(server.waitForRequest(0));
+    const auto config = QDir(home.path()).filePath("config.json");
+    QFile::remove(config);
+    QVERIFY(QDir().mkpath(config));
+    ModelProfile p;
+    p.BaseUrl = server.url();
+    p.Model = "other";
+    QSignalSpy errors(&controller, &HarnessController::operationError);
+    QVERIFY(!controller.updateModelSettings(p.toJson().toVariantMap(), {},
+                                            false, {}));
+    QCOMPARE(errors.size(), 1);
+    server.respond(0, {{"data", QJsonArray{QJsonObject{{"id", "sample"}}}}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 5);
+    QCOMPARE(done[0][1].toJsonArray().size(), 1);
+  }
+
   void modelContextMatchesExactIdAndNeverUsesOutputLimit() {
     QTemporaryDir home;
     HarnessController controller(home.path());

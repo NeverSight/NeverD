@@ -126,7 +126,6 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
                                             const QString &mcpPath,
                                             const QString &newKey) {
   cancelModelContext();
-  cancelModelList();
   StartupContextExpiry = QDeadlineTimer();
   const auto old = Profile;
   Learner.cancel();
@@ -245,6 +244,9 @@ HarnessController::connectionProfile(const QVariantMap &settings,
   return profile;
 }
 
+// The settings form waits for the list it asked for and cancels it when it
+// closes. Nothing else ends a request without answering it, so a save that
+// fails leaves the form with its list.
 void HarnessController::requestModelList(int requestId,
                                          const QVariantMap &settings,
                                          const QString &key, bool clearKey) {
