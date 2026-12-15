@@ -29,6 +29,7 @@
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
+#include "neverd/ir/med/X86/X86AddressIndex.h"
 #include "neverd/ir/med/X86/X86NativeMemory.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -2198,6 +2199,11 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
   for (const auto &Value : x86PhysicalAddressInputValues(Func))
     if (auto Index = EntryValues.parameterIndex(Value))
       RawAddressParameters.insert(*Index);
+  // An x86 access's index is the offset into what its base points to.
+  std::set<size_t> IndexParameters;
+  for (const auto &Value : x86AddressIndexValues(Func))
+    if (auto Index = EntryValues.parameterIndex(Value))
+      IndexParameters.insert(*Index);
   auto recordAddressLiveIns = [&](const MedVar &AddrVar,
                                   std::set<size_t> &Roles) {
     if (auto Index = EntryValues.parameterIndex(AddrVar))
@@ -2256,7 +2262,7 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             ? Func.FPParamScalarBytes.end()
                             : Func.FPParamScalarBytes.find(MP.RegOff);
     if (PtrParameters.count(PI) && !RawAddressParameters.count(PI) &&
-        !TRI.isFrameOrLinkReg(MP.RegOff)) {
+        !IndexParameters.count(PI) && !TRI.isFrameOrLinkReg(MP.RegOff)) {
       TP.Type = NdType::makePtr();
       TP.Type->Size = TRI.PointerSize;
     } else if (isPowerPC(TRI.TheArch) && TRI.isVectorReg(MP.RegOff))

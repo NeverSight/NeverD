@@ -596,6 +596,59 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   EXPECT_NE(Text.find(Jump), std::string::npos) << Text;
 }
 
+TEST_F(ELFFunctionListingTest, AnIndexedAccessTakesItsIndexAsAnInteger) {
+  // `movzx eax, byte [rdi+rsi]` adds its index register to its base
+  // register: the base is the pointer, and the index the integer it is, not
+  // a second pointer.
+  const fs::path Source = tmpFile("indexed.c");
+  std::ofstream(Source) << R"(
+char pick(const char *xs, long i) { return xs[i]; }
+int pick_checked(const char *xs, unsigned long n, unsigned long i) {
+  if (i >= n)
+    return -1;
+  return xs[i];
+}
+)";
+  const fs::path Library = tmpFile("indexed.so");
+  const auto Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-O2", "-fPIC", "-shared",
+                     "-nostdlib", "-o", Library.string(), Source.string()});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "indexed-llvm.c" : "indexed.c.out");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Library.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    // The line that opens a definition.
+    const auto Signature = [&](llvm::StringRef Name) -> std::string {
+      const std::string Key = " " + Name.str() + "(";
+      for (size_t At = Text.find(Key); At != std::string::npos;
+           At = Text.find(Key, At + 1)) {
+        const size_t Begin = Text.rfind('\n', At) + 1;
+        const std::string Line =
+            Text.substr(Begin, Text.find('\n', At) - Begin);
+        if (llvm::StringRef(Line).ends_with("{"))
+          return Line;
+      }
+      return {};
+    };
+    const std::string PickLine = Signature("pick");
+    const std::string CheckedLine = Signature("pick_checked");
+    ASSERT_FALSE(PickLine.empty()) << Text;
+    ASSERT_FALSE(CheckedLine.empty()) << Text;
+    EXPECT_NE(PickLine.find("void* arg0"), std::string::npos) << PickLine;
+    EXPECT_EQ(PickLine.find("void* arg1"), std::string::npos) << PickLine;
+    EXPECT_NE(CheckedLine.find("void* arg0"), std::string::npos) << CheckedLine;
+    EXPECT_EQ(CheckedLine.find("void* arg2"), std::string::npos) << CheckedLine;
+  }
+}
+
 TEST_F(ELFFunctionListingTest, AGoStringNoteEndsWhereItsLengthSays) {
   // Go keeps its strings back to back with no terminator and passes each as
   // its address and its length: the note beside a string argument reads that

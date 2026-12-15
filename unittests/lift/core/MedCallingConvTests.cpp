@@ -10845,6 +10845,50 @@ TEST(MedParamTypes, StackPointerRolesUseSlotIdentityAndAddressSpace) {
   }
 }
 
+TEST(MedParamTypes, AnX86AccessAddsAnIndexToItsBasePointer) {
+  // `movzx eax, byte [rdi+rsi]` adds its index register to its base: of
+  // two incoming words one is the pointer, the base, unless the code uses
+  // only the index as an address elsewhere. A sum another instruction
+  // computed keeps either word a pointer.
+  for (unsigned Mode = 0; Mode < 3; ++Mode) {
+    SCOPED_TRACE(Mode);
+    MedFunc Func;
+    Func.CC = CallingConv::Win64;
+    Func.Entry = 0x9800;
+    Func.Name = "indexed_byte";
+    Func.Blocks.resize(1);
+    Func.Blocks[0].Id = 0;
+    for (int Id : {4, 5}) {
+      MedVar Param;
+      Param.Kind = MedVar::Param;
+      Param.Id = Id;
+      Param.RegOff = kNoParamReg;
+      Param.Size = 8;
+      Param.TheArch = Arch::X64;
+      Func.Params.push_back(Param);
+    }
+    const MedVar Base = Func.Params[0], Index = Func.Params[1];
+    const MedVar Address = temp(10, 1, 8, Arch::X64);
+    MedOp Add = binary(NdOp::INT_ADD, Address, Base, Index);
+    Add.Addr = Mode == 2 ? 0x9804 : 0x9808;
+    MedOp Load = unary(NdOp::LOAD, temp(11, 1, 1, Arch::X64), Address);
+    Load.Addr = 0x9808;
+    Func.Blocks[0].Ops.push_back(Add);
+    Func.Blocks[0].Ops.push_back(Load);
+    if (Mode == 1) {
+      MedOp Alone = unary(NdOp::LOAD, temp(12, 1, 8, Arch::X64), Index);
+      Alone.Addr = 0x980C;
+      Func.Blocks[0].Ops.push_back(Alone);
+    }
+    inferMedTypes(Func, Arch::X64);
+    ASSERT_EQ(Func.TypedParams.size(), 2u);
+    EXPECT_EQ(Func.TypedParams[0].Type->Kind,
+              Mode == 1 ? NdTypeKind::Int : NdTypeKind::Ptr);
+    EXPECT_EQ(Func.TypedParams[1].Type->Kind,
+              Mode == 0 ? NdTypeKind::Int : NdTypeKind::Ptr);
+  }
+}
+
 TEST(MedToHighCallArgs, Win64LateEighthStackArgKeepsCurrentFrameOnly) {
   constexpr va_t Callee = 0x140002000;
   BinaryImage Image;

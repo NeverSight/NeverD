@@ -14,6 +14,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86AddressIndex.h"
 #include "neverd/ir/med/X86/X86NativeMemory.h"
 
 #include <functional>
@@ -93,6 +94,17 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
       if (Value.Kind == MedVar::Param && Value.SSAVer == 0)
         PhysicalAddressParams.insert(Value.Id);
     }
+  // An x86 access's index is the offset into what its base points to, and
+  // stays the integer it is (x86AddressIndexValues).
+  std::set<uint64_t> IndexRegisters;
+  std::set<int> IndexParams;
+  if (CurMed)
+    for (const auto &Value : x86AddressIndexValues(*CurMed)) {
+      if (Value.Kind == MedVar::Reg)
+        IndexRegisters.insert(Value.RegOff);
+      if (Value.Kind == MedVar::Param)
+        IndexParams.insert(Value.Id);
+    }
   auto Unwrap = [](const HighExpr *E) -> const HighExpr * {
     unsigned Depth = 0;
     while (
@@ -159,6 +171,10 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
       continue;
     }
     if (Param.Type && Param.Type->Kind == NdTypeKind::Ptr)
+      continue;
+    if ((Param.RegOff != kNoParamReg && IndexRegisters.count(Param.RegOff)) ||
+        IndexParams.count(Param.MedIndex) ||
+        IndexParams.count(static_cast<int>(I)))
       continue;
     if (AddrParams.count(static_cast<int>(I)))
       Param.Type = NdType::makePtr();
@@ -273,6 +289,9 @@ std::set<uint64_t> detectPtrParamRegs(const MedFunc &Med) {
   }
   for (uint64_t Reg : RawAddressRegs)
     PtrRegs.erase(Reg);
+  for (const auto &Value : x86AddressIndexValues(Med))
+    if (Value.Kind == MedVar::Reg)
+      PtrRegs.erase(Value.RegOff);
   return PtrRegs;
 }
 
@@ -326,6 +345,9 @@ std::set<int> detectPtrParamIds(const MedFunc &Med) {
   }
   for (int Id : PhysicalAddressParams)
     PtrParams.erase(Id);
+  for (const auto &Value : x86AddressIndexValues(Med))
+    if (Value.Kind == MedVar::Param)
+      PtrParams.erase(Value.Id);
   return PtrParams;
 }
 
