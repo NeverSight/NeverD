@@ -472,10 +472,13 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
       {"read_decompilation", "list_xrefs"});
   add("run_python",
       QStringLiteral(
-          "Fresh Monty Python (%1 s, %2 MiB). Print results. inputs is a dict, "
-          "evidence is JSON, text or None. Read saved data via sources['x']. "
-          "Supports bytes, Latin-1 and scalar struct unpacking. No host files, "
-          "processes or external packages.")
+          "Fresh Monty Python (%1 s, %2 MiB). Print results. Load record "
+          "data instead of retyping it: evidence_id gives one record as "
+          "evidence, sources maps your keys to records, read as "
+          "sources[key]. A JSON record is parsed (a byte read is a dict with "
+          "hex 'data'), any other is text. inputs is a dict. Supports bytes, "
+          "int.to_bytes/from_bytes, Latin-1, re and scalar struct "
+          "pack/unpack. No host files, processes or external packages.")
           .arg(kScriptSeconds)
           .arg(kScriptMemoryMiB),
       {param("code", {}, model_limits::kMaxToolTextCharacters),
@@ -484,7 +487,8 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                    {"type", "object"},
                    {"default", QJsonObject{}}},
        param("evidence_id", "Evidence ID or research_source"),
-       param("save_as", "Print one JSON array or object to save as @name."),
+       param("save_as", "Keep one printed JSON array or object as @name for "
+                        "later sources, in place of the output."),
        QJsonObject{
            {"id", "sources"},
            {"title",
