@@ -151,5 +151,7 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
   add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
-  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
+  # The full model suite starts many processes and takes about a minute on
+  # hosted Windows. Individual requests retain their own deadlines.
+  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
 endif()
