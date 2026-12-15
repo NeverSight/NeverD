@@ -268,6 +268,31 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       return;
     }
     if (!turn.Error.isEmpty()) {
+      if (turn.Transient &&
+          TransientRetries < model_limits::kTransientRetries) {
+        // The request got no answer and nothing was added to the history,
+        // so the same request goes out again. One dropped connection or a
+        // busy provider used to end a question after dozens of rounds.
+        const int delay = std::min<qint64>(
+            model_limits::kTransientRetryMaxDelayMs,
+            std::max<qint64>(qint64(TransientRetryDelayMs) << TransientRetries,
+                             qint64(turn.RetryAfterSeconds) * 1000));
+        ++TransientRetries;
+        // Text that streamed before the connection broke stays in the live
+        // answer until the final one replaces it. Keep the next try apart.
+        if (!StreamedText.isEmpty() && !OutputSchema)
+          emit textDelta("\n\n");
+        Activity = tr("No answer from the model service. Retrying (%1 of %2)")
+                       .arg(TransientRetries)
+                       .arg(model_limits::kTransientRetries);
+        emit changed();
+        if (audit({{"kind", "model_retry"},
+                   {"attempt", TransientRetries},
+                   {"delayMs", delay},
+                   {"error", turn.Error}}))
+          QTimer::singleShot(delay, this, &HarnessLoop::next);
+        return;
+      }
       if (turn.InvalidToolArguments && !RequestedArgumentCorrection) {
         // The codec rejected the entire batch before dispatch. Keep invalid
         // calls out of provider history and request a new, complete turn.
@@ -314,6 +339,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       complete({}, tr("The model returned an empty answer."));
       return;
     }
+    TransientRetries = 0;
     if (!empty) {
       ExchangeStarts.append(Current.size());
       for (const auto &item : turn.Output)
@@ -1908,6 +1934,7 @@ bool HarnessLoop::applySteering() {
     FirstInput = -1;
     ReplayInput = UncachedReplayInput = 0;
     ReplayDeclined = false;
+    TransientRetries = 0;
     RequestedArgumentCorrection = false;
     RequestedShorterReply = false;
     PendingSubmissionRepair = DeferredForRepair = false;

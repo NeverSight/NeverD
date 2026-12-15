@@ -1193,6 +1193,11 @@ cache value is unavailable. The app leaves older usage lines unchanged.
 The ring measures the current context against the compaction trigger.
 The separate total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
+A request that gets no answer at all, because the connection broke or the
+provider replied 408, 429, 500, 502, 503, 504 or 529, is sent again unchanged
+up to two more times. The pause starts at two seconds, doubles, follows a
+`Retry-After` the provider names and never exceeds thirty seconds. A rejected
+request, a refused key and a silent stream are reported as before.
 Ordinary questions have no cumulative token ceiling. Long runs may incur
 additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout

@@ -32,6 +32,11 @@ struct ModelTurn {
   bool TimedOut = false;
   bool OutputLimited = false;
   bool InvalidToolArguments = false;
+  // The request got no answer, or a status that asks to come back later.
+  // The same request may be sent again; RetryAfterSeconds is the provider's
+  // own pause when it named one.
+  bool Transient = false;
+  int RetryAfterSeconds = 0;
 };
 
 class ProviderCodec {

@@ -2099,6 +2099,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>No answer from the model service. Retrying (%1 of %2)</source>
+        <translation>El servicio del modelo no respondió. Reintentando (%1 de %2)</translation>
+    </message>
+    <message>
         <source>Thinking · step %1</source>
         <translation>Pensando · paso %1</translation>
     </message>

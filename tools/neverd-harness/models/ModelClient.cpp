@@ -33,6 +33,35 @@ std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
   return request;
 }
 
+namespace {
+// Statuses a provider answers with while it is overloaded or restarting.
+bool transientStatus(int status) {
+  return status == 408 || status == 429 || status == 500 || status == 502 ||
+         status == 503 || status == 504 || status == 529;
+}
+
+// A connection that broke or never opened. A wrong host name or a failed
+// TLS handshake is a setting to correct, not a moment to wait out.
+bool transientFailure(QNetworkReply::NetworkError error) {
+  switch (error) {
+  case QNetworkReply::ConnectionRefusedError:
+  case QNetworkReply::RemoteHostClosedError:
+  case QNetworkReply::TimeoutError:
+  case QNetworkReply::TemporaryNetworkFailureError:
+  case QNetworkReply::NetworkSessionFailedError:
+  case QNetworkReply::ProxyConnectionClosedError:
+  case QNetworkReply::ProxyTimeoutError:
+  case QNetworkReply::UnknownNetworkError:
+  case QNetworkReply::InternalServerError:
+  case QNetworkReply::ServiceUnavailableError:
+  case QNetworkReply::UnknownServerError:
+    return true;
+  default:
+    return false;
+  }
+}
+} // namespace
+
 ModelClient::ModelClient(QObject *parent) : QObject(parent) {
   // Sample a rolling second of decoded output, independent of network packet
   // boundaries. Two quiet samples clear the rate and suspend the timer.
@@ -120,9 +149,13 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
-    } else if (Reply->error() != QNetworkReply::NoError)
+      turn.Transient =
+          status ? transientStatus(status) : transientFailure(Reply->error());
+      turn.RetryAfterSeconds = Reply->rawHeader("Retry-After").toInt();
+    } else if (Reply->error() != QNetworkReply::NoError) {
       turn.Error = Reply->errorString();
-    else
+      turn.Transient = transientFailure(Reply->error());
+    } else
       turn = Codec->finish(Streaming, Body);
     turn.TimedOut = TimedOut;
     turn.RequestMs = elapsed;

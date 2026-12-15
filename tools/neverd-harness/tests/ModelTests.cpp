@@ -2755,9 +2755,10 @@ private slots:
     else if (scenario == "replacement")
       submit(true);
     else
+      // A status that is not worth sending again: the request itself failed.
       server.respond(
           step, {{"error", QJsonObject{{"message", "review interrupted"}}}},
-          503);
+          400);
     QTRY_COMPARE(finished.size(), 1);
     const bool recovered =
         scenario == "structured" || scenario == "chat" || unrelated;
@@ -2778,7 +2779,7 @@ private slots:
       QCOMPARE(receipt["unlinked_note_ids"].toArray(), QJsonArray{"initial"});
     const auto text = finished[0][0].toString();
     QCOMPARE(receipt["status"].toString(), recovered ? "partial" : "complete");
-    QCOMPARE(receipt["review_error"].toString().contains("HTTP 503"),
+    QCOMPARE(receipt["review_error"].toString().contains("HTTP 400"),
              recovered);
     if (recovered) {
       QVERIFY(receipt["unresolved"].toArray().contains("Check the caller"));
@@ -2794,7 +2795,7 @@ private slots:
     } else {
       QVERIFY(text.contains("Saved count"));
       QVERIFY(text.contains("Check the caller"));
-      QVERIFY(text.contains("HTTP 503"));
+      QVERIFY(text.contains("HTTP 400"));
       QVERIFY(text.contains("nd-evidence://" + source));
     }
   }
@@ -3534,6 +3535,70 @@ private slots:
     QCOMPARE(usage["output"].toLongLong(), 7);
     QVERIFY(usage.contains("elapsedMs"));
   }
+  // One dropped connection or a busy provider used to end a question. The
+  // request that got no answer is sent again unchanged, a bounded number of
+  // times; a request the provider rejects is not.
+  void requestWithoutAnAnswerIsSentAgain_data() {
+    QTest::addColumn<QList<int>>("failures");
+    QTest::addColumn<bool>("answers");
+    QTest::newRow("a dropped connection") << QList<int>{0} << true;
+    QTest::newRow("a busy provider") << QList<int>{503} << true;
+    QTest::newRow("a rate limit, then a dropped connection")
+        << QList<int>{429, 0} << true;
+    QTest::newRow("no answer three times") << QList<int>{0, 503, 0} << false;
+    QTest::newRow("a rejected request") << QList<int>{400} << false;
+    QTest::newRow("a refused key") << QList<int>{401} << false;
+  }
+  void requestWithoutAnAnswerIsSentAgain() {
+    QFETCH(QList<int>, failures);
+    QFETCH(bool, answers);
+    Server server;
+    QTemporaryDir directory;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    loop.TransientRetryDelayMs = 5;
+    QJsonArray retries;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      if (event["kind"] == "model_retry")
+        retries.append(event);
+      return true;
+    };
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Question", directory.filePath("context.json"));
+    int step = 0;
+    for (const int status : failures) {
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      // Every attempt is the same request.
+      QCOMPARE(server.Requests[step], server.Requests[0]);
+      if (status)
+        server.respond(step, {{"error", QJsonObject{{"message", "not now"}}}},
+                       status);
+      else
+        server.Sockets[step]->abort();
+      ++step;
+    }
+    if (answers) {
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      QCOMPARE(server.Requests[step], server.Requests[0]);
+      server.respond(step, response(answer("final answer")));
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY2(done[0][1].toString().isEmpty(),
+               qPrintable(done[0][1].toString()));
+      QCOMPARE(done[0][0].toString(), "final answer");
+      QCOMPARE(retries.size(), failures.size());
+    } else {
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY(!done[0][1].toString().isEmpty());
+      QCOMPARE(server.Requests.size(), failures.size());
+      QCOMPARE(retries.size(), failures.size() - 1);
+    }
+    for (qsizetype i = 0; i < retries.size(); ++i)
+      QCOMPARE(retries[i].toObject()["attempt"].toInt(), int(i) + 1);
+  }
+
   void sideChatSnapshotDoesNotReplayPendingTools() {
     Server server;
     QTemporaryDir directory;

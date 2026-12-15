@@ -61,6 +61,8 @@ public:
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool ReviewAllGaps = false;
+  // The first pause before a request that got no answer is sent again.
+  int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
   QString submitResult(const plugin::Json &result, QJsonObject &response);
@@ -138,6 +140,8 @@ private:
   qint64 CompactBeforeEstimate = 0;
   qint64 RequestReservation = 0, RequestEstimate = 0;
   int Steps = 0, CompactRequests = 0;
+  // Requests sent again in a row because the last one got no answer.
+  int TransientRetries = 0;
   // One direction in this loop only. Shared goal accounting is independent.
   qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
   bool ReplayCheckpoint = false, ReplayDeclined = false;

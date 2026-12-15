@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// One cancellable HTTP request; no retries or credential-bearing redirects.
+/// A failed turn says whether sending it again can help; the loop decides.
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_MODELS_MODELCLIENT_H
 #define NEVERD_TOOLS_HARNESS_MODELS_MODELCLIENT_H

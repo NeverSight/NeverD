@@ -2099,6 +2099,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>No answer from the model service. Retrying (%1 of %2)</source>
+        <translation>모델 서비스가 응답하지 않습니다. 다시 시도 중(%1/%2)</translation>
+    </message>
+    <message>
         <source>Thinking · step %1</source>
         <translation>생각하는 중 · %1단계</translation>
     </message>
