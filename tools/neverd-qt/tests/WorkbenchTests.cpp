@@ -15881,8 +15881,10 @@ private slots:
           larger.setPointSize(size);
           picker->setCurrentFont(larger);
           auto *buttons = picker->findChild<QDialogButtonBox *>();
-          QVERIFY(buttons && buttons->button(QDialogButtonBox::RestoreDefaults));
-          buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+          QVERIFY(buttons);
+          auto *reset = buttons->button(QDialogButtonBox::RestoreDefaults);
+          QVERIFY(reset && reset->isFlat() && !reset->icon().isNull());
+          reset->click();
           QVERIFY(picker->isVisible());
           const auto defaults = Theme::defaultCodeFont();
           QCOMPARE(picker->currentFont().family(), defaults.family());

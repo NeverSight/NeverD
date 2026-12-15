@@ -17,6 +17,7 @@
 #include "MainWindow.h"
 #include "SettingsKeys.h"
 #include "ThemePalette.h"
+#include "WorkbenchStyle.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -267,6 +268,7 @@ void MainWindow::chooseFont() {
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
     auto *restore = buttons->addButton(QDialogButtonBox::RestoreDefaults);
+    styleCommandButton(*restore, QStringLiteral("undo"));
     connect(restore, &QPushButton::clicked, &dialog, [&dialog] {
       dialog.setCurrentFont(Theme::defaultCodeFont());
     });

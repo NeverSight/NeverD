@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.34"
+  version: "1.35"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Fit file chooser places once, check translated field labels and preserve the focused answer and heading icon across live theme changes."
+  changelog: "Keep standard message icons small, preserve the question under live theme changes and fit translated detail toggles. Use a quiet undo action for font reset."
 ---
 # Qt UI Design
 

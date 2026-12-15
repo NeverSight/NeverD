@@ -1726,6 +1726,76 @@ private slots:
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
   }
 
+  void messageBoxesKeepSmallStatusIcons() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    const int side = ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      for (const auto kind :
+           {QMessageBox::Question, QMessageBox::Warning, QMessageBox::Critical,
+            QMessageBox::Information}) {
+        QMessageBox box(kind, QStringLiteral("Layouts"),
+                        QStringLiteral("Workspace"), QMessageBox::Ok);
+        box.ensurePolished();
+        QCOMPARE(box.icon(), kind);
+        QCOMPARE(box.iconPixmap().deviceIndependentSize(), QSizeF(side, side));
+      }
+    }
+  }
+
+  void messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode::Light);
+    QMessageBox box(QMessageBox::Question, QStringLiteral("Save layout"),
+                    QStringLiteral("Replace layout?"),
+                    QMessageBox::Yes | QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    auto font = box.font();
+    font.setPixelSize(24);
+    box.setFont(font);
+    box.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&box));
+    auto *bar = box.findChild<TitleBar *>(Qt::FindDirectChildrenOnly);
+    auto *text = box.findChild<QLabel *>("qt_msgbox_label");
+    auto *glyph = box.findChild<QLabel *>("qt_msgboxex_icon_label");
+    QVERIFY(bar && text && glyph);
+    QCOMPARE_GE(glyph->height(), text->fontMetrics().height());
+    const auto margins = box.contentsMargins();
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark, Theme::Mode::Light}) {
+      theme.setMode(mode);
+      QCOMPARE(box.contentsMargins(), margins);
+      QVERIFY(text->geometry().top() > bar->geometry().bottom());
+      QCOMPARE(box.standardButton(box.defaultButton()), QMessageBox::Cancel);
+    }
+    QTest::keyClick(&box, Qt::Key_Return);
+    QCOMPARE(box.clickedButton(), box.button(QMessageBox::Cancel));
+  }
+
+  void messageBoxFitsTheDetailsToggle() {
+    QMessageBox box(QMessageBox::Critical, QStringLiteral("Save"),
+                    QStringLiteral("Cannot save."), QMessageBox::Ok);
+    box.setDetailedText(QStringLiteral("Destination unavailable."));
+    box.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&box));
+    const auto buttons = box.buttons();
+    QCOMPARE(buttons.size(), 2);
+    auto *toggle = buttons.first() == box.button(QMessageBox::Ok)
+                       ? buttons.last()
+                       : buttons.first();
+    QVERIFY(toggle->width() >= toggle->sizeHint().width());
+    toggle->click();
+    QVERIFY(box.isVisible());
+    QVERIFY(toggle->width() >= toggle->sizeHint().width());
+  }
+
   void fileDialogFitsItsPlacesOnce() {
     QTemporaryDir root;
     QVERIFY(root.isValid());

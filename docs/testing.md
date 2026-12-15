@@ -7531,6 +7531,14 @@ location and type labels in a non-English Open and Save As window too:
 `loadQuestionKeepsItsAnswerAndIconAcrossThemes` changes themes with a load
 question open. Its icon should match a fresh rendering, and its focused
 answer must remain the default.
+`messageBoxesKeepSmallStatusIcons` checks the four standard message types.
+`messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange` keeps a confirmation
+open with a large font through all four themes. Check the title, first-line
+icon and default answer against a fresh dialog.
+`messageBoxFitsTheDetailsToggle` checks the action row before and after
+expanding the details. Try both with a long translation.
+The controller's `appearanceChoicesPreviewOnlyUntilAccepted:font` exercises
+the reset command in the code font picker, then Cancel and OK.
 `fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
 and both kinds of combo across all four palettes. It checks that hover and
 focus change the edge, not the fill. Ordinary themes distinguish typing from

@@ -394,6 +394,11 @@ bool WindowFrame::eventFilter(QObject *object, QEvent *event) {
       startupGeometry_.clear();
       if (std::exchange(maximizeOnShow_, false))
         setWindowState(Qt::WindowMaximized);
+    } else if (event->type() == QEvent::ContentsRectChange &&
+               qobject_cast<QMessageBox *>(&window_)) {
+      // A style change rebuilds the message box layout and writes back
+      // its bare margins. Keep the question below our title bar.
+      updateMargins();
     } else if (event->type() == QEvent::Resize)
       placeTitleBar();
     else if (event->type() == QEvent::Paint)

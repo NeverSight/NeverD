@@ -1491,6 +1491,27 @@ replacement and deletion with Cancel as the default.
   not just the fill. Restyling a button box must not change the answer,
   including when the user has moved focus away from the initial default.
 
+### Confirmation dialogs and their child windows
+
+- Keep a standard `QMessageBox` status glyph on the same 16 logical pixel
+  grid as a command. Set `PM_MessageBoxIconSize` once in `WorkbenchStyle`.
+  Keep Qt's question, information, warning and error roles and the theme's
+  own icons. Center the glyph on the first line, not the paragraph, even
+  with large fonts. Do not resize artwork or add a glyph to plain text.
+- Leave a replace or delete question open while switching themes. Compare
+  with a fresh dialog in the destination theme: check the entire sentence
+  below the title bar, the bottom buttons inside the frame and the default
+  answer. On macOS, Qt can restore the bare message margins when rebuilding
+  the layout. Keep the title and shadow insets in `WindowFrame`, not QSS.
+- In an error dialog, expand and collapse **Show Details**. Let the row fit
+  both translated captions, not just the minimum for **OK**. Try German,
+  Chinese at a larger font and a right-to-left locale. Never test width by
+  counting characters or matching a localized button name.
+- In **Options → Font**, **Restore Defaults** changes the preview, not the
+  saved choice. Use the flat `undo` command like the other reset controls.
+  Check the minimum window size in both regular and both high contrast
+  themes. Cancel must discard the preview; OK must apply it.
+
 ## Hierarchy and proportion
 
 Start by identifying the user's task and the order in which information should

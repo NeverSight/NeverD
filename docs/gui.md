@@ -142,8 +142,9 @@ Qt applies the screen's high-DPI scaling once.
 
 A saved code font overrides the default. Start `neverd-qt --default-code-font`
 to try the bundled face for one session without changing your saved choice.
-To keep it, choose **Options → Font → Restore Defaults** and confirm with
-**OK**. Text fields follow the chosen family at the normal reading size.
+In **Options → Font**, choose **Restore Defaults** (the undo arrow) to
+preview the default. Choose **OK** to save it or **Cancel** to keep your
+previous font. Text fields follow the chosen family at the normal reading size.
 Reset font size restores the workbench's reading size and keeps the chosen
 family and style. Zoom preserves fractional point sizes and accepts fonts
 specified in logical pixels.

@@ -25,6 +25,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -736,8 +737,9 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
     if (qobject_cast<const QDialog *>(widget))
       return ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
     break;
-  // Fusion gives lists larger icons than trees. Keep command and file
-  // rows on the same grid as Functions unless the view asks for a size.
+  // Keep list rows and one-line prompts on the same grid as Functions.
+  // A message box uses the standard glyph beside the text, not as artwork.
+  case PM_MessageBoxIconSize:
   case PM_ListViewIconSize:
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
@@ -1331,6 +1333,14 @@ void WorkbenchStyle::polish(QWidget *widget) {
     widget->setAttribute(Qt::WA_Hover);
     widget->setMouseTracking(true);
   }
+  // A message box uses its layout's minimum width. The style sheet's
+  // minimum fits OK but not every translation of Cancel or Show / Hide Details.
+  if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget);
+      buttons && qobject_cast<QMessageBox *>(buttons->parentWidget())) {
+    auto policy = buttons->sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::MinimumExpanding);
+    buttons->setSizePolicy(policy);
+  }
   if (auto *menus = qobject_cast<QMenuBar *>(widget))
     menus->setNativeMenuBar(false);
   if (widget->isWindow() && (widget->windowType() == Qt::Popup ||
@@ -1419,13 +1429,26 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
     if (heldByMenu_ && qobject_cast<QMenu *>(watched))
       QTimer::singleShot(0, this, &WorkbenchStyle::releaseAfterMenu);
     break;
-  case QEvent::Show:
+  case QEvent::Show: {
+    auto *dialog = qobject_cast<QDialog *>(watched);
+    if (!dialog || event->spontaneous())
+      break;
+    // The message icon can still be empty when its label is polished.
+    // Center the glyph on the first line, even with a large interface font.
+    if (auto *box = qobject_cast<QMessageBox *>(dialog);
+        box && box->icon() != QMessageBox::NoIcon) {
+      auto *text = box->findChild<QLabel *>(QStringLiteral("qt_msgbox_label"));
+      auto *glyph =
+          box->findChild<QLabel *>(QStringLiteral("qt_msgboxex_icon_label"));
+      if (text && glyph) {
+        glyph->setMinimumHeight(text->fontMetrics().height());
+        glyph->setAlignment(Qt::AlignCenter);
+      }
+    }
     // Before the dialog centers itself on its parent at its new size.  A
     // file dialog's detail view has its columns only once it shows.
-    if (auto *dialog = qobject_cast<QDialog *>(watched);
-        dialog && !event->spontaneous() &&
-        (qobject_cast<QFileDialog *>(dialog) ||
-         qobject_cast<QFontDialog *>(dialog))) {
+    if (qobject_cast<QFileDialog *>(dialog) ||
+        qobject_cast<QFontDialog *>(dialog)) {
       openWithRoom(*dialog);
       if (auto *files = qobject_cast<QFileDialog *>(dialog)) {
         fitFilePlaces(*files);
@@ -1435,6 +1458,7 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
       }
     }
     break;
+  }
   case QEvent::Move:
   case QEvent::Resize:
   case QEvent::LayoutDirectionChange:
