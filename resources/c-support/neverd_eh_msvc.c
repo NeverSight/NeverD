@@ -187,19 +187,40 @@ static char *adjust(char *Object, neverd_pmd Displacement) {
   return Result;
 }
 
-/* The function's unwind actions from state From down to state To. */
-static void unwindStates(const neverd_eh_msvc_function *Function, char *Frame,
-                         intptr_t From, intptr_t To) {
-  for (intptr_t State = From;
-       State != To && State >= 0 && State < Function->states;) {
-    const neverd_eh_msvc_unwind *Action = &Function->unwind[State];
-    State = Action->to_state;
+/* vcruntime's end of the program for C++ code, which calls the terminate
+   handler in effect. */
+__declspec(noreturn) void __cdecl __std_terminate(void);
+unsigned long __cdecl _exception_code(void);
+
+/* As __FrameUnwindFilter: a C++ exception that leaves an unwind action ends
+   the program; any other passes on. */
+static int unwindActionFilter(unsigned long Code) {
+  if (Code == 0xE06D7363)
+    __std_terminate();
+  return 0; /* EXCEPTION_CONTINUE_SEARCH */
+}
+
+static void runUnwindAction(const neverd_eh_msvc_unwind *Action, char *Frame) {
+  __try {
     if (Action->kind == NEVERD_EH_MSVC_FUNCLET)
       ((void (*)(uintptr_t, uintptr_t))Action->action)(0, (uintptr_t)Frame);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY)
       ((void (*)(void *))Action->action)(Frame + Action->object);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY_POINTER)
       ((void (*)(void *))Action->action)(*(void **)(Frame + Action->object));
+  } __except (unwindActionFilter(_exception_code())) {
+  }
+}
+
+/* The function's unwind actions from state From down to state To, as
+   __FrameUnwindToState runs them. */
+static void unwindStates(const neverd_eh_msvc_function *Function, char *Frame,
+                         intptr_t From, intptr_t To) {
+  for (intptr_t State = From;
+       State != To && State >= 0 && State < Function->states;) {
+    const neverd_eh_msvc_unwind *Action = &Function->unwind[State];
+    State = Action->to_state;
+    runUnwindAction(Action, Frame);
   }
 }
 
@@ -330,6 +351,12 @@ int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
       return __CxxFrameHandler3(Record, NativeFrame, Context, &Generic);
     }
   }
+  /* A noexcept function's tables end the program at a C++ exception none of
+     its try blocks takes, before the frames below unwind (FindHandler). A
+     catch block's invoke leaves that to the function's invoke around it,
+     whose try blocks may still take the exception. */
+  if (Function->terminates && Floor < 0)
+    __std_terminate();
   return NeverdContinueSearch;
 }
 

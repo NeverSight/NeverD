@@ -1148,8 +1148,11 @@ Open, in order:
   Rust ThrowInfo and continuation roots inferred from code when the tables
   give none (the MSVC FH4 catch-all of the corpus probe at 0x140002BD2
   returns 0x1400012CC, which a dead second `lea` follows, and its parent
-  holds no code there); an exception that leaves a translated unwind
-  funclet should end the program as `__FrameUnwindToState` does.
+  holds no code there). An exception that leaves a translated unwind action
+  ends the program as `__FrameUnwindFilter` does, and a function whose tables
+  say noexcept (FH3's `FI_EHNOEXCEPT_FLAG`, FH4's isNoExcept) ends it at a C++
+  exception none of its try blocks takes; Clang sets no such flag, so only
+  MSVC-built programs, which the native lane runs, exercise the second.
 - **Other targets' trampolines.** Done for i386 ELF (`neverd_eh_i386.S`),
   32-bit ARM EHABI (`neverd_eh_arm.S`, with its own personality entry and
   `neverd_eh_resume`/`neverd_eh_end_cleanup`, since EHABI resumes from the

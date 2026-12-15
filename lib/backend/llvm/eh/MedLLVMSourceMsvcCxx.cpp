@@ -238,7 +238,10 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
           continue;
         const int32_t State =
             coff_loader::msvcCxxStateAt(Cxx, CallStateIP(Op.Addr));
-        if (State < 0 && !EH.GSCookie)
+        // A call in no state passes the frame plainly, unless the frame
+        // checks its cookie or, noexcept, ends the program at what reaches
+        // it.
+        if (State < 0 && !EH.GSCookie && !Cxx.IsNoExcept)
           continue;
         if (Into.Part.Role == coff_loader::MsvcCxxRole::CatchBlock &&
             !Into.FrameParameter)
@@ -501,12 +504,12 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
         llvm::ConstantArray::get(TriesTy, Tries), Base + "_tries");
   }
   // neverd_eh_msvc_function.
-  auto *FunctionTy = llvm::StructType::get(*Ctx, {Ptr, I64, Ptr, I64});
+  auto *FunctionTy = llvm::StructType::get(*Ctx, {Ptr, I64, Ptr, I64, I64});
   return new llvm::GlobalVariable(
       *Mod, FunctionTy, /*isConstant=*/true, llvm::GlobalValue::PrivateLinkage,
-      llvm::ConstantStruct::get(FunctionTy,
-                                {UnwindGlobal, Int(Cxx.UnwindMap.size()),
-                                 TriesGlobal, Int(Cxx.TryBlocks.size())}),
+      llvm::ConstantStruct::get(
+          FunctionTy, {UnwindGlobal, Int(Cxx.UnwindMap.size()), TriesGlobal,
+                       Int(Cxx.TryBlocks.size()), Int(Cxx.IsNoExcept ? 1 : 0)}),
       Base);
 }
 

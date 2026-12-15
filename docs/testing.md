@@ -24108,6 +24108,15 @@ changed, including a change during unwind, and when the high bits were set.
 program ends otherwise than the original, and of each object the linker
 names when it fails to link, so a failure on the Windows runner shows the C
 it built.
+`MsvcSourceEH.ADestructorThrowingDuringUnwindEndsTheProgram` translates a
+function whose cleanup destroys an object that throws while an exception
+unwinds the frame. The support library runs each unwind action under a filter
+that ends the program at a C++ exception, as `__FrameUnwindFilter` does, so
+the translated program prints the destructor's line and exits with status 3,
+as Microsoft's runtime ends the original. Wine's runtime runs the throwing
+destructor again instead, so the Wine lane holds the translation to that
+outcome (`MsvcFixture::WineDiffers`) and the native lane compares it with the
+original.
 `COFFExceptionModel.FindsTheX64CookieCheckByItsBytes` finds an x64
 `__security_check_cookie` from the load configuration's cookie and its bytes,
 and no check where the compare reads another word or the success path
