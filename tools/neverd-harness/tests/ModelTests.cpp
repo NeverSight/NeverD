@@ -5197,6 +5197,87 @@ private slots:
       QCOMPARE(server.Requests.size(), reason == "max_output_tokens" ? 2 : 1);
     }
   }
+  // A reasoning model's allowance covers its reasoning, so one long thought
+  // cuts a reply off before any call or answer. That used to end the task.
+  void replyCutOffAtTheOutputLimitIsAskedForAgain_data() {
+    QTest::addColumn<QStringList>("reasons");
+    QTest::addColumn<bool>("answers");
+    QTest::newRow("one cut-off") << QStringList{"max_output_tokens"} << true;
+    QTest::newRow("a cut-off after a tool round")
+        << QStringList{"", "max_output_tokens"} << true;
+    QTest::newRow("a cut-off, a tool round, another cut-off")
+        << QStringList{"max_output_tokens", "", "max_output_tokens"} << true;
+    QTest::newRow("two cut-offs in a row")
+        << QStringList{"max_output_tokens", "max_output_tokens"} << false;
+    QTest::newRow("another incomplete reason")
+        << QStringList{"content_filter"} << false;
+  }
+  void replyCutOffAtTheOutputLimitIsAskedForAgain() {
+    QFETCH(QStringList, reasons);
+    QFETCH(bool, answers);
+    Server server;
+    QTemporaryDir directory;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ReasoningEffort = "high";
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    QString error;
+    QVERIFY(loop.tools().add(
+        "look", "Return a fact", {},
+        [](auto call) { NphTools::succeed(call, {{"fact", "seen"}}); }, error));
+    loop.start("Test", "Question", directory.filePath("context.json"));
+    int step = 0;
+    const auto text = [&](int request) {
+      return QString::fromUtf8(
+          QJsonDocument(server.Requests[request]["input"].toArray()).toJson());
+    };
+    for (const auto &reason : reasons) {
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      if (reason.isEmpty()) {
+        server.respond(
+            step,
+            response({QJsonObject{{"type", "function_call"},
+                                  {"call_id", "c" + QString::number(step)},
+                                  {"name", "look"},
+                                  {"arguments", "{}"}}}));
+      } else {
+        server.respond(
+            step,
+            QJsonObject{{"status", "incomplete"},
+                        {"incomplete_details", QJsonObject{{"reason", reason}}},
+                        {"output", answer("discarded fragment")},
+                        {"usage", QJsonObject{{"input_tokens", 10},
+                                              {"output_tokens", 5}}}});
+      }
+      ++step;
+      if (!answers && step == reasons.size())
+        break;
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      // Nothing of a cut-off reply reaches the next request, and only the
+      // request that follows one reasons with less effort.
+      QVERIFY(!text(step).contains("discarded fragment"));
+      QCOMPARE(text(step).count("reached the output limit"),
+               reasons.mid(0, step).count("max_output_tokens"));
+      QCOMPARE(
+          server.Requests[step]["reasoning"].toObject()["effort"].toString(),
+          reason.isEmpty() ? "high" : "low");
+    }
+    if (answers) {
+      server.respond(step, response(answer("final answer")));
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY2(done[0][1].toString().isEmpty(),
+               qPrintable(done[0][1].toString()));
+      QCOMPARE(done[0][0].toString(), "final answer");
+    } else {
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY(!done[0][1].toString().isEmpty());
+      QCOMPARE(server.Requests.size(), reasons.size());
+    }
+  }
+
   void failedCompactionPreservesHistory_data() {
     QTest::addColumn<bool>("cancel");
     QTest::newRow("empty-summary") << false;

@@ -153,6 +153,8 @@ private:
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;
   bool RequestedArgumentCorrection = false;
+  // Set while the turn after a reply cut off at the output limit is awaited.
+  bool RequestedShorterReply = false;
   bool PendingSubmissionRepair = false, DeferredForRepair = false;
   // A review only applies until the next distinct successful operation.
   // Call IDs and plan edits do not identify work.

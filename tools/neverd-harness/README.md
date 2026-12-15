@@ -1198,6 +1198,11 @@ additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout
 and automatic compaction still apply. A persistent goal keeps its own
 explicit token and round limits, shared by all of its subtasks.
+A reply cut off at the output limit is discarded, and the model is asked once
+for a shorter one, with a configured reasoning effort lowered for that
+request. A reasoning model's limit covers its reasoning, so one long thought
+can use it up before any call or answer. Two cut-offs in a row end the
+question with the provider's stop reason.
 
 ## Investigation interactions
 

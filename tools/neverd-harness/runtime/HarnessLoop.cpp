@@ -283,9 +283,28 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
           QTimer::singleShot(0, this, &HarnessLoop::next);
         return;
       }
+      if (turn.OutputLimited && !RequestedShorterReply) {
+        // The reply ran into the output allowance, which for a reasoning
+        // model includes its reasoning. None of it is kept: a call cut off
+        // inside its arguments cannot run, and half an answer is not one.
+        // Ask once for a turn that fits. A second cut-off in a row ends the
+        // task as the first did before.
+        RequestedShorterReply = true;
+        if (!StreamedText.isEmpty() && !OutputSchema)
+          emit textDelta("\n\n");
+        if (PendingSteers.isEmpty())
+          Current.append(ProviderCodec::message(
+              "user", "The previous reply reached the output limit before it "
+                      "finished, so none of it was used. Reason briefly, then "
+                      "call a tool or give the answer in a shorter reply."));
+        if (audit({{"kind", "output_limit_retry"}}))
+          QTimer::singleShot(0, this, &HarnessLoop::next);
+        return;
+      }
       finishModelFailure(turn.Text, turn.Error);
       return;
     }
+    RequestedShorterReply = false;
     // A turn without text or calls answers nothing. Models end turns this way
     // after tool results; kept in the history, the assistant message without
     // content would make the Messages API refuse every later request of the
@@ -1249,6 +1268,10 @@ void HarnessLoop::next() {
     }
   }
   auto requestProfile = Profile;
+  // The turn after a cut-off reply has to fit. A configured reasoning effort
+  // drops to low for that one request, as it does for a checkpoint.
+  if (RequestedShorterReply && !requestProfile.ReasoningEffort.isEmpty())
+    requestProfile.ReasoningEffort = "low";
   if (!reserveRequest(requestProfile, request))
     return;
   ++Steps;
@@ -1886,6 +1909,7 @@ bool HarnessLoop::applySteering() {
     ReplayInput = UncachedReplayInput = 0;
     ReplayDeclined = false;
     RequestedArgumentCorrection = false;
+    RequestedShorterReply = false;
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};
     CompletedCalls.clear();
