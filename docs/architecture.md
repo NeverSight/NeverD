@@ -18134,6 +18134,37 @@ not evidence for dropping operands. For a verified Xen static-call trampoline th
 word in R10, not CX. A dynamic operation retains all five payload words.
 An inferred callee arity cannot shorten a validated operand list.
 
+A linked i386 IRQ helper can call a callback on a different stack.
+Both C routes keep the exchange, indirect call and restoration in one
+assembly statement only after proving the complete sequence and the
+callee-save epilogue. The interrupt path reads the live ESP for the stack
+test and the saved cursor. The in-place call keeps its descriptor input.
+An intervening store is not padding. A name alone cannot prove the switch.
+On amd64 the IRQ boundary includes the RCU entry, vector handler and RCU
+exit. Require the same targets on the ordinary path, a saved RSP at the
+alternate stack top and a matching pop. Each indirect call keeps its own
+prototype; unrelated slots do not declare a shared external function.
+
+A linked `void(void)` helper also takes no arguments on a sibling jump.
+At a split i386 cdecl call, a spill through the incoming EBP can be
+distinguished from a pushed argument only with a proved frame distance.
+An independently selected amd64 cold partition can read a byte or word
+at the parent's stack pointer. Require a direct branch with a consistent
+allocated frame before exposing this first word as a continuation input.
+A call pushes its own return address and is not such a branch.
+For amd64 loggers, GPR spills are not extra named parameters when they
+form a private integer-only SysV register save area. The fixed prefix,
+every unnamed register, the GP offset and both pointers must agree before
+using native `va_start` and `va_end`. A guarded list needs one consumer on the
+initialization path. End the list there, not after the paths merge. A
+merge of saved inputs and call clobbers is removable only if unused.
+
+An i386 dispatch thunk can otherwise lose the EAX setup before argument
+recovery. Keep local writes until the register prefix, the pointer into
+the current frame and any stack tail can be checked. An initialized
+local whose address is passed to the callback is not another stack word.
+A fixed register prefix requires a prototyped indirect call in C.
+
 HighC prints factors and masks inside an FS/GS offset as integers, even
 when their values coincide with image addresses. A nested flat load still
 uses its own image object. A linked kernel may also initialize a per-CPU
@@ -24594,6 +24625,14 @@ Ladders ending in a PHI-only return remain local guards, so a terminal arm
 without a common postdominator cannot consume an enclosing continuation.
 
 Scalar regions also admit internal exits sharing a destination in a loop with a unique latch. An explicit `while (1)` retains the header and body instructions at their original iteration points; exit-edge parallel PHI copies precede the conditional `break`, and continuing-edge copies remain on their own edge. Nested header and internal exits compose without moving observer calls. The complete block/edge plan must still succeed within the existing limits before any output is published. PHI-only return sinks may be repeated after the incoming edge's parallel copies, allowing local failure guards within loops without duplicating effects. Other distinct exit destinations and incomplete early-continuation regions keep the complete fallback. This adds no LLVM rewrite or native ABI evidence.
+
+In the LLVMC statement writer, folding the second test of a short-circuit
+condition must preserve stores and values needed outside that test. When
+two store arms meet at a block with no printed statements, its outgoing
+edge still selects the next block's PHI inputs. A call that names a frame
+field cannot cancel an existing assignment to its address temporary.
+A remainder that outlives a frame update must use the original operand,
+not a later read of the slot.
 
 `LLVMCScalarExpressions` tracks LLVM bit width separately from the C expression type and operator precedence within admitted scalar regions. It removes redundant unsigned casts while preserving narrow wrap, signed interpretation, widened arithmetic and full-width shifts. Integer promotions, including byte/word multiplication and wide-to-boolean truncation, remain explicit when needed. Rendering is bounded to 128 visited values and 32 recursive levels; unsupported expressions use the existing writer. Debug, image and composed-text projections require separate type evidence and do not use this path. Caller IR and ABI contracts remain unchanged.
 

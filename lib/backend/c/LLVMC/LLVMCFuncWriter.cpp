@@ -4749,7 +4749,10 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
           if (auto Acc = frameSlotAccess(Arg, 0, /*AddressOf=*/true,
                                          /*Synthesize=*/true)) {
             (void)Acc;
-            if (auto *AI = llvm::dyn_cast<llvm::Instruction>(Arg))
+            // A deep stack cursor may already be split into a named
+            // expression. Its uses still read that name, not the field.
+            if (auto *AI = llvm::dyn_cast<llvm::Instruction>(Arg);
+                AI && !MaterializedExpressions.count(AI))
               Analysis.Inlinable.insert(AI);
           }
           if (I < Limit) {
@@ -9478,27 +9481,27 @@ LLVMCWriter::andRejoinTest(const llvm::BasicBlock *From,
   // Loads and casts that only feed this condition are not statements.
   // `instructionIsPrinted` still reports them before a predecessor store
   // has been forwarded, which would keep a label nothing jumps to.
-  llvm::SmallPtrSet<const llvm::Instruction *, 8> Seen;
-  std::function<bool(const llvm::Instruction *)> OnlyCond =
-      [&](const llvm::Instruction *I) -> bool {
-    if (!I || I == ElseBr)
-      return true;
-    if (!Seen.insert(I).second)
-      return true;
-    if (I->getParent() != Else)
-      return false;
-    if (!llvm::isa<llvm::LoadInst, llvm::CastInst, llvm::CmpInst,
-                   llvm::FreezeInst, llvm::BinaryOperator,
-                   llvm::GetElementPtrInst>(I))
-      return false;
-    for (const llvm::User *U : I->users())
-      if (!OnlyCond(llvm::dyn_cast<llvm::Instruction>(U)))
-        return false;
-    return true;
-  };
-  for (const llvm::Instruction &Inst : *Else) {
-    if (&Inst == ElseBr || OnlyCond(&Inst))
+  // There are no PHIs here. In reverse SSA order every local user has
+  // already been decided. Visiting a store or an escaping load through
+  // its address is not proof that it belongs to the condition.
+  llvm::SmallPtrSet<const llvm::User *, 8> OnlyCond;
+  OnlyCond.insert(ElseBr);
+  for (const llvm::Instruction &Inst : llvm::reverse(*Else)) {
+    if (&Inst == ElseBr)
       continue;
+    const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
+    if (Load && (!Load->isSimple() || isLLVMX86SegmentedAddressSpace(
+                                          Load->getPointerAddressSpace())))
+      return nullptr;
+    if ((Load ||
+         llvm::isa<llvm::CastInst, llvm::CmpInst, llvm::FreezeInst,
+                   llvm::BinaryOperator, llvm::GetElementPtrInst>(Inst)) &&
+        llvm::all_of(Inst.users(), [&](const llvm::User *U) {
+          return OnlyCond.contains(U);
+        })) {
+      OnlyCond.insert(&Inst);
+      continue;
+    }
     if (instructionIsPrinted(Inst))
       return nullptr;
   }

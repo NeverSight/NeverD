@@ -1305,6 +1305,10 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
                                                  Callees, Originals);
   med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
   med_calling_conv_detail::settleI386OnexitInputs(Image, Result.MedFuncs);
+  if (Image.Arch == Arch::X64 && Image.X86LinuxSites &&
+      !Image.X86LinuxSites->Loggers.empty())
+    for (auto &F : Result.MedFuncs)
+      recoverX64LinuxVaList(F, Image);
   if (!HasCallerBatch)
     return;
   // What preparation reads of each callee it may follow: kept with the

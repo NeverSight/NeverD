@@ -367,6 +367,12 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
   Call->IsTailCall = CurOp.IsTailCall;
   if (CurMed)
     if (const auto *Info = CurMed->findCall(CurBlock.Id, CI)) {
+      if (Target.IsIndirect && Info->SourceCalleeType &&
+          ((CurOp.IntegerCallSignature && Info->ArgumentsFromPrototype) ||
+           (TargetArch == Arch::X86 && Info->ArgumentsInCalleeRegisterOrder &&
+            !Info->SourceCallHint)) &&
+          Call->Operands.size() == Info->Args.size())
+        Call->SourceCalleeType = Info->SourceCalleeType;
       Call->DenseIntegerStackArguments =
           hasDenseIntegerCallStack(*Info, Call->Operands.size());
       Call->IndirectResultArgument = Info->IndirectResultArgument &&

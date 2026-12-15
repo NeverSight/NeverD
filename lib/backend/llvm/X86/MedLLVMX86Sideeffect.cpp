@@ -1196,6 +1196,68 @@ bool MedLLVMEmitter::emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
     llvm::report_fatal_error(
         "x86 floating-point comparison intrinsic requires exact concrete "
         "emulation");
+  if (IC == Intrinsic::X86LinuxVaStart || IC == Intrinsic::X86LinuxVaEnd) {
+    if (TargetArch != Arch::X64 || Op.NumInputs != 2 || Op.Output.Size ||
+        Op.Inputs[1].Size != 8 ||
+        !Builder.GetInsertBlock()->getParent()->isVarArg())
+      throw std::invalid_argument("invalid Linux va_list lifetime");
+    auto *List = getVar(Op.Inputs[1], Builder);
+    if (List->getType()->isIntegerTy())
+      List = Builder.CreateIntToPtr(List, Builder.getPtrTy());
+    const auto ID = IC == Intrinsic::X86LinuxVaStart ? llvm::Intrinsic::vastart
+                                                     : llvm::Intrinsic::vaend;
+    auto *Fn =
+        llvm::Intrinsic::getOrInsertDeclaration(Mod, ID, {List->getType()});
+    Builder.CreateCall(Fn, {List});
+    return true;
+  }
+  if (IC == Intrinsic::X86LinuxStackCall) {
+    if (TargetArch == Arch::X64) {
+      if (Op.Output.Size || Op.DoesNotReturn || Op.NumInputs != 4)
+        throw std::invalid_argument("invalid amd64 Linux IRQ stack transfer");
+      auto *Word = Builder.getInt64Ty();
+      llvm::SmallVector<llvm::Value *, 3> Args;
+      for (unsigned I = 1; I < Op.NumInputs; ++I) {
+        auto *Arg = getVar(Op.Inputs[I], Builder);
+        if (Arg->getType()->isPointerTy())
+          Arg = Builder.CreatePtrToInt(Arg, Word);
+        if (Arg->getType() != Word)
+          throw std::invalid_argument("invalid amd64 IRQ operand");
+        Args.push_back(Arg);
+      }
+      auto *Type = llvm::FunctionType::get(Builder.getVoidTy(),
+                                           {Word, Word, Word}, false);
+      Builder.CreateCall(llvm::InlineAsm::get(Type, x86_linux::IRQStackAsm,
+                                              x86_linux::IRQStackConstraints,
+                                              true),
+                         Args);
+      return true;
+    }
+    if (TargetArch != Arch::X86 || Op.Output.Size || Op.DoesNotReturn ||
+        (Op.NumInputs != 5 && Op.NumInputs != 6))
+      throw std::invalid_argument("invalid i386 Linux stack callback");
+    llvm::SmallVector<llvm::Value *, 5> Args;
+    auto *Word = Builder.getInt32Ty();
+    for (unsigned I = 1; I < Op.NumInputs; ++I) {
+      auto *Arg = getVar(Op.Inputs[I], Builder);
+      if (Arg->getType()->isPointerTy())
+        Arg = Builder.CreatePtrToInt(Arg, Word);
+      if (Arg->getType() != Word)
+        throw std::invalid_argument("invalid i386 stack callback operand");
+      Args.push_back(Arg);
+    }
+    // Express the exchanged EBX and scratch registers as tied, discarded
+    // outputs. Neither an input/clobber conflict nor a C call on ESP.
+    auto *Out = llvm::StructType::get(Word, Word, Word, Word);
+    auto *Type = llvm::FunctionType::get(
+        Out, llvm::SmallVector<llvm::Type *, 5>(Args.size(), Word), false);
+    auto Constraints = Args.size() == 5 ? x86_linux::InterruptConstraints
+                                        : x86_linux::CallbackConstraints;
+    Builder.CreateCall(
+        llvm::InlineAsm::get(Type, x86_linux::StackCallAsm, Constraints, true),
+        Args);
+    return true;
+  }
   if (emitX86DebugTrap(Op, IC, Builder))
     return true;
   if (emitX86Fence(Op, IC, Builder))

@@ -1038,7 +1038,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
 
   // Entry coordinates include the hardware return address and, for Win64,
   // the four home slots. Home bytes are not additional incoming arguments.
-  const int64_t Base = Layout.EntryStackBase;
+  int64_t Base = Layout.EntryStackBase;
 
   // Count the leading integer parameter registers already recovered.  A stack
   // argument implies every register slot is a real argument and the stack
@@ -1197,6 +1197,30 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       TraceMemo.try_emplace({Key, Depth}, Offset);
     return Offset;
   };
+
+  // A direct hot-to-cold transfer does not push a new return PC. Only
+  // consult the owner when a narrow read actually needs that first word.
+  // Keep physical offsets (including escaped homes) unchanged: the slot
+  // extraction below handles byte lanes and wider continuation inputs.
+  if (TargetArch == Arch::X64 && Fmt == BinaryFormat::ELF && Image &&
+      Image->X86LinuxSites &&
+      Image->X86LinuxSites->ColdParts.contains(Func.Entry) &&
+      !Func.SourceTypeHint && !Func.SourceParametersBound &&
+      !Func.StackArgumentsOnly && !GoRegisters && Base == Slot) {
+    auto FirstWordRead = [&](const MedOp &Op) {
+      const auto Read = med_calling_conv_detail::stackMemoryRead(Op);
+      if (!Read || !Read->Bytes || Read->Bytes >= unsigned(Slot))
+        return false;
+      auto Off = traceOff(Op.Inputs[Read->AddressInput], 0);
+      return Off && *Off >= 0 && *Off <= Slot - int64_t(Read->Bytes);
+    };
+    if (llvm::any_of(Func.Blocks,
+                     [&](const MedBlock &Block) {
+                       return llvm::any_of(Block.Ops, FirstWordRead);
+                     }) &&
+        x86LinuxColdFrame(*Image, Func).value_or(0) >= Slot)
+      Base = 0;
+  }
 
   // Offset of a stack read relative to the entry stack pointer, bounded to the
   // incoming-argument window.  Unlike a slot-aligned check it keeps sub-slot

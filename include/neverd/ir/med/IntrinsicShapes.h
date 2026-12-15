@@ -786,6 +786,8 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   // A resumed Linux WARN retains GPRs, but the handler may touch memory.
   if (Id == Intrinsic::X86LinuxWarn)
     return !RegistersOnly;
+  if (Id == Intrinsic::X86LinuxStackPointer)
+    return false;
   // Linux patch selectors define only their explicit temporary.
   if (Id == Intrinsic::A64_LinuxAlternativeApplied ||
       Id == Intrinsic::X86LinuxJumpLabel)

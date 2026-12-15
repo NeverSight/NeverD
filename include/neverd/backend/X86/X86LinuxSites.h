@@ -18,6 +18,26 @@
 
 namespace neverd::x86_linux {
 
+inline constexpr llvm::StringLiteral StackReadAsm = "movl %esp, $0";
+inline constexpr llvm::StringLiteral StackReadConstraints = "=r,~{memory}";
+inline constexpr llvm::StringLiteral StackCallAsm =
+    "xchgl %ebx, %esp\n\tcalll *%edi\n\tmovl %ebx, %esp";
+inline constexpr llvm::StringLiteral CallbackConstraints =
+    "={bx},={ax},={dx},={cx},{di},0,1,2,~{memory},~{dirflag},~{fpsr},~{flags}";
+inline constexpr llvm::StringLiteral InterruptConstraints =
+    "={bx},={ax},={dx},={cx},{di},0,1,2,3,~{memory},~{dirflag},~{fpsr},~{"
+    "flags}";
+
+// The two ordinary C calls to the entry/exit helpers bracket the handler
+// on both paths. Keep the same linked targets on the alternate stack.
+inline constexpr llvm::StringLiteral IRQStackAsm =
+    "movq $0, %r11\n\tmovq %rsp, (%r11)\n\tmovq %r11, %rsp\n\t"
+    "callq irq_enter_rcu\n\tmovq $2, %rsi\n\tmovq $1, %rdi\n\t"
+    "callq __common_interrupt\n\tcallq irq_exit_rcu\n\tpopq %rsp";
+inline constexpr llvm::StringLiteral IRQStackConstraints =
+    "r,r,r,~{ax},~{cx},~{dx},~{si},~{di},~{r8},~{r9},~{r10},~{r11},"
+    "~{memory},~{dirflag},~{fpsr},~{flags}";
+
 inline constexpr llvm::StringLiteral JumpConstraints = "=r,i";
 inline constexpr llvm::StringLiteral WarnConstraints = "i,i,i,~{memory}";
 inline constexpr llvm::StringLiteral CompactConstraints = "i,~{memory}";

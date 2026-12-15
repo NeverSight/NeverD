@@ -37,6 +37,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHCall.h"
@@ -76,6 +77,64 @@ namespace neverd {
 
 namespace {
 using EntrySpKey = std::tuple<uint8_t, int, int, uint64_t, uint16_t>;
+
+// A call through an i386 dispatch thunk normally has no register summary.
+// A complete, explicit regparm prefix ending at the dispatch register (or
+// filling the bank), with a pointer into the current frame, is different:
+// dropping that pointer can make an output look like its initial constant.
+// Keep the ordinary stack scan for any arguments beyond the register bank.
+llvm::SmallVector<MedVar, 3>
+i386FrameCallback(const BinaryImage &Image, const MedFunc &F, const MedBlock &B,
+                  size_t Index, MedStackDeltaCache &Stack,
+                  llvm::ArrayRef<uint64_t> Registers) {
+  const auto &Call = B.Ops[Index];
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || F.FrameSize <= 0 ||
+      Call.IsTailCall || Call.NumInputs != 1 || Call.Inputs[0].isConst() ||
+      Registers.size() != 3 || Image.functionHasBytePatch(F.Entry))
+    return {};
+  const auto Target = i386LinuxDispatchRegister(Image, Call);
+  if (!Target)
+    return {};
+  const auto Prefix =
+      Registers.take_until([&](uint64_t R) { return R == *Target; });
+  if (Prefix.size() < 2)
+    return {};
+
+  llvm::SmallVector<MedVar, 3> Values(Prefix.size());
+  unsigned Missing = Prefix.size();
+  bool Frame = false;
+  for (size_t J = Index;
+       J > 0 && Index - J < limits::kMaxCallSetupStackProofWork;) {
+    const auto &Prev = B.Ops[--J];
+    if (Prev.Opcode == NdOp::CALL || Prev.Opcode == NdOp::INDIR_CALL ||
+        Prev.Opcode == NdOp::INTRINSIC)
+      return {};
+    for (const auto &[I, R] : llvm::enumerate(Prefix)) {
+      if (Values[I].Size)
+        continue;
+      const auto &V = Prev.Output;
+      if (V.Kind == MedVar::Reg && V.Size && V.RegOff == R) {
+        if (V.Size != 4 || Prev.Opcode != NdOp::COPY || Prev.NumInputs != 1 ||
+            Prev.Inputs[0] == V)
+          return {};
+        if (auto At = Stack.query(V); At && *At >= -F.FrameSize && *At < 0)
+          Frame = true;
+        Values[I] = V;
+        --Missing;
+        continue;
+      }
+      // An intermediate consumed by argument setup may just be scratch.
+      for (unsigned K = 0; K < Prev.NumInputs; ++K)
+        if (Prev.Inputs[K].Kind == MedVar::Reg && Prev.Inputs[K].RegOff == R)
+          return {};
+    }
+    if (!Missing)
+      break;
+  }
+  if (Missing || !Frame)
+    return {};
+  return Values;
+}
 
 /// The integer arguments the printf format at \p Address names, when the
 /// image holds it as text the program cannot change; nullopt for any other
@@ -1603,6 +1662,8 @@ void recoverCallAbi(
       TRI.integerArgumentLayout(Fmt);
   const bool KernelRegparm = TheArch == Arch::X86 && Fmt == BinaryFormat::ELF &&
                              Img && isLinuxKernelTypeImage(*Img);
+  bool CheckedColdFrame = false;
+  std::optional<int64_t> ColdFrame;
   // A routine with a platform prototype takes exactly its declared
   // parameters (detectRegisterParams): an incoming register past them is no
   // parameter it passes on, however its calls read the register.
@@ -2102,6 +2163,24 @@ void recoverCallAbi(
             CI.StackArgumentOffsets.push_back(Parameter.StackOffset -
                                               Layout.EntryStackBase);
         }
+        // An unprototyped indirect call cannot express the kernel's
+        // regparm convention. A direct binding of all the input words
+        // in that order carries enough information for a fixed pointer.
+        if (KernelRegparm && CI.IsIndirect && Op.Output.Size == 4 &&
+            !Op.SourceCallHint && !CI.Args.empty() &&
+            CI.Args.size() <= Convention->AlternateRegisterOrder.size() &&
+            llvm::all_of(
+                llvm::enumerate(Op.IntegerCallSignature->Parameters),
+                [&](const auto &Item) {
+                  const auto &P = Item.value();
+                  return P.Kind == SourceABICarrierKind::IntegerRegister &&
+                         P.Bytes == 4 &&
+                         P.Register ==
+                             Convention->AlternateRegisterOrder[Item.index()];
+                }))
+          CI.SourceCalleeType = NdType::makeFunc(
+              NdType::makeInt(4, false),
+              std::vector<TypeRef>(CI.Args.size(), NdType::makeInt(4, false)));
         Func.CallInfos.push_back(std::move(CI));
         continue;
       }
@@ -2787,6 +2866,24 @@ void recoverCallAbi(
         }
       }
 
+      // A split cdecl argument on each predecessor must survive any
+      // intervening spill. Map only the proved incoming EBP; the normal
+      // stack-store scan still checks every overlapping byte and edge.
+      if (KernelRegparm && Logger && HaveCallSpDelta && CallSpDelta < 0 &&
+          Blk.Preds.size() > 1) {
+        if (!CheckedColdFrame) {
+          CheckedColdFrame = true;
+          ColdFrame = x86LinuxColdFrame(*Img, Func);
+        }
+        if (ColdFrame)
+          if (auto Offset = safety::detail::checkedStackOffset(
+                  *ColdFrame, CallSpDelta, /*Subtract=*/true))
+            for (const auto &P : Func.Params)
+              if (!P.SSAVer && P.RegOff == TRI.FramePointer && P.Size == 4)
+                CallSpOffsets.try_emplace(SpOffsetKey{P.Id, P.SSAVer, P.RegOff},
+                                          *Offset);
+      }
+
       // Preserve an established absolute relation, including negative offsets
       // and overflow. Only a missing absolute relation may use the call-SP map.
       auto CallRelativeStackOffset =
@@ -2988,14 +3085,42 @@ void recoverCallAbi(
       // a full, unchanged word reaching the call on every incoming path.
       std::optional<size_t> LoggerWords;
       if (Logger && TheArch == Arch::X86 && StackOnlyCall) {
-        const auto It = ReachingStackStores.find(CallLayout.CallStackBase +
-                                                 (Logger->FixedCount - 1) * 4);
-        if (It != ReachingStackStores.end() && It->second.Size == 4 &&
-            It->second.isConst())
-          if (auto Named = formatIntegerArguments(
-                  *Img, It->second.ConstVal, /*SingleWord=*/true,
-                  /*PlainInitialText=*/false, RelocationSymbols))
-            LoggerWords = Logger->FixedCount + *Named;
+        const auto FormatSlot =
+            CallLayout.CallStackBase + (Logger->FixedCount - 1) * 4;
+        const auto Words = [&](const MedVar &V) -> std::optional<size_t> {
+          if (V.Size == 4 && V.isConst())
+            if (auto Named = formatIntegerArguments(
+                    *Img, V.ConstVal, /*SingleWord=*/true,
+                    /*PlainInitialText=*/false, RelocationSymbols))
+              return Logger->FixedCount + *Named;
+          return std::nullopt;
+        };
+        if (auto It = ReachingStackStores.find(FormatSlot);
+            It != ReachingStackStores.end())
+          LoggerWords = Words(It->second);
+        else if (auto Join = StackJoins.Slots.find(FormatSlot);
+                 Join != StackJoins.Slots.end()) {
+          // A spill immediately above the pushed prefix is not an
+          // anonymous argument. All leaves of this bounded store plan
+          // must prove the same arity, not necessarily the same text.
+          llvm::SmallVector<size_t, 4> Pending{Join->second};
+          while (!Pending.empty()) {
+            const auto &Node = StackJoins.Nodes[Pending.pop_back_val()];
+            for (const auto &Arg : Node.Args) {
+              if (const auto *Child = std::get_if<size_t>(&Arg.second)) {
+                Pending.push_back(*Child);
+                continue;
+              }
+              const auto Count = Words(std::get<MedVar>(Arg.second));
+              if (!Count || (LoggerWords && Count != LoggerWords)) {
+                LoggerWords.reset();
+                Pending.clear();
+                break;
+              }
+              LoggerWords = Count;
+            }
+          }
+        }
       }
       const int RequiredWords =
           LoggerWords ? static_cast<int>(*LoggerWords) : CalleeArgs;
@@ -5555,6 +5680,45 @@ void recoverCallAbi(
         if (I == *LoggerWords) {
           StackPart.resize(I);
           StackPartOffsets.resize(I);
+        }
+      }
+      if (KernelRegparm && CI.IsIndirect && !IsIndirectImport &&
+          !CI.ArgumentsInCalleeRegisterOrder && !IntegerSummary &&
+          !CI.ArgumentsFromPrototype && !CI.SourceCalleeType &&
+          !UseVariableArity && !HeaderVariadic && !Op.SourceCallHint &&
+          !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+          !HasResultPointer && IntPart.empty() && FoundFP.empty() &&
+          (Op.Output.Size == 4 || Op.Output.Size == 8) &&
+          StackPartOffsets.size() == StackPart.size()) {
+        const auto Args = i386FrameCallback(*Img, Func, Blk, OI, StackDeltas,
+                                            Convention->AlternateRegisterOrder);
+        // The initial value of an address-taken local can follow the
+        // pushed words with no padding. It is not a second argument.
+        // Keep every push before that home, and the store to the home.
+        size_t Words = StackPart.size();
+        if (HaveCallSpDelta && Words && !Args.empty())
+          for (const auto &Arg : Args)
+            if (const auto At = StackDeltas.query(Arg);
+                At && *At < 0 &&
+                safety::detail::checkedStackOffset(*At, CallSpDelta,
+                                                   /*Subtract=*/true) ==
+                    StackPartOffsets.back()) {
+              --Words;
+              break;
+            }
+        if (!Args.empty() && (!Words || Args.size() == 3) &&
+            llvm::all_of(StackPart,
+                         [](const MedVar &V) { return V.Size == 4; })) {
+          StackPart.resize(Words);
+          StackPartOffsets.resize(Words);
+          IntPart.assign(Args.begin(), Args.end());
+          CI.ArgumentsInCalleeRegisterOrder = true;
+          // An unprototyped call would pass even the register words on
+          // the stack. Preserve the existing return carrier separately.
+          CI.SourceCalleeType = NdType::makeFunc(
+              NdType::makeInt(Op.Output.Size, false),
+              std::vector<TypeRef>(Args.size() + StackPart.size(),
+                                   NdType::makeInt(4, false)));
         }
       }
       // A fixed positional call with a proved, full integer register prefix

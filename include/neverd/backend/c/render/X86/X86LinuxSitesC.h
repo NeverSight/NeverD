@@ -12,6 +12,49 @@
 
 namespace neverd::x86_linux {
 
+inline std::string vaListC(const std::string &Address,
+                           const std::string &LastNamed) {
+  const std::string List = "*(__builtin_va_list *)(uintptr_t)(" + Address + ")";
+  return LastNamed.empty()
+             ? "__builtin_va_end(" + List + ")"
+             : "__builtin_va_start(" + List + ", " + LastNamed + ")";
+}
+
+inline std::string stackPointerC() {
+  return "({ uintptr_t __sp; __asm__ volatile(\"movl %%esp, %0\" : "
+         "\"=r\"(__sp) : : \"memory\"); __sp; })";
+}
+
+inline std::string irqStackC(llvm::ArrayRef<std::string> Args) {
+  // All inputs must survive the entry helper. A memory operand could be
+  // relative to the wrong RSP. Use only registers outside the clobber set.
+  return "__asm__ volatile(\"movq %0, %%r11\\n\\tmovq %%rsp, (%%r11)\\n\\t"
+         "movq %%r11, %%rsp\\n\\tcallq irq_enter_rcu\\n\\t"
+         "movq %2, %%rsi\\n\\tmovq %1, %%rdi\\n\\tcallq "
+         "__common_interrupt\\n\\t"
+         "callq irq_exit_rcu\\n\\tpopq %%rsp\" : : "
+         "\"r\"((uintptr_t)(" +
+         Args[0] + ")), \"r\"((uintptr_t)(" + Args[1] +
+         ")), \"r\"((uintptr_t)(" + Args[2] +
+         ")) : "
+         "\"rax\", \"rcx\", \"rdx\", \"rsi\", \"rdi\", \"r8\", \"r9\", "
+         "\"r10\", \"r11\", "
+         "\"memory\", \"cc\")";
+}
+
+inline std::string stackCallC(llvm::ArrayRef<std::string> Args) {
+  std::string Result =
+      "({ uintptr_t __bx, __ax, __dx, __cx; __asm__ volatile("
+      "\"xchgl %%ebx, %%esp\\n\\tcalll *%%edi\\n\\tmovl %%ebx, %%esp\" : "
+      "\"=b\"(__bx), \"=a\"(__ax), \"=d\"(__dx), \"=c\"(__cx) : "
+      "\"D\"((uintptr_t)(" +
+      Args.front() + "))";
+  for (size_t I = 1; I < Args.size(); ++I)
+    Result +=
+        ", \"" + std::to_string(I - 1) + "\"((uintptr_t)(" + Args[I] + "))";
+  return Result + " : \"memory\", \"cc\"); })";
+}
+
 inline std::string stateC(Arch A, const StateOp &Op,
                           llvm::ArrayRef<std::string> Args) {
   std::string Result = "({ uintptr_t __status; __asm__ volatile(\"" +

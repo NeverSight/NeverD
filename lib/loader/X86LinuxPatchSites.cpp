@@ -295,13 +295,22 @@ void registerFixups(const BinaryImage &Image, const Section &S,
 // STT_FILE starts a new group of local symbols, even for identical file
 // names. Only ambiguous hot/cold candidates need that additional evidence.
 static void localGroups(const llvm::object::ELFObjectFileBase &File,
-                        llvm::DenseMap<va_t, unsigned> &Groups) {
+                        llvm::DenseMap<va_t, unsigned> &Groups,
+                        llvm::SmallVectorImpl<unsigned> *VerifierUnits) {
   unsigned Unit = 0;
   for (const auto &S : File.symbols()) {
     if (S.getBinding() != llvm::ELF::STB_LOCAL)
       break;
     if (S.getELFType() == llvm::ELF::STT_FILE) {
       ++Unit;
+      if (VerifierUnits) {
+        auto FileName = S.getName();
+        if (!FileName)
+          llvm::consumeError(FileName.takeError());
+        else if (*FileName == "verifier.c" ||
+                 *FileName == "kernel/bpf/verifier.c")
+          VerifierUnits->push_back(Unit);
+      }
       continue;
     }
     if (!Unit || S.getELFType() != llvm::ELF::STT_FUNC || !S.getSize())
@@ -326,6 +335,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
   using Logger = X86LinuxPatchSites::Logger;
   llvm::DenseMap<llvm::StringRef, llvm::SmallVector<const Symbol *, 1>> Parents;
   llvm::SmallVector<std::pair<const Symbol *, llvm::StringRef>, 16> Parts;
+  llvm::SmallVector<va_t, 1> VerifierLogs;
   auto Stated = [](const Symbol &S) {
     return S.IsFunc && !S.IsSection && !S.IsBoundaryGuess && S.Size &&
            S.Origin == NameOrigin::Stated;
@@ -334,18 +344,26 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     if (!Stated(S))
       continue;
     llvm::StringRef Name = S.Name;
+    // "verbose" is also a variable and a common local symbol. Use the
+    // BPF declaration only for a function in the verifier's own unit.
+    if (Name == "verbose" && Image.isCodeRange(S.Addr, S.Size) &&
+        !Image.functionHasBytePatch(S.Addr))
+      VerifierLogs.push_back(S.Addr);
     const auto Contract =
         llvm::StringSwitch<Logger>(Name)
             .Cases({"_printk", "_printk_deferred"}, {1, true})
-            .Cases({"sysfs_emit", "dev_set_name", "sprintf", "add_uevent_var"},
+            .Cases({"sysfs_emit", "dev_set_name", "sprintf", "add_uevent_var",
+                    "kobject_set_name", "cn_printf", "cn_esc_printf"},
                    {2, true})
+            .Case("kobject_add", {3, true})
             .Cases({"snprintf", "scnprintf"},
                    {3, true, Logger::Prefix::Bounded})
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
             .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
             .Case("kobject_init_and_add", {4, true})
             .Case("__request_module", {2, true, Logger::Prefix::WaitFlag})
-            .Case("sysfs_emit_at", {3, true, Logger::Prefix::ContextInt})
+            .Cases({"sysfs_emit_at", "dev_err_probe"},
+                   {3, true, Logger::Prefix::ContextInt})
             .Cases({"xenbus_dev_error", "xenbus_dev_fatal"},
                    {3, false, Logger::Prefix::ContextInt})
             .Cases({"acpi_error", "acpi_warning", "acpi_bios_error",
@@ -353,7 +371,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
                    {3, false, Logger::Prefix::ModuleLine})
             .Case("acpi_exception", {4, false, Logger::Prefix::ModuleLine})
             .Cases({"__warn_printk", "vmcoreinfo_append_str", "acpi_os_printf",
-                    "acpi_info"},
+                    "acpi_info", "early_printk", "rdt_last_cmd_printf"},
                    {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},
@@ -363,11 +381,13 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
                    {2, false})
             .Cases({"seq_printf", "trace_seq_printf", "__dynamic_pr_debug",
                     "trace_event_printf", "audit_log_format", "bpf_log",
-                    "SEQ_printf"},
+                    "SEQ_printf", "tomoyo_io_printf", "btf_verifier_log",
+                    "__btf_verifier_log"},
                    {2, false})
             .Cases({"_dev_printk", "netdev_printk", "__dynamic_dev_dbg",
                     "__dynamic_netdev_dbg", "__acpi_handle_debug",
-                    "acpi_handle_printk", "_ldm_printk"},
+                    "acpi_handle_printk", "_ldm_printk",
+                    "__blk_trace_note_message"},
                    {3, false})
             .Default({0, false});
     if (Contract.FixedCount && Image.isCodeRange(S.Addr, S.Size) &&
@@ -398,8 +418,16 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
       for (const auto *S : Candidates)
         Groups.try_emplace(S->Addr, 0);
     }
-    if (!Groups.empty())
-      localGroups(*File, Groups);
+    for (va_t Address : VerifierLogs)
+      Groups.try_emplace(Address, 0);
+    if (!Groups.empty()) {
+      llvm::SmallVector<unsigned, 1> VerifierUnits;
+      localGroups(*File, Groups,
+                  VerifierLogs.empty() ? nullptr : &VerifierUnits);
+      for (va_t Address : VerifierLogs)
+        if (llvm::is_contained(VerifierUnits, Groups.lookup(Address)))
+          Sites.Loggers.try_emplace(Address, Logger{2, false});
+    }
   }
   for (auto [Part, Name] : Parts) {
     const auto &Candidates = Parents.find(Name)->second;

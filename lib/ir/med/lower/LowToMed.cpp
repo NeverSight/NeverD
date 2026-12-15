@@ -23,9 +23,11 @@
 #include "GoCurrentGoroutine.h"
 #include "GoStackGrowth.h"
 #include "GoWrapperHandOff.h"
+#include "I386LinuxStackCall.h"
 #include "LowToMedCallReturnDetail.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
+#include "X64LinuxStackCall.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/GoRuntimeEntries.h"
@@ -1866,6 +1868,44 @@ MedFunc LowToMedConverter::convertFunction(
                                    SourceCallRuntimeHintsEnabled
                                ? detail::shadowCallStackAccesses(*Image, Low)
                                : detail::ShadowCallStackAccesses();
+  detail::I386LinuxStackCall IRQ;
+  llvm::ArrayRef<LowOp> IRQ64;
+  if (LinuxCalls && Image && SourceReturnProjectionEnabled &&
+      (TheArch == Arch::X86 ||
+       (TheArch == Arch::X64 && Func.Name == "common_interrupt" &&
+        LinuxCalls->Direct.contains(Func.Entry))) &&
+      !BoundEntry && !Func.SourceTypeHint &&
+      (!SourceEntryTypeHints || !SourceEntryTypeHints->contains(Func.Entry)) &&
+      (!UserPrototypeCallees || !UserPrototypeCallees->contains(Func.Entry))) {
+    auto HasSiteHint = [&](const LowOp &Op) {
+      if (!SourceCallSiteHints)
+        return false;
+      const auto Key = sourceCallOccurrenceKey(Op);
+      return Key && SourceCallSiteHints->contains(*Key);
+    };
+    if (TheArch == Arch::X86) {
+      IRQ = detail::i386LinuxStackCall(Low, *LinuxCalls);
+      if (IRQ.Call && HasSiteHint(*IRQ.Call))
+        IRQ = {};
+    } else {
+      IRQ64 = detail::x64LinuxIRQStack(
+          Low, [&](const LowOp &Op, llvm::StringRef Name) {
+            if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+                !Op.Inputs[0].isConst() || HasSiteHint(Op))
+              return false;
+            const auto Target = Op.Inputs[0].Offset;
+            const auto *S = Image->findSymbolAt(Target);
+            return S && S->Origin == NameOrigin::Stated &&
+                   !S->IsBoundaryGuess && S->IsFunc && S->Name == Name &&
+                   S->Size && Image->isCodeRange(Target, S->Size) &&
+                   !Image->functionHasBytePatch(Target) &&
+                   (!UserPrototypeCallees ||
+                    !UserPrototypeCallees->contains(Target)) &&
+                   (!SourceEntryTypeHints ||
+                    !SourceEntryTypeHints->contains(Target));
+          });
+    }
+  }
   llvm::SmallVector<va_t, 2> LinuxWideSites;
   auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
@@ -1885,6 +1925,42 @@ MedFunc LowToMedConverter::convertFunction(
     PreSSAMedCallTargets CallTargets(TheArch, Image);
     size_t BoundaryIndex = 0;
     for (size_t LowOpIndex = 0; LowOpIndex < LB.Ops.size(); ++LowOpIndex) {
+      if (&LB.Ops[LowOpIndex] == IRQ64.data()) {
+        MedOp Native;
+        Native.Opcode = NdOp::INTRINSIC;
+        Native.Addr = IRQ64.front().Addr;
+        Native.addInput(MedVar::makeConst(
+            static_cast<unsigned>(Intrinsic::X86LinuxStackCall), 2));
+        for (auto Reg : {x86reg::R11, x86reg::RBX, x86reg::RBP})
+          Native.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
+        LowOpIndex += IRQ64.size() - 1;
+        MB.Ops.push_back(std::move(Native));
+        continue;
+      }
+      if (IRQ.Call && (&LB.Ops[LowOpIndex] == IRQ.Read ||
+                       &LB.Ops[LowOpIndex] == IRQ.Exchange)) {
+        const bool Read = &LB.Ops[LowOpIndex] == IRQ.Read;
+        MedOp Native;
+        Native.Opcode = NdOp::INTRINSIC;
+        Native.Addr = Read ? IRQ.Read->Addr : IRQ.Call->Addr;
+        const auto Id = Read ? Intrinsic::X86LinuxStackPointer
+                             : Intrinsic::X86LinuxStackCall;
+        Native.addInput(MedVar::makeConst(static_cast<unsigned>(Id), 2));
+        if (Read) {
+          Native.Output = ndVarToMedVar(IRQ.Read->Output);
+        } else {
+          // The physical CALL still pushes its continuation on the new
+          // stack. Keep the dispatch and all live regparm inputs in a
+          // single native statement; ESP is restored before the next op.
+          for (auto Reg : {x86reg::RDI, x86reg::RBX, x86reg::RAX, x86reg::RDX})
+            Native.addInput(ndVarToMedVar(NdVar::reg(Reg, 4)));
+          if (IRQ.Read)
+            Native.addInput(ndVarToMedVar(NdVar::reg(x86reg::RCX, 4)));
+          LowOpIndex += IRQ.Restore - IRQ.Exchange;
+        }
+        MB.Ops.push_back(std::move(Native));
+        continue;
+      }
       if (ShadowAccess != ShadowStack.end() &&
           ShadowAccess->First == &LB.Ops[LowOpIndex]) {
         MedOp Transfer;
@@ -2172,6 +2248,19 @@ MedFunc LowToMedConverter::convertFunction(
         for (uint8_t I = 0; I < LOp.NumInputs; ++I)
           MOp.addInput(ndVarToMedVar(LOp.Inputs[I]));
       }
+      if (&Physical == IRQ.SaveSP) {
+        MedOp Read;
+        Read.Addr = LOp.Addr;
+        Read.Opcode = NdOp::INTRINSIC;
+        Read.addInput(MedVar::makeConst(
+            static_cast<unsigned>(Intrinsic::X86LinuxStackPointer), 2));
+        Read.Output.Kind = MedVar::Temp;
+        Read.Output.Id = allocVarId();
+        Read.Output.Size = 4;
+        Read.Output.TheArch = TheArch;
+        MOp.Inputs[1] = Read.Output;
+        MB.Ops.push_back(std::move(Read));
+      }
       // A supervisor call under a known operating system's ABI reads its
       // number and argument registers and writes its result register.
       if (Image && LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
@@ -2454,6 +2543,31 @@ MedFunc LowToMedConverter::convertFunction(
         for (unsigned K = 0; K <= LOp.X87ScratchSlots; ++K)
           MOp.X87ClobberedSlots |= uint8_t(1u << ((Slot + 8 - K) & 7));
       }
+      // The checked i386 wrapper delegates get_temp(tz, temp) through
+      // ECX. The callee can write *temp even if the wrapper never reads
+      // EDX. Use the same linked contract for this edge and its callers.
+      if (TheArch == Arch::X86 && LinuxCalls && ResolvedCall &&
+          Physical.Opcode == NdOp::CALL && MOp.Opcode == NdOp::INDIR_CALL &&
+          MOp.NumInputs == 1 && LOp.Inputs[0] == NdVar::reg(x86reg::RCX, 4) &&
+          !TailCall && !MOp.SourceCallHint && !MOp.ScalarCallSignature &&
+          !MOp.IntegerCallSignature && !X87Arguments && !CachedTarget &&
+          Func.Name == "__thermal_zone_get_temp" && !Func.SourceTypeHint &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry))) {
+        if (auto It = LinuxCalls->Direct.find(Func.Entry);
+            It != LinuxCalls->Direct.end())
+          bindIntegerCall(MB, MOp, LOp, It->second.Arguments, false);
+      }
+      if (IRQ.InPlace == &Physical && !TailCall && !MOp.SourceCallHint &&
+          !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          LOp.Inputs[0] == NdVar::reg(x86reg::RDX, 4)) {
+        FixedIntegerCallArguments Args;
+        Args.Parameters.push_back(
+            {SourceABICarrierKind::IntegerRegister, x86reg::RAX, 0, 4});
+        bindIntegerCall(MB, MOp, LOp, Args, false);
+        MOp.Output = MedVar{};
+        MOp.Output.Id = -1;
+      }
       if (LinuxCalls && Image && CachedTarget && CachedTarget->ThroughSlot &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
@@ -2483,15 +2597,33 @@ MedFunc LowToMedConverter::convertFunction(
       if (LinuxCalls &&
           (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) &&
           MOp.NumInputs && MOp.Inputs[0].isConst() && !MOp.SourceCallHint &&
-          !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
-          !X87Arguments &&
+          !MOp.ScalarCallSignature && !X87Arguments &&
           (!UserPrototypeCallees ||
            !UserPrototypeCallees->count(MOp.Inputs[0].ConstVal))) {
         const auto Target = MOp.Inputs[0].ConstVal;
-        if (MOp.Opcode == NdOp::CALL) {
+        if (MOp.IntegerCallSignature) {
+          // An earlier integer carrier plan specifies only the inputs.
+          // A matching linked C declaration still owns the void result
+          // when the caller was selected without the definition.
+          if (SourceReturnProjectionEnabled && Image && !TailCall &&
+              MOp.Opcode == NdOp::CALL && MOp.Output.Size &&
+              (!SourceEntryTypeHints ||
+               !SourceEntryTypeHints->contains(Target))) {
+            const auto It = LinuxCalls->Direct.find(Target);
+            if (It != LinuxCalls->Direct.end() && !It->second.Result &&
+                !It->second.Preserved &&
+                It->second.Arguments == *MOp.IntegerCallSignature)
+              if (const auto *S = Image->findSymbolAt(Target);
+                  S && x86LinuxVoidParameters(S->Name, TheArch) ==
+                           MOp.IntegerCallSignature->Parameters.size()) {
+                MOp.Output = MedVar{};
+                MOp.Output.Id = -1;
+              }
+          }
+        } else if (MOp.Opcode == NdOp::CALL) {
           const auto BindKernel = [&](const X86LinuxCall &ABI) {
             MOp.NumInputs = 1;
-            bindIntegerCall(MB, MOp, LOp, ABI.Arguments, false);
+            bindIntegerCall(MB, MOp, LOp, ABI.Arguments, TailCall);
             MOp.CallPreservedGPRs = ABI.Preserved;
             MOp.Output = ABI.Result
                              ? ndVarToMedVar(NdVar::reg(
@@ -2501,8 +2633,13 @@ MedFunc LowToMedConverter::convertFunction(
             if (!ABI.Result)
               MOp.Output.Id = -1;
           };
+          // Sibling jumps to linked void(void) helpers have the same
+          // declaration. Do not apply ordinary call rules to assembly
+          // thunks, register-pair results or callee-pop stack arguments.
           if (auto It = LinuxCalls->Direct.find(Target);
-              !TailCall && It != LinuxCalls->Direct.end()) {
+              It != LinuxCalls->Direct.end() &&
+              (!TailCall ||
+               (Image && isX86LinuxNullaryVoidHelper(*Image, Target)))) {
             BindKernel(It->second);
             if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
               LinuxWideSites.push_back(MOp.Addr);

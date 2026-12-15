@@ -6,6 +6,7 @@ add_neverd_component_library(NeverDIRMed
   AArch64/AArch64SVEState.cpp
   X86/X86CpuidSubleaf.cpp
   X86/X64GuestEntry.cpp
+  X86/X64LinuxVariadic.cpp
   X86/X86LinuxCall.cpp
   X86/X86AddressIndex.cpp
   X86/X86ReturnSlot.cpp
