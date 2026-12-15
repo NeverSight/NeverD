@@ -131,6 +131,26 @@ QString scriptTimeout() {
       .arg(kScriptSeconds);
 }
 
+constexpr QLatin1StringView kScriptName{"analysis.py"};
+
+// A frame in the script counts the setup line. Report the line the model
+// wrote.
+QString scriptError(const QString &text) {
+  static const QRegularExpression frame(
+      QStringLiteral("File \"%1\", line (\\d+)")
+          .arg(QRegularExpression::escape(QString(kScriptName))));
+  QString result;
+  qsizetype copied = 0;
+  for (auto matches = frame.globalMatch(text); matches.hasNext();) {
+    const auto match = matches.next();
+    result += QStringView(text).mid(copied, match.capturedStart(1) - copied);
+    result += QString::number(
+        std::max<qlonglong>(1, match.captured(1).toLongLong() - 1));
+    copied = match.capturedEnd(1);
+  }
+  return result + QStringView(text).mid(copied);
+}
+
 class ScriptProcess final : public QObject {
 public:
   ScriptProcess(QObject *owner, Done done)
@@ -149,13 +169,15 @@ public:
       finish({{"error", "Script inputs exceed the data limit."}});
       return;
     }
-    const QByteArray program = "import json\n_nd = json.loads(bytes.fromhex('" +
+    // The setup is the script's first line and the model's code follows it,
+    // so a traceback's line numbers differ from the model's own by one.
+    const QByteArray program = "import json; _nd = json.loads(bytes.fromhex('" +
                                encoded.toHex() +
-                               "').decode('utf-8'))\ninputs = "
-                               "_nd['inputs']\nevidence = _nd['evidence']\n"
+                               "').decode('utf-8')); inputs = _nd['inputs']; "
+                               "evidence = _nd['evidence']; "
                                "sources = _nd['sources']\n" +
                                code.toUtf8();
-    QFile file(Temp.filePath("analysis.py"));
+    QFile file(Temp.filePath(kScriptName));
     if (!Temp.isValid() || !file.open(QIODevice::WriteOnly) ||
         file.write(program) != program.size() || !file.flush()) {
       finish({{"error", "Cannot prepare the temporary script."}});
@@ -193,7 +215,8 @@ public:
                         {"error_code", FailureCode},
                         {"cancelled", Cancelled}});
               } else if (status != QProcess::NormalExit || exitCode) {
-                const auto message = QString::fromUtf8(Errors).trimmed();
+                const auto message =
+                    scriptError(QString::fromUtf8(Errors).trimmed());
                 // The runtime enforces the same wall-time limit as the timer
                 // below and may report it first.
                 if (message.contains("feed time limit exceeded"))
@@ -212,10 +235,12 @@ public:
             });
     QTimer::singleShot(kScriptSeconds * 1000, this,
                        [this] { stop("python_timeout", scriptTimeout()); });
+    // Name the script relative to its directory: a traceback goes to the
+    // model, and the temporary folder's path names the user's account.
     Process.start(helper,
                   {"--max-memory", QString::number(kScriptMemoryMiB) + "MB",
                    "--max-feed-duration", QString::number(kScriptSeconds),
-                   "--max-total-sleep", "0", file.fileName()});
+                   "--max-total-sleep", "0", kScriptName});
   }
   void cancel() {
     Cancelled = true;

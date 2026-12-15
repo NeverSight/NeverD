@@ -3178,6 +3178,15 @@ private slots:
                          QJsonValue::Null, [&](auto row) { result = row; });
       QTRY_VERIFY2(result.contains("error"), code);
     }
+    // A traceback goes to the model. It names the script and the line the
+    // model wrote, never the temporary folder the script ran in.
+    QJsonObject traced;
+    builtin::runPython(this, "x = 1\ny = x / 0\n", {}, QJsonValue::Null,
+                       [&](auto row) { traced = row; });
+    QTRY_VERIFY(traced.contains("error"));
+    const auto trace = traced["error"].toString();
+    QVERIFY2(trace.contains("File \"analysis.py\", line 2"), qPrintable(trace));
+    QVERIFY2(!trace.contains(QDir::tempPath()), qPrintable(trace));
     QJsonObject result;
     auto cancel =
         builtin::runPython(this, "while True:\n pass", {}, QJsonValue::Null,
