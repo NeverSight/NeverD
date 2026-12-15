@@ -704,6 +704,94 @@ func main() { os.Exit(show("bound") + show("dangling")) }
 #endif
 }
 
+TEST_F(ELFFunctionListingTest, AnAlignmentPopBeforeReturnHandsBackNothing) {
+  // `push %rax` aligns the stack for a call, and `pop %rax` takes the slot
+  // back before `ret`: the register then holds what the function was
+  // entered with, which no path wrote, so the function returns no value
+  // rather than the undefined register it was entered with. A result a call
+  // leaves there, which a slot keeps for the return, stays the result.
+  const std::string Source = ".text\n"
+                             ".globl helper\n"
+                             ".type helper,@function\n"
+                             "helper:\n"
+                             "  movl %edi, gsink(%rip)\n"
+                             "  ret\n"
+                             ".size helper, .-helper\n"
+                             ".globl aligned\n"
+                             ".type aligned,@function\n"
+                             "aligned:\n"
+                             "  pushq %rax\n"
+                             "  call helper\n"
+                             "  popq %rax\n"
+                             "  ret\n"
+                             ".size aligned, .-aligned\n"
+                             ".globl value\n"
+                             ".type value,@function\n"
+                             "value:\n"
+                             "  leaq 7(%rdi), %rax\n"
+                             "  ret\n"
+                             ".size value, .-value\n"
+                             ".globl forwarded\n"
+                             ".type forwarded,@function\n"
+                             "forwarded:\n"
+                             "  pushq %rbp\n"
+                             "  movq %rsp, %rbp\n"
+                             "  subq $16, %rsp\n"
+                             "  call value\n"
+                             "  movq %rax, -8(%rbp)\n"
+                             "  movq -8(%rbp), %rax\n"
+                             "  addq $16, %rsp\n"
+                             "  popq %rbp\n"
+                             "  ret\n"
+                             ".size forwarded, .-forwarded\n"
+                             ".globl caller\n"
+                             ".type caller,@function\n"
+                             "caller:\n"
+                             "  pushq %rbx\n"
+                             "  movl $5, %edi\n"
+                             "  call aligned\n"
+                             "  movl $6, %edi\n"
+                             "  call forwarded\n"
+                             "  movl %eax, gsink(%rip)\n"
+                             "  popq %rbx\n"
+                             "  ret\n"
+                             ".size caller, .-caller\n"
+                             ".bss\n"
+                             ".globl gsink\n"
+                             "gsink: .long 0\n";
+  const fs::path Assembly = tmpFile("alignpop.s");
+  std::ofstream(Assembly) << Source;
+  const fs::path Object = tmpFile("alignpop.o");
+  const fs::path Program = tmpFile("alignpop");
+  const RunResult Assembled =
+      exec("clang", {"--target=x86_64-linux-gnu", "-c", Assembly.string(), "-o",
+                     Object.string()});
+  if (!Assembled.ok())
+    GTEST_SKIP() << "clang cannot assemble x86 here: " << Assembled.err;
+  const RunResult Linked = exec("ld.lld", {"-static", "-e", "caller", "-o",
+                                           Program.string(), Object.string()});
+  if (!Linked.ok())
+    GTEST_SKIP() << "ld.lld cannot link x86 here: " << Linked.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "alignpop-llvm.c" : "alignpop.c");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Program.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const RunResult Decompiled = exec(ndBin(), Args);
+    ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    EXPECT_NE(Text.find("void aligned("), std::string::npos) << Text;
+    const std::string Body = definitionBody(Text, "aligned");
+    ASSERT_FALSE(Body.empty()) << Text;
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+    EXPECT_NE(Text.find(" forwarded("), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("void forwarded("), std::string::npos) << Text;
+  }
+}
+
 TEST_F(ELFFunctionListingTest, ARetOfAPushedLabelIsTheJumpItMakes) {
   // `push label; ret` goes to the label: within the function, its code
   // after the RET is the function's; at another function's entry, where
