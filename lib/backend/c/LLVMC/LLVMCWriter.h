@@ -1029,8 +1029,17 @@ public:
   /// returns in (r0:r1, EDX:EAX, v0:v1). A C record of the two returns
   /// through memory there, so the call is typed as returning that integer,
   /// whose bytes are the pair's in either byte order. A callee with a
-  /// declaration of its own, an import or an analyst's signature, keeps it.
+  /// declaration of its own, an import or an analyst's signature, keeps it;
+  /// a named callee whose two results the unit carries in that integer
+  /// (pairResultCarrier) is called as it is declared.
   bool returnsIntegerRegisterPair(const llvm::CallBase &Call) const;
+  /// Whether \p Fn returns two pointer-sized integers in that register pair,
+  /// as a Rust function returns a fat pointer, and no header, runtime table
+  /// or user declares it otherwise. A record would return through memory
+  /// there, which neither native callers nor a native callee use: the unit
+  /// declares and defines the function as returning the integer of twice the
+  /// width, whose bytes are the record's.
+  bool pairResultCarrier(const llvm::Function &Fn) const;
   /// The parameters an indirect \p Call's callee takes where it loads the
   /// callee from a typed record's member that points to a function, as
   /// SystemTable->ConOut->OutputString does; none otherwise.

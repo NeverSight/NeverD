@@ -14412,6 +14412,15 @@ proofs accept the scalar GOT address besides an address constant, and still
 prove that the register holds it on every path. An object file keeps its
 relocation-authenticated GOT-base model instead.
 
+On 32-bit x86, ARM and MIPS a C record of two words returns through a hidden
+pointer, while the code returns two words in EDX:EAX, r0:r1 or v0:v1, as a Rust
+function returns a fat pointer. LLVM C declares and defines such a routine, and
+calls one through a pointer, as returning the `uint64_t` that occupies the
+pair, whose bytes are the record's in either byte order
+(`pairResultCarrier`, `returnsIntegerRegisterPair`). Native callers and
+callees then agree with the C. A header's, the runtime tables' or the user's
+declaration keeps its own type.
+
 For 32-bit ARM Mach-O, the loader seeds exact Thumb entries from executable
 `N_ARM_THUMB_DEF` symbols, including object address zero, then follows direct
 control-flow edges through the shared reachable-mode analysis. A cross-state

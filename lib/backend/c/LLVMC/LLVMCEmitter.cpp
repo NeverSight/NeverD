@@ -3387,6 +3387,8 @@ LLVMCWriter::sourceFunctionResultType(const llvm::Function &Function) const {
   if (const auto Complex = readLLVMSourceComplexResult(
           Function.getReturnType(), Function.getAttributes()))
     return typeToC(Complex);
+  if (pairResultCarrier(Function))
+    return "uint64_t";
   return sourceScalarType(Function.getReturnType(),
                           Function.hasFnAttribute(LLVMSourceSignedResult));
 }

@@ -14044,6 +14044,13 @@ switches (`test_i386_gotpc_thunk.s`): a get-PC thunk call followed by the GOTPC
 add, with a separate or fused GOTOFF table read. Each must publish one GOT-base
 model and its exact cases. `GetPcThunkSeedsOnlyTheRegisterItLoads` adds the GOT
 to a register the thunk did not load and must publish neither.
+`LLVMCValues.ANamedCalleeOfNoDeclarationTakesItsRegisterPairAsOneInteger` and
+`ADefinitionReturnsItsRegisterPairAsNativeCallersReadIt` emit i386 IR whose
+routine returns two words, as a Rust function returns a fat pointer, and
+require the declaration and the definition to return the `uint64_t` that
+occupies EDX:EAX (`pairResultCarrier`): a record would return through a hidden
+pointer. Each runs natively at -O0 and -O2, the definition called through a
+pointer of the native type.
 
 `LinkedI386GOTTable.*` in `NeverDJumpTableTests` links an i386 shared library
 with ld.lld (`test_pic_switch_i386.s`) and requires the exact cases of GCC's

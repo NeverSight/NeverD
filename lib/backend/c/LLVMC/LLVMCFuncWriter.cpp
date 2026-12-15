@@ -11810,16 +11810,19 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     auto *FuncTy = Fn.getFunctionType();
     const SourcePointerType *ReturnPointer = nullptr;
     std::string RetStr = InferredVoid ? "void" : sourceFunctionResultType(Fn);
+    // Two results in the register pair keep the integer that carries them
+    // (pairResultCarrier), whatever record the debug information names.
+    const bool PairCarrier = !InferredVoid && pairResultCarrier(Fn);
     if (std::string Ty = IndirectReturnTypeStr(); !Ty.empty()) {
       // The function returns the address its hidden parameter gave it,
       // which the code may hold as an integer.
       RetStr = PointerReturnType = std::move(Ty);
       if (static_cast<unsigned>(SretParamIdx) < Fn.arg_size())
         IndirectResultParam = Fn.getArg(SretParamIdx);
-    } else if (!InferredVoid && DefinitionTypes.Result.Type) {
+    } else if (!InferredVoid && !PairCarrier && DefinitionTypes.Result.Type) {
       ReturnPointer = &DefinitionTypes.Result;
       RetStr = PointerReturnType = DefinitionTypes.Result.declaration();
-    } else if (!InferredVoid && DebugFn) {
+    } else if (!InferredVoid && !PairCarrier && DebugFn) {
       if (std::string Name =
               Alias(DebugFn->ReturnType, FuncTy->getReturnType());
           !Name.empty())

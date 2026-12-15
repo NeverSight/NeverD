@@ -11672,6 +11672,107 @@ int main(void) {
 #endif
 }
 
+TEST(LLVMCValues, ANamedCalleeOfNoDeclarationTakesItsRegisterPairAsOneInteger) {
+  // The code reads both result registers of a function of no body here and
+  // no C declaration of its own, as a Rust function returns a fat pointer in
+  // EDX:EAX on i386 (std's catch_unwind::cleanup). A record result would
+  // come back through a hidden pointer, which would take the first
+  // argument's place: the unit declares the routine as returning the 64-bit
+  // integer that occupies the pair, and the call's halves are its words.
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "requires native Linux i386 execution";
+#else
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+declare { i32, i32 } @fat(i32)
+define i32 @both(i32 %a) {
+  %pair = call { i32, i32 } @fat(i32 %a)
+  %low = extractvalue { i32, i32 } %pair, 0
+  %high = extractvalue { i32, i32 } %pair, 1
+  %mixed = mul i32 %high, 31
+  %sum = add i32 %low, %mixed
+  ret i32 %sum
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  Module->setTargetTriple(llvm::Triple("i386-linux-gnu"));
+  Module->setDataLayout("e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-"
+                        "i128:128-f64:32:64-f80:32-n8:16:32-S128");
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X86;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, Options));
+  EXPECT_NE(Source.find("uint64_t fat(uint32_t);"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find(")fat)("), std::string::npos) << Source;
+  Source += R"c(
+unsigned long long fat_definition(unsigned a) __asm__("fat");
+__attribute__((noinline)) unsigned long long fat_definition(unsigned a) {
+  return ((unsigned long long)(a ^ 5u) << 32) | (a + 1u);
+}
+int main(void) { return both(7) != 8u + (7u ^ 5u) * 31u; }
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt, {}, false, /*NativeI386=*/true);
+#endif
+}
+
+TEST(LLVMCValues, ADefinitionReturnsItsRegisterPairAsNativeCallersReadIt) {
+  // The translated body returns two words in EDX:EAX, as native code that
+  // calls it reads them, and its own callers read both halves. A record
+  // result would return through memory: the definition returns the 64-bit
+  // integer that occupies the pair.
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "requires native Linux i386 execution";
+#else
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+define { i32, i32 } @made(i32 %a) {
+  %x = xor i32 %a, 5
+  %y = add i32 %a, 1
+  %p0 = insertvalue { i32, i32 } undef, i32 %y, 0
+  %p1 = insertvalue { i32, i32 } %p0, i32 %x, 1
+  ret { i32, i32 } %p1
+}
+define i32 @twice(i32 %a) {
+  %pair = call { i32, i32 } @made(i32 %a)
+  %low = extractvalue { i32, i32 } %pair, 0
+  %high = extractvalue { i32, i32 } %pair, 1
+  %mixed = mul i32 %high, 31
+  %sum = add i32 %low, %mixed
+  ret i32 %sum
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  Module->setTargetTriple(llvm::Triple("i386-linux-gnu"));
+  Module->setDataLayout("e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-"
+                        "i128:128-f64:32:64-f80:32-n8:16:32-S128");
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X86;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, Options));
+  EXPECT_NE(Source.find("uint64_t made(uint32_t"), std::string::npos) << Source;
+  Source += R"c(
+int main(void) {
+  unsigned long long (*volatile native)(unsigned) =
+      (unsigned long long (*)(unsigned))made;
+  if (native(7) != (((unsigned long long)(7u ^ 5u) << 32) | 8u)) return 1;
+  return twice(7) != 8u + (7u ^ 5u) * 31u ? 2 : 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt, {}, false, /*NativeI386=*/true);
+#endif
+}
+
 TEST(LLVMCValues, UnextendedNarrowArgumentsArriveAsWholeWords) {
   // The code reads only the low byte and the low half of its first two
   // arguments, as code an int was declared to take may: its callers leave the

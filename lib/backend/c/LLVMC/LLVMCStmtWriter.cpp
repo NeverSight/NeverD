@@ -6927,18 +6927,58 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
   AfterCxxThrow = NoReturn;
 }
 
-bool LLVMCWriter::returnsIntegerRegisterPair(const llvm::CallBase &Call) const {
-  if (Opts.TheArch != Arch::ARM && Opts.TheArch != Arch::X86 &&
-      Opts.TheArch != Arch::MIPS32 && Opts.TheArch != Arch::MIPS32EL)
-    return false;
-  if (Call.isInlineAsm() || Call.getCallingConv() != llvm::CallingConv::C ||
-      analystCallHint(Call))
-    return false;
-  const auto *Pair = llvm::dyn_cast<llvm::StructType>(Call.getType());
+namespace {
+/// Whether \p Type, a result of a routine of \p M, is two 32-bit integers
+/// whose record has exactly the eight bytes of the integer of twice the
+/// width, on a target whose pointers are 32 bits wide.
+bool integerRegisterPairType(const llvm::Type *Type, const llvm::Module &M) {
+  const auto *Pair = llvm::dyn_cast<llvm::StructType>(Type);
   if (!Pair || Pair->getNumElements() != 2 ||
       !Pair->getElementType(0)->isIntegerTy(32) ||
       !Pair->getElementType(1)->isIntegerTy(32))
     return false;
+  const auto &Layout = M.getDataLayout();
+  const auto *Shape =
+      Layout.getStructLayout(const_cast<llvm::StructType *>(Pair));
+  return Layout.getPointerSizeInBits() == 32 && Shape->getSizeInBytes() == 8 &&
+         Shape->getElementOffset(1) == 4;
+}
+
+bool returnsPairInRegisters(Arch Target) {
+  return Target == Arch::ARM || Target == Arch::X86 || Target == Arch::MIPS32 ||
+         Target == Arch::MIPS32EL;
+}
+} // namespace
+
+bool LLVMCWriter::pairResultCarrier(const llvm::Function &Fn) const {
+  if (!returnsPairInRegisters(Opts.TheArch) || Opts.PreserveLLVMFunctionTypes ||
+      Fn.isIntrinsic() || Fn.getCallingConv() != llvm::CallingConv::C ||
+      !integerRegisterPairType(Fn.getReturnType(), *Fn.getParent()))
+    return false;
+  // The user declares the routine as the user does, and a header or the
+  // runtime's tables one this unit only calls.
+  if (userDeclaresRoutine(cNameOfGlobal(Fn.getName(), true)))
+    return false;
+  if (!Fn.isDeclaration())
+    return true;
+  const std::string Name = functionIdentifier(Fn);
+  return !libc::headerFor(Name, Opts.Format) &&
+         !libc::libcPrototype(Name, Opts.Format);
+}
+
+bool LLVMCWriter::returnsIntegerRegisterPair(const llvm::CallBase &Call) const {
+  if (!returnsPairInRegisters(Opts.TheArch))
+    return false;
+  if (Call.isInlineAsm() || Call.getCallingConv() != llvm::CallingConv::C ||
+      analystCallHint(Call))
+    return false;
+  if (!integerRegisterPairType(Call.getType(), *Call.getModule()))
+    return false;
+  // A named callee whose two results the unit carries in the integer is
+  // declared or defined as returning it.
+  if (const llvm::Function *Callee = Call.getCalledFunction();
+      Callee && pairResultCarrier(*Callee))
+    return true;
   // An indirect call through our integer cast already has a scalar
   // result. For a named call the declaration must establish that fact:
   // a large-file offset is an off64_t even when LLVM split it into words.
@@ -6951,12 +6991,7 @@ bool LLVMCWriter::returnsIntegerRegisterPair(const llvm::CallBase &Call) const {
         !libc::returnsLargeFileOffset(Library.Name))
       return false;
   }
-  // The record the pair prints as has exactly the integer's eight bytes.
-  const auto &Layout = Call.getModule()->getDataLayout();
-  const auto *Shape =
-      Layout.getStructLayout(const_cast<llvm::StructType *>(Pair));
-  return Layout.getPointerSizeInBits() == 32 && Shape->getSizeInBytes() == 8 &&
-         Shape->getElementOffset(1) == 4;
+  return true;
 }
 
 std::string LLVMCWriter::indirectCalleeType(const llvm::CallBase &Call,
@@ -9989,13 +10024,15 @@ void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
     OS << "return;\n";
     return;
   }
+  const bool PairCarrier = pairResultCarrier(*Ret.getFunction());
   if (ReturnsNoValue && Ret.getReturnValue()) {
     // Preserving a function type does not introduce a demand for the
     // undefined machine return register. Only its unused ABI carrier needs
     // a value; calls and other effects in the discarded chain stay live.
     OS << "return "
-       << valueStr(
-              llvm::Constant::getNullValue(Ret.getFunction()->getReturnType()))
+       << (PairCarrier ? std::string("0")
+                       : valueStr(llvm::Constant::getNullValue(
+                             Ret.getFunction()->getReturnType())))
        << ";\n";
     return;
   }
@@ -10041,6 +10078,9 @@ void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
               FnRetTy, Ret.getFunction()->getAttributes()))
         RetExpr =
             c_detail::sourceComplexFromRecord(typeToCLLVM(FnRetTy), RetExpr);
+      // The integer carries the record's bytes (pairResultCarrier).
+      if (PairCarrier)
+        RetExpr = "__builtin_bit_cast(uint64_t, " + RetExpr + ")";
       OS << "return " << RetExpr << ";\n";
     }
   } else {
