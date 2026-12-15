@@ -8099,12 +8099,18 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         "C++ exception flow has no C form: the call at 0x" +
         llvm::utohexstr(*ItaniumCallOutsideBridge) +
         " that may unwind into a landing pad prints outside its statement");
+  // The printed invokes are ordered by where they sit in memory, so name the
+  // lowest pad: the reason then depends on the input alone.
+  va_t Unlabelled = 0;
   for (const HighStmt *Printed : ItaniumInvokesPrinted)
     if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
-        Landing && !EmittedLabels.count(Landing))
-      throw std::invalid_argument(
-          "C++ exception flow has no C form: the landing pad at 0x" +
-          llvm::utohexstr(Landing) + " prints no label");
+        Landing && !EmittedLabels.count(Landing) &&
+        (!Unlabelled || Landing < Unlabelled))
+      Unlabelled = Landing;
+  if (Unlabelled)
+    throw std::invalid_argument(
+        "C++ exception flow has no C form: the landing pad at 0x" +
+        llvm::utohexstr(Unlabelled) + " prints no label");
   for (va_t Continuation : MsvcContinuationJumps)
     if (!EmittedLabels.count(Continuation))
       throw std::invalid_argument(
