@@ -16,6 +16,7 @@
 #include "../COFFRegisterThunk.h"
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
+#include "../COFFWin32StackReport.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
@@ -1533,6 +1534,45 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
                !userDeclaresCallee(functionIdentifier(F)) &&
                !Opts.Image->functionHasBytePatch(F.Entry);
       };
+      if (Func.Params.size() == 1) {
+        if (auto R = c_stub::Win32StackReport::read(*Opts.Image, Func.Entry)) {
+          const auto Type = typeToC(Func.ReturnType);
+          if (!Plain(Func) || R->End != Func.Entry + Func.OriginalSize ||
+              (Type != "int32_t" && Type != "uint32_t") ||
+              typeToC(Func.Params[0].Type) != Type ||
+              userDeclaresCallee("memset") ||
+              userDeclaresCallee("IsProcessorFeaturePresent") ||
+              userDeclaresCallee("IsDebuggerPresent") ||
+              userDeclaresCallee("SetUnhandledExceptionFilter") ||
+              userDeclaresCallee("UnhandledExceptionFilter"))
+            return false;
+          // A standalone selection can omit the one-store helper, the
+          // only reference to this word. Use the original image storage
+          // contract just as the LLVM writer does. Never shadow a backing.
+          if (DefinedFunctionsByAddress.size() == 1 && ImageBackings.empty() &&
+              ImageObjects.empty()) {
+            const std::string Base = "unk_" + llvm::utohexstr(Opts.Image->Base);
+            OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
+               << " */\n";
+            R->writeOriginal(OS, functionIdentifier(Func), Type, Base,
+                             Opts.Image->Base);
+            return true;
+          }
+          for (const auto &B : ImageBackings) {
+            if (R->ResetWord < B.Base || va_t(R->ResetWord) + 4 > B.End ||
+                B.Header || B.External || B.UsesOriginalAddress)
+              continue;
+            const std::string Storage =
+                (B.Words.empty() ? B.Name : B.Words) + "+" +
+                std::to_string(B.Pad + (R->ResetWord - B.Base));
+            OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
+               << " */\n";
+            R->write(OS, functionIdentifier(Func), Type, Storage);
+            return true;
+          }
+          return false;
+        }
+      }
       if (Func.Params.size() == 2) {
         if (!Plain(Func) || UnitCallTargets.count(functionIdentifier(Func)) ||
             AddressTakenDefinitions.count(&Func) ||

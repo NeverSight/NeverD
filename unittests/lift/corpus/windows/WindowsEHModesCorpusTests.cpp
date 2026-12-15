@@ -730,7 +730,7 @@ TEST(WindowsEHModesCorpus, Win32ContextReportPreservesObservedRegisters) {
     EXPECT_EQ(Text.count("pushfl\\n\\tpushal"), 3u);
     EXPECT_EQ(Text.count("eax[-2] = saved[5]"), 3u);
     EXPECT_EQ(Text.count("eax[-5] = saved[0]"), 3u);
-    EXPECT_EQ(Text.count("calll _IsProcessorFeaturePresent@4"), 3u);
+    EXPECT_EQ(Text.count("calll _IsProcessorFeaturePresent@4"), 4u);
     EXPECT_TRUE(Text.contains("if (frame[3] > 14) --frame[3];"));
     if (LLVMC) {
       // The first store still observes the missing input. Its immediately
@@ -777,6 +777,70 @@ TEST(WindowsEHModesCorpus, Win32ContextReportPreservesObservedRegisters) {
     const StringRef Text(*Source);
     EXPECT_FALSE(Text.contains("neverd_context_sub_401836"));
     EXPECT_TRUE(Text.contains("neverd_context_sub_401906"));
+  }
+}
+
+// A different report saves all six GPRs after clearing the stack-based
+// CONTEXT. The helper's single write is needed even in a selected body.
+TEST(WindowsEHModesCorpus, Win32StackReportPreservesMemsetResult) {
+  const auto Root =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
+  for (bool EBX : {false, true}) {
+    const auto Input =
+        Root / (EBX ? "msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                      "cxx_eh_probe-msvc-x86-native-gs-o0.exe"
+                    : "clang-cl/x86/native/gs/o0/abi-probe/"
+                      "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe");
+    SCOPED_TRACE(Input.string());
+    const StringRef Function = EBX ? "sub_40208B(" : "sub_402342(";
+    const StringRef Local = EBX ? "3: andl $0, _" : "3: movl $0, _";
+    const std::array<StringRef, 1> Select{EBX ? "--func=0x40208b"
+                                              : "--func=0x402342"};
+    for (bool LLVMC : {false, true}) {
+      SCOPED_TRACE(LLVMC);
+      auto Source = decompileToSource(Input, 240, {}, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      auto Alone = decompileToSource(Input, 240, Select, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Alone)) << toString(Alone.takeError());
+      for (StringRef Text : {StringRef(*Source), StringRef(*Alone)}) {
+        EXPECT_TRUE(Text.contains(Local));
+        EXPECT_TRUE(Text.contains("movl %ecx, -0x278(%ebp)"));
+        EXPECT_TRUE(Text.contains("movl %edx, -0x27c(%ebp)"));
+        EXPECT_TRUE(Text.contains("calll _UnhandledExceptionFilter@4"));
+      }
+      EXPECT_TRUE(StringRef(*Alone).contains(Function));
+      EXPECT_TRUE(StringRef(*Alone).contains("extern uint8_t unk_400000[];"));
+      EXPECT_FALSE(StringRef(*Alone).contains("no recovered"));
+    }
+    // Changing the first volatile register store or the imported routine
+    // leaves the source diagnostic in place. Never execute the copies.
+    auto File = MemoryBuffer::getFile(Input.string());
+    ASSERT_TRUE(File);
+    for (bool ChangeImport : {false, true}) {
+      auto Bytes = (*File)->getBuffer().str();
+      const StringRef Needle = ChangeImport
+                                   ? StringRef("memset\0", 7)
+                                   : StringRef("\x89\x8d\x88\xfd\xff\xff", 6);
+      const auto At = StringRef(Bytes).find(Needle);
+      ASSERT_NE(At, StringRef::npos);
+      if (ChangeImport)
+        Bytes[At] = 'X';
+      else
+        Bytes[At + 2] = static_cast<char>(0x8c);
+      SmallString<128> Path;
+      int FD;
+      ASSERT_FALSE(
+          sys::fs::createTemporaryFile("neverd-stack-report", "exe", FD, Path));
+      FileRemover Remove(Path);
+      raw_fd_ostream OS(FD, true);
+      OS << Bytes;
+      OS.close();
+      ASSERT_FALSE(OS.has_error());
+      auto Source = decompileToSource(Path.str().str(), 240, Select, true);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      EXPECT_FALSE(StringRef(*Source).contains(Local));
+      EXPECT_TRUE(StringRef(*Source).contains("no recovered"));
+    }
   }
 }
 

@@ -3,6 +3,34 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 reports with local CONTEXT storage (2026-12-14)
+
+The two stack layouts in the CRT report preserve ESI (36 functions) or
+EBX (24). Both save the register state just after memset. Require both
+memset calls to use one verified import thunk, both reset calls to use
+one verified helper and all four system calls to match. Keep the reset
+instruction in the assembly body so it cannot clobber a volatile register.
+An isolated selection without a local backing names the same original
+image storage as LLVM C. Reject an absent or ambiguous storage binding.
+
+Compared with 92a24683b1, 240 of 1,536 outputs changed. Exactly one
+function changed per file. Each mode lost 120 diagnostics, leaving
+835 in optimized output (27 direct, 530 branch, 42 exception, 232
+after another stop, four without an SSA edge). All 406 conditional
+and 48 independent ARM32 guards remain. The two C writers passed 148
+negative inputs. At two compilation levels the 240 whole-file bodies
+and 120 selected bodies matched the machine code in 10,080 controlled
+comparisons, including the two exits, saved context, global writes,
+stack, call arguments and returned registers. These checks emulate the
+import boundaries.
+
+[Windows run 49485641254](https://github.com/gmh5225/test_mac_intel/actions/runs/49485641254)
+rechecked the 12 Win32 EH3 and EH4 programs with the new declarations.
+All 24 comparisons matched, including the original five skips per run.
+The 90-test driver does not execute the CRT failure report. Its C++
+dependencies are still built from the original sources. The local
+31-group run passed 12,056 tests and skipped 62, plus 36 i386 passes.
+
 ## Win64 literal print arguments (2026-12-14)
 
 Two clang-cl nested exception programs forward register homes to UCRT

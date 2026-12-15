@@ -17,6 +17,7 @@
 #include "../COFFSEHTransfer.h"
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
+#include "../COFFWin32StackReport.h"
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
@@ -10585,6 +10586,20 @@ bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {
       llvm::consumeError(A.takeError());
     return std::nullopt;
   };
+  if (Fn.arg_size() == 1 && Opts.PrecallMemory == Win64PrecallMemory::None) {
+    if (auto R = c_stub::Win32StackReport::read(*Img, Entry)) {
+      if (!Plain(Fn) || userDeclaresRoutine("memset") ||
+          userDeclaresRoutine("IsProcessorFeaturePresent") ||
+          userDeclaresRoutine("IsDebuggerPresent") ||
+          userDeclaresRoutine("SetUnhandledExceptionFilter") ||
+          userDeclaresRoutine("UnhandledExceptionFilter"))
+        return false;
+      DefinitionDeclarations[&Fn] =
+          R->writeOriginal(OS.stream(), functionIdentifier(Fn), "uint32_t",
+                           namedImageObject(Img->Base), Img->Base);
+      return true;
+    }
+  }
   if (Fn.arg_size() == 2 && Fn.use_empty() && Plain(Fn) &&
       Opts.PrecallMemory == Win64PrecallMemory::None) {
     const auto Frame = c_stub::Win32RegistrationPrologue::read(*Img, Entry);
