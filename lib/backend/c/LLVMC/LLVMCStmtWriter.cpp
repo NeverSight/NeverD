@@ -1774,7 +1774,8 @@ void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
   noteLabelPlace(Inst.getParent());
   if (LastObservedStore && !llvm::isa<llvm::CallBase>(Inst)) {
     const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
-    if (!Load || !isImportCalleeOnlyLoad(Load))
+    if ((!Load || !isImportCalleeOnlyLoad(Load)) &&
+        !llvm::isa<llvm::IntToPtrInst, llvm::PtrToIntInst>(Inst))
       LastObservedStore = nullptr;
   }
   llvm::SaveAndRestore<const llvm::Instruction *> Context(EmittingInstruction,
@@ -2153,6 +2154,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         Ordering = "__ATOMIC_SEQ_CST";
       OS << "__atomic_load(" << Pointer << ", &" << getName(Load) << ", "
          << Ordering << ");\n";
+    } else if (RegistrationReads.contains(Load)) {
+      OS << getName(Load) << " = __neverd_seh_load32(" << Pointer << ");\n";
     } else {
       OS << getName(Load) << " = *(" << Pointer << ");\n";
     }
@@ -7563,6 +7566,9 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     HasCIntrinsics = true;
   }
 
+  if (RegistrationCaptures.contains(&Call))
+    CalleeName =
+        Call.arg_size() == 5 ? "__neverd_eh4_setjmp" : "__neverd_eh3_setjmp";
   std::string Expr = CalleeName + "(";
   const bool TypeGeneric =
       llvm::StringRef(CalleeName).starts_with("__builtin_elementwise_");

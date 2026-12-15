@@ -1170,7 +1170,30 @@ private:
         Local = throughBlock(*Pred->second, Pred->second->Ops.size(), Reg, {});
     if (auto Known = throughBlock(Site, Before, Reg, std::move(Local)))
       return *Known;
+    // Only predecessors of the query can affect its meet. A transfer
+    // that maps top to a concrete set overwrites the incoming register
+    // on every path, so no edge into that block can affect this query.
+    // Retain the top value for an unseeded cycle, as in the full solve.
     std::map<int, HeldWords> Out;
+    std::vector<int> Pending(Site.Preds.begin(), Site.Preds.end());
+    std::vector<const LowBlock *> Dependent;
+    while (!Pending.empty()) {
+      const int Id = Pending.back();
+      Pending.pop_back();
+      const auto It = ById.find(Id);
+      if (It == ById.end() || Out.count(Id))
+        continue;
+      const LowBlock &Block = *It->second;
+      HeldWords In;
+      if (Block.Preds.empty())
+        In.emplace();
+      auto &Known = Out[Id];
+      Known = throughBlock(Block, Block.Ops.size(), Reg, std::move(In));
+      if (!Known) {
+        Dependent.push_back(&Block);
+        Pending.insert(Pending.end(), Block.Preds.begin(), Block.Preds.end());
+      }
+    }
     auto InOf = [&](const LowBlock &Block) -> HeldWords {
       if (Block.Preds.empty())
         return std::set<int64_t>{};
@@ -1188,10 +1211,13 @@ private:
     };
     for (bool Changed = true; Changed;) {
       Changed = false;
-      for (const LowBlock &Block : Func.Blocks) {
+      for (const LowBlock *Block : llvm::reverse(Dependent)) {
+        HeldWords In = InOf(*Block);
+        if (!In)
+          continue;
         HeldWords Next =
-            throughBlock(Block, Block.Ops.size(), Reg, InOf(Block));
-        HeldWords &Known = Out[Block.Id];
+            throughBlock(*Block, Block->Ops.size(), Reg, std::move(In));
+        HeldWords &Known = Out.at(Block->Id);
         if (Next != Known) {
           Known = std::move(Next);
           Changed = true;

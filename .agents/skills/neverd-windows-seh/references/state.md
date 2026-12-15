@@ -3,6 +3,43 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Nested Win32 cleanup and filter frames (2026-12-14)
+
+The six candidate EH3 chains in xcpt4 now run the cleanup inside its
+enclosing cleanup. Each invocation owns the normal-completion flags.
+Keep the physical EBP in the original jump buffer. On Clang i386, pass
+a private copy with the compiler's frame base to the CRT unwind callback
+and use the compiler's active registration level. Check EH3 and EH4
+separately. A C++ jump retains its own callback. Preserve the registers
+across mixed filter and cleanup bodies and give a faulting indirect
+read its own call edge in the affected functions.
+
+[Windows run 49477216688](https://github.com/gmh5225/test_mac_intel/actions/runs/49477216688)
+matched all 90 lines for each of six EH3 and six EH4 inputs at both
+Clang optimization levels. This checks all three C suites with the
+original C++ dependencies for Test82 and Test90 and an output harness.
+Tests 29, 58, 61, 87 and 89 also skipped in the originals. The twelve
+optimized LLVM C input files match the tested files byte for byte.
+These results cover neither independent MSVC recompilation nor PE patching.
+
+Keep the captured parent frame intact. Remove private writes only from
+the outlined filter clone after checking its machine sequence, stores
+and call argument. Twelve filters matched the original instructions for
+eight inputs and two optimization levels at controlled helper boundaries.
+Eight repeated guards after a same-width pointer round trip passed 320
+checks including missing inputs. All 48 separate ARM32 guards match
+across 88 individual outputs. All 67 earlier transfer functions pass IR
+verification and object generation at both optimization levels.
+
+Of 1,536 outputs across 384 images, 80 optimized and 56 unoptimized
+LLVM C files changed. Optimized diagnostics fell from 1,017 to 973
+(18 nested cleanup, 18 filter, 8 guard). Raw diagnostics fell by 80.
+Of the remaining sites, 29 stop from the local entry, 658 depend on
+branches, 42 require dispatch, 240 follow another stop and four have
+no recovered SSA edge. Do not infer whole-process reachability from
+these counts. Of 406 remaining guards, 94 fold under normal-return ABI
+assumptions. Inverting the initialization result restores those paths.
+
 ## Win32 context reports and caller-owned registration frames (2026-12-14)
 
 Both C writers now recognize the complete instruction sequences for

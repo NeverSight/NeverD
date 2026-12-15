@@ -1123,6 +1123,10 @@ public:
   // Shared SEH handlers can resume a loop across several protected ranges.
   // Preserve their individual block scopes and explicit CFG edges.
   bool ExplicitSEHBlockScopes = false;
+  /// Protected memory reads that need their own Win32 unwind edge.
+  llvm::SmallPtrSet<const llvm::LoadInst *, 8> RegistrationReads;
+  /// Original Win32 CRT captures used by a nested source cleanup.
+  llvm::SmallPtrSet<const llvm::CallBase *, 8> RegistrationCaptures;
 
   int NextVar = 0;
   std::map<const llvm::Value *, std::string> ValNames;

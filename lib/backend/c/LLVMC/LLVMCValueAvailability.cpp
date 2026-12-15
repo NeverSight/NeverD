@@ -294,6 +294,25 @@ bool LLVMCWriter::deferredValueAvailable(const llvm::Value *Value) {
   if (LastObservedStore && LastObservedStore->getValueOperand() == Value &&
       LastObservedStore->getParent() == EmittingInstruction->getParent()) {
     const auto *Next = LastObservedStore->getNextNode();
+    // Image-address projection can interpose an integer-to-pointer
+    // round trip. The printer renders the guard at the first cast. No
+    // other use or intervening instruction may share the cached text.
+    if (const auto *Pointer = llvm::dyn_cast_or_null<llvm::IntToPtrInst>(Next);
+        Pointer && Pointer == EmittingInstruction && Pointer->hasOneUse() &&
+        Pointer->getOperand(0) == Value && !Pointer->getAddressSpace() &&
+        Value->getType()->isIntegerTy(
+            Pointer->getDataLayout().getPointerSizeInBits())) {
+      const auto *Integer =
+          llvm::dyn_cast_or_null<llvm::PtrToIntInst>(Pointer->getNextNode());
+      if (Integer && Integer->hasOneUse() &&
+          Integer->getOperand(0) == Pointer &&
+          Integer->getType() == Value->getType()) {
+        const auto *Call =
+            llvm::dyn_cast_or_null<llvm::CallBase>(Integer->getNextNode());
+        if (Call && Call->arg_size() == 1 && Call->getArgOperand(0) == Integer)
+          return true;
+      }
+    }
     if (const auto *Load = llvm::dyn_cast_or_null<llvm::LoadInst>(Next);
         Load && isImportCalleeOnlyLoad(Load))
       Next = Next->getNextNode();

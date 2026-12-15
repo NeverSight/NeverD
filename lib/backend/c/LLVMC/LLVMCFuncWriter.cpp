@@ -62,6 +62,7 @@
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
+#include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
@@ -90,7 +91,9 @@
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/Metadata.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/KnownBits.h"
@@ -3532,6 +3535,8 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
                                 Escape.Operand);
     auto Bounded = [&](const LLVMCAnalysisState::FrameAddressEscape &Escape,
                        int64_t Offset) {
+      if (llvm::isa<llvm::CatchPadInst>(Escape.User))
+        return false;
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Escape.User)) {
         // A debug local at the frame address does not bound the slots
         // accessed by the Microsoft C++ runtime and its funclets.
@@ -10351,6 +10356,26 @@ bool isIdentifierName(llvm::StringRef Name) {
          llvm::all_of(Name, [](unsigned char C) { return isCIdentChar(C); });
 }
 
+// Both callers supply sorted disjoint half-open line ranges. Compact
+// forwards after the last textual query, reusing the function's buffer.
+template <class Ranges>
+void eraseRenderedLines(std::string &Text, const Ranges &Drops) {
+  size_t Read = 0, Write = 0;
+  auto KeepUntil = [&](size_t End) {
+    const size_t Bytes = End - Read;
+    if (Bytes && Read != Write)
+      std::char_traits<char>::move(Text.data() + Write, Text.data() + Read,
+                                   Bytes);
+    Write += Bytes;
+  };
+  for (const auto &[Begin, End] : Drops) {
+    KeepUntil(Begin);
+    Read = End;
+  }
+  KeepUntil(Text.size());
+  Text.resize(Write);
+}
+
 // Index only queried names, once per immutable rendering. Keep exact token
 // and declaration rules, including mentions in comments and string literals.
 class RenderedNameUses {
@@ -10421,17 +10446,8 @@ public:
   }
 
   std::string withoutDeclarations(std::string Original) const {
-    if (DroppedLines.empty())
-      return Original;
-    std::string Out;
-    Out.reserve(Original.size());
-    size_t Start = 0;
-    for (const auto &[Begin, End] : DroppedLines) {
-      Out.append(Original, Start, Begin - Start);
-      Start = End;
-    }
-    Out.append(Original, Start, std::string::npos);
-    return Out;
+    eraseRenderedLines(Original, DroppedLines);
+    return Original;
   }
 };
 
@@ -10498,19 +10514,11 @@ dropUnreferencedFallthroughEHLabels(std::string Text,
     if (Entry.getValue().Count == 1 &&
         Entry.getValue().Definition != std::string::npos)
       Drops.emplace_back(Entry.getValue().Definition,
-                         Entry.getKey().size() + 2);
-  if (Drops.empty())
-    return Text;
+                         Entry.getValue().Definition + Entry.getKey().size() +
+                             2);
   std::sort(Drops.begin(), Drops.end());
-  std::string Out;
-  Out.reserve(Text.size());
-  size_t Last = 0;
-  for (const auto &[At, Length] : Drops) {
-    Out.append(Text, Last, At - Last);
-    Last = At + Length;
-  }
-  Out.append(Text, Last, std::string::npos);
-  return Out;
+  eraseRenderedLines(Text, Drops);
+  return Text;
 }
 
 } // namespace
@@ -10987,6 +10995,9 @@ struct SEHBlockClause {
   const llvm::BasicBlock *Handler = nullptr;
   const llvm::CleanupPadInst *Cleanup = nullptr;
   llvm::SmallVector<const llvm::BasicBlock *, 4> CleanupBody;
+  // A closed inner try consists of one block between the two markers.
+  // It belongs to the funclet, never to the parent's normal CFG.
+  const llvm::InvokeInst *NestedBegin = nullptr;
   bool LinearCleanup = true;
   const llvm::BasicBlock *Unwind = nullptr;
   /// The block a `__finally`'s handler resumes this function at by its local
@@ -11000,6 +11011,65 @@ struct SEHBlockClause {
   /// Unwind is the scope its range begins in.
   bool UnwindFromRange = false;
 };
+
+// Do not substitute a C++ unwind, a user callback, or a thunk with the
+// same spelling but a different import. The original frame and the CRT
+// argument list must agree independently on the registration protocol.
+bool isRegistrationCapture(const llvm::CallBase &Call, const BinaryImage &Image,
+                           bool EH4) {
+  const auto *Target = Call.getCalledFunction();
+  if (!Target || !Target->isDeclaration() || Target->getName() != "_setjmp3" ||
+      !Call.getType()->isIntegerTy(32) || Call.arg_size() != (EH4 ? 5u : 4u) ||
+      !Call.getArgOperand(0)->getType()->isPointerTy() ||
+      !Call.getArgOperand(3)->getType()->isIntegerTy(32))
+    return false;
+  const auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(1));
+  const auto *Callback =
+      llvm::dyn_cast<llvm::ConstantExpr>(Call.getArgOperand(2));
+  if (!Count || !Count->getType()->isIntegerTy(32) ||
+      !Count->equalsInt(Call.arg_size() - 2) || !Callback ||
+      !Callback->getType()->isIntegerTy(32) ||
+      Callback->getOpcode() != llvm::Instruction::PtrToInt)
+    return false;
+  if (EH4) {
+    const auto *Cookie =
+        llvm::dyn_cast<llvm::ConstantExpr>(Call.getArgOperand(4));
+    if (!Cookie || !Cookie->getType()->isIntegerTy(32) ||
+        Cookie->getOpcode() != llvm::Instruction::PtrToInt)
+      return false;
+  }
+  const auto *Thunk = llvm::dyn_cast<llvm::Function>(Callback->getOperand(0));
+  if (!Thunk)
+    return false;
+  auto VA = rewrite_source::getOriginalVA(*Thunk);
+  if (!VA) {
+    llvm::consumeError(VA.takeError());
+    return false;
+  }
+  // Import thunks can be references only. The source clone keeps the
+  // address in their canonical sub_<hex> name, without a definition.
+  uint64_t Address = VA->value_or(0);
+  if (!Address) {
+    auto Hex = Thunk->getName();
+    if (!Thunk->isDeclaration() || !Hex.consume_front(kAutoFuncPrefix) ||
+        Hex.empty() || Hex.getAsInteger(16, Address))
+      return false;
+  }
+  constexpr unsigned ThunkBytes = 6;
+  if (Address < Image.Base || Address > UINT32_MAX - ThunkBytes ||
+      !Image.isCodeRange(Address, ThunkBytes) ||
+      Image.functionHasBytePatch(Address))
+    return false;
+  const auto *Bytes = Image.readVA(Address, ThunkBytes);
+  if (!Bytes || Bytes[0] != 0xff || Bytes[1] != 0x25)
+    return false;
+  const auto Slot = llvm::support::endian::read32le(Bytes + 2);
+  const auto *Import = Image.findImportAt(Slot);
+  const auto Expected = EH4 ? x86_registration::SEH4JumpUnwindName
+                            : x86_registration::SEHJumpUnwindName;
+  return Import && Import->IATAddr == Slot && Import->Name == Expected &&
+         llvm::StringRef(Import->Module).equals_insensitive("vcruntime140.dll");
+}
 
 struct SEHBlockScopes {
   using Scope = std::vector<const llvm::BasicBlock *>;
@@ -11044,8 +11114,12 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
     }
     for (const auto &Inst : BB)
       if (const auto *Pad = llvm::dyn_cast<llvm::CleanupPadInst>(&Inst)) {
-        if (!isEHTokenNone(Pad->getParentPad()))
-          return std::nullopt;
+        if (!isEHTokenNone(Pad->getParentPad())) {
+          auto *Outer =
+              llvm::dyn_cast<llvm::CleanupPadInst>(Pad->getParentPad());
+          if (!Outer || !isEHTokenNone(Outer->getParentPad()))
+            return std::nullopt;
+        }
         Plan.Clauses[&BB].Cleanup = Pad;
       }
     if (const auto *Invoke =
@@ -11185,6 +11259,27 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
         if (llvmcHandlerResumeTarget(Unwind))
           Unwind = llvm::cast<llvm::CatchSwitchInst>(Unwind->getTerminator())
                        ->getUnwindDest();
+        auto Inner = Plan.Clauses.find(Unwind);
+        if (Inner != Plan.Clauses.end() && Inner->second.Cleanup &&
+            Inner->second.Cleanup->getParentPad() == Clause.Cleanup) {
+          const auto *Try = Invoke->getNormalDest();
+          const auto *End =
+              llvm::dyn_cast<llvm::InvokeInst>(Try->getTerminator());
+          if (Clause.NestedBegin || !Invoke->getCalledFunction() ||
+              Invoke->getCalledFunction()->getIntrinsicID() !=
+                  llvm::Intrinsic::seh_try_begin ||
+              Try->isEHPad() || Try->getSinglePredecessor() != BB ||
+              !Try->phis().empty() || !End || !End->getCalledFunction() ||
+              End->getCalledFunction()->getIntrinsicID() !=
+                  llvm::Intrinsic::seh_try_end ||
+              End->getUnwindDest() != Unwind ||
+              Markers[Unwind] != std::pair(1u, 1u) || !Seen.insert(Try).second)
+            return std::nullopt;
+          Clause.NestedBegin = Invoke;
+          Clause.LinearCleanup = false;
+          Work.push_back(End->getNormalDest());
+          continue;
+        }
         if (!SetUnwind(Unwind))
           return std::nullopt;
         Work.push_back(Invoke->getNormalDest());
@@ -11218,6 +11313,17 @@ std::optional<SEHBlockScopes> planSEHBlockScopes(const llvm::Function &Fn) {
     }
     if (!Clause.Exits.empty())
       Clause.LinearCleanup = false;
+  }
+  for (const auto &[Entry, Clause] : Plan.Clauses) {
+    if (!Clause.Cleanup || isEHTokenNone(Clause.Cleanup->getParentPad()))
+      continue;
+    auto *Outer =
+        llvm::cast<llvm::CleanupPadInst>(Clause.Cleanup->getParentPad());
+    const auto &Owner = Plan.Clauses.at(Outer->getParent());
+    if (!Owner.NestedBegin || Owner.NestedBegin->getUnwindDest() != Entry ||
+        !Clause.Exits.empty() || Clause.ResumeTo || Clause.UnwindFromRange ||
+        Clause.Unwind != Owner.Unwind)
+      return std::nullopt;
   }
   std::map<const llvm::BasicBlock *, SEHBlockScopes::Scope> Chains;
   // A clause whose funclet names no scope it unwinds to takes the scope its
@@ -11408,8 +11514,61 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     }
   }
   const auto BlockScopes = planSEHBlockScopes(Fn);
+  const bool HasNestedCleanup =
+      BlockScopes && llvm::any_of(BlockScopes->Clauses, [](const auto &E) {
+        return E.second.NestedBegin != nullptr;
+      });
   ExplicitSEHBlockScopes = BlockScopes.has_value();
   setupFunction(Fn);
+  RegistrationReads.clear();
+  const bool Win32HandlerCleanup =
+      EmitFunctionWrapper && BlockScopes && !HasNestedCleanup && Img &&
+      Opts.TheArch == Arch::X86 && Img->Format == BinaryFormat::COFF &&
+      Img->Bits == Bitness::Bits32 &&
+      llvm::any_of(BlockScopes->Clauses,
+                   [](const auto &Entry) {
+                     const auto *Pad = Entry.second.Pad;
+                     return Pad && Pad->arg_size() == 1 &&
+                            llvm::isa<llvm::ConstantPointerNull>(
+                                Pad->getArgOperand(0));
+                   }) &&
+      llvm::any_of(BlockScopes->Clauses, [](const auto &Entry) {
+        return Entry.second.Cleanup != nullptr;
+      });
+  if (Win32HandlerCleanup)
+    for (const auto &[BB, Chain] : BlockScopes->Protected) {
+      if (Chain.empty())
+        continue;
+      for (const auto &Inst : *BB)
+        if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
+            Load && Load->isVolatile() && !Load->isAtomic() &&
+            !Load->getPointerAddressSpace() &&
+            Load->getType()->isIntegerTy(32) &&
+            llvm::isa<llvm::IntToPtrInst>(Load->getPointerOperand())) {
+          // A fixed stack slot is local storage, not the indirect access
+          // through the pointer that it holds.
+          auto Base = peelPointerOffset(Load->getPointerOperand());
+          if (!Base || !llvm::isa<llvm::AllocaInst>(Base->first))
+            RegistrationReads.insert(Load);
+        }
+    }
+  RegistrationCaptures.clear();
+  if (Img && Opts.TheArch == Arch::X86 && Img->Format == BinaryFormat::COFF &&
+      Img->Bits == Bitness::Bits32 && HasNestedCleanup) {
+    const auto *Payload = Fn.getMetadata(windows_eh_md::FunctionAttachment);
+    if (!Payload)
+      Payload = Fn.getMetadata(windows_eh_md::NativeAttachment);
+    if (Payload) {
+      const auto Name =
+          ehAnnotationString(*Payload, windows_eh_md::PersonalityName);
+      if (Name == "_except_handler3" || Name == "_except_handler4")
+        for (const auto &Inst : llvm::instructions(Fn))
+          if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+              Call &&
+              isRegistrationCapture(*Call, *Img, Name == "_except_handler4"))
+            RegistrationCaptures.insert(Call);
+    }
+  }
   CallDeclNames.clear();
   std::string Buffered;
   llvm::raw_string_ostream BufOS(Buffered);
@@ -11613,6 +11772,18 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   };
 
   if (EmitFunctionWrapper) {
+    if (!RegistrationReads.empty())
+      OS << c_stub::ClangRegistrationRead;
+    if (!RegistrationCaptures.empty())
+      OS << c_stub::ClangRegistrationCapture;
+    // A nested cleanup with a saved frame base and an in-place x87 wait
+    // has the same Win32 register constraint as a transfer out of a finally.
+    if (Opts.TheArch == Arch::X86 && HasNestedCleanup &&
+        llvm::any_of(llvm::instructions(Fn), [](const auto &I) {
+          const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);
+          return Call && Call->getIntrinsicID() == llvm::Intrinsic::x86_fwait;
+        }))
+      OS << c_stub::ClangWinEH << "__attribute__((optnone))\n#endif\n";
     if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
       InferredVoid = false;
       std::string Preamble;
@@ -11869,6 +12040,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   const size_t DeclInsertPos = Buffered.size();
   emitFunctionDecls(Fn);
   writeLabelTables(Fn);
+  // A Win32 exception continuation can resume with different nonvolatile
+  // registers. A leaf with no aligned frame would otherwise return the
+  // dispatcher's ESI to a caller that still holds its frame base there.
+  if (Win32HandlerCleanup && !FrameRecord && Analysis.RawFrameAllocas.empty() &&
+      Analysis.RawFrameLocations.empty())
+    OS << c_stub::ClangWinEH
+       << "    __asm__ volatile (\"\" ::: \"esi\", \"edi\", "
+          "\"ebx\");\n#endif\n";
   {
     llvm::SmallPtrSet<const llvm::AllocaInst *, 8> Seen;
     for (const llvm::BasicBlock &BB : Fn) {
@@ -12690,6 +12869,23 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       emitIndent(1);
       OS << "volatile unsigned char " << NormalExit << ";\n";
     }
+    // Clang outlines a nested finally against the original function's
+    // frame. A flag local to the outer finally would be stored relative to
+    // that funclet but read relative to a different frame on unwind.
+    std::map<const llvm::BasicBlock *, std::string> InnerNormals;
+    if (HasNestedCleanup) {
+      for (const auto &BB : Fn) {
+        if (!BB.isEHPad())
+          continue;
+        const auto It = BlockScopes->Clauses.find(&BB);
+        if (It == BlockScopes->Clauses.end() || !It->second.NestedBegin)
+          continue;
+        const auto Name = freshVar("seh_inner_normal");
+        InnerNormals.emplace(&BB, Name);
+        emitIndent(1);
+        OS << "volatile unsigned char " << Name << ";\n";
+      }
+    }
     // Every edge assigns its own PHIs. None is a lexical fallthrough or a
     // globally known immediate, including bridges with no other statements.
     for (const auto &[BB, Protected] : BlockScopes->Protected) {
@@ -12781,9 +12977,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Clause.Exits.front();
       return nullptr;
     };
-    auto WriteClause = [&](const llvm::BasicBlock *Entry, int Level,
-                           const llvm::BasicBlock *Landing, bool Leaves,
-                           ExitJumpFn ExitJump) {
+    auto WriteClause = [&](auto &&Self, const llvm::BasicBlock *Entry,
+                           int Level, const llvm::BasicBlock *Landing,
+                           bool Leaves, ExitJumpFn ExitJump,
+                           const std::string &Completed) -> void {
       const int Indent = Level;
       const auto &Clause = BlockScopes->Clauses.at(Entry);
       KnownImmediates.clear();
@@ -12794,7 +12991,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (Clause.Cleanup) {
         OS << "} __finally {\n";
         emitIndent(Indent + 1);
-        OS << "if (!" << NormalExit << ") {\n";
+        OS << "if (!" << Completed << ") {\n";
         if (!Clause.LinearCleanup) {
           // C labels have function scope, even inside distinct finally
           // clauses. Every copy needs its own names and explicit PHI edges.
@@ -12844,7 +13041,26 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                 writeInstruction(const_cast<llvm::Instruction &>(Inst),
                                  Indent + 2);
             const auto *Term = Body->getTerminator();
-            if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term)) {
+            if (Term == Clause.NestedBegin) {
+              const auto *Try = Clause.NestedBegin->getNormalDest();
+              const auto *End =
+                  llvm::cast<llvm::InvokeInst>(Try->getTerminator());
+              const auto &Normal = InnerNormals.at(Entry);
+              emitIndent(Indent + 2);
+              OS << Normal << " = 0;\n";
+              emitIndent(Indent + 2);
+              OS << "__try {\n";
+              for (const auto &Inst : *Try)
+                if (!Inst.isTerminator() && !llvm::isa<llvm::AllocaInst>(Inst))
+                  writeInstruction(const_cast<llvm::Instruction &>(Inst),
+                                   Indent + 3);
+              emitIndent(Indent + 3);
+              OS << Normal << " = 1;\n";
+              Self(Self, End->getUnwindDest(), Indent + 2, nullptr, false,
+                   ExitJump, Normal);
+              CleanupEdge(Try, End->getNormalDest(), Indent + 2);
+            } else if (const auto *Invoke =
+                           llvm::dyn_cast<llvm::InvokeInst>(Term)) {
               writeInvokedCall(*const_cast<llvm::InvokeInst *>(Invoke),
                                Indent + 2);
               if (!AfterCxxThrow)
@@ -13255,9 +13471,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           return std::make_pair(blockLabel(Lands),
                                 LeavesFinally(Place, Level - 1, Lands));
         };
-        WriteClause(Entry, static_cast<int>(Level), Landing,
+        WriteClause(WriteClause, Entry, static_cast<int>(Level), Landing,
                     Landing && LeavesFinally(Place, Level - 1, Landing),
-                    ExitJump);
+                    ExitJump, NormalExit);
       }
     }
   } else if (WroteScalarRegions) {
@@ -13559,16 +13775,39 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   if (WroteScalarRegions)
     while (DeclInsertPos < Final.size() && Final[DeclInsertPos] == '\n')
       Final.erase(DeclInsertPos, 1);
-  for (const auto &[_, Target] : EHInvokeNormalGotos) {
-    const std::string Name = blockLabel(Target);
-    for (const auto &[Block, OtherName] : BlockLabels)
-      if (Block != Target && OtherName == Name)
+  if (!EHInvokeNormalGotos.empty()) {
+    // Multiple invokes may share one normal destination. Check each
+    // emitted label once, without rescanning the whole body per edge.
+    struct Destination {
+      const llvm::BasicBlock *Block;
+      bool Defined = false;
+    };
+    llvm::StringMap<Destination> Targets;
+    for (const auto &[_, Target] : EHInvokeNormalGotos)
+      Targets.try_emplace(blockLabel(Target), Destination{Target});
+    for (const auto &[Block, Name] : BlockLabels)
+      if (auto It = Targets.find(Name);
+          It != Targets.end() && It->second.Block != Block)
         throw std::runtime_error(
             "LLVMC EH invoke normal target label is ambiguous");
-    const std::string Label = "\n" + Name + ":\n";
-    const size_t First = Final.find(Label);
-    if (First == std::string::npos ||
-        Final.find(Label, First + Label.size()) != std::string::npos)
+    const llvm::StringRef Text(Final);
+    size_t Previous = Text.find('\n');
+    while (Previous != Text.npos) {
+      const size_t End = Text.find('\n', Previous + 1);
+      if (End == Text.npos)
+        break;
+      if (End > Previous + 1 && Text[End - 1] == ':') {
+        auto It = Targets.find(Text.slice(Previous + 1, End - 1));
+        if (It != Targets.end()) {
+          if (It->second.Defined)
+            throw std::runtime_error(
+                "LLVMC EH invoke normal target has no unique emitted label");
+          It->second.Defined = true;
+        }
+      }
+      Previous = End;
+    }
+    if (llvm::any_of(Targets, [](const auto &E) { return !E.second.Defined; }))
       throw std::runtime_error(
           "LLVMC EH invoke normal target has no unique emitted label");
   }
