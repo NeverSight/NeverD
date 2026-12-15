@@ -4067,10 +4067,12 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   ASSERT_TRUE(View);
   EXPECT_TRUE(View->Complete);
   const auto *Read = View->Pages.Output.Functions.data();
-  const auto Index = View->ByEntry.find(Entry);
-  ASSERT_NE(Index, View->ByEntry.end());
-  ASSERT_LT(Index->second, View->Pages.Maps.size());
-  EXPECT_FALSE(View->Pages.Maps[Index->second].Positions.empty());
+  EXPECT_TRUE(View->ByEntry.empty());
+  EXPECT_TRUE(View->LineStarts.empty());
+  ASSERT_FALSE(View->Pages.Output.Functions.empty());
+  EXPECT_EQ(Read->Entry, Entry);
+  ASSERT_FALSE(View->Pages.Maps.empty());
+  EXPECT_FALSE(View->Pages.Maps.front().Positions.empty());
   // The bounded page, which needs the whole read without it
   // (BoundedFastMissLeavesTheWholeImageReadAvailable), is paged from what
   // was read, as the whole read's page is.
@@ -4083,6 +4085,7 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   EXPECT_NE(Page.find("return 7;"), std::string::npos) << Page;
   EXPECT_EQ(Page,
             takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
+  EXPECT_EQ(View->LineStarts.size(), 1u);
   // Asked again, the view answers as it is, not read a second time.
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
@@ -4093,6 +4096,7 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_TRUE(neverd::sdk::toSession(Session)->FastView);
   EXPECT_TRUE(neverd::sdk::toSession(Session)->FastView->Complete);
+  EXPECT_TRUE(neverd::sdk::toSession(Session)->FastView->LineStarts.empty());
   EXPECT_NE(
       takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 8))
           .find("renamed_entry"),
@@ -4129,6 +4133,7 @@ TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   EXPECT_FALSE(View.Complete);
   EXPECT_EQ(View.ByEntry.size(), Capacity);
   EXPECT_FALSE(View.ByEntry.count(First));
+  EXPECT_EQ(View.LineStarts.size(), Capacity);
   EXPECT_EQ(page(First), FirstPage);
 }
 

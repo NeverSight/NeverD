@@ -154,11 +154,7 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
   }
   View.Pages = std::move(Pages);
   View.ByEntry.clear();
-  View.ByEntry.reserve(View.Pages.Output.Functions.size());
   View.LineStarts.clear();
-  for (size_t I = 0; I < View.Pages.Output.Functions.size(); ++I)
-    View.ByEntry.try_emplace(View.Pages.Output.Functions[I].Entry, I);
-  View.LineStarts.resize(View.Pages.Output.Functions.size());
   View.Complete = true;
   return true;
 }
@@ -347,11 +343,10 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
           View.ByEntry.erase(Pages[I].Entry);
           View.ByEntry.try_emplace(Entry, I);
           Pages[I] = std::move(**Single);
-          View.LineStarts[I].clear();
+          View.LineStarts.erase(I);
         } else {
           View.ByEntry.try_emplace(Entry, Pages.size());
           Pages.push_back(std::move(**Single));
-          View.LineStarts.emplace_back();
         }
       }
     }
@@ -364,19 +359,30 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
         return nullptr;
     }
   }
-  const auto Found = View.ByEntry.find(Entry);
-  if (Found == View.ByEntry.end()) {
-    S.setError("no listed function starts at this address");
-    return nullptr;
+  const auto &Functions = View.Pages.Output.Functions;
+  size_t Index;
+  if (View.Complete) {
+    // FastDecompileOutput keeps one page per entry in address order.
+    const auto It =
+        std::lower_bound(Functions.begin(), Functions.end(), Entry,
+                         [](const fast::FastFunctionText &F, va_t Address) {
+                           return F.Entry < Address;
+                         });
+    if (It == Functions.end() || It->Entry != Entry) {
+      S.setError("no listed function starts at this address");
+      return nullptr;
+    }
+    Index = It - Functions.begin();
+  } else {
+    Index = View.ByEntry.find(Entry)->second;
   }
-  const fast::FastFunctionText &Function =
-      View.Pages.Output.Functions[Found->second];
+  const fast::FastFunctionText &Function = Functions[Index];
   // The text without the blank line that parts it from the next function
   // in the route's whole output.
   llvm::StringRef Text = Function.Text;
   while (Text.ends_with("\n\n"))
     Text = Text.drop_back();
-  std::vector<size_t> &Starts = View.LineStarts[Found->second];
+  std::vector<size_t> &Starts = View.LineStarts[Index];
   if (Starts.empty() && !Text.empty()) {
     Starts.push_back(0);
     for (size_t I = 0; I + 1 < Text.size(); ++I)
@@ -391,18 +397,17 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   llvm::json::Array Rows;
   // The statement's own instruction first, then the others placed there.
   std::vector<std::vector<va_t>> Into(RequestedEnd - Begin);
-  View.Pages.forEachLine(Found->second, Begin, RequestedEnd,
+  View.Pages.forEachLine(Index, Begin, RequestedEnd,
                          [&](uint32_t Line, va_t Address) {
                            Into[Line - Begin].push_back(Address);
                          });
-  View.Pages.forEachInstruction(Found->second,
-                                [&](va_t Address, uint32_t Line) {
-                                  if (Line < Begin || Line >= RequestedEnd)
-                                    return;
-                                  auto &At = Into[Line - Begin];
-                                  if (!At.empty() && At.front() != Address)
-                                    At.push_back(Address);
-                                });
+  View.Pages.forEachInstruction(Index, [&](va_t Address, uint32_t Line) {
+    if (Line < Begin || Line >= RequestedEnd)
+      return;
+    auto &At = Into[Line - Begin];
+    if (!At.empty() && At.front() != Address)
+      At.push_back(Address);
+  });
   for (size_t I = Begin; I < RequestedEnd; ++I) {
     const size_t Next = I + 1 < Total ? Starts[I + 1] : Text.size();
     if (Next - TextBegin > ::neverd::limits::kMaxViewPageBytes)

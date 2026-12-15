@@ -50,11 +50,12 @@ struct FastFunctionsView {
   fast::FastViewPages Pages;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;
-  /// By entry, the function's place in Output.Functions.
+  /// Independent pages are in cache order. A complete view is already
+  /// in entry order and needs no separate index.
   llvm::DenseMap<va_t, size_t> ByEntry;
   /// By function, where each line of its text starts, made when a page of
   /// it is first asked for.
-  std::vector<std::vector<size_t>> LineStarts;
+  llvm::DenseMap<size_t, std::vector<size_t>> LineStarts;
 };
 
 /// The page of the fast text of the function at \p Entry from line
