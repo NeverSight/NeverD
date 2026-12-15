@@ -203,14 +203,23 @@ compiler, and CMake 3.24+. Tests additionally require Qt Test. The application
 can be built independently of LLVM and the engine. Use a developer shell on
 Windows and set `CMAKE_PREFIX_PATH` to the desired Qt installation.
 
-Building the sandbox from source uses Python 3.8+, Git and Rust/Cargo 1.98+
-with the Rust target for each requested architecture. The build verifies the
-upstream archive by SHA-256, applies the local bytes, codec and module patch in the build
-directory and uses the upstream Cargo lockfile. For offline builds, place
-`monty-1bb51277758cd3b957baff77345b3bd39a3f0c1c.tar.gz` in
-`NEVERD_HARNESS_MONTY_OFFLINE_DIR` and populate the Cargo cache first.
+The sandbox interpreter is Monty, and its source is the `third_party/monty`
+submodule: the `neverd` branch of the
+[NeverSight fork](https://github.com/NeverSight/monty). Check it out with
+`git submodule update --init third_party/monty`. Building it uses Python 3.8+,
+Git and Rust/Cargo 1.98+ with the Rust target for each requested architecture.
+Cargo builds the submodule in place with its own lockfile and writes only to
+the build directory. A change to the interpreter is a commit on the fork's
+`neverd` branch followed by an update of the submodule revision here. There is
+no patch file to maintain. The staging step runs with every build. It returns
+at once for a clean checkout that is already staged and lets Cargo decide for
+an edited one, so local interpreter work needs no extra command.
+`monty.cdx.json` records the fork commit and whether the checkout was modified.
+For offline builds, populate the Cargo cache first and set
+`NEVERD_HARNESS_MONTY_OFFLINE=ON`.
 To reuse a trusted build for the same target, set `NEVERD_HARNESS_MONTY_PREBUILT_DIR`
 to its directory containing the interpreter and matching `monty.cdx.json`.
+The build accepts it when it was made from the pinned, unmodified commit.
 Keep `neverd-harness-python` beside `neverd-harness` in the installed product.
 
 ```sh

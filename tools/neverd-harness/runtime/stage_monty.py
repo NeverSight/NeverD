@@ -1,23 +1,22 @@
-"""Build and stage the patched native Monty interpreter and CycloneDX SBOM."""
+"""Build and stage the native Monty interpreter and its CycloneDX SBOM.
+
+The interpreter's source is the third_party/monty submodule, NeverSight's fork
+of pydantic/monty. Cargo builds it in place into a target directory beside the
+staged runtime. A clean checkout at an already staged commit is not rebuilt.
+"""
 import hashlib
-import io
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import urllib.request
 
 
-COMMIT = "1bb51277758cd3b957baff77345b3bd39a3f0c1c"
-SOURCE_URL = f"https://codeload.github.com/pydantic/monty/tar.gz/{COMMIT}"
-SOURCE_SHA256 = "838caadf6135dc5e23dde16ab2c18f6726d79760c7afe1a669b80de9d0c37f1b"
-ARCHIVE_ROOT = f"monty-{COMMIT}"
-PATCH_NAME = "monty-byteops.patch"
-PATCH_PATH = Path(__file__).resolve().with_name(PATCH_NAME)
+REPOSITORY = "https://github.com/NeverSight/monty"
+SUBMODULE = "third_party/monty"
+STAMP_NAME = "monty.source.json"
 
 ARCH_ALIASES = {
     "amd64": "x86_64",
@@ -79,65 +78,56 @@ def resolve_triples(system, archs, host_triple=""):
     return triples
 
 
-def fetch_source_archive(offline):
-    if offline:
-        offline_dir = Path(offline)
-        candidates = [offline_dir / f"{ARCHIVE_ROOT}.tar.gz", offline_dir / f"{COMMIT}.tar.gz"]
-        archive_path = next((p for p in candidates if p.is_file()), None)
-        if archive_path is None:
-            raise FileNotFoundError(
-                f"Pinned Monty source archive not found in {offline_dir} "
-                f"(expected {ARCHIVE_ROOT}.tar.gz)"
-            )
-        blob = archive_path.read_bytes()
-    else:
-        with urllib.request.urlopen(SOURCE_URL, timeout=90) as response:
-            blob = response.read()
-    actual = hashlib.sha256(blob).hexdigest()
-    if actual != SOURCE_SHA256:
-        raise ValueError(f"Source archive SHA-256 mismatch: expected {SOURCE_SHA256}, got {actual}")
-    return blob
+def git(directory, *args):
+    """A git answer about ``directory``, or None where git has none."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(directory), *args], capture_output=True, text=True, encoding="utf-8"
+        )
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None
 
 
-def safe_extract_source(archive_bytes, dest_dir):
-    root = dest_dir.resolve()
-    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
-        for member in archive.getmembers():
-            if member.issym() or member.islnk():
-                continue
-            if not (member.isfile() or member.isdir()):
-                raise ValueError(f"Unsupported tar member type: {member.name}")
-            if "\\" in member.name or ":" in member.name or member.name.startswith("/"):
-                raise ValueError(f"Unsafe tar member path: {member.name}")
-            parts = PurePosixPath(member.name).parts
-            if not parts or parts[0] != ARCHIVE_ROOT or any(p in ("", ".", "..") for p in parts):
-                raise ValueError(f"Archive member outside immutable root: {member.name}")
-            out_path = (root / Path(*parts)).resolve()
-            if os.path.commonpath([str(root), str(out_path)]) != str(root):
-                raise ValueError(f"Archive path escape detected: {member.name}")
-            if member.isdir():
-                out_path.mkdir(parents=True, exist_ok=True)
-            else:
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-                src_file = archive.extractfile(member)
-                if src_file is None:
-                    raise ValueError(f"Unreadable archive member: {member.name}")
-                with src_file, out_path.open("wb") as dst_file:
-                    shutil.copyfileobj(src_file, dst_file)
-                if member.mode & 0o111:
-                    out_path.chmod(0o755)
-    src_root = root / ARCHIVE_ROOT
-    if not src_root.is_dir():
-        raise RuntimeError(f"Expected extracted source directory {ARCHIVE_ROOT} not found")
-    return src_root
+def source_revision(source):
+    """The checked-out commit and whether the work tree differs from it.
+
+    A checkout git cannot describe has no commit and counts as modified, so it
+    is rebuilt every time and its inventory says so.
+    """
+    top = git(source, "rev-parse", "--show-toplevel")
+    # Without its own repository the answer would describe the superproject.
+    if top is None or Path(top.strip()).resolve() != Path(source).resolve():
+        return "", True
+    commit = git(source, "rev-parse", "HEAD")
+    status = git(source, "status", "--porcelain")
+    if commit is None or status is None:
+        return "", True
+    return commit.strip(), bool(status.strip())
 
 
-def apply_patch(src_root, patch_path):
-    subprocess.run(["git", "init", "-q"], cwd=src_root, check=True)
-    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", str(patch_path)], cwd=src_root, check=True)
+def pinned_revision(source):
+    """The commit the superproject records for the submodule, if it has one."""
+    parent = Path(source).resolve().parent
+    top = git(parent, "rev-parse", "--show-toplevel")
+    if top is None:
+        return ""
+    entry = git(top.strip(), "ls-tree", "HEAD", SUBMODULE)
+    fields = entry.split() if entry else []
+    return fields[2] if len(fields) >= 3 and fields[1] == "commit" else ""
 
 
-def prepare_cargo_env(cache, offline):
+def require_source(source):
+    if (Path(source) / "Cargo.toml").is_file():
+        return
+    raise FileNotFoundError(
+        f"The Monty source is not checked out at {source}. Run "
+        f"`git submodule update --init {SUBMODULE}` in the NeverD repository, or "
+        "set NEVERD_HARNESS_MONTY_PREBUILT_DIR to a trusted build."
+    )
+
+
+def prepare_cargo_env(cache, source, offline):
     env = os.environ.copy()
     env.setdefault("CARGO_PROFILE_RELEASE_LTO", "false")
     env.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
@@ -151,13 +141,17 @@ def prepare_cargo_env(cache, offline):
     else:
         target_dir = cache / "cargo-target"
         env["CARGO_TARGET_DIR"] = str(target_dir)
-    # Panic locations in registry crates otherwise carry the builder's home
-    # directory into the installed interpreter. Encoded flags support spaces.
+    # Panic locations otherwise carry the builder's home and checkout paths
+    # into the installed interpreter. Encoded flags support spaces.
     cargo_home = Path(env.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
     flags = env.get("CARGO_ENCODED_RUSTFLAGS")
     if flags is None:
         flags = "\x1f".join(env.get("RUSTFLAGS", "").split())
-    for root, alias in ((cargo_home, "cargo"), (cache.resolve(), "monty-build")):
+    for root, alias in (
+        (cargo_home, "cargo"),
+        (Path(source).resolve(), "monty"),
+        (cache.resolve(), "monty-build"),
+    ):
         flags = "\x1f".join(filter(None, (flags, f"--remap-path-prefix={root}={alias}")))
     env["CARGO_ENCODED_RUSTFLAGS"] = flags
     return env, target_dir
@@ -230,7 +224,8 @@ def collect_cargo_components(src_root, triples, cargo_env):
     return components
 
 
-def build_sbom(components, exe_name, exe_sha256, patch_sha256, triples):
+def build_sbom(components, exe_name, exe_sha256, commit, modified, triples):
+    references = [{"type": "vcs", "url": f"{REPOSITORY}/commit/{commit}" if commit else REPOSITORY}]
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -239,17 +234,13 @@ def build_sbom(components, exe_name, exe_sha256, patch_sha256, triples):
             "component": {
                 "type": "application",
                 "name": exe_name,
-                "version": COMMIT,
+                "version": commit or "unknown",
                 "hashes": [{"alg": "SHA-256", "content": exe_sha256}],
-                "externalReferences": [
-                    {"type": "vcs", "url": f"https://github.com/pydantic/monty/commit/{COMMIT}"},
-                    {"type": "distribution", "url": SOURCE_URL},
-                ],
+                "externalReferences": references,
                 "properties": [
-                    {"name": "monty:upstream-commit", "value": COMMIT},
-                    {"name": "monty:source-archive-sha256", "value": SOURCE_SHA256},
-                    {"name": "monty:local-patch-file", "value": PATCH_NAME},
-                    {"name": "monty:local-patch-sha256", "value": patch_sha256},
+                    {"name": "monty:source-repository", "value": REPOSITORY},
+                    {"name": "monty:source-commit", "value": commit},
+                    {"name": "monty:source-modified", "value": "true" if modified else "false"},
                     {"name": "monty:executable-sha256", "value": exe_sha256},
                     {"name": "monty:targets", "value": ",".join(triples)},
                 ],
@@ -259,7 +250,7 @@ def build_sbom(components, exe_name, exe_sha256, patch_sha256, triples):
     }
 
 
-def stage_prebuilt(prebuilt_dir, target, staging, patch_sha256, triples):
+def stage_prebuilt(prebuilt_dir, target, staging, commit, triples):
     src_bin = Path(prebuilt_dir) / target.name
     src_sbom = Path(prebuilt_dir) / "monty.cdx.json"
     sbom_bytes = src_sbom.read_bytes()
@@ -269,12 +260,15 @@ def stage_prebuilt(prebuilt_dir, target, staging, patch_sha256, triples):
     hashes = {h.get("alg"): h.get("content") for h in meta.get("hashes", [])}
     bin_sha256 = sha256_file(src_bin)
     expected = {
-        "monty:upstream-commit": COMMIT,
-        "monty:source-archive-sha256": SOURCE_SHA256,
-        "monty:local-patch-sha256": patch_sha256,
+        "monty:source-repository": REPOSITORY,
+        "monty:source-modified": "false",
         "monty:targets": ",".join(triples),
         "monty:executable-sha256": bin_sha256,
     }
+    # The pinned commit is known wherever git describes the checkout. A source
+    # tree without git accepts the commit the trusted build records.
+    if commit:
+        expected["monty:source-commit"] = commit
     for key, value in expected.items():
         if props.get(key) != value:
             raise ValueError(f"Prebuilt Monty metadata mismatch for {key}")
@@ -287,26 +281,52 @@ def stage_prebuilt(prebuilt_dir, target, staging, patch_sha256, triples):
     return staged_bin, staged_sbom
 
 
-def main(system, archs, destination, offline="", prebuilt=""):
-    if not PATCH_PATH.is_file():
-        raise FileNotFoundError(f"Required local patch file missing: {PATCH_PATH}")
-    patch_sha256 = sha256_file(PATCH_PATH)
+def staged_is_current(target, stamp_path, state):
+    """Whether the staged runtime was built from exactly this clean source."""
+    manifest = target.parent / "monty.cdx.json"
+    if not (target.is_file() and manifest.is_file() and stamp_path.is_file()):
+        return False
+    try:
+        recorded = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return recorded == dict(state, executable=sha256_file(target))
+
+
+def main(system, archs, destination, source, offline="", prebuilt=""):
     target = Path(destination).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
+    stamp_path = target.parent / STAMP_NAME
+    offline = offline.strip().upper() in ("1", "ON", "TRUE", "YES")
+
+    commit, modified = source_revision(source)
+    if prebuilt:
+        triples = resolve_triples(system, archs)
+        if modified:
+            # An absent or edited checkout does not say which build belongs
+            # here. The superproject's record does.
+            commit = pinned_revision(source)
+        state = {"mode": "prebuilt", "commit": commit, "targets": triples,
+                 "prebuilt": sha256_file(Path(prebuilt) / target.name)}
+    else:
+        require_source(source)
+        # An edited checkout staged at this commit is not this commit's build.
+        state = {"mode": "source", "commit": commit, "modified": modified,
+                 "system": system, "archs": archs}
+    # A clean checkout that is already staged needs nothing, not even a
+    # toolchain. Cargo decides what an edited one needs.
+    if (prebuilt or not modified) and staged_is_current(target, stamp_path, state):
+        return
 
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         staging = Path(tmp)
         if prebuilt:
-            triples = resolve_triples(system, archs)
-            executable, manifest = stage_prebuilt(prebuilt, target, staging, patch_sha256, triples)
+            executable, manifest = stage_prebuilt(prebuilt, target, staging, commit, triples)
         else:
             host_triple = detect_host_triple()
             triples = resolve_triples(system, archs, host_triple)
-            archive_bytes = fetch_source_archive(offline)
-            src_root = safe_extract_source(archive_bytes, staging / "src")
-            apply_patch(src_root, PATCH_PATH)
-            cargo_env, cargo_target_dir = prepare_cargo_env(target.parent, offline)
-
+            src_root = Path(source).resolve()
+            cargo_env, cargo_target_dir = prepare_cargo_env(target.parent, src_root, offline)
             slices = [
                 build_slice(src_root, system, triple, host_triple, cargo_env, cargo_target_dir, staging)
                 for triple in triples
@@ -318,14 +338,21 @@ def main(system, archs, destination, offline="", prebuilt=""):
                 executable = slices[0]
 
             exe_sha256 = sha256_file(executable)
+            unchanged = target.is_file() and sha256_file(target) == exe_sha256 and \
+                (target.parent / "monty.cdx.json").is_file()
+            if unchanged and modified:
+                # Cargo rebuilt nothing: keep the staged files and their times.
+                return
             components = collect_cargo_components(src_root, triples, cargo_env)
-            sbom = build_sbom(components, target.name, exe_sha256, patch_sha256, triples)
+            sbom = build_sbom(components, target.name, exe_sha256, commit, modified, triples)
             manifest = staging / "monty.cdx.json"
             manifest.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
 
         executable.chmod(0o755)
         manifest.replace(target.parent / manifest.name)
         executable.replace(target)
+    stamp_path.write_text(json.dumps(dict(state, executable=sha256_file(target)), indent=2) + "\n",
+                          encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -38,3 +38,7 @@
 	path = third_party/oneTBB
 	url = https://github.com/NeverSight/oneTBB.git
 	branch = master
+[submodule "third_party/monty"]
+	path = third_party/monty
+	url = https://github.com/NeverSight/monty.git
+	branch = neverd

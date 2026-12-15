@@ -25,16 +25,29 @@ elseif(_neverd_harness_auto OR NEVERD_BUILD_HARNESS)
       pkg_check_modules(NEVERD_HARNESS_LIBSECRET QUIET libsecret-1)
     endif()
     if(NOT NEVERD_HARNESS_LIBSECRET_FOUND)
-      set(_neverd_harness_missing "the libsecret-1 development files (libsecret-1-dev)")
+      set(_neverd_harness_missing
+        "the libsecret-1 development files (libsecret-1-dev) are not installed")
+    endif()
+  endif()
+  # Calculations run in the Monty interpreter, built from its submodule
+  # unless a trusted build is supplied.
+  if(_neverd_harness_missing STREQUAL "" AND NOT NEVERD_HARNESS_MONTY_PREBUILT_DIR)
+    set(_neverd_harness_monty "${NEVERD_HARNESS_MONTY_SOURCE_DIR}")
+    if(NOT _neverd_harness_monty)
+      set(_neverd_harness_monty "${CMAKE_CURRENT_LIST_DIR}/../third_party/monty")
+    endif()
+    if(NOT EXISTS "${_neverd_harness_monty}/Cargo.toml")
+      set(_neverd_harness_missing
+        "the Monty source is not checked out (git submodule update --init third_party/monty)")
     endif()
   endif()
   if(_neverd_harness_missing STREQUAL "")
     set(NEVERD_HARNESS_ENABLED ON)
   elseif(_neverd_harness_auto)
-    message(STATUS "NeverD Harness omitted: ${_neverd_harness_missing} not found. "
-                   "Install them, or set NEVERD_BUILD_HARNESS=OFF.")
+    message(STATUS "NeverD Harness omitted: ${_neverd_harness_missing}. "
+                   "Provide it, or set NEVERD_BUILD_HARNESS=OFF.")
   else()
-    message(FATAL_ERROR "NEVERD_BUILD_HARNESS=ON requires ${_neverd_harness_missing}.")
+    message(FATAL_ERROR "NEVERD_BUILD_HARNESS=ON, but ${_neverd_harness_missing}.")
   endif()
 endif()
 # Packaging scripts read the decision from the cache.
