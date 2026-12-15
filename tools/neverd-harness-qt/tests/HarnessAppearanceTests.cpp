@@ -61,6 +61,92 @@ private slots:
     QVERIFY(label->property("text").toString().contains('/'));
   }
 
+  void turnUsageDistinguishesEstimatesAndUnreportedCalls() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/TurnUsageLabel.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> label(component.create());
+    QVERIFY2(label, qPrintable(component.errorString()));
+    const auto text = [&] { return label->property("text").toString(); };
+    QVERIFY(text().isEmpty());
+    label->setProperty("width", 1200);
+    QVariantMap usage{{"input", 123}, {"output", 14}, {"elapsedMs", 5030}};
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "123 in / 14 out · 5s elapsed");
+    usage["elapsedMs"] = 3661000;
+    usage["estimated"] = true;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "≈123 in / ≈14 out · 1h 1m 1s elapsed");
+    usage = {
+        {"input", 0}, {"output", 0}, {"elapsedMs", 75}, {"incomplete", true}};
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "— in / — out · <1s elapsed");
+    usage = {{"input", 200},
+             {"output", 14},
+             {"elapsedMs", 5030},
+             {"cacheIncomplete", true}};
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache unavailable");
+    usage["cached"] = 125;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache hits 125 (partial)");
+    usage["cacheIncomplete"] = false;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(),
+             QString("200 in / 14 out · 5s elapsed · Cache hits 125 (%1%)")
+                 .arg(QLocale().toString(62.5, 'f', 1)));
+    label->setProperty("compact", true);
+    usage["cached"] = 0;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
+    label->setProperty("compact", false);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache hits 0 (0%)");
+    label->setProperty("width", 120);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
+  }
+
+  void composerSpeedTracksTheCurrentConversation() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/OutputRateLabel.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> label(component.create());
+    QVERIFY2(label, qPrintable(component.errorString()));
+    const auto text = [&] { return label->property("text").toString(); };
+    QCOMPARE(text(), "— TPS");
+    QVariantMap usage{{"output", 125}, {"modelMs", 2000}, {"elapsedMs", 15000}};
+    QVariantMap answer{
+        {"role", "assistant"}, {"status", "succeeded"}, {"turnUsage", usage}};
+    QVariantMap session{{"running", false}, {"messages", QVariantList{answer}}};
+    label->setProperty("session", session);
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    session["running"] = true;
+    session["contextUsage"] = QVariantMap{};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "— TPS");
+    session["contextUsage"] =
+        QVariantMap{{"run", QVariantMap{{"liveTps", 28.7}}}};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "≈" + QLocale().toString(28.7, 'f', 1) + " TPS");
+    session["running"] = false;
+    answer["status"] = "cancelled";
+    session["messages"] = QVariantList{answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "— TPS");
+    answer["status"] = "succeeded";
+    answer["turnUsage"] = QVariantMap{{"elapsedMs", 2000}, {"output", 123}};
+    session["messages"] = QVariantList{answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "— TPS");
+  }
+
   void contextPresetsKeepExactCustomLimits() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

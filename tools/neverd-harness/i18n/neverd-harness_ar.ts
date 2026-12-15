@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>سيظهر هنا عدد رموز الإخراج في الثانية عند توفر البيانات.</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>العدد التقديري لرموز الإخراج خلال الثانية الأخيرة في جميع التدفقات النشطة.</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>متوسط عدد رموز الإخراج في الثانية للرد الأخير. يشمل وقت طلبات النموذج انتظار الرمز الأول ويستثني تنفيذ الأدوات وانتظار الموافقات.</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>بيانات التخزين المؤقت غير متاحة</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>من الذاكرة المؤقتة %1 (جزئي)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>من الذاكرة المؤقتة %1 (%2٪)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 وارد / %2 صادر · المدة %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>

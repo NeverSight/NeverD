@@ -70,7 +70,8 @@ signals:
   void memorySource(const QJsonObject &source);
 
 private:
-  void updateAnswer(const QString &text, const QString &status, bool append);
+  void updateAnswer(const QString &text, const QString &status, bool append,
+                    const QJsonObject &turnUsage = {});
   Project ProjectValue;
   QString Id, Title, MessageId;
   QJsonObject Conversation;

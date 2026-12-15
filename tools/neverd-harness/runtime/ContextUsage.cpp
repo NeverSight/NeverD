@@ -47,6 +47,7 @@ void ContextUsage::prepare(const QJsonObject &request) {
 void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
                            const QJsonObject &continuation) {
   OverlapEnd = 0;
+  CacheReported = false;
   qint64 input = 0, output = 0, cached = 0, created = 0;
   const bool chat = protocol == ModelProtocol::ChatCompletions;
   if (!count(usage, chat ? "prompt_tokens" : "input_tokens", input) ||
@@ -55,7 +56,6 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
     prepare(continuation);
     return;
   }
-  bool cacheReported = false;
   if (protocol == ModelProtocol::Messages) {
     if (!count(usage, "cache_read_input_tokens", cached, false) ||
         !count(usage, "cache_creation_input_tokens", created, false)) {
@@ -64,16 +64,21 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
       return;
     }
     input += cached + created;
-    cacheReported = usage.contains("cache_read_input_tokens");
+    CacheReported = usage.contains("cache_read_input_tokens");
   } else {
     const auto details =
         usage[chat ? "prompt_tokens_details" : "input_tokens_details"]
             .toObject();
-    cacheReported = count(details, "cached_tokens", cached) && cached <= input;
-    if (!cacheReported)
+    // DeepSeek's top-level counter is an alias of the detailed count.
+    CacheReported = chat && !details.contains("cached_tokens")
+                        ? count(usage, "prompt_cache_hit_tokens", cached)
+                        : count(details, "cached_tokens", cached);
+    if (cached > input)
+      CacheReported = false;
+    if (!CacheReported)
       cached = 0;
   }
-  if (Measured && cacheReported)
+  if (Measured && CacheReported)
     OverlapEnd = std::min(Input, input);
   Input = input;
   Output = output;
@@ -92,6 +97,7 @@ qint64 ContextUsage::uncachedReplay(qint64 firstInput) const {
 }
 void ContextUsage::reset(const QJsonObject &request) {
   Measured = false;
+  CacheReported = false;
   Input = Output = Cached = Baseline = OverlapEnd = 0;
   prepare(request);
 }

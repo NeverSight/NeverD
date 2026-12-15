@@ -1,4 +1,4 @@
-//===- HarnessController.h - Harness desktop application state ------*- C++ -*-===//
+//===- HarnessController.h - Harness desktop application state --*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -291,7 +291,8 @@ private:
   void foregroundStarted();
   void collectFiles(const QString &path, int depth);
   void updateAnswer(const SessionKey &session, const QString &messageId,
-                    const QString &text, const QString &status, bool append);
+                    const QString &text, const QString &status, bool append,
+                    const QJsonObject &turnUsage = {});
   QString resolveMcp() const;
   QString resolveWorker() const;
   bool projectHasAnalysis(const QString &projectId) const;

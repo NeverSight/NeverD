@@ -13,10 +13,10 @@
 #include "models/ProviderCodec.h"
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
-#include "runtime/HarnessLoop.h"
 #include "runtime/AnswerSchema.h"
 #include "runtime/BuiltinTools.h"
 #include "runtime/EvidenceReview.h"
+#include "runtime/HarnessLoop.h"
 #include "runtime/ResearchRuntime.h"
 
 #include <QCryptographicHash>
@@ -380,7 +380,7 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     HarnessLoop loop("project", "session", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     const QJsonObject schema{
@@ -444,7 +444,8 @@ private slots:
     const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
     const auto path = qEnvironmentVariable("NEVERD_HARNESS_TEST_BINARY");
     if (worker.isEmpty() || path.isEmpty())
-      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_BINARY to test "
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_BINARY to "
+            "test "
             "native analysis.");
     Server server;
     QTemporaryDir directory;
@@ -3259,6 +3260,11 @@ private slots:
     QCOMPARE(reopened.sideChat()->inheritedMessages().size(), 1);
     QCOMPARE(reopened.sideChat()->messages().last().toMap()["text"].toString(),
              "side answer");
+    const auto usage =
+        reopened.sideChat()->messages().last().toMap()["turnUsage"].toMap();
+    QCOMPARE(usage["input"].toLongLong(), 12);
+    QCOMPARE(usage["output"].toLongLong(), 7);
+    QVERIFY(usage.contains("elapsedMs"));
   }
   void sideChatSnapshotDoesNotReplayPendingTools() {
     Server server;
@@ -3379,7 +3385,7 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     HarnessLoop loop("project", "session", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QList<std::shared_ptr<neverd::plugin::ActionCall>> pending;
     int serial = 0;
     QString error;
@@ -3484,6 +3490,8 @@ private slots:
     server.respond(6, response(answer("Complete")));
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toString(), "Complete");
+    QCOMPARE(runtime.turnUsage()["cached"].toInteger(), 4140000);
+    QVERIFY(runtime.turnUsage()["cacheIncomplete"].toBool());
     QVERIFY(done[0][1].toString().isEmpty());
   }
 
@@ -3523,6 +3531,9 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toString(), "Reviewed");
     QCOMPARE(runtime.progress().size(), 2);
+    QCOMPARE(runtime.turnUsage()["input"].toInteger(), 36);
+    QCOMPARE(runtime.turnUsage()["output"].toInteger(), 21);
+    QVERIFY(!runtime.turnUsage().contains("cached"));
   }
 
   void subtasksQueueWithoutStarvingTheCaller_data() {
@@ -3827,6 +3838,12 @@ private slots:
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 76);
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
+    for (int round : {1, 2}) {
+      const auto usage =
+          controller.messages().at(round).toMap()["turnUsage"].toMap();
+      QCOMPARE(usage["input"].toLongLong(), 24);
+      QCOMPARE(usage["output"].toLongLong(), 14);
+    }
     QCOMPARE(controller.draft(), "unrelated draft");
     QCOMPARE(controller.messages().size(), 3);
     QJsonObject saved;
@@ -3858,6 +3875,11 @@ private slots:
     QCOMPARE(controller.goal()["status"].toString(), "paused");
     const auto spent = controller.goal()["usedTokens"].toLongLong();
     QVERIFY(spent > 0);
+    const auto stopped =
+        controller.messages().last().toMap()["turnUsage"].toMap();
+    QVERIFY(stopped["incomplete"].toBool());
+    QCOMPARE(stopped["input"].toLongLong(), 0);
+    QCOMPARE(stopped["output"].toLongLong(), 0);
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     QCOMPARE(server.Requests.size(), 1);
     QVERIFY(controller.updateGoal("Test pause", 120000, 6));
@@ -3868,6 +3890,11 @@ private slots:
     QTRY_COMPARE(controller.goal()["status"].toString(), "blocked");
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), spent + 19);
+    const auto resumed =
+        controller.messages().last().toMap()["turnUsage"].toMap();
+    QVERIFY(!resumed["incomplete"].toBool());
+    QCOMPARE(resumed["input"].toLongLong(), 12);
+    QCOMPARE(resumed["output"].toLongLong(), 7);
     QCOMPARE(server.Requests.size(), 2);
   }
   void goalBudgetStopsBeforeNetwork() {
@@ -3944,7 +3971,8 @@ private slots:
     QVERIFY(resumed.Estimated);
     QJsonObject malformed = resumed.toJson();
     malformed["tokenBudget"] = -1;
-    const auto path = directory.filePath("project/.nd-harness/router/goal.json");
+    const auto path =
+        directory.filePath("project/.nd-harness/router/goal.json");
     QVERIFY(ProjectStore::writeJson(path, malformed, error));
     QVERIFY(!GoalState::load(*project, resumed, error));
     QJsonObject untouched;
@@ -3976,16 +4004,28 @@ private slots:
                   request);
     QCOMPARE(usage.Tokens, 160);
     QCOMPARE(usage.Input, 140);
+    QVERIFY(usage.CacheReported);
+    QCOMPARE(usage.Cached, 100);
     QCOMPARE(usage.uncachedReplay(50), 40);
     QCOMPARE(usage.uncachedReplay(120), 20);
     usage.observe(
         ModelProtocol::ChatCompletions,
         {{"prompt_tokens", 200},
          {"completion_tokens", 10},
+         {"prompt_cache_hit_tokens", 150},
          {"prompt_tokens_details", QJsonObject{{"cached_tokens", 150}}}},
         request);
+    QCOMPARE(usage.Cached, 150);
     QCOMPARE(usage.Tokens, 210); // Not 160 + 210, and cache not counted twice.
     QCOMPARE(usage.uncachedReplay(50), 0);
+    usage.observe(ModelProtocol::ChatCompletions,
+                  {{"prompt_tokens", 200},
+                   {"completion_tokens", 10},
+                   {"prompt_cache_hit_tokens", 125},
+                   {"prompt_cache_miss_tokens", 75}},
+                  request);
+    QCOMPARE(usage.Cached, 125);
+    QCOMPARE(usage.Tokens, 210);
     ContextUsage resumed;
     QVERIFY(resumed.restore(usage.toJson(profile)));
     QCOMPARE(resumed.Tokens, usage.Tokens);
@@ -3994,6 +4034,7 @@ private slots:
     QVERIFY(!resumed.restore(malformed));
     usage.observe(ModelProtocol::Responses, {}, request);
     QVERIFY(usage.Estimated);
+    QVERIFY(!usage.CacheReported);
     QCOMPARE(usage.uncachedReplay(50), 0);
     usage.observe(ModelProtocol::Responses,
                   {{"input_tokens", 500},
@@ -4007,6 +4048,16 @@ private slots:
                    {"input_tokens_details", QJsonObject{{"cached_tokens", 0}}}},
                   request);
     QCOMPARE(usage.uncachedReplay(50), 450);
+    QVERIFY(usage.CacheReported);
+    QCOMPARE(usage.Cached, 0);
+    usage.observe(ModelProtocol::ChatCompletions,
+                  {{"prompt_tokens", 10},
+                   {"completion_tokens", 1},
+                   {"prompt_cache_hit_tokens", 11}},
+                  request);
+    QVERIFY(usage.Measured);
+    QVERIFY(!usage.CacheReported);
+    QCOMPARE(usage.Cached, 0);
     usage.reset(request);
     QCOMPARE(usage.uncachedReplay(50), 0);
   }
@@ -4128,7 +4179,8 @@ private slots:
     QCOMPARE(saved["usage"].toObject()["retainedTurns"].toInteger(), 2);
     QCOMPARE(saved["usage"].toObject()["preservedRequests"].toInteger(), 1);
     QVERIFY(!audit.isEmpty());
-    HarnessLoop resumed("p", "next", profile, "", std::make_shared<RunBudget>());
+    HarnessLoop resumed("p", "next", profile, "",
+                        std::make_shared<RunBudget>());
     QSignalSpy resumedDone(&resumed, &HarnessLoop::finished);
     resumed.start("Object sample.dll", "What remains?", path);
     QTRY_COMPARE(server.Requests.size(), i + 2);
@@ -4162,7 +4214,7 @@ private slots:
                                     error));
     profile.Protocol = ModelProtocol::Messages;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QSignalSpy finished(&loop, &HarnessLoop::finished);
     loop.start("system", "Continue with the caller", path);
     QTRY_COMPARE(server.Requests.size(), 1);
@@ -4191,7 +4243,7 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QSignalSpy finished(&loop, &HarnessLoop::finished);
     QString error;
     int calls = 0;
@@ -4244,7 +4296,7 @@ private slots:
     profile.ContextTokens = 32000;
     profile.OutputTokens = 2000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     QVERIFY(loop.tools().add(
@@ -4307,7 +4359,7 @@ private slots:
     profile.ContextTokens = 32000;
     profile.OutputTokens = 2000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     QVERIFY(loop.tools().add(
         "inspect", "Read a report", {},
@@ -4361,7 +4413,7 @@ private slots:
     profile.ContextTokens = 32000;
     profile.OutputTokens = 2000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     QVERIFY(loop.tools().add(
@@ -4441,7 +4493,7 @@ private slots:
     profile.ContextTokens = 12000;
     profile.OutputTokens = 1000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     QVERIFY(loop.tools().add(
@@ -4851,8 +4903,8 @@ private slots:
   void nativeCredentialsRoundTrip() {
 #ifndef Q_OS_WIN
     if (!qEnvironmentVariableIsSet("NEVERD_HARNESS_KEYRING_TESTS"))
-      QSKIP(
-          "Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native keyring.");
+      QSKIP("Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native "
+            "keyring.");
 #endif
     QTemporaryDir directory;
     Credentials credentials(directory.path());
@@ -4887,8 +4939,8 @@ private slots:
   void modelSettingsWaitForCredentialCommitAndReload() {
 #ifndef Q_OS_WIN
     if (!qEnvironmentVariableIsSet("NEVERD_HARNESS_KEYRING_TESTS"))
-      QSKIP(
-          "Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native keyring.");
+      QSKIP("Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native "
+            "keyring.");
 #endif
     QTemporaryDir directory;
     QString error;
@@ -4955,6 +5007,7 @@ private slots:
     const auto result = codec.finish(true, {});
     QVERIFY2(result.Error.isEmpty(), qPrintable(result.Error));
     QCOMPARE(text, QStringLiteral("中文"));
+    QCOMPARE(codec.streamedBytes(), 6);
     QCOMPARE(result.Output, output);
     QCOMPARE(result.Calls[0].Id, "call-identity");
     QJsonArray history = result.Output;
@@ -4994,6 +5047,9 @@ private slots:
     QVERIFY2(turn.Error.isEmpty(), qPrintable(turn.Error));
     QCOMPARE(turn.Calls[0].Arguments["x"].toInt(), 7);
     QVERIFY(turn.Output[0].toObject().contains("reasoning_content"));
+    QCOMPARE(
+        codec.streamedBytes(),
+        QByteArray("private provider continuationinspect{\"x\":7}").size());
   }
   void anthropicThinkingSignatureAndResults() {
     ProviderCodec codec(ModelProtocol::Messages);
@@ -5025,6 +5081,8 @@ private slots:
         {{"type", "message_stop"}}};
     for (const auto &e : events)
       QVERIFY(codec.feed(sseEvent(e), [](auto) {}));
+    QCOMPARE(codec.streamedBytes(),
+             QByteArray("opaque continuationinspect{\"path\":\"one\"}").size());
     auto turn = codec.finish(true, {});
     QVERIFY2(turn.Error.isEmpty(), qPrintable(turn.Error));
     QCOMPARE(turn.Output[0]
@@ -5292,6 +5350,14 @@ private slots:
       return controller.messages().last().toMap()["text"].toString();
     };
     QVERIFY(text().isEmpty());
+    const auto withCache = [](const QJsonArray &items, int hits) {
+      auto reply = response(items);
+      reply["usage"] = QJsonObject{
+          {"input_tokens", 12},
+          {"output_tokens", 7},
+          {"input_tokens_details", QJsonObject{{"cached_tokens", hits}}}};
+      return reply;
+    };
     auto output = answer("A result.");
     output.append(toolCall("list_objects", "two"));
     auto *socket = server.Sockets[1].data();
@@ -5300,20 +5366,25 @@ private slots:
     socket->write(
         sseEvent({{"type", "response.output_text.delta"}, {"delta", "A "}}));
     socket->write(sseEvent(
-        {{"type", "response.completed"}, {"response", response(output)}}));
+        {{"type", "response.completed"}, {"response", withCache(output, 0)}}));
     socket->disconnectFromHost();
     QVERIFY(server.waitForRequest(2));
     QCOMPARE(text().trimmed(), "A result.");
     output = answer("Second update.");
     output.append(toolCall("list_objects", "three"));
-    server.respond(2, response(output));
+    server.respond(2, withCache(output, 7));
     QVERIFY(server.waitForRequest(3));
     QCOMPARE(text().trimmed(), "A result.\n\nSecond update.");
     QCOMPARE(controller.contextUsage()["run"].toMap()["tokens"].toLongLong(),
              1215 + 2 * 19);
-    server.respond(3, response(answer("Final answer.")));
+    server.respond(3, withCache(answer("Final answer."), 11));
     QTRY_VERIFY(!controller.running());
     QCOMPARE(text(), "Final answer.");
+    const auto totals =
+        controller.messages().last().toMap()["turnUsage"].toMap();
+    QCOMPARE(totals["input"].toLongLong(), 1236);
+    QCOMPARE(totals["cached"].toLongLong(), 1018);
+    QVERIFY(!totals["cacheIncomplete"].toBool());
   }
 
   void crossProjectStreamingDoesNotOverwriteDraft() {
@@ -5370,7 +5441,7 @@ private slots:
     QVERIFY(items.last().toObject()["content"].toString().contains(
         "Unfinished task"));
     HarnessLoop resumed("p", "resumed", profile, "",
-                      std::make_shared<RunBudget>());
+                        std::make_shared<RunBudget>());
     QSignalSpy resumedDone(&resumed, &HarnessLoop::finished);
     resumed.start("system", "continue", context);
     QTRY_COMPARE(server.Requests.size(), 2);

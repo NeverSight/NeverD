@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>데이터가 있으면 여기에 초당 출력 토큰 수가 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>최근 1초간 활성 스트림 전체의 초당 출력 토큰 수 추정치입니다.</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>마지막 응답의 평균 초당 출력 토큰 수입니다. 모델 요청 시간에는 첫 토큰 대기 시간이 포함되며 도구 실행 및 승인 대기 시간은 제외됩니다.</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>캐시 정보 없음</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>캐시 적중 %1 (일부)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>캐시 적중 %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · 소요 시간 %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>

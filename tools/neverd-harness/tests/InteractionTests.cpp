@@ -83,10 +83,12 @@ public:
                                    {"call_id", name + idSuffix},
                                    {"name", name},
                                    {"arguments", encodedArguments}});
-      value = {
-          {"status", "completed"},
-          {"output", content},
-          {"usage", QJsonObject{{"input_tokens", 20}, {"output_tokens", 10}}}};
+      value = {{"status", "completed"},
+               {"output", content},
+               {"usage", QJsonObject{{"input_tokens", 20},
+                                     {"output_tokens", 10},
+                                     {"input_tokens_details",
+                                      QJsonObject{{"cached_tokens", 12}}}}}};
     } else if (protocol == ModelProtocol::Messages) {
       if (!text.isEmpty())
         content.append(QJsonObject{{"type", "text"}, {"text", text}});
@@ -426,6 +428,47 @@ private slots:
     QVERIFY(QFileInfo::exists(state + "/side-chats.json"));
   }
 
+  void outputSpeedFollowsTheActiveStream() {
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    workspace.setDraft("Summarize my notes");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto speed = [&] {
+      return workspace.contextUsage()["run"].toMap()["liveTps"].toDouble();
+    };
+    QCOMPARE(speed(), 0.0);
+    auto *socket = server.Sockets.first().data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n: heartbeat\n\n");
+    socket->write("data: {\"type\":\"response.output_text.delta\","
+                  "\"delta\":\"Summary of the two sections.\"}\n\n");
+    socket->flush();
+    QTRY_VERIFY(speed() > 0.0);
+    QTRY_COMPARE(speed(), 0.0);
+    QVERIFY(workspace.running());
+    socket->write(
+        "data: {\"type\":\"response.completed\",\"response\":{"
+        "\"status\":\"completed\",\"output\":[{\"type\":\"message\","
+        "\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\","
+        "\"text\":\"Summary of the two sections.\"}]}],"
+        "\"usage\":{\"input_tokens\":100,\"output_tokens\":7}}}\n\n");
+    socket->disconnectFromHost();
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(speed(), 0.0);
+    const auto usage = workspace.messages().last().toMap()["turnUsage"].toMap();
+    QCOMPARE(usage["output"].toLongLong(), 7);
+    QVERIFY(usage["modelMs"].toLongLong() > 0);
+    QVERIFY(usage["modelMs"].toLongLong() <= usage["elapsedMs"].toLongLong());
+    QVERIFY(workspace.prepareClose());
+  }
+
   void switchSessionsWhileRepliesAreInFlight() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -476,6 +519,7 @@ private slots:
       workspace.setDraft("Second topic");
       QVERIFY(workspace.sendRequest(""));
       QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(!workspace.messages().last().toMap().contains("turnUsage"));
       QVERIFY(!QJsonDocument(server.Requests[1])
                    .toJson()
                    .contains("Private first question"));
@@ -518,6 +562,14 @@ private slots:
     QCOMPARE(reopened.projects().first().toMap()["sessions"].toList().size(),
              2);
     QCOMPARE(reopened.draft(), "Draft B");
+    const auto usage = reopened.messages().last().toMap()["turnUsage"].toMap();
+    QCOMPARE(usage["input"].toLongLong(), 20);
+    QCOMPARE(usage["output"].toLongLong(), 10);
+    QCOMPARE(usage["cached"].toLongLong(), 12);
+    QVERIFY(usage["modelMs"].toLongLong() > 0);
+    QVERIFY(!usage["cacheIncomplete"].toBool());
+    QVERIFY(usage["elapsedMs"].toLongLong() > 0);
+    QVERIFY(!reopened.messages().first().toMap().contains("turnUsage"));
     QVERIFY(reopened.sideChat());
     QCOMPARE(reopened.sideChat()->draft(), "Side draft B");
     reopened.setDraft("Follow up");
@@ -705,7 +757,8 @@ private slots:
     QCOMPARE(workspace.projects().size(), 0);
     QCOMPARE(errors.count(), 1);
     QVERIFY(!QFileInfo::exists(QDir(second).filePath(".nd-harness")));
-    QVERIFY(QFileInfo(QDir(first).filePath(".nd-harness/project.json")).isFile());
+    QVERIFY(
+        QFileInfo(QDir(first).filePath(".nd-harness/project.json")).isFile());
     QVERIFY(workspace.openProject(first));
     QCOMPARE(workspace.messages().size(), 2);
     QVERIFY(workspace.sideChat());
