@@ -10036,7 +10036,10 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    // Finishing the reference index changes the listing generation and
+    // invalidates earlier pages. Compare the two reads in the same generation.
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.indexReady(),
+                             OpenTimeoutMs);
     QObject reader, other;
     const auto read = [&](QObject &owner, const QJsonObject &function) {
       QJsonObject payload;
