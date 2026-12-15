@@ -1,4 +1,4 @@
-//===- HarnessModelController.cpp - Desktop AI actions ----------------------===//
+//===- HarnessModelController.cpp - Desktop AI actions --------------------===//
 //
 // NeverD Decompiler
 //
@@ -7,6 +7,7 @@
 /// Capture run configuration and route asynchronous updates by project
 /// identity.
 //===----------------------------------------------------------------------===//
+#include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "models/Credentials.h"
 #include "models/ModelContextLookup.h"
@@ -55,8 +56,8 @@ QVariantMap HarnessController::contextUsage() const {
   return usage.toJson(Profile).toVariantMap();
 }
 bool HarnessController::updateModelSettings(const QVariantMap &settings,
-                                          const QString &key, bool clearKey,
-                                          const QString &mcpPath) {
+                                            const QString &key, bool clearKey,
+                                            const QString &mcpPath) {
   if (credentialBusy()) {
     emit operationError(tr("Accessing the system credential store. Wait a "
                            "moment, then save again."));
@@ -103,8 +104,8 @@ bool HarnessController::updateModelSettings(const QVariantMap &settings,
 // typed for the form's server. Either travels only over HTTPS, or over plain
 // HTTP to this computer.
 bool HarnessController::keyMayTravel(const ModelProfile &candidate,
-                                   const QString &key, bool clearKey,
-                                   QString &error) const {
+                                     const QString &key, bool clearKey,
+                                     QString &error) const {
   const bool savedKey =
       key.isEmpty() && !clearKey && !Profile.CredentialId.isEmpty();
   if (savedKey &&
@@ -122,8 +123,8 @@ bool HarnessController::keyMayTravel(const ModelProfile &candidate,
 }
 
 bool HarnessController::commitModelSettings(const ModelProfile &profile,
-                                          const QString &mcpPath,
-                                          const QString &newKey) {
+                                            const QString &mcpPath,
+                                            const QString &newKey) {
   cancelModelContext();
   StartupContextExpiry = QDeadlineTimer();
   const auto old = Profile;
@@ -422,6 +423,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   const auto messageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
   auto conversation = Conversations.value(session);
   auto messages = conversation["messages"].toArray();
+  const bool firstQuestion = messages.isEmpty();
   if (!input.isEmpty()) {
     const auto captured = ConversationInput::fromJson(input, error);
     if (!captured) {
@@ -591,6 +593,28 @@ bool HarnessController::beginRequest(const SessionKey &session,
   if (!commitConversation(session, conversation)) {
     runtime->cancel();
     return false;
+  }
+  if (AutomaticTitles && firstQuestion) {
+    requestConversationTitle(*runtime, Profile, key, options.UserPrompt,
+                             [this, session](const QString &title) {
+                               // The active chat, its draft and the answer may
+                               // all have changed.
+                               const auto *target =
+                                   findProject(session.ProjectId);
+                               auto current = Conversations.find(session);
+                               if (!target || current == Conversations.end())
+                                 return;
+                               auto updated = current.value();
+                               updated["generatedTitle"] = title;
+                               QString error;
+                               if (!ProjectStore::saveConversation(
+                                       *target, updated, error, session.Id)) {
+                                 emit notice(error);
+                                 return;
+                               }
+                               current.value() = updated;
+                               emit workspaceChanged();
+                             });
   }
   emit workspaceChanged();
   if (session == activeSession()) {

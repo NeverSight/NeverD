@@ -9,6 +9,7 @@
 #include "SideChat.h"
 
 #include "Config.h"
+#include "ConversationTitle.h"
 #include "project/EvidenceStore.h"
 
 #include <QDateTime>
@@ -87,16 +88,12 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
 bool SideChat::load(QString &error) {
   if (!ProjectStore::readConversation(ProjectValue, Conversation, error, Id))
     return false;
+  const auto title = conversationTitle(Conversation);
+  if (!title.isEmpty())
+    Title = title;
   auto messages = Conversation["messages"].toArray();
-  bool titleFound = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
-    if (!titleFound && message["role"] == "user" &&
-        !message["inherited"].toBool()) {
-      Title =
-          message["text"].toString().simplified().left(kChatTitleCharacters);
-      titleFound = true;
-    }
     if (message["status"] == "running" || message["status"] == "pending") {
       message["status"] = "interrupted";
       messages[i] = message;
@@ -262,8 +259,9 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     Conversation = previous;
     return false;
   }
-  if (this->messages().size() == 2) {
-    Title = input->Text.simplified().left(kChatTitleCharacters);
+  const bool firstQuestion = this->messages().size() == 2;
+  if (firstQuestion) {
+    Title = conversationTitle(Conversation);
     emit titleChanged();
   }
   emit draftChanged();
@@ -276,8 +274,8 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   options.ImportObject = ImportObject;
   options.SessionId = Id;
   options.SideConversation = true;
-  if (!Runtime.start(ProjectValue, profile, std::move(key), std::move(mcp),
-                     prompt, {}, std::move(sharedMemory), error, options)) {
+  if (!Runtime.start(ProjectValue, profile, key, std::move(mcp), prompt, {},
+                     std::move(sharedMemory), error, options)) {
     updateAnswer(error, "failed", false);
     QString storageError;
     if (!flush(storageError))
@@ -293,6 +291,22 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   if (!flush(error)) {
     Runtime.cancel();
     return false;
+  }
+  if (AutomaticTitles && firstQuestion) {
+    requestConversationTitle(*this, profile, key, input->Text,
+                             [this](const QString &title) {
+                               auto updated = Conversation;
+                               updated["generatedTitle"] = title;
+                               QString error;
+                               if (!ProjectStore::saveConversation(
+                                       ProjectValue, updated, error, Id)) {
+                                 emit operationError(error);
+                                 return;
+                               }
+                               Conversation = updated;
+                               Title = title;
+                               emit titleChanged();
+                             });
   }
   emit runChanged();
   return true;

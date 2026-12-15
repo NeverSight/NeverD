@@ -1,4 +1,4 @@
-//===- HarnessCli.cpp - Headless NeverD Harness commands ----------------------===//
+//===- HarnessCli.cpp - Headless NeverD Harness commands ------------------===//
 //
 // NeverD Decompiler
 //
@@ -56,7 +56,8 @@ public:
     if (request.value("command") == "initialize") {
       if (Workspace || Workbench ||
           request.value("protocol") != wire::kVersion) {
-        reject(tr("Incompatible or repeated NeverD Harness CLI initialization."));
+        reject(
+            tr("Incompatible or repeated NeverD Harness CLI initialization."));
         return;
       }
       const auto publish = [this](const auto &message) { post(message); };
@@ -64,10 +65,7 @@ public:
       if (mode == "workspace") {
         Workspace = std::make_unique<HarnessWorkspace>(Home, publish);
         QString error;
-        if (!Workspace->initialize(
-                request.value("project").toString(),
-                request.value("interactiveObjectApprovals") == QJsonValue(true),
-                error))
+        if (!Workspace->initialize(request, error))
           reject(error);
       } else if (mode == "workbench" && request.value("context").isObject()) {
         Workbench = std::make_unique<HarnessWorkbench>(Home, publish);
@@ -117,7 +115,8 @@ public:
       return;
     }
     if (status == ShutdownStatus::Failed) {
-      qWarning("NeverD Harness CLI could not save the session during shutdown.");
+      qWarning(
+          "NeverD Harness CLI could not save the session during shutdown.");
       ExitCode = 1;
     }
     QCoreApplication::exit(ExitCode);
@@ -290,9 +289,11 @@ int main(int argc, char **argv) {
   parser.addHelpOption();
   parser.addVersionOption();
   parser.addPositionalArgument("command", "serve --stdio or run");
-  parser.addOption({"stdio", "Serve the Harness protocol on standard streams."});
+  parser.addOption(
+      {"stdio", "Serve the Harness protocol on standard streams."});
   parser.addOption({"data-dir", "Harness data directory.", "directory"});
-  parser.addOption({"project", "Existing Harness project for run.", "directory"});
+  parser.addOption(
+      {"project", "Existing Harness project for run.", "directory"});
   parser.addOption({"object", "Limit run to this analysis object ID.", "id"});
   parser.addOption({"prompt", "Question to analyze with run.", "text"});
   parser.addOption({"language",
@@ -313,9 +314,9 @@ int main(int argc, char **argv) {
        "Validate the run's final JSON against a local draft-7 schema.",
        "file"});
   parser.process(app);
-  neverd::harness::installTranslations(parser.isSet("language")
-                                         ? parser.value("language")
-                                         : neverd::harness::workbenchLanguage());
+  neverd::harness::installTranslations(
+      parser.isSet("language") ? parser.value("language")
+                               : neverd::harness::workbenchLanguage());
   const auto commands = parser.positionalArguments();
   const auto home = neverd::harness::harnessHome(parser.value("data-dir"));
   if (commands.size() == 1 && commands.front() == "serve" &&
