@@ -18,6 +18,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GoInlinedRoutine.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -1301,36 +1302,57 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   std::vector<unsigned> Visits(F.Blocks.size());
   BlockEntry[0] = StackState{{SP, StackValue::at(0)}};
   std::deque<size_t> Work{0};
+  // An Itanium landing pad runs in this frame. The unwinder enters it with
+  // the stack pointer and the preserved registers of the call that threw,
+  // which ends each block unwinding into it (unwindsFromBlockEndCall). A pad
+  // another edge enters starts as an unreached block does, below.
+  std::vector<bool> PadOfCalls(F.Blocks.size());
+  for (size_t BI = 0; BI < F.Blocks.size(); ++BI)
+    PadOfCalls[BI] =
+        !F.Blocks[BI].ExceptionalPreds.empty() &&
+        llvm::all_of(
+            F.Blocks[BI].ExceptionalPreds, [&](const ExceptionalEdge &Edge) {
+              const auto From = IndexOfId.find(Edge.BlockId);
+              return isItaniumLandingPad(Edge.Kind) &&
+                     From != IndexOfId.end() &&
+                     unwindsFromBlockEndCall(F.Blocks[From->second], Edge);
+            });
+  auto Flow = [&](int SuccId, const StackState &S) {
+    auto It = IndexOfId.find(SuccId);
+    if (It == IndexOfId.end())
+      return;
+    const size_t Succ = It->second;
+    if (!BlockEntry[Succ]) {
+      BlockEntry[Succ] = S;
+      Work.push_back(Succ);
+      return;
+    }
+    StackState &Old = *BlockEntry[Succ];
+    const bool Widen = ++Visits[Succ] > limits::kMaxStackOffsetJoinVisits;
+    bool Changed = false;
+    for (const auto &[Key, Value] : S) {
+      StackValue &Slot = Old[Key];
+      StackValue Next = joinStack(Slot, Value);
+      if (Next == Slot)
+        continue;
+      Slot = Widen ? StackValue::unknown() : Next;
+      Changed = true;
+    }
+    if (Changed)
+      Work.push_back(Succ);
+  };
   auto Drain = [&]() {
     while (!Work.empty() && !Unknown) {
       const size_t BI = Work.front();
       Work.pop_front();
       StackState S = *BlockEntry[BI];
       Run(F.Blocks[BI], S);
-      for (int SuccId : F.Blocks[BI].Succs) {
-        auto It = IndexOfId.find(SuccId);
-        if (It == IndexOfId.end())
-          continue;
-        const size_t Succ = It->second;
-        if (!BlockEntry[Succ]) {
-          BlockEntry[Succ] = S;
-          Work.push_back(Succ);
-          continue;
-        }
-        StackState &Old = *BlockEntry[Succ];
-        const bool Widen = ++Visits[Succ] > limits::kMaxStackOffsetJoinVisits;
-        bool Changed = false;
-        for (const auto &[Key, Value] : S) {
-          StackValue &Slot = Old[Key];
-          StackValue Next = joinStack(Slot, Value);
-          if (Next == Slot)
-            continue;
-          Slot = Widen ? StackValue::unknown() : Next;
-          Changed = true;
-        }
-        if (Changed)
-          Work.push_back(Succ);
-      }
+      for (int SuccId : F.Blocks[BI].Succs)
+        Flow(SuccId, S);
+      for (const ExceptionalEdge &Edge : F.Blocks[BI].ExceptionalSuccs)
+        if (const auto Pad = IndexOfId.find(Edge.BlockId);
+            Pad != IndexOfId.end() && PadOfCalls[Pad->second])
+          Flow(Edge.BlockId, S);
     }
   };
   Drain();

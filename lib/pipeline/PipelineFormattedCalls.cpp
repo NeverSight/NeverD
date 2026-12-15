@@ -23,6 +23,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
@@ -462,24 +463,12 @@ void collectFormattedCalls(const BinaryImage &Img,
   for (size_t I = 0; I < Blocks.size(); ++I)
     IndexOf.emplace(Blocks[I].Id, I);
   std::vector<std::optional<FamilyConstants>> Out(Blocks.size());
-  // Whether \p Edge unwinds from the call that ends its block, whose
-  // preserved registers the unwinder restores for the pad: the call it
-  // names, or for an Itanium pad, whose exceptions only calls raise, the
-  // call each block of a call-site row ends with (CFGBuilder ends a block
-  // at each call into a pad). A protected range names no one call.
+  // Whether \p Edge unwinds from the call that ends its block
+  // (unwindsFromBlockEndCall).
   const auto UnwindsFromBlockEnd = [&](const ExceptionalEdge &Edge) {
     const auto It = IndexOf.find(Edge.BlockId);
-    if (It == IndexOf.end())
-      return false;
-    const LowBlock &From = Blocks[It->second];
-    if (From.Ops.empty() || (From.Ops.back().Opcode != NdOp::CALL &&
-                             From.Ops.back().Opcode != NdOp::INDIR_CALL))
-      return false;
-    if (Edge.SourceVA != InvalidVA)
-      return From.Ops.back().Addr == Edge.SourceVA;
-    return Edge.Kind == ExceptionalEdgeKind::ItaniumCleanupPad ||
-           Edge.Kind == ExceptionalEdgeKind::ItaniumCatchPad ||
-           Edge.Kind == ExceptionalEdgeKind::ItaniumSpecPad;
+    return It != IndexOf.end() &&
+           unwindsFromBlockEndCall(Blocks[It->second], Edge);
   };
   // None for a block no predecessor of which is scanned yet: it joins once
   // one is, so a loop's header sees what its back edge leaves.

@@ -1176,8 +1176,9 @@ Open, in order:
   armv7 LLVM C passes `printf` an extra unknown argument that traps; a call in
   an armv7 HighC landing pad loses its `this`; `push {r2, r3, ...}` that
   reserves a frame makes r2 and r3 arguments (Rust `catch_unwind::cleanup`),
-  which a landing pad holds unknown; Win64 single-function C cannot show an
-  untranslated callee's RAX:RDX pair (the same `cleanup`'s `Box<dyn Any>`).
+  which a landing pad holds unknown; MinGW HighC under `panic=abort` defines
+  in each unit the image bytes it reads, from the run `.refptr.__xc_a`
+  begins, so the link meets two definitions.
 - **Calls a GCC `noexcept` table leaves out.** A call outside every call-site
   row of a `__gxx_personality_v0` frame ends the program. Both views end it
   (NEVERD_EH_TERMINATE) where the table is empty, as GCC builds a noexcept
@@ -1312,7 +1313,7 @@ Open, in order:
   Android arm64 under QEMU with Bionic and iOS Simulator each matched
   42 comparisons. The iPhoneOS build linked 22 programs. Android and iOS
   hardware execution remains open (not required for #2995). The i386 lane
-  matches two of four Rust fixtures; armv7 and MinGW match none, for the
+  matches two of four Rust fixtures, MinGW three and armv7 none, for the
   causes under "32-bit lane residue". See docs/testing.md.
 - **MSVC whole-image C.** Both views of three MSVC images compile at
   `-O0` and `-O2` with SDK headers and comments removed. The two startup
