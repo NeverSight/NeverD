@@ -206,7 +206,7 @@ bool refusedForMode(const QJsonObject &result) {
 
 bool namesMode(const QString &text) {
   static const QRegularExpression entry(
-      "0[xX][0-9a-fA-F]{1,8}\\s*:\\s*(arm|thumb)\\b",
+      QStringLiteral("0[xX][0-9a-fA-F]{1,8}\\s*[:\uFF1A]\\s*(arm|thumb)\\b"),
       QRegularExpression::CaseInsensitiveOption);
   return entry.match(text).hasMatch();
 }
@@ -218,27 +218,37 @@ QString deliveryRequest(const QStringList &objects) {
              "that, in the object's menu under ARM/Thumb function modes, and "
              "only if told what to enter. Resubmit with a caveat that lists "
              "each function entry you identified with its mode, written "
-             "0xADDRESS:arm or 0xADDRESS:thumb. If you cannot tell an "
+             "0xADDRESS:arm or 0xADDRESS:thumb and separated by commas, so "
+             "that the user can paste the list. If you cannot tell an "
              "entry's mode, say so in the caveat instead.")
       .arg(objects.join(", "));
 }
 
 std::optional<QJsonObject> parse(const QString &text) {
+  // Entries as ADDRESS:mode. Between them stands a comma, as the workbench
+  // asks for, or what a list copied from an answer has: a semicolon, an
+  // ideographic comma, spaces or line ends.
+  static const QRegularExpression entry(
+      QStringLiteral("(0[xX][0-9a-fA-F]+)\\s*[:\uFF1A]\\s*([A-Za-z0-9]+)"));
+  static const QRegularExpression between(
+      QStringLiteral("^[\\s,;\uFF0C\u3001\uFF1B]*$"));
   QJsonObject modes;
-  if (text.trimmed().isEmpty())
-    return modes;
   QMap<quint32, QString> seen;
-  for (const auto &entry : text.split(',')) {
-    const auto parts = entry.split(':');
-    if (parts.size() != 2)
+  qsizetype end = 0;
+  for (auto found = entry.globalMatch(text); found.hasNext();) {
+    const auto match = found.next();
+    if (!between.match(text.mid(end, match.capturedStart() - end)).hasMatch())
       return std::nullopt;
-    const auto at = address(parts[0].trimmed());
-    const auto mode = parts[1].trimmed().toLower();
+    const auto at = address(match.captured(1));
+    const auto mode = match.captured(2).toLower();
     if (!at || (mode != "arm" && mode != "thumb") || seen.contains(*at))
       return std::nullopt;
     seen.insert(*at, mode);
     modes.insert(spelled(*at), mode);
+    end = match.capturedEnd();
   }
+  if (!between.match(text.mid(end)).hasMatch())
+    return std::nullopt;
   return modes;
 }
 

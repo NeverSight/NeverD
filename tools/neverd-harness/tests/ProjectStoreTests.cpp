@@ -292,7 +292,14 @@ private slots:
     QTest::newRow("beyond 32 bits") << "0x100000000:arm" << false << "";
     QTest::newRow("an address twice")
         << "0x1874:arm, 0x01874:thumb" << false << "";
-    QTest::newRow("an empty entry") << "0x1874:arm," << false << "";
+    // A list copied from an answer has other marks between its entries.
+    QTest::newRow("copied from an answer")
+        << QStringLiteral("0x3a8:arm\u3001 0x3ac:arm\uFF1B0x1874\uFF1Athumb\n"
+                          "0x10 : ARM,")
+        << true << "0x10:arm, 0x3a8:arm, 0x3ac:arm, 0x1874:thumb";
+    QTest::newRow("words between entries")
+        << "0x1874:arm and 0x10:thumb" << false << "";
+    QTest::newRow("a longer mode") << "0x1874:armv7" << false << "";
   }
   void functionModesAreTypedAsAddressAndMode() {
     QFETCH(QString, typed);

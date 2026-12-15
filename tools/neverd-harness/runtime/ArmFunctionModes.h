@@ -33,8 +33,9 @@ namespace neverd::harness::arm_function_modes {
 using Done = std::function<void(QJsonObject)>;
 
 /// The modes \p text asserts, as {"0xADDRESS": "arm" | "thumb"}: entries
-/// ADDRESS:mode separated by commas, each hexadecimal address once. Empty
-/// text asserts none. Nothing where the text is anything else.
+/// ADDRESS:mode, each hexadecimal address once, separated by commas or by
+/// what a list copied from an answer has in their place. Empty text asserts
+/// none. Nothing where the text is anything else.
 std::optional<QJsonObject> parse(const QString &text);
 
 /// \p modes as a person types them, in address order.
