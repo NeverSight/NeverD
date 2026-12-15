@@ -112,6 +112,16 @@
 namespace neverd {
 
 namespace {
+/// Whether printed C \p Text is an integer literal alone: `0x2B8`, `4096`,
+/// `0x10ULL`.
+bool isIntegerLiteralText(llvm::StringRef Text) {
+  Text = Text.trim().rtrim("uUlL");
+  const bool Hex = Text.consume_front("0x") || Text.consume_front("0X");
+  return !Text.empty() && llvm::all_of(Text, [Hex](char C) {
+    return Hex ? llvm::isHexDigit(C) : llvm::isDigit(C);
+  });
+}
+
 /// Whether printed C \p Text joins operands with a binary or conditional
 /// operator outside every parenthesis and bracket.  The printer spaces each
 /// such operator, and no unary one.
@@ -3229,6 +3239,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   for (size_t I = 0; I < PrintedArgs; ++I) {
     CloseDeferred();
     S += Note;
+    Note.clear();
     if (I > 0)
       S += ", ";
     if (RecordCall &&
@@ -3767,6 +3778,11 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                                           : Param->Kind == NdTypeKind::Int))
         Arg = "(" + typeToC(Param) + ")(uintptr_t)(" + Arg + ")";
     }
+    // A note reads beside an argument that prints as an address. A number
+    // the call passes names no string, though in an image loaded at zero a
+    // bound such as 0x1000 lies among its sections.
+    if (isIntegerLiteralText(Arg))
+      Note.clear();
     S += Arg;
   }
   CloseDeferred();

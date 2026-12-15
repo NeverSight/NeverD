@@ -64,9 +64,11 @@ BinaryImage stringImage() {
   Segment Data;
   Data.Name = ".data";
   Data.VA = DataVA;
-  Data.Size = 8;
+  Data.Size = 0x20;
   Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
-  Data.Data.resize(8);
+  Data.Data.resize(0x20);
+  // Text that may change, which no literal stands for.
+  put(Data.Data, 8, std::string("mutable text"));
   const va_t Pointer = RodataVA + Wide;
   for (unsigned I = 0; I < 8; ++I)
     Data.Data[I] = static_cast<uint8_t>(Pointer >> (8 * I));
@@ -132,6 +134,35 @@ TEST(CStringComments, CommentsStayInsideTheirDelimiters) {
   // No string starts at bytes that are no text, or in code.
   EXPECT_FALSE(imageStringComment(&Img, RodataVA + Binary));
   EXPECT_FALSE(imageStringComment(&Img, TextVA));
+}
+
+TEST(CStringComments, ANumberArgumentReadsNoString) {
+  // In an image loaded at zero a count such as 0x1000 lies among the image's
+  // sections. An argument that prints as a number names no string, whatever
+  // bytes its value would address; an address keeps its note.
+  const BinaryImage Img = stringImage();
+  HighFunc F;
+  F.Name = "show";
+  F.Entry = TextVA;
+  F.ReturnType = NdType::makeVoid();
+  const auto CheckCall = [](ExprPtr Argument) {
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall("check", 0x1100, {std::move(Argument)});
+    return Call;
+  };
+  F.Body = {CheckCall(HighExpr::makeConst(DataVA + 8, 4)),
+            CheckCall(HighExpr::makeConst(
+                DataVA + 8, 8, ConstantAddressProvenance::DataAddress))};
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  EXPECT_NE(Source.find("check(0x4008);"), NotFound) << Source;
+  EXPECT_NE(Source.find("0x4008 /* \"mutable text\" */);"), NotFound) << Source;
 }
 
 TEST(CStringComments, ACountedStringEndsWhereItsLengthSays) {
