@@ -141,17 +141,7 @@ struct Summary {
   /// Whether it takes a value on the register stack or returns one.
   bool TakesStackInput = false;
   bool ReturnsOnStack = false;
-  /// Where a function may return a value of two registers: the calls
-  /// whose second integer result it reads, by the function or stub called
-  /// and by the slot called through; whether each way it leaves has the
-  /// second result cell set, by an instruction or by a call or a jump to
-  /// what returns a result there; and those calls and jumps, by function
-  /// or stub and by slot.
-  AddressList HighReads;
-  AddressList SlotHighReads;
-  /// The second results it passes on to a call or a jump: a call's of what
-  /// it calls, by function or stub or by slot, as argument Position of a
-  /// transfer to another, a read where that one takes the argument.
+  /// A result passed to a later call or jump as an argument.
   struct PassedHigh {
     va_t From;
     va_t To;
@@ -160,11 +150,6 @@ struct Summary {
     bool Stack;
     uint8_t Position;
   };
-  llvm::SmallVector<PassedHigh, 0> HighPassed;
-  /// The integer argument positions whose registers, as the function was
-  /// passed them, the second result cell holds or is made from where it
-  /// returns: what it takes besides, where it returns both halves.
-  uint16_t HighArguments = 0;
   /// Whether it returns anything: the calls whose results it reads, by the
   /// function or stub called and by the slot called through; the calls and
   /// jumps whose integer result it hands back as its own, likewise; whether
@@ -184,9 +169,6 @@ struct Summary {
   llvm::SmallVector<PassedHigh, 0> ResultPassed;
   /// The functions whose entries its values hold, as addresses.
   AddressList Addresses;
-  bool HighSet = false;
-  AddressList HighFrom;
-  AddressList SlotHighFrom;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -210,6 +192,30 @@ struct Summary {
   /// that call is taken never to return, nothing of it does. Then it never
   /// returns, since each return would need an earlier one.
   bool ReturnsOnlyThroughItself = false;
+};
+
+/// Only register models with a two-register integer result need this
+/// evidence. Keep it separate from the hot summary on other targets.
+struct PairSummary {
+  /// Where a function may return a value of two registers: the calls
+  /// whose second integer result it reads, by the function or stub called
+  /// and by the slot called through; whether each way it leaves has the
+  /// second result cell set, by an instruction or by a call or a jump to
+  /// what returns a result there; and those calls and jumps, by function
+  /// or stub and by slot.
+  AddressList HighReads;
+  AddressList SlotHighReads;
+  /// The second results it passes on to a call or a jump: a call's of what
+  /// it calls, by function or stub or by slot, as argument Position of a
+  /// transfer to another, a read where that one takes the argument.
+  llvm::SmallVector<Summary::PassedHigh, 0> HighPassed;
+  /// The integer argument positions whose registers, as the function was
+  /// passed them, the second result cell holds or is made from where it
+  /// returns: what it takes besides, where it returns both halves.
+  uint16_t HighArguments = 0;
+  bool HighSet = false;
+  AddressList HighFrom;
+  AddressList SlotHighFrom;
 };
 
 /// Both passes scan the same ranges of callers. Printing still revisits
@@ -371,7 +377,8 @@ public:
   }
   const std::string &refusal() const { return Function.Refusal; }
   /// Read the function and retain its first-pass facts.
-  bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out);
+  bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
+                   PairSummary *High);
   /// Whether no path of the function returns once a call of itself is
   /// taken to end its path, and it has such a call.
   bool returnsOnlyThroughItself();
@@ -397,8 +404,8 @@ public:
   void stackEffect(Summary &Out, bool Read) const;
   /// Fills what \p Out says of a value of two registers, for a function
   /// summarize() read.
-  void pairEvidence(Summary &Out) const;
-  /// Summary::HighArguments of the function last read.
+  void pairEvidence(PairSummary &Out, va_t ThunkSlot) const;
+  /// PairSummary::HighArguments of the function last read.
   uint16_t highArguments() const;
   /// Fills what \p Out says of whether the function returns anything, for
   /// a function summarize() read.
@@ -871,16 +878,20 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   return false;
 }
 
-bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out) {
+bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
+                         PairSummary *High) {
   if (read(Entry, Facts, Purpose::Summary)) {
     summarize(Facts, Out);
     stackEffect(Out, true);
-    pairEvidence(Out);
+    if (High)
+      pairEvidence(*High, Out.ThunkSlot);
     resultEvidence(Out);
     resultSources(Out);
     return true;
   }
   Out = Summary();
+  if (High)
+    *High = PairSummary();
   Out.WalkFailed = WalkFailed;
   // A function the evaluator left out may still show what it calls or takes
   // off the stack. A failed walk supplies no such first-pass facts.
@@ -1514,7 +1525,7 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths, uint32_t *PassedOn,
   return Words;
 }
 
-void Worker::pairEvidence(Summary &Out) const {
+void Worker::pairEvidence(PairSummary &Out, va_t ThunkSlot) const {
   Out.HighReads.clear();
   Out.SlotHighReads.clear();
   Out.HighPassed.clear();
@@ -1522,8 +1533,6 @@ void Worker::pairEvidence(Summary &Out) const {
   Out.HighFrom.clear();
   Out.SlotHighFrom.clear();
   Out.HighSet = false;
-  if (!Registers.returnsPairs())
-    return;
   const auto Unique = [](AddressList &List) {
     llvm::sort(List);
     List.erase(std::unique(List.begin(), List.end()), List.end());
@@ -1551,9 +1560,9 @@ void Worker::pairEvidence(Summary &Out) const {
   Unique(Out.SlotHighReads);
   // A function that does nothing but jump through an import's slot
   // returns what the import does, whether or not its jump shows the slot.
-  if (Out.ThunkSlot != InvalidVA) {
+  if (ThunkSlot != InvalidVA) {
     Out.HighSet = true;
-    Out.SlotHighFrom.push_back(Out.ThunkSlot);
+    Out.SlotHighFrom.push_back(ThunkSlot);
     return;
   }
   // What leaves the cell set where the function leaves: a call or a jump
@@ -3122,7 +3131,7 @@ llvm::Error run(const BinaryImage &Image,
       auto &First = FirstSummaries.emplace_back();
       First.Entry = Selected[I];
       Summary &S = First.Result;
-      W.readSummary(First.Entry, Facts, S);
+      W.readSummary(First.Entry, Facts, S, nullptr);
       First.Refused = W.refused();
       // A partial walk can still name dependencies for the closure.
       if (S.WalkFailed)
@@ -3178,6 +3187,7 @@ llvm::Error run(const BinaryImage &Image,
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
   std::vector<Summary> Summaries(Count);
+  std::vector<PairSummary> High(Registers.returnsPairs() ? Count : 0);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
@@ -3256,7 +3266,8 @@ llvm::Error run(const BinaryImage &Image,
                  NeverReturns, Budget, &Walks);
         for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
           const size_t I = Todo[Slot];
-          const bool Read = W.readSummary(Entries[I], Facts, Summaries[I]);
+          const bool Read = W.readSummary(Entries[I], Facts, Summaries[I],
+                                          High.empty() ? nullptr : &High[I]);
           NotHeld[I] = W.refused();
           if (!Only && !Walk &&
               W.function().Instructions.size() >=
@@ -3279,9 +3290,9 @@ llvm::Error run(const BinaryImage &Image,
                 });
             Independent =
                 S.MayReturn && (Visible || (S.ResultSet && !S.ResultUnset)) &&
-                !S.HighSet && !S.CallsUnknown && S.Callees.empty() &&
-                S.SlotCallees.empty() && S.Addresses.empty() &&
-                !Names.Imports.count(Entries[I]) &&
+                (High.empty() || !High[I].HighSet) && !S.CallsUnknown &&
+                S.Callees.empty() && S.SlotCallees.empty() &&
+                S.Addresses.empty() && !Names.Imports.count(Entries[I]) &&
                 llvm::none_of(W.function().Instructions,
                               [](const ExploredInstruction &Insn) {
                                 return Insn.Calls || Insn.LeavesFunction ||
@@ -3967,7 +3978,7 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.returnsPairs()) {
     llvm::DenseSet<va_t> Read, SlotRead;
     for (size_t I = 0; I < Count; ++I) {
-      const Summary &S = Summaries[I];
+      const PairSummary &S = High[I];
       Read.insert(S.HighReads.begin(), S.HighReads.end());
       SlotRead.insert(S.SlotHighReads.begin(), S.SlotHighReads.end());
       // A second result passed on is read where the callee takes the
@@ -4034,7 +4045,7 @@ llvm::Error run(const BinaryImage &Image,
     // import the image defines returns as the definition does.
     std::vector<uint8_t> Pair(Count, 0), Evident(Count, 0);
     for (size_t I = 0; I < Count; ++I)
-      Pair[I] = Summaries[I].Read && Summaries[I].HighSet;
+      Pair[I] = Summaries[I].Read && High[I].HighSet;
     const auto Owner = [&](va_t Slot) {
       const auto Own = SlotOwner.find(Slot);
       return Own == SlotOwner.end() ? NoFunction : Own->second;
@@ -4070,15 +4081,15 @@ llvm::Error run(const BinaryImage &Image,
       while (!Work.empty()) {
         const size_t I = Work.back();
         Work.pop_back();
-        for (va_t Target : Summaries[I].HighFrom)
+        for (va_t Target : High[I].HighFrom)
           Show(Defined(Target));
-        for (va_t Slot : Summaries[I].SlotHighFrom)
+        for (va_t Slot : High[I].SlotHighFrom)
           Show(Owner(Slot));
       }
       for (size_t I = 0; I < Count; ++I) {
         if (!Pair[I])
           continue;
-        const Summary &S = Summaries[I];
+        const PairSummary &S = High[I];
         if (Evident[I] &&
             llvm::all_of(S.HighFrom,
                          [&](va_t Target) { return Returns(Target, false); }) &&
@@ -4103,11 +4114,10 @@ llvm::Error run(const BinaryImage &Image,
     // argument of two registers does: its callers are told so before they
     // are written.
     for (size_t I = 0; I < Count; ++I) {
-      if (!Pair[I] || SavesAll[I] || Declared[I] || !Summaries[I].HighArguments)
+      if (!Pair[I] || SavesAll[I] || Declared[I] || !High[I].HighArguments)
         continue;
       const unsigned Takes =
-          16 -
-          llvm::countl_zero(static_cast<uint16_t>(Summaries[I].HighArguments));
+          16 - llvm::countl_zero(static_cast<uint16_t>(High[I].HighArguments));
       ArgumentShape &Told = Shape[I];
       if (Takes <= Told.Integers)
         continue;
@@ -4123,6 +4133,8 @@ llvm::Error run(const BinaryImage &Image,
         Facts.Functions[Stub].Arguments = Told;
     }
   }
+
+  std::vector<PairSummary>().swap(High);
 
   // A function returns nothing where no caller reads what it leaves in the
   // result cells, and some way out of it leaves the integer one with
