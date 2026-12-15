@@ -300,6 +300,39 @@ TEST(FastDecompile, SharedReturnAnswersKeepInferencesLocalToThePass) {
   }
 }
 
+TEST(FastDecompile, NamesResultsByCallWhenUsesAppearInReverseOrder) {
+  // Keep the first result in RBX. Store the second result before using
+  // the first, leaving a call with no users in between.
+  constexpr va_t Entry = 0x401000;
+  constexpr uint8_t Code[] = {0xe8, 0x1b, 0,    0,    0, // call +32
+                              0x48, 0x89, 0xc3,          // mov rbx, rax
+                              0xe8, 0x17, 0,    0,    0, // call +36
+                              0xe8, 0x16, 0,    0,    0, // call +40
+                              0x49, 0x89, 0x04, 0x24,    // mov [r12], rax
+                              0x48, 0x89, 0xd8, 0xc3,    // mov rax, rbx / ret
+                              0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x89,
+                              0xf8, 0xc3, // mov rax, rdi / ret
+                              0x48, 0x89, 0xf8, 0xc3, 0x48, 0x89, 0xf8, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const auto Out = fasttest::decompile(Image, {{Entry, "nd_fixture_201"},
+                                               {Entry + 32, "nd_fixture_202"},
+                                               {Entry + 36, "nd_fixture_203"},
+                                               {Entry + 40, "nd_fixture_204"}});
+  const auto Caller = functionText(Out, "nd_fixture_201");
+  EXPECT_NE(Caller.find("v1 = nd_fixture_202("), std::string::npos) << Out;
+  EXPECT_EQ(Caller.find("= nd_fixture_203("), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("v2 = nd_fixture_204("), std::string::npos) << Out;
+  EXPECT_NE(Caller.find(" = v2;"), std::string::npos) << Out;
+  EXPECT_NE(Caller.find("return v1;"), std::string::npos) << Out;
+}
+
 TEST(FastDecompile, LargeCallerRecomputesReachabilityBeforeListing) {
   constexpr va_t Entry = 0x401000;
   constexpr size_t Span = fast::limits::kLargeListingInstructions;
