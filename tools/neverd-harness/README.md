@@ -685,7 +685,9 @@ entry and makes the combined result incomplete. Other valid entries remain
 available. A malformed request or a list over the limit runs no queries.
 
 `find_string_references` returns the use-site address and, when ND resolved it,
-the owning `function_address`. Pass those entries in `inspect_function` as
+the owning `function_address`. A hexadecimal filter matches the use-site
+address or the address of the string itself, which is what `list_strings`
+reports. Pass those entries in `inspect_function` as
 `addresses.entries` to fetch several short function contexts in one analysis
 revision. Choose `references: "callees"` for direct callees when the MCP service
 supports it. The group records each preview and relation with saved evidence

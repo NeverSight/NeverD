@@ -445,6 +445,12 @@ def run(executable):
         assert all(row["function"] == "function_7" for row in refs["items"]), refs
         assert client.call("string_references", {"filter": "WIDE"})["payload"]["total"] == 1
         assert client.call("string_references", {"filter": "340073"})["payload"]["total"] == 1
+        # The string's own address finds its references as well: it is what a
+        # strings listing gives the reader to ask with.
+        wide = next(row for row in refs["items"] if row["text"] == "Wide")
+        assert wide["string_address"] != wide["address"], wide
+        by_string = client.call("string_references", {"filter": wide["string_address"]})["payload"]
+        assert [row["address"] for row in by_string["items"]] == [wide["address"]], by_string
         assert client.call("string_references", {"sort": "size"})["error"]["code"] == "invalid_request"
         by_text = client.call("string_references", {"sort": "text", "descending": True})["payload"]["items"]
         assert [row["text"] for row in by_text] == ["\u4e2d\u6587", "Wide"], by_text
