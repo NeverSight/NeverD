@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>データが得られると、ここに毎秒の出力トークン数を表示します。</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>直近1秒間の全ストリームの出力トークン数の推定値です。</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>前回の応答の平均出力トークン数（毎秒）。モデルのリクエスト時間には最初のトークンの待ち時間を含み、ツールの実行と承認待ちの時間は除きます。</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>キャッシュ情報なし</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>キャッシュヒット %1（一部）</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>キャッシュヒット %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · 所要時間 %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>

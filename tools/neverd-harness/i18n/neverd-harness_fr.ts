@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>Le nombre de jetons produits par seconde apparaîtra ici dès que possible.</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>Estimation des jetons produits pendant la dernière seconde sur tous les flux actifs.</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>Nombre moyen de jetons produits par seconde pour la dernière réponse. La durée des requêtes inclut l’attente du premier jeton et exclut l’exécution des outils et l’attente des approbations.</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>Cache non renseigné</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>En cache %1 (partiel)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>En cache %1 (%2 %)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · durée %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>

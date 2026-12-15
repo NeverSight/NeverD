@@ -4,7 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// ND owns binary analysis. Harness tools manage evidence, delegation and files.
+/// ND owns binary analysis. Harness tools manage evidence, delegation and
+/// files.
 //===----------------------------------------------------------------------===//
 #include "ResearchRuntime.h"
 
@@ -179,6 +180,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Budget = options.Budget ? std::move(options.Budget)
                           : std::make_shared<RunBudget>();
   Budget->Steps = 0;
+  Budget->Turn = {};
+  TurnUsage = {};
   const auto directory =
       QDir(ProjectStore::stateDirectory(project)).filePath("runs/" + RunId);
   if (!QDir().mkpath(directory)) {
@@ -199,6 +202,16 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
           &ResearchRuntime::steeringApplied);
   connect(Root, &HarnessLoop::finished, this,
           [this](const QString &text, const QString &error, bool cancelled) {
+            const auto &totals = Budget->Turn;
+            TurnUsage = {{"elapsedMs", Clock.elapsed()},
+                         {"modelMs", totals.ModelMs},
+                         {"input", totals.Input},
+                         {"output", totals.Output},
+                         {"cacheIncomplete", totals.CacheIncomplete},
+                         {"estimated", totals.Estimated},
+                         {"incomplete", totals.Incomplete}};
+            if (totals.Cached)
+              TurnUsage["cached"] = *totals.Cached;
             Running = false;
             Key.clear();
             AuditFile.close();
@@ -209,8 +222,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   return true;
 }
 HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
-                                 QString label, const QString &prompt,
-                                 Call parent) {
+                                   QString label, const QString &prompt,
+                                   Call parent) {
   const QString id = uid();
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
@@ -983,9 +996,14 @@ QVariantMap ResearchRuntime::contextUsage() const {
   if (!Root || !Budget)
     return {};
   auto usage = Root->contextUsage();
+  double liveTps = 0;
+  if (Running)
+    for (const auto *loop : Nodes)
+      liveTps += loop->liveTps();
   // Run totals include all participants. They never change the context ring
   // or the history passed to a subsequent request.
   usage.insert("run", QVariantMap{{"id", RunId},
+                                  {"liveTps", liveTps},
                                   {"steps", Budget->Steps},
                                   {"tokens", Budget->Tokens},
                                   {"limit", Budget->TokenLimit},

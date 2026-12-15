@@ -1,4 +1,4 @@
-//===- HarnessLoop.cpp - Stateful model and tool loop -----------------------===//
+//===- HarnessLoop.cpp - Stateful model and tool loop ---------------------===//
 //
 // NeverD Decompiler
 //
@@ -52,7 +52,8 @@ QJsonObject compactToolResult(const QString &tool, QJsonObject result) {
     if (id.isEmpty())
       return;
     // The live workbench query supplies a clickable target for chat replies.
-    if (tool != "nd_query" && page.value("evidence_url") == "nd-evidence://" + id)
+    if (tool != "nd_query" &&
+        page.value("evidence_url") == "nd-evidence://" + id)
       page.remove("evidence_url");
     if (const auto it = labels.constFind(id); it != labels.cend())
       page["research_source"] = it.value();
@@ -232,14 +233,16 @@ QString bindResultField(plugin::Json &value, const plugin::Json *declaredValue,
 }
 } // namespace
 HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
-                     QString key, std::shared_ptr<RunBudget> budget,
-                     QObject *parent)
+                         QString key, std::shared_ptr<RunBudget> budget,
+                         QObject *parent)
     : QObject(parent), Id(std::move(id)), Key(std::move(key)),
       Profile(std::move(profile)), Budget(std::move(budget)), Client(this),
       Tools(projectId, Id, this) {
   Tools.Receipt = [this](QJsonObject receipt) {
     audit({{"kind", "tool_receipt"}, {"receipt", receipt}});
   };
+  connect(&Client, &ModelClient::outputRateChanged, this,
+          &HarnessLoop::changed);
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
     if (!Usage.Compacting && !OutputSchema) {
       StreamedText += text;
@@ -338,7 +341,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   });
 }
 bool HarnessLoop::updateInvestigation(const QJsonObject &changes,
-                                    QString &error) {
+                                      QString &error) {
   return Notes.update(changes, error);
 }
 
@@ -362,7 +365,7 @@ void HarnessLoop::recordPlan(const QJsonObject &plan) {
 }
 
 QString HarnessLoop::resolveEvidence(const QString &reference,
-                                   QString &error) const {
+                                     QString &error) const {
   if (reference.startsWith('@')) {
     const auto id = SavedScripts.value(reference);
     if (id.isEmpty())
@@ -564,7 +567,7 @@ void HarnessLoop::finishText(const QString &text) {
   QTimer::singleShot(0, this, &HarnessLoop::next);
 }
 QString HarnessLoop::submitResult(const plugin::Json &result,
-                                QJsonObject &response) {
+                                  QJsonObject &response) {
   // Both tools are serial. A final notes update can be consumed immediately
   // once it has succeeded. New reads still require a model turn to inspect.
   if (NextCall != Calls.size())
@@ -876,7 +879,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   gaps.removeDuplicates();
   QString rendered = answer;
   if (!renderedFindings.isEmpty())
-    rendered += "\n\n" + tr("Evidence") + "\n- " + renderedFindings.join("\n- ");
+    rendered +=
+        "\n\n" + tr("Evidence") + "\n- " + renderedFindings.join("\n- ");
   if (!gaps.isEmpty())
     rendered += "\n\n" + tr("Open questions") + "\n- " + gaps.join("\n- ");
   if (OutputSchema)
@@ -925,7 +929,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   return {};
 }
 
-void HarnessLoop::finishModelFailure(const QString &text, const QString &error) {
+void HarnessLoop::finishModelFailure(const QString &text,
+                                     const QString &error) {
   if (Candidate.Receipt.isEmpty() || Cancelling || !PendingSteers.isEmpty()) {
     complete(text, error);
     return;
@@ -948,8 +953,9 @@ void HarnessLoop::finishModelFailure(const QString &text, const QString &error) 
   SubmittedResult["review_error"] = error;
   SubmittedAnswer = std::move(Candidate.Answer);
   if (!OutputSchema)
-    SubmittedAnswer += "\n\n" + tr("Review interrupted. Partial results saved.") +
-                       "\n" + error;
+    SubmittedAnswer += "\n\n" +
+                       tr("Review interrupted. Partial results saved.") + "\n" +
+                       error;
   deliverSubmission();
 }
 
@@ -1044,8 +1050,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
   next();
 }
 QJsonArray HarnessLoop::history(const QString &checkpoint,
-                              const QJsonArray &groups,
-                              const QJsonArray &current) const {
+                                const QJsonArray &groups,
+                                const QJsonArray &current) const {
   QJsonArray result;
   if (!checkpoint.isEmpty())
     result.append(ProviderCodec::message(
@@ -1075,7 +1081,7 @@ QJsonArray HarnessLoop::withInvestigation(QJsonArray result) const {
   return result;
 }
 bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
-                               const QJsonObject &request) {
+                                 const QJsonObject &request) {
   RequestSent = false;
   RequestEstimate = ContextUsage::estimate(request);
   if (Budget->TokenLimit > 0) {
@@ -1100,17 +1106,27 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   ContextUsage measured;
   measured.observe(Profile.Protocol, turn.Usage, {});
   Budget->Reserved -= RequestReservation;
-  if (measured.Measured)
-    Budget->Tokens += measured.Input + measured.Output;
-  else {
-    // An interrupted request has unknown billed usage; retain its reservation
-    // rather than silently resetting the goal's allowance.
-    Budget->Tokens +=
-        (turn.Cancelled || !turn.Error.isEmpty())
-            ? RequestReservation
-            : RequestEstimate + turn.Text.toUtf8().size() /
-                                    model_limits::kEstimatedBytesPerToken;
-    Budget->Estimated = true;
+  auto &totals = Budget->Turn;
+  if (measured.CacheReported)
+    totals.Cached = totals.Cached.value_or(0) + measured.Cached;
+  else if (!measured.Measured || measured.Input > 0)
+    totals.CacheIncomplete = true;
+  if (!measured.Measured && (turn.Cancelled || !turn.Error.isEmpty())) {
+    // Keep the reservation against the goal, but never report it as usage.
+    Budget->Tokens += RequestReservation;
+    totals.Incomplete = Budget->Estimated = true;
+  } else {
+    const auto input = measured.Measured ? measured.Input : RequestEstimate;
+    const auto output =
+        measured.Measured
+            ? measured.Output
+            : turn.Text.toUtf8().size() / model_limits::kEstimatedBytesPerToken;
+    totals.Input += input;
+    totals.Output += output;
+    totals.ModelMs += turn.RequestMs;
+    Budget->Tokens += input + output;
+    if (!measured.Measured)
+      totals.Estimated = Budget->Estimated = true;
   }
   if (Budget->TokenLimit > 0 && Budget->Tokens >= Budget->TokenLimit)
     Budget->LimitReached = true;
@@ -1480,8 +1496,8 @@ void HarnessLoop::compactNext() {
   sendCheckpoint(summaryProfile, system, input(low), {});
 }
 void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
-                               const QJsonArray &input,
-                               const QJsonArray &tools) {
+                                 const QJsonArray &input,
+                                 const QJsonArray &tools) {
   auto request = ProviderCodec::request(profile, system, input, tools);
   const int output = profile.OutputTokens;
   if (!reserveRequest(profile, request))
@@ -1542,7 +1558,8 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
       return;
     }
     finishModelFailure(
-        {}, tr("Context compaction failed; original context retained. %1").arg(error));
+        {}, tr("Context compaction failed; original context retained. %1")
+                .arg(error));
     return;
   }
   CompactRetryReason.clear();
@@ -1551,7 +1568,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   QTimer::singleShot(0, this, &HarnessLoop::compactNext);
 }
 QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
-                                       const QJsonArray &items) const {
+                                         const QJsonArray &items) const {
   auto groups = PastGroups;
   groups.append(
       QJsonObject{{"prompt", Prompt}, {"answer", answer}, {"items", items}});
@@ -1595,7 +1612,7 @@ QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
   return snapshot;
 }
 bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
-                        QString &error) {
+                          QString &error) {
   return SessionPath.isEmpty() ||
          ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
                                  error);

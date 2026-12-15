@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>有資料時，這裡會顯示每秒輸出的 Token 數。</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>最近一秒的估算輸出速度，合計所有正在生成的模型請求。</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>上一輪平均每秒輸出的 Token 數。依模型請求總耗時計算，包含等待首個 Token 的時間，扣除工具執行與等待核准的時間。</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>快取未回報</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>快取命中 %1（部分）</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>快取命中 %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · 耗時 %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>

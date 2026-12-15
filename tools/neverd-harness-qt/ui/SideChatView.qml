@@ -125,8 +125,10 @@ ColumnLayout {
                     text: view.objectApproval ? qsTr("Waiting for approval")
                           : view.chat && view.chat.running ? qsTr("Analyzing…") : qsTr("Side chat")
                     color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
                 }
-                Item { Layout.fillWidth: true }
+                OutputRateLabel { session: view.chat }
                 ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}) }
                 ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                 ActionButton {

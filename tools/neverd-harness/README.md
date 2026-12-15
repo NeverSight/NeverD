@@ -1108,12 +1108,36 @@ have separate rings.
 
 ### Progress and token usage
 
+The main and side chat composers show output tokens per second (TPS) next
+to the context ring. During streaming, ≈ marks a live estimate based on the
+last second of decoded output across active requests. It refreshes every
+half second and clears when output pauses. After a reply, the display shows
+the total output tokens divided by the sum of model request durations.
+This includes first-token latency. Tool execution and approval waits are
+excluded. Parallel requests each contribute their own duration. Estimates
+remain marked when the provider omits usage. A dash means there is no
+current sample or no recorded model time for that conversation.
+
 In a conversation, Harness displays public model updates as they arrive,
 including text sent alongside tool calls. The local status line reports the
 current step, tool results, failed calls and saved evidence records even if
 the model only requests tools. It stays separate from the answer and does
 not expose private reasoning. Expanding the execution log reads the records
 again only when they change or the task finishes.
+
+Each finished reply in the desktop app saves its own input and output token
+counts and elapsed time. This includes calls for subtasks and compaction.
+Parallel work counts once toward the elapsed time. Side chats and individual
+goal rounds have separate totals. An estimate carries ≈. If a request ends
+without reporting usage, ≥ marks the known subtotal and — means unavailable.
+Older replies without these records have no usage line.
+
+The cache count is the number of input tokens served from the model
+provider's cache. The hit rate divides their sum by all input tokens for
+the reply. Cache writes count as input, never as hits. An explicit zero
+is shown as 0%. If only some calls report cache usage, Harness labels the
+reported subtotal as partial and omits the rate. If none report it, the
+cache value is unavailable. The app leaves older usage lines unchanged.
 
 The ring measures the current context against the compaction trigger.
 The separate total counts input (including cached input) and output across

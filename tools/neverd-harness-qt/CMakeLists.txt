@@ -58,7 +58,7 @@ qt_add_qml_module(neverd-harness-qt
   QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Surface.qml
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/WindowControl.qml ui/ChoiceField.qml ui/ModelSettings.qml ui/ContextWindowField.qml
-    ui/MarkdownView.qml ui/ContextMeter.qml ui/RunBudgetLabel.qml ui/Backdrop.qml
+    ui/MarkdownView.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/ThemedToolTip.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
@@ -155,7 +155,7 @@ if(BUILD_TESTING)
     target_compile_features(NeverDHarnessFrameTests PRIVATE cxx_std_20)
     target_include_directories(NeverDHarnessFrameTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
-    target_link_libraries(NeverDHarnessFrameTests PRIVATE Qt6::Gui Qt6::Test dwmapi)
+    target_link_libraries(NeverDHarnessFrameTests PRIVATE Qt6::Quick Qt6::Test dwmapi)
     if(MSVC)
       target_compile_options(NeverDHarnessFrameTests PRIVATE /utf-8)
     endif()

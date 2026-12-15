@@ -34,6 +34,22 @@ std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
 }
 
 ModelClient::ModelClient(QObject *parent) : QObject(parent) {
+  // Sample a rolling second of decoded output, independent of network packet
+  // boundaries. Two quiet samples clear the rate and suspend the timer.
+  RateTimer.setInterval(model_limits::kOutputRateSampleMs);
+  connect(&RateTimer, &QTimer::timeout, this, [this] {
+    const Sample now{Codec->streamedBytes(), RequestClock.elapsed()};
+    const auto bytes = now.Bytes - Previous.Bytes;
+    const auto ms = now.Ms - Previous.Ms;
+    Previous = Latest;
+    Latest = now;
+    if (bytes == 0)
+      RateTimer.stop();
+    LiveTps = ms > 0
+                  ? 1000.0 * bytes / model_limits::kEstimatedBytesPerToken / ms
+                  : 0;
+    emit outputRateChanged();
+  });
   Timer.setSingleShot(true);
   // The timeout measures silence, not the whole answer: every chunk of a
   // streamed reply starts it again, so long answers and reasoning finish.
@@ -74,15 +90,20 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Cancelled = false;
   TimedOut = false;
   Codec = std::make_unique<ProviderCodec>(profile.Protocol);
+  Previous = Latest = {};
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
-  Reply =
-      Network.post(*request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+  RequestClock.start();
+  Reply = Network.post(*request,
+                       QJsonDocument(body).toJson(QJsonDocument::Compact));
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
   connect(Reply, &QNetworkReply::finished, this, [this] {
     Timer.stop();
     read();
+    RateTimer.stop();
+    LiveTps = 0;
     ModelTurn turn;
+    const auto elapsed = RequestClock.elapsed();
     const int status =
         Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (Cancelled) {
@@ -104,6 +125,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     else
       turn = Codec->finish(Streaming, Body);
     turn.TimedOut = TimedOut;
+    turn.RequestMs = elapsed;
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
     Key.clear();
@@ -138,8 +160,13 @@ void ModelClient::read() {
       Failure = Codec->error();
       if (Reply->isRunning())
         Reply->abort();
-    } else if (Timer.isActive() && previous != Codec->progressEvents()) {
-      Timer.start();
+    } else {
+      if (Timer.isActive() && previous != Codec->progressEvents())
+        Timer.start();
+      if (!RateTimer.isActive() && Codec->streamedBytes() > Latest.Bytes) {
+        Previous.Ms = Latest.Ms = RequestClock.elapsed();
+        RateTimer.start();
+      }
     }
   } else {
     Body += bytes;

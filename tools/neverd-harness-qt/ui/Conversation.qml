@@ -271,6 +271,7 @@ Surface {
                         onClicked: conversation.modelSettingsRequested()
                     }
                     Item { Layout.fillWidth: true }
+                    OutputRateLabel { session: conversation.backend }
                     ContextMeter { usage: conversation.backend.contextUsage; compact: conversation.width < 660 }
                     ActionButton {
                         visible: conversation.backend.running

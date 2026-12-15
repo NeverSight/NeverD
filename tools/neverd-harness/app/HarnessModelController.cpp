@@ -1,4 +1,4 @@
-//===- HarnessModelController.cpp - Desktop AI actions ----------------------===//
+//===- HarnessModelController.cpp - Desktop AI actions --------------------===//
 //
 // NeverD Decompiler
 //
@@ -55,8 +55,8 @@ QVariantMap HarnessController::contextUsage() const {
   return usage.toJson(Profile).toVariantMap();
 }
 bool HarnessController::updateModelSettings(const QVariantMap &settings,
-                                          const QString &key, bool clearKey,
-                                          const QString &mcpPath) {
+                                            const QString &key, bool clearKey,
+                                            const QString &mcpPath) {
   if (credentialBusy()) {
     emit operationError(tr("Accessing the system credential store. Wait a "
                            "moment, then save again."));
@@ -103,8 +103,8 @@ bool HarnessController::updateModelSettings(const QVariantMap &settings,
 // typed for the form's server. Either travels only over HTTPS, or over plain
 // HTTP to this computer.
 bool HarnessController::keyMayTravel(const ModelProfile &candidate,
-                                   const QString &key, bool clearKey,
-                                   QString &error) const {
+                                     const QString &key, bool clearKey,
+                                     QString &error) const {
   const bool savedKey =
       key.isEmpty() && !clearKey && !Profile.CredentialId.isEmpty();
   if (savedKey &&
@@ -122,8 +122,8 @@ bool HarnessController::keyMayTravel(const ModelProfile &candidate,
 }
 
 bool HarnessController::commitModelSettings(const ModelProfile &profile,
-                                          const QString &mcpPath,
-                                          const QString &newKey) {
+                                            const QString &mcpPath,
+                                            const QString &newKey) {
   cancelModelContext();
   StartupContextExpiry = QDeadlineTimer();
   const auto old = Profile;
@@ -524,7 +524,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
             const auto reviewError = runtime->reviewError();
             const auto interruption = error.isEmpty() ? reviewError : error;
             updateAnswer(session, messageId, display, runtime->resultStatus(),
-                         false);
+                         false, runtime->turnUsage());
             QString storageError;
             if (const auto *target = findProject(session.ProjectId))
               if (!ProjectStore::saveConversation(*target,
@@ -602,7 +602,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
 void HarnessController::updateAnswer(const SessionKey &session,
                                      const QString &messageId,
                                      const QString &text, const QString &status,
-                                     bool append) {
+                                     bool append,
+                                     const QJsonObject &turnUsage) {
   auto conversation = Conversations.value(session);
   auto messages = conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
@@ -611,6 +612,8 @@ void HarnessController::updateAnswer(const SessionKey &session,
       continue;
     message["text"] = append ? message["text"].toString() + text : text;
     message["status"] = status;
+    if (!turnUsage.isEmpty())
+      message["turnUsage"] = turnUsage;
     messages[i] = message;
     break;
   }

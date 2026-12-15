@@ -81,6 +81,7 @@ inline constexpr int kCompactOutputDivisor = 8;
 inline constexpr int kEstimatedBytesPerToken = 3;
 inline constexpr int kRunAutosaveMs = 1000;
 inline constexpr int kStreamUiUpdateMs = 40;
+inline constexpr int kOutputRateSampleMs = 500;
 inline constexpr int kProcessExitWaitMs = 1000;
 inline constexpr int kMaxToolTextCharacters = 65536;
 inline constexpr int kToolSearchResultCount = 4;

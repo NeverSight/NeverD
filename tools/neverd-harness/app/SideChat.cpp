@@ -53,36 +53,36 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
             SaveTimer.start();
             emit messagesChanged();
           });
-  connect(&Runtime, &ResearchRuntime::finished, this,
-          [this](QString text, const QString &error, bool cancelled) {
-            auto messages = Conversation["messages"].toArray();
-            for (qsizetype i = 0; i < messages.size(); ++i) {
-              auto message = messages[i].toObject();
-              if (message["status"] == "pending") {
-                message["status"] = "interrupted";
-                messages[i] = message;
-              }
-            }
-            Conversation["messages"] = messages;
-            if (cancelled || !error.isEmpty() ||
-                !Runtime.reviewError().isEmpty())
-              Conversation["queuePaused"] = true;
-            if (!error.isEmpty()) {
-              if (text.isEmpty())
-                text = answer(MessageId);
-              text += "\n\n" + error;
-            }
-            updateAnswer(text, Runtime.resultStatus(), false);
-            QString storageError;
-            if (!flush(storageError))
-              emit operationError(storageError);
-            emit messagesChanged();
-            emit runChanged();
-            emit finished();
-            emit draftChanged();
-            if (error.isEmpty() && !cancelled && !queuePaused())
-              QTimer::singleShot(0, this, &SideChat::nextInputRequested);
-          });
+  connect(
+      &Runtime, &ResearchRuntime::finished, this,
+      [this](QString text, const QString &error, bool cancelled) {
+        auto messages = Conversation["messages"].toArray();
+        for (qsizetype i = 0; i < messages.size(); ++i) {
+          auto message = messages[i].toObject();
+          if (message["status"] == "pending") {
+            message["status"] = "interrupted";
+            messages[i] = message;
+          }
+        }
+        Conversation["messages"] = messages;
+        if (cancelled || !error.isEmpty() || !Runtime.reviewError().isEmpty())
+          Conversation["queuePaused"] = true;
+        if (!error.isEmpty()) {
+          if (text.isEmpty())
+            text = answer(MessageId);
+          text += "\n\n" + error;
+        }
+        updateAnswer(text, Runtime.resultStatus(), false, Runtime.turnUsage());
+        QString storageError;
+        if (!flush(storageError))
+          emit operationError(storageError);
+        emit messagesChanged();
+        emit runChanged();
+        emit finished();
+        emit draftChanged();
+        if (error.isEmpty() && !cancelled && !queuePaused())
+          QTimer::singleShot(0, this, &SideChat::nextInputRequested);
+      });
 }
 bool SideChat::load(QString &error) {
   if (!ProjectStore::readConversation(ProjectValue, Conversation, error, Id))
@@ -334,7 +334,7 @@ void SideChat::discardQueuedInput(const QString &id) {
     }
 }
 void SideChat::updateAnswer(const QString &text, const QString &status,
-                            bool append) {
+                            bool append, const QJsonObject &turnUsage) {
   auto messages = Conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
@@ -342,6 +342,8 @@ void SideChat::updateAnswer(const QString &text, const QString &status,
       continue;
     message["text"] = append ? message["text"].toString() + text : text;
     message["status"] = status;
+    if (!turnUsage.isEmpty())
+      message["turnUsage"] = turnUsage;
     messages[i] = message;
     break;
   }

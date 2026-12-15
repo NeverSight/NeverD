@@ -8,9 +8,9 @@
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H
-#include "HarnessLoop.h"
 #include "AnalysisSession.h"
 #include "ExecutionTrace.h"
+#include "HarnessLoop.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -64,6 +64,7 @@ public:
   }
   QVariantList progress() const;
   QVariantMap contextUsage() const;
+  QJsonObject turnUsage() const { return TurnUsage; }
   QString runId() const { return RunId; }
   QJsonObject goalReport() const { return GoalReport; }
   QVariantList execution() const { return Trace.rows(); }
@@ -89,7 +90,8 @@ private:
   void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
                          QString &error);
   void drainSubtasks();
-  void configureBuiltins(HarnessLoop *loop, const QString &bound, QString &error);
+  void configureBuiltins(HarnessLoop *loop, const QString &bound,
+                         QString &error);
   void runScript(const HarnessLoop &loop, const QString &bound, Call call);
   const AnalysisObject *objectForTool(const QString &bound,
                                       const QString &requested,
@@ -157,6 +159,7 @@ private:
   ExecutionTrace Trace;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
+  QJsonObject TurnUsage;
   bool Running = false;
   bool Cancelling = false;
   int PendingReviews = 0;

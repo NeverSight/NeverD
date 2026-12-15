@@ -1,4 +1,4 @@
-//===- Config.h - Harness application storage policy --------------*- C++ -*-===//
+//===- Config.h - Harness application storage policy ------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -35,6 +35,8 @@ inline constexpr int kScriptSeconds = 10;
 inline constexpr int kScriptMemoryMiB = 64;
 inline constexpr int kScriptOutputBytes = 48 * 1024;
 inline constexpr int kDraftSaveDelayMs = 500;
+// Windows caption drag starts after one logical pixel of click jitter.
+inline constexpr int kTitleDragThresholdPx = 2;
 inline constexpr int kCaptureSettleMs = 200;
 // How long a second start waits to reach the window already running.
 inline constexpr int kInstanceProbeMs = 500;

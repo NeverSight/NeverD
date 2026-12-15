@@ -1,4 +1,4 @@
-//===- HarnessLoop.h - Stateful model and tool loop ---------------*- C++ -*-===//
+//===- HarnessLoop.h - Stateful model and tool loop -------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -20,6 +20,7 @@
 #include <QSet>
 #include <QStringList>
 #include <memory>
+#include <optional>
 
 namespace neverd::harness {
 class AnswerSchema;
@@ -29,12 +30,18 @@ struct RunBudget {
   // Only an explicitly configured goal supplies a positive token limit.
   qint64 TokenLimit = 0, Tokens = 0, Reserved = 0;
   bool Estimated = false, LimitReached = false;
+  // All loops in one reply share these counters. A goal can span replies.
+  struct {
+    qint64 Input = 0, Output = 0, ModelMs = 0;
+    std::optional<qint64> Cached;
+    bool Estimated = false, Incomplete = false, CacheIncomplete = false;
+  } Turn;
 };
 class HarnessLoop final : public QObject {
   Q_OBJECT
 public:
   HarnessLoop(QString projectId, QString id, ModelProfile profile, QString key,
-            std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
+              std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
   void start(QString system, QString prompt, QString sessionPath);
   void cancel();
   bool steer(const QString &inputId, const QString &text);
@@ -45,6 +52,7 @@ public:
   QString activity() const { return Activity; }
   int steps() const { return Steps; }
   bool running() const { return Running; }
+  double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
   QVariantMap contextUsage() const {
     return Usage.toJson(Profile).toVariantMap();

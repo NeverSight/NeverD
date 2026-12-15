@@ -164,6 +164,14 @@ bool ProviderCodec::event(const QByteArray &data,
   if (Protocol == ModelProtocol::Responses) {
     if (type.endsWith(".delta") && !obj["delta"].toString().isEmpty())
       ++ProgressEvents;
+    // Count decoded model output, excluding SSE framing, signatures and the
+    // final copy of the answer. A stream event can contain many tokens.
+    if (type == "response.output_text.delta" ||
+        type == "response.function_call_arguments.delta" ||
+        type == "response.reasoning_summary_text.delta" ||
+        type == "response.reasoning_text.delta" ||
+        type == "response.custom_tool_call_input.delta")
+      StreamedBytes += obj["delta"].toString().toUtf8().size();
     if (type == "response.output_text.delta")
       delta(obj["delta"].toString());
     else if (type == "response.completed") {
@@ -190,6 +198,8 @@ bool ProviderCodec::event(const QByteArray &data,
     const auto choice = choices[0].toObject();
     const auto d = choice["delta"].toObject();
     const auto text = d["content"].toString();
+    StreamedBytes += text.toUtf8().size() +
+                     d["reasoning_content"].toString().toUtf8().size();
     if (!text.isEmpty() || !d["reasoning_content"].toString().isEmpty() ||
         !d["tool_calls"].toArray().isEmpty())
       ++ProgressEvents;
@@ -211,8 +221,10 @@ bool ProviderCodec::event(const QByteArray &data,
       auto function = block["function"].toObject();
       const auto incoming = call["function"].toObject();
       for (const char *key : {"name", "arguments"})
-        if (incoming[key].isString())
+        if (incoming[key].isString()) {
+          StreamedBytes += incoming[key].toString().toUtf8().size();
           function[key] = function[key].toString() + incoming[key].toString();
+        }
       block["function"] = function;
     }
     if (choice["finish_reason"].isString())
@@ -227,6 +239,8 @@ bool ProviderCodec::event(const QByteArray &data,
         return false;
       }
       Blocks[index] = obj["content_block"].toObject();
+      for (const char *key : {"text", "thinking", "name"})
+        StreamedBytes += Blocks[index].value(key).toString().toUtf8().size();
       if (Blocks[index]["type"] == "text")
         delta(Blocks[index]["text"].toString());
     } else if (type == "content_block_delta") {
@@ -237,6 +251,8 @@ bool ProviderCodec::event(const QByteArray &data,
       const auto d = obj["delta"].toObject();
       auto &block = Blocks[index];
       const auto kind = d["type"].toString();
+      for (const char *key : {"text", "thinking", "partial_json"})
+        StreamedBytes += d[key].toString().toUtf8().size();
       if (!d["text"].toString().isEmpty() ||
           !d["thinking"].toString().isEmpty() ||
           !d["partial_json"].toString().isEmpty() ||
