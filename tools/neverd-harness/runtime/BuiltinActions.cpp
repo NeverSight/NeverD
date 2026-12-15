@@ -1149,6 +1149,23 @@ QString checkScriptOutput(const QJsonObject &check, const QJsonObject &sources,
     result["checked"] = check;
   return {};
 }
+
+// Models often read a key they passed in sources or inputs as a variable of
+// that name. Say where the value is; the script stays as written.
+QString passedKeyHint(const QString &error, const QJsonObject &args) {
+  static const QRegularExpression undefined(QStringLiteral(
+      R"(NameError: name '([A-Za-z_][A-Za-z0-9_]*)' is not defined)"));
+  const auto match = undefined.match(error);
+  if (!match.hasMatch())
+    return {};
+  const auto name = match.captured(1);
+  for (const auto &table :
+       {QStringLiteral("sources"), QStringLiteral("inputs")})
+    if (args[table].toObject().contains(name))
+      return QStringLiteral(" %1 is a key of %2: read it as %2['%1'].")
+          .arg(name, table);
+  return {};
+}
 } // namespace
 
 QString ResearchRuntime::literalIssue(const HarnessLoop &loop,
@@ -1230,6 +1247,9 @@ void ResearchRuntime::runScript(const HarnessLoop &loop, const QString &bound,
       [this, call, target, args, input, name](QJsonObject result) {
         if (plugin::terminal(call->snapshot().Phase))
           return;
+        if (result.value("error_code") == "python_failed")
+          result["error"] = result["error"].toString() +
+                            passedKeyHint(result["error"].toString(), args);
         if (!result.contains("error")) {
           const auto error = checkScriptOutput(args["check"].toObject(),
                                                input.Sources, name, result);

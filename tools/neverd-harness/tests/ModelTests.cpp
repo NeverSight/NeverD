@@ -3503,8 +3503,26 @@ private slots:
              script("compare", "print('[4]')", "small", {{"x", "@a"}},
                     {{"equals", "x"}}),
              script("unknown", "print(0)", {},
-                    {{"x", "0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"}})}));
+                    {{"x", "0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"}}),
+             script("bare", "print(x)", {}, {{"x", "@a"}}),
+             toolCall(
+                 "run_python", "input",
+                 {{"code", "print(k)"}, {"inputs", QJsonObject{{"k", 1}}}}),
+             script("own", "print(y)", {}, {{"x", "@a"}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    // A key passed in sources or inputs and read as a variable of its own
+    // name: the error says where the value is.
+    const auto bare = output("bare")["error"].toString();
+    QVERIFY2(bare.contains("NameError: name 'x' is not defined") &&
+                 bare.endsWith(" x is a key of sources: read it as "
+                               "sources['x']."),
+             qPrintable(bare));
+    QVERIFY2(output("input")["error"].toString().endsWith(
+                 " k is a key of inputs: read it as inputs['k']."),
+             qPrintable(output("input")["error"].toString()));
+    QVERIFY2(output("own")["error"].toString().contains("name 'y'") &&
+                 !output("own")["error"].toString().contains("is a key of"),
+             qPrintable(output("own")["error"].toString()));
     // An ID that names no record comes back as that ID and a way out. The
     // project's place on this machine is not the model's to know.
     const auto unknown = output("unknown")["error"].toString();
