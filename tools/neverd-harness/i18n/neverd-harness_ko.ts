@@ -1095,6 +1095,17 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>모델 검색</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>일치하는 모델이 없습니다</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model ID used by the server</source>
         <translation>서버에서 사용하는 모델 ID</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>모델 선택</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>가져오는 중…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>모델 목록 가져오기</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>모델 응답이 설정된 크기 한도를 초과합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>모델 목록을 가져올 수 없습니다(HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>모델 목록을 가져올 수 없습니다. API URL을 확인하거나 모델 이름을 직접 입력하세요.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>서버에서 모델을 반환하지 않았습니다. 모델 이름을 직접 입력하세요.</translation>
     </message>
 </context>
 <context>

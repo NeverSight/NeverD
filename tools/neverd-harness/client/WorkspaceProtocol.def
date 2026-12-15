@@ -160,6 +160,11 @@ HARNESS_ACTION(void, requestModelContext,
                 bool clearKey),
                (requestId, settings, key, clearKey))
 HARNESS_ACTION(void, cancelModelContext, (), ())
+HARNESS_ACTION(void, requestModelList,
+               (int requestId, const QVariantMap &settings, const QString &key,
+                bool clearKey),
+               (requestId, settings, key, clearKey))
+HARNESS_ACTION(void, cancelModelList, (), ())
 HARNESS_ACTION(bool, sendRequest, (const QString &objectId), (objectId))
 // The controller's verbatim flag is reserved for headless prompts.
 HARNESS_ACTION(bool, submitRequest,

@@ -1095,6 +1095,17 @@ Revisione dell’analisi %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Cerca modelli</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>Nessun modello corrispondente</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Revisione dell’analisi %3 · %4</translation>
     <message>
         <source>Model ID used by the server</source>
         <translation>ID del modello usato dal server</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Scegli un modello</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Caricamento…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>Carica modelli</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>La risposta del modello supera il limite di dimensione configurato.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>Impossibile caricare i modelli (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>Impossibile caricare i modelli. Controlla l’URL dell’API o inserisci manualmente il nome del modello.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>Nessun modello restituito. Inserisci manualmente il nome del modello.</translation>
     </message>
 </context>
 <context>

@@ -1095,6 +1095,17 @@ Révision de l’analyse %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Rechercher un modèle</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>Aucun modèle correspondant</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Révision de l’analyse %3 · %4</translation>
     <message>
         <source>Model ID used by the server</source>
         <translation>ID du modèle utilisé par le serveur</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Choisir un modèle</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Chargement…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>Charger les modèles</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>La réponse du modèle dépasse la limite de taille configurée.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>Impossible de charger les modèles (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>Impossible de charger les modèles. Vérifiez l’URL de l’API ou saisissez le nom du modèle manuellement.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>Aucun modèle renvoyé. Saisissez le nom du modèle manuellement.</translation>
     </message>
 </context>
 <context>

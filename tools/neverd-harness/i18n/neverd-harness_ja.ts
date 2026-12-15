@@ -1095,6 +1095,17 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>モデルを検索</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>一致するモデルがありません</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model ID used by the server</source>
         <translation>サーバーで使用するモデル ID</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>モデルを選択</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>取得中…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>モデル一覧を取得</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>モデルの応答が設定されたサイズ上限を超えています。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>モデル一覧を取得できませんでした（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>モデル一覧を取得できません。API の URL を確認するか、モデル名を手入力してください。</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>モデルが返されませんでした。モデル名を手入力してください。</translation>
     </message>
 </context>
 <context>

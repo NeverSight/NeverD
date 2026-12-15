@@ -208,6 +208,9 @@ public:
                                        const QVariantMap &settings,
                                        const QString &key, bool clearKey);
   Q_INVOKABLE void cancelModelContext();
+  Q_INVOKABLE void requestModelList(int requestId, const QVariantMap &settings,
+                                    const QString &key, bool clearKey);
+  Q_INVOKABLE void cancelModelList();
   Q_INVOKABLE bool sendRequest(const QString &objectId);
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
@@ -262,6 +265,8 @@ signals:
   void notice(const QString &message);
   void modelSettingsSaved();
   void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelListResolved(int requestId, const QVariantList &models,
+                         const QString &error);
   void evidenceOpened(const QString &id, const QString &title);
   void sideChatOpened();
 

@@ -1095,6 +1095,17 @@ Analysis revision %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Search models</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>No matching models</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Model ID used by the server</source>
         <translation>Model ID used by the server</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Choose a model</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Fetching…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>Fetch models</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>Model response exceeds the configured size limit.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>Could not fetch models (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>Could not fetch models. Check the API URL or enter a model name manually.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>No models returned. Enter a model name manually.</translation>
     </message>
 </context>
 <context>

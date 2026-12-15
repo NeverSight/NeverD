@@ -131,6 +131,14 @@ HarnessWorkspace::HarnessWorkspace(
           [this](const auto &text) {
             postEvent({{"type", "notice"}, {"text", text}});
           });
+  connect(
+      &Controller, &HarnessController::modelListResolved, this,
+      [this](int requestId, const QJsonArray &models, const QString &error) {
+        postEvent({{"type", "model_list_resolved"},
+                   {"requestId", requestId},
+                   {"models", models},
+                   {"text", error}});
+      });
   connect(&Controller, &HarnessController::modelContextResolved, this,
           [this](int requestId, int tokens, const QString &error) {
             postEvent({{"type", "model_context_resolved"},

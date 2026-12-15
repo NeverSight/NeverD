@@ -758,8 +758,13 @@ ApplicationWindow {
         "property string connectionStatus: \"\"\n"
         "property string mcpPath: \"\"\n"
         "property int ticket: 0\n"
+        "property int listTicket: 0\n"
         "signal credentialChanged()\n"
         "signal modelSettingsSaved()\n"
+        "signal modelListResolved(int id, var models, string error)\n"
+        "function requestModelList(id, settings, key, clear) { listTicket = id "
+        "}\n"
+        "function cancelModelList() { listTicket = 0 }\n"
         "signal modelContextResolved(int id, int tokens, string error)\n"
         "function requestModelContext(id, settings, key, clear) { ticket = id "
         "}\n"
@@ -771,6 +776,8 @@ ApplicationWindow {
     QVERIFY2(backend, qPrintable(backendComponent.errorString()));
     QQuickWindow window;
     window.resize(1200, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
     const auto path = QFINDTESTDATA("../ui/ModelSettings.qml");
     QVERIFY(!path.isEmpty());
     QQmlComponent component(&engine, QUrl::fromLocalFile(path));
@@ -795,6 +802,29 @@ ApplicationWindow {
     QCOMPARE(value("values().contextTokens").toInt(), 1048576);
     QCOMPARE(value("values().outputTokens").toInt(), 8192);
     QVERIFY(value("values().followModelContext").toBool());
+    auto *fetch = page->findChild<QQuickItem *>("fetchModels");
+    QVERIFY(fetch);
+    QTRY_VERIFY(fetch->isVisible() && fetch->isEnabled() && fetch->width() > 0);
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto clickFetch = [&] {
+      QCoreApplication::processEvents();
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          fetch->mapToScene(fetch->boundingRect().center()).toPoint());
+    };
+    clickFetch();
+    QTRY_VERIFY(backend->property("listTicket").toInt() > 0);
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'sample'}, {id:'family/second', contextTokens:200000}], '')");
+    auto *filter = page->findChild<QQuickItem *>("modelFilter");
+    QVERIFY(filter);
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QCOMPARE(value("values().model").toString(), "sample");
+    QTest::keyClick(&window, Qt::Key_F);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(value("values().model").toString(), "family/second");
+    QCOMPARE(value("values().contextTokens").toInt(), 200000);
+    QCOMPARE(backend->property("ticket").toInt(), first);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "invalidateLimit"));
     QVERIFY(QMetaObject::invokeMethod(page.get(), "checkLimit"));
     const int second = backend->property("ticket").toInt();
@@ -805,7 +835,25 @@ ApplicationWindow {
     QVERIFY(page->property("contextReady").toBool());
     QVERIFY(!value("values().followModelContext").toBool());
     QVERIFY(!page->property("limitMessage").toString().isEmpty());
+    clickFetch();
+    value("backend.modelListResolved(backend.listTicket, [], 'HTTP 403')");
+    QCOMPARE(page->property("listError").toString(), "HTTP 403");
+    QCOMPARE(value("values().model").toString(), "family/second");
+    QVERIFY(fetch->isEnabled());
+    clickFetch();
+    QVERIFY(backend->property("listTicket").toInt() > 0);
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'manual', contextTokens:987654}], '')");
+    QTRY_VERIFY(filter->hasActiveFocus());
+    const auto manualLimit = value("values().contextTokens").toInt();
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(value("values().model").toString(), "manual");
+    QCOMPARE(value("values().contextTokens").toInt(), manualLimit);
+    QVERIFY(!value("values().followModelContext").toBool());
+    clickFetch();
+    QVERIFY(backend->property("listTicket").toInt() > 0);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
+    QTRY_COMPARE(backend->property("listTicket").toInt(), 0);
   }
 
   void editAndSaveInTheAppearancePage() {

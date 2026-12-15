@@ -146,6 +146,98 @@ signals:
 class ModelTests : public QObject {
   Q_OBJECT
 private slots:
+  void modelListWorksBeforeChoosingOrSavingAModel() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    const auto saved = controller.modelSettings();
+    const QVariantMap settings{
+        {"url", QUrl(server.url())
+                    .resolved(QUrl("/proxy/v1/chat/completions"))
+                    .toString()},
+        {"protocol", "chat-completions"}};
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(1, settings, "fixture", false);
+    QVERIFY(server.waitForRequest(0));
+    QVERIFY(server.Headers[0].startsWith("GET /proxy/v1/models "));
+    QVERIFY(
+        server.Headers[0].toLower().contains("authorization: bearer fixture"));
+    server.respond(
+        0,
+        {{"data",
+          QJsonArray{QJsonObject{{"id", "family/model"},
+                                 {"context_length", 1000000},
+                                 {"top_provider",
+                                  QJsonObject{{"context_length", 128000}}}},
+                     QJsonObject{{"id", "family/model"}},
+                     QJsonObject{{"id", " "}}, QJsonObject{{"id", "bad\nid"}},
+                     QJsonObject{{"id", "second"}, {"max_tokens", 1024}}}}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 1);
+    QVERIFY(done[0][2].toString().isEmpty());
+    const auto models = done[0][1].toJsonArray();
+    QCOMPARE(models.size(), 2);
+    QCOMPARE(models[0].toObject()["id"].toString(), "family/model");
+    QCOMPARE(models[0].toObject()["contextTokens"].toInt(), 128000);
+    QCOMPARE(models[1].toObject()["id"].toString(), "second");
+    QCOMPARE(models[1].toObject()["contextTokens"].toInt(), 0);
+    QCOMPARE(controller.modelSettings(), saved);
+    QCOMPARE(server.Requests.size(), 1);
+  }
+
+  void messagesModelListFollowsTheServerCursor() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    ModelProfile p;
+    p.Protocol = ModelProtocol::Messages;
+    p.BaseUrl = QUrl(server.url()).resolved(QUrl("/v1")).toString();
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(7, p.toJson().toVariantMap(), "fixture", false);
+    QVERIFY(server.waitForRequest(0));
+    QVERIFY(server.Headers[0].startsWith("GET /v1/models "));
+    QVERIFY(server.Headers[0].toLower().contains("x-api-key: fixture"));
+    QVERIFY(server.Headers[0].toLower().contains("anthropic-version: "));
+    server.respond(0, {{"data", QJsonArray{QJsonObject{{"id", "first"}}}},
+                       {"has_more", true},
+                       {"last_id", "first"}});
+    QVERIFY(server.waitForRequest(1));
+    QVERIFY(server.Headers[1].startsWith("GET /v1/models?after_id=first "));
+    QVERIFY(done.isEmpty());
+    server.respond(1, {{"data", QJsonArray{QJsonObject{{"id", "second"}}}},
+                       {"has_more", false}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][1].toJsonArray().size(), 2);
+  }
+
+  void modelListCancelsStaleRequestsAndReportsErrorsWithoutEchoingBodies() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    const QVariantMap settings{{"url", server.url()},
+                               {"protocol", "responses"}};
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(1, settings, {}, false);
+    QVERIFY(server.waitForRequest(0));
+    controller.requestModelList(2, settings, {}, false);
+    QVERIFY(server.waitForRequest(1));
+    server.respond(1, {{"error", "private detail"}}, 401);
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 2);
+    QVERIFY(done[0][1].toJsonArray().isEmpty());
+    QVERIFY(done[0][2].toString().contains("401"));
+    QVERIFY(!done[0][2].toString().contains("private"));
+    controller.requestModelList(3, settings, {}, false);
+    QVERIFY(server.waitForRequest(2));
+    server.respond(2, {{"data", QJsonArray{}}});
+    QTRY_COMPARE(done.size(), 2);
+    QVERIFY(!done[1][2].toString().isEmpty());
+    controller.requestModelList(4, settings, {}, false);
+    QVERIFY(server.waitForRequest(3));
+    controller.cancelModelList();
+    QCOMPARE(done.size(), 2);
+  }
+
   void modelContextMatchesExactIdAndNeverUsesOutputLimit() {
     QTemporaryDir home;
     HarnessController controller(home.path());
@@ -3869,6 +3961,11 @@ private slots:
     // A key for a plain HTTP server on another machine is refused.
     auto settings = saved.toJson().toVariantMap();
     settings["url"] = remote.BaseUrl;
+    QSignalSpy listed(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(1, settings, "fixture", false);
+    QCOMPARE(listed.size(), 1);
+    QVERIFY(listed[0][1].toJsonArray().isEmpty());
+    QVERIFY(listed[0][2].toString().contains("HTTPS"));
     QVERIFY(!controller.updateModelSettings(settings, "sk-new-key-123456",
                                             false, ""));
     QVERIFY(errors.count() == 1 &&

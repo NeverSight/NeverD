@@ -1,18 +1,16 @@
-//===- ModelContextLookup.cpp - Model metadata requests
-//--------------------===//
+//===- ModelMetadataLookup.cpp - Model metadata requests ------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Read limits from the configured server without making a generation request.
+/// Read model IDs and limits without making a generation request.
 //===----------------------------------------------------------------------===//
 
-#include "ModelContextLookup.h"
+#include "ModelMetadataLookup.h"
 
 #include "ModelClient.h"
 
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <algorithm>
 
@@ -39,6 +37,14 @@ int advertisedWindow(const QJsonObject &model) {
   return window;
 }
 
+QJsonArray entriesIn(const QJsonDocument &doc) {
+  if (doc.isArray())
+    return doc.array();
+  const auto root = doc.object();
+  return root["data"].isArray() ? root["data"].toArray()
+                                : root["models"].toArray();
+}
+
 int windowFor(const QByteArray &bytes, const QString &model, bool detail) {
   const auto doc = QJsonDocument::fromJson(bytes);
   const auto root = doc.object();
@@ -50,9 +56,7 @@ int windowFor(const QByteArray &bytes, const QString &model, bool detail) {
       return 0;
     return advertisedWindow(entry);
   }
-  const auto entries = doc.isArray()            ? doc.array()
-                       : root["data"].isArray() ? root["data"].toArray()
-                                                : root["models"].toArray();
+  const auto entries = entriesIn(doc);
   for (const auto &candidate : entries) {
     const auto entry = candidate.toObject();
     if (entry["id"] == model)
@@ -62,20 +66,19 @@ int windowFor(const QByteArray &bytes, const QString &model, bool detail) {
 }
 } // namespace
 
-ModelContextLookup::ModelContextLookup(QObject *parent) : QObject(parent) {
+ModelMetadataLookup::ModelMetadataLookup(QObject *parent) : QObject(parent) {
   Deadline.setSingleShot(true);
-  connect(&Deadline, &QTimer::timeout, this, [this] {
-    cancel();
-    emit resolved(0);
-  });
+  connect(&Deadline, &QTimer::timeout, this, [this] { fail(); });
 }
 
-void ModelContextLookup::start(const ModelProfile &profile,
-                               const QString &key) {
+void ModelMetadataLookup::start(const ModelProfile &profile, const QString &key,
+                                Query query) {
+  Requested = query;
   const auto request = modelRequest(profile, key);
-  if (!request || profile.Model.isEmpty() || profile.Model == "." ||
-      profile.Model == "..") {
-    emit resolved(0);
+  if (!request || (query == Query::Context &&
+                   (profile.Model.isEmpty() || profile.Model == "." ||
+                    profile.Model == ".."))) {
+    fail();
     return;
   }
   Request = *request;
@@ -86,10 +89,11 @@ void ModelContextLookup::start(const ModelProfile &profile,
                           model_limits::kContextLookupTimeoutMs));
   // Messages exposes individual model metadata. Compatible gateways often
   // publish limits only in the catalog, including IDs containing a slash.
-  fetch(profile.Protocol == ModelProtocol::Messages, true);
+  const bool context = query == Query::Context;
+  fetch(context && profile.Protocol == ModelProtocol::Messages, context);
 }
 
-void ModelContextLookup::cancel() {
+void ModelMetadataLookup::cancel() {
   Deadline.stop();
   if (Reply) {
     Reply->disconnect(this);
@@ -99,7 +103,62 @@ void ModelContextLookup::cancel() {
   }
 }
 
-void ModelContextLookup::fetch(bool detail, bool allowFallback) {
+void ModelMetadataLookup::fail(int status) {
+  cancel();
+  if (Requested == Query::Context)
+    emit resolved(0);
+  else
+    emit listed({}, status ? tr("Could not fetch models (HTTP %1).").arg(status)
+                           : tr("Could not fetch models. Check the API URL or "
+                                "enter a model name manually."));
+}
+
+void ModelMetadataLookup::readPage(const QByteArray &bytes) {
+  const auto doc = QJsonDocument::fromJson(bytes);
+  const auto root = doc.object();
+  if ((root.contains("error") && !root["error"].isNull()) ||
+      (!doc.isArray() && !root["data"].isArray() &&
+       !root["models"].isArray())) {
+    fail();
+    return;
+  }
+  const auto entries = entriesIn(doc);
+  const auto previous = Models.size();
+  for (const auto &candidate : entries) {
+    const auto entry = candidate.toObject();
+    const auto id =
+        (candidate.isString() ? candidate : entry["id"]).toString().trimmed();
+    if (id.isEmpty() || id.contains('\r') || id.contains('\n') ||
+        ModelIds.contains(id))
+      continue;
+    ModelIds.insert(id);
+    Models.append(
+        QJsonObject{{"id", id}, {"contextTokens", advertisedWindow(entry)}});
+  }
+  // Messages paginates by ID. Only the cursor comes from the response.
+  // All pages stay on the original server and share the deadline and byte
+  // limit.
+  if (root["has_more"].toBool()) {
+    const auto cursor = root["last_id"].toString();
+    RemainingBytes -= bytes.size();
+    if (cursor.isEmpty() || Models.size() == previous || RemainingBytes <= 0) {
+      fail();
+      return;
+    }
+    ModelsUrl.setQuery("after_id=" +
+                           QString::fromLatin1(QUrl::toPercentEncoding(cursor)),
+                       QUrl::StrictMode);
+    fetch(false, false);
+    return;
+  }
+  Deadline.stop();
+  emit listed(Models,
+              Models.isEmpty()
+                  ? tr("No models returned. Enter a model name manually.")
+                  : QString{});
+}
+
+void ModelMetadataLookup::fetch(bool detail, bool allowFallback) {
   auto url = ModelsUrl;
   if (detail)
     url.setPath(url.path(QUrl::FullyEncoded) + '/' +
@@ -107,12 +166,10 @@ void ModelContextLookup::fetch(bool detail, bool allowFallback) {
                 QUrl::StrictMode);
   Request.setUrl(url);
   Reply = Network.get(Request);
-  Reply->setReadBufferSize(model_limits::kMaxResponseBytes + 1);
+  Reply->setReadBufferSize(RemainingBytes + 1);
   connect(Reply, &QNetworkReply::readyRead, this, [this] {
-    if (Reply->bytesAvailable() > model_limits::kMaxResponseBytes) {
-      cancel();
-      emit resolved(0);
-    }
+    if (Reply->bytesAvailable() > RemainingBytes)
+      fail();
   });
   connect(Reply, &QNetworkReply::finished, this, [this, detail, allowFallback] {
     auto *reply = Reply;
@@ -121,7 +178,14 @@ void ModelContextLookup::fetch(bool detail, bool allowFallback) {
     const int status =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool ok = status == 200 && reply->error() == QNetworkReply::NoError &&
-                    reply->bytesAvailable() <= model_limits::kMaxResponseBytes;
+                    reply->bytesAvailable() <= RemainingBytes;
+    if (Requested == Query::List) {
+      if (ok)
+        readPage(reply->readAll());
+      else
+        fail(status == 200 ? 0 : status);
+      return;
+    }
     const int tokens = ok ? windowFor(reply->readAll(), Model, detail) : 0;
     // Do not follow redirects or retry authorization and rate-limit errors.
     if (!tokens && allowFallback && (ok || status == 404 || status == 405)) {

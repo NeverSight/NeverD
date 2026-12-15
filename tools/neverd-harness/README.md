@@ -1047,6 +1047,17 @@ different server (scheme, host or port), saving or testing asks for that
 server's key instead of sending the saved one. A key travels only over HTTPS,
 or over plain HTTP to this computer (`localhost` or a loopback address); a
 self-hosted service elsewhere without a key may still use HTTP.
+
+In **Model and analysis settings**, enter the API URL and any required key,
+then select **Fetch models** beside **Model name**. The CLI queries the
+server's `models` endpoint with the current form settings. You can leave the
+model name blank while fetching. Search by ID and select a result with a
+click or the arrow keys and Enter. The arrow in the field reopens the list.
+Fetching leaves the current model unchanged. If the service has no list,
+type the model ID directly. Select **Save** to apply your choice.
+With **Follow model context limit** enabled, selecting a model uses the
+limit in the list when available and otherwise starts the usual lookup.
+
 The model timeout measures inactivity for both investigations and context
 compaction. Text, reasoning and tool arguments extend an active SSE stream.
 Heartbeat events do not extend it. A non-streaming successful response

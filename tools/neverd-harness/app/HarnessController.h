@@ -34,7 +34,7 @@
 
 namespace neverd::harness {
 struct WorkbenchConversation;
-class ModelContextLookup;
+class ModelMetadataLookup;
 enum class ShutdownStatus { Ready, Pending, Failed };
 
 class HarnessController final : public QObject {
@@ -161,6 +161,9 @@ public:
   void requestModelContext(int requestId, const QVariantMap &settings,
                            const QString &key, bool clearKey);
   void cancelModelContext();
+  void requestModelList(int requestId, const QVariantMap &settings,
+                        const QString &key, bool clearKey);
+  void cancelModelList();
   bool sendRequest(const QString &objectId);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
@@ -207,6 +210,8 @@ signals:
   void credentialChanged();
   void modelSettingsSaved();
   void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelListResolved(int requestId, const QJsonArray &models,
+                         const QString &error);
   void busyChanged();
   void previewChanged();
   void operationError(const QString &message);
@@ -289,7 +294,8 @@ private:
                            const QString &newKey);
   std::optional<ModelProfile> connectionProfile(const QVariantMap &settings,
                                                 QString &key, bool clearKey,
-                                                QString &error) const;
+                                                QString &error,
+                                                bool requireModel = true) const;
   void refreshModelContext();
   void startModelContext(int requestId, const ModelProfile &profile,
                          const QString &key);
@@ -365,7 +371,7 @@ private:
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
   QPointer<ModelClient> TestClient;
-  QPointer<ModelContextLookup> ContextLookup;
+  QPointer<ModelMetadataLookup> ContextLookup, ListLookup;
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;

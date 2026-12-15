@@ -253,6 +253,10 @@ void WorkspaceClient::notify() {
     else if (type == "model_context_resolved")
       emit modelContextResolved(event.value("requestId").toInt(),
                                 event.value("tokens").toInt(), text);
+    else if (type == "model_list_resolved")
+      emit modelListResolved(event.value("requestId").toInt(),
+                             event.value("models").toArray().toVariantList(),
+                             text);
     else if (type == "model_settings_saved")
       emit modelSettingsSaved();
     else if (type == "evidence_opened" && ShowEvidence &&

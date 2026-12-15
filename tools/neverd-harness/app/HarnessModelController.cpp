@@ -10,7 +10,7 @@
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "models/Credentials.h"
-#include "models/ModelContextLookup.h"
+#include "models/ModelMetadataLookup.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
@@ -126,6 +126,7 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
                                             const QString &mcpPath,
                                             const QString &newKey) {
   cancelModelContext();
+  cancelModelList();
   StartupContextExpiry = QDeadlineTimer();
   const auto old = Profile;
   Learner.cancel();
@@ -232,16 +233,49 @@ void HarnessController::removeCredential(const QString &id) {
 std::optional<ModelProfile>
 HarnessController::connectionProfile(const QVariantMap &settings,
                                      QString &secret, bool clearKey,
-                                     QString &error) const {
+                                     QString &error, bool requireModel) const {
   auto config = QJsonObject::fromVariantMap(settings);
   config["credentialId"] = clearKey ? "" : Profile.CredentialId;
   auto profile = ModelProfile::fromJson(config, error);
-  if (!profile || !profile->validate(error) ||
+  if (!profile || !profile->validate(error, requireModel) ||
       !Credentials::validateKey(secret, error) ||
       !keyMayTravel(*profile, secret, clearKey, error) ||
       (secret.isEmpty() && !clearKey && !readModelKey(secret, error)))
     return std::nullopt;
   return profile;
+}
+
+void HarnessController::requestModelList(int requestId,
+                                         const QVariantMap &settings,
+                                         const QString &key, bool clearKey) {
+  if (requestId <= 0)
+    return;
+  cancelModelList();
+  QString error, secret = key;
+  const auto profile = connectionProfile(settings, secret, clearKey, error,
+                                         /*requireModel=*/false);
+  if (!profile) {
+    emit modelListResolved(requestId, {}, error);
+    return;
+  }
+  auto *lookup = new ModelMetadataLookup(this);
+  ListLookup = lookup;
+  connect(lookup, &ModelMetadataLookup::listed, this,
+          [this, lookup, requestId](const QJsonArray &models,
+                                    const QString &error) {
+            lookup->deleteLater();
+            ListLookup = nullptr;
+            emit modelListResolved(requestId, models, error);
+          });
+  lookup->start(*profile, secret, ModelMetadataLookup::Query::List);
+}
+
+void HarnessController::cancelModelList() {
+  if (!ListLookup)
+    return;
+  ListLookup->cancel();
+  ListLookup->deleteLater();
+  ListLookup = nullptr;
 }
 
 void HarnessController::requestModelContext(int requestId,
@@ -291,10 +325,10 @@ void HarnessController::startModelContext(int requestId,
                                           const ModelProfile &profile,
                                           const QString &key) {
   StartupContextExpiry = QDeadlineTimer();
-  auto *lookup = new ModelContextLookup(this);
+  auto *lookup = new ModelMetadataLookup(this);
   ContextLookup = lookup;
   ContextRequestId = requestId;
-  connect(lookup, &ModelContextLookup::resolved, this,
+  connect(lookup, &ModelMetadataLookup::resolved, this,
           [this, lookup, refresh = requestId == 0](int tokens) {
             lookup->deleteLater();
             ContextLookup = nullptr;
@@ -322,7 +356,7 @@ void HarnessController::startModelContext(int requestId,
             emit settingsChanged();
             emit runChanged();
           });
-  lookup->start(profile, key);
+  lookup->start(profile, key, ModelMetadataLookup::Query::Context);
 }
 
 void HarnessController::cancelModelContext() {
