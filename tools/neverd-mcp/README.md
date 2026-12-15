@@ -27,6 +27,19 @@ Configure your MCP host with an explicit executable and arguments, for example:
 }
 ```
 
+To add that entry to a client's own configuration instead of editing it by
+hand, run `neverd-mcp --setup CLIENT --file /absolute/path/to/your-binary`
+(or `--attach CREDENTIAL_FILE`), where CLIENT is `claude-desktop`,
+`claude-code` (the project's `.mcp.json` in the current folder), `cursor`,
+`windsurf`, `vscode` or `codex`. It adds or replaces the one entry that starts
+this executable as given, under `--name` (`neverd` unless asked otherwise),
+and keeps every other server and setting in their order. The file it replaces
+is kept beside it as `*.neverd-backup`, and the entry approves no tool in
+advance. A file that does not parse, holds comments a rewrite would drop, or
+defines the server in another form is left as it is, and the command prints
+the entry to add by hand. `--config PATH` writes another file, and `--dry-run`
+prints the result instead of writing it. Restart the client to load the server.
+
 The server opens only that input, read-only, as the workbench opens a file.
 MCP callers cannot select other files, load plugins, edit annotations, run
 targets or launch commands. Decompilation and some queries may trigger the
