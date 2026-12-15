@@ -593,6 +593,100 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   EXPECT_NE(Text.find(Jump), std::string::npos) << Text;
 }
 
+TEST_F(ELFFunctionListingTest, ARetOfAPushedLabelIsTheJumpItMakes) {
+  // `push label; ret` goes to the label: within the function, its code
+  // after the RET is the function's; at another function's entry, where
+  // the RET leaves the caller's return address on top, it is a tail call.
+  // A return address the function pops and pushes back stays a return.
+  for (const bool Is64 : {false, true}) {
+    SCOPED_TRACE(Is64);
+    const std::string Word = Is64 ? "q" : "l";
+    const std::string Argument =
+        Is64 ? "  movl %edi, %eax\n" : "  movl 4(%esp), %eax\n";
+    const std::string Source = ".text\n"
+                               ".globl pushed_label\n"
+                               ".type pushed_label,@function\n"
+                               "pushed_label:\n" +
+                               Argument + "  push" + Word +
+                               " $1f\n"
+                               "  ret\n"
+                               "1:\n"
+                               "  addl $2, %eax\n"
+                               "  ret\n"
+                               ".size pushed_label, .-pushed_label\n"
+                               ".globl pushed_entry\n"
+                               ".type pushed_entry,@function\n"
+                               "pushed_entry:\n"
+                               "  push" +
+                               Word +
+                               " $helper\n"
+                               "  ret\n"
+                               ".size pushed_entry, .-pushed_entry\n"
+                               ".globl moved_return\n"
+                               ".type moved_return,@function\n"
+                               "moved_return:\n"
+                               "  pop" +
+                               Word + (Is64 ? " %rcx\n" : " %ecx\n") + "  sub" +
+                               Word + (Is64 ? " $32, %rsp\n" : " $16, %esp\n") +
+                               "  push" + Word +
+                               (Is64 ? " %rcx\n" : " %ecx\n") +
+                               "  movl $3, %eax\n"
+                               "  ret\n"
+                               ".size moved_return, .-moved_return\n"
+                               ".globl helper\n"
+                               ".type helper,@function\n"
+                               "helper:\n" +
+                               Argument +
+                               "  addl $7, %eax\n"
+                               "  ret\n"
+                               ".size helper, .-helper\n"
+                               ".globl caller\n"
+                               ".type caller,@function\n"
+                               "caller:\n"
+                               "  call pushed_label\n"
+                               "  call pushed_entry\n"
+                               "  call moved_return\n"
+                               "  ret\n"
+                               ".size caller, .-caller\n";
+    const fs::path Assembly = tmpFile(Is64 ? "pushed64.s" : "pushed32.s");
+    std::ofstream(Assembly) << Source;
+    const fs::path Object = tmpFile(Is64 ? "pushed64.o" : "pushed32.o");
+    const fs::path Program = tmpFile(Is64 ? "pushed64" : "pushed32");
+    const RunResult Assembled =
+        exec("clang",
+             {Is64 ? "--target=x86_64-linux-gnu" : "--target=i386-linux-gnu",
+              "-c", Assembly.string(), "-o", Object.string()});
+    if (!Assembled.ok())
+      GTEST_SKIP() << "clang cannot assemble x86 here: " << Assembled.err;
+    std::vector<std::string> Link = {
+        "-static", "-e", "caller", "-o", Program.string(), Object.string()};
+    if (!Is64)
+      Link.insert(Link.begin(), {"-m", "elf_i386"});
+    const RunResult Linked = exec("ld.lld", Link);
+    if (!Linked.ok())
+      GTEST_SKIP() << "ld.lld cannot link x86 here: " << Linked.err;
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const fs::path C = tmpFile(LLVM ? "pushed-llvm.c" : "pushed.c");
+      std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                       Program.string()};
+      if (LLVM)
+        Args.insert(Args.begin() + 1, "--llvm");
+      const RunResult Decompiled = exec(ndBin(), Args);
+      ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+      std::ifstream Input(C);
+      const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+      const std::string Label = definitionBody(Text, "pushed_label");
+      EXPECT_NE(Label.find("+ 2"), std::string::npos) << Text;
+      const std::string Entry = definitionBody(Text, "pushed_entry");
+      EXPECT_NE(Entry.find("helper("), std::string::npos) << Text;
+      const std::string Moved = definitionBody(Text, "moved_return");
+      EXPECT_NE(Moved.find("return 3"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("jmp {*%0|%0}"), std::string::npos) << Text;
+    }
+  }
+}
+
 TEST_F(ELFFunctionListingTest, CrossReferencesTakeAFunctionOrImportName) {
   // `xrefs --addr` reads its target as `disasm --func` does: a function's
   // name, then an import's, where its PLT entry takes the calls, then a

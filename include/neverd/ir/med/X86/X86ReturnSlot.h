@@ -26,10 +26,13 @@ struct MedFunc;
 /// ends the block.  That holds where the stack pointer lies at an
 /// exact offset from the entry stack pointer that is not a whole number of
 /// slots, as a 16-bit LEAVE after a 32-bit push leaves it: the RET pops bytes
-/// of the caller's return address together with bytes beside them.  The word
-/// is read as the two whole slots it straddles, whose values later passes
-/// name.  A whole-slot offset, as a stack probe that moves its return address
-/// leaves, stays a return for the analyses that prove what the slot holds.
+/// of the caller's return address together with bytes beside them, read as
+/// the two whole slots the word straddles, whose values later passes name.
+/// It holds too where the RET pops a whole slot at or below the return
+/// address that its own block stored a word in that is no copy of the return
+/// address, as an overwritten return address or `push reg; ret` leaves.  A
+/// return address popped and pushed back elsewhere, as stack probes do, stays
+/// a return, and so does a slot above it that the function never wrote.
 /// \p NewTemp numbers the temporaries the lowering adds.  Returns whether it
 /// lowered a return.
 bool lowerX86ReturnTransfers(MedFunc &Func, Arch Architecture,

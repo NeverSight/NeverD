@@ -182,6 +182,89 @@ TEST(X86ReturnSlot, ARetOffTheReturnAddressByPartOfASlotJumpsToItsWord) {
   }
 }
 
+TEST(X86ReturnSlot, AWholeSlotItsBlockStoredJumpsUnlessItIsTheReturnAddress) {
+  for (const Arch Architecture : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    const uint16_t Slot = getTargetRegInfo(Architecture).PointerSize;
+    int Next = 200;
+    const auto NewTemp = [&] { return Next++; };
+    MedVar Incoming = temp(50, Architecture);
+    Incoming.Kind = MedVar::Param;
+    Incoming.SSAVer = 0;
+    Incoming.RegOff = kNoParamReg;
+    Incoming.Size = Slot;
+    const auto Ret = [] {
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = 0x1010;
+      return Return;
+    };
+    // The return address's own slot, overwritten with an argument: the RET
+    // jumps to the argument.
+    {
+      MedFunc Func = frameWithEntrySP(Architecture);
+      auto &Ops = Func.Blocks[0].Ops;
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(reg(0, Architecture));
+      Store.addInput(Incoming);
+      Ops.push_back(Store);
+      Ops.push_back(Ret());
+      ASSERT_TRUE(lowerX86ReturnTransfers(Func, Architecture, BinaryFormat::ELF,
+                                          NewTemp));
+      const MedOp &Jump = Func.Blocks[0].Ops.back();
+      EXPECT_EQ(Jump.Opcode, NdOp::INTRINSIC);
+      ASSERT_EQ(Jump.NumInputs, 3u);
+      EXPECT_EQ(Jump.Inputs[0].ConstVal,
+                static_cast<uint64_t>(Intrinsic::X86ReturnTransfer));
+      EXPECT_EQ(Jump.Inputs[1].Kind, MedVar::Param);
+      EXPECT_EQ(Jump.Inputs[1].Id, Incoming.Id);
+      EXPECT_EQ(Jump.Inputs[2].ConstVal, 0u);
+    }
+    // `push reg; ret`: a slot under the return address that the block
+    // stored the argument in.
+    {
+      MedFunc Func = frameWithEntrySP(Architecture);
+      auto &Ops = Func.Blocks[0].Ops;
+      Ops.push_back(op(NdOp::INT_SUB, reg(1, Architecture),
+                       reg(0, Architecture), MedVar::makeConst(Slot, Slot)));
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(reg(1, Architecture));
+      Store.addInput(Incoming);
+      Ops.push_back(Store);
+      Ops.push_back(Ret());
+      ASSERT_TRUE(lowerX86ReturnTransfers(Func, Architecture, BinaryFormat::ELF,
+                                          NewTemp));
+      const MedOp &Jump = Func.Blocks[0].Ops.back();
+      EXPECT_EQ(Jump.Opcode, NdOp::INTRINSIC);
+      ASSERT_EQ(Jump.NumInputs, 3u);
+      EXPECT_EQ(Jump.Inputs[1].Id, Incoming.Id);
+      EXPECT_EQ(static_cast<int64_t>(Jump.Inputs[2].ConstVal), -int64_t(Slot));
+    }
+    // A stack probe pops its return address and pushes it back lower: the
+    // slot holds the return address, and the RET returns.
+    {
+      MedFunc Func = frameWithEntrySP(Architecture);
+      auto &Ops = Func.Blocks[0].Ops;
+      const MedVar Address = temp(60, Architecture);
+      Ops.push_back(op(NdOp::LOAD, Address, reg(0, Architecture)));
+      Ops.push_back(op(NdOp::INT_SUB, reg(1, Architecture),
+                       reg(0, Architecture),
+                       MedVar::makeConst(4 * Slot, Slot)));
+      MedOp Store;
+      Store.Opcode = NdOp::STORE;
+      Store.addInput(reg(1, Architecture));
+      Store.addInput(Address);
+      Ops.push_back(Store);
+      Ops.push_back(Ret());
+      EXPECT_FALSE(lowerX86ReturnTransfers(Func, Architecture,
+                                           BinaryFormat::ELF, NewTemp));
+      EXPECT_EQ(Func.Blocks[0].Ops.back().Opcode, NdOp::RETURN);
+    }
+  }
+}
+
 TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {
   const auto Entry = reg(0, Arch::X86);
   const auto Recovered = temp(2, Arch::X86);

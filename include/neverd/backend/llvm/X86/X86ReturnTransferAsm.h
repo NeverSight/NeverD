@@ -32,12 +32,16 @@ inline constexpr char X86ReturnTransferConstraints[] = "r,~{memory}";
 inline constexpr char X86ReturnTransferComment[] = "\n\t# ";
 
 /// What the RET at \p Address does: it pops its target \p Offset bytes from
-/// the caller's return address, below it where \p Offset is negative.
+/// the caller's return address, below it where \p Offset is negative, or
+/// from the return address's own slot, which the function wrote over.
 inline std::string x86ReturnTransferNote(va_t Address, int64_t Offset) {
+  const std::string Ret = "x86 ret at 0x" + llvm::utohexstr(Address);
+  if (!Offset)
+    return Ret + " pops a target this function wrote over the caller's "
+                 "return address";
   const uint64_t Distance = Offset < 0 ? 0 - static_cast<uint64_t>(Offset)
                                        : static_cast<uint64_t>(Offset);
-  return "x86 ret at 0x" + llvm::utohexstr(Address) + " pops its target " +
-         std::to_string(Distance) +
+  return Ret + " pops its target " + std::to_string(Distance) +
          (Offset < 0 ? " bytes below" : " bytes above") +
          " the caller's return address";
 }

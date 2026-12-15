@@ -1505,6 +1505,24 @@ private:
   /// functions (BinaryImage::ConstantCodeSlots) is lifted as the direct call
   /// of that function (CFGBuilderX86ConstantSlots.cpp).
   void rewriteConstantCodeSlotCall(const BinaryImage &Img, InsnRecord &Rec);
+  /// A near RET whose slot holds a code address its own block stored there,
+  /// as `push label; ret` leaves, goes to that address: it is lifted as the
+  /// jump it makes (CFGBuilderX86PushedReturn.cpp).
+  void rewriteX86PushedReturn(const BinaryImage &Img, InsnRecord &Rec);
+  struct X86PushedReturn {
+    va_t Target = InvalidVA;
+    /// The bytes the RET releases: its slot and its immediate.
+    uint16_t Released = 0;
+    /// Target starts another function, and the RET leaves the stack pointer
+    /// on the caller's return address: the jump is a tail call of it.
+    bool TailCall = false;
+    bool operator==(const X86PushedReturn &) const = default;
+  };
+  /// The near RETs of \p Func whose slot holds a code address that an
+  /// operation of the RET's block stored, with nothing between them that
+  /// may write the slot, keyed by the RET's address.
+  std::map<va_t, X86PushedReturn>
+  classifyX86PushedReturns(const BinaryImage &Img, const LowFunc &Func) const;
   struct OwnInteriorReturn {
     va_t Target;
     va_t CallSite;
@@ -3183,6 +3201,9 @@ private:
   std::set<va_t> KeptOwnInteriorCallTargets;
   std::map<va_t, OwnInteriorReturn> OwnInteriorReturns;
   std::set<va_t> OwnInteriorTailReturns;
+  /// RETs classifyX86PushedReturns proved, which rewriteX86PushedReturn
+  /// lifts as the jumps they make.
+  std::map<va_t, X86PushedReturn> X86PushedReturns;
   /// Executable addresses taken via a relocation-free PC-relative `lea` while
   /// exploring this function (same-section function pointers); copied into the
   /// LowFunc so the pipeline merges them into the image's CodeRefTargets (a

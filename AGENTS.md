@@ -28,6 +28,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Build or validate Linux kernel signature packs, or explain missing Android GKI / vmlinux matches | [Linux kernel signatures skill](.agents/skills/neverd-linux-kernel-signatures/SKILL.md) |
 | Diagnose arm64 Linux alternatives, shared cache-helper entries, or an invented cache-cursor return | [Linux alternatives skill](.agents/skills/neverd-arm64-linux-alternatives/SKILL.md) |
 | Change integer return recovery across shared exits, register views, variable shifts or MIPS stack-saved return addresses | [Return recovery skill](.agents/skills/neverd-return-recovery/SKILL.md) |
+| Change how an x86 RET that does not return to its caller is lifted or printed: `push label; ret`, a 16-bit LEAVE before RET, an overwritten return address | [x86 return transfers skill](.agents/skills/neverd-x86-return-transfers/SKILL.md) |
 | Change or review Windows SEH, `_local_unwind`, Control Flow Guard, or a rewrite of a PE with exception tables | [Windows SEH skill](.agents/skills/neverd-windows-seh/SKILL.md) |
 | Change a GitHub workflow, action pin, or workflow trigger | [Workflow trust skill](.agents/skills/neverd-workflow-trust/SKILL.md) |
 | Add or fix an instruction-reference entry, example, translation or language; change `neverd isa`, the instruction-help API or the Explain-instruction dialog | [Instruction reference skill](.agents/skills/neverd-instruction-reference/SKILL.md) |
