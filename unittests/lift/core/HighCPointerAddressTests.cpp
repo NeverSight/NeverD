@@ -10549,6 +10549,51 @@ TEST(HighCPointerAddresses, PointerClassReturnIsIndirectResult) {
       << Source;
 }
 
+TEST(HighCPointerAddresses, PDBClassPointerReturnIsThePointer) {
+  // CodeView gives a function that returns a class through a hidden pointer
+  // the class itself as its return type, with the returns-UDT option. A
+  // pointer to a class whose layout came from a PDB is the pointer the
+  // function returns: its definition takes no hidden result, as neither
+  // its declaration nor its calls do.
+  class GetterDbg : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr != 0x140001000)
+        return std::nullopt;
+      auto Box = NdType::makeNamedRecord("Box", 4);
+      Box->Passing = NdRecordPassing::Microsoft;
+      FunctionSym FS;
+      FS.Name = "Box_current";
+      FS.Addr = Addr;
+      FS.ReturnType = NdType::makePtr(Box);
+      FS.Params.emplace_back("which", NdType::makeInt(4));
+      return FS;
+    }
+    bool hasInfo() const override { return true; }
+  } Dbg;
+
+  HighFunc Func;
+  Func.Name = "Box_current";
+  Func.Entry = 0x140001000;
+  Func.ReturnType = NdType::makeInt(8);
+  Func.Params = {{"arg0", NdType::makeInt(4)}};
+  HighStmt Ret;
+  Ret.Kind = StmtKind::Return;
+  Ret.RetVal = HighExpr::makeConst(0x140003000, 8);
+  Func.Body.push_back(std::move(Ret));
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.Format = BinaryFormat::COFF;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
+  OS.flush();
+  EXPECT_NE(Source.find("Box* Box_current(int32_t which)"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("Box* result"), std::string::npos) << Source;
+}
+
 TEST(HighCPointerAddresses, PointerClassReturnDropsZeroSretOperand) {
   class GetterDbg : public NullDebugContext {
   public:
