@@ -32,7 +32,7 @@ ColumnLayout {
                     ColumnLayout {
                         id: content
                         anchors.fill: parent; anchors.margins: 14; spacing: 8
-                        Label { textFormat: Text.PlainText; text: card.modelData.objectName + " · " + (card.modelData.address || qsTr("Local types")); color: Theme.text; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+                        Label { textFormat: Text.PlainText; text: card.modelData.objectName + " · " + (card.modelData.address || qsTr("Local types")); color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         Label {
                             textFormat: Text.PlainText
                             text: ({rename:qsTr("Rename"),comment:qsTr("Comment"),function_type:qsTr("Function type"),types:qsTr("Type declarations")}[card.modelData.kind] || card.modelData.kind) + " · " +
@@ -48,7 +48,7 @@ ColumnLayout {
                             model: card.modelData.evidenceIds
                             ActionButton { required property string modelData; quiet: true; glyph: "link"; text: qsTr("View evidence · %1").arg(modelData.slice(0, 8)); onClicked: view.backend.openEvidence(modelData) }
                         }
-                        Label { textFormat: Text.PlainText; visible: !!card.modelData.error; text: card.modelData.error || ""; color: Theme.error; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+                        Label { textFormat: Text.PlainText; visible: !!card.modelData.error; text: card.modelData.error || ""; color: Theme.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         Flow {
                             Layout.fillWidth: true; spacing: 6
                             ActionButton { visible: card.modelData.status === "pending" || card.modelData.status === "failed"; text: qsTr("Apply change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id) }

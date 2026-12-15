@@ -364,7 +364,7 @@ Popup {
                             spacing: 6
                             Layout.fillWidth: true
                             Caption { id: dataLabel; text: qsTr("Global data directory"); color: Theme.text; font.pointSize: Theme.basePointSize }
-                            Caption { text: settings.backend.dataDirectory; wrapMode: Text.WrapAnywhere }
+                            Caption { text: settings.backend.dataDirectory; wrapMode: Text.Wrap }
                         }
                     }
                     AppearanceSettings {

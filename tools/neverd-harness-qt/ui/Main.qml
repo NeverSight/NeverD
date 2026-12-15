@@ -733,7 +733,7 @@ ApplicationWindow {
         closePolicy: startupError ? Popup.NoAutoClose : Popup.CloseOnEscape
         contentItem: ColumnLayout {
             spacing: 16
-            Label { id: failureText; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+            Label { id: failureText; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
             ActionButton {
                 text: startupError ? qsTr("Quit") : qsTr("OK")
                 primary: true

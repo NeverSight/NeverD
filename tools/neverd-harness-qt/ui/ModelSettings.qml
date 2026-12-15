@@ -254,8 +254,8 @@ Dialog {
                 text: qsTr("The main conversation works directly. It can start optional subtasks when useful. Set concurrency to 1 or subtask depth to 0 to disable them. Ordinary questions have no cumulative token limit. Goals keep their configured budgets.")
                 color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true
             }
-            Label { textFormat: Text.PlainText; text: backend.connectionStatus; visible: text.length > 0; color: Theme.text; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; text: backend.credentialStatus; visible: text.length > 0; color: Theme.secondary; wrapMode: Text.WrapAnywhere; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; text: backend.connectionStatus; visible: text.length > 0; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; text: backend.credentialStatus; visible: text.length > 0; color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
             ActionButton { text: qsTr("Reload key from system keychain"); visible: dialog.hasSavedKey; enabled: !backend.credentialBusy; onClicked: backend.reloadCredential() }
             Label { textFormat: Text.PlainText; text: qsTr("After saving, new tasks use the new settings; running tasks keep their original settings."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
         }
