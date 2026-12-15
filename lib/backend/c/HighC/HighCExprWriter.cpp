@@ -39,6 +39,7 @@
 #include "../render/X86/X86Virtualization.h"
 #include "../render/X86/X87NativeState.h"
 #include "HighCWriter.h"
+#include "X86/HighCWindowsStartup.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/DataAccessWidths.h"
@@ -9163,6 +9164,9 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         E.Var.Kind == MedVar::Reg && E.Var.SSAVer == 0 && E.Operands.empty() &&
         E.Type && E.Type->Size == E.Var.Size)
       return renderX86LinuxEntry(Opts.TheArch, E.Var.RegOff, E.Var.Size);
+    if (Opts.Format == BinaryFormat::COFF && CurrentFunc &&
+        c_stub::isStartupCapture(Opts.TheArch, *CurrentFunc, E))
+      return c_stub::startupValue(Opts.TheArch, E.Var.RegOff, E.Var.Size);
     return registrationEntryExpression(E);
   case ExprKind::Var:
   case ExprKind::Phi: {

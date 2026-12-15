@@ -29,6 +29,7 @@
 #include "../render/X86/X86NativeFeatures.h"
 #include "../render/X86/X86UD0.h"
 #include "HighCWriter.h"
+#include "X86/HighCWindowsStartup.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
@@ -7537,7 +7538,15 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // The native entry refers to this private body by its assembly name.
     if (ResultRegister)
       OS << "static __attribute__((used)) ";
-    OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
+    const auto Signature = declaredAs(ReturnType, Declarator + ")");
+    const auto *First =
+        Func.Body.empty() ? nullptr : Func.Body.front().Val.get();
+    if (First && Opts.Format == BinaryFormat::COFF &&
+        c_stub::isStartupCapture(Opts.TheArch, Func, *First))
+      c_stub::writeStartupEntry(OS, Opts.TheArch, Signature, FName,
+                                typeToC(ReturnType));
+    else
+      OS << Signature << " {\n";
     if (auto It = Win32CxxBodies.find(&Func);
         It != Win32CxxBodies.end() &&
         (typeToC(ReturnType) == "int32_t" ||

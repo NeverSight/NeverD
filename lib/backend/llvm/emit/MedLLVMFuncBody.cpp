@@ -43,6 +43,7 @@
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedMutableSource.h"
+#include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
@@ -824,8 +825,16 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   // number: a later clobber must never see this entry value.
   if (PreserveUnknownSourceValues && Img &&
       (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
-      TargetFormat == BinaryFormat::ELF) {
-    for (const MedVar &V : x86LinuxEntryRegisters(*Img, Func)) {
+      (TargetFormat == BinaryFormat::ELF ||
+       TargetFormat == BinaryFormat::COFF)) {
+    const auto Inputs = TargetFormat == BinaryFormat::COFF
+                            ? windowsStartup(*Img, Func).Inputs
+                            : x86LinuxEntryRegisters(*Img, Func);
+    if (TargetFormat == BinaryFormat::COFF && !Inputs.empty()) {
+      CurFunc->addFnAttr(WindowsStartupAttribute);
+      CurFunc->addFnAttr(llvm::Attribute::NoInline);
+    }
+    for (const MedVar &V : Inputs) {
       auto &Entry = CurFunc->getEntryBlock();
       llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
       auto *Word = B.getIntNTy(V.Size * 8);

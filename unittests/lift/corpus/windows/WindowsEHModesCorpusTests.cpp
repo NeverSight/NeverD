@@ -700,14 +700,21 @@ TEST(WindowsEHModesCorpus, ObservedStoreAcrossPointerRoundTrip) {
                      "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
   auto Source = decompileToSource(Input, 240, {}, true);
   ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
-  const auto Body = StringRef(*Source)
-                        .split("uint32_t sub_4016E8() {")
-                        .second.split("\n}\n")
-                        .first;
+  const auto Body =
+      StringRef(*Source)
+          .split("neverd_startup_sub_4016E8(uint32_t neverd_startup_reg) {")
+          .second.split("\n}\n")
+          .first;
   const auto Call = Body.split("exit((uint32_t)(void*)ESI_");
   ASSERT_FALSE(Call.second.empty());
-  EXPECT_TRUE(Call.first.rtrim().rsplit('\n').second.contains("_known"));
-  EXPECT_FALSE(Call.second.split('\n').first.contains("_known"));
+  // The store and exit use the very same word. Both are defined, even if
+  // the reporter returns before main has assigned its result.
+  const auto Stored = Call.first.rtrim().rsplit('\n').second;
+  const auto Index = Call.second.split(')').first;
+  EXPECT_TRUE(Stored.ends_with((" = ESI_" + Index + ";").str()));
+  EXPECT_TRUE(Body.contains(" = ((uint32_t)neverd_startup_reg);"));
+  EXPECT_TRUE(Body.contains("exit((uint32_t)(void*)v0);"));
+  EXPECT_FALSE(Body.contains("_known"));
 }
 
 TEST(WindowsEHModesCorpus, RegistrationFinallyInsideFinally) {
@@ -880,12 +887,16 @@ TEST(WindowsEHModesCorpus, Win32ContextReportPreservesObservedRegisters) {
     EXPECT_EQ(Text.count("calll _IsProcessorFeaturePresent@4"), 4u);
     EXPECT_TRUE(Text.contains("if (frame[3] > 14) --frame[3];"));
     if (LLVMC) {
-      // The first store still observes the missing input. Its immediately
-      // following exit consumes the same word on the same normal path.
-      const size_t At = Text.find("sub_401C74() {");
-      ASSERT_NE(At, StringRef::npos);
-      const auto Body = Text.substr(At).split("\n}\n").first;
-      EXPECT_TRUE(Body.contains("_known"));
+      // The original entry forwards ESI before the C prologue. Neither
+      // the pre-registration exit nor the protected exit needs a trap.
+      EXPECT_TRUE(Text.contains("jmp neverd_startup_sub_401C74"));
+      const auto Body =
+          Text.split("neverd_startup_sub_401C74(uint32_t neverd_startup_reg) {")
+              .second.split("\n}\n")
+              .first;
+      EXPECT_TRUE(Body.contains(" = ((uint32_t)neverd_startup_reg);"));
+      EXPECT_TRUE(Body.contains("exit(v0);"));
+      EXPECT_FALSE(Body.contains("_known"));
       EXPECT_TRUE(Body.contains("exit(ESI_"));
       EXPECT_FALSE(Body.contains("exit((ESI_"));
     }
@@ -2050,6 +2061,98 @@ TEST(WindowsEHModesCorpus, Arm64OutlinedUnwindsKeepTheirParentTargets) {
                                         : "(sub_140001560) + 0x12D4ULL"))
           << Argument.str();
     }
+  }
+}
+
+TEST(WindowsEHModesCorpus, WindowsStartupPreservesExitRegister) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc";
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    const auto Input =
+        Root / (Wide ? "vs2019/x86_64/fh4/no-gs/o2/windows-seh-tests/"
+                       "xframe_eh_exe-msvc-x86_64-fh4-no-gs-o2.exe"
+                     : "x86/native/gs/o2/windows-seh-tests/"
+                       "nested_collided-msvc-x86-native-gs-o2.exe");
+    const std::array<StringRef, 1> Select{Wide ? "--func=0x140001890"
+                                               : "--func=0x401534"};
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Input, 120, Select, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const auto Code = StringRef(*Source);
+      EXPECT_TRUE(Code.contains(Wide ? "movq %rbx, %rcx" : "movl %esi, %ecx"));
+      EXPECT_TRUE(Code.contains("jmp neverd_startup_"));
+      const auto Body =
+          Code.split("static __attribute__((used, noinline))").second;
+      EXPECT_GE(Body.count("__try {"), Wide ? 3U : 1U);
+      if (!Wide) {
+        EXPECT_TRUE(Body.contains("sub_401A31()"));
+        EXPECT_EQ(Body.count("sub_401805("), 2U);
+        EXPECT_FALSE(Body.contains("sub_401805()"));
+        EXPECT_GE(Body.count(" exit("), 2U);
+      }
+      EXPECT_TRUE(Code.contains("__except ("));
+      EXPECT_TRUE(Code.contains("exit("));
+      EXPECT_FALSE(Code.contains("no recovered"));
+      EXPECT_FALSE(Code.contains("incoming register has no definition"));
+    }
+  }
+}
+
+TEST(WindowsEHModesCorpus, StartupUsesLiftedHandlerAndOmittedMain) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019";
+  const auto Wide = Root / "x86_64/fh3/gs/o0/abi-probe/"
+                           "seh_probe-msvc-x86_64-fh3-gs-o0.exe";
+  auto Source = decompileToSource(Wide, 120, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  const auto Body =
+      StringRef(*Source)
+          .split("neverd_startup_sub_140001468(uint64_t neverd_startup_reg) {")
+          .second.split("\n}")
+          .first;
+  EXPECT_GE(Body.count("__except ("), 3U);
+  EXPECT_FALSE(Body.contains("no recovered"));
+  const auto Narrow = Root / "x86/native/gs/o0/abi-probe/"
+                             "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
+  const std::array<StringRef, 1> Select{"--func=0x4016e8"};
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Single = decompileToSource(Narrow, 120, Select, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Single)) << toString(Single.takeError());
+    const auto Args =
+        StringRef(*Single).split(" = sub_4014D0(").second.split(");").first;
+    EXPECT_EQ(Args.count(','), 2U);
+    EXPECT_FALSE(StringRef(*Single).contains("no recovered"));
+  }
+}
+
+TEST(WindowsEHModesCorpus, StartupDeclinesDifferentExitRegister) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/x86/native/gs/o2/windows-seh-tests/"
+      "nested_collided-msvc-x86-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  auto Bytes = (*File)->getBuffer().str();
+  const StringRef Tail("\x6a\x07\xe8\x8d\x03\x00\x00\x56\xe8", 9);
+  ASSERT_EQ(StringRef(Bytes).count(Tail), 1U);
+  Bytes[StringRef(Bytes).find(Tail) + 7] = 0x57; // push edi instead of esi
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-startup", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  const std::array<StringRef, 1> Select{"--func=0x401534"};
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Path.str().str(), 120, Select, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    EXPECT_FALSE(StringRef(*Source).contains("jmp neverd_startup_"));
   }
 }
 

@@ -24,6 +24,7 @@
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Cxx.h"
 #include "../X86/Win32Onexit.h"
+#include "../X86/WindowsStartup.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../pass/LLVMC/LLVMCItaniumExceptions.h"
@@ -66,6 +67,7 @@
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
+#include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -12075,7 +12077,12 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     }
     if (NativeBody)
       OS << "__attribute__((naked)) ";
-    OS << Signature << " {\n";
+    if (Opts.Format == BinaryFormat::COFF &&
+        Fn.hasFnAttribute(WindowsStartupAttribute))
+      c_stub::writeStartupEntry(OS.stream(), Opts.TheArch, Signature, FName,
+                                RetStr);
+    else
+      OS << Signature << " {\n";
     if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
       llvm::raw_string_ostream Stream(NativeBody.emplace());
       c_stub::writeDispatchFrameBody(

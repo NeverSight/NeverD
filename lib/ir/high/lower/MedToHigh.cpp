@@ -21,6 +21,7 @@
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighSemanticSimplifier.h"
+#include "../structure/X86/WindowsStartupExit.h"
 #include "../structure/X86/X86RegistrationDisplay.h"
 #include "../structure/X86/X86RegistrationRegions.h"
 #include "AnalysisCall.h"
@@ -45,6 +46,7 @@
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
+#include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
@@ -2267,11 +2269,15 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
 
   // Snapshot at entry, before instrumentation or calls can change the
   // physical register. A guest exchange is not a C prototype.
+  WindowsStartup Startup;
   auto CaptureGuestInputs = [&] {
-    if ((TheArch != Arch::X64 && TheArch != Arch::X86) || !Image ||
-        Image->abiFormat() != BinaryFormat::ELF)
+    if ((TheArch != Arch::X64 && TheArch != Arch::X86) || !Image)
       return;
-    for (const MedVar &V : x86LinuxEntryRegisters(*Image, Med)) {
+    if (Image->abiFormat() == BinaryFormat::COFF)
+      Startup = windowsStartup(*Image, Med);
+    else if (Image->abiFormat() == BinaryFormat::ELF)
+      Startup.Inputs = x86LinuxEntryRegisters(*Image, Med);
+    for (const MedVar &V : Startup.Inputs) {
       HighStmt Capture;
       Capture.Kind = StmtKind::Assign;
       Capture.Addr = Med.Entry;
@@ -2442,6 +2448,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     nameRepeatedValues(Func);
     anchorDispatcherEntries(Func);
     finishRegistrationDisplay(Func, Med, TheArch);
+    if (Startup.Exit)
+      restoreWindowsStartupExit(Func, Startup);
     Trace.high(Func, "after-exceptions");
     ReportTiming(std::chrono::steady_clock::now(), Finish,
                  [&](SyncDiag &Message) {
@@ -2528,6 +2536,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // What dead-code cleanup removed since the regions were placed can leave a
   // jump with nothing left to jump past.
   finishRegistrationDisplay(Func, Med, TheArch);
+  if (Startup.Exit)
+    restoreWindowsStartupExit(Func, Startup);
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 

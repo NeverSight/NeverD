@@ -36,6 +36,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -1298,6 +1299,31 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
         if (!Result.CallPrototypeArguments.count(Target) &&
             !Result.CallUserPrototypes.count(Target))
           enqueue(Target);
+  }
+  // For a caller-only EH4 startup selection, the image's inventory may
+  // lack the local functions behind the startup calls. An original E8
+  // and its executable target prove these direct entries independently.
+  if (SourceParameterReads && Img.Arch == Arch::X86 &&
+      Img.Format == BinaryFormat::COFF) {
+    for (const auto &F : Result.MedFuncs) {
+      const auto Plan = windowsStartup(Img, F);
+      if (Plan.Inputs.empty())
+        continue;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops) {
+          if (Op.Opcode != NdOp::CALL || Op.SourceCallHint || !Op.NumInputs ||
+              !Op.Inputs[0].isConst())
+            continue;
+          const auto Target = Op.Inputs[0].ConstVal;
+          if (Present.count(Target) || Queued.count(Target) ||
+              Result.CallPrototypeArguments.count(Target) ||
+              Result.CallUserPrototypes.count(Target))
+            continue;
+          if (Plan.readsCallee(Img, Op.Addr, Target) &&
+              Queued.insert(Target).second)
+            Pending.push_back(Target);
+        }
+    }
   }
   // A complete entry-read summary proves argument count, not pointer types.
   // Source LLVM also needs the typed declarations of these direct callees.

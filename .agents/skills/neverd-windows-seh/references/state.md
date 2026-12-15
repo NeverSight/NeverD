@@ -3,6 +3,33 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Windows startup reports that return (2026-12-15)
+
+The MSVC startup error paths share exit with the normal return from
+main. Keep the public entry parameterless. A stackless tail transfer
+forwards ESI on Win32 and RBX on Win64 to the C body. An initializer
+failure leaves the full low word intact. A successful lock overwrites
+only BL on Win64. Match both error edges, the UCRT exit thunk, state
+storage and exception tables. The EH4 report has two registration
+levels. The Win64 cold range protects the second report and exit,
+including direct entry from main. No assumption about the initializer
+or termination of the reporter is needed.
+
+[Windows run 49604704189](https://github.com/gmh5225/test_mac_intel/actions/runs/49604704189)
+checked both selections, both writers and both optimization modes for
+144 original programs. The 1,152 selections yielded 856 distinct
+bodies per input, compiled at /Od and /O2. The 296,000 trials used
+controlled CRT calls, actual Windows exception search and unwind,
+and checked register inputs, partial writes, report counts, filters
+and exit arguments. Whole-module specialization of TLS getter addresses
+and constant main results was checked against the callee bodies.
+These are tests of the translated startup functions with controlled
+dependencies. They do not run an entire rebuilt CRT. All 1,152
+negative projections rejected a changed register, argument, report
+reason or import. The optimized corpus lost 484 missing-value
+diagnostics, including 378 guards now covered by defined register
+inputs. Keep the 48 independent ARM32 guards.
+
 ## Win32 onexit breakpoint continuation (2026-12-15)
 
 Six initializers save the incoming ESI. If report(5) returns and INT3

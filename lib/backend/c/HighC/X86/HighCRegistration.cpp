@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../HighCWriter.h"
+#include "HighCWindowsStartup.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
@@ -232,6 +233,9 @@ void HighCWriter::writeRegistrationEntryDeclarations(
           Stmt.Addr != Stmt.Val->EntryVA)
         return;
       const auto &Entry = *Stmt.Val;
+      if (Opts.Format == BinaryFormat::COFF &&
+          c_stub::isStartupCapture(Opts.TheArch, Func, Entry))
+        return;
       if (Entry.EntryFunctionVA != Func.Entry || !Func.ExceptionMetadata ||
           !Func.ExceptionMetadata->Registration ||
           !Func.ExceptionMetadata->Cxx || !Entries.insert(Entry.EntryVA).second)
@@ -254,6 +258,9 @@ void HighCWriter::writeRegistrationEntryDeclarations(
         if (!E || !Seen.insert(E.get()).second)
           continue;
         if (E->Kind == ExprKind::EntryRegister) {
+          if (Opts.Format == BinaryFormat::COFF &&
+              c_stub::isStartupCapture(Opts.TheArch, Func, *E))
+            continue;
           if (E->EntryFunctionVA != Func.Entry || !Entries.count(E->EntryVA))
             llvm::report_fatal_error(
                 "runtime register lost its callback entry");

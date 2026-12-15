@@ -16,6 +16,7 @@
 
 namespace neverd {
 
+inline constexpr char WindowsStartupAttribute[] = "neverd.windows_startup";
 inline constexpr char X64GuestEntryAsm[] = "# x86 guest entry";
 inline constexpr char X64LinuxBootAsm[] = "jmp *$0";
 inline constexpr char X64LinuxBootConstraints[] = "{rax},{rsi},~{memory}";
