@@ -1898,9 +1898,11 @@ TEST(CSymbolNames, DarwinOptionalArgumentStubsRequireTheExactImport) {
     }
 }
 
-TEST(CSymbolNames, SelectedRustMachOUnitsShareStorageAndBindVtableEntries) {
+TEST(CSymbolNames, SelectedRustUnitsShareStorageAndBindVtableEntries) {
+  // Each selected unit of a Mach-O or COFF image names the one original
+  // storage, as LLVM C does: a unit's own copy of the bytes would define a
+  // symbol another unit defines too (MinGW's `.refptr.__xc_a`).
   BinaryImage Image = imageWith("_method");
-  Image.Format = BinaryFormat::MachO;
   Image.ExceptionMetadata.Runtime.Runtime = SourceLanguageRuntime::Rust;
   Image.ExceptionMetadata.Runtime.IsMixed = true;
   Image.ExceptionMetadata.Runtime.SecondaryRuntimes.push_back(
@@ -1920,7 +1922,14 @@ TEST(CSymbolNames, SelectedRustMachOUnitsShareStorageAndBindVtableEntries) {
   Table.Flags = Data.Flags;
   Image.Sections.push_back(Table);
   Image.CodePtrRelocSlots.insert(0x2008);
-  for (Arch Target : {Arch::AArch64, Arch::X64}) {
+  for (const auto &[Format, Target] :
+       {std::pair{BinaryFormat::MachO, Arch::AArch64},
+        std::pair{BinaryFormat::MachO, Arch::X64},
+        std::pair{BinaryFormat::COFF, Arch::AArch64},
+        std::pair{BinaryFormat::COFF, Arch::X64}}) {
+    SCOPED_TRACE(::testing::Message()
+                 << unsigned(Format) << ':' << unsigned(Target));
+    Image.Format = Format;
     Image.Arch = Target;
     for (const auto &[Name, Entry] :
          {std::pair{"_consumer_one", va_t{0x1000}},

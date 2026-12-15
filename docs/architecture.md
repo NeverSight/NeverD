@@ -846,9 +846,10 @@ and the provider stores that function there, as the tests' provider does,
 whose harness translates the local ones, so a Rust payload's vtable a
 translated panic hands the runtime calls the functions. Go code is left
 out: it calls through its own closure words. HighC ordinarily defines such
-an object with its slots naming the functions. Selected Rust functions on
-Intel and arm64 macOS instead share the original Mach-O storage across
-translation units. Vtable entries bind to the corresponding translated
+an object with its slots naming the functions. Selected Rust functions of a
+Mach-O image (Intel and arm64 macOS) or a COFF one instead share the original
+image storage across translation units: a unit's own copy of the bytes would
+define a symbol another unit defines too, as MinGW's `.refptr.__xc_a`. Vtable entries bind to the corresponding translated
 functions by their distinct linker symbols. A slot the loader binds to a symbol,
 which the program can change after it did and so reads from the storage,
 LLVM C names likewise, for each such slot its code reads
