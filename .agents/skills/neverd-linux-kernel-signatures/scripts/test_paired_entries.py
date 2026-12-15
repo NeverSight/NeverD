@@ -71,6 +71,73 @@ class PairedEntriesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reference"):
             check(changed)
 
+    def test_marked_slot_replay_requires_a_unique_paired_target(self):
+        from build_vmlinux import Section, Source
+        from mapped_references import ReferenceIndex
+
+        base, slot = 0x100000, 0x2200
+        old = struct.pack("<II", 0xb0000008, 0x91040108) + self.data[:16]
+        new = struct.pack("<II", 0xd0000008, 0x91080108) + self.data[:16]
+        stub = struct.pack("<II", 0xd503245f, 0x14000000 | (-(slot + 4) // 4 & 0x3ffffff))
+        data = new.ljust(slot, b"\0") + stub
+        code = Section(".text", base, data, ((0, len(data)),))
+        source = Source("t", "arm/64", {1: code},
+                        {(1, 0, 24): {"x"}, (1, slot, 8): {"x.cfi_jt"},
+                         (1, slot + 8, 0): {"end"}},
+                        (base + slot, base + slot + 8), {}, objects=({}, []))
+        ref = {"page": 0, "low": 4, "donor_va": "0x2100", "image_offset": hex(slot),
+               "slot": "x.cfi_jt", "callee": "x", "donor_marker": "__typeid__ZTSFvvE_global_addr"}
+        proof = {"edges": [], "changed_words": 2, "donor_body_sha256": sha(old),
+                 "donor_va": "0x1000", "changes": [[0, 0xb0000008], [4, 0x91040108]]}
+        receipt = {"branch_check": {"sites": 1}, "reference_check": {"sites": 1},
+                   "reference_map_sha256": "a" * 64, "verify_cfi_markers": True,
+                   "linkage_check": {"sites": 1, "export_loads": 0, "marked_slots": 1}}
+
+        def check(record):
+            site = {0: {"donor_size": 24, "branch_proof": proof | {"references": [record]}}}
+            check_branches(site, receipt, data, {(0, 24): {"x"}},
+                           references=(ReferenceIndex.from_source(source), base))
+
+        check(ref)
+        for change in ({"donor_marker": "x"}, {"slot": "y.cfi_jt"}, {"callee": "y"}):
+            with self.assertRaisesRegex(ValueError, "reference"):
+                check(ref | change)
+        source.functions[1, slot, 1] = {ref["donor_marker"]}
+        with self.assertRaisesRegex(ValueError, "reference"):
+            check(ref)
+
+    def test_linkage_cannot_be_silently_enabled_or_removed(self):
+        counts = {"sites": 0, "export_loads": 0, "marked_slots": 0}
+        receipt = {"reference_check": {"sites": 0}, "reference_map_sha256": "a" * 64,
+                   "verify_cfi_markers": True, "linkage_check": counts}
+        check_branches({}, receipt, self.data, {})
+        for change in ({"verify_cfi_markers": False}, {"linkage_check": None},
+                       {"linkage_check": counts | {"marked_slots": 1}}):
+            with self.assertRaisesRegex(ValueError, "linkage"):
+                check_branches({}, receipt | change, self.data, {})
+
+    def test_bind_export_versions_and_paired_table_bytes(self):
+        from build_vmlinux import Section
+        from paired_entries import paired_versions, verify_export_sections
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Module.symvers"
+            path.write_text("0x12345678\titem\tvmlinux\tEXPORT_SYMBOL\t\n")
+            receipt = {"export_versions_sha256": sha(path.read_bytes())}
+            self.assertEqual(paired_versions(receipt, path)["item"][0], 0x12345678)
+            with self.assertRaisesRegex(ValueError, "versions"):
+                paired_versions(receipt, None)
+            with self.assertRaisesRegex(ValueError, "versions"):
+                paired_versions({}, path)
+            path.write_text(path.read_text().replace("78", "79"))
+            with self.assertRaisesRegex(ValueError, "versions"):
+                paired_versions(receipt, path)
+        for table in ("__kcrctab", "__ksymtab_gpl", "__ksymtab_strings"):
+            section = Section(table, 0x1010, self.data[16:24])
+            verify_export_sections([section], self.data, 0x1000)
+            with self.assertRaisesRegex(ValueError, "export table"):
+                verify_export_sections([section], self.data, 0x1001)
+
     def test_receipt_binds_image_and_pat_before_any_sdk_use(self):
         with tempfile.TemporaryDirectory() as root:
             profile = Path(root)

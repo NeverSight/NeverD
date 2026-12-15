@@ -13,8 +13,8 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "signatures/scripts"))
 from build_mapped_kernel import project, verify_matches
 from build_vmlinux import collect_names, digest, load, load_check, reason, sha
-from mapped_branches import branch_arguments, branch_counts, evidence_settings
-from mapped_references import read_reference_map
+from mapped_branches import branch_arguments, branch_counts, evidence_settings, linkage_counts
+from mapped_references import check_reference_inputs, reference_inputs
 
 
 def catalog_offsets(path, known):
@@ -91,14 +91,15 @@ def explain(image, sources, *, verify_branches=False, verify_callee_aliases=Fals
 
 
 def audit(image, offsets, donors, neverd, catalog, *, verify_branches=False,
-          verify_callee_aliases=False, alternatives=None, reference_map=None):
+          verify_callee_aliases=False, alternatives=None, reference_map=None,
+          export_versions=None, verify_cfi_markers=False):
     target = load_check(image, offsets)
     scope = catalog_offsets(catalog, target.names)
     identities = set()
     options = {"arm64_code": verify_branches}
-    references = None
-    if reference_map is not None:
-        references, map_hash = read_reference_map(target, reference_map)
+    references, ref_settings = reference_inputs(target, reference_map, export_versions,
+                                                verify_cfi_markers)
+    if references is not None:
         options["arm64_objects"] = True
 
     def inputs():
@@ -138,6 +139,10 @@ def audit(image, offsets, donors, neverd, catalog, *, verify_branches=False,
             row["branch_words"] = proof["changed_words"]
             if "references" in proof:
                 row["reference_pairs"] = len(proof["references"])
+                for key, field in (("export", "export_loads"), ("donor_marker", "marked_slots")):
+                    count = sum(key in ref for ref in proof["references"])
+                    if count:
+                        row[field] = count
             if "alternatives" in proof:
                 row["replacement_records"] = len(proof["alternatives"]["records"])
             groups = sum("callee_aliases" in e for e in proof["edges"])
@@ -151,9 +156,10 @@ def audit(image, offsets, donors, neverd, catalog, *, verify_branches=False,
         summary["branch_check"] = branch_counts(sites, seen, scope)
         summary.update(settings)
     if references is not None:
-        if digest(reference_map) != map_hash:
-            raise ValueError("reference map changed during audit")
-        summary["reference_map_sha256"] = map_hash
+        check_reference_inputs(reference_map, export_versions, ref_settings)
+        summary.update(ref_settings)
+        if export_versions is not None or verify_cfi_markers:
+            summary["linkage_check"] = linkage_counts(sites, scope)
         summary["reference_check"] = branch_counts(sites, seen, scope, references=True)
     return records, summary
 
@@ -174,7 +180,9 @@ if __name__ == "__main__":
     records, summary = audit(args.image, args.offsets, args.source, args.run, args.catalog,
                              verify_branches=args.verify_branches,
                              verify_callee_aliases=args.verify_callee_aliases,
-                             alternatives=args.alternatives, reference_map=args.reference_map)
+                             alternatives=args.alternatives, reference_map=args.reference_map,
+                             export_versions=args.export_versions,
+                             verify_cfi_markers=args.verify_cfi_markers)
     with args.output.open("x", encoding="utf-8") as stream:
         for record in records:
             print(json.dumps(record), file=stream)
