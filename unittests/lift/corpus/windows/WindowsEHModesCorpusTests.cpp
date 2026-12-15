@@ -831,7 +831,23 @@ TEST(WindowsEHModesCorpus, Win32ReadModifyWriteChecksAddressOnce) {
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
       "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/windows-seh-tests/"
       "xcpt4-msvc-x86-native-gs-o2.exe";
-  auto Source = decompileToSource(Input, 240);
+  // Use a different frame word on the exceptional path so that the
+  // pointer at the join still needs a guard on the normal path.
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  auto Bytes = (*File)->getBuffer().str();
+  constexpr size_t Peer = 0x400 + 0x3a07 - 0x1000;
+  ASSERT_EQ(StringRef(Bytes).substr(Peer, 3), StringRef("\x8b\x75\x18", 3));
+  Bytes[Peer + 2] = 0x1c;
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-rmw", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  auto Source = decompileToSource(Path.str().str(), 240);
   ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
   for (StringRef Site : {"0x403A5C", "0x403AFB"}) {
     const auto Marker = ("no recovered semantics at " + Site).str();
@@ -1613,6 +1629,48 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindSharesTheResumeValueOnlyWithExits) {
         EXPECT_TRUE(Body.contains(LLVM ? "return X0_" : "return v"));
       }
     }
+  }
+}
+
+TEST(WindowsEHModesCorpus,
+     Win32FinallyLoadsThePreservedPointerBeforeUpdatingIt) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  auto Offset = [](unsigned RVA) { return 0x400 + RVA - 0x1000; };
+  ASSERT_EQ(Bytes.substr(Offset(0x39df), 3), StringRef("\x8b\x75\x18", 3));
+  ASSERT_EQ(Bytes.substr(Offset(0x3a07), 3), StringRef("\x8b\x75\x18", 3));
+  ASSERT_EQ(Bytes.substr(Offset(0x39d7), 3), StringRef("\x89\x45\x28", 3));
+  // The normal cleanup and the handler both load ESI. Changing the peer
+  // or letting the earlier store overlap even one byte breaks the proof.
+  for (unsigned RVA : {0u, 0x3a09u, 0x39d9u}) {
+    SCOPED_TRACE(RVA);
+    auto Patched = Bytes.str();
+    if (RVA)
+      Patched[Offset(RVA)] = RVA == 0x39d9 ? 0x1b : 0x1c;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-finally-load", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    auto Source = decompileToSource(Path.str().str(), 120, {"--func=0x401530"});
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const auto Sequence =
+        StringRef(*Source).rsplit("test65...").second.split("test68...").first;
+    ASSERT_TRUE(Sequence.contains("test66...") &&
+                Sequence.contains("test67..."));
+    EXPECT_EQ(Sequence.count("__finally {"), 4u);
+    EXPECT_EQ(Sequence.contains("no recovered semantics at 0x403A5C"),
+              RVA != 0);
+    EXPECT_EQ(Sequence.contains("no recovered semantics at 0x403AFB"),
+              RVA != 0);
   }
 }
 

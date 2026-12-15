@@ -1712,6 +1712,87 @@ private:
       }
   }
 
+  // The other arm of a join reloads a preserved register from the frame.
+  // On the normal arm the finally itself does that load, then may store
+  // through the pointer it read. A reload after the call can see a
+  // different value. Snapshot the word before the call only when it is
+  // already in the live frame and unchanged up to the body's actual load.
+  std::optional<std::pair<NdVar, int64_t>>
+  joinedFinallyLoad(const FinallyBody &Body, const LowBlock &Site,
+                    const LowOp &Call) const {
+    const auto Interior = Facts.InteriorCalls.find(Call.Addr);
+    if (Interior == Facts.InteriorCalls.end() ||
+        Interior->second != Body.Root || !Facts.FrameFromEntry ||
+        !Facts.StackFromEntry || Body.Blocks.size() != 1 ||
+        Site.Succs.size() != 1)
+      return std::nullopt;
+    const auto &Tail = *ById.at(Site.Succs.front());
+    if (Tail.Succs.size() != 1 || Tail.Preds.size() != 1)
+      return std::nullopt;
+    const auto &Join = *ById.at(Tail.Succs.front());
+    if (Join.Preds.size() != 2 || !llvm::is_contained(Join.Preds, Tail.Id))
+      return std::nullopt;
+    const auto &Other = *ById.at(
+        Join.Preds.front() == Tail.Id ? Join.Preds.back() : Join.Preds.front());
+    if (Other.Id == Tail.Id || Other.InstructionBoundaries.size() != 1 ||
+        Other.Succs.size() != 1 || Other.Succs.front() != Join.Id)
+      return std::nullopt;
+    const auto Reload = frameReload(Other, Other.InstructionBoundaries.front());
+    if (!Reload)
+      return std::nullopt;
+    const auto &[Reg, Word] = *Reload;
+    if (Reg.Size != sizeof(uint32_t) ||
+        (Reg.Offset != x86reg::RSI && Reg.Offset != x86reg::RDI &&
+         Reg.Offset != x86reg::RBX) ||
+        Word < int64_t(*Facts.StackFromEntry) - *Facts.FrameFromEntry ||
+        Word > -int64_t(*Facts.FrameFromEntry) - Reg.Size)
+      return std::nullopt;
+
+    const auto &B = *ById.at(*Body.Blocks.begin());
+    const auto Overlaps = [](const NdVar &To, const NdVar &R) {
+      return To.isReg() && To.Size && To.Offset < R.Offset + R.Size &&
+             To.Offset + To.Size > R.Offset;
+    };
+    bool Entered = false;
+    bool Loaded = false;
+    for (const auto &Boundary : B.InstructionBoundaries) {
+      Entered |= Boundary.Address == Call.Inputs[0].Offset;
+      if (!Entered)
+        continue;
+      if (Boundary.FirstOp > B.Ops.size() ||
+          Boundary.OpCount > B.Ops.size() - Boundary.FirstOp)
+        return std::nullopt;
+      if (!Loaded && frameReload(B, Boundary) == Reload) {
+        Loaded = true;
+        continue;
+      }
+      std::map<Location, int64_t> Local{{locationOf(FP), 0}};
+      for (uint64_t I = Boundary.FirstOp;
+           I < Boundary.FirstOp + Boundary.OpCount; ++I) {
+        const auto &Op = B.Ops[I];
+        if (isCall(Op) || Overlaps(Op.Output, Reg) || Overlaps(Op.Output, FP))
+          return std::nullopt;
+        if (Loaded)
+          continue;
+        for (uint8_t J = 0; J < Op.NumInputs; ++J)
+          if (Overlaps(Op.Inputs[J], Reg))
+            return std::nullopt;
+        if (Op.Opcode == NdOp::STORE) {
+          if (Op.NumInputs != 2 || !Op.Inputs[1].Size)
+            return std::nullopt;
+          const auto Slot = Local.find(locationOf(Op.Inputs[0]));
+          if (Slot == Local.end() || (Slot->second < Word + Reg.Size &&
+                                      Slot->second > Word - Op.Inputs[1].Size))
+            return std::nullopt;
+        }
+        note(Op, Local);
+      }
+    }
+    if (!Loaded || wordLeftByBody(Body, Reg) != Word)
+      return std::nullopt;
+    return Reload;
+  }
+
   /// An optimized normal path goes on using what a `__finally` body leaves in a
   /// register, as `add $3, %ecx` after `call body`, where the body wrote the
   /// register to a frame word as it ended.  C says that by reading the word
@@ -1720,11 +1801,11 @@ private:
     // A body nested in a body passes the register on: the outer one reads the
     // inner's reload, so inner calls come first, whatever order the table has.
     for (size_t Pass = 0; Pass < Bodies.size(); ++Pass)
-      if (!reloadFinallyRegistersOnce())
+      if (!reloadFinallyRegistersOnce(/*FirstPass=*/Pass == 0))
         break;
   }
 
-  bool reloadFinallyRegistersOnce() {
+  bool reloadFinallyRegistersOnce(bool FirstPass) {
     bool Changed = false;
     // A proved interior call can also return through a nonvolatile
     // register whose reload it skipped on entry. The body can update
@@ -1744,6 +1825,25 @@ private:
           continue;
         const size_t Index = CallAt - Site->Ops.begin();
         const LowOp Call = *CallAt;
+        const auto LoadWord = [&](std::vector<LowOp> &Out, NdVar Reg,
+                                  int64_t Word) {
+          // `t = ebp + word; r = load t`, at the call.
+          const NdVar Address = NdVar::tmp(nextTemporary(), sizeof(uint32_t));
+          LowOp Add = Call;
+          Add.Opcode = NdOp::INT_ADD;
+          Add.NumInputs = 0;
+          Add.Output = Address;
+          Add.addInput(FP);
+          Add.addInput(
+              NdVar::scalar(static_cast<uint64_t>(Word), sizeof(uint32_t)));
+          LowOp Load = Call;
+          Load.Opcode = NdOp::LOAD;
+          Load.NumInputs = 0;
+          Load.Output = Reg;
+          Load.addInput(Address);
+          Out.push_back(Add);
+          Out.push_back(Load);
+        };
         std::vector<LowOp> Reloads;
         for (const uint64_t Offset : Registers) {
           const NdVar Reg = NdVar::reg(Offset, sizeof(uint32_t));
@@ -1788,33 +1888,37 @@ private:
           const std::optional<int64_t> Word = wordLeftByBody(Body, Reg);
           if (!Word || (EntryWord && EntryWord != Word))
             continue;
-          // `t = ebp + word; r = load t`, at the call.
-          const NdVar Address = NdVar::tmp(nextTemporary(), sizeof(uint32_t));
-          LowOp Add = Call;
-          Add.Opcode = NdOp::INT_ADD;
-          Add.NumInputs = 0;
-          Add.Output = Address;
-          Add.addInput(FP);
-          Add.addInput(
-              NdVar::scalar(static_cast<uint64_t>(*Word), sizeof(uint32_t)));
-          LowOp Load = Call;
-          Load.Opcode = NdOp::LOAD;
-          Load.NumInputs = 0;
-          Load.Output = Reg;
-          Load.addInput(Address);
-          Reloads.push_back(Add);
-          Reloads.push_back(Load);
+          LoadWord(Reloads, Reg, *Word);
         }
+        std::vector<LowOp> Before;
+        // A temporary survives the local call. Only an ordinary return
+        // publishes the result to the caller's register.
+        if (FirstPass)
+          if (const auto Capture = joinedFinallyLoad(Body, *Site, Call)) {
+            const auto &[Reg, Word] = *Capture;
+            const auto Saved = NdVar::tmp(nextTemporary(), Reg.Size);
+            LoadWord(Before, Saved, Word);
+            LowOp Copy = Call;
+            Copy.Opcode = NdOp::COPY;
+            Copy.NumInputs = 0;
+            Copy.Output = Reg;
+            Copy.addInput(Saved);
+            Reloads.push_back(Copy);
+          }
         if (Reloads.empty())
           continue;
         Changed = true;
         Site->Ops.insert(Site->Ops.begin() + static_cast<ptrdiff_t>(Index) + 1,
                          Reloads.begin(), Reloads.end());
+        if (!Before.empty())
+          Site->Ops.insert(Site->Ops.begin() + static_cast<ptrdiff_t>(Index),
+                           Before.begin(), Before.end());
+        const auto Added = Before.size() + Reloads.size();
         for (LowInstructionBoundary &Boundary : Site->InstructionBoundaries) {
           if (Boundary.FirstOp > Index)
-            Boundary.FirstOp += Reloads.size();
+            Boundary.FirstOp += Added;
           else if (Index - Boundary.FirstOp < Boundary.OpCount)
-            Boundary.OpCount += Reloads.size();
+            Boundary.OpCount += Added;
         }
       }
     }

@@ -3,6 +3,34 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## An interior finally call returning a preserved pointer (2026-12-15)
+
+On six optimized x86 xcpt4 inputs the body of Test65 and the alternate
+handler both reload ESI. A store through the pointer can change its own
+frame slot. Capture the word on the normal path before the local call
+only with a proven common reload and no earlier overlapping write.
+Publish it on return. Keep the handler's own load. All 30 edits to the
+two loads, destination or preceding stores kept the checks in both modes.
+
+Compared with 3b492ca88a, 24 of 1,536 outputs changed. There were 12
+HighC and 12 LLVM C parent changes and 240 LLVM C filters with only
+local renames. Optimized and raw outputs each lost 12 diagnostics.
+Of 1,017 tracked sites, 500 remain, including 378 of 414 guards.
+The separate 48 ARM32 guards stayed in place. The local test groups
+passed 12,091 with 62 skipped, plus 36 i386 contract tests.
+
+Windows run 49585855168 replayed the EH3 and EH4 LLVM C suites at O0
+and O2. All 24 transcripts matched the corresponding 90 original lines,
+including five skips. Test82 and Test90 retained C++ dependencies.
+Run 49586796569 exercised Test65 through Test67 from 24 HighC outputs
+in extracted frames. MSVC Od and O2, clang-cl Od, and clang-cl O2 with
+16-byte stack alignment and function inlining disabled passed 1,152
+checks each. In the aligned clang-cl 20.1.8 O2 control with inlining,
+both old and new Test67 counted 3 instead of 2 on the nested fault.
+With default alignment that compiler rejected the O2 extracted frame.
+Keep these limitations separate from the successful full parent IR and
+object checks. Neither control demonstrates end-to-end HighC execution.
+
 ## Shared returns and Win64 print calls after a local unwind (2026-12-15)
 
 At an ARM64 return owned by a parent exit and a handler, move the
