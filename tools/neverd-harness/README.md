@@ -1265,9 +1265,11 @@ and **Change review**, in addition to files, object progress, memory and side ch
 
 `propose_change` generates a persisted review item for a symbol name, address
 comment, function declaration or local C types. It captures the actual ND
-before-value, proposed value, rationale and optional saved evidence IDs. Type
+before-value, proposed value, rationale and optional saved evidence. Evidence
+is cited by record label or evidence ID, as in `submit_result`. Type
 proposals also list affected `type_names`; only these declarations are shown
-in the review. The full rendered library's hash is retained for drift checking,
+in the review. Other kinds can omit that list. A name or comment equal to the
+current value is reported to the model and never becomes a review item. The full rendered library's hash is retained for drift checking,
 without copying the system-header library into each review item. Proposing
 does **not** change the ND project.
 

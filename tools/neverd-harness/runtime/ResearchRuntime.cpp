@@ -529,30 +529,48 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
          param("after", "Proposed value or C declarations",
                model_limits::kMaxToolTextCharacters),
          param("rationale", "Reason for the change"),
-         param("type_names", "JSON array of affected type names for types; [] "
-                             "for other changes"),
-         param("evidence_ids", "JSON array of saved evidence IDs")},
-        [this, sourceId = object ? object->Id : QString{}](Call call) {
+         param("type_names", "JSON array of affected type names, for types"),
+         param("evidence_ids",
+               "JSON array of research_source labels or evidence IDs")},
+        [this, loop, sourceId = object ? object->Id : QString{}](Call call) {
           auto parameters = NphTools::object(call->request().Parameters);
           if (!sourceId.isEmpty() && parameters["object_id"] != sourceId) {
             reply(call, {{"error", "An object analyst can only propose changes "
                                    "for its own object."}});
             return;
           }
-          const auto evidenceIds = QJsonDocument::fromJson(
-              parameters["evidence_ids"].toString().toUtf8());
-          if (!evidenceIds.isArray()) {
+          // Both lists are optional text. An omitted one is an empty list,
+          // and a citation is whatever the other tools accept for a record.
+          const auto list = [&](const char *key, QJsonArray &values) {
+            const auto text = parameters[key].toString().trimmed();
+            if (text.isEmpty())
+              return true;
+            const auto parsed = QJsonDocument::fromJson(text.toUtf8());
+            values = parsed.array();
+            return parsed.isArray();
+          };
+          QJsonArray references, typeNames, evidenceIds;
+          if (!list("evidence_ids", references)) {
             reply(call, {{"error", "evidence_ids must be a JSON array."}});
             return;
           }
-          parameters["evidence_ids"] = evidenceIds.array();
-          const auto typeNames = QJsonDocument::fromJson(
-              parameters["type_names"].toString().toUtf8());
-          if (!typeNames.isArray()) {
+          if (!list("type_names", typeNames)) {
             reply(call, {{"error", "type_names must be a JSON array."}});
             return;
           }
-          parameters["type_names"] = typeNames.array();
+          for (const auto &reference : references) {
+            QString issue;
+            const auto id = EvidenceStore::idFromReference(
+                loop->resolveEvidence(reference.toString(), issue));
+            if (!issue.isEmpty()) {
+              reply(call, {{"error", issue}});
+              return;
+            }
+            if (!evidenceIds.contains(id))
+              evidenceIds.append(id);
+          }
+          parameters["evidence_ids"] = evidenceIds;
+          parameters["type_names"] = typeNames;
           if (WorkerPath.isEmpty()) {
             reply(call, {{"error", "A matching neverd-worker executable is "
                                    "required for ND change proposals."}});

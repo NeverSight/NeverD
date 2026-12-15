@@ -807,6 +807,79 @@ private slots:
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
   }
+  // A proposal cites records the way every other tool does and needs no
+  // list it has nothing to put in. Without a worker the request then stops at
+  // the missing writer, after its arguments were accepted.
+  void changeProposalsTakeRecordLabelsAndOmittedLists() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Review", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile notes(QDir(project->Directory).filePath("notes.txt"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("Log\nobserved A\n");
+    notes.close();
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(notes.fileName()), error));
+    const auto id = project->Objects.first().Id;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Comment the entry", id,
+                           {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0,
+                   response({toolCall("read_file_bytes", "r", {{"size", 4}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        const auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto label = output(1, "r")["research_source"].toString();
+    QVERIFY2(label.startsWith('R'), qPrintable(label));
+    const auto proposal = [&](const QString &callId, const QString &citation) {
+      return toolCall("propose_change", callId,
+                      {{"object_id", id},
+                       {"kind", "comment"},
+                       {"address", "0x0"},
+                       {"after", "Entry"},
+                       {"rationale", "Read the first bytes"},
+                       {"evidence_ids", citation}});
+    };
+    server.respond(
+        1, response({proposal("label", "[\"" + label + "\"]"),
+                     proposal("unknown", "[\"R99\"]"), proposal("none", "")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 15000);
+    for (const auto *accepted : {"label", "none"})
+      QVERIFY2(
+          output(2, accepted)["error"].toString().contains("neverd-worker"),
+          QJsonDocument(output(2, accepted)).toJson().constData());
+    QCOMPARE(output(2, "unknown")["error"].toString(),
+             "Unknown evidence reference: R99");
+    server.respond(2,
+                   response({submission(
+                       "final", "No writer is configured.",
+                       {QJsonObject{{"claim", "Read the first bytes"},
+                                    {"evidence_ids", QJsonArray{label}}}})}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+  }
   void modelToolsFollowTheObjectCatalog() {
     Server server;
     QTemporaryDir directory;
