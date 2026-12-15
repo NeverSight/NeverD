@@ -34,6 +34,7 @@
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ExceptionInfo.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -41,6 +42,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -57,6 +59,54 @@
 namespace neverd {
 
 using x86_seh::proveSEHEstablisherFrame;
+
+// A fault on the last guarded LDP sees the old X29. After a successful
+// load the next PC is already outside this scope. Require both the actual
+// non-writeback instruction and its matching Windows epilogue record.
+static bool
+isClosingFrameRestore(const LowFunc &Low, const BinaryImage *Image,
+                      const MedOp &Op, const TargetRegInfo &TRI,
+                      llvm::ArrayRef<ExceptionAddressRange> Ranges) {
+  if (!Image || Image->Arch != Arch::AArch64 || Op.Output.Kind != MedVar::Reg ||
+      Op.Output.RegOff != TRI.FramePointer ||
+      Op.Output.Size != TRI.PointerSize || Ranges.empty() ||
+      !Low.ExceptionMetadata)
+    return false;
+  // If another scope covering the load continues past it, its handler
+  // could also observe the new register value.
+  for (const auto &Range : Ranges)
+    if (Range.contains(Op.Addr) && Range.End - Op.Addr != aarch64::kInsnSize)
+      return false;
+  if (Image->functionHasBytePatch(Low.Entry))
+    return false;
+  const auto &EH = *Low.ExceptionMetadata;
+  if (EH.CodeRange.Begin != Low.Entry || Op.Addr <= Low.Entry ||
+      EH.Encoding != ExceptionEncoding::ARM64Unpacked)
+    return false;
+  const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
+  if (!Frame || !Frame->FramePointerBytes ||
+      *Frame->FramePointerBytes < 2 * sizeof(uint64_t))
+    return false;
+  const auto Offset = Frame->StackBytes - *Frame->FramePointerBytes;
+  // LDP X29, X30, [SP, #imm7 * 8] with nonnegative displacement.
+  if (Offset % sizeof(uint64_t) || Offset / sizeof(uint64_t) > 0x3f)
+    return false;
+  const auto *Bytes = Image->readVA(Op.Addr, aarch64::kInsnSize);
+  if (!Bytes || llvm::support::endian::read32le(Bytes) !=
+                    (0xa9407bfdU | ((Offset / sizeof(uint64_t)) << 15)))
+    return false;
+  return llvm::any_of(EH.Epilogs, [&](const UnwindEpilog &E) {
+    if (E.StartOffset <= 0 ||
+        static_cast<uint64_t>(E.StartOffset) != Op.Addr - Low.Entry ||
+        E.Operations.empty())
+      return false;
+    const auto &Pair = E.Operations.front();
+    return Pair.Kind == UnwindOperationKind::SaveRegisterPair &&
+           Pair.RegisterClass == UnwindRegisterClass::GeneralPurpose &&
+           Pair.RegisterMask == ((1U << 29) | (1U << 30)) &&
+           Pair.StackOffset == Offset;
+  });
+}
 
 void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   if (Func.Blocks.empty())
@@ -1626,7 +1676,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       for (const MedOp &Op : Func.Blocks[B].Ops) {
         if (!Guarded(Op.Addr) || IsRootSeed(B, Op))
           continue;
-        NoteWrite(Op.Output);
+        if (!Ranges || !isClosingFrameRestore(Low, Image, Op, TRI, *Ranges))
+          NoteWrite(Op.Output);
         for (const MedVar &Aux : Op.IntrinsicOutputs)
           NoteWrite(Aux);
       }
@@ -1960,7 +2011,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         for (const MedOp &Op : Func.Blocks[Part.Block].Ops) {
           if (!Part.Range.contains(Op.Addr) || IsRootSeed(Part.Block, Op))
             continue;
-          NoteWrite(Op.Output);
+          if (!isClosingFrameRestore(Low, Image, Op, TRI, Part.Range))
+            NoteWrite(Op.Output);
           for (const MedVar &Aux : Op.IntrinsicOutputs)
             NoteWrite(Aux);
         }

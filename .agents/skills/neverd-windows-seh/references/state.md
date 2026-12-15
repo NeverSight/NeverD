@@ -3,6 +3,38 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 frame loads at the end of a protected range (2026-12-15)
+
+The xcpt4 handler reads two pointers at X29 minus 16 and minus 8.
+Its final protected instruction is the epilogue's non-writeback LDP
+of X29 and X30. A fault there sees the old frame. On success the next
+PC is outside the scope. Keep the scope intact, including the legacy
+one-byte end. Check the actual pair, unwind operation and frame slot
+before using that fact in handler and filter SSA. A longer scope
+disallows it. All 48 negative selections retained both diagnostics.
+Eight equivalent aligned-end selections recovered both pointers.
+
+Windows ARM64 run 49590127439 passed 5,120 checks of 16 generated
+variants at Od and O2. LLVM C supplied its own __try and filter call.
+HighC still describes an unstructured region. Its harness supplied
+the dispatch, with the two emitted slots and filter. Both used a
+controlled call in place of the original empty routine to raise the
+test exception. A separate case passed a null second argument and
+faulted before the protected range, as at the original call site.
+The original binaries stopped at Test5 before reaching that site.
+Do not count this as a complete recompiled-program comparison.
+
+Only 8 of 1,536 outputs changed from fe92be5ef9, one definition per
+file. Both modes lost 8 diagnostics. Of 1,017 sites, 492 remain, 440
+conditional and 52 behind earlier stops. The 378 of 414 guards and the
+48 ARM32 guards remain. All 536 transfer IR and object checks passed.
+The local suite passed 12,092 with 62 skips and 36 extra i386 passes.
+
+Run 49587963628 also passed 16 executions of the two unmodified ARM64
+C++ probes. Their second throw remains unresolved in generated source.
+In six x86 initializers both direct calls pass 0 or 1. Standalone
+inputs greater than 1 still need the saved ESI on a resumed error path.
+
 ## An interior finally call returning a preserved pointer (2026-12-15)
 
 On six optimized x86 xcpt4 inputs the body of Test65 and the alternate

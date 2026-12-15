@@ -1674,6 +1674,52 @@ TEST(WindowsEHModesCorpus,
   }
 }
 
+TEST(WindowsEHModesCorpus, Arm64ExceptSeesFrameBeforeClosingPairLoad) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+      "windows-seh-tests/xcpt4-clang-cl-aarch64-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const auto Bytes = (*File)->getBuffer();
+  constexpr size_t Restore = 0x400 + 0x33e8 - 0x1000;
+  constexpr size_t Unwind = 0x4200 + 0x6740 - 0x5000;
+  ASSERT_EQ(Bytes.substr(Restore, 4), StringRef("\xfd\x7b\x41\xa9", 4));
+  ASSERT_EQ(Bytes.substr(Unwind + 8, 4), StringRef("\xe2\x02\x42\x03", 4));
+  ASSERT_EQ(Bytes.substr(Unwind + 28, 4), StringRef("\xe9\x33\0\0", 4));
+  // The scope includes the LDP. A different load, a mismatched unwind
+  // slot or a scope that continues after the load invalidates the proof.
+  for (size_t Edit : {size_t{0}, Restore + 2, Unwind + 10, Unwind + 28}) {
+    SCOPED_TRACE(Edit);
+    auto Changed = Bytes.str();
+    if (Edit)
+      Changed[Edit] ^= Edit == Unwind + 28 ? 4 : 1;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-frame-load", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Changed;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVMC : {false, true}) {
+      SCOPED_TRACE(LLVMC);
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x1400033C0"}, LLVMC);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef Text(*Source);
+      EXPECT_EQ(Text.count("no recovered"), Edit ? 2u : 0u);
+      if (!Edit) {
+        EXPECT_TRUE(
+            Text.contains(LLVMC ? "(&frame0) = arg0;" : "var_m30 = arg0;"));
+        EXPECT_TRUE(Text.contains(LLVMC ? "(void *)((char *)&frame0 + 16)"
+                                        : "var_m28 = (uintptr_t)arg1;"));
+      }
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64EmptyCallbackTableDiscardsOnlyUnusedInput) {
   const auto Input =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
