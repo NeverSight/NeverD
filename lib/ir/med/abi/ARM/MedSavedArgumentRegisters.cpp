@@ -45,12 +45,14 @@
 #include "neverd/loader/ExceptionEncoding.h"
 #include "neverd/loader/ExceptionPersonality.h"
 #include "neverd/loader/ExceptionWindowsEH.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -2011,10 +2013,123 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
   return Registers;
 }
 
+namespace {
+/// An empty CRT callback table passes X0 straight back. The preceding
+/// call need not return a value. Keep both calls and their exception edges,
+/// and check that the caller overwrites X0 before any possible use.
+bool emptyArm64TableCall(const BinaryImage &Image, const MedOp &Op) {
+  const va_t Site = Op.Addr;
+  // STR WZR through a nonvolatile register, MOV W0 from another, BL.
+  auto PC = Image.readVA(Site, 16);
+  if (!PC || !Image.hasExecutableCodeOwnerRange(Site, 16) || Site % 4)
+    return false;
+  auto After = [&](unsigned I) { return readLE<uint32_t>(PC + 4 * I); };
+  if (!((After(1) == 0xb900d27f && After(2) == 0x2a1403e0) ||
+        (After(1) == 0xb90062bf && After(2) == 0x2a1303e0)) ||
+      (After(3) >> 26) != 0x25 || (After(0) >> 26) != 0x25)
+    return false;
+  const va_t Entry = Op.Inputs[0].ConstVal;
+  if (Entry != Site + llvm::SignExtend64<28>((After(0) & 0x03ffffffu) << 2) ||
+      Entry % 4 || !Image.hasExecutableCodeOwnerRange(Entry, 100))
+    return false;
+  const auto *B = Image.readVA(Entry, 100);
+  if (!B)
+    return false;
+  auto W = [&](unsigned I) { return readLE<uint32_t>(B + 4 * I); };
+  // ADRP and unshifted ADD form both bounds. Resolve each relative
+  // to its own page, and require equality after the sentinel word.
+  auto Address = [&](unsigned Pos, unsigned PageReg,
+                     unsigned Dest) -> std::optional<va_t> {
+    auto Adrp = W(Pos), Add = W(Pos + 1);
+    if ((Adrp & 0x9f00001fu) != (0x90000000u | PageReg) ||
+        (Add & 0xffc003ffu) != (0x91000000u | PageReg << 5 | Dest))
+      return std::nullopt;
+    int64_t Pages = llvm::SignExtend64<21>((((Adrp >> 5) & 0x7ffff) << 2) |
+                                           ((Adrp >> 29) & 3));
+    return ((Entry + 4 * Pos) & ~va_t(4095)) + Pages * 4096 +
+           ((Add >> 10) & 4095);
+  };
+  auto Empty = [&](unsigned Pos, unsigned R1, unsigned R2, unsigned R3) {
+    auto Base = Address(Pos, 8, R1), End = Address(Pos + 2, R2, R3);
+    return Base && End && *Base + 8 == *End;
+  };
+  // The comparison is after the saves. B.HS goes directly to the
+  // inverse restores, bypassing all loads and calls in the loop.
+  if (W(0) == 0xd503237f && W(1) == 0xa9bf53f3 && W(2) == 0xa9bf7bfd &&
+      W(3) == 0x910003fd)
+    return Empty(4, 9, 8, 20) && W(8) == 0x91002128 && W(9) == 0x91002133 &&
+           W(10) == 0xeb14011f && W(11) == 0x54000142 && W(21) == 0xa8c17bfd &&
+           W(22) == 0xa8c153f3 && W(23) == 0xd50323ff && W(24) == 0xd65f03c0;
+  if (W(0) == 0xa9be53f3 && W(1) == 0xa9015bf5 && W(2) == 0xa9bf7bfd &&
+      W(3) == 0x910003fd)
+    return Empty(4, 8, 9, 21) && W(8) == 0x91002113 && W(9) == 0x91002108 &&
+           W(10) == 0xeb15011f && W(11) == 0x54000142 && W(21) == 0xa8c17bfd &&
+           W(22) == 0xa9415bf5 && W(23) == 0xa8c253f3 && W(24) == 0xd65f03c0;
+  // With shrink wrapping the taken edge precedes even the saves.
+  auto Ret = Image.readVA(Entry + 100, 4);
+  return Empty(0, 9, 8, 1) && W(4) == 0x91002128 && W(5) == 0xeb01011f &&
+         W(6) == 0x54000262 && Ret &&
+         Image.hasExecutableCodeOwnerRange(Entry + 100, 4) &&
+         readLE<uint32_t>(Ret) == 0xd65f03c0;
+}
+
+void settleArm64EmptyTableInputs(
+    const BinaryImage &Image, std::vector<MedFunc> &Funcs,
+    const std::map<va_t, const MedFunc *> &Callees) {
+  if (Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
+      Image.Bits != Bitness::Bits64 || !Image.BytePatchRanges.empty())
+    return;
+  for (auto &F : Funcs) {
+    if (!F.CompleteLiftCoverage || F.SkippedSSA || F.AnalysisOnly ||
+        F.AnalystStackFrame || !F.UnsafeIndirectBranchAddresses.empty())
+      continue;
+    for (auto &Call : F.CallInfos) {
+      if (Call.IsIndirect || Call.SourceCallHint ||
+          Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.FloatingRegisterArgCount > 0 ||
+          Call.IntegerRegisterArgCount != 1 || Call.Args.size() != 1 ||
+          Call.Args.front().Kind != MedVar::Reg ||
+          Call.Args.front().Size != 8 || !Call.StackArgumentOffsets.empty() ||
+          Call.BlockId < 0 || Call.OpIdx <= 0 ||
+          size_t(Call.BlockId) >= F.Blocks.size())
+        continue;
+      const auto &Block = F.Blocks[Call.BlockId];
+      if (Block.Id != Call.BlockId || size_t(Call.OpIdx) >= Block.Ops.size())
+        continue;
+      const auto &Op = Block.Ops[Call.OpIdx];
+      const auto &Prev = Block.Ops[Call.OpIdx - 1];
+      if (Prev.Opcode != NdOp::CALL || Prev.Addr + 4 != Op.Addr ||
+          Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst() || Op.IsTailCall || Op.SourceCallHint ||
+          Op.Inputs[0].ConstVal != Call.TargetAddr ||
+          !emptyArm64TableCall(Image, Op))
+        continue;
+      if (const auto It = Callees.find(Call.TargetAddr); It != Callees.end()) {
+        const auto &C = *It->second;
+        if (!C.CompleteLiftCoverage || C.SkippedSSA || C.AnalysisOnly ||
+            C.IsVariadic || C.HasUnresolvedSEHFrame || C.Params.size() != 1 ||
+            C.SourceTypeHint || C.SourceParametersBound ||
+            C.AnalystStackFrame || !C.MultiReturn.empty() ||
+            !C.UnsafeIndirectBranchAddresses.empty())
+          continue;
+      }
+      // Only the source-level argument is unobserved. Preserve the original
+      // callee's input and return contract for every other user.
+      Call.Args.front() =
+          MedVar::makeConst(0, 8, ConstantAddressProvenance::Scalar);
+    }
+  }
+}
+} // namespace
+
 void settleARMSourceSpills(const BinaryImage &Image,
                            std::vector<MedFunc> &Funcs,
                            const std::map<va_t, const MedFunc *> &Callees,
                            llvm::ArrayRef<LowFunc> Originals) {
+  if (Image.Arch == Arch::AArch64) {
+    settleArm64EmptyTableInputs(Image, Funcs, Callees);
+    return;
+  }
   if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
     return;
   const auto Regs =

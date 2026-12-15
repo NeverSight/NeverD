@@ -3,6 +3,34 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 empty callback tables and split cleanups (2026-12-15)
+
+A BL after a void call can still have an unobserved register input.
+Require the complete pair of table boundaries, the actual loop, spills
+and reloads, and a caller that overwrites W0 before any use. Only fill
+that source argument. The call and its potential unwind stay in place.
+
+The first Windows replay found 16 HighC variants missing both cleanup
+clauses on the returning branch of four parents. The same two handlers
+cover a separate non-returning block. Recover those ranges before early
+return folding. A callback fault must run the inner release before the
+outer one. A fault on the normal release belongs to the outer scope only.
+
+Against a658e38abc the 1,536 outputs changed in 64 functions across 64
+files. Sixteen diagnostics disappeared in each mode. The original calls
+ran 1,120 times with varied registers and 288 mutations kept the fallback.
+Windows ARM64 run 49568426696 passed 8,192 checks over 128 source
+variants with controlled imports, including five fault positions. The
+rebuild on the refreshed base produced identical sources in all 1,536
+files and the standalone table, cookie and leaf checks.
+
+The optimized 1,017-site ledger still has 528 entries. All 432 startup
+entries depend on an external contract. Reversing the assumed low-byte
+return brought back every one of the 184 modeled exclusions. In 10,368
+runs of the original startup and reporting instructions with controlled
+imports, 5,184 reached the interrupt and 5,184 reached the exit argument.
+Its upper bytes can depend on the entry register. Preserve these checks.
+
 ## ARM64 stack cookie calls and failure code (2026-12-15)
 
 The caller reserves its cookie through a BL. Its matching check reloads

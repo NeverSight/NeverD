@@ -2184,11 +2184,50 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
              llvm::is_contained(B.Succs, Tail->Id);
     });
   }();
+  // ARM64 may put the same two finally handlers on a terminal side
+  // block and on nested ranges in the returning arm. Folding the branch
+  // into an early return first pulls the unprotected tail into the inner
+  // arm. Install both ranges while the branch to the side block is explicit.
+  const auto SplitNestedFinally = [&] {
+    if (TargetArch != Arch::AArch64 || !Med.ExceptionMetadata ||
+        !Med.ExceptionMetadata->SEH ||
+        Med.ExceptionMetadata->ParseStatus != ExceptionParseStatus::Complete)
+      return false;
+    const auto &EH = *Med.ExceptionMetadata;
+    const auto &Scopes = EH.SEH->Scopes;
+    if (Scopes.size() != 4 ||
+        !llvm::all_of(Scopes,
+                      [](const SEHScopeRecord &S) {
+                        return S.ParseStatus ==
+                                   ExceptionParseStatus::Complete &&
+                               S.Kind == SEHScopeKind::Finally && S.HandlerVA &&
+                               S.HandlerVA == S.FilterOrFinallyVA;
+                      }) ||
+        Scopes[0].HandlerVA == Scopes[1].HandlerVA ||
+        Scopes[0].HandlerVA != Scopes[2].HandlerVA ||
+        Scopes[1].HandlerVA != Scopes[3].HandlerVA)
+      return false;
+    auto Range = [&](unsigned I) {
+      return getSemanticSEHGuardedRange(Scopes[I], TargetArch, EH);
+    };
+    auto Inner = Range(0), Outer = Range(1), Side = Range(2), Last = Range(3);
+    if (!Inner || !Outer || !Side || !Last || !Outer->contains(*Inner) ||
+        Outer->Begin == Inner->Begin || Outer->End == Inner->End ||
+        Outer->End >= Side->Begin || Side->Begin != Last->Begin ||
+        Side->End != Last->End || Side->End != EH.CodeRange.End)
+      return false;
+    return llvm::any_of(Med.Blocks, [&](const MedBlock &B) {
+      return B.StartAddr == Side->Begin && B.EndAddr <= Side->End &&
+             B.Preds.size() == 1 && B.Succs.empty() && !B.Ops.empty() &&
+             B.Ops.back().Opcode == NdOp::CALL && B.Ops.back().DoesNotReturn;
+    });
+  }();
   // Catch returns enter the parent through edges absent from its ordinary
   // CFG. Publish those edges before control-flow cleanup can discard or move
   // their target statements; the funclet bodies are attached module-wide.
   const bool EarlyExceptionRegions =
-      SEHSharedFallthrough || !Func.CxxContinuationTargets.empty() ||
+      SEHSharedFallthrough || SplitNestedFinally ||
+      !Func.CxxContinuationTargets.empty() ||
       (Med.ExceptionMetadata && Med.ExceptionMetadata->Registration &&
        Med.ExceptionMetadata->Registration->hasCxxCallbackStack());
   const auto &ReturnTRI = getTargetRegInfo(TargetArch);

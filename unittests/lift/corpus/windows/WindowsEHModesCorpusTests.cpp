@@ -1572,6 +1572,78 @@ TEST(WindowsEHModesCorpus, Arm64StandaloneUnwindRetainsItsFrameInput) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Arm64EmptyCallbackTableDiscardsOnlyUnusedInput) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o0/"
+      "windows-seh-tests/xframe_eh_dll-clang-cl-aarch64-native-gs-o0.dll";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  auto Offset = [](unsigned RVA) { return 0x400 + RVA - 0x1000; };
+  ASSERT_EQ(Bytes.substr(Offset(0x4954), 4), StringRef("\x14\xa1\x23\x91", 4));
+  ASSERT_EQ(Bytes.substr(Offset(0x3bfc), 4), StringRef("\xe0\x03\x14\x2a", 4));
+  // Grow the table, change the branch, or let the next call read X0.
+  for (unsigned RVA : {0u, 0x4954u, 0x4964u, 0x3bfcu}) {
+    SCOPED_TRACE(RVA);
+    auto Patched = Bytes.str();
+    if (RVA == 0x4954)
+      Patched[Offset(RVA) + 1] += 0x20;
+    if (RVA == 0x4964)
+      Patched[Offset(RVA)] ^= 1;
+    if (RVA == 0x3bfc)
+      Patched[Offset(RVA) + 2] = 0;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-arm-table", "dll", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x180003B88"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef Body =
+          StringRef(*Source).rsplit(" sub_180003B88(").second;
+      ASSERT_FALSE(Body.empty());
+      EXPECT_TRUE(Body.contains("sub_1800040B8("));
+      EXPECT_TRUE(Body.contains("sub_180004938("));
+      EXPECT_EQ(Body.contains(LLVM ? "sub_180004938(0);"
+                                   : "sub_180004938((uint64_t)0);"),
+                RVA == 0);
+      if (!RVA)
+        EXPECT_FALSE(Body.contains("no recovered"));
+    }
+  }
+}
+
+TEST(WindowsEHModesCorpus, Arm64SplitFinallyCoversTheReturningArm) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2026/aarch64/native/gs/o0/"
+      "windows-seh-tests/xframe_eh_dll-msvc-aarch64-native-gs-o0.dll";
+  auto Source =
+      decompileToSource(Input.string(), 120, {"--func=0x180003AD8"}, false);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  const StringRef Body = StringRef(*Source).rsplit(" sub_180003AD8(").second;
+  // An exception during either cleanup enters both handlers. The normal
+  // release only belongs to the outer scope. The final call is outside both.
+  size_t At = 0;
+  for (StringRef Marker :
+       {"__try {", "sub_180004198(", "__try {", "sub_180004400(",
+        "sub_180004058(", "sub_1800049C0(", "sub_1800047B8(", "__finally {",
+        "finally handler @ 0x180005188", "sub_180004650(", "sub_180004650(",
+        "sub_180004698(", "__finally {", "finally handler @ 0x1800051B0",
+        "sub_180004448(", "sub_180004448("}) {
+    At = Body.find(Marker, At);
+    ASSERT_NE(At, StringRef::npos) << Marker.str() << '\n' << Body.str();
+    At += Marker.size();
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64StackCookieRequiresTheWholePair) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o0/"
