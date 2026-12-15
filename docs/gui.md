@@ -1343,15 +1343,19 @@ type. These list commands take priority over the workbench's Ctrl+E.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter. The
-footer shows how many entries match out of the total and reminds you
-when list commands take priority.
+footer shows how many entries match out of the total beside **Close**.
+In a narrow window, the reminder about list commands moves above them.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
 to return to the typed expression. If an address or expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
-item to enable **Jump** when the field is empty.
+item to enable **Jump** when the field is empty. The footer shows its
+position in the history (for example, **2 / 4**). When you type a name
+instead, the count is the number of matches. Hover over the input for
+the keyboard reminder. In a narrow window the preview moves below the
+list so both can use the full width.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
@@ -2266,7 +2270,9 @@ desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
-selected or hovered item where the others fill it.
+selected or hovered item where the others fill it. Dialog headings,
+jump targets and export status icons follow theme changes while the
+window stays open.
 
 **Options → Colors** and **Options → General** preview the chosen palette
 on a short example listing, even with no file open. General also previews

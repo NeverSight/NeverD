@@ -23,6 +23,7 @@ class QPlainTextEdit;
 class QPushButton;
 
 namespace neverd::gui {
+class IconLabel;
 class Session;
 
 class ExportDataDialog final : public QDialog {
@@ -46,7 +47,8 @@ private:
   QLineEdit *Start, *End;
   QComboBox *Format;
   QPlainTextEdit *Preview;
-  QLabel *StatusIcon, *Status;
+  IconLabel *StatusIcon;
+  QLabel *Status;
   QPushButton *Copy, *Save;
   QTimer Debounce;
   QByteArray Data;

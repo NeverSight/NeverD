@@ -22,9 +22,11 @@
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
 #include "JVMRecoveryDialog.h"
+#include "JumpDialog.h"
 #include "Language.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
@@ -1088,6 +1090,31 @@ private slots:
     QCOMPARE(view->palette().highlightedText().color(),
              theme.chrome("MenuSelectionText"));
     QVERIFY(contrast(theme.chrome("MenuSelectionText"), fill) >= 7.0);
+  }
+
+  void dialogGlyphsFollowThemeWithoutLosingStatus() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    const auto jump = icon(QStringLiteral("jump"));
+    JumpTarget target(jump, 64, nullptr);
+    QLabel *symbol = nullptr;
+    for (auto *label : target.findChildren<QLabel *>())
+      if (!label->pixmap().isNull())
+        symbol = label;
+    QVERIFY(symbol);
+    IconLabel status(icon(QStringLiteral("refresh")), nullptr);
+    const auto warning = icon(QStringLiteral("message_warning"));
+    status.setIcon(warning);
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      theme.apply();
+      const int side = target.style()->pixelMetric(QStyle::PM_SmallIconSize);
+      QCOMPARE(symbol->pixmap().toImage(), jump.pixmap(side, side).toImage());
+      QCOMPARE(status.pixmap().toImage(), warning.pixmap(side, side).toImage());
+    }
   }
 
   void themeFollowsTheDesktopWhileChosen() {

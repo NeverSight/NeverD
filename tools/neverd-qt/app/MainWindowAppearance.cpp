@@ -11,6 +11,7 @@
 #include "CodeView.h"
 #include "DevicePixels.h"
 #include "DisassemblyView.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "ListingView.h"
 #include "MainWindow.h"
@@ -34,7 +35,6 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
-#include <QStyle>
 #include <QStyleHints>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -232,14 +232,11 @@ QVBoxLayout *optionSection(QDialog &dialog, const QString &glyph,
   auto *section = new QVBoxLayout;
   section->setSpacing(config::kWorkbenchStyleDialogSpacing);
   auto *heading = new QHBoxLayout;
-  auto *mark = new QLabel(&dialog);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  mark->setPixmap(icon(glyph).pixmap(side, side));
   auto *label = new QLabel(title, &dialog);
   auto font = label->font();
   font.setWeight(QFont::DemiBold);
   label->setFont(font);
-  heading->addWidget(mark);
+  heading->addWidget(new IconLabel(icon(glyph), &dialog));
   heading->addWidget(label, 1);
   section->addLayout(heading);
   return section;

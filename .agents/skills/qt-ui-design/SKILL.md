@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.31"
+  version: "1.32"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Fit the page range beside its controls, wrap long messages and keep field names readable in narrow panes."
+  changelog: "Fit keyboard choosers to narrow windows, show progress instead of repeated help, and refresh dialog glyphs on a theme switch."
 ---
 # Qt UI Design
 
@@ -207,6 +207,8 @@ Colour should communicate meaning consistently across the entire interface. Avoi
 - **Dark mode:** Design for both light and dark themes from the start. Token-based colour systems handle this automatically — if hardcoded colours are used, a dark variant must be explicitly defined.
 - **High contrast:** Where the platform has a high contrast mode (Windows High Contrast themes, macOS Increase Contrast), ship high contrast themes and follow the setting. They mark hover, selection and the current item with an outline rather than a fill, draw every edge in one contrast border colour, and keep text at 7:1. Give each outline its own token, transparent in the other themes, so those paint exactly as before.
 - **Culturally variable colour meanings** (see also §1.5): Red = danger in Western contexts but good fortune in some East Asian contexts. White = purity in Western contexts but mourning in some East Asian contexts. For safety-critical or internationally shipped products, do not rely on colour alone to convey critical meaning — always pair with text or universal iconography.
+- **Test live palette changes.** Compare an already open window after a theme switch with one opened directly in the new theme. A label holding a pixmap is a snapshot even when the original icon is theme-aware. Refresh from the current icon; never reset a status to its initial glyph.
+
 ### 1.5 Localisation and RTL layout
 
 Ask question 7 in the intake. Act on the answer here.
@@ -257,6 +259,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - A window that owns child windows needs its own Return handling once it has no default: Qt's dialog looks for a default button among all its descendants and presses one in a child window.
 
 **Command rows.**
+- In a keyboard chooser, give the next key once, where the preview will appear. When the user chooses a row, show the target and position instead. Keep full key help available to the field and assistive technology. A position among recent choices is not a search total: test both, then step back and clear the field.
 - Group commands by what they act on, in the order of use. Keep a group close and leave a wider gap between groups. Prefer the gap to a separator line.
 - In a result footer, keep commands on the current view or the two paging buttons together at the leading edge. Put report export at the trailing edge, beside Close if present. Wrap each group as a unit. Tab across the break and check long translations in both reading directions, light, dark, both high contrast themes and System.
 - Hide export until a report exists and paging until there is another page. Keep both page buttons in place on the last page. An empty tab disables its own commands, not the report. Clear the input and cancel a page request separately: neither should offer an obsolete export, but the latter still needs a way back.

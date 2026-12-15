@@ -7694,7 +7694,10 @@ and multiline text fields. The shortcut collision check includes aliases.
 `NeverDGuiAppearance::menuShowsOnlyThePrimaryShortcut` checks that menus
 show only the primary comment key while both bindings stay registered and
 available in tooltips, in light and dark themes. `NEVERD_APPEARANCE_CAPTURES`
-saves the rendered menu. The shortcut browser and command-palette checks
+saves the rendered menu.
+`dialogGlyphsFollowThemeWithoutLosingStatus` compares an existing jump
+target and a changed status icon with fresh renders in all four themes.
+The shortcut browser and command-palette checks
 keep the key hints out of command names.
 Cocoa key dispatch skips if macOS refuses to activate the background test
 window; report that missing native coverage separately from offscreen checks.
@@ -7702,7 +7705,11 @@ window; report that missing native coverage separately from offscreen checks.
 Ctrl+E/P/L/S keys, filtering, Enter, cancellation and navigation history with
 the fixture worker. `shortcutsCanBeFoundByKeyAndScope` checks the shortcut
 browser's scoped Ctrl+E commands, both comment keys and unassigned actions
-using native and portable key spellings. `commandButtonsExposeTheirKeys` checks
+using native and portable key spellings.
+`shortcutsKeepTheCountAndCloseTogether` checks the filter width, the
+priority note above the actions in a narrow window, and the count beside
+Close even with no matches, in both layout directions.
+`commandButtonsExposeTheirKeys` checks
 local action buttons in both themes, including compact Close and Back buttons
 whose Escape binding stays functional without visible key text.
 Set `NEVERD_SHORTCUT_CAPTURES` to an artifact directory for real Qt captures;
@@ -8682,6 +8689,11 @@ check the toggles, register families and register-span ranges behind it.
 into Jump anywhere and checks that the preview beside the matches lands on the
 typed address and on the chosen match, stays out of the keyboard focus, and
 empties for text that names nothing.
+`jumpMatchesRetireWhenTheExpressionChanges` checks the history position,
+the stacked and side-by-side preview, address and action rows in both
+layout directions, returning to the field with ↑, and preserving the
+search total on selection. Both recent jumps and typed matches use the
+Functions list's icon size.
 `WorkbenchTests::graphEdgesSelectAndShowTheirOtherEnd` clicks an edge of
 function_6's graph and checks that it is selected, that a hover beside its
 arrow names the branching block and one near its start names the block it

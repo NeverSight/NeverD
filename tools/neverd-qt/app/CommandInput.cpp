@@ -11,6 +11,7 @@
 #include "CommandInput.h"
 
 #include "ElidedLabel.h"
+#include "IconLabel.h"
 #include "Icons.h"
 
 #include <QDialogButtonBox>
@@ -36,10 +37,7 @@ QHBoxLayout *inputHeading(QInputDialog &dialog, const QString &caption,
 
   layout->removeWidget(label);
   auto *heading = new QHBoxLayout;
-  auto *symbol = new QLabel(&dialog);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  symbol->setPixmap(icon(glyph).pixmap(side, side));
-  heading->addWidget(symbol);
+  heading->addWidget(new IconLabel(icon(glyph), &dialog));
   heading->addWidget(label);
   layout->insertLayout(0, heading);
   return heading;

@@ -20,6 +20,7 @@
 #include "ExtensionsView.h"
 #include "FilePathEdit.h"
 #include "FindInViewDialog.h"
+#include "FlowLayout.h"
 #include "FocusSidebar.h"
 #include "FunctionEditDialog.h"
 #include "GnomeWindowEdges.h"
@@ -29,6 +30,7 @@
 #include "HighlightLocks.h"
 #include "IRHelpText.h"
 #include "IRReferenceDialog.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
 #include "ItemViewActivation.h"
@@ -416,10 +418,7 @@ std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
   auto *label = new QLabel(MainWindow::tr("Description:"), &dialog);
   heading->addWidget(label);
   heading->addStretch();
-  auto *glyph = new QLabel(&dialog);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  glyph->setPixmap(icon(QStringLiteral("bookmark")).pixmap(side, side));
-  heading->addWidget(glyph);
+  heading->addWidget(new IconLabel(icon(QStringLiteral("bookmark")), &dialog));
   auto *location = new QLabel(displayAddress(address), &dialog);
   location->setObjectName(QStringLiteral("bookmarkAddress"));
   location->setProperty("statusLine", true);
@@ -5328,9 +5327,10 @@ void MainWindow::showShortcuts() {
   filter->setAccessibleName(filter->placeholderText());
   auto *assigned = new QCheckBox(tr("Assigned only"), dialog);
   assigned->setObjectName(QStringLiteral("shortcutsAssignedOnly"));
-  auto *filters = new QHBoxLayout;
-  filters->addWidget(filter, 1);
+  auto *filters = new FlowLayout;
+  filters->addWidget(filter);
   filters->addWidget(assigned);
+  filters->setAlignment(assigned, Qt::AlignTrailing);
   layout->addLayout(filters);
   auto *tree = new QTreeWidget(dialog);
   tree->setObjectName(QStringLiteral("shortcutsList"));
@@ -5400,15 +5400,24 @@ void MainWindow::showShortcuts() {
   count->setObjectName(QStringLiteral("shortcutsCount"));
   count->setProperty("statusLine", true);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+  // Do not let the button box expand between the count and Close.
+  buttons->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
   auto *note = new QLabel(
       tr("List commands take priority while their list has focus."), dialog);
-  note->setWordWrap(true);
+  note->setObjectName(QStringLiteral("shortcutsNote"));
   note->setProperty("statusLine", true);
-  auto *footer = new QHBoxLayout;
-  footer->addWidget(note, 1);
-  footer->addWidget(count);
-  footer->addWidget(buttons);
+  note->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  note->setWordWrap(true);
+  // Give a long explanation the full row before squeezing it between
+  // the window edge and the count. Keep the count beside Close.
+  auto *footer = new FlowLayout;
+  footer->addWidget(note);
+  auto *actions = new QHBoxLayout;
+  actions->addWidget(count);
+  actions->addWidget(buttons);
+  footer->addLayout(actions);
+  footer->setAlignment(actions, Qt::AlignTrailing);
   layout->addLayout(footer);
 
   const auto applyFilter = [filter, assigned, tree, empty, count] {
@@ -6188,13 +6197,10 @@ void MainWindow::editDataPresentation(const QString &kind) {
   auto *identity = new QWidget(&dialog);
   auto *heading = new QHBoxLayout(identity);
   heading->setContentsMargins(0, 0, 0, 0);
-  auto *mark = new QLabel(identity);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
   const auto glyph = icon(kind == "array"       ? QStringLiteral("data_item")
                           : kind == "alignment" ? QStringLiteral("jump_segment")
                                                 : QStringLiteral("type_enum"));
-  mark->setPixmap(glyph.pixmap(side, side));
-  heading->addWidget(mark);
+  heading->addWidget(new IconLabel(glyph, identity));
   auto *target = new QLabel(hexAddress(*address), identity);
   target->setObjectName("dataPresentationAddress");
   target->setAccessibleName(tr("Address: %1").arg(target->text()));

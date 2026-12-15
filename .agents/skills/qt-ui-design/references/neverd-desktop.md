@@ -261,6 +261,11 @@ judge each change in the real window.
   the lists left after those took the same rule.
 - Use `rowIcon()` for repeated glyphs in lists, type pickers, jump results
   and waypoints. It shares the command's SVG, not its pixmap cache key.
+  Set the Jump anywhere list's icon size explicitly to
+  `kWorkbenchStyleSmallIconSize` (16 logical pixels), as in Functions.
+  A list view can default to larger icons even with the same SVG. Compare
+  two recent addresses and two search rows at 1× and 2×. Change the local
+  icon slot, not the shared history glyph, toolbar, or text size.
   Judge the first screen beside Functions: two columns of quiet teal read
   as one. Keep that teal for ordinary function cubes. Use blue for imports
   and cross references, amber for exports, cyan for segments and data, and
@@ -1406,6 +1411,15 @@ replacement and deletion with Cancel as the default.
   responses before the typing delay, including on clear. Check ↓ then ↑,
   both arrival orders of name and preview replies, and a saved jump.
   A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
+  Do not repeat it below a history list. Keep the full key help on the field
+  (tooltip and accessible description) and in the footer when history is
+  empty. On selection show the recent position / total, not the instructions.
+  Clear it when stepping back. A typed filter still shows the search total,
+  not the number of rows fetched. Keep the address and count together above
+  the button pair when they cannot all share a row.
+  A preview reduced to its gutter is not usable. When two list widths
+  no longer fit, stack the same panes instead of recreating them. Check
+  the address, focus and selected row after widening the dialog again.
   With no history or name matches, hide the unused list and give the
   preview its width. Distinguish an empty history, a miss, and a resolved
   expression without suggestions. Keep the user's divider position when
@@ -1420,9 +1434,11 @@ replacement and deletion with Cancel as the default.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
-  switching. Lead with the filter, put the list-priority note in the
-  wrapping footer beside the count and keep scope in secondary ink. Let
-  the action name take the extra width, not the scope.
+  switching. Let **Assigned only** wrap before squeezing the filter.
+  Give the list-priority note a full row above the count and Close when
+  space is tight. Return to one row as space permits. Use the reading
+  direction for the trailing group, not a spacer with a fixed width.
+  Keep scope in secondary ink and give extra width to the action name.
   Paint a quiet dash for a missing key but keep the localized word
   **Unassigned** in the model, filter and tooltip. Check a narrow window,
   RTL and zero results.
@@ -1489,6 +1505,14 @@ be read. Inspect the whole window before adjusting individual colors.
   Give related title/description pairs less space than separate action groups.
 
 ## Icon family
+
+Use `IconLabel` for small, non-interactive command or status glyphs in
+dialog headings and footers. Keep the `QIcon` rather than only a rendered
+pixmap. A theme change must redraw the current glyph, not reopen the
+window or replay the action. For changing status use `setIcon()`.
+Check a Jump target and a changed status across all four themes; compare
+with a freshly opened window, including System transitions. Leave
+artwork, color swatches and already live item delegates alone.
 
 On 2026-12-02 the user found the violet icons (the views' `#7A55C8` with its
 lavender tint, beginning with the pseudocode window's braces) ugly, out of
