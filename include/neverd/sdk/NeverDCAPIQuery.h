@@ -214,6 +214,20 @@ NEVERD_API const char *neverd_xrefs_to_json(neverd_session_t Sess,
                                             neverd_va_t Addr);
 NEVERD_API const char *neverd_xrefs_from_json(neverd_session_t Sess,
                                               neverd_va_t Addr);
+/// What the code that refers to \p Callee passes it, as the decompiled C of
+/// each function holding a reference shows it: {"callee","callee_identity",
+/// "callers","complete","calls":[{"caller","caller_name","site","line"?,
+/// "call"?,"arguments"?,"mapping_status"?,"error"?}]}.  "line" is the C line
+/// the reference's instruction maps to, "call" the call of \p Callee on it
+/// and "arguments" its arguments, as the C spells them; a reference that is
+/// no direct call has no "call", and one no line keeps has
+/// "mapping_status":"unmapped".  At most \p MaxCallers (1-64) callers are
+/// decompiled, in address order; "complete" says whether that was all of
+/// them.  Returns NULL with a session error for no image or a count out of
+/// range.  Free with neverd_free_string.
+NEVERD_API const char *neverd_call_arguments_json(neverd_session_t Sess,
+                                                  neverd_va_t Callee,
+                                                  int MaxCallers);
 
 // ===--------------------------------------------------------------------===//
 // Sections / Symbols / Relocations / Headers / Entry points / Dashboard

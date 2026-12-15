@@ -1984,6 +1984,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_call_arguments_json",
+    "const char *",
+    ["neverd_session_t", "neverd_va_t", "int"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_cfg_json",
     "const char *",
     ["neverd_session_t", "neverd_va_t"],

@@ -17,6 +17,7 @@
           "neverd_auto_apply_signatures",
           "neverd_bench_decode",
           "neverd_bench_run",
+          "neverd_call_arguments_json",
           "neverd_call_paths_json",
           "neverd_call_summaries_held",
           "neverd_call_tree_json",
@@ -1671,6 +1672,7 @@
         "reason": "General JSON API outside the focused capability claims in this ledger.",
         "names": [
           "neverd_annotations_json",
+          "neverd_call_arguments_json",
           "neverd_call_paths_json",
           "neverd_call_tree_json",
           "neverd_callgraph_json",
@@ -1950,6 +1952,7 @@
           "Session.architecture",
           "Session.base_address",
           "Session.bitness",
+          "Session.call_arguments",
           "Session.call_paths",
           "Session.call_tree",
           "Session.callgraph",

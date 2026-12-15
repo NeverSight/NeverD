@@ -2714,6 +2714,189 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
   }
 }
 
+namespace {
+/// The call of \p Identifier that \p Line spells, `name(arguments)`, and its
+/// arguments, split at the commas between them; none where \p Line spells no
+/// whole call of it. Strings, characters and comments keep the commas and
+/// parentheses they hold.
+std::optional<std::pair<std::string, std::vector<std::string>>>
+callExpressionIn(llvm::StringRef Line, llvm::StringRef Identifier) {
+  const auto Named = [](char C) { return llvm::isAlnum(C) || C == '_'; };
+  for (size_t At = Line.find(Identifier); At != llvm::StringRef::npos;
+       At = Line.find(Identifier, At + 1)) {
+    size_t Open = At + Identifier.size();
+    if ((At && Named(Line[At - 1])) ||
+        (Open < Line.size() && Named(Line[Open])))
+      continue;
+    while (Open < Line.size() && Line[Open] == ' ')
+      ++Open;
+    if (Open >= Line.size() || Line[Open] != '(')
+      continue;
+    std::vector<std::string> Arguments;
+    std::string Current;
+    int Depth = 0;
+    for (size_t I = Open + 1; I < Line.size(); ++I) {
+      const char C = Line[I];
+      if (C == '/' && I + 1 < Line.size() && Line[I + 1] == '*') {
+        const size_t Close = Line.find("*/", I + 2);
+        if (Close == llvm::StringRef::npos)
+          return std::nullopt;
+        Current += Line.slice(I, Close + 2).str();
+        I = Close + 1;
+        continue;
+      }
+      if (C == '"' || C == '\'') {
+        size_t End = I + 1;
+        while (End < Line.size() && Line[End] != C)
+          End += Line[End] == '\\' ? 2 : 1;
+        if (End >= Line.size())
+          return std::nullopt;
+        Current += Line.slice(I, End + 1).str();
+        I = End;
+        continue;
+      }
+      if (C == ')' && !Depth) {
+        const llvm::StringRef Last = llvm::StringRef(Current).trim();
+        if (!Last.empty() || !Arguments.empty())
+          Arguments.push_back(Last.str());
+        return std::pair(Line.slice(At, I + 1).str(), std::move(Arguments));
+      }
+      if (C == ',' && !Depth) {
+        Arguments.push_back(llvm::StringRef(Current).trim().str());
+        Current.clear();
+        continue;
+      }
+      if (C == '(' || C == '[' || C == '{')
+        ++Depth;
+      else if ((C == ')' || C == ']' || C == '}') && Depth)
+        --Depth;
+      Current += C;
+    }
+  }
+  return std::nullopt;
+}
+} // namespace
+
+const char *neverd_call_arguments_json(neverd_session_t Sess,
+                                       neverd_va_t Callee, int MaxCallers) {
+  auto *S = toSession(Sess);
+  S->clearError();
+  if (!S->Loaded) {
+    S->setError("no binary loaded");
+    return nullptr;
+  }
+  if (MaxCallers < 1 || MaxCallers > kMaxCallArgumentCallers) {
+    S->setError("the caller count must be 1.." +
+                std::to_string(kMaxCallArgumentCallers));
+    return nullptr;
+  }
+  // The references, by the function each lies in, in address order.
+  std::unique_ptr<const char, decltype(&neverd_free_string)> Raw(
+      neverd_xrefs_to_json(Sess, Callee), neverd_free_string);
+  auto Parsed = llvm::json::parse(Raw ? Raw.get() : "[]");
+  if (!Parsed) {
+    llvm::consumeError(Parsed.takeError());
+    S->setError("references to the callee are unavailable");
+    return nullptr;
+  }
+  std::map<va_t, std::pair<std::string, std::vector<va_t>>> Sites;
+  if (const auto *References = Parsed->getAsArray())
+    for (const auto &Reference : *References) {
+      const auto *Row = Reference.getAsObject();
+      const auto *Identity =
+          Row ? Row->getObject("function_identity") : nullptr;
+      uint64_t Site = 0, Caller = 0;
+      if (!Identity || !Row->getString("from") ||
+          Row->getString("from")->getAsInteger(0, Site) ||
+          !Identity->getString("addr") ||
+          Identity->getString("addr")->getAsInteger(0, Caller))
+        continue;
+      auto &Holder = Sites[Caller];
+      if (Holder.first.empty())
+        Holder.first = Identity->getString("name").value_or("").str();
+      if (!llvm::is_contained(Holder.second, Site))
+        Holder.second.push_back(Site);
+    }
+  llvm::json::Array Calls;
+  size_t Read = 0;
+  for (auto &[Caller, Holder] : Sites) {
+    if (Read == static_cast<size_t>(MaxCallers))
+      break;
+    ++Read;
+    llvm::sort(Holder.second);
+    const auto Unread = [&](const std::string &Why) {
+      for (const va_t Site : Holder.second)
+        Calls.push_back(llvm::json::Object{{"caller", vaHex(Caller)},
+                                           {"caller_name", Holder.first},
+                                           {"site", vaHex(Site)},
+                                           {"error", Why}});
+    };
+    // The C the code view shows, with the instructions each line maps to.
+    const auto Route = Session::SourceRoute::ImageViewC;
+    const Session::FunctionSource *Source =
+        S->findFunctionSource(Caller, Route);
+    if (!Source || !Source->Map) {
+      CSourceMap Map;
+      std::unique_ptr<const char, decltype(&neverd_free_string)> Owned(
+          decompileHighC(Sess, Caller, &Map, Route), neverd_free_string);
+      Source = S->findFunctionSource(Caller, Route);
+      if (!Owned || !S->LastError.empty() || !Source || !Source->Map) {
+        Unread(S->LastError.empty() ? "the caller has no C" : S->LastError);
+        S->clearError();
+        continue;
+      }
+    }
+    try {
+      if (!Source->View)
+        Source->View = sourceFunctionView(*S, Caller, *Source);
+    } catch (const std::exception &Failure) {
+      Unread(Failure.what());
+      continue;
+    }
+    const auto &Rows = Source->View->Rows;
+    const llvm::StringRef Full(Source->Text);
+    std::string Identifier;
+    for (const CSourceName &Name : Source->Map->Names)
+      if (Name.TheKind == CSourceName::Kind::Function && Name.Address &&
+          *Name.Address == Callee) {
+        Identifier = Name.Identifier;
+        break;
+      }
+    for (const va_t Site : Holder.second) {
+      llvm::json::Object Call{{"caller", vaHex(Caller)},
+                              {"caller_name", Holder.first},
+                              {"site", vaHex(Site)}};
+      const auto Row = llvm::find_if(Rows, [&](const auto &Each) {
+        return llvm::is_contained(Each.Addresses, Site);
+      });
+      if (Row == Rows.end()) {
+        Call["mapping_status"] = "unmapped";
+        Calls.push_back(std::move(Call));
+        continue;
+      }
+      const size_t Next =
+          Row + 1 == Rows.end() ? Full.size() : (Row + 1)->ByteOffset;
+      const llvm::StringRef Line = Full.slice(Row->ByteOffset, Next).trim();
+      Call["line"] = Line.str();
+      if (!Identifier.empty())
+        if (auto Spelled = callExpressionIn(Line, Identifier)) {
+          Call["call"] = std::move(Spelled->first);
+          llvm::json::Array Arguments;
+          for (auto &Argument : Spelled->second)
+            Arguments.push_back(std::move(Argument));
+          Call["arguments"] = std::move(Arguments);
+        }
+      Calls.push_back(std::move(Call));
+    }
+  }
+  return dupStr(jsonToString(
+      llvm::json::Object{{"callee", vaHex(Callee)},
+                         {"callee_identity", S->functionIdentity(Callee)},
+                         {"callers", static_cast<int64_t>(Sites.size())},
+                         {"complete", Read == Sites.size()},
+                         {"calls", std::move(Calls)}}));
+}
+
 const char *neverd_ir_high(neverd_session_t Sess, neverd_va_t FuncEntry) {
   auto *S = toSession(Sess);
   if (!S)

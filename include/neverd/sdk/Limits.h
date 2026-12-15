@@ -241,6 +241,9 @@ inline constexpr int kNeverDCAPIDecompileNeverdIrViewExJsonLimit =
     kMaxCodeViewPageLines;
 inline constexpr int kNeverDCAPIDecompileNeverdIrViewJsonLimit =
     kMaxCodeViewPageLines;
+/// The callers neverd_call_arguments_json decompiles for one callee: each is
+/// a function's whole C, kept among the session's recent sources.
+inline constexpr int kMaxCallArgumentCallers = 64;
 
 // lib/sdk/capi/NeverDCAPIDevirtualize.cpp
 inline constexpr int kMaxSourceProjectionDepth = 200;
