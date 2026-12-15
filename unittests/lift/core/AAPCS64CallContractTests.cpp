@@ -1074,6 +1074,42 @@ int main(void) {
 )C");
 }
 
+TEST(AAPCS64CallContract, AClosureHandsOnItsResultBuffer) {
+  // forward receives its caller's result buffer in x8 and hands it to the
+  // function that fills it as that one's first argument: `mov x0, x8;
+  // b fill_pair`. Its x8 is an input, not a register without a value.
+  constexpr va_t Forward = Text + 0x40, Fill = Text + 0x80;
+  const uint32_t Call = 0x94000000u | ((Forward - (Text + 16)) / 4);
+  const uint32_t Jump = 0x14000000u | ((Fill - (Forward + 4)) / 4);
+  BinaryImage Image = makeImage(
+      {{Text,
+        {0xA9BD7BFDu, SetFrame, // 48-byte frame
+         0xAA0003E1u,           // mov x1, x0
+         0x910043E8u,           // add x8, sp, #16
+         Call, 0xA94107E0u,     // ldp x0, x1, [sp, #16]
+         0x8B010000u,           // add x0, x0, x1
+         0xA8C37BFDu, Ret}},
+       {Forward, {0xAA0803E0u, Jump}}, // mov x0, x8; b fill_pair
+       {Fill,
+        {0xF9000001u, // str x1, [x0]
+         0x91000422u, // add x2, x1, #1
+         0xF9000402u, // str x2, [x0, #8]
+         Ret}}},
+      {{Text, "sum_pair"}, {Forward, "forward"}, {Fill, "fill_pair"}}, {});
+  const std::string Source = highC(Image, {Text, Forward, Fill});
+  ASSERT_EQ(Source.find("no definition"), std::string::npos) << Source;
+  ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
+  source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  uint64_t values[] = {0, 1, 17, 0xFFFFFFFF};
+  for (unsigned i = 0; i != sizeof(values) / sizeof(values[0]); ++i)
+    if ((uint64_t)sum_pair(values[i]) != 2 * values[i] + 1)
+      return 1;
+  return 0;
+}
+)C");
+}
+
 TEST(AAPCS64CallContract, IndirectResultsKeepFloatingInputsBeforeTheBuffer) {
   constexpr va_t Callee = Text + 0x80;
   const uint32_t Call = 0x94000000u | ((Callee - (Text + 20)) / 4);

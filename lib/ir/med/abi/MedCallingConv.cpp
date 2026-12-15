@@ -1600,6 +1600,7 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
 
   int LiveInId = -1;
   uint16_t LiveInSz = 0;
+  const MedOp *SelfCopy = nullptr;
   for (const auto &Op : Entry.Ops) {
     if (Op.Opcode != NdOp::COPY)
       break;
@@ -1608,6 +1609,7 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
         Op.Inputs[0].Id == Op.Output.Id) {
       LiveInId = Op.Output.Id;
       LiveInSz = Op.Output.Size;
+      SelfCopy = &Op;
       break;
     }
   }
@@ -1673,6 +1675,25 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
       // to 0) and the reloaded base dereferences null -> the callee SIGSEGVs.
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
           derivesFromIRR(Op.Inputs[1], 0)) {
+        UsedAsBase = true;
+        break;
+      }
+      // x8's entry value read anywhere else: copied into an argument
+      // register, as a closure hands its result buffer to the function that
+      // fills it (`mov x0, x8; b fill`), or computed with. x8 holds a value
+      // of the caller's at entry only as that buffer. A call or return that
+      // reads x8 as a register it binds is not such a read: whether a call
+      // takes its caller's buffer along is decided where calls are bound.
+      if (&Op != SelfCopy && Op.Opcode != NdOp::CALL &&
+          Op.Opcode != NdOp::INDIR_CALL && Op.Opcode != NdOp::INTRINSIC &&
+          Op.Opcode != NdOp::RETURN &&
+          llvm::any_of(llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+                       [&](const MedVar &Input) {
+                         return Input.Kind == MedVar::Reg &&
+                                Input.RegOff == IRR &&
+                                Input.Id == SelfCopy->Output.Id &&
+                                Input.SSAVer == SelfCopy->Output.SSAVer;
+                       })) {
         UsedAsBase = true;
         break;
       }
