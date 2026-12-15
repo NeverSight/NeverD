@@ -25,6 +25,10 @@ inline constexpr int kFunctionContextPreviewLines = 10;
 inline constexpr qsizetype kFunctionContextPreviewCharacters = 1200;
 inline constexpr int kFunctionContextReferenceRows = 12;
 inline constexpr int kMaxFunctionContexts = 8;
+// A conversation's instructions name the objects of a project this small;
+// a larger one is listed on request.
+inline constexpr int kObjectRosterSize = 8;
+inline constexpr int kObjectRosterNameCharacters = 80;
 // Keep the total row allowance of one eight-filter group. Larger requests
 // share that allowance across at most four groups on the same revision.
 inline constexpr int kStringFilterGroupSize = 8;

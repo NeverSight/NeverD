@@ -586,6 +586,16 @@ private slots:
     QVERIFY(instructions.contains(id));
     QVERIFY(
         !instructions.contains(QRegularExpression(QStringLiteral("\\p{Han}"))));
+    // The conversation is told which objects it has, that nothing runs them
+    // and that a change is proposed only on request. A subtask is given its
+    // one object by name instead.
+    QCOMPARE(instructions.contains("Objects: [{\"id\":\"" + id +
+                                   "\",\"name\":\"" +
+                                   project->Objects.first().Name + "\"}]"),
+             !delegate);
+    QVERIFY(instructions.contains("Analysis is static"));
+    QVERIFY(instructions.contains("Use propose_change only when asked"));
+    QVERIFY(!instructions.contains("Propose changes for review"));
     QStringList names;
     for (const auto &entry : server.Requests[step]["tools"].toArray())
       names.append(entry.toObject()["name"].toString());

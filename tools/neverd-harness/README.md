@@ -435,8 +435,12 @@ continuations, memory guidance and built-in tool descriptions in English.
 Requests and memory excerpts keep their original language. Replies follow
 the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
-permissions and evidence requirements. The model chooses the investigation
-order. Tool definitions describe their own arguments and pagination. The
+permissions and evidence requirements. It names the objects of a project with
+up to eight of them, so a conversation needs no listing round to begin. It
+states that analysis is static: no tool runs a sample. A rename, comment or
+type change is proposed only when the request asks for one. The model chooses
+the investigation order. Tool definitions describe their own arguments and
+pagination. The
 model uses `submit_result` internally after doing the checks and
 creating any requested artifacts. The chat renders the answer summary and the
 individual findings with their citations. Each finding links to successful,
