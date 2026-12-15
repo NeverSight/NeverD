@@ -1548,7 +1548,8 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     const uint64_t Count = Cases.empty() ? *Bound - First + 1 : Cases.size();
     // A mapped but unproved PE32 slot can still supply the original
     // runtime destination. Never carry a partial case list across a
-    // failed read. In code, require independent work before the jump.
+    // failed read. For a table in code require independent work or a
+    // verified reference to its base from the dispatch instruction.
     const auto CanKeepRuntimeSlot = [&](va_t At, unsigned Width) {
       if (S.A == NoValue || Image.Arch != Arch::X86 ||
           Image.Format != BinaryFormat::COFF || Image.Bits != Bitness::Bits32 ||
@@ -1556,10 +1557,14 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         return false;
       const auto *Section = Image.getSectionFor(At);
       const auto End = Image.mappedObjectOwnerEnd(At);
+      const Block &B = Graph.Blocks[S.Block];
+      const auto &Last = Function.Instructions[B.First + B.Count - 1];
       return Section && Section->isReadable() && End && At < *End &&
              Width <= *End - At &&
              ((!Section->isExecutable() && !Image.isCodeRange(At, 1)) ||
-              Body.hasIndependentEffect(Values, true));
+              Body.hasIndependentEffect(Values, true) ||
+              (Last.Address == S.Address &&
+               hasRelocatedX86TableBase(Image, Last, Shape)));
     };
     Jump.Targets.reserve(Count);
     for (uint64_t J = 0; J < Count; ++J) {

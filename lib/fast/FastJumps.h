@@ -83,6 +83,11 @@ struct JumpTableShape {
 bool matchGeneralJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
 
+/// A relocated PE32 jump names the table, without proving its targets.
+bool hasRelocatedX86TableBase(const BinaryImage &Image,
+                              const ExploredInstruction &Insn,
+                              const JumpTableShape &Shape);
+
 /// The shapes of each architecture: false when \p Destination is none of
 /// them.
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,

@@ -1469,18 +1469,24 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
 }
 
 // A computation or a load from outside the frame can survive a cut.
-// Ignore incoming register copies, return slots and opaque clobbers.
+// Incoming arguments begin above the return slot. A post-call address
+// with unknown cleanup cannot establish such a slot.
 static bool isPreparedValue(const ValueGraph &Values, Value V) {
   const ValueNode &N = Values.node(V);
-  return N.Kind == ValueKind::Constant || N.Kind == ValueKind::Operation ||
-         (N.Kind == ValueKind::Load && !Values.isStackRelative(N.A));
+  if (N.Kind != ValueKind::Load)
+    return N.Kind == ValueKind::Constant || N.Kind == ValueKind::Operation;
+  return !Values.isStackRelative(N.A) ||
+         (Values.isStack(N.A) &&
+          Values.stackOffset(N.A) >= Values.node(N.A).Size);
 }
 
 bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
                                         bool IncludeStack) const {
   return llvm::any_of(Statements, [&](const Statement &S) {
     if (S.Kind != StatementKind::Store)
-      return IncludeStack && S.Kind == StatementKind::Call;
+      return S.Kind == StatementKind::Atomic ||
+             S.Kind == StatementKind::Intrinsic ||
+             (IncludeStack && S.Kind == StatementKind::Call);
     if (S.Space || !Values.isStackRelative(S.A))
       return true;
     // A push after advancing ESP can overwrite the incoming return
@@ -1576,7 +1582,8 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
-           ? Values.stackOffset(Top) > 0 || preparedRegister() != UINT32_MAX ||
+           ? Values.stackOffset(Top) > 0 ||
+                 preparedRegister(true) != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
                                   Body->hasIndependentEffect(Values, false) ||
@@ -2902,6 +2909,10 @@ bool BlockEvaluator::solveCoupledEffects(bool &Found) {
   const size_t N = Calls.size() + 1;
   const int64_t Limit = Max * static_cast<int64_t>(Calls.size());
   const auto Conflict = [&] {
+    // No individual cleanup was proved. A listing can still retain work
+    // before the first unknown call, without using the trial solution.
+    if (AllowSymbolicStack)
+      ConflictAt = Calls.front().At;
     return fail("what the calls including the one at " + hex(Calls.front().At) +
                 " take off the stack does not bring the stack pointer to "
                 "one place where its paths meet or it returns");

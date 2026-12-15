@@ -464,10 +464,18 @@ public:
       return UnbalancedCallAt;
     if (ConflictAt != InvalidVA)
       return ConflictAt;
-    // If the return itself cannot be represented, an external store
-    // before it can still stand alone. Never retry a bare frame setup.
-    if (AllowSymbolicStack && FailedReturn != ReturnStackFailure::None &&
-        Body->hasIndependentEffect(Values, false))
+    if (!AllowSymbolicStack || FailedReturn == ReturnStackFailure::None)
+      return InvalidVA;
+    // Pending cleanups can still depend on the return. In that case
+    // require an independent effect outside the disputed stack.
+    if (!Body->Unknowns.empty())
+      return Body->hasIndependentEffect(Values, false) ? InstructionAt
+                                                       : InvalidVA;
+    // A later arm may not have been evaluated yet. The shorter listing
+    // must prove its effects again, without quoting the return.
+    if (Graph->Order.size() > 1 || Body->hasIndependentEffect(Values, true) ||
+        (FailedReturn == ReturnStackFailure::Displaced &&
+         preparedRegister(true) != UINT32_MAX))
       return InstructionAt;
     return InvalidVA;
   }

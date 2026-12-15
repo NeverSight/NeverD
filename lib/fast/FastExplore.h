@@ -513,10 +513,10 @@ public:
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled, bool StopAtSharedBoundary = false,
-                  va_t Before = InvalidVA) {
+                  llvm::ArrayRef<va_t> Before = {}) {
     Listing = Enabled;
     StopAtSharedCode = StopAtSharedBoundary;
-    StopBeforeStackUse = Before;
+    StackStops.assign(Before.begin(), Before.end());
     ReachedSharedCode = false;
   }
   bool reachedSharedCode() const { return ReachedSharedCode; }
@@ -590,7 +590,9 @@ private:
   bool Ready = false;
   bool Listing = false;
   bool StopAtSharedCode = false;
-  va_t StopBeforeStackUse = InvalidVA;
+  /// Boundaries to stop at before executing the disputed instruction.
+  llvm::SmallVector<va_t, 2> StackStops;
+  bool stopsBeforeStackUse(va_t Address) const;
   bool ReachedSharedCode = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.

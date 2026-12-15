@@ -621,6 +621,10 @@ uint32_t ExploredFunction::indexOf(va_t Address) const {
   return static_cast<uint32_t>(It - Instructions.begin());
 }
 
+bool FunctionExplorer::stopsBeforeStackUse(va_t Address) const {
+  return !StackStops.empty() && llvm::is_contained(StackStops, Address);
+}
+
 void FunctionExplorer::walk(ExploredFunction &Function) {
   const va_t Entry = Function.Entry;
   std::vector<ExploredInstruction> &Instructions = Function.Instructions;
@@ -764,7 +768,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           break;
         return Refuse(std::move(Why));
       }
-      if (Cur == StopBeforeStackUse &&
+      if (stopsBeforeStackUse(Cur) &&
           EndPath("unproved stack state at " + hex(Cur))) {
         Function.Gaps.find(Cur)->second.StackBoundary = true;
         break;
@@ -982,17 +986,31 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               !Dec.isFunctionTerminator(DI) && Relocations.Addresses.empty() &&
               Relocations.Scalars.empty())
             Gap.Writes = x86SkippedWrites(DI);
-          // A decoded first instruction can stand alone as assembly.
+          // A decoded first instruction can stand alone in a listing.
           // The decoder establishes its extent, not what follows it.
           // Never emit a truncated, illegal or unresolved encoding.
           if (Cur == Entry && Gap.Writes.empty() && Image.Arch == Arch::X86 &&
               Image.Format == BinaryFormat::COFF && DI.Raw &&
               !DI.Raw->illegal && DI.Raw->size == DI.Size && DI.Size == Size &&
               Relocations.Addresses.empty() && Relocations.Scalars.empty()) {
-            if (const auto Bytes = readImmutableCodeBytes(Image, Cur, DI.Size))
+            if (const auto Bytes =
+                    readImmutableCodeBytes(Image, Cur, DI.Size)) {
               Function.RuntimeNotes[Cur] = x86AssemblyBytes(*Bytes) +
                                            " // Incomplete path, " +
                                            Gap.Reason + ".";
+            } else if (*DI.Raw->mnemonic &&
+                       isFileBackedCodeImageRange(Image, Cur, DI.Size)) {
+              // A decoded file instruction can be shown as disassembly.
+              // Do not copy mutable bytes into assembly or infer an exit.
+              auto &Text = Function.RuntimeNotes[Cur];
+              Text = "// File decodes as ";
+              Text += DI.Raw->mnemonic;
+              if (*DI.Raw->op_str) {
+                Text += " ";
+                Text += DI.Raw->op_str;
+              }
+              Text += ". Incomplete path, " + Gap.Reason + ".";
+            }
           }
           // The lifter may have emitted a prefix before failing. No part
           // of those scratch operations belongs to the listing.
@@ -1607,7 +1625,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Image.Format == BinaryFormat::COFF && A.Size &&
         (B.Size ||
          (B.Gap && B.Leaves == Transfer::Stop &&
-          B.Address != StopBeforeStackUse && inEntryRange(B.Address))) &&
+          !stopsBeforeStackUse(B.Address) && inEntryRange(B.Address))) &&
         (!A.fallsThrough() || Function.indexOf(End) != UINT32_MAX) &&
         (!B.fallsThrough() ||
          Function.indexOf(B.Address + B.Size) != UINT32_MAX)) {

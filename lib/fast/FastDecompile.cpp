@@ -574,7 +574,7 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
     return readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, false);
 
   // Removing shared code can leave a local stack failure.
-  // Retry that boundary once, without reintroducing the shared paths.
+  // Retry the local boundaries without reintroducing the shared paths.
   // A floating failure still gets its full opaque listing first.
   const bool TryFloating = FailedFloating && !FloatingFailure;
   auto Why = std::move(Function.Refusal);
@@ -594,37 +594,32 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                                     const Refused *Known,
                                     const std::string *FloatingFailure,
                                     bool CutShared) {
-  const va_t Before = Function.UnprovedStackAt;
-  if (Before == InvalidVA || Before == Entry || Image.Arch != Arch::X86 ||
-      Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Function.UnprovedStackAt == InvalidVA)
     return false;
-  const Block &Start = Graph.Blocks[Graph.Entry];
-  const uint32_t Index = Function.indexOf(Before);
-  if (Index == UINT32_MAX)
-    return false;
-  // A stack boundary can retain a prepared register in the entry block.
-  // Floating failures try the opaque bank separately.
   const bool IntegerStack = !FailedFloating;
-  const bool BlockedCall = IntegerStack && Evaluator.hasUnbalancedCallee();
-  if (FailedFloating && Index >= Start.First &&
-      Index - Start.First < Start.Count)
-    return false;
-  auto Why = std::move(Function.Refusal);
-  Explorer.setListing(true, CutShared, Before);
-  // A branch into the diagnostic or a bare prologue gives no useful
-  // listing. An external store survives even contradictory cleanup.
-  // In that case avoid retaining the very calls or pushes in dispute.
+  const bool Large =
+      Function.Instructions.size() >= fast::limits::kLargeListingInstructions;
+  bool KeepStackWork = IntegerStack;
+  bool CutReturn = false;
+  llvm::SmallVector<va_t, 2> StackCutPoints;
+  llvm::SmallVector<std::string, 2> Reasons;
+  // Require effects from the shortened listing itself. A bare return on
+  // another arm cannot justify discarding an unverified return.
   const auto HasIndependentWork = [&] {
-    if (IntegerStack && Body.hasIndependentEffect(Values, BlockedCall))
+    if (IntegerStack && Body.hasIndependentEffect(Values, KeepStackWork))
       return true;
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
-      if (S.Kind == StatementKind::Gap && S.Address == Before)
+      if (S.Kind == StatementKind::Gap &&
+          llvm::is_contained(StackCutPoints, S.Address))
         return IntegerStack && S.Block == Body.BeforeCall.Block;
       // The disputed call is outside this prefix. Earlier calls have
       // passed the prefix's own checks, with cleanup still symbolic
       // where necessary.
       if (IntegerStack && S.Kind == StatementKind::Call)
         return true;
+      if (CutReturn)
+        return false;
       return S.Kind == StatementKind::Return ||
              S.Kind == StatementKind::TailCall ||
              S.Kind == StatementKind::RunsInto ||
@@ -632,13 +627,45 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
              S.Kind == StatementKind::ComputedJump;
     });
   };
-  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) ||
-      !Function.Gaps.contains(Before) || !HasIndependentWork()) {
-    Function.Refusal = std::move(Why);
-    return false;
+  // Independent paths can each expose a different contradiction. Rebuild
+  // from the entry with all previous stops, never reusing failed equations.
+  for (;;) {
+    const va_t Before = Function.UnprovedStackAt;
+    if (Before == InvalidVA || Before == Entry || Graph.Entry == NoBlock ||
+        llvm::is_contained(StackCutPoints, Before) ||
+        StackCutPoints.size() == fast::limits::kMaxListingStackCuts ||
+        (!StackCutPoints.empty() &&
+         (FailedFloating || !IntegerStack || Large ||
+          Function.Instructions.size() >=
+              fast::limits::kLargeListingInstructions)))
+      break;
+    const uint32_t Index = Function.indexOf(Before);
+    if (Index == UINT32_MAX)
+      break;
+    const Block &Start = Graph.Blocks[Graph.Entry];
+    if (FailedFloating && Index >= Start.First &&
+        Index - Start.First < Start.Count)
+      break;
+    KeepStackWork &= Evaluator.hasUnbalancedCallee() ||
+                     FailedReturn == ReturnStackFailure::Displaced;
+    CutReturn |= FailedReturn != ReturnStackFailure::None;
+    StackCutPoints.push_back(Before);
+    Reasons.push_back(std::move(Function.Refusal));
+    Explorer.setListing(true, CutShared, StackCutPoints);
+    if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure))
+      continue;
+    if (!Function.Gaps.contains(Before) || !HasIndependentWork())
+      break;
+    for (size_t I = 0; I < StackCutPoints.size(); ++I) {
+      const auto Gap = Function.Gaps.find(StackCutPoints[I]);
+      if (Gap != Function.Gaps.end() && Gap->second.StackBoundary)
+        Gap->second.Reason = std::move(Reasons[I]);
+    }
+    return true;
   }
-  Function.Gaps.find(Before)->second.Reason = std::move(Why);
-  return true;
+  if (!Reasons.empty())
+    Function.Refusal = std::move(Reasons.front());
+  return false;
 }
 
 bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
