@@ -925,6 +925,11 @@ void MedToHighConverter::eliminateDeadStmts(
   LLVM_DEBUG(llvm::dbgs() << "    dce phase 8: expr simplify (" << Func.Name
                           << ", " << Func.Body.size() << " stmts)\n");
   simplifyAllExprs(Func.Body);
+  // While names are still SSA, the word identities may read through a
+  // local to the one word it holds. Phase 13 removes the definitions that
+  // leaves dead.
+  if (Semantics.SSANames)
+    foldWordIdentities(Func.Body, HighSSAWords(Func.Body));
 
   eliminateDeadConditions(Func.Body, referencedStatementEntries(Func.Body));
 
@@ -970,6 +975,7 @@ void MedToHighConverter::eliminateDeadStmts(
   LLVM_DEBUG(llvm::dbgs() << "    dce phase 14: var rename (" << Func.Name
                           << ", " << Func.Body.size() << " stmts)\n");
   renameVars(Func);
+  Semantics.SSANames = false;
 
   postRenameCleanup(Func);
 

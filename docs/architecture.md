@@ -8628,6 +8628,15 @@ decompilation takes symbolic simplification as an explicit session choice
 then simplify every function with whole-program evidence such as the wide
 returns its callers observe, which one function's view lacks. Source options
 never change the lifting, patching or general module optimizer defaults.
+Without the switch, both C routes still fold the exact word identities of
+one pair: (x ^ y) + 2 * (x & y) and (x | y) + (x & y) are x + y,
+(x | y) - (x & y) is x ^ y, (x | y) - (x ^ y) is x & y and
+(x | y) & (x ^ y) is x ^ y. HighC applies them in its expression rules,
+which, while names are still SSA, read through a local that one assignment
+sets to an AND, OR or XOR of leaves nothing else writes (`HighSSAWords`), so
+an AND a register doubles in place or two identities share folds too.
+LLVM-to-C runs `WordIdentityPass` after each InstCombine of a source view,
+never of lifting or patching.
 
 The explicit source `symbolic` switch enables exact MBA derivations and
 proof-gated semantic synthesis in both HighC and LLVM-to-C. HighC tries

@@ -115,8 +115,31 @@ bool harmlessIntegerValue(const ExprPtr &Root, size_t &Budget);
 // Expression simplification  (defined in HighExprSimplify.cpp)
 //===----------------------------------------------------------------------===//
 
+/// The words single-assignment locals hold while names are still SSA, for
+/// the word identities to look through: `t = x & y; (x ^ y) + (t + t)` folds
+/// as `(x ^ y) + 2 * (x & y)` does. A register or temporary local counts
+/// when one assignment, no phi copy, writes it, and it holds a plain AND, OR
+/// or XOR of two leaves that are just as stable: constants and parameters,
+/// registers and temporaries written at most once. Nothing whose address is
+/// taken or that an intrinsic writes counts. Valid until names merge
+/// (renameVars), and only for the statements it was built from.
+class HighSSAWords {
+public:
+  explicit HighSSAWords(const std::vector<HighStmt> &Stmts);
+  /// The word \p Local holds, or null.
+  ExprPtr wordOf(const HighExpr &Local) const;
+  bool empty() const { return Words.empty(); }
+
+private:
+  VarKeyMap<ExprPtr> Words;
+};
+
 /// Return whether an expression or a shared node's operands were rewritten.
 bool simplifyAllExprs(std::vector<HighStmt> &Stmts);
+/// Apply the word identities alone, reading through the locals of \p Words,
+/// which were built from \p Stmts as they are. Whether anything changed.
+bool foldWordIdentities(std::vector<HighStmt> &Stmts,
+                        const HighSSAWords &Words);
 void removeUnreachableCode(std::vector<HighStmt> &Stmts);
 /// Normalize native entry ownership before dead edge copies lose their PHI
 /// provenance. Uses the same coalescer as final source normalization.

@@ -1,5 +1,6 @@
 #include "../../../lib/ir/high/lower/CompareTreeSwitch.h"
 #include "../../../lib/ir/high/lower/VariadicStackArguments.h"
+#include "../../../lib/ir/high/pass/HighDCEDetail.h"
 #include "../../../lib/ir/high/structure/HighCFSimplifyDetail.h"
 #include "gtest/gtest.h"
 
@@ -51,7 +52,7 @@ void postRenameCleanup(std::vector<HighStmt> &);
 void renameVars(std::vector<HighStmt> &);
 void eliminateUnusedValues(std::vector<HighStmt> &);
 void eliminateUnusedValues(HighFunc &);
-void narrowUnreadRegisterBytes(HighFunc &, Arch Architecture = Arch::Unknown);
+void narrowUnreadRegisterBytes(HighFunc &, Arch Architecture);
 } // namespace neverd
 using namespace neverd;
 
@@ -13989,4 +13990,158 @@ TEST(HighControlFlowSemantics, StatementIndexRetainsSyntheticReturnLabels) {
   const std::vector<std::pair<va_t, size_t>> Labels{
       {InvalidVA - 3, 0}, {InvalidVA - 2, 1}, {InvalidVA - 1, 2}};
   EXPECT_EQ(Index.Sorted, Labels);
+}
+
+TEST(HighControlFlowSemantics, WordIdentitiesReadThroughSSALocals) {
+  // t = x & c, read twice, the way a register an instruction doubles in
+  // place (add r, r) or two identities share is: (x ^ c) + (t + t) is
+  // x + c, and ((x | c) + t) * ((x ^ c) + t * 2) is (x + c) * (x + c).
+  // A second write of t or of a leaf, t's address, a phi copy of t, or no
+  // SSA reading at all keeps t.
+  enum Form {
+    Doubled,
+    Shared,
+    WrittenTwice,
+    LeafWrittenTwice,
+    Addressed,
+    PhiCopy,
+    NoReading
+  };
+  for (const Form Shape : {Doubled, Shared, WrittenTwice, LeafWrittenTwice,
+                           Addressed, PhiCopy, NoReading}) {
+    SCOPED_TRACE(int(Shape));
+    const auto Word = NdType::makeInt(8, false);
+    const auto Typed = [&](ExprPtr V) {
+      V->Type = Word;
+      return V;
+    };
+    const auto Binary = [&](NdOp Op, ExprPtr L, ExprPtr R) {
+      return Typed(HighExpr::makeBinop(Op, std::move(L), std::move(R)));
+    };
+    ExprPtr X = Typed(local(0));
+    ExprPtr C = Typed(HighExpr::makeConst(0xA5, 8));
+    if (Shape == LeafWrittenTwice)
+      C = Typed(local(3));
+    const auto T = [&] { return Typed(local(2)); };
+    HighFunc F;
+    if (Shape == LeafWrittenTwice)
+      for (const uint64_t Value : {0x5Au, 0xA5u})
+        F.Body.push_back(assign(0x8, 3, Value));
+    HighStmt Define = setLocal(0x10, 2, Binary(NdOp::INT_AND, X, C));
+    Define.Dst->Type = Word;
+    Define.IsPhiCopy = Shape == PhiCopy;
+    F.Body.push_back(Define);
+    if (Shape == WrittenTwice)
+      F.Body.push_back(Define);
+    if (Shape == Addressed) {
+      HighStmt Escape;
+      Escape.Kind = StmtKind::ExprStmt;
+      Escape.Addr = 0x18;
+      auto Address = std::make_shared<HighExpr>();
+      Address->Kind = ExprKind::Addr;
+      Address->Type = NdType::makePtr();
+      Address->Operands = {T()};
+      Escape.Val = HighExpr::makeCall("keep", 0x4000, {Address});
+      F.Body.push_back(Escape);
+    }
+    const ExprPtr Sum = Binary(NdOp::INT_XOR, X, C);
+    ExprPtr Root =
+        Shape == Shared
+            ? Binary(NdOp::INT_MULT,
+                     Binary(NdOp::INT_ADD, Binary(NdOp::INT_OR, X, C), T()),
+                     Binary(NdOp::INT_ADD, Sum,
+                            Binary(NdOp::INT_MULT, T(),
+                                   Typed(HighExpr::makeConst(2, 8)))))
+            : Binary(NdOp::INT_ADD, Sum, Binary(NdOp::INT_ADD, T(), T()));
+    F.Body.push_back(result(0x20, Root));
+    simplifyAllExprs(F.Body);
+    if (Shape != NoReading)
+      foldWordIdentities(F.Body, HighSSAWords(F.Body));
+    // Whether the returned value still reads t.
+    bool ReadsT = false;
+    std::vector<ExprPtr> Work{F.Body.back().RetVal};
+    while (!Work.empty()) {
+      const ExprPtr E = Work.back();
+      Work.pop_back();
+      if (!E)
+        continue;
+      ReadsT |= E->Kind == ExprKind::Var && E->Var.Id == 2;
+      Work.insert(Work.end(), E->Operands.begin(), E->Operands.end());
+    }
+    EXPECT_EQ(ReadsT, Shape != Doubled && Shape != Shared)
+        << F.Body.back().RetVal->str();
+    if (Shape != Doubled && Shape != Shared)
+      continue;
+    EXPECT_EQ(F.Body.back().RetVal->Op,
+              Shape == Shared ? NdOp::INT_MULT : NdOp::INT_ADD);
+    for (uint64_t Input = 0; Input < 256; ++Input) {
+      const uint64_t XValue = Input * UINT64_C(0x0101010101010101);
+      const uint64_t Expected =
+          Shape == Shared ? (XValue + 0xA5) * (XValue + 0xA5) : XValue + 0xA5;
+      ASSERT_EQ(execute(F, XValue), Expected);
+    }
+  }
+}
+
+TEST(HighControlFlowSemantics, WordIdentitiesReadExtendedPairsThroughLocals) {
+  // A 32-bit AND an x86-64 register holds zero-extended, t = (u64)(x & c),
+  // read at 32 bits: (u32)t + (x | c), and (u32)((u64)(x ^ c) + t * 2) as
+  // `lea edx, [rcx + rax*2]` sums at 64 bits. Both are x + c at 32 bits.
+  for (const bool Lea : {false, true}) {
+    SCOPED_TRACE(Lea);
+    const auto Word = NdType::makeInt(4, false);
+    const auto Wide = NdType::makeInt(8, false);
+    const auto As = [](const TypeRef &Type, ExprPtr V) {
+      V->Type = Type;
+      return V;
+    };
+    ExprPtr X = local(0);
+    X->Var.Size = 4;
+    X->Type = Word;
+    const ExprPtr C = As(Word, HighExpr::makeConst(0xA5, 4));
+    const ExprPtr Both = As(Word, HighExpr::makeBinop(NdOp::INT_AND, X, C));
+    HighStmt Define =
+        setLocal(0x10, 2, As(Wide, HighExpr::makeUnary(NdOp::INT_ZEXT, Both)));
+    Define.Dst->Type = Wide;
+    const auto T = [&] { return As(Wide, local(2)); };
+    const auto Low = [&](ExprPtr V) {
+      auto Cast = std::make_shared<HighExpr>();
+      Cast->Kind = ExprKind::Cast;
+      Cast->Type = Cast->CastTo = Word;
+      Cast->Operands = {std::move(V)};
+      return Cast;
+    };
+    ExprPtr Root;
+    if (Lea) {
+      const ExprPtr Sum =
+          As(Wide, HighExpr::makeUnary(
+                       NdOp::INT_ZEXT,
+                       As(Word, HighExpr::makeBinop(NdOp::INT_XOR, X, C))));
+      const ExprPtr Carries =
+          As(Wide, HighExpr::makeBinop(NdOp::INT_MULT, T(),
+                                       As(Wide, HighExpr::makeConst(2, 8))));
+      Root = Low(As(Wide, HighExpr::makeBinop(NdOp::INT_ADD, Sum, Carries)));
+    } else {
+      Root = As(Word, HighExpr::makeBinop(
+                          NdOp::INT_ADD, Low(T()),
+                          As(Word, HighExpr::makeBinop(NdOp::INT_OR, X, C))));
+    }
+    HighFunc F;
+    F.Body = {Define, result(0x20, Root)};
+    simplifyAllExprs(F.Body);
+    foldWordIdentities(F.Body, HighSSAWords(F.Body));
+    const ExprPtr &Folded = F.Body.back().RetVal;
+    ASSERT_EQ(Folded->Kind, ExprKind::BinOp) << Folded->str();
+    EXPECT_EQ(Folded->Op, NdOp::INT_ADD) << Folded->str();
+    for (const ExprPtr &Operand : Folded->Operands)
+      EXPECT_TRUE(Operand->Kind == ExprKind::Const ||
+                  (Operand->Kind == ExprKind::Var && Operand->Var.Id == 0))
+          << Folded->str();
+    for (uint64_t Input = 0; Input < 256; ++Input) {
+      const uint64_t XValue = Input * UINT64_C(0x01010101);
+      const auto Value = execute(F, XValue);
+      ASSERT_TRUE(Value.has_value());
+      EXPECT_EQ(*Value & 0xFFFFFFFFu, (XValue + 0xA5) & 0xFFFFFFFFu);
+    }
+  }
 }
