@@ -57,7 +57,10 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     if (!Next->attached())
       ProjectId = Session.projectId();
     Backend = std::move(Next);
-    Queries = std::make_unique<binary_tools::Queries>(*Backend);
+    // The client located the input itself.  What its tools answer goes to a
+    // reader without the host's file system, so they name files.
+    Files = std::make_unique<binary_tools::NamedFilesBackend>(*Backend);
+    Queries = std::make_unique<binary_tools::Queries>(*Files);
     return Queries->listTools();
   }
   if (!Queries)

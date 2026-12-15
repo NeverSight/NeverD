@@ -35,6 +35,11 @@ Json Server::handle(const Json &Request) {
         !member(Params, "clientInfo").is_object())
       throw RpcError{-32602, "Missing initialization parameters"};
     Initialized = true;
+    // A client whose reader is not given the host's file system asks for
+    // files by name, in the experimental capability neverd.nameFiles.
+    Files.setNaming(truthy(
+        member(member(member(Params["capabilities"], "experimental"), "neverd"),
+               "nameFiles")));
     // A client of the previous revision gets it: every result is the same.
     const auto &Requested = Params["protocolVersion"];
     return {{"protocolVersion", Requested == "2025-06-18"

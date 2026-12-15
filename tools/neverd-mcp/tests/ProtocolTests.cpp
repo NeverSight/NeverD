@@ -156,6 +156,73 @@ MCP_TEST(HandshakeAndLifecycle) {
   require(rpcError(Service, initialize()) == -32600, "one initialization");
 }
 
+MCP_TEST(AClientMayAskForFilesByName) {
+  // Where the host keeps the input, its project and what was read with it.
+  const std::string Folder = "/volumes/case 12";
+  const Json Metadata{
+      {"status", "ok"},
+      {"revision", "42"},
+      {"payload",
+       {{"path", Folder + "/sample.exe"},
+        {"architecture", "x86_64"},
+        {"sha256", "ab"},
+        {"project", {{"folder", Folder + "/sample.exe.neverd"}}},
+        {"pdb", {{"path", Folder + "/symbols/sample.pdb"}, {"mode", "file"}}},
+        {"map", nullptr},
+        {"debug_info",
+         {{"enabled", true},
+          {"kind", "pdb"},
+          {"path", Folder + "/symbols/sample.pdb"},
+          {"files",
+           Json::array({{{"kind", "pdb"},
+                         {"path", Folder + "/symbols/sample.pdb"}}})}}}}}};
+  const Json Headers{
+      {"status", "ok"},
+      {"revision", "42"},
+      {"payload",
+       {{"view", "headers"},
+        {"headers",
+         {{"file_path", Folder + "/sample.exe"},
+          // The image's own record of where it was built stays.
+          {"dynamic", {{"pdb_path", "C:\\build\\sample.pdb"}}},
+          {"debug_info",
+           {{"path", Folder + "/sample.exe"},
+            {"files", Json::array({{{"path", Folder + "/sample.exe"}}})}}}}}}}};
+  const auto Read = [&](bool Named) {
+    FakeBackend Session;
+    Server Service(Session);
+    Json Capabilities = Json::object();
+    if (Named)
+      Capabilities["experimental"] = {{"neverd", {{"nameFiles", true}}}};
+    Service.handle(request(
+        "initialize", {{"protocolVersion", std::string(ProtocolVersion)},
+                       {"capabilities", std::move(Capabilities)},
+                       {"clientInfo", {{"name", "test"}, {"version", "1"}}}}));
+    Service.handle(request("notifications/initialized", nullptr, nullptr));
+    Session.Response = Metadata;
+    auto Text = text(call(Service, "project_metadata"));
+    Session.Response = Headers;
+    Text += text(call(Service, "inspect_binary", {{"view", "headers"}}));
+    return Text;
+  };
+  const auto Located = Read(false);
+  require(Located.find(Folder + "/sample.exe") != std::string::npos,
+          "a client that does not ask reads the input's location");
+  const auto Named = Read(true);
+  require(Named.find("/volumes/") == std::string::npos,
+          "no answer locates a file: " + Named);
+  const auto Shown =
+      transport::parseJson(Named.substr(0, Named.find("}{") + 1));
+  require(Shown["path"] == "sample.exe" && Shown["pdb"]["path"] == "sample.pdb",
+          "the input and its debug file go by name: " + Shown.dump());
+  require(Shown["debug_info"]["files"][0]["path"] == "sample.pdb" &&
+              Shown["debug_info"]["path"] == "sample.pdb",
+          "every file a load read goes by name");
+  require(Named.find("\"file_path\":\"sample.exe\"") != std::string::npos &&
+              Named.find("build") != std::string::npos,
+          "the headers name the input and keep the image's own record");
+}
+
 MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
   FakeBackend Session;
   Server Service(Session);

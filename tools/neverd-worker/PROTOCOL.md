@@ -14,7 +14,10 @@ already open workbench, the optional local `attachment` descriptor. Its
 result lists the tool definitions. `analysis_tool_call` takes `name` and
 `arguments`. `analysis_tool_resource` reads a published `uri`. They use
 the same binary queries, result paging and revision checks as the MCP
-adapter. Normal worker framing, request IDs and cancellation apply.
+adapter. The client located the input itself and its tools answer a model, so
+they name the input and the files read with it by file name. The worker's own
+`metadata` and `binary_layout` answers keep the locations. Normal worker
+framing, request IDs and cancellation apply.
 
 `neverd-worker` is a local child process, owns a native C ABI Session and an
 independent optional web session, and has no Qt

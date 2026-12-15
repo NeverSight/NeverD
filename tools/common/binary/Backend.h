@@ -85,6 +85,28 @@ public:
   bool attached() const override { return true; }
 };
 
+/// A session whose answers name the input and the files read with it by
+/// file name, and leave out where the host keeps them.  The answers are for
+/// a reader that was not given the host's file system: the metadata and the
+/// headers say which file, not in which directory.  What the image itself
+/// records, such as the PDB path its debug directory names, is unchanged.
+class NamedFilesBackend final : public Backend {
+  Backend &Inner;
+  bool Naming;
+
+public:
+  explicit NamedFilesBackend(Backend &Inner, bool Naming = true)
+      : Inner(Inner), Naming(Naming) {}
+  /// Whether answers name files; a session may learn it once its reader
+  /// has said so.
+  void setNaming(bool On) { Naming = On; }
+  Json query(const std::string &Operation, const Json &Payload,
+             const std::optional<std::string> &ExpectedRevision) override;
+  bool attached() const override { return Inner.attached(); }
+  bool hasIdleWork() const override { return Inner.hasIdleWork(); }
+  bool idleStep() override { return Inner.idleStep(); }
+};
+
 /// Worker framing: a 4-byte big-endian length, then that many bytes of a
 /// JSON object, at most 8 MiB.
 std::string encodeFrame(const Json &Message);

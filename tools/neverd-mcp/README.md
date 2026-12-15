@@ -95,6 +95,13 @@ the page cursor. A partial graph can have zero dangling edges. Inspect
 `first_unresolved_terminator.address` in that object for the first indirect
 branch without proved targets. An absent field means coverage is unknown.
 
+`project_metadata` and the `headers` view of `inspect_binary` say where the
+host keeps the input and the debug files read with it. A client whose model is
+not given the host's file system declares the experimental client capability
+`{"neverd": {"nameFiles": true}}` in `initialize`. Those answers then carry
+file names only. What the image itself records, such as the PDB path in its
+debug directory, is unchanged.
+
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless

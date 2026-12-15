@@ -24,11 +24,14 @@ using RpcError = binary_tools::QueryError;
 inline constexpr std::string_view ProtocolVersion = "2025-11-25";
 
 class Server {
+  /// The session, with files by name once the client has asked for that.
+  binary_tools::NamedFilesBackend Files;
   binary_tools::Queries Service;
   bool Initialized = false, Ready = false;
 
 public:
-  explicit Server(Backend &Session) : Service(Session, true) {}
+  explicit Server(Backend &Session)
+      : Files(Session, false), Service(Files, true) {}
   Json handle(const Json &Request);
 
   std::size_t snapshotCount() const { return Service.snapshotCount(); }
