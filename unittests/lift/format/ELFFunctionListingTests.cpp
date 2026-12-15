@@ -13,11 +13,14 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Program.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <optional>
@@ -591,6 +594,61 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   std::ifstream Input(Alone);
   const std::string Text((std::istreambuf_iterator<char>(Input)), {});
   EXPECT_NE(Text.find(Jump), std::string::npos) << Text;
+}
+
+TEST_F(ELFFunctionListingTest, AGoStringNoteEndsWhereItsLengthSays) {
+  // Go keeps its strings back to back with no terminator and passes each as
+  // its address and its length: the note beside a string argument reads that
+  // string, not the strings the image keeps after it.
+#if defined(_WIN32)
+  GTEST_SKIP() << "the Go fixture builds through a POSIX environment";
+#else
+  std::string Go;
+  if (const char *FromEnv = std::getenv("NEVERD_TEST_GO"))
+    Go = FromEnv;
+  else if (auto Found = llvm::sys::findProgramByName("go"))
+    Go = *Found;
+  if (Go.empty() || !llvm::sys::fs::can_execute(Go))
+    GTEST_SKIP() << "no Go toolchain";
+  const fs::path Dir = tmpFile("gostrings");
+  fs::create_directories(Dir);
+  std::ofstream(Dir / "go.mod") << "module gostrings\n\ngo 1.21\n";
+  std::ofstream(Dir / "main.go") << R"(package main
+
+import "os"
+
+//go:noinline
+func show(s string) int { return len(s) * 2 }
+
+func main() { os.Exit(show("bound") + show("dangling")) }
+)";
+  const fs::path Program = Dir / "gostrings";
+  const auto Built =
+      exec("env", {"GOCACHE=" + (Dir / "cache").string(),
+                   "GOPATH=" + (Dir / "path").string(), "GOFLAGS=-mod=mod",
+                   "GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOOS=linux",
+                   "GOARCH=amd64", Go, "build", "-C", Dir.string(), "-trimpath",
+                   "-o", Program.string(), "."});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "gostrings-llvm.c" : "gostrings.c");
+    std::vector<std::string> Args = {"decompile", "--func=main.main", "-o",
+                                     C.string(), Program.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    // Each note is its string alone, beside the address the length follows.
+    for (const char *Word : {"bound", "dangling"})
+      EXPECT_NE(Text.find(std::string("/* \"") + Word + "\" */, "),
+                std::string::npos)
+          << Word << "\n"
+          << Text;
+  }
+#endif
 }
 
 TEST_F(ELFFunctionListingTest, ARetOfAPushedLabelIsTheJumpItMakes) {

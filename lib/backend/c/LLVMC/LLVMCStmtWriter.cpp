@@ -7642,9 +7642,25 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       NoteRecord(Parameter.second);
   }
   const unsigned Printed = RecordCall ? RecordCall->Parameters.size() : Limit;
+  // A Go string passes its address and then its length, and has no
+  // terminator: the text it holds reads beside its address, before the
+  // comma, as many bytes as the length the call passes after it says.
+  const bool GoStrings = Opts.EmitComments && !RecordCall && Img &&
+                         Img->ExceptionMetadata.GoModule;
+  std::string Note;
   for (unsigned ArgIdx = 0; ArgIdx < Printed; ++ArgIdx) {
+    Expr += Note;
+    Note.clear();
     if (ArgIdx > 0)
       Expr += ", ";
+    if (GoStrings && ArgIdx + 1 < Printed && ArgIdx + 1 < Call.arg_size())
+      if (const auto *Length =
+              llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(ArgIdx + 1)))
+        if (const auto Address = imageDataVA(Call.getArgOperand(ArgIdx));
+            Address && Length->getValue().getActiveBits() <= 64)
+          if (const auto Text = imageCountedStringComment(
+                  Img, *Address, Length->getZExtValue()))
+            Note = " /* " + *Text + " */";
     if (RecordCall &&
         (libc::isRecordCallParameter(*Function, ArgIdx, libcVariant()) ||
          RecordCall->Parameters[ArgIdx].Pieces.size() > 1)) {
@@ -7833,6 +7849,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     Expr += PointerArgument ? imagePointerArgument(Operand, std::move(Argument))
                             : std::move(Argument);
   }
+  Expr += Note;
   // A Microsoft member the unit declares by its synthetic prototype takes
   // the fixed parameters the prototype declares, `this` first, where the
   // call passes fewer: the call passes what its callee reads, so the code

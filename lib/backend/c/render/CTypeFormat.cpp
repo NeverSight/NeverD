@@ -574,6 +574,27 @@ std::optional<std::string> imageStringComment(const BinaryImage *Img,
 }
 
 std::optional<std::string>
+imageCountedStringComment(const BinaryImage *Img, va_t Addr, uint64_t Count) {
+  if (!Count || Count > ::neverd::limits::backend::kCTypeFormatStringWindow)
+    return std::nullopt;
+  const auto Bytes = readableDataBytes(Img, Addr, Count);
+  if (!Bytes || Bytes->size() != Count)
+    return std::nullopt;
+  const llvm::StringRef Text(reinterpret_cast<const char *>(Bytes->data()),
+                             Bytes->size());
+  // Text, not a record that a number follows: no zero byte, and no control
+  // byte but the tab, line and escape ones text holds.
+  for (const unsigned char Ch : Text)
+    if ((Ch < 0x20 && Ch != '\t' && Ch != '\n' && Ch != '\r' && Ch != 0x1B) ||
+        Ch == 0x7F)
+      return std::nullopt;
+  const auto *Cursor = reinterpret_cast<const llvm::UTF8 *>(Bytes->data());
+  if (!llvm::isLegalUTF8String(&Cursor, Cursor + Bytes->size()))
+    return std::nullopt;
+  return quotedStringText(strings::Encoding::UTF8, Text);
+}
+
+std::optional<std::string>
 sourceFrameStringComment(const SourceFrameBytes &Value) {
   const auto Text = bytesStringComment(Value.Bytes);
   return Text ? std::optional<std::string>("stack text at 0x" +

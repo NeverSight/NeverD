@@ -1207,8 +1207,10 @@ public:
   std::optional<size_t> plainDeclarationArity(const HighExpr &E) const;
   /// A comment showing the string the call argument \p Arg points to, as an
   /// address or as a pointer the image holds; empty when it points to none
-  /// or prints as a literal already.
-  std::string stringArgumentNote(const HighExpr &Arg);
+  /// or prints as a literal already.  With \p Count, the string is that many
+  /// bytes, as the length a Go string passes beside its address says.
+  std::string stringArgumentNote(const HighExpr &Arg,
+                                 std::optional<uint64_t> Count = std::nullopt);
   void collectUnknownOnlyNames(const HighFunc &Func);
   /// Full-width entry GPRs whose only use is to be stored. A context save
   /// stores the caller-saved bank this way; HighC then names those

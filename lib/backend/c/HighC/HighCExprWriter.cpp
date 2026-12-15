@@ -3323,7 +3323,21 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
-    Note = stringArgumentNote(*Op);
+    // A Go string passes its address and then its length, and has no
+    // terminator: the length the call passes beside the address ends the
+    // text the note reads, which would otherwise run on into the next
+    // string of the image's string data.
+    std::optional<uint64_t> Count;
+    if (!RecordCall && I + 1 < PrintedArgs && Opts.Image &&
+        Opts.Image->ExceptionMetadata.GoModule)
+      if (const size_t Next = OperandIndex(I + 1);
+          Next < E.Operands.size() && E.Operands[Next])
+        if (const HighExpr *Length = unwrapIntegerView(E.Operands[Next].get());
+            Length && Length->Kind == ExprKind::Const &&
+            (Length->ConstProvenance == ConstantAddressProvenance::Scalar ||
+             Length->ConstProvenance == ConstantAddressProvenance::Unknown))
+          Count = Length->ConstVal;
+    Note = stringArgumentNote(*Op, Count);
     // A string its parameter reads narrow prints as a narrow literal.
     const HighExpr *NarrowLiteral = nullptr;
     if (const HighExpr *Value = unwrapIntegerView(Op);
@@ -4068,7 +4082,8 @@ bool HighCWriter::takesPointerArgument(const HighExpr &E, size_t Index,
   return !plainDeclarationArity(E);
 }
 
-std::string HighCWriter::stringArgumentNote(const HighExpr &Arg) {
+std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
+                                            std::optional<uint64_t> Count) {
   if (!Opts.Image || !Opts.EmitComments)
     return {};
   // What the argument prints as: through integer views and forwarded values.
@@ -4105,7 +4120,8 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg) {
   }
   if (!Target)
     return {};
-  if (auto Text = imageStringComment(Opts.Image, *Target))
+  if (auto Text = Count ? imageCountedStringComment(Opts.Image, *Target, *Count)
+                        : imageStringComment(Opts.Image, *Target))
     return " /* " + *Text + " */";
   return {};
 }

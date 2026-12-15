@@ -123,6 +123,14 @@ bool isStringLiteralText(llvm::StringRef Text);
 std::optional<std::string> imageStringComment(const BinaryImage *Img,
                                               va_t Addr);
 
+/// The \p Count bytes at \p Addr in readable, non-executable image bytes as
+/// imageStringComment reads a string, when they are UTF-8 text: a string the
+/// program passes with its length, as Go passes its strings, has no
+/// terminator and ends where its count says.  None when the bytes are not
+/// all readable data or are not text.
+std::optional<std::string> imageCountedStringComment(const BinaryImage *Img,
+                                                     va_t Addr, uint64_t Count);
+
 /// Readable text in proven stack bytes, with its original observation address.
 /// A comment only: the source retains every original load and store.
 std::optional<std::string>
