@@ -851,7 +851,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   materializeKnownStructReturnCallSites(Img, Result);
   bindFloatCallResults(Img, Result);
   keepCallersValueInReturnRegister(Img, Result);
-  settleReturnContracts(Img, Result, Dbg);
+  settleReturnContracts(Img, Result, Dbg, MedStackProjection::Source);
 
   // Imports name every selection the same way. The cache keeps that map;
   // this run's function names sit on it only until Names is destroyed.
@@ -1005,7 +1005,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // holds. The settlement above ran before that parameter existed, so a
   // caller reading the preserved register left the function void. Settle
   // again from the recovered parameters.
-  settleReturnContracts(Img, Result, Dbg);
+  settleReturnContracts(Img, Result, Dbg, MedStackProjection::Source);
   // Which pairs' unset high halves no caller reads, over the records, calls
   // and returns the HighIR conversion lowers.
   proveUnsetRecordFieldsUnread(Img, Result, Result.CallersComplete);

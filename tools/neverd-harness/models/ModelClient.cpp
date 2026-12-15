@@ -1,0 +1,155 @@
+//===- ModelClient.cpp - Asynchronous model requests ----------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Network I/O stays on Qt's event loop; authentication never enters run logs.
+//===----------------------------------------------------------------------===//
+#include "ModelClient.h"
+
+#include <QCoreApplication>
+#include <QJsonDocument>
+#include <QNetworkRequest>
+#include <QTimer>
+
+namespace neverd::harness {
+std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
+                                            const QString &key) {
+  if (!key.isEmpty() && !profile.carriesKeysSafely())
+    return std::nullopt;
+  QNetworkRequest request(profile.endpoint());
+  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                       QNetworkRequest::ManualRedirectPolicy);
+  if (!key.isEmpty())
+    request.setRawHeader(
+        profile.Protocol == ModelProtocol::Messages ? "x-api-key"
+                                                    : "Authorization",
+        (profile.Protocol == ModelProtocol::Messages ? key : "Bearer " + key)
+            .toUtf8());
+  if (profile.Protocol == ModelProtocol::Messages)
+    request.setRawHeader("anthropic-version",
+                         profile.AnthropicVersion.toUtf8());
+  return request;
+}
+
+ModelClient::ModelClient(QObject *parent) : QObject(parent) {
+  Timer.setSingleShot(true);
+  // The timeout measures silence, not the whole answer: every chunk of a
+  // streamed reply starts it again, so long answers and reasoning finish.
+  connect(&Timer, &QTimer::timeout, this, [this] {
+    TimedOut = true;
+    Failure = tr("The model sent nothing for %1 seconds.")
+                  .arg(Timer.interval() / 1000);
+    if (Reply)
+      Reply->abort();
+  });
+}
+void ModelClient::start(const ModelProfile &profile, const QString &key,
+                        const QString &system, const QJsonArray &history,
+                        const QJsonArray &tools) {
+  startRequest(profile, key,
+               ProviderCodec::request(profile, system, history, tools));
+}
+void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
+                               const QJsonObject &body) {
+  Q_ASSERT(!Reply);
+  auto request = modelRequest(profile, key);
+  if (!request) {
+    Cancelled = false;
+    QTimer::singleShot(0, this, [this] {
+      ModelTurn turn;
+      turn.Error = QCoreApplication::translate(
+          "neverd::harness::HarnessController",
+          "An API key is sent only over HTTPS, or over HTTP to this "
+          "computer. Use an HTTPS address for a remote server.");
+      emit finished(turn);
+    });
+    return;
+  }
+  Key = key;
+  Body.clear();
+  Failure.clear();
+  Received = 0;
+  Cancelled = false;
+  TimedOut = false;
+  Codec = std::make_unique<ProviderCodec>(profile.Protocol);
+  request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+  request->setRawHeader("Accept", "text/event-stream, application/json");
+  Reply =
+      Network.post(*request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+  connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
+  connect(Reply, &QNetworkReply::finished, this, [this] {
+    Timer.stop();
+    read();
+    ModelTurn turn;
+    const int status =
+        Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (Cancelled) {
+      turn.Error = tr("Analysis cancelled.");
+      turn.Cancelled = true;
+    } else if (!Failure.isEmpty()) {
+      if (!Codec->error().isEmpty())
+        turn = Codec->finish(Streaming, Body);
+      else
+        turn.Error = Failure;
+    } else if (status < 200 || status >= 300) {
+      const auto error =
+          QJsonDocument::fromJson(Body).object()["error"].toObject();
+      turn.Error = QString("HTTP %1: %2")
+                       .arg(status)
+                       .arg(error["message"].toString(Reply->errorString()));
+    } else if (Reply->error() != QNetworkReply::NoError)
+      turn.Error = Reply->errorString();
+    else
+      turn = Codec->finish(Streaming, Body);
+    turn.TimedOut = TimedOut;
+    if (!Key.isEmpty())
+      turn.Error.replace(Key, "[redacted]");
+    Key.clear();
+    Reply->deleteLater();
+    Reply.clear();
+    emit finished(turn);
+  });
+  Timer.start(profile.TimeoutSeconds * 1000);
+}
+void ModelClient::read() {
+  if (!Reply)
+    return;
+  const auto bytes = Reply->isOpen() ? Reply->readAll() : QByteArray{};
+  if (!bytes.isEmpty() && Timer.isActive())
+    Timer.start();
+  Received += bytes.size();
+  if (Received > model_limits::kMaxResponseBytes) {
+    Failure = tr("Model response exceeds the configured size limit.");
+    if (Reply->isRunning())
+      Reply->abort();
+    return;
+  }
+  Streaming = Reply->header(QNetworkRequest::ContentTypeHeader)
+                  .toString()
+                  .startsWith("text/event-stream");
+  const int status =
+      Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  if (Streaming && status >= 200 && status < 300) {
+    const auto previous = Codec->progressEvents();
+    if (!Codec->feed(bytes,
+                     [this](const QString &text) { emit textDelta(text); })) {
+      Failure = Codec->error();
+      if (Reply->isRunning())
+        Reply->abort();
+    } else if (Timer.isActive() && previous != Codec->progressEvents()) {
+      Timer.start();
+    }
+  } else {
+    Body += bytes;
+    if (Timer.isActive() && !bytes.isEmpty() && status >= 200 && status < 300)
+      Timer.start();
+  }
+}
+void ModelClient::cancel() {
+  Cancelled = true;
+  if (Reply)
+    Reply->abort();
+}
+} // namespace neverd::harness

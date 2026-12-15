@@ -26,6 +26,10 @@ class CallInst;
 namespace neverd {
 struct HighExpr;
 
+/// Decode the validated fixed-register capture shared with freeze analysis.
+std::optional<uint64_t> x86LinuxEntryRegister(Arch A,
+                                              const llvm::CallInst &Call);
+
 /// Read a guest input at function entry, not at its use.
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes);
 std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams);

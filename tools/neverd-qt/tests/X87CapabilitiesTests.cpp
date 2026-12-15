@@ -23,6 +23,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTableView>
@@ -221,6 +222,8 @@ private slots:
     QTRY_COMPARE(H.Sent.size(), 1);
     H.reply(0);
     auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    QVERIFY(Search && Search->isClearButtonEnabled());
+    QVERIFY(!Search->textMargins().isNull());
     Search->setFocus();
     QTest::keyClick(Search, Qt::Key_Return);
     QTest::qWait(50);
@@ -228,6 +231,7 @@ private slots:
     QVERIFY(Dialog.isVisible());
     // The button itself still takes the key.
     auto *Reload = Dialog.findChild<QPushButton *>("x87Reload");
+    QVERIFY(Reload && Reload->isFlat() && !Reload->icon().isNull());
     Reload->setFocus();
     QTest::keyClick(Reload, Qt::Key_Return);
     QTRY_COMPARE(H.Sent.size(), 2);
@@ -241,6 +245,26 @@ private slots:
         Accented.append(Button->text());
     }
     QCOMPARE(Accented, QStringList{QStringLiteral("Close")});
+  }
+
+  void reloadKeepsItsWidthAcrossThemes() {
+    auto &Palette = Theme::instance();
+    const auto Choice = Palette.choice();
+    const auto Restore = qScopeGuard([&] { Palette.setChoice(Choice); });
+    Palette.setMode(Theme::Mode::Dark);
+    Palette.apply();
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    auto *Reload = Dialog.findChild<QPushButton *>("x87Reload");
+    QVERIFY(Reload);
+    const int Width = Reload->sizeHint().width();
+    for (auto Mode : {Theme::Mode::Light, Theme::Mode::HighContrastLight,
+                      Theme::Mode::HighContrastDark, Theme::Mode::Dark}) {
+      Palette.setMode(Mode);
+      QCOMPARE(Reload->sizeHint().width(), Width);
+    }
   }
 
   void errorsAndRetiredResponsesNeverBecomeSupport() {

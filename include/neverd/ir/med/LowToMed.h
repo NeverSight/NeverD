@@ -143,6 +143,13 @@ public:
   /// wrapper's prologue, which moves the runtime's own record, is none of
   /// the C (elideGoWrapperPanicHandOff). Patching and lifting keep it.
   void setGoSupportLowering(bool Enabled) { GoSupportLowering = Enabled; }
+  /// State each constant division and remainder the machine computes by a
+  /// reciprocal as that division (recoverConstantDivisions), for either C
+  /// route's source view.  Lifting, patching and analysis keep the
+  /// machine's arithmetic.
+  void setConstantDivisionRecovery(bool Enabled) {
+    ConstantDivisionRecovery = Enabled;
+  }
   void setObjCBlockCaptureCallFields(
       const std::map<va_t, ObjCBlockCaptureCallFields> *Fields) {
     ObjCBlockCaptureFields = Fields;
@@ -649,6 +656,8 @@ private:
 
   /// See setRegistrationFrameFacts.
   std::optional<RegistrationFrameFacts> KnownRegistrationFrameFacts;
+  /// See setConstantDivisionRecovery.
+  bool ConstantDivisionRecovery = false;
 };
 
 /// Model a 32-bit target's 64-bit integer call return (i386 EDX:EAX, ARM32

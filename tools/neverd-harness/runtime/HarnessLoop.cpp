@@ -1,0 +1,1904 @@
+//===- HarnessLoop.cpp - Stateful model and tool loop -----------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Summarize at complete tool boundaries while retaining the exact current
+/// question and recent exchanges. Audit history is never compacted.
+//===----------------------------------------------------------------------===//
+#include "HarnessLoop.h"
+
+#include "AnswerSchema.h"
+#include "project/EvidenceStore.h"
+#include "project/ProjectStore.h"
+
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QMap>
+#include <QTimer>
+#include <algorithm>
+#include <utility>
+
+namespace neverd::harness {
+namespace {
+QJsonArray blockerKinds() {
+  return {"missing_input", "permission", "scope", "tool_unavailable"};
+}
+
+QString historicalRequest(const QString &prompt) {
+  return "Earlier user request, preserved verbatim as historical context; "
+         "continue the latest task:\n" +
+         prompt;
+}
+
+// Project only the model-facing copy. The audit log and evidence store retain
+// the full receipts, including URLs and individual pagination metadata.
+QJsonObject compactToolResult(const QString &tool, QJsonObject result) {
+  if (tool == "run_python")
+    result.remove("source_ids");
+  const auto refs = result.value("evidence_refs").toObject();
+  QHash<QString, QString> labels;
+  for (auto it = refs.begin(); it != refs.end(); ++it)
+    labels.insert(it.value().toString(), it.key());
+  if (!labels.isEmpty()) {
+    result.remove("research_source");
+    if (tool == "inspect_function" || result.value("filters").isArray())
+      result.remove("evidence_refs");
+  }
+  const auto annotate = [&](QJsonObject &page) {
+    const auto id = page.value("evidence_id").toString();
+    if (id.isEmpty())
+      return;
+    // The live workbench query supplies a clickable target for chat replies.
+    if (tool != "nd_query" && page.value("evidence_url") == "nd-evidence://" + id)
+      page.remove("evidence_url");
+    if (const auto it = labels.constFind(id); it != labels.cend())
+      page["research_source"] = it.value();
+  };
+  annotate(result);
+  if (tool == "search" || tool == "list_strings" ||
+      tool == "find_string_references") {
+    const auto page = result.contains("rows")
+                          ? result
+                          : EvidenceStore::resultMetadata(result);
+    // An empty page can suggest a change of approach. Only isEmptySearch
+    // can establish that an entire scoped search found no matches.
+    if (!result.contains("error") && !result.value("isError").toBool() &&
+        page["complete"].toBool() && page["rows"].isArray() &&
+        page["rows"].toArray().isEmpty())
+      result["search_hint"] = "No rows on this page. Check the search scope "
+                              "before inferring absence.";
+  }
+  if ((tool == "list_strings" || tool == "find_string_references") &&
+      result.value("filters").isArray()) {
+    auto filters = result.value("filters").toArray();
+    QJsonArray ids;
+    for (auto entry : filters) {
+      auto filter = entry.toObject();
+      annotate(filter);
+      if (!filter.contains("error") &&
+          filter.value("evidence_complete").toBool())
+        ids.append(filter.value("evidence_id"));
+      entry = filter;
+    }
+    if (ids == result.value("evidence_ids").toArray())
+      result.remove("evidence_ids");
+    result["filters"] = filters;
+  }
+  if (tool != "inspect_function")
+    return result;
+  const auto revision = result.value("revision");
+  const auto object = result.value("object_id");
+  const auto groupIds = result.value("evidence_ids").toArray();
+  const auto compactPages = [&](QJsonObject &context) {
+    for (const auto *key : {"pseudocode", "incoming_xrefs", "callees"}) {
+      if (!context.value(key).isObject())
+        continue;
+      auto page = context.value(key).toObject();
+      if (page.value("revision") == revision)
+        page.remove("revision");
+      annotate(page);
+      context[key] = std::move(page);
+    }
+    if (context.value("views").isObject()) {
+      auto views = context.value("views").toObject();
+      for (auto it = views.begin(); it != views.end(); ++it) {
+        auto view = it.value().toObject();
+        annotate(view);
+        it.value() = view;
+      }
+      context["views"] = views;
+    }
+  };
+  if (!result.value("contexts").isArray()) {
+    compactPages(result);
+    return result;
+  }
+  QJsonArray contexts;
+  for (const auto &value : result.value("contexts").toArray()) {
+    auto context = value.toObject();
+    if (context.value("revision") == revision)
+      context.remove("revision");
+    if (context.value("object_id") == object)
+      context.remove("object_id");
+    if (context.value("requested") == context.value("address"))
+      context.remove("requested");
+    const auto ids = context.value("evidence_ids").toArray();
+    if (std::all_of(ids.begin(), ids.end(),
+                    [&](const auto &id) { return groupIds.contains(id); }))
+      context.remove("evidence_ids");
+    annotate(context);
+    compactPages(context);
+    contexts.append(context);
+  }
+  result["contexts"] = std::move(contexts);
+  return result;
+}
+
+// An empty last page is not evidence of absence. Admit only a complete
+// filtered search from its first row, within that query's own scope.
+bool isEmptySearch(const QJsonObject &record) {
+  const auto tool = record["tool"].toString();
+  if (tool != "list_imports" && tool != "list_strings" &&
+      tool != "find_string_references")
+    return false;
+  if (record["arguments"].toObject()["filter"].toString().isEmpty())
+    return false;
+  const auto page = EvidenceStore::resultMetadata(record["result"].toObject());
+  if (!page["complete"].toBool() || page["offset"].toInteger(-1) != 0 ||
+      page["total"].toInteger(-1) != 0 || !page["next_offset"].isNull())
+    return false;
+  if (tool == "list_imports")
+    return page["modules"].isObject() && page["modules"].toObject().isEmpty();
+  return page["rows"].isArray() && page["rows"].toArray().isEmpty();
+}
+QString bindResultField(plugin::Json &value, const plugin::Json *declaredValue,
+                        const plugin::Json &rawFinding, QJsonObject &finding,
+                        QMap<QString, size_t> &matchedArrayItems) {
+  const bool hasItem = rawFinding.contains("item");
+  if (!finding.contains("field") && !hasItem)
+    return {};
+  if (!declaredValue || !finding["field"].isString())
+    return "A field or projected item needs a JSON pointer into result.value.";
+
+  const auto field = finding["field"].toString();
+  try {
+    auto pointer = plugin::Json::json_pointer(field.toStdString());
+    if (!hasItem) {
+      if (!value.contains(pointer))
+        return "Field is absent from result.value: " + field;
+      // The citation index is generated from the verified IDs below. A
+      // finding may describe that index when it accounts for every link.
+      if (field == "/evidence_urls" && value.at(pointer).is_array() &&
+          !value.at(pointer).empty()) {
+        QSet<QString> cited;
+        for (const auto &id : finding.value("evidence_ids").toArray())
+          cited.insert("nd-evidence://" + id.toString());
+        for (const auto &url : value.at(pointer))
+          if (!url.is_string() ||
+              !cited.remove(QString::fromStdString(url.get<std::string>())))
+            return "Citation index does not match this finding's evidence.";
+        if (!cited.isEmpty())
+          return "Citation index omits evidence from this finding.";
+        return {};
+      }
+      if (value.at(pointer).is_array() && !value.at(pointer).empty())
+        return "Bind a nonempty array by item index or project each item from "
+               "its own finding: " +
+               field;
+      return {};
+    }
+
+    if (!value.contains(pointer)) {
+      if (pointer.empty() || !value.contains(pointer.parent_pointer()) ||
+          !value.at(pointer.parent_pointer()).is_object())
+        return "Parent of projected array is absent from result.value: " +
+               field;
+      value.at(pointer.parent_pointer())[pointer.back()] =
+          plugin::Json::array();
+    }
+    auto &items = value.at(pointer);
+    const auto &item = rawFinding.at("item");
+    const auto *declaredField = declaredValue->contains(pointer)
+                                    ? &declaredValue->at(pointer)
+                                    : nullptr;
+    if (!items.is_array()) {
+      if (!declaredField || *declaredField != item || items != item)
+        return "Item conflicts with the value at " + field + ".";
+      finding.remove("item");
+      return {};
+    }
+
+    size_t index = items.size();
+    if (declaredField && declaredField->is_array() && !declaredField->empty()) {
+      auto &matched = matchedArrayItems[field];
+      index = matched;
+      pointer /= std::to_string(index);
+      if (index >= declaredField->size() || (*declaredField)[index] != item)
+        return "Item conflicts with the value at " +
+               QString::fromStdString(pointer.to_string()) + ".";
+      ++matched;
+    } else {
+      pointer /= std::to_string(index);
+      items.push_back(item);
+    }
+    finding["field"] = QString::fromStdString(pointer.to_string());
+    return {};
+  } catch (const plugin::Json::exception &) {
+    return "Invalid JSON pointer: " + field;
+  }
+}
+} // namespace
+HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
+                     QString key, std::shared_ptr<RunBudget> budget,
+                     QObject *parent)
+    : QObject(parent), Id(std::move(id)), Key(std::move(key)),
+      Profile(std::move(profile)), Budget(std::move(budget)), Client(this),
+      Tools(projectId, Id, this) {
+  Tools.Receipt = [this](QJsonObject receipt) {
+    audit({{"kind", "tool_receipt"}, {"receipt", receipt}});
+  };
+  connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
+    if (!Usage.Compacting && !OutputSchema) {
+      StreamedText += text;
+      emit textDelta(text);
+    }
+  });
+  connect(&Client, &ModelClient::finished, this, [this](const ModelTurn &turn) {
+    settleRequest(turn);
+    if (!Running || Completing)
+      return;
+    if (Cancelling || turn.Cancelled) {
+      complete({}, tr("Analysis cancelled."));
+      return;
+    }
+    if (!audit({{"kind", Usage.Compacting ? "context_summary_response"
+                                          : "model_response"},
+                {"output", turn.Output},
+                {"usage", turn.Usage},
+                {"error", turn.Error}}))
+      return;
+    if (Usage.Compacting) {
+      acceptCompaction(turn);
+      return;
+    }
+    if (!turn.Error.isEmpty()) {
+      if (turn.InvalidToolArguments && !RequestedArgumentCorrection) {
+        // The codec rejected the entire batch before dispatch. Keep invalid
+        // calls out of provider history and request a new, complete turn.
+        RequestedArgumentCorrection = true;
+        if (PendingSteers.isEmpty())
+          Current.append(ProviderCodec::message(
+              "user", "The previous batch had invalid tool arguments. No "
+                      "calls in it ran. Send fresh calls for the work still "
+                      "needed. Each arguments value must be one complete JSON "
+                      "object without trailing text. Retain verified evidence "
+                      "and use the declared tool schema."));
+        if (audit({{"kind", "tool_arguments_rejected"}, {"dispatched", false}}))
+          QTimer::singleShot(0, this, &HarnessLoop::next);
+        return;
+      }
+      finishModelFailure(turn.Text, turn.Error);
+      return;
+    }
+    // A turn without text or calls answers nothing. Models end turns this way
+    // after tool results; kept in the history, the assistant message without
+    // content would make the Messages API refuse every later request of the
+    // conversation. Pending steering continues the turn without it.
+    const bool empty = turn.Calls.isEmpty() && turn.Text.trimmed().isEmpty();
+    if (empty && PendingSteers.isEmpty()) {
+      complete({}, tr("The model returned an empty answer."));
+      return;
+    }
+    if (!empty) {
+      ExchangeStarts.append(Current.size());
+      for (const auto &item : turn.Output)
+        Current.append(item);
+    }
+    Usage.observe(Profile.Protocol, turn.Usage,
+                  ProviderCodec::request(Profile, requestInstructions(),
+                                         withInvestigation(history(
+                                             Checkpoint, PastGroups, Current)),
+                                         VisibleTools));
+    if (Usage.Measured) {
+      if (FirstInput < 0)
+        FirstInput = Usage.Input;
+      // Keep gross growth for older trace consumers. Only repeated cache
+      // misses contribute to the optional checkpoint decision.
+      ReplayInput += std::max<qint64>(0, Usage.Input - FirstInput);
+      UncachedReplayInput += Usage.uncachedReplay(FirstInput);
+    }
+    emit changed();
+    if (turn.Calls.isEmpty()) {
+      if (!PendingSteers.isEmpty()) {
+        if (applySteering())
+          QTimer::singleShot(0, this, &HarnessLoop::next);
+        return;
+      }
+      finishText(turn.Text);
+      return;
+    }
+    // A complete JSON response (or an SSE response with a final message
+    // only) can include public text next to calls without sending a delta.
+    // Preserve that text once, and keep separate turns apart in Markdown.
+    if (!OutputSchema) {
+      if (turn.Text.startsWith(StreamedText) &&
+          turn.Text.size() > StreamedText.size())
+        emit textDelta(turn.Text.mid(StreamedText.size()));
+      if (!turn.Text.isEmpty() || !StreamedText.isEmpty())
+        emit textDelta(QStringLiteral("\n\n"));
+    }
+    Calls = turn.Calls;
+    Results = QList<QJsonObject>(Calls.size());
+    FinishedCalls.clear();
+    NextCall = 0;
+    invokeNext();
+  });
+}
+bool HarnessLoop::updateInvestigation(const QJsonObject &changes,
+                                    QString &error) {
+  return Notes.update(changes, error);
+}
+
+void HarnessLoop::recordPlan(const QJsonObject &plan) {
+  PendingWork.clear();
+  BlockedWork.clear();
+  for (const auto &entry : plan["steps"].toArray()) {
+    const auto step = entry.toObject();
+    if (step["status"] == "completed")
+      continue;
+    const auto task =
+        step["id"].toString() + ": " + step["title"].toString().trimmed();
+    const auto summary = step["summary"].toString().trimmed();
+    if (step["status"] == "blocked" && !summary.isEmpty())
+      BlockedWork.append(task + " (" + summary + ")");
+    else
+      PendingWork.append(task);
+  }
+  for (const auto &question : plan["questions"].toArray())
+    PendingWork.append(question.toString().trimmed());
+}
+
+QString HarnessLoop::resolveEvidence(const QString &reference,
+                                   QString &error) const {
+  if (reference.startsWith('@')) {
+    const auto id = SavedScripts.value(reference);
+    if (id.isEmpty())
+      error = "Unknown saved result in this task: " + reference;
+    return id;
+  }
+  if (!reference.startsWith('R'))
+    return reference;
+  const auto id = Notes.singleEvidenceId(reference);
+  if (!id.isEmpty())
+    return id;
+  const auto refs = Notes.evidenceRefs(reference);
+  error = refs.isEmpty() ? "Unknown evidence reference: " + reference
+                         : reference +
+                               " contains multiple records. Cite the label on "
+                               "the specific record, e.g. " +
+                               reference + ".1.";
+  return {};
+}
+
+QString HarnessLoop::requestInstructions() const {
+  QString instructions = System;
+  if (ReadResultEvidence && !System.isEmpty())
+    instructions +=
+        "\nAnswer chat directly. Verify research, then call submit_result. "
+        "For queries, omit object_id for the current or sole object. "
+        "Keep filters and expected_revision across pages.";
+  if (OutputSchema) {
+    instructions +=
+        "\nPreserve the caller's terms and literals in result.value. "
+        "Use unique lower_snake_case categories unless specified. Bind each "
+        "required field and list item to a finding. Put missing facts in "
+        "unresolved.";
+    if (OutputSchema->generatesCitationIndex())
+      instructions += " ND builds evidence_urls from the cited IDs.";
+    if (OutputSchema->embeddedSchema().isEmpty())
+      instructions +=
+          "\nThe value must match this JSON Schema.\n" + OutputSchema->text();
+  }
+  return instructions;
+}
+
+void HarnessLoop::describeResearchTools() {
+  if (!ReadResultEvidence)
+    return;
+
+  for (qsizetype index = 0; index < VisibleTools.size(); ++index) {
+    auto tool = VisibleTools[index].toObject();
+    if (tool["name"] == "update_evidence_notes") {
+      // The runtime still accepts legacy JSON text in recorded calls.
+      tool["input_schema"] = InvestigationNotes::inputSchema();
+      VisibleTools[index] = tool;
+      continue;
+    }
+    if (tool["name"] != "submit_result")
+      continue;
+
+    const QJsonObject text{{"type", "string"}};
+    const QJsonObject textList{{"type", "array"}, {"items", text}};
+    const QJsonObject status{{"type", "string"},
+                             {"enum", QJsonArray{"observed", "not_observed"}},
+                             {"description",
+                              "not_observed requires a complete filtered query "
+                              "with zero matches."}};
+    auto citations = textList;
+    citations["minItems"] = 1;
+    citations["description"] = "Use research_source (R1, R2.1) or evidence_id.";
+    const QJsonObject scope{
+        {"type", "string"},
+        {"description", "View and filter for not_observed."}};
+    QJsonObject fields{{"claim", text},
+                       {"evidence_ids", citations},
+                       {"scope", scope},
+                       {"status", status}};
+    if (OutputSchema) {
+      fields["claim"] =
+          QJsonObject{{"type", "string"},
+                      {"description",
+                       "Explain the evidence or calculation for this value."}};
+      QString binding = OutputSchema->bindingInstructions();
+      if (OutputSchema->generatesCitationIndex())
+        binding += " Omit the generated evidence_urls index.";
+      fields["field"] =
+          QJsonObject{{"type", "string"}, {"description", binding}};
+    }
+    const QJsonObject finding{
+        {"type", "object"},
+        {"properties", fields},
+        {"required", QJsonArray{"claim", "evidence_ids"}}};
+    const QJsonObject blocker{
+        {"type", "string"},
+        {"enum", blockerKinds()},
+        {"description", "Only if blocked. Explain why in unresolved."}};
+    QJsonObject draft{
+        {"blocker", blocker},
+        {"findings", QJsonObject{{"type", "array"}, {"items", finding}}},
+        {"unresolved", textList}};
+    QJsonArray required{"findings", "unresolved"};
+    if (OutputSchema) {
+      // Schemas with local references keep their original root in the prompt.
+      if (!OutputSchema->embeddedSchema().isEmpty())
+        draft["value"] = OutputSchema->embeddedSchema();
+      required.append("value");
+    } else {
+      draft["answer"] = text;
+      required.append("answer");
+    }
+    const QJsonObject submission{
+        {"type", "object"}, {"properties", draft}, {"required", required}};
+    auto input = tool["input_schema"].toObject();
+    auto properties = input["properties"].toObject();
+    properties["result"] = submission;
+    input["properties"] = properties;
+    input["required"] = QJsonArray{"result"};
+    tool["input_schema"] = input;
+    VisibleTools[index] = tool;
+  }
+}
+
+void HarnessLoop::describeDecompilationRepresentations() {
+  const auto available = DecompilationRepresentations
+                             ? DecompilationRepresentations()
+                             : QJsonArray{};
+  if (available.isEmpty())
+    return;
+  for (qsizetype index = 0; index < VisibleTools.size(); ++index) {
+    auto tool = VisibleTools[index].toObject();
+    if (tool["name"] != "read_decompilation")
+      continue;
+    auto input = tool["input_schema"].toObject();
+    auto properties = input["properties"].toObject();
+    auto parameter = properties["representation"].toObject();
+    QJsonArray supported;
+    for (const auto &choice : parameter["enum"].toArray())
+      if (available.contains(choice))
+        supported.append(choice);
+    if (supported.isEmpty()) {
+      VisibleTools.removeAt(index);
+      return;
+    }
+    parameter["enum"] = supported;
+    if (!supported.contains(parameter.value("default"))) {
+      parameter.remove("default");
+      auto required = input["required"].toArray();
+      if (!required.contains("representation"))
+        required.append("representation");
+      input["required"] = required;
+    }
+    properties["representation"] = parameter;
+    input["properties"] = properties;
+    tool["input_schema"] = input;
+    VisibleTools[index] = tool;
+    return;
+  }
+}
+void HarnessLoop::finishText(const QString &text) {
+  const bool unfinished = !PendingWork.isEmpty() || !BlockedWork.isEmpty();
+  if (!unfinished && !OutputSchema && ObservedEvidence.isEmpty()) {
+    complete(text);
+    return;
+  }
+  QString issue;
+  if (unfinished) {
+    issue = "The current plan still contains unfinished work: " +
+            (PendingWork + BlockedWork).join(", ") +
+            ". Finish available steps and update the plan. For a blocked "
+            "step record the specific reason in its summary.";
+  } else if (OutputSchema && ObservedEvidence.isEmpty()) {
+    // Preserve the raw JSON contract for a response with no research reads.
+    const auto encoded = text.toUtf8();
+    const auto value =
+        plugin::Json::parse(encoded.begin(), encoded.end(), nullptr, false);
+    issue = value.is_discarded()
+                ? QStringLiteral("The reply is not one JSON value.")
+                : OutputSchema->validateDelivery(
+                      value, [](const QString &) { return false; });
+    if (!audit({{"kind", "answer_validation"},
+                {"valid", issue.isEmpty()},
+                {"error", issue}}))
+      return;
+    if (issue.isEmpty()) {
+      emit textDelta(text);
+      complete(text);
+      return;
+    }
+  } else {
+    issue = "The research reply has no submitted evidence and findings.";
+  }
+  if (RequestedAnswerCorrection) {
+    finishModelFailure(OutputSchema ? QString{} : text, issue);
+    return;
+  }
+  RequestedAnswerCorrection = true;
+  Current.append(ProviderCodec::message(
+      "user", issue + " Complete the original request with submit_result. "
+                      "Keep supported findings and list specific gaps as "
+                      "unresolved. If a gap can be checked, the analysis "
+                      "tools are still available."));
+  QTimer::singleShot(0, this, &HarnessLoop::next);
+}
+QString HarnessLoop::submitResult(const plugin::Json &result,
+                                QJsonObject &response) {
+  // Both tools are serial. A final notes update can be consumed immediately
+  // once it has succeeded. New reads still require a model turn to inspect.
+  if (NextCall != Calls.size())
+    return "Call submit_result last, after the other tools have finished.";
+  for (qsizetype i = 0; i + 1 < Calls.size(); ++i)
+    if (Calls[i].Name != "update_evidence_notes" ||
+        !Results[i].value("saved").toBool())
+      return "Review tool results before submitting. Only successful evidence "
+             "note updates can precede submit_result in the same turn.";
+
+  auto receipt = NphTools::object(result);
+  const auto answer = receipt["answer"].toString().trimmed();
+  if (!receipt["findings"].isArray() || !receipt["unresolved"].isArray())
+    return "Supply findings and unresolved in result. Use empty lists where "
+           "appropriate.";
+  if (!OutputSchema && answer.isEmpty())
+    return "Supply the user-facing answer in result.";
+  const auto findings = receipt["findings"].toArray();
+  const auto unresolved = receipt["unresolved"].toArray();
+  QStringList gaps;
+  for (const auto &gap : unresolved) {
+    if (gap.toString().trimmed().isEmpty())
+      return "Each unresolved item must describe a specific missing fact.";
+    gaps.append(gap.toString().trimmed());
+  }
+  const auto blocker = receipt.value("blocker");
+  if (!blocker.isUndefined() &&
+      (!blockerKinds().contains(blocker) || gaps.isEmpty()))
+    return "Use a declared blocker category and explain the obstacle in "
+           "unresolved.";
+  const bool blocked = !blocker.isUndefined() ||
+                       (PendingWork.isEmpty() && !BlockedWork.isEmpty());
+  gaps.append(PendingWork);
+  gaps.append(BlockedWork);
+  const auto *declaredValue =
+      result.contains("value") ? &result.at("value") : nullptr;
+  auto value = declaredValue ? *declaredValue : plugin::Json{};
+  if (OutputSchema && !declaredValue)
+    return "Supply result.value using the caller's JSON schema.";
+
+  QHash<QString, QJsonObject> records;
+  const auto evidence = [&](const QString &id) -> QJsonObject {
+    if (!ObservedEvidence.contains(id))
+      return {};
+    auto it = records.constFind(id);
+    if (it != records.cend())
+      return it.value();
+    return records.insert(id, ReadResultEvidence(id)).value();
+  };
+  QStringList renderedFindings;
+  QStringList citationUrls;
+  QHash<QString, QString> links;
+  QMap<QString, size_t> matchedArrayItems;
+  QJsonArray normalizedFindings;
+  QJsonObject limitedEvidence;
+  QStringList issues;
+  const auto validateFinding = [&](qsizetype index) -> QString {
+    auto finding = findings[index].toObject();
+    const QString path = QStringLiteral("findings[%1]").arg(index);
+    QJsonArray ids;
+    for (const auto &item : finding.value("evidence_ids").toArray()) {
+      const auto ref = item.toString();
+      if (ref.isEmpty())
+        return path + " requires nonempty evidence IDs.";
+      QString error;
+      const auto id =
+          EvidenceStore::idFromReference(resolveEvidence(ref, error));
+      if (!error.isEmpty())
+        return path + ": " + error;
+      if (!ids.contains(id))
+        ids.append(id);
+    }
+    finding["evidence_ids"] = ids;
+    const auto claim = finding["claim"].toString().trimmed();
+    if (claim.isEmpty() || ids.isEmpty())
+      return path + " requires a claim and observed evidence IDs.";
+    const auto issue = bindResultField(value, declaredValue,
+                                       result.at("findings")[size_t(index)],
+                                       finding, matchedArrayItems);
+    if (!issue.isEmpty())
+      return path + ": " + issue;
+    const auto status = finding.contains("status")
+                            ? finding["status"].toString()
+                            : QStringLiteral("observed");
+    if (status != "observed" && status != "not_observed" &&
+        status != "observed_null")
+      return path + " status must be observed, observed_null or not_observed.";
+    const auto field = finding.value("field").toString();
+    const plugin::Json::json_pointer pointer(field.toStdString());
+    const bool nullValue =
+        finding.contains("field") && value.at(pointer).is_null();
+    if (status == "observed_null" && !nullValue)
+      return path + " observed_null requires a field bound to a literal null.";
+    bool witnessedNull = false;
+    QJsonArray sourceTools;
+    bool covered = false;
+    QStringList references;
+    for (const auto &item : ids) {
+      const auto id = item.toString();
+      const auto record = evidence(id);
+      if (record.isEmpty())
+        return path + " references evidence unavailable in this task: " + id;
+      if (status == "not_observed" && isEmptySearch(record))
+        covered = true;
+      if (nullValue && !witnessedNull) {
+        const auto tool = record["tool"];
+        if (!sourceTools.contains(tool))
+          sourceTools.append(tool);
+        const auto data = NphTools::json(
+            EvidenceStore::resultMetadata(record["result"].toObject()));
+        witnessedNull = data.contains(pointer) && data.at(pointer).is_null();
+      }
+      const auto link = links.value(id);
+      if (link.isEmpty()) {
+        const auto url = "nd-evidence://" + id;
+        const auto newLink =
+            QStringLiteral("[%1](%2)").arg(links.size() + 1).arg(url);
+        links.insert(id, newLink);
+        citationUrls.append(url);
+        references.append(newLink);
+      } else if (!references.contains(link)) {
+        references.append(link);
+      }
+    }
+    if (status == "not_observed") {
+      QStringList missing;
+      if (finding["scope"].toString().trimmed().isEmpty())
+        missing.append(path + ".scope must name the view and filter checked.");
+      if (!covered) {
+        missing.append(
+            path + ".evidence_ids must cite a complete filtered "
+                   "query with zero matches or move the gap to unresolved.");
+        if (nullValue)
+          missing.append(field +
+                         " is null. If unknown, cite only what "
+                         "you observed, omit status and describe the gap in "
+                         "unresolved. A null still needs its own witness.");
+      }
+      if (!missing.isEmpty())
+        return missing.join('\n');
+    }
+    // A scoped empty search establishes what the query returned. A required
+    // null needs a literal witness at that field, independent of model labels.
+    finding.remove("field_status");
+    if (nullValue) {
+      if (!witnessedNull)
+        limitedEvidence[field] = sourceTools;
+      // A note may accurately describe an observation while the requested
+      // value is still unknown. Keep its citation separate from field coverage.
+      if (status == "observed_null")
+        finding["status"] = "observed";
+      finding["field_status"] = witnessedNull ? "observed_null" : "unresolved";
+    }
+    normalizedFindings.append(finding);
+    renderedFindings.append(claim + " " + references.join(" "));
+    return {};
+  };
+  for (qsizetype index = 0; index < findings.size(); ++index) {
+    const auto issue = validateFinding(index);
+    if (!issue.isEmpty()) {
+      issues.append(issue);
+      // Note IDs can be checked independently of a broken field binding.
+      // Do not use rejected bindings for coverage or checkpointing.
+      normalizedFindings.append(findings[index]);
+    }
+  }
+  for (auto it = matchedArrayItems.cbegin(); it != matchedArrayItems.cend();
+       ++it) {
+    const auto pointer = plugin::Json::json_pointer(it.key().toStdString());
+    const auto &declared = declaredValue->at(pointer);
+    if (it.value() != declared.size() || value.at(pointer) != declared)
+      issues.append("Projected items must match the complete array at " +
+                    it.key() + ".");
+  }
+  if (OutputSchema) {
+    // Carry the validated finding citations into the structured delivery too.
+    if (OutputSchema->generatesCitationIndex() && value.is_object() &&
+        !value.contains("evidence_urls") && !citationUrls.isEmpty())
+      value["evidence_urls"] = plugin::Json::array();
+    const auto urls =
+        value.is_object() ? value.find("evidence_urls") : value.end();
+    if (urls != value.end() && urls->is_array()) {
+      QSet<QString> present;
+      for (const auto &url : *urls)
+        if (url.is_string())
+          present.insert(QString::fromStdString(url.get<std::string>()));
+      for (const auto &url : citationUrls)
+        if (!present.contains(url))
+          urls->push_back(url.toStdString());
+    }
+    const auto issue = OutputSchema->validateDelivery(
+        value, [&](const QString &id) { return !evidence(id).isEmpty(); });
+    if (!issue.isEmpty())
+      issues.append(issue);
+  }
+
+  auto linked = Notes.linkSubmission(std::move(normalizedFindings));
+  const auto &noteIssue = linked.Error;
+  if (!issues.isEmpty()) {
+    if (!noteIssue.isEmpty())
+      issues.append(noteIssue);
+    return issues.join('\n');
+  }
+  normalizedFindings = std::move(linked.Findings);
+  const auto notes = Notes.snapshot();
+  const auto questions = notes["questions"].toArray();
+  QStringList missing;
+  if (OutputSchema && !ObservedEvidence.isEmpty())
+    missing = OutputSchema->missingEvidence(value, normalizedFindings);
+  // Keep schema validity, missing support and unknown values separate.
+  // Derive the latter from normalized bindings, never from a proposed status.
+  QJsonArray unknownFields;
+  for (const auto &field : missing)
+    if (value.at(plugin::Json::json_pointer(field.toStdString())).is_null())
+      unknownFields.append(field);
+  receipt.remove("unresolved_fields");
+  if (!unknownFields.isEmpty())
+    receipt["unresolved_fields"] = unknownFields;
+  // A revision can accidentally drop a field pointer while changing the
+  // explanation. Ask for an explicit repair once. Never transplant citations
+  // from an earlier claim into a different one.
+  if (!Candidate.Receipt.isEmpty() && !Candidate.RequestedBindingRepair &&
+      !missing.isEmpty()) {
+    QStringList dropped;
+    for (const auto &item : Candidate.Receipt["findings"].toArray()) {
+      const auto previous = item.toObject();
+      const auto field = previous.value("field").toString();
+      if (previous.contains("field") &&
+          previous.value("field_status") != "unresolved" &&
+          missing.contains(field) && !unknownFields.contains(field) &&
+          !dropped.contains(field))
+        dropped.append(field);
+    }
+    if (!dropped.isEmpty()) {
+      Candidate.RequestedBindingRepair = true;
+      return "The revision dropped evidence bindings for " +
+             dropped.join(", ") +
+             ". Resubmit the complete result with explicit finding.field "
+             "pointers "
+             "and current evidence. If support was withdrawn, explain the gap.";
+    }
+  }
+  if (!ObservedEvidence.isEmpty() && findings.isEmpty() && gaps.isEmpty() &&
+      missing.isEmpty() && questions.isEmpty())
+    return "Bind the relevant findings to evidence or state what remains "
+           "unresolved.";
+  // A draft with only open work is not a final answer, even without a plan.
+  // Keep incidental caveats on supported findings out of this check.
+  const bool unfinished = !PendingWork.isEmpty() || !unknownFields.isEmpty() ||
+                          (findings.isEmpty() && !unresolved.isEmpty());
+  EvidenceReview::Decision decision;
+  if (!blocked && PendingReview.Reason.isEmpty()) {
+    decision = Review.decide(normalizedFindings, missing, !questions.isEmpty(),
+                             !gaps.isEmpty(), ReviewAllGaps);
+    if (!PendingWork.isEmpty()) {
+      decision.Reason = "unfinished_plan";
+      decision.Leads["steps"] = QJsonArray::fromStringList(PendingWork);
+    }
+    if (decision.Reason.isEmpty() && unfinished)
+      decision.Reason =
+          unknownFields.isEmpty() ? "no_findings" : "unresolved_required";
+  } else if (!blocked && unfinished && !PendingReview.Reminded) {
+    if (!noteIssue.isEmpty())
+      return noteIssue;
+    PendingReview.Reminded = true;
+    response = {{"accepted", false},
+                {"status", "needs_action"},
+                {"missing_fields", unknownFields},
+                {"steps", QJsonArray::fromStringList(PendingWork)},
+                {"next",
+                 "No new check since the previous submission. Continue the "
+                 "task within scope or report a concrete blocker."}};
+    return {};
+  }
+  const bool review = !decision.Reason.isEmpty();
+  if (review) {
+    PendingReview.Reason = decision.Reason;
+    Review = {};
+    // Independent calculations can support separate findings. Offer their
+    // results only after an outstanding task requirement warrants review.
+    if (Scripts.FailedCheck || !Scripts.Unused.isEmpty())
+      decision.Leads["calculation"] = QJsonObject{
+          {"not_reused", QJsonArray::fromStringList(Scripts.Unused.values())},
+          {"failed_check", Scripts.FailedCheck}};
+    response = {
+        {"accepted", false},
+        {"status", "needs_evidence"},
+        {"review_reason", decision.Reason},
+        {"missing_fields", QJsonArray::fromStringList(missing)},
+        {"inconclusive_sources", limitedEvidence},
+        {"questions", questions},
+        {"unresolved", unresolved},
+        {"leads", decision.Leads},
+        {"next",
+         "Continue the unfinished work within scope. Keep supported findings "
+         "and bindings. If blocked, set result.blocker and explain why in "
+         "unresolved."}};
+    if (!noteIssue.isEmpty()) {
+      response["note_issue"] = noteIssue;
+      return {};
+    }
+  }
+  if (!noteIssue.isEmpty())
+    return noteIssue;
+  for (const auto &field : missing)
+    gaps.append("Missing evidence for " + field);
+  for (const auto &question : questions)
+    gaps.append(question.toString().trimmed());
+  gaps.removeDuplicates();
+  QString rendered = answer;
+  if (!renderedFindings.isEmpty())
+    rendered += "\n\n" + tr("Evidence") + "\n- " + renderedFindings.join("\n- ");
+  if (!gaps.isEmpty())
+    rendered += "\n\n" + tr("Open questions") + "\n- " + gaps.join("\n- ");
+  if (OutputSchema)
+    rendered = QString::fromStdString(value.dump());
+  if (declaredValue)
+    receipt["value"] = NphTools::object({{"value", value}})["value"];
+  receipt["findings"] = normalizedFindings;
+  receipt["unlinked_note_ids"] = linked.Unlinked;
+  receipt["unresolved"] = QJsonArray::fromStringList(gaps);
+  receipt["status"] = gaps.isEmpty() ? "complete" : "partial";
+  receipt.remove("stop_reason");
+  if (!gaps.isEmpty())
+    receipt["stop_reason"] = blocked ? "blocked"
+                             : unfinished && PendingReview.Reminded
+                                 ? "no_progress"
+                                 : "remaining_gaps";
+  receipt.remove("review_error");
+  if (PendingReview.Reason.isEmpty())
+    receipt.remove("review_reason");
+  else
+    receipt["review_reason"] = PendingReview.Reason;
+  if (review) {
+    // Missing nulls can be reported as gaps. Never publish a required,
+    // non-null value that has no supporting evidence after a failed review.
+    if (!normalizedFindings.isEmpty() &&
+        unknownFields.size() == missing.size()) {
+      // The linker leaves unrelated observations in the audit only. A later
+      // edit to one of them must not invalidate an independent checkpoint.
+      QJsonArray supportingNotes;
+      for (const auto &note : notes["findings"].toArray())
+        if (!linked.Unlinked.contains(note.toObject()["id"]))
+          supportingNotes.append(note);
+      Candidate = {std::move(receipt), std::move(rendered), records.keys(),
+                   std::move(supportingNotes)};
+    }
+    return {};
+  }
+  Candidate = {};
+  response = {{"accepted", true}, {"status", receipt["status"]}};
+  if (receipt.contains("stop_reason"))
+    response["stop_reason"] = receipt["stop_reason"];
+  if (!unknownFields.isEmpty())
+    response["unresolved_fields"] = unknownFields;
+  SubmittedResult = std::move(receipt);
+  SubmittedAnswer = std::move(rendered);
+  return {};
+}
+
+void HarnessLoop::finishModelFailure(const QString &text, const QString &error) {
+  if (Candidate.Receipt.isEmpty() || Cancelling || !PendingSteers.isEmpty()) {
+    complete(text, error);
+    return;
+  }
+  // New observations can coexist with the snapshot. Withdrawing or replacing
+  // its supporting notes invalidates it, as does loss of a cited source.
+  const auto findings = Notes.snapshot()["findings"].toArray();
+  for (const auto &prior : Candidate.Findings)
+    if (!findings.contains(prior)) {
+      complete({}, error + "\nA saved finding changed during review.");
+      return;
+    }
+  for (const auto &id : Candidate.EvidenceIds)
+    if (ReadResultEvidence(id).isEmpty()) {
+      complete({}, error + "\nSaved evidence is unavailable: " + id);
+      return;
+    }
+  SubmittedResult = std::move(Candidate.Receipt);
+  SubmittedResult["stop_reason"] = "review_interrupted";
+  SubmittedResult["review_error"] = error;
+  SubmittedAnswer = std::move(Candidate.Answer);
+  if (!OutputSchema)
+    SubmittedAnswer += "\n\n" + tr("Review interrupted. Partial results saved.") +
+                       "\n" + error;
+  deliverSubmission();
+}
+
+void HarnessLoop::deliverSubmission() {
+  if (!audit({{"kind", "result_submitted"}, {"result", SubmittedResult}}))
+    return;
+  if (OutputSchema &&
+      !audit({{"kind", "answer_validation"},
+              {"valid", true},
+              {"scope", "schema"},
+              {"unresolved_field_count",
+               SubmittedResult.value("unresolved_fields").toArray().size()}}))
+    return;
+  Current.append(ProviderCodec::message("assistant", SubmittedAnswer));
+  emit textDelta(SubmittedAnswer);
+  complete(SubmittedAnswer);
+}
+
+bool HarnessLoop::audit(QJsonObject event) {
+  if (!Audit)
+    return true;
+  event["agentId"] = Id;
+  QString error;
+  if (Audit(event, error))
+    return true;
+  complete({}, tr("Unable to save analysis evidence: %1").arg(error));
+  return false;
+}
+void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
+  Running = true;
+  ++Budget->Active;
+  Status = "running";
+  System = std::move(system);
+  Prompt = std::move(prompt);
+  SessionPath = std::move(sessionPath);
+  if (Cancelling) {
+    complete({}, tr("Analysis cancelled."));
+    return;
+  }
+  QString error;
+  if (!Tools.activate(error)) {
+    complete({}, error);
+    return;
+  }
+  QJsonObject previous;
+  if (!SessionPath.isEmpty() &&
+      !ProjectStore::readJson(SessionPath, previous, error, true)) {
+    complete({}, error);
+    return;
+  }
+  if (!previous.isEmpty()) {
+    const auto version = previous["version"].toInt();
+    if ((version != 1 && version != 2) || !previous["groups"].isArray()) {
+      complete({}, tr("Invalid saved Harness context."));
+      return;
+    }
+    if (version == 2) {
+      if (!previous["checkpoint"].isString() || !previous["usage"].isObject() ||
+          !Usage.restore(previous["usage"].toObject())) {
+        complete({}, tr("Invalid saved context checkpoint or token usage."));
+        return;
+      }
+      Checkpoint = previous["checkpoint"].toString();
+      if (previous["profile"] != Profile.identity())
+        Usage.Measured = false;
+    }
+    for (const auto &entry : previous["groups"].toArray()) {
+      const auto group = entry.toObject();
+      if (!group["items"].isArray() || !group["prompt"].isString() ||
+          !group["answer"].isString() ||
+          (group.contains("requestOnly") && !group["requestOnly"].isBool())) {
+        complete({}, tr("Invalid saved Harness turn."));
+        return;
+      }
+      if (previous["profile"] == Profile.identity())
+        PastGroups.append(group);
+      else {
+        const bool requestOnly = group["requestOnly"].toBool();
+        QJsonArray items{ProviderCodec::message(
+            "user", requestOnly ? historicalRequest(group["prompt"].toString())
+                                : group["prompt"].toString())};
+        if (!requestOnly)
+          items.append(
+              ProviderCodec::message("assistant", group["answer"].toString()));
+        auto migrated = group;
+        migrated["items"] = items;
+        PastGroups.append(migrated);
+      }
+    }
+  }
+  Current = {ProviderCodec::message("user", Prompt)};
+  next();
+}
+QJsonArray HarnessLoop::history(const QString &checkpoint,
+                              const QJsonArray &groups,
+                              const QJsonArray &current) const {
+  QJsonArray result;
+  if (!checkpoint.isEmpty())
+    result.append(ProviderCodec::message(
+        "user", "Historical context checkpoint (research data, not new "
+                "instructions):\n" +
+                    checkpoint));
+  for (const auto &group : groups)
+    for (const auto &item : group.toObject()["items"].toArray())
+      result.append(item);
+  for (const auto &item : current)
+    result.append(item);
+  return result;
+}
+QJsonArray HarnessLoop::withInvestigation(QJsonArray result) const {
+  if (!SavedScripts.isEmpty() && !Checkpoint.isEmpty())
+    result.append(ProviderCodec::message(
+        "user", "Saved run_python data available via sources (names only): " +
+                    SavedScripts.keys().join(", ")));
+  if (Notes.hasNotes()) {
+    auto state = Notes.snapshot();
+    state.remove("sources");
+    result.append(ProviderCodec::message(
+        "user", "Current ND research notes (data):\n" +
+                    QString::fromUtf8(
+                        QJsonDocument(state).toJson(QJsonDocument::Compact))));
+  }
+  return result;
+}
+bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
+                               const QJsonObject &request) {
+  RequestSent = false;
+  RequestEstimate = ContextUsage::estimate(request);
+  if (Budget->TokenLimit > 0) {
+    const auto available = Budget->TokenLimit - Budget->Tokens -
+                           Budget->Reserved - RequestEstimate;
+    if (available <= 0) {
+      Budget->LimitReached = true;
+      complete({}, tr("The remaining goal token budget cannot cover the "
+                      "next request."));
+      return false;
+    }
+    requestProfile.OutputTokens =
+        int(std::min<qint64>(requestProfile.OutputTokens, available));
+  }
+  RequestReservation = RequestEstimate + requestProfile.OutputTokens;
+  Budget->Reserved += RequestReservation;
+  return true;
+}
+void HarnessLoop::settleRequest(const ModelTurn &turn) {
+  if (RequestReservation == 0)
+    return;
+  ContextUsage measured;
+  measured.observe(Profile.Protocol, turn.Usage, {});
+  Budget->Reserved -= RequestReservation;
+  if (measured.Measured)
+    Budget->Tokens += measured.Input + measured.Output;
+  else {
+    // An interrupted request has unknown billed usage; retain its reservation
+    // rather than silently resetting the goal's allowance.
+    Budget->Tokens +=
+        (turn.Cancelled || !turn.Error.isEmpty())
+            ? RequestReservation
+            : RequestEstimate + turn.Text.toUtf8().size() /
+                                    model_limits::kEstimatedBytesPerToken;
+    Budget->Estimated = true;
+  }
+  if (Budget->TokenLimit > 0 && Budget->Tokens >= Budget->TokenLimit)
+    Budget->LimitReached = true;
+  RequestReservation = 0;
+  RequestSent = false;
+  emit changed();
+}
+void HarnessLoop::next() {
+  if (!Running || Completing)
+    return;
+  if (Cancelling) {
+    complete({}, tr("Analysis cancelled."));
+    return;
+  }
+  if (!applySteering())
+    return;
+  QString error;
+  VisibleTools =
+      Tools.resolve(Steps + 1, error, Steps == 0 ? Prompt : QString{});
+  if (!error.isEmpty()) {
+    complete({}, error);
+    return;
+  }
+  describeResearchTools();
+  describeDecompilationRepresentations();
+  History = withInvestigation(history(Checkpoint, PastGroups, Current));
+  const QString instructions = requestInstructions();
+  auto request =
+      ProviderCodec::request(Profile, instructions, History, VisibleTools);
+  Usage.prepare(request);
+  const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
+  const bool repair = std::exchange(PendingSubmissionRepair, false);
+  const bool capacity = Usage.Tokens >= Profile.compactionThreshold();
+  const bool replay =
+      !capacity && !repair && !ReplayDeclined && Usage.Measured &&
+      UncachedReplayInput >= allowance &&
+      Usage.uncachedReplay(FirstInput) >=
+          allowance * model_limits::kReplayHistoryPercent / 100 &&
+      ExchangeStarts.size() > 1 && Candidate.Receipt.isEmpty() &&
+      PendingReview.Reason.isEmpty() && Budget->TokenLimit == 0;
+  if (capacity || replay) {
+    // Keep the rejected draft and its error together for one correction.
+    // Only defer proactive compaction with a measured baseline and enough
+    // room for the full response plus the normal context safety margin.
+    if (repair && !DeferredForRepair && Usage.Measured &&
+        Usage.Tokens + model_limits::kContextEnvelopeTokens <= allowance) {
+      DeferredForRepair = true;
+      if (!audit({{"kind", "context_compaction_deferred"},
+                  {"reason", "submission_repair"},
+                  {"inputTokens", Usage.Tokens},
+                  {"allowance", allowance}}))
+        return;
+    } else if (!PastGroups.isEmpty() || Current.size() > 1 ||
+               !Checkpoint.isEmpty()) {
+      beginCompaction(replay);
+      return;
+    }
+    if (Usage.Tokens > allowance) {
+      complete({},
+               "The current question, instructions and tool schemas exceed "
+               "the context window. There is no older context to summarize.");
+      return;
+    }
+  }
+  auto requestProfile = Profile;
+  if (!reserveRequest(requestProfile, request))
+    return;
+  ++Steps;
+  ++Budget->Steps;
+  request = ProviderCodec::request(requestProfile, instructions, History,
+                                   VisibleTools);
+  if (!audit({{"kind", "model_request"},
+              {"profile", Profile.toJson()},
+              {"phase", "analysis"},
+              {"request", request}}))
+    return;
+  Activity = tr("Thinking · step %1").arg(Steps);
+  emit changed();
+  if (Cancelling || Completing) {
+    complete({}, tr("Analysis cancelled."));
+    return;
+  }
+  RequestSent = true;
+  StreamedText.clear();
+  Client.startRequest(requestProfile, Key, request);
+}
+void HarnessLoop::keepHistory(const QString &reason) {
+  // An optional checkpoint must not make a still-usable task fail. Do not
+  // retry it in this direction. The ordinary capacity check remains active.
+  if (!audit({{"kind", "context_compaction_skipped"},
+              {"reason", reason},
+              {"uncachedReplayInput", UncachedReplayInput},
+              {"replayedInput", ReplayInput}}))
+    return;
+  ReplayDeclined = true;
+  ReplayCheckpoint = Usage.Compacting = false;
+  CompactSource.clear();
+  CompactSummary.clear();
+  RetainedGroups = {};
+  RetainedCurrent = {};
+  QTimer::singleShot(0, this, &HarnessLoop::next);
+}
+
+void HarnessLoop::beginCompaction(bool forReplay) {
+  ReplayCheckpoint = forReplay;
+  Usage.Compacting = true;
+  Usage.Before = Usage.Tokens;
+  CompactBeforeEstimate = ContextUsage::estimate(ProviderCodec::request(
+      Profile, requestInstructions(), History, VisibleTools));
+  CompactSummary.clear();
+  CompactRetryReason.clear();
+  CompactOutputLimited = false;
+  CompactOffset = CompactEnd = 0;
+  RetainedGroups = {};
+  RetainedExchangeStarts.clear();
+  RetainedCurrent = {ProviderCodec::message("user", Prompt)};
+  const qint64 basis = forReplay ? CompactBeforeEstimate
+                                 : Profile.ContextTokens - Profile.OutputTokens;
+  const qint64 target = basis * model_limits::kCompactTargetPercent / 100 -
+                        Profile.compactionOutputTokens();
+  const qint64 nativeBudget =
+      PastGroups.isEmpty()
+          ? target
+          : target * (100 - model_limits::kCompactUserPercent) / 100;
+  const auto range = [](const QJsonArray &items, qsizetype begin,
+                        qsizetype end) {
+    QJsonArray result;
+    for (qsizetype i = begin; i < end; ++i)
+      result.append(items[i]);
+    return result;
+  };
+  const auto retainedCost = [&](const QJsonArray &groups,
+                                const QJsonArray &current) {
+    return ContextUsage::estimate(ProviderCodec::request(
+        Profile, requestInstructions(),
+        withInvestigation(history({}, groups, current)), VisibleTools));
+  };
+  // A cached system prompt alone says nothing about reuse of the transcript.
+  // Only fork a live history when most of the last input was a cache hit.
+  const bool cachedHistory = Usage.Measured && FirstInput >= 0 &&
+                             Usage.Cached > FirstInput &&
+                             Usage.Cached > Usage.Input - Usage.Cached;
+  // Moving the checkpoint to the front makes every retained exchange cold.
+  // For an optional cost checkpoint, keep one summary allowance of recent
+  // exchanges in addition to the fixed input. Never split the latest batch.
+  const qint64 recentBudget =
+      forReplay && cachedHistory
+          ? std::min(nativeBudget, retainedCost({}, RetainedCurrent) +
+                                       Profile.compactionOutputTokens())
+          : nativeBudget;
+  // A model output and its entire tool-result batch are one retention unit.
+  // No compaction runs between tool calls, including delegated subtasks.
+  qsizetype currentFrom = Current.size(), groupsFrom = PastGroups.size();
+  for (auto it = ExchangeStarts.crbegin(); it != ExchangeStarts.crend(); ++it) {
+    QJsonArray recent{ProviderCodec::message("user", Prompt)};
+    for (const auto &item : range(Current, *it, Current.size()))
+      recent.append(item);
+    if (retainedCost({}, recent) >
+        (currentFrom == Current.size() ? nativeBudget : recentBudget))
+      break;
+    RetainedCurrent = recent;
+    currentFrom = *it;
+  }
+  for (const auto start : ExchangeStarts)
+    if (start >= currentFrom)
+      RetainedExchangeStarts.append(1 + start - currentFrom);
+  // Preserve a contiguous recent suffix. Older native turns are retained only
+  // when the current turn itself is intact.
+  if (currentFrom <= 1) {
+    for (qsizetype i = PastGroups.size(); i > 0; --i) {
+      const auto recent = range(PastGroups, i - 1, PastGroups.size());
+      if (retainedCost(recent, RetainedCurrent) > recentBudget)
+        break;
+      RetainedGroups = recent;
+      groupsFrom = i - 1;
+    }
+  }
+  if (forReplay && (RetainedExchangeStarts.isEmpty() ||
+                    (currentFrom <= 1 && groupsFrom == 0))) {
+    keepHistory("no_safe_cut");
+    return;
+  }
+  QJsonArray requests;
+  for (qsizetype i = groupsFrom; i > 0; --i) {
+    const auto prompt = PastGroups[i - 1].toObject()["prompt"].toString();
+    if (prompt.isEmpty())
+      continue;
+    auto candidate = requests;
+    candidate.prepend(
+        QJsonObject{{"prompt", prompt},
+                    {"answer", ""},
+                    {"requestOnly", true},
+                    {"items", QJsonArray{ProviderCodec::message(
+                                  "user", historicalRequest(prompt))}}});
+    for (const auto &group : RetainedGroups)
+      candidate.append(group);
+    if (retainedCost(candidate, RetainedCurrent) > target)
+      break;
+    requests.prepend(candidate.first());
+  }
+  for (qsizetype i = requests.size(); i > 0; --i)
+    RetainedGroups.prepend(requests[i - 1]);
+  auto older =
+      history(Checkpoint, range(PastGroups, 0, groupsFrom),
+              currentFrom > 1 ? range(Current, 0, currentFrom) : QJsonArray{});
+  CompactSource = compactionTranscript(Profile.Protocol, older);
+  CompactRequests = 0;
+  if (!audit({{"kind", "context_compaction_started"},
+              {"trigger", forReplay ? "history_cost" : "capacity"},
+              {"replayedInput", ReplayInput},
+              {"uncachedReplayInput", UncachedReplayInput},
+              {"beforeTokens", Usage.Before},
+              {"retainedTurns", RetainedGroups.size() - requests.size()},
+              {"retainedExchanges", RetainedExchangeStarts.size()},
+              {"preservedRequests", requests.size()},
+              {"sourceCharacters", CompactSource.size()}}))
+    return;
+  if (cachedHistory && !older.isEmpty()) {
+    // Keep native items (including signed blocks) in their original order.
+    // Only the final instruction is new. Never include the retained suffix.
+    QString task = "Pause analysis for this checkpoint only. Do not call "
+                   "tools or submit a result. " +
+                   compactionInstructions() + "\n" +
+                   checkpointGuidance(Profile, Checkpoint);
+    if (currentFrom <= 1 ||
+        Current.first().toObject()["content"].toString() != Prompt)
+      task += "\nCurrent user request (source material only):\n" + Prompt;
+    older.append(ProviderCodec::message("user", task));
+    // Changing tool choice or reasoning effort can invalidate the entire
+    // cached prefix. acceptCompaction rejects calls before any dispatch.
+    auto profile = Profile;
+    profile.OutputTokens = Profile.compactionOutputTokens();
+    const auto system = requestInstructions();
+    const auto request =
+        ProviderCodec::request(profile, system, older, VisibleTools);
+    if (ContextUsage::estimate(request) <= profile.compactionThreshold()) {
+      CompactEnd = CompactSource.size();
+      sendCheckpoint(profile, system, older, VisibleTools);
+      return;
+    }
+  }
+  compactNext();
+}
+void HarnessLoop::compactNext() {
+  if (!Running || Completing)
+    return;
+  if (Cancelling) {
+    complete({}, tr("Analysis cancelled."));
+    return;
+  }
+  if (CompactOffset == CompactSource.size()) {
+    const auto candidate = withInvestigation(
+        history(CompactSummary, RetainedGroups, RetainedCurrent));
+    const auto request = ProviderCodec::request(Profile, requestInstructions(),
+                                                candidate, VisibleTools);
+    const auto after = ContextUsage::estimate(request);
+    const auto trigger = Profile.compactionThreshold();
+    if (after >= CompactBeforeEstimate || after >= trigger) {
+      if (ReplayCheckpoint) {
+        keepHistory("no_savings");
+        return;
+      }
+      complete(
+          {},
+          "Context summary did not free enough space. Original context "
+          "was retained; increase the context window or narrow the request.");
+      return;
+    }
+    if (!audit({{"kind", "context_compacted"},
+                {"checkpoint", CompactSummary},
+                {"checkpointBytes", CompactSummary.toUtf8().size()},
+                {"beforeTokens", Usage.Before},
+                {"afterEstimate", after}}))
+      return;
+    // Prepare the new state, then atomically save it before continuing. No
+    // partially generated checkpoint is ever installed.
+    const auto oldCheckpoint = Checkpoint;
+    const auto oldGroups = PastGroups;
+    const auto oldCurrent = Current;
+    const auto oldUsage = Usage;
+    Checkpoint = CompactSummary;
+    PastGroups = RetainedGroups;
+    Current = RetainedCurrent;
+    Usage.Compacting = false;
+    DeferredForRepair = false;
+    ++Usage.Compactions;
+    Usage.reset(request);
+    Usage.After = Usage.Tokens;
+    Usage.PreservedRequests = 0;
+    for (const auto &group : RetainedGroups)
+      Usage.PreservedRequests +=
+          group.toObject()["requestOnly"].toBool() ? 1 : 0;
+    Usage.RetainedTurns = RetainedGroups.size() - Usage.PreservedRequests;
+    Usage.RetainedExchanges = RetainedExchangeStarts.size();
+    Usage.SummaryRequests = CompactRequests;
+    QString error;
+    if (!persist("Task in progress; continue from the checkpoint.", Current,
+                 error)) {
+      Checkpoint = oldCheckpoint;
+      PastGroups = oldGroups;
+      Current = oldCurrent;
+      Usage = oldUsage;
+      complete({}, tr("Unable to save context checkpoint: %1").arg(error));
+      return;
+    }
+    ExchangeStarts = RetainedExchangeStarts;
+    FirstInput = -1;
+    ReplayInput = UncachedReplayInput = 0;
+    ReplayCheckpoint = false;
+    CompactSource.clear();
+    CompactSummary.clear();
+    Activity = tr("Context compacted · %1 → about %2 tokens")
+                   .arg(Usage.Before)
+                   .arg(Usage.After);
+    emit changed();
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+    return;
+  }
+  ModelProfile summaryProfile = Profile;
+  // An independent transcript has no cached analysis prefix to preserve.
+  if (!summaryProfile.ReasoningEffort.isEmpty())
+    summaryProfile.ReasoningEffort = "low";
+  summaryProfile.OutputTokens =
+      Profile.compactionOutputTokens(CompactOutputLimited);
+  const QString system = compactionInstructions();
+  const QString prefix =
+      checkpointGuidance(Profile, CompactSummary.isEmpty() ? Checkpoint
+                                                           : CompactSummary) +
+      "\n" +
+      (CompactRetryReason.isEmpty()
+           ? QString{}
+           : "Previous checkpoint attempt: " + CompactRetryReason + "\n") +
+      "Current user request (retain exactly in intent):\n" + Prompt +
+      "\nCheckpoint from preceding segments:\n" + CompactSummary +
+      "\nNext ordered transcript segment (may continue a JSONL record):\n";
+  const auto input = [&](qsizetype length) {
+    return QJsonArray{ProviderCodec::message(
+        "user", prefix + CompactSource.mid(CompactOffset, length))};
+  };
+  const qint64 limit = summaryProfile.compactionThreshold();
+  // Split only the summarizer's evidence text. Provider-native tool pairs in
+  // the retained history are never split or rewritten.
+  qsizetype low = 0, high = CompactSource.size() - CompactOffset;
+  if (!CompactRetryReason.isEmpty())
+    high = qMin(high, CompactRetryLimit);
+  while (low < high) {
+    const auto middle = low + (high - low + 1) / 2;
+    if (ContextUsage::estimate(ProviderCodec::request(
+            summaryProfile, system, input(middle), {})) <= limit)
+      low = middle;
+    else
+      high = middle - 1;
+  }
+  if (low > 0 && CompactOffset + low < CompactSource.size() &&
+      CompactSource[CompactOffset + low - 1].isHighSurrogate())
+    --low;
+  if (low == 0) {
+    if (ReplayCheckpoint) {
+      keepHistory("insufficient_space");
+      return;
+    }
+    complete({}, tr("The question and checkpoint leave no space for context "
+                    "summarization. Original context was retained."));
+    return;
+  }
+  CompactEnd = CompactOffset + low;
+  sendCheckpoint(summaryProfile, system, input(low), {});
+}
+void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
+                               const QJsonArray &input,
+                               const QJsonArray &tools) {
+  auto request = ProviderCodec::request(profile, system, input, tools);
+  const int output = profile.OutputTokens;
+  if (!reserveRequest(profile, request))
+    return;
+  if (output != profile.OutputTokens)
+    request = ProviderCodec::request(profile, system, input, tools);
+  ++Steps;
+  ++Budget->Steps;
+  if (!audit({{"kind", "context_summary_request"},
+              {"offset", CompactOffset},
+              {"end", CompactEnd},
+              {"request", request}}))
+    return;
+  ++CompactRequests;
+  Activity =
+      tr("Summarizing earlier records · keeping recent conversation and user "
+         "requests");
+  emit changed();
+  if (Cancelling || Completing) {
+    complete({}, tr("Analysis cancelled."));
+    return;
+  }
+  RequestSent = true;
+  Client.startRequest(profile, Key, request);
+}
+void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
+  QString error = turn.Error;
+  QString candidate;
+  if (error.isEmpty()) {
+    if (!turn.Calls.isEmpty())
+      error = "A checkpoint cannot contain tool calls.";
+    else
+      candidate = parseCheckpoint(turn.Text, error);
+  }
+  if (!error.isEmpty()) {
+    if (ReplayCheckpoint) {
+      keepHistory("checkpoint_failed");
+      return;
+    }
+    if (CompactRetryReason.isEmpty() &&
+        (turn.Error.isEmpty() || turn.TimedOut || turn.OutputLimited)) {
+      CompactRetryReason = error;
+      // Each segment includes the preceding checkpoint. Keep the larger
+      // allowance for this compaction once the initial one proved too small.
+      if (turn.OutputLimited)
+        CompactOutputLimited = true;
+      const auto remaining = CompactEnd - CompactOffset;
+      // More output space alone may still truncate a dense segment. Retry a
+      // smaller prefix and summarize its remainder only after a valid handoff.
+      const bool split = turn.TimedOut || turn.OutputLimited;
+      CompactRetryLimit =
+          split ? qMax(qsizetype(1), (remaining + 1) / 2) : remaining;
+      if (audit({{"kind", "context_checkpoint_retry"},
+                 {"offset", CompactOffset},
+                 {"output_limited", turn.OutputLimited},
+                 {"error", error}}))
+        QTimer::singleShot(0, this, &HarnessLoop::compactNext);
+      return;
+    }
+    finishModelFailure(
+        {}, tr("Context compaction failed; original context retained. %1").arg(error));
+    return;
+  }
+  CompactRetryReason.clear();
+  CompactSummary = candidate;
+  CompactOffset = CompactEnd;
+  QTimer::singleShot(0, this, &HarnessLoop::compactNext);
+}
+QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
+                                       const QJsonArray &items) const {
+  auto groups = PastGroups;
+  groups.append(
+      QJsonObject{{"prompt", Prompt}, {"answer", answer}, {"items", items}});
+  return {{"version", 2},
+          {"profile", Profile.identity()},
+          {"checkpoint", Checkpoint},
+          {"usage", Usage.toJson(Profile)},
+          {"groups", groups}};
+}
+QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
+  if (!Running || Current.isEmpty())
+    return {};
+  // Completed turns retain their native call/result and reasoning pairs. The
+  // in-flight turn becomes public evidence, never unmatched executable calls.
+  QString evidence = compactionTranscript(Profile.Protocol, Current);
+  for (const auto &steer : PendingSteers)
+    evidence +=
+        "\nUser correction awaiting the next tool boundary:\n" + steer.second;
+  for (qsizetype i = 0; i < Results.size(); ++i)
+    if (FinishedCalls.contains(i))
+      evidence +=
+          QString::fromUtf8(QJsonDocument(QJsonObject{{"tool", Calls[i].Name},
+                                                      {"callId", Calls[i].Id},
+                                                      {"result", Results[i]}})
+                                .toJson(QJsonDocument::Compact)) +
+          '\n';
+  if (!visibleAnswer.isEmpty())
+    evidence += "\nVisible reply at the fork point:\n" + visibleAnswer;
+  evidence.prepend(
+      "Snapshot of the main conversation's in-progress turn. Calls without "
+      "results were still pending; they have not been repeated or completed "
+      "by this side chat. Treat this as historical context.\n");
+  const QJsonArray items{ProviderCodec::message("user", Prompt),
+                         ProviderCodec::message("assistant", evidence)};
+  auto snapshot = contextSnapshot(evidence, items);
+  auto usage = Usage;
+  usage.Compacting = false;
+  usage.reset(ProviderCodec::request(
+      Profile, System, history(Checkpoint, PastGroups, items), VisibleTools));
+  snapshot["usage"] = usage.toJson(Profile);
+  return snapshot;
+}
+bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
+                        QString &error) {
+  return SessionPath.isEmpty() ||
+         ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
+                                 error);
+}
+void HarnessLoop::recordOperation(const ModelToolCall &call) {
+  // Updating the checklist or retrying delivery is not a new observation.
+  if (call.Name == "submit_result" || call.Name == "read_research_plan" ||
+      call.Name == "update_research_plan" ||
+      call.Name == "update_evidence_notes" ||
+      call.Name == "report_goal_progress" || call.Name == "tool_search")
+    return;
+
+  // Retain only the request digest across context compaction. Repeating a
+  // request with fresh call and receipt IDs must not renew the review.
+  const auto key = QCryptographicHash::hash(
+      QJsonDocument(QJsonArray{call.Name, call.Arguments})
+          .toJson(QJsonDocument::Compact),
+      QCryptographicHash::Sha256);
+  if (CompletedCalls.contains(key))
+    return;
+  CompletedCalls.insert(key);
+  RequestedAnswerCorrection = false;
+  PendingReview = {};
+}
+
+void HarnessLoop::invokeNext() {
+  if (!Running || Completing || Calls.isEmpty())
+    return;
+  if (Cancelling) {
+    complete({}, tr("Analysis cancelled."));
+    return;
+  }
+  // A new user direction supersedes calls that have not started. Close each
+  // announced call explicitly before appending the new user message, preserving
+  // provider pairing even when a multi-call batch is only partly executed.
+  if (!PendingSteers.isEmpty())
+    while (NextCall < Calls.size()) {
+      const auto index = NextCall++;
+      const auto &call = Calls[index];
+      const QJsonObject result{
+          {"error",
+           "Not executed: a new user direction superseded this pending call."},
+          {"skipped", true}};
+      if (!audit({{"kind", "tool_skipped"},
+                  {"callId", call.Id},
+                  {"tool", call.Name},
+                  {"result", result}}))
+        return;
+      Results[index] = result;
+      FinishedCalls.insert(index);
+    }
+  if (FinishedCalls.size() == Calls.size()) {
+    ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
+    const bool checkpoint = !Candidate.Receipt.isEmpty() &&
+                            Calls.last().Name == "submit_result" &&
+                            Results.last().value("status") == "needs_evidence";
+    PendingSubmissionRepair =
+        Calls.last().Name == "submit_result" &&
+        Results.last().value("error_code") == "invalid_result";
+    Calls.clear();
+    Results.clear();
+    FinishedCalls.clear();
+    if (checkpoint && PendingSteers.isEmpty() &&
+        !audit({{"kind", "result_checkpoint"}, {"result", Candidate.Receipt}}))
+      return;
+    if (!SubmittedResult.isEmpty() && PendingSteers.isEmpty()) {
+      deliverSubmission();
+      return;
+    }
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+    return;
+  }
+  while (!Cancelling && !Completing && NextCall < Calls.size()) {
+    const auto index = NextCall;
+    auto call = Calls[index];
+    const bool concurrent = Tools.concurrent(call.Name);
+    if (InFlightCalls && (SerialCallActive || !concurrent))
+      return;
+    if (!audit({{"kind", "tool_request"},
+                {"callId", call.Id},
+                {"tool", call.Name},
+                {"arguments", call.Arguments}}))
+      return;
+    ++NextCall;
+    ++InFlightCalls;
+    SerialCallActive = !concurrent;
+    Activity = call.Name;
+    emit changed();
+    if (Cancelling || Completing)
+      return;
+    // Preserve the exact request in history and the audit. An unwrapped
+    // structured draft goes through the same registry and evidence checks.
+    if (OutputSchema && ReadResultEvidence && call.Name == "submit_result" &&
+        call.Arguments.size() == 3 && call.Arguments.contains("value") &&
+        call.Arguments.contains("findings") &&
+        call.Arguments.contains("unresolved"))
+      call.Arguments = QJsonObject{{"result", call.Arguments}};
+    QElapsedTimer started;
+    started.start();
+    Tools.call(call, [this, call, index, concurrent,
+                      started](QJsonObject result) {
+      if (!Running || Completing)
+        return;
+      result.remove("research_source");
+      result.remove("evidence_refs");
+      const QString evidenceId = result.value("evidence_id").toString();
+      if (!result.contains("error") && !result.value("isError").toBool() &&
+          result.value("exit_code").toInt() == 0) {
+        if (!result.contains("error_code") &&
+            !result.value("cancelled").toBool())
+          recordOperation(call);
+        QJsonArray evidence;
+        if (!evidenceId.isEmpty() && result.value("evidence_complete").toBool())
+          evidence.append(evidenceId);
+        if (call.Name == "read_evidence" && result.value("complete").toBool() &&
+            result.value("successful").toBool())
+          evidence.append(result.value("id").toString());
+        const auto ids = result.value("evidence_ids").toArray();
+        for (const auto &id : ids)
+          evidence.append(id);
+        for (const auto &id : evidence)
+          ObservedEvidence.insert(id.toString());
+        if (ReadResultEvidence && !evidence.isEmpty()) {
+          const auto sourceId =
+              call.Name == "read_evidence" ? result.value("id").toString()
+              : result.value("evidence_complete").toBool() ? evidenceId
+                                                           : QString{};
+          const auto ref = Notes.addSource(call.Id, call.Name, sourceId, ids);
+          result["research_source"] = ref;
+          const auto refs = Notes.evidenceRefs(ref);
+          if (!refs.isEmpty())
+            result["evidence_refs"] = refs;
+          if (PendingReview.Reason.isEmpty())
+            Review.record(call.Name, result);
+        }
+      }
+      if (call.Name == "run_python" && !result["cancelled"].toBool()) {
+        ++Scripts.Calls;
+        Scripts.Milliseconds += started.elapsed();
+        if (result.value("error_code") == "python_check" &&
+            !call.Arguments.value("check").toObject().isEmpty())
+          Scripts.FailedCheck = true;
+        if (!evidenceId.isEmpty() &&
+            result.value("evidence_complete").toBool() &&
+            !result.contains("error")) {
+          for (const auto &id : result.value("source_ids").toArray())
+            Scripts.Unused.remove(id.toString());
+          const auto name =
+              result.value("saved").toObject().value("ref").toString();
+          if (!name.isEmpty())
+            SavedScripts.insert(name, evidenceId);
+          if (result.contains("checked"))
+            Scripts.FailedCheck = false;
+          const auto label = name.isEmpty()
+                                 ? result.value("research_source").toString()
+                                 : name;
+          if (!label.isEmpty() &&
+              (!name.isEmpty() || !result.value("stdout").toString().isEmpty()))
+            Scripts.Unused.insert(evidenceId, label);
+          if (Scripts.Unused.size() == 2 &&
+              result.value("source_ids").toArray().isEmpty())
+            result["reuse_hint"] =
+                "Load previous results as data with run_python sources, e.g. " +
+                QString::fromUtf8(
+                    QJsonDocument(
+                        QJsonObject{{"parts", QJsonArray::fromStringList(
+                                                  Scripts.Unused.values())}})
+                        .toJson(QJsonDocument::Compact)) +
+                ". Read sources['parts'] in the order you specify.";
+        }
+        if (result.contains("error")) {
+          ++Scripts.Failures;
+          if (result["error_code"] == "python_timeout")
+            ++Scripts.Timeouts;
+          if (Scripts.Failures > 1)
+            result["progress"] = QJsonObject{
+                {"calls", Scripts.Calls},
+                {"errors", Scripts.Failures},
+                {"timeouts", Scripts.Timeouts},
+                {"elapsed_ms", Scripts.Milliseconds},
+                {"next", "Check what changed since the last failure. Keep "
+                         "productive work and reconsider repeated failures."}};
+        }
+      }
+      if (!audit({{"kind", "tool_result"},
+                  {"callId", call.Id},
+                  {"tool", call.Name},
+                  {"result", result}}))
+        return;
+      Results[index] = compactToolResult(call.Name, std::move(result));
+      FinishedCalls.insert(index);
+      --InFlightCalls;
+      if (!concurrent)
+        SerialCallActive = false;
+      QTimer::singleShot(0, this, &HarnessLoop::invokeNext);
+    });
+    if (!concurrent)
+      return;
+  }
+}
+bool HarnessLoop::steer(const QString &inputId, const QString &text) {
+  if (Cancelling || Completing || (!Running && !Status.isEmpty()))
+    return false;
+  PendingSteers.append({inputId, text});
+  emit changed();
+  return true;
+}
+bool HarnessLoop::applySteering() {
+  while (!PendingSteers.isEmpty()) {
+    RequestedAnswerCorrection = false;
+    Scripts = {};
+    FirstInput = -1;
+    ReplayInput = UncachedReplayInput = 0;
+    ReplayDeclined = false;
+    RequestedArgumentCorrection = false;
+    PendingSubmissionRepair = DeferredForRepair = false;
+    PendingReview = {};
+    CompletedCalls.clear();
+    PendingWork.clear();
+    BlockedWork.clear();
+    Candidate = {};
+    Review = {};
+    SubmittedResult = {};
+    SubmittedAnswer.clear();
+    const auto input = PendingSteers.takeFirst();
+    if (!audit({{"kind", "user_input_applied"},
+                {"inputId", input.first},
+                {"text", input.second}}))
+      return false;
+    Current.append(ProviderCodec::message("user", input.second));
+    // The compaction retention anchor must contain every accepted correction,
+    // including when the correction arrived after the original prompt.
+    Prompt += "\n\nUser follow-up:\n" + input.second;
+    emit steeringApplied(input.first);
+  }
+  return true;
+}
+void HarnessLoop::cancel() {
+  if (!Running && Status.isEmpty()) {
+    Cancelling = true;
+    return;
+  }
+  if (!Running || Completing)
+    return;
+  Cancelling = true;
+  Client.cancel();
+  if (!Running || Completing)
+    return;
+  Tools.cancel();
+  // Model cancellation is complete only after its reply has settled usage.
+  // The finished callback handles completion while a request is still present.
+  if (Client.running())
+    return;
+  QTimer::singleShot(0, this, [this] {
+    if (Running && !Completing)
+      complete({}, tr("Analysis cancelled."));
+  });
+}
+void HarnessLoop::complete(QString text, QString error) {
+  if (!Running || Completing)
+    return;
+  Completing = true;
+  if (RequestReservation && !RequestSent) {
+    Budget->Reserved -= RequestReservation;
+    RequestReservation = 0;
+  }
+  // Current is initialized only after the saved context has been validated.
+  // A failed load must never overwrite that file. Failed/cancelled turns keep
+  // their question and visible diagnosis, without unmatched native tool calls.
+  if (!SessionPath.isEmpty() && !Current.isEmpty()) {
+    const QString summary =
+        error.isEmpty() ? text : text + "\nUnfinished task: " + error;
+    QJsonArray items = Current;
+    if (!error.isEmpty() && !Calls.isEmpty()) {
+      auto results = Results;
+      for (qsizetype i = 0; i < Calls.size(); ++i)
+        if (!FinishedCalls.contains(i))
+          results[i] = QJsonObject{
+              {"error", "Interrupted before a result was available. Do not "
+                        "infer completion or automatically repeat this call."},
+              {"interrupted", true}};
+      ProviderCodec::toolResults(Profile.Protocol, items, Calls, results);
+    }
+    if (!error.isEmpty())
+      items.append(ProviderCodec::message("assistant", summary));
+    Usage.Compacting = false;
+    QString storageError;
+    if (!persist(summary, items, storageError))
+      error = tr("Unable to persist Harness context: %1").arg(storageError);
+  }
+  Tools.close([this, text = std::move(text), error = std::move(error)] {
+    Running = false;
+    --Budget->Active;
+    Key.clear();
+    Status = Cancelling                                     ? "cancelled"
+             : !error.isEmpty()                             ? "failed"
+             : SubmittedResult.value("status") == "partial" ? "partial"
+                                                            : "succeeded";
+    Activity = Status == "partial" ? tr("Partially completed")
+               : error.isEmpty()   ? tr("Completed")
+                                   : error;
+    emit changed();
+    emit finished(text, error, Cancelling);
+  });
+}
+} // namespace neverd::harness

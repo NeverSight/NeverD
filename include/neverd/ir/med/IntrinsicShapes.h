@@ -749,6 +749,25 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
   if (static_cast<uint64_t>(Id) != Op.Inputs[0].ConstVal)
     return true;
+  // A CR/DR read may fault, but on the continuing path only its
+  // explicit destination changes. It can be scheduled between the last
+  // argument push and a call. Writes and unknown shapes remain barriers.
+  if (Id == Intrinsic::ReadDr || Id == Intrinsic::ReadCr0 ||
+      Id == Intrinsic::ReadCr2 || Id == Intrinsic::ReadCr3 ||
+      Id == Intrinsic::ReadCr4 || Id == Intrinsic::ReadCr8) {
+    const auto A = Op.Output.TheArch;
+    if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !((A == Arch::X64 && Op.Output.Size == 8) ||
+          (A == Arch::X86 && Op.Output.Size == 4 && Id != Intrinsic::ReadCr8)))
+      return true;
+    if (Id == Intrinsic::ReadDr)
+      return Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+             Op.Inputs[1].Size != 4 ||
+             !x86SystemRegisterName(Id, Op.Inputs[1].ConstVal);
+    return Op.NumInputs != 1;
+  }
   // A resumed BRK keeps the register arguments. Its handler can observe or
   // change memory, so outgoing stack slots still need fresh evidence.
   if (Id == Intrinsic::Brk)

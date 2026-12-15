@@ -10,8 +10,8 @@
 #ifndef NEVERD_GUI_APP_MODELSCANDIALOG_H
 #define NEVERD_GUI_APP_MODELSCANDIALOG_H
 #include "EngineClient.h"
+#include "ReportDialog.h"
 
-#include <QDialog>
 class QLineEdit;
 class QSpinBox;
 class QPushButton;
@@ -21,7 +21,7 @@ class QLabel;
 class QGraphicsView;
 class QTreeWidgetItem;
 namespace neverd::gui {
-class ModelScanDialog final : public QDialog {
+class ModelScanDialog final : public ReportDialog {
   Q_OBJECT
 public:
   ModelScanDialog(const QString &Worker, QWidget *Parent);
@@ -46,6 +46,7 @@ private:
   QLineEdit *Input, *Baseline, *OptionsJSON, *Search, *Scope;
   QSpinBox *ScaleKiB;
   QPushButton *Run, *Cancel, *Previous, *Next, *Save, *Rebuild;
+  QWidget *PageActions;
   QLabel *Status;
   QTreeWidget *Evidence;
   QPlainTextEdit *Detail;

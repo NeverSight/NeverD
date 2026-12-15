@@ -28,6 +28,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -298,7 +299,10 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   // string makes it the address of that string.
   // A direct formatted call may take the exact-operand path without a
   // module ABI scan. Its validated format still names image data.
-  const auto *Logger = CurOp.ExactArguments && !CurOp.SourceCallHint
+  // A format that also consumes stack arguments may not fit the
+  // exact-register path. Its fixed prefix and result are still known.
+  const auto *Logger = !CurOp.SourceCallHint && !CurOp.IntegerCallSignature &&
+                               !CurOp.ScalarCallSignature
                            ? x86LinuxLogger(Image, Target)
                            : nullptr;
   if (Image && (Image->LoadsAtLinkAddress || Logger) && !CurOp.SourceCallHint)
@@ -340,6 +344,11 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           Info->IndirectResultArgument &&
           CallExpr->Operands.size() == Info->Args.size();
     }
+  // A selected direct caller with no setup operands need not have a
+  // module call summary. Preserve the checked declaration in that path.
+  if (Image && !CallExpr->SourceCalleeType && CallExpr->Operands.empty() &&
+      isX86LinuxBoundVoidHelper(*Image, CurOp))
+    CallExpr->SourceCalleeType = NdType::makeFunc(NdType::makeVoid(), {});
   if (Logger && !CallExpr->SourceCalleeType &&
       CallExpr->Operands.size() >= Logger->FixedCount)
     CallExpr->SourceCalleeType =

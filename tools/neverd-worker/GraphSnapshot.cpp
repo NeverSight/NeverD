@@ -190,6 +190,7 @@ struct GraphSnapshot::Impl {
     Rect box;
   };
   std::string address, revision;
+  Json controlFlow;
   std::vector<Node> nodes;
   std::vector<Edge> edges;
   std::size_t totalEdges = 0, unresolvedEdges = 0;
@@ -274,6 +275,8 @@ GraphSnapshot::GraphSnapshot(Json graph, std::string address,
       !graph["nodes"].is_array() || !graph.contains("edges") ||
       !graph["edges"].is_array())
     throw Error("invalid_graph", "Engine graph is missing node or edge arrays");
+  if (auto it = graph.find("control_flow"); it != graph.end())
+    out.controlFlow = *it;
   // The adapter already bounds the encoded graph. This snapshot and its AABB
   // indexes retain O(nodes + edges) objects; layout bounds optional dummy
   // vertices separately. A viewport's page limit does not limit the function.
@@ -360,18 +363,21 @@ GraphSnapshot::~GraphSnapshot() = default;
 const std::string &GraphSnapshot::address() const { return impl_->address; }
 Json GraphSnapshot::summary() const {
   const auto &g = *impl_;
-  return {{"address", g.address},
-          {"layout_revision", g.revision},
-          {"bounds", g.bounds.json()},
-          {"node_count", g.nodes.size()},
-          {"edge_count", g.totalEdges},
-          {"resolved_edge_count", g.edges.size()},
-          {"unresolved_edge_count", g.unresolvedEdges},
-          {"node_limit", NodePage},
-          {"edge_limit", EdgePage},
-          {"layout", "layered-v2"},
-          {"complete", true},
-          {"snapshot_complete", true}};
+  Json result{{"address", g.address},
+              {"layout_revision", g.revision},
+              {"bounds", g.bounds.json()},
+              {"node_count", g.nodes.size()},
+              {"edge_count", g.totalEdges},
+              {"resolved_edge_count", g.edges.size()},
+              {"unresolved_edge_count", g.unresolvedEdges},
+              {"node_limit", NodePage},
+              {"edge_limit", EdgePage},
+              {"layout", "layered-v2"},
+              {"complete", true},
+              {"snapshot_complete", true}};
+  if (!g.controlFlow.is_null())
+    result["control_flow"] = g.controlFlow;
+  return result;
 }
 Json GraphSnapshot::locate(const std::string &address) const {
   for (const auto &node : impl_->nodes) {

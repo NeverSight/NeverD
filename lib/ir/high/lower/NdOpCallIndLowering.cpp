@@ -158,7 +158,11 @@ static bool tryResolveConstTarget(const MedOp &CurOp,
   const va_t Addr = CurOp.Inputs[0].ConstVal;
   if (Image) {
     const Segment *Seg = Image->getSegmentFor(Addr);
-    if (Seg && !Seg->isExecutable()) {
+    // A proved data cell can share an executable segment with code.
+    // Its symbol names storage, not the function currently stored there.
+    if (Seg &&
+        (!Seg->isExecutable() || CurOp.Inputs[0].Provenance ==
+                                     ConstantAddressProvenance::DataAddress)) {
       if (!tryResolveLoadedSlot(Addr, FuncNames, Image, Out))
         Out.ThroughSlot = true;
       return true;

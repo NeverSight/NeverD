@@ -7,6 +7,7 @@ add_neverd_component_library(NeverDIRMed
   X86/X86CpuidSubleaf.cpp
   X86/X64GuestEntry.cpp
   X86/X86LinuxCall.cpp
+  X86/X86ReturnSlot.cpp
   X86/PortableX87Function.cpp
   X86/PortableX87Validation.cpp
   MedLibraryRecognition.cpp
@@ -117,6 +118,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedStackGuard.cpp
   pass/MedCFGSimplify.cpp
   pass/MedConstantPropagation.cpp
+  pass/MedConstantDivision.cpp
   pass/MedGoResults.cpp
   pass/MedImmutableTableScans.cpp
   pass/MedDCE.cpp

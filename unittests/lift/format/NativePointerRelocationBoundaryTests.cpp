@@ -2406,6 +2406,48 @@ TEST_F(NativePointerRelocationBoundary,
 }
 
 TEST_F(NativePointerRelocationBoundary,
+       ACoalescedUnwindRowLeavesNeighbourFunctionsOutsideTheDispatcher) {
+  // The linker writes one compact unwind row for the three leaves, the
+  // dispatcher and main, whose recipes are equal.  The dispatcher's `br`
+  // through a table of the leaves' addresses is a tail call: the linker's
+  // function starts make them functions of their own, not labels of the
+  // dispatcher's that the shared row would otherwise put in its code.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target Mach-O fixtures require Clang's GNU-style "
+                    "driver";
+
+  const fs::path Path = fixture("test_coalesced_tail_table_a64_macho");
+#if !defined(__APPLE__)
+  if (!fs::exists(Path))
+    GTEST_SKIP() << "AArch64 Mach-O fixture requires an Apple toolchain or LLD";
+#endif
+  ASSERT_TRUE(fs::exists(Path));
+
+  const RunResult Decompiled = decompileToHighC(Path);
+  ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+  std::ifstream Input(tmpFile("decompiled_high.c"));
+  const std::string Source((std::istreambuf_iterator<char>(Input)), {});
+  ASSERT_FALSE(Source.empty());
+  EXPECT_EQ(Source.find("indirect targets not proved"), std::string::npos)
+      << Source;
+  // The definition, past the prototype: the line that opens its body.
+  size_t Dispatch = Source.find(" dispatch(");
+  for (; Dispatch != std::string::npos;
+       Dispatch = Source.find(" dispatch(", Dispatch + 1)) {
+    const size_t Line = Source.find('\n', Dispatch);
+    if (Line != std::string::npos && Line >= 2 &&
+        Source.compare(Line - 2, 2, " {") == 0)
+      break;
+  }
+  ASSERT_NE(Dispatch, std::string::npos) << Source;
+  const size_t End = Source.find("\n}", Dispatch);
+  ASSERT_NE(End, std::string::npos);
+  const std::string Body = Source.substr(Dispatch, End - Dispatch);
+  EXPECT_NE(Body.find("return"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+}
+
+TEST_F(NativePointerRelocationBoundary,
        ScalarSelectIndexCycleRemainsNumericTableOffset) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "cross-target Mach-O fixtures require Clang's GNU-style "

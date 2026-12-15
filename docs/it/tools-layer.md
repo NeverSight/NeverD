@@ -6,10 +6,10 @@
 
 > Questa pagina riassume la [guida in inglese](../tools-layer.md). Conserva l’architettura, le regole di registrazione e di chiamata, il registro delle operazioni, il protocollo senza interfaccia e i comandi di verifica; la semantica dettagliata di continuazioni, annullamento e arresto resta nella guida in inglese.
 
-`neverd_tools` è una libreria C++20 posta sopra NPH. Individua gli strumenti, congela un passo del consumatore, invoca registrazioni di azioni esatte, conserva i registri delle operazioni e instrada le chiamate successive esplicite. Non dipende da Qt, da un Agent, da un client di modelli né dal motore di analisi, e il suo consumatore eseguibile è `neverd-plugin-host tools`.
+`neverd_tools` è una libreria C++20 posta sopra NPH. Individua gli strumenti, congela un passo del consumatore, invoca registrazioni di azioni esatte, conserva i registri delle operazioni e instrada le chiamate successive esplicite. Non dipende da Qt, da un Agent, da un client di modelli né dal motore di analisi, e i comandi `neverd-plugin-host tools` e `neverd-harness` usano il registro.
 
 ```text
-headless JSON-lines caller / future GUI, Agent or MCP consumer
+headless JSON-lines caller / NeverD Harness
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations

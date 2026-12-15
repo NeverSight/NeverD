@@ -124,6 +124,7 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QThread>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -4033,16 +4034,17 @@ private slots:
     QVERIFY(footer && scan && scan->isDefault());
     auto *close = footer->button(QDialogButtonBox::Close);
     QVERIFY(close && !close->isFlat());
-    int actions = 0;
-    for (auto *button : footer->buttons()) {
-      if (footer->buttonRole(button) != QDialogButtonBox::ActionRole)
-        continue;
-      auto *command = qobject_cast<QPushButton *>(button);
+    auto *previous = dialog.findChild<QPushButton *>("modelPrevious");
+    auto *next = dialog.findChild<QPushButton *>("modelNext");
+    auto *save = dialog.findChild<QPushButton *>("modelExportReport");
+    for (auto *command : {previous, next, save}) {
       QVERIFY(command && command->isFlat());
       QVERIFY(!command->icon().isNull() && !command->text().isEmpty());
-      ++actions;
+      QVERIFY(!command->autoDefault() && !command->isDefault());
     }
-    QCOMPARE(actions, 3);
+    QCOMPARE(previous->parentWidget(), next->parentWidget());
+    QVERIFY(previous->parentWidget() != footer);
+    QCOMPARE(footer->buttonRole(save), QDialogButtonBox::ActionRole);
   }
 
   void commandButtonsExposeTheirKeys_data() {
@@ -15861,6 +15863,15 @@ private slots:
           auto larger = font;
           larger.setPointSize(size);
           picker->setCurrentFont(larger);
+          auto *buttons = picker->findChild<QDialogButtonBox *>();
+          QVERIFY(buttons && buttons->button(QDialogButtonBox::RestoreDefaults));
+          buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+          QVERIFY(picker->isVisible());
+          const auto defaults = Theme::defaultCodeFont();
+          QCOMPARE(picker->currentFont().family(), defaults.family());
+          QCOMPARE(picker->currentFont().pointSize(),
+                   QFontInfo(defaults).pointSize());
+          picker->setCurrentFont(larger);
         } else {
           auto *options = dialog->findChild<QComboBox *>("appearanceTheme");
           QVERIFY(options);
@@ -22252,6 +22263,35 @@ private slots:
                 .value(QLatin1String(ProjectDatabase::BookmarksSuffix))
                 .isEmpty());
     QCOMPARE(changed.size(), 0);
+  }
+
+  void nativeProjectWatchStartsOnTheIoThread() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    // A native watcher created here would register its Windows event filter
+    // with the GUI dispatcher, which remains alive after the session closes.
+    auto instance = std::make_unique<ProjectFileWatcher>();
+    QVERIFY(!instance->findChild<QFileSystemWatcher *>());
+    instance->clear();
+    QVERIFY(!instance->findChild<QFileSystemWatcher *>());
+    QThread worker;
+    QPointer<ProjectFileWatcher> watcher = instance.release();
+    watcher->moveToThread(&worker);
+    connect(&worker, &QThread::finished, watcher, &QObject::deleteLater);
+    worker.start();
+    bool installed = false;
+    QMetaObject::invokeMethod(
+        watcher,
+        [&] {
+          watcher->read(dir.filePath("sample.bin"), 1);
+          auto *native = watcher->findChild<QFileSystemWatcher *>();
+          installed = native && native->thread() == &worker;
+        },
+        Qt::BlockingQueuedConnection);
+    worker.quit();
+    worker.wait();
+    QVERIFY(installed);
+    QVERIFY(watcher.isNull());
   }
 
   void closingASessionDoesNotJoinBlockedProjectIo() {

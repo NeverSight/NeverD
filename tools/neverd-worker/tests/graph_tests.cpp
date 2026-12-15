@@ -50,13 +50,19 @@ int main() {
     const auto begin = std::chrono::steady_clock::now();
     constexpr std::size_t Count = 100003;
     auto input = graph(Count);
+    input["control_flow"] = {{"status", "partial"},
+                             {"unresolved_terminator_count", 2}};
     GraphSnapshot snapshot(input, "0xffff000000000000", "revision-1");
     const auto summary = snapshot.summary();
     check(summary.at("node_count") == Count, "Large graph missing nodes");
     check(summary.at("unresolved_edge_count") == 1,
           "Unresolved edge not reported");
+    check(summary.at("control_flow") == input.at("control_flow"),
+          "LowIR coverage must survive graph layout");
     auto p = viewport(summary);
     auto page = snapshot.viewport(p);
+    check(page.at("control_flow") == input.at("control_flow"),
+          "LowIR coverage must survive viewport pagination");
     check(page.at("nodes").size() == 256 && page.at("edges").size() == 512,
           "Viewport page budget not enforced");
     check(!page.at("complete") && page.at("snapshot_complete"),

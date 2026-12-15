@@ -14,6 +14,7 @@
 #include "neverd/loader/FunctionNames.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/types/MicrosoftDecoration.h"
 #include "neverd/types/TypeParse.h"
 #include "neverd/types/TypeRender.h"
 
@@ -1446,7 +1447,13 @@ std::optional<FunctionSym> LocalTypesDebugContext::prototypeSignature(
 std::optional<FunctionSym>
 LocalTypesDebugContext::resolvePrototypeABI(llvm::StringRef Name) const {
   std::lock_guard<std::mutex> Guard(Mutex);
-  if (auto Known = Signatures.find(Name); Known != Signatures.end())
+  // A Microsoft C++ name's own prototype declares its routine, which call
+  // binding does not read: what a declaration resolved before (it caches
+  // that prototype here too) must not change how a later run binds a call.
+  if (auto Known = Signatures.find(Name);
+      Known != Signatures.end() &&
+      !(Known->second &&
+        Known->second->PrototypeLibrary == DecoratedNamePrototypeLibrary))
     return Known->second;
   if (auto Known = ABISignatures.find(Name); Known != ABISignatures.end())
     return Known->second;
@@ -1467,8 +1474,17 @@ LocalTypesDebugContext::resolvePrototype(llvm::StringRef Name) const {
     return Known->second;
   std::optional<FunctionSym> &Signature = Signatures[Name];
   const auto Function = Types->prototypes().find(Name);
-  if (Function == Types->prototypes().end() || !Function->second)
+  if (Function == Types->prototypes().end() || !Function->second) {
+    // A Microsoft C++ name no library declares states its type itself, in
+    // the target's exact widths: no other host's header spells it.
+    const unsigned PointerBytes =
+        Types->dataModel() == types::DataModel::ILP32 ? 4 : 8;
+    if (const std::optional<types::FunctionDef> Decorated =
+            types::microsoftDecoratedFunction(Name, PointerBytes))
+      if ((Signature = signatureOf(*Types, *Decorated, Name)))
+        Signature->PrototypeLibrary = DecoratedNamePrototypeLibrary.str();
     return Signature;
+  }
   if (auto Known = ABISignatures.find(Name); Known != ABISignatures.end()) {
     Signature = std::move(Known->second);
     ABISignatures.erase(Known);

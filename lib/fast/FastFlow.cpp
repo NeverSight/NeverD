@@ -1110,6 +1110,10 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
           !Values.isStack(S.A))
         continue;
       const int64_t At = Values.stackOffset(S.A);
+      // Writing the incoming frame can change the destination of an
+      // unproved transfer. Keep the store even when no local load follows.
+      if (Body.keepsIncomingStore(At))
+        continue;
       // The address a call of the next instruction pushes for the code
       // there to take: the text has the address where that code uses it.
       if (S.PushesNextAddress)

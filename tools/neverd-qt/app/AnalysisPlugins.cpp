@@ -13,6 +13,7 @@
 
 #include "../ResourceLimits.h"
 #include "ActionRegistry.h"
+#include "FilePathEdit.h"
 #include "FlowLayout.h"
 #include "GuiPluginUiHost.h"
 #include "Icons.h"
@@ -21,6 +22,7 @@
 #include "Session.h"
 #include "ShrinkableRow.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -57,6 +59,7 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -121,7 +124,7 @@ protected:
 
 AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
                                  QWidget *parent,
-                                 const QString &bundledAgentManifest,
+                                 const QString &bundledHarnessManifest,
                                  GuiPluginUiHost *nativeUi)
     : QWidget(parent), session_(session), actions_(actions),
       services_(session.pluginServices()), jobs_(services_.jobs()),
@@ -292,7 +295,7 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   timer->setInterval(kRefreshIntervalMs);
   connect(timer, &QTimer::timeout, this, &AnalysisPlugins::refreshJobs);
   timer->start();
-  services_.restorePlugins(bundledAgentManifest);
+  services_.restorePlugins(bundledHarnessManifest);
   rebuildActions();
   refreshContext();
   refreshJobs();
@@ -540,28 +543,26 @@ void AnalysisPlugins::configureMenus() {
             : 0);
     placement->setAccessibleName(action->text() + tr(" position"));
     table->setCellWidget(index, 2, placement);
-    auto *imageCell = new QWidget(table);
-    auto *imageLayout = new QHBoxLayout(imageCell);
-    imageLayout->setContentsMargins(0, 0, 0, 0);
     const auto defaultIcon = action->property("pluginDefaultIcon").toString();
-    auto *image = new QLineEdit(
-        settings.value(prefix + QStringLiteral("icon"), defaultIcon).toString(),
-        imageCell);
+    const auto prompt = tr("Choose command icon");
+    auto *image = new FilePathEdit(tr("Browse…"), prompt, table);
+    image->setText(settings.value(prefix + QStringLiteral("icon"), defaultIcon)
+                       .toString());
     image->setObjectName(QStringLiteral("pluginMenuIcon.") + plugin +
                          QLatin1Char(':') + id);
     image->setMaxLength(kMaxPathCharacters);
     image->setAccessibleName(action->text() + tr(" icon"));
-    auto *browse = new QPushButton(tr("Browse…"), imageCell);
-    connect(browse, &QPushButton::clicked, &dialog, [&dialog, image] {
-      const auto path =
-          QFileDialog::getOpenFileName(&dialog, tr("Choose command icon"), {},
-                                       tr("Icons (*.png *.ico *.svg)"));
-      if (!path.isEmpty())
-        image->setText(path);
-    });
-    imageLayout->addWidget(image, 1);
-    imageLayout->addWidget(browse);
-    table->setCellWidget(index, 3, imageCell);
+    image->Browse->setAccessibleName(prompt + QStringLiteral(": ") +
+                                     action->property("pluginName").toString() +
+                                     QStringLiteral(" / ") + action->text());
+    connect(image->Browse, &QToolButton::clicked, &dialog,
+            [&dialog, image, prompt] {
+              const auto path = QFileDialog::getOpenFileName(
+                  &dialog, prompt, {}, tr("Icons (*.png *.ico *.svg)"));
+              if (!path.isEmpty())
+                image->setText(path);
+            });
+    table->setCellWidget(index, 3, image);
     rows.append({prefix, action->property("pluginManifest").toString(),
                  defaultIcon, placement, image});
   }
@@ -578,14 +579,15 @@ void AnalysisPlugins::configureMenus() {
                            &dialog);
   layout->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  connect(buttons->button(QDialogButtonBox::RestoreDefaults),
-          &QPushButton::clicked, &dialog, [&rows, error] {
-            for (const auto &row : rows) {
-              row.placement->setCurrentIndex(0);
-              row.image->setText(row.defaultIcon);
-            }
-            error->clear();
-          });
+  auto *restore = buttons->button(QDialogButtonBox::RestoreDefaults);
+  styleCommandButton(*restore, QStringLiteral("undo"));
+  connect(restore, &QPushButton::clicked, &dialog, [&rows, error] {
+    for (const auto &row : rows) {
+      row.placement->setCurrentIndex(0);
+      row.image->setText(row.defaultIcon);
+    }
+    error->clear();
+  });
   connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
     for (const auto &row : rows)
       if (row.image->text() != row.defaultIcon &&

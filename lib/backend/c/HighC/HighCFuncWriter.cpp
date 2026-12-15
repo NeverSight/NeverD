@@ -34,6 +34,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ReturnProtectionC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVEVectorState.h"
+#include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -309,6 +310,37 @@ unsigned countedBits(const HighExpr &Operand) {
   default:
     return 0;
   }
+}
+
+std::string
+HighCWriter::conventionPrefix(const HighFunc &Func,
+                              const std::optional<FunctionSym> &DebugFn) const {
+  if (Func.SourceTypeHint)
+    return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
+  if (Opts.TheArch == Arch::X64 && DebugFn) {
+    // A Win64 member, an indirect result or a stated fastcall callee takes
+    // the Microsoft convention. On System V (ELF and Mach-O) nothing differs
+    // from the platform's one, which no attribute names.
+    const bool Win64 =
+        Opts.Format != BinaryFormat::ELF && Opts.Format != BinaryFormat::MachO;
+    const bool Member =
+        Win64 && !DebugFn->Params.empty() && DebugFn->Params[0].first == "this";
+    const bool Sret =
+        isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
+    DebugCallConv CC = DebugFn->CallConv;
+    if (CC == DebugCallConv::Thiscall)
+      CC = DebugCallConv::Fastcall;
+    if (!Win64 && CC == DebugCallConv::Fastcall)
+      CC = DebugCallConv::Unknown;
+    if (Member || Sret || CC == DebugCallConv::Fastcall)
+      return "__fastcall ";
+    if (CC != DebugCallConv::Cdecl && CC != DebugCallConv::Unknown)
+      return debugCallConvAttribute(CC).str();
+    return std::string();
+  }
+  if (DebugFn && DebugFn->CallConv != DebugCallConv::Unknown)
+    return debugCallConvAttribute(DebugFn->CallConv).str();
+  return std::string();
 }
 
 std::optional<FunctionSym>
@@ -3102,6 +3134,16 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
 
 void HighCWriter::noteDebugExtern(const std::string &Name,
                                   const FunctionSym &FS, const HighExpr &Call) {
+  // A call binds a routine known by its Microsoft C++ decorated name with
+  // the arguments it finds, not with the prototype the name states, which
+  // call binding does not read: a call of another number of them keeps the
+  // routine declared without that prototype, as an import thunk's
+  // forwarding call is.
+  if (FS.PrototypeLibrary == DecoratedNamePrototypeLibrary &&
+      Call.Operands.size() != FS.Params.size()) {
+    ConflictingDebugExternSigs.insert(Name);
+    return;
+  }
   // A prototype in signature order would not take a call's arguments, which
   // come in the convention's order; the callee is declared without it.
   if (!positionalDebugSignature(FS, &Call)) {
@@ -6660,7 +6702,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // An indirect callee loaded through such an address reads the frame too.
     Expr.forEachChildExpr([&](const ExprPtr &Child) { Self(Self, *Child); });
   };
+  FinallyTransfers.clear();
+  bool HasX87Wait = false;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+    if (Stmt.Kind == StmtKind::SEHTry && Opts.Format == BinaryFormat::COFF)
+      planFinallyTransfer(Stmt);
+    if (Stmt.CallExpr && Stmt.CallExpr->IntrinsicId == Intrinsic::X87Wait)
+      HasX87Wait = true;
     if (Stmt.Dst)
       CheckDynamicFrameIndex(CheckDynamicFrameIndex, *Stmt.Dst);
     if (Stmt.StoreAddr)
@@ -7043,7 +7091,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   }
 
   writeExceptionAnnotation(Func);
-  if (Opts.EmitComments && DebugFn && !DebugFn->PrototypeLibrary.empty()) {
+  if (Opts.EmitComments && DebugFn && !DebugFn->PrototypeLibrary.empty() &&
+      !DebugFn->PrototypeDeclaration.empty()) {
     // The prototype the signature comes from, as its library declares it.
     std::string Declaration = DebugFn->PrototypeDeclaration;
     for (size_t At = Declaration.find("*/"); At != std::string::npos;
@@ -7067,6 +7116,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     return;
   }
   if (EmitFunctionWrapper) {
+    // With an aligned Win32 registration frame, Clang can allocate the frame
+    // base to a register reserved by inline assembly. Keep FWAIT in its real
+    // protected instruction range rather than moving it to a helper.
+    if (Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty())
+      OS << "#if defined(__clang__) && "
+            "defined(_MSC_VER)\n__attribute__((optnone))\n#endif\n";
     if (isLocalWin64Definition(Func.Entry))
       OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64
@@ -7111,30 +7166,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn)
       OS << "_Noreturn ";
-    if (Func.SourceTypeHint)
-      OS << sourceConventionAttribute(Func.SourceTypeHint->Convention);
-    else if (Opts.TheArch == Arch::X64 && DebugFn) {
-      // A Win64 member, an indirect result or a stated fastcall callee
-      // takes the Microsoft convention. On System V (ELF and Mach-O)
-      // nothing differs from the platform's one, which no attribute names.
-      const bool Win64 = Opts.Format != BinaryFormat::ELF &&
-                         Opts.Format != BinaryFormat::MachO;
-      const bool Member = Win64 && !DebugFn->Params.empty() &&
-                          DebugFn->Params[0].first == "this";
-      const bool Sret =
-          isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
-      DebugCallConv CC = DebugFn->CallConv;
-      if (CC == DebugCallConv::Thiscall)
-        CC = DebugCallConv::Fastcall;
-      if (!Win64 && CC == DebugCallConv::Fastcall)
-        CC = DebugCallConv::Unknown;
-      if (Member || Sret || CC == DebugCallConv::Fastcall)
-        OS << "__fastcall ";
-      else if (CC != DebugCallConv::Cdecl && CC != DebugCallConv::Unknown)
-        OS << debugCallConvAttribute(CC);
-    } else if (DebugFn && DebugFn->CallConv != DebugCallConv::Unknown) {
-      OS << debugCallConvAttribute(DebugFn->CallConv);
-    }
+    OS << conventionPrefix(Func, DebugFn);
     CProjectionIdentifierAllocator ParameterIdentifiers;
     std::string Declarator = FName + "(";
     const std::vector<size_t> ParamIndices = emittedParamIndices(Func);

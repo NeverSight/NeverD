@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | 용도 | 명령줄 | Qt 애플리케이션 |
 | --- | --- | --- |
 | 바이너리 분석 | `neverd` | `neverd-qt` |
-| Agent 프로젝트 작업 | `neverd-agent` | `neverd-agent-qt` |
+| Harness 프로젝트 작업 | `neverd-harness` | `neverd-harness-qt` |
 
-Windows에서는 각 이름에 `.exe`가 붙습니다. macOS에서는 빌드 디렉터리의 `bin/neverd-qt.app` 또는 `bin/neverd-agent-qt.app`을 엽니다. 패키징된 `NeverD.app`과 `NeverD Agent.app`은 워커를 번들 안에 담고 CLI 명령 두 개는 `bin/`에 둡니다. Windows용으로는 ZIP, Linux용으로는 tar.xz 아카이브를 제공하며, Debian과 Ubuntu용 선택 사항인 `.deb`, Arch Linux용 네이티브 `.pkg.tar.zst`도 있습니다. Linux에서는 `build-gui/bin/neverd-qt FILE`을 실행하거나 설치된 데스크톱 항목을 사용합니다.
+Windows에서는 각 이름에 `.exe`가 붙습니다. macOS에서는 빌드 디렉터리의 `bin/neverd-qt.app` 또는 `bin/neverd-harness-qt.app`을 엽니다. 패키징된 `NeverD.app`과 `NeverD Harness.app`은 워커를 번들 안에 담고 CLI 명령 두 개는 `bin/`에 둡니다. Windows용으로는 ZIP, Linux용으로는 tar.xz 아카이브를 제공하며, Debian과 Ubuntu용 선택 사항인 `.deb`, Arch Linux용 네이티브 `.pkg.tar.zst`도 있습니다. Linux에서는 `build-gui/bin/neverd-qt FILE`을 실행하거나 설치된 데스크톱 항목을 사용합니다.
 
 빌드에는 C++20, CMake 3.24 이상, Qt 6.12 이상(Core, Gui, Widgets, Network, Svg, SQLite 드라이버가 포함된 Sql, Concurrent, LinguistTools, 그리고 GuiPrivate와 WidgetsPrivate 헤더)이 필요하고, 테스트와 MCP 어댑터에는 Python 3.10 이상도 필요합니다. 처음 구성할 때 고정된 SHA-256 다이제스트에 맞춰 nlohmann/json 3.11.3과 KDDockWidgets 2.4.1을 내려받습니다. 데스크톱 CI는 Qt 6.12.0으로 고정되어 있습니다. 필요한 보안 패치는 [패키징 가이드](../../tools/neverd-qt/PACKAGING.md#qt-baseline)를 참고하고, 배포물에는 비공개 헤더를 컴파일할 때 쓴 바로 그 Qt 빌드를 포함하세요. Windows에서는 `NEVERD_ENGINE_LIBRARY`를 런타임 DLL로, `NEVERD_ENGINE_IMPLIB`를 그 임포트 `.lib`로 설정합니다. 워커만 Qt 없이 빌드할 수도 있으며, `NEVERD_BUILD_WORKER=ON`을 쓰거나 `tools/neverd-worker`를 단독으로 구성합니다.
 
@@ -44,6 +44,8 @@ Windows에서는 각 이름에 `.exe`가 붙습니다. macOS에서는 빌드 디
 **옵션 → 일반**의 **파일을 열 때 기본 제공 시그니처 자동 적용**은 기본적으로 꺼져 있습니다. 켜면 실행 파일 옆의 `signature/` 폴더에서만 찾습니다. 로드에 실패해도 파일이 열리며 수동 로드도 계속 사용할 수 있습니다.
 
 끝부분의 TLS 또는 인증서 데이터가 없는 PE 캡처는 사용할 수 없는 메타데이터를 보고한 채 로드되고, 사용할 수 없는 진입점이나 임포트 메타데이터는 **출력**에 보고되며, 알 수 없는 진입점은 프로그램의 OEP를 재구성하지 않고 매핑된 코드 영역에서 탐색용으로 열립니다. 로컬 경로는 모든 플랫폼에서 UTF-8을 사용하므로 한글 이름, 공백, 그 밖의 유니코드 문자도 Windows 코드 페이지를 바꾸지 않고 쓸 수 있습니다. 메뉴와 목록은 플랫폼 기본 크기의 번들 Noto 글꼴 계열을, 코드 보기는 번들 JetBrains Mono NL을 쓰며, Ctrl과 휠(macOS에서는 Command)로 코드 글꼴을 바꾸고 **글꼴 크기 초기화**로 플랫폼 기본값을 복원합니다.
+
+Windows에서는 최소 13 논리 픽셀로 표시하며 인터페이스의 라틴 문자는 Noto Sans SemiBold, 코드는 JetBrains Mono NL Bold를 사용합니다. `neverd-qt --default-code-font`로 실행하면 저장된 설정을 바꾸지 않고 이번 세션에서만 기본 코드 글꼴을 사용합니다.
 
 코드 보기에서 함수 이름을 더블 클릭하면 같은 창에서 그 함수로 이동합니다. 뒤로와 앞으로는 항상 활성 코드 창 안에서 동작하며 떠났던 위치로 돌아갑니다. 점프할 때마다 기록에 이동 지점이 하나 추가되고 점프 뒤의 클릭이나 키 입력은 추가하지 않으며, 도구 모음 버튼 옆의 화살표는 이동할 수 있는 지점을 나열합니다. goto 레이블을 더블 클릭하면 그 레이블이 가리키는 블록으로 이동하고, 뒤로를 누르면 goto로 돌아갑니다.
 

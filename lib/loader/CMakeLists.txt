@@ -119,6 +119,7 @@ add_neverd_component_library(NeverDLoader
   ELF/ARMEHABIUnwind.cpp
   ELF/ELFDynamicSections.cpp
   ELF/ELFLoader.cpp
+  ELF/ELFARMProfile.cpp
   ELF/ELFIntegerProfile.cpp
   ELF/ELFRISCVLinkage.cpp
   ELF/ELFPPC64Descriptors.cpp
@@ -138,6 +139,7 @@ add_neverd_component_library(NeverDLoader
   ELF/ELFProgramLinking.cpp
   ELF/SBFELFLoader.cpp
   EVM/EVMLoader.cpp
+  Raw/CortexM.cpp
   Raw/ISAIdentify.cpp
   Raw/RawFingerprints.cpp
   Raw/RawLoader.cpp

@@ -19,9 +19,11 @@
 #include "neverd/ir/high/HighIntegerProjection.h"
 
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -1247,6 +1249,20 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
                ")" + exprStr(*Op, 99);
       if (Op->Kind == ExprKind::Const && Op->ConstVal == 0)
         return std::string("0");
+      // A signed division's literal reads as the number its word holds, as
+      // source spells it: `x / -7`, not a cast of 0xFFFFFFF9.
+      if ((E.Op == NdOp::INT_SDIV || E.Op == NdOp::INT_SREM) &&
+          Op->Kind == ExprKind::Const && Op->Operands.empty() &&
+          Op->ConstProvenance == ConstantAddressProvenance::Scalar && CmpSize &&
+          CmpSize <= 8) {
+        const int64_t Value =
+            CmpSize == 8 ? static_cast<int64_t>(Op->ConstVal)
+                         : llvm::SignExtend64(Op->ConstVal, 8u * CmpSize);
+        if (Value > std::numeric_limits<int32_t>::min() &&
+            Value <= std::numeric_limits<int32_t>::max())
+          return constStr(static_cast<uint64_t>(Value),
+                          NdType::makeInt(CmpSize, true));
+      }
       // A constant of the narrow width an equality compares in reads as the
       // int it is promoted to.
       if (Op->Kind == ExprKind::Const &&

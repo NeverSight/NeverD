@@ -72,11 +72,17 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
                      AuthoritativeCurrentFuncRange->second};
       if (!FrameProofAdmitted)
         RestoredFrames.emplace();
-      else if (CurrentImg->Arch == Arch::AArch64)
+      else if (CurrentImg->Arch == Arch::AArch64) {
+        ExceptionAddressRange Delimited;
+        if (KnownFuncEntries) {
+          const auto Next = KnownFuncEntries->upper_bound(Func.Entry);
+          Delimited = {Func.Entry,
+                       Next != KnownFuncEntries->end() ? *Next : InvalidVA};
+        }
         RestoredFrames = restoredAArch64IndirectTailFrames(
             Func, CurrentImg->abiFormat(), OwnedCode,
-            limits::kMaxIndirectTailFrameWork, CurrentImg);
-      else
+            limits::kMaxIndirectTailFrameWork, CurrentImg, Delimited);
+      } else
         RestoredFrames = restoredX64IndirectTailFrames(
             Func, *CurrentImg, OwnedCode, limits::kMaxIndirectTailFrameWork);
     }

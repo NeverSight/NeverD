@@ -378,7 +378,7 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
   }
   confirmOmittedStructReturns(Img, Result, Omitted, {});
   if (!Omitted.empty())
-    materializeX64RecordCallSites(Result, TRI, Omitted);
+    materializeX64RecordCallSites(Img, Result, Omitted);
   if (Read.empty())
     return;
   // The routines whose calls give \p MF's returns their RDX: the calls the

@@ -157,58 +157,65 @@ class WorkbenchInputTests(unittest.TestCase):
                 self.assertEqual(PACKAGE.workbench_input(build), executable)
 
 
-class AgentBundleInputsTests(unittest.TestCase):
-    def test_build_option_selects_the_bundled_agent(self):
+class HarnessBundleInputsTests(unittest.TestCase):
+    def test_build_option_selects_the_bundled_harness(self):
         with tempfile.TemporaryDirectory() as root:
             build = Path(root) / "build"
             bundle = Path(root) / "NeverD.app"
             cache = build / "CMakeCache.txt"
-            manifest = build / "agent-ui/plugin.json"
+            manifest = build / "harness-ui/plugin.json"
             manifest.parent.mkdir(parents=True)
             manifest.write_text(json.dumps({"components": [
-                {"entry": {"library": "libneverd-agent-ui.so"}}
+                {"entry": {"library": "libneverd-harness-ui.so"}}
             ]}), encoding="utf-8")
-            cache.write_text("NEVERD_BUILD_AGENT:BOOL=OFF\n", encoding="utf-8")
-            self.assertEqual(PACKAGE.agent_inputs(build, bundle), [])
-            cache.write_text("NEVERD_BUILD_AGENT:STRING=AUTO\nNEVERD_AGENT_ENABLED:INTERNAL=OFF\n",
+            cache.write_text("NEVERD_BUILD_HARNESS:BOOL=OFF\n", encoding="utf-8")
+            self.assertEqual(PACKAGE.harness_inputs(build, bundle), [])
+            cache.write_text("NEVERD_BUILD_HARNESS:STRING=AUTO\nNEVERD_HARNESS_ENABLED:INTERNAL=OFF\n",
                              encoding="utf-8")
-            self.assertEqual(PACKAGE.agent_inputs(build, bundle), [])
-            cache.write_text("NEVERD_BUILD_AGENT:STRING=AUTO\nNEVERD_AGENT_ENABLED:INTERNAL=ON\n",
+            self.assertEqual(PACKAGE.harness_inputs(build, bundle), [])
+            cache.write_text("NEVERD_BUILD_HARNESS:STRING=AUTO\nNEVERD_HARNESS_ENABLED:INTERNAL=ON\n",
                              encoding="utf-8")
-            self.assertEqual(len(PACKAGE.agent_inputs(build, bundle)), 3)
-            cache.write_text("NEVERD_BUILD_AGENT:BOOL=ON\n", encoding="utf-8")
-            inputs = PACKAGE.agent_inputs(build, bundle)
+            self.assertEqual(len(PACKAGE.harness_inputs(build, bundle)), 6)
+            cache.write_text("NEVERD_BUILD_HARNESS:BOOL=ON\n", encoding="utf-8")
+            inputs = PACKAGE.harness_inputs(build, bundle)
             self.assertEqual([path.relative_to(bundle).as_posix() for _, _, path in inputs], [
-                "Contents/MacOS/neverd-agent",
-                "Contents/PlugIns/neverd-agent-ui/plugin.json",
-                "Contents/PlugIns/neverd-agent-ui/libneverd-agent-ui.so",
+                "Contents/MacOS/neverd-harness",
+                "Contents/PlugIns/neverd-harness-ui/plugin.json",
+                "Contents/PlugIns/neverd-harness-ui/libneverd-harness-ui.so",
+                "Contents/MacOS/neverd-harness-python",
+                "Contents/Resources/licenses/monty/monty.cdx.json",
+                "Contents/Resources/licenses/monty/Monty-LICENSE.txt",
             ])
-            joint_manifest = build / "tools/neverd-qt/agent-ui/plugin.json"
+            self.assertEqual(inputs[4][1], build / "harness-qt/harness/harness-python/monty.cdx.json")
+            self.assertTrue(inputs[5][1].is_file())
+            joint_manifest = build / "tools/neverd-qt/harness-ui/plugin.json"
             joint_manifest.parent.mkdir(parents=True)
             manifest.rename(joint_manifest)
-            cache.write_text("CMAKE_PROJECT_NAME:STATIC=NeverD\nNEVERD_AGENT_ENABLED:INTERNAL=ON\n",
+            cache.write_text("CMAKE_PROJECT_NAME:STATIC=NeverD\nNEVERD_HARNESS_ENABLED:INTERNAL=ON\n",
                              encoding="utf-8")
-            self.assertEqual(PACKAGE.agent_inputs(build, bundle)[1][1], joint_manifest)
-            bundled = build / "bin/neverd-qt.app/Contents/PlugIns/neverd-agent-ui/plugin.json"
+            self.assertEqual(PACKAGE.harness_inputs(build, bundle)[1][1], joint_manifest)
+            self.assertEqual(PACKAGE.harness_inputs(build, bundle)[4][1],
+                             build / "tools/neverd-harness/harness-python/monty.cdx.json")
+            bundled = build / "bin/neverd-qt.app/Contents/PlugIns/neverd-harness-ui/plugin.json"
             bundled.parent.mkdir(parents=True)
             bundled.write_bytes(joint_manifest.read_bytes())
-            self.assertEqual(PACKAGE.agent_inputs(build, bundle)[1][1], bundled)
+            self.assertEqual(PACKAGE.harness_inputs(build, bundle)[1][1], bundled)
 
 
 class FrameworkDeploymentTests(unittest.TestCase):
     def test_public_command_and_gui_resolve_from_their_own_executable_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory).resolve()
-            app = prefix / "NeverD Agent.app"
+            app = prefix / "NeverD Harness.app"
             framework = app / "Contents/Frameworks/libtest.dylib"
             framework.parent.mkdir(parents=True)
             framework.touch()
-            public = prefix / "bin/neverd-agent"
+            public = prefix / "bin/neverd-harness"
             public.parent.mkdir()
-            gui = app / "Contents/MacOS/NeverD Agent"
+            gui = app / "Contents/MacOS/NeverD Harness"
             gui.parent.mkdir()
             self.assertEqual(PACKAGE.resolve_embedded(
-                "@executable_path/../NeverD Agent.app/Contents/Frameworks/libtest.dylib", public, app), framework)
+                "@executable_path/../NeverD Harness.app/Contents/Frameworks/libtest.dylib", public, app), framework)
             self.assertEqual(PACKAGE.resolve_embedded("@executable_path/../Frameworks/libtest.dylib", gui, app), framework)
 
     def test_version_only_framework_gets_relative_bundle_links(self):

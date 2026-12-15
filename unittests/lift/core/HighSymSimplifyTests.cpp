@@ -152,16 +152,20 @@ std::string returnedExpr(const HighFunc &Func) {
 }
 
 TEST(HighSymSimplify, OrdinaryConversionKeepsOptionalSymbolicWorkDisabled) {
-  FunctionBuilder B;
-  MedVar X = B.param(0, 0x38);
-  MedVar Y = B.param(1, 0x30);
-  MedVar Xor = B.emit(NdOp::INT_XOR, {X, Y});
-  MedVar And = B.emit(NdOp::INT_AND, {X, Y});
-  MedVar Scaled = B.emit(NdOp::INT_MULT, {And, FunctionBuilder::constant(2)});
-  const auto Expr =
-      returnedExpr(B.finish(NdOp::INT_ADD, {Xor, Scaled}, /*Symbolic=*/false));
-  EXPECT_NE(Expr.find('^'), std::string::npos) << Expr;
-  EXPECT_NE(Expr.find('&'), std::string::npos) << Expr;
+  // x + y as 2 * (x | y) - (x ^ y): no ordinary identity reads the sum in
+  // it, which the symbolic simplifier finds once enabled.
+  for (bool Symbolic : {false, true}) {
+    FunctionBuilder B;
+    MedVar X = B.param(0, 0x38);
+    MedVar Y = B.param(1, 0x30);
+    MedVar Or = B.emit(NdOp::INT_OR, {X, Y});
+    MedVar Xor = B.emit(NdOp::INT_XOR, {X, Y});
+    MedVar Doubled = B.emit(NdOp::INT_MULT, {Or, FunctionBuilder::constant(2)});
+    const auto Expr =
+        returnedExpr(B.finish(NdOp::INT_SUB, {Doubled, Xor}, Symbolic));
+    EXPECT_EQ(Expr.find('|') == std::string::npos, Symbolic) << Expr;
+    EXPECT_EQ(Expr.find('^') == std::string::npos, Symbolic) << Expr;
+  }
 }
 
 TEST(HighSymSimplify, ShiftedMasksKeepAProfitableSourceReading) {

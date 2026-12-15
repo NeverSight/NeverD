@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | Uso | Riga di comando | Applicazione Qt |
 | --- | --- | --- |
 | Analizzare un binario | `neverd` | `neverd-qt` |
-| Lavorare con progetti Agent | `neverd-agent` | `neverd-agent-qt` |
+| Lavorare con progetti Harness | `neverd-harness` | `neverd-harness-qt` |
 
-Su Windows ogni nome riceve l’estensione `.exe`. Su macOS aprire `bin/neverd-qt.app` o `bin/neverd-agent-qt.app` nella directory di compilazione; i pacchetti `NeverD.app` e `NeverD Agent.app` portano il proprio worker nel bundle e tengono i due comandi CLI in `bin/`. Per Windows è disponibile uno ZIP e per Linux un archivio tar.xz; Debian e Ubuntu offrono inoltre un `.deb` facoltativo e Arch Linux un `.pkg.tar.zst` nativo. Su Linux eseguire `build-gui/bin/neverd-qt FILE` oppure usare la voce desktop installata.
+Su Windows ogni nome riceve l’estensione `.exe`. Su macOS aprire `bin/neverd-qt.app` o `bin/neverd-harness-qt.app` nella directory di compilazione; i pacchetti `NeverD.app` e `NeverD Harness.app` portano il proprio worker nel bundle e tengono i due comandi CLI in `bin/`. Per Windows è disponibile uno ZIP e per Linux un archivio tar.xz; Debian e Ubuntu offrono inoltre un `.deb` facoltativo e Arch Linux un `.pkg.tar.zst` nativo. Su Linux eseguire `build-gui/bin/neverd-qt FILE` oppure usare la voce desktop installata.
 
 La compilazione richiede C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql con il suo driver SQLite, Concurrent e LinguistTools, più gli header GuiPrivate e WidgetsPrivate) e Python 3.10+ per i test e l’adattatore MCP. La prima configurazione scarica nlohmann/json 3.11.3 e KDDockWidgets 2.4.1 verificando digest SHA-256 fissati. La CI desktop fissa Qt 6.12.0; per le patch di sicurezza necessarie vedere la [guida al packaging](../../tools/neverd-qt/PACKAGING.md#qt-baseline) e distribuire esattamente la build di Qt usata per compilare gli header privati. Su Windows impostare `NEVERD_ENGINE_LIBRARY` sulla DLL di runtime e `NEVERD_ENGINE_IMPLIB` sulla relativa libreria di importazione `.lib`. Il solo worker si compila senza Qt con `NEVERD_BUILD_WORKER=ON` oppure configurando `tools/neverd-worker` in modo autonomo.
 
@@ -44,6 +44,8 @@ Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file
 **Applica automaticamente le firme incluse quando apri un file** è disattivato per impostazione predefinita in **Opzioni → Generale**. Se attivo, usa solo `signature/` accanto all’eseguibile. Un errore di caricamento non impedisce di aprire il file. Il caricamento manuale rimane disponibile.
 
 Un’acquisizione PE senza i dati TLS o di certificato finali viene caricata segnalando i metadati non disponibili; metadati di ingresso o di importazione inutilizzabili sono segnalati in **Output**, e un punto di ingresso sconosciuto si apre su una regione di codice mappata per la navigazione, senza ricostruire l’OEP del programma. I percorsi locali usano UTF-8 su ogni piattaforma, quindi nomi in cinese, spazi e altri caratteri Unicode funzionano senza cambiare la tabella codici di Windows. Menu ed elenchi usano le famiglie Noto incluse alla dimensione predefinita della piattaforma, le viste di codice usano JetBrains Mono NL incluso, Ctrl più la rotellina (Command su macOS) cambia il carattere del codice e **Ripristina dimensione carattere** ripristina il valore predefinito della piattaforma.
+
+Su Windows la dimensione minima è di 13 pixel logici. Il testo latino dell’interfaccia usa Noto Sans SemiBold e il codice usa JetBrains Mono NL Bold. Prova il carattere incluso per una sessione con `neverd-qt --default-code-font` senza modificare la preferenza salvata.
 
 Un doppio clic sul nome di una funzione in una vista di codice la segue nella stessa finestra. Indietro e Avanti restano nella finestra di codice attiva e tornano dove si trovava: ogni salto aggiunge una tappa alla cronologia, i clic e i tasti successivi a un salto non ne aggiungono, e la freccia accanto al pulsante della barra degli strumenti elenca le tappe raggiunte. Un doppio clic su un’etichetta goto passa al blocco che essa etichetta, e Indietro torna al goto.
 

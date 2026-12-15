@@ -464,8 +464,6 @@ void HighCWriter::prepareFunctionIdentifiers(
     if (SourceName.empty())
       continue;
     DefinedFuncs[SourceName] = &Func;
-    if (SourceName.front() == '_')
-      DefinedFuncs[SourceName.substr(1)] = &Func;
     if (Func.Entry) {
       auto [It, Added] = DefinedFunctionsByAddress.emplace(Func.Entry, &Func);
       if (!Added)
@@ -473,6 +471,10 @@ void HighCWriter::prepareFunctionIdentifiers(
     }
     const llvm::StringRef SymbolName =
         cNameOfSymbol(SourceName, Opts.Format, Opts.TheArch);
+    // An ELF _foo and foo are distinct routines. Only the target ABI's
+    // decoration creates another spelling of the same definition.
+    if (SymbolName != SourceName)
+      DefinedFuncs[SymbolName.str()] = &Func;
     FunctionSymbolNames.emplace(&Func, SymbolName.str());
     const llvm::StringRef RenderedName =
         cDefinitionName(SymbolName, Opts.Format);
@@ -516,7 +518,7 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   // stems merge, as the MSVC rules want.
   std::map<std::string, std::vector<std::string>> SymbolsByStem;
   std::map<std::string, std::set<std::string>> SourcesBySymbol;
-  std::set<std::string> ImageHeaderSymbols;
+  ImageHeaderSymbols.clear();
   HighExprSet Calls;
   std::function<void(const ExprPtr &)> VisitCall = [&](const ExprPtr &Expr) {
     if (!Expr || !Calls.insert(Expr.get()).second)
@@ -542,7 +544,19 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
         (Opts.Image->isCodeAddress(Expr->CallAddr) ||
          isOwnFunctionName(SourceName, Funcs))) {
       Stem += "_" + llvm::utohexstr(Expr->CallAddr);
-      ImageHeaderSymbols.insert(Symbol);
+      const auto [It, Added] = ImageHeaderSymbols.try_emplace(
+          Symbol, static_cast<int>(Expr->Operands.size()));
+      // Only a consistent list of machine words gets a fixed word
+      // declaration. Varying or non-integer operands keep their own types.
+      if (Opts.Format != BinaryFormat::ELF ||
+          (!Added && It->second != static_cast<int>(Expr->Operands.size())) ||
+          llvm::any_of(Expr->Operands, [&](const auto &Arg) {
+            return !Arg || !Arg->Type ||
+                   (Arg->Type->Kind != NdTypeKind::Int &&
+                    Arg->Type->Kind != NdTypeKind::Ptr) ||
+                   Arg->Type->Size > pointerBytes(Opts.TheArch);
+          }))
+        It->second.reset();
     }
     auto &Symbols = SymbolsByStem[Stem];
     if (!llvm::is_contained(Symbols, Symbol))
@@ -2200,12 +2214,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     OS << "extern void __stack_chk_fail(void) __attribute__((noreturn));\n";
   for (auto &F : Funcs) {
     DefinedFuncs[F.Name] = &F;
-    // Mach-O object symbols carry one platform decoration underscore.  Calls
-    // and definitions both drop it when rendered as C identifiers, so retain
-    // that spelling here as well or an internal call is mistaken for an
-    // external old-style `int f()` declaration with a conflicting type.
-    if (!F.Name.empty() && F.Name[0] == '_')
-      DefinedFuncs[F.Name.substr(1)] = &F;
+    const auto Name = cNameOfSymbol(F.Name, Opts.Format, Opts.TheArch);
+    if (Name != F.Name)
+      DefinedFuncs[Name.str()] = &F;
   }
 
   std::set<std::string> CallTargets;
@@ -2554,8 +2565,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (ParamCount == 0)
       Declarator += "void";
     WriteDefinitionAttributes(*Function);
-    if (Function->SourceTypeHint)
-      OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
+    OS << conventionPrefix(*Function, debugFunction(*Function));
     OS << declaredAs(ReturnType, Declarator + ")") << ";\n";
     DeclareResultBody(*Function, ReturnType, Declarator);
   }
@@ -2617,8 +2627,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (WriteRecordDeclaration(*Function, ReturnType))
       continue;
     WriteDefinitionAttributes(*Function);
-    if (Function->SourceTypeHint)
-      OS << sourceConventionAttribute(Function->SourceTypeHint->Convention);
+    OS << conventionPrefix(*Function, debugFunction(*Function));
     if (Function->DoesNotReturn)
       OS << "_Noreturn ";
     std::string Declarator = Name + "(";
@@ -2682,10 +2691,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         Name == "GetExceptionInformation")
       continue;
 
-    std::string CleanName = Name;
-    if (!CleanName.empty() && CleanName[0] == '_')
-      CleanName = CleanName.substr(1);
-    if (libc::headerFor(CleanName, Opts.Format) && !UserDeclared &&
+    const auto CleanName = cNameOfSymbol(Name, Opts.Format, Opts.TheArch);
+    if (CleanName != Name && libc::headerFor(CleanName, Opts.Format) &&
+        !UserDeclared &&
         (!isOwnFunctionName(Name, Funcs) || includesHeaderOf(CleanName)))
       continue;
 
@@ -4494,9 +4502,23 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (NoteWhole(Addr, nullptr, false))
       return;
     const auto *Kernel = Opts.Image->AArch64LinuxKernel.get();
-    // Text-only kallsyms omits object bounds. A confirmed data mapping
-    // can preserve the address, not a guessed extent at its first use.
+    // A confirmed kernel mapping can preserve the original address,
+    // not a guessed extent at its first use.
     const bool LargeKernelSpan = [&] {
+      if (Opts.Image->X86LinuxSites) {
+        // Linker labels for large tables and their boundaries are often
+        // unsized. Require an actual data label, not a value merely inside
+        // a mixed code/data load segment.
+        const auto *Mapped = Opts.Image->getSegmentFor(Addr);
+        if (!Mapped || Mapped->Size <= limits::kMaxSingleGlobalEmbedLen)
+          return false;
+        const auto &Objects = dataObjects();
+        return std::binary_search(Objects.DataSymbolStarts.begin(),
+                                  Objects.DataSymbolStarts.end(), Addr) &&
+               !std::binary_search(Objects.CodeSymbolStarts.begin(),
+                                   Objects.CodeSymbolStarts.end(), Addr);
+      }
+      // Text-only kallsyms omits object bounds.
       if (!Kernel)
         return false;
       if (const auto Span = Kernel->embeddedDataAt(Addr))

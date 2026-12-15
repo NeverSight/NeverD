@@ -174,8 +174,9 @@ int runIRXrefs(neverd_session_t Sess, neverd_va_t Target) {
 
 int runXrefs(neverd_session_t Sess) {
   neverd_va_t Target = 0;
-  if (!parseHexAddress(XrefAddr.getValue(), Target)) {
-    WithColor::error() << "invalid hexadecimal address\n";
+  if (!resolveAddressOrName(Sess, XrefAddr.getValue(), Target)) {
+    WithColor::error() << "no function, import or hexadecimal address named '"
+                       << XrefAddr.getValue() << "'\n";
     return 1;
   }
   return XrefSource == XrefSourceKind::IR ? runIRXrefs(Sess, Target)

@@ -2718,17 +2718,20 @@ void recoverCallAbi(
                holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Stored);
       };
       // A local AArch64 callee can fit its full signature in registers.
-      // A Win64 callee's entry summary can also prove that it reads no
-      // stack slots, including when only its caller was selected. A saved
-      // register can occupy the first slot above the Win64 home area.
+      // A fixed x64 callee's entry summary can also prove it reads no
+      // stack slots, including when only the caller was selected. A local
+      // can occupy the first outgoing slot on SysV or above Win64 home
+      // space. A logger's fixed prefix says nothing about its stack tail.
       const bool NoStackParameters =
           !CI.IsIndirect && !IsRelocExtern && !IsDirectImport &&
           !UseExternalArity && !HeaderVariadic && !OpenVariadicArity &&
           CalleeArgs <= static_cast<int>(IntParamRegs.size()) &&
           ((TheArch == Arch::AArch64 && CalleeRegArgs >= 0 &&
             CalleeArgs >= 0) ||
-           (Func.CC == CallingConv::Win64 && SummarizedIntegerOperands &&
-            Op.CalleeStackArgs == 0 && !CI.ArgumentsInCalleeRegisterOrder));
+           ((Func.CC == CallingConv::Win64 ||
+             (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF && !Logger)) &&
+            SummarizedIntegerOperands && Op.CalleeStackArgs == 0 &&
+            !CI.ArgumentsInCalleeRegisterOrder));
 
       // A value spilled to the call frame before the call (an outgoing `push` /
       // `str [sp,#k]` landing at or above the call SP) means the ABI has run
@@ -2812,11 +2815,28 @@ void recoverCallAbi(
                   CalleeArgs > 0
               ? Img
               : nullptr);
+      // A literal can prove anonymous cdecl slots before the scan drops
+      // incoming registers as alignment saves or discards predecessor
+      // joins. The declaration's fixed prefix does not change. Only use
+      // a full, unchanged word reaching the call on every incoming path.
+      std::optional<size_t> LoggerWords;
+      if (Logger && TheArch == Arch::X86 && StackOnlyCall) {
+        const auto It = ReachingStackStores.find(CallLayout.CallStackBase +
+                                                 (Logger->FixedCount - 1) * 4);
+        if (It != ReachingStackStores.end() && It->second.Size == 4 &&
+            It->second.isConst())
+          if (auto Named = formatIntegerArguments(
+                  *Img, It->second.ConstVal, /*SingleWord=*/true,
+                  /*PlainInitialText=*/false, RelocationSymbols))
+            LoggerWords = Logger->FixedCount + *Named;
+      }
+      const int RequiredWords =
+          LoggerWords ? static_cast<int>(*LoggerWords) : CalleeArgs;
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =
             StackPrefix +
             (Item.first - CallLayout.CallStackBase) / CallLayout.SlotBytes;
-        return Slot >= CalleeArgs || Slot >= MaxArgs ||
+        return Slot >= RequiredWords || Slot >= MaxArgs ||
                ((NeedsStackBoundary || RegparmStack) &&
                 StackJoins.Nodes[Item.second].Bytes != CallLayout.SlotBytes);
       });
@@ -3538,7 +3558,13 @@ void recoverCallAbi(
                                         DefaultIntegerLayout.Registers,
                                         Prev.Inputs[1])))
           continue;
-        if (!CI.IsIndirect &&
+        // A split i386 caller can push a still-incoming nonvolatile
+        // register as a required cdecl context argument. The declared
+        // prefix proves the slot, not any saves above the argument area.
+        const bool RequiredLoggerWord =
+            Logger && TheArch == Arch::X86 && SlotOff % SlotSize == 0 &&
+            SlotIdx < RequiredWords && Prev.Inputs[1].Size == SlotSize;
+        if (!CI.IsIndirect && !RequiredLoggerWord &&
             isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
           // *incoming* (live-in, SSA version 0) value, as `push {r11, lr}`
@@ -3679,7 +3705,7 @@ void recoverCallAbi(
         const int64_t Slot =
             ReachingStackBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
-        if (Slot < 0 || Slot >= MaxArgs || Slot >= CalleeArgs ||
+        if (Slot < 0 || Slot >= MaxArgs || Slot >= RequiredWords ||
             (FoundMask[Slot] && !NeedsStackBoundary))
           continue;
         Found[Slot] = Materialize(Materialize, Index);
@@ -3718,7 +3744,9 @@ void recoverCallAbi(
         for (int K = MaxArgs - 1; K >= 0; --K) {
           if (!FoundMask[K] || !FromStackScan[K])
             continue;
-          if (!unsetIncoming(Found[K])) {
+          if ((LoggerWords && static_cast<size_t>(K) < *LoggerWords &&
+               Found[K].Size == 4) ||
+              !unsetIncoming(Found[K])) {
             OnTop = false;
           } else if (OnTop) {
             FoundMask[K] = false;
@@ -5346,6 +5374,20 @@ void recoverCallAbi(
               FoundFP.clear();
             }
           }
+        }
+      }
+      // Discard adjacent locals only after the entire proved argument
+      // run is present. Wide conversions never supply this word bound.
+      if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
+          *LoggerWords < StackPart.size() &&
+          StackPartOffsets.size() == StackPart.size()) {
+        size_t I = 0;
+        while (I < *LoggerWords && StackPart[I].Size == 4 &&
+               StackPartOffsets[I] == static_cast<int64_t>(4 * I))
+          ++I;
+        if (I == *LoggerWords) {
+          StackPart.resize(I);
+          StackPartOffsets.resize(I);
         }
       }
       // A fixed positional call with a proved, full integer register prefix

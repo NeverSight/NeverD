@@ -43,13 +43,15 @@ void setMachOName(char (&Destination)[16], llvm::StringRef Name) {
   std::memcpy(Destination, Name.data(), Name.size());
 }
 
-std::vector<uint8_t> makeCompactUnwind() {
+// One row per function, or, as the linker writes adjacent functions whose
+// recipes are equal, one row for both.
+std::vector<uint8_t> makeCompactUnwind(bool Coalesced = false) {
   constexpr uint32_t IndexOff = 28;
   constexpr uint32_t PageOff = IndexOff + 24;
   constexpr uint32_t EntriesOff = PageOff + 8;
-  constexpr uint32_t EntryCount = 2;
-  constexpr uint32_t EndOff = kTextOff + EntryCount * kFunctionSize;
-  constexpr uint32_t UnwindSize = EntriesOff + EntryCount * 8;
+  const uint32_t EntryCount = Coalesced ? 1 : 2;
+  constexpr uint32_t EndOff = kTextOff + 2 * kFunctionSize;
+  const uint32_t UnwindSize = EntriesOff + EntryCount * 8;
 
   std::vector<uint8_t> Bytes(UnwindSize, 0);
   auto Write32 = [&](uint32_t Off, uint32_t Value) {
@@ -82,7 +84,7 @@ std::vector<uint8_t> makeCompactUnwind() {
   return Bytes;
 }
 
-std::vector<uint8_t> makeMachOFunctionFixture() {
+std::vector<uint8_t> makeMachOFunctionFixture(bool CoalescedUnwind = false) {
   using namespace llvm::MachO;
 
   constexpr uint32_t SectionCount = 3;
@@ -133,7 +135,7 @@ std::vector<uint8_t> makeMachOFunctionFixture() {
   Sections[1].align = 2;
   Sections[1].flags = S_REGULAR;
 
-  const std::vector<uint8_t> Unwind = makeCompactUnwind();
+  const std::vector<uint8_t> Unwind = makeCompactUnwind(CoalescedUnwind);
   setMachOName(Sections[2].sectname, "__unwind_info");
   setMachOName(Sections[2].segname, "__TEXT");
   Sections[2].addr = kImageBase + kUnwindOff;
@@ -329,6 +331,31 @@ TEST_F(MachOFunctionListingTest,
     std::sort(Names.begin(), Names.end());
     EXPECT_EQ(Names, (std::vector<std::string>{"_main", "_main_alias"}));
   }
+}
+
+TEST_F(MachOFunctionListingTest, ACoalescedUnwindRowSplitsAtItsFunctions) {
+  // One compact row covers both functions.  The second function's symbol
+  // starts a function of its own, so neither extent covers the other: an
+  // entry the row covers stays a function, and code a function's own table
+  // names outside its extent is another function's.
+  MachOLoader Loader;
+  auto ImageOrErr = Loader.load(writeFixture(makeMachOFunctionFixture(true)));
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  const auto &Functions = ImageOrErr->ExceptionMetadata.Functions;
+  ASSERT_EQ(Functions.size(), 2u);
+  EXPECT_EQ(Functions[0].CodeRange.Begin, kImageBase + kTextOff);
+  EXPECT_EQ(Functions[0].CodeRange.End, kImageBase + kTextOff + kFunctionSize);
+  EXPECT_EQ(Functions[1].CodeRange.Begin,
+            kImageBase + kTextOff + kFunctionSize);
+  EXPECT_EQ(Functions[1].CodeRange.End,
+            kImageBase + kTextOff + 2 * kFunctionSize);
+  for (const ExceptionFunction &Function : Functions)
+    EXPECT_EQ(Function.Compact->NativeEncoding,
+              macho_unwind::kARM64ModeFrameless);
+  const Symbol *Main = findSymbol(*ImageOrErr, "_main");
+  ASSERT_NE(Main, nullptr);
+  EXPECT_EQ(Main->Size, kFunctionSize);
 }
 
 TEST_F(MachOFunctionListingTest,

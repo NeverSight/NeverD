@@ -6,6 +6,7 @@
 #include "Icons.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
 #include <QCompleter>
@@ -108,6 +109,7 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   reset_button_ = buttons->addButton(tr("Use the &analysis' type"),
                                      QDialogButtonBox::ResetRole);
   reset_button_->setObjectName(QStringLiteral("setTypeReset"));
+  styleCommandButton(*reset_button_, QStringLiteral("undo"));
   reset_button_->setToolTip(tr("Hand the function's declaration back to its "
                                "debug information and analysis"));
   if (!variable_.isEmpty())

@@ -55,6 +55,13 @@ inline bool hasNoReturnPathEvidence(Arch TheArch, bool SawTerminator,
   return CompleteControlFlow || (TheArch != Arch::ARM && SawTerminator);
 }
 
+/// A far transfer stops local execution but can reach the near caller
+/// through a trampoline, as in x86 mixed-mode firmware calls. Neither the
+/// transfer nor its destination proves the caller's continuation dead.
+inline bool terminalMayResumeCaller(Intrinsic Id) {
+  return Id == Intrinsic::Retf;
+}
+
 bool isArchitecturalNoReturn(const LowOp &Op);
 inline bool isArchitecturalNoReturn(const LowOp &Op, Arch) {
   return isArchitecturalNoReturn(Op);

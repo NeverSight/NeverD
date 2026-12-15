@@ -35,13 +35,13 @@ cmake_minimum_required(VERSION 3.24)
 project(DesktopFixture VERSION 1.2.3 LANGUAGES NONE)
 add_custom_target(neverd-desktop)
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
-foreach(name neverd-qt neverd-worker neverd-mcp neverd-agent-qt neverd-agent)
+foreach(name neverd-qt neverd-worker neverd-mcp neverd-harness-qt neverd-harness)
   install(PROGRAMS program DESTINATION bin RENAME "${name}${CMAKE_EXECUTABLE_SUFFIX}")
 endforeach()
 if(NOT OMIT_CLI)
   install(PROGRAMS program DESTINATION bin RENAME "neverd${CMAKE_EXECUTABLE_SUFFIX}")
 endif()
-foreach(name neverd-qt neverd-agent-qt)
+foreach(name neverd-qt neverd-harness-qt)
   install(FILES program DESTINATION share/applications RENAME "${name}.desktop")
   install(FILES program DESTINATION share/icons/hicolor/scalable/apps RENAME "${name}.svg")
   install(FILES program DESTINATION share/mime/packages RENAME "${name}.xml")
@@ -80,7 +80,7 @@ include("@MODULE@")
         path, = self.dist.glob("*.zip")
         with zipfile.ZipFile(path) as archive:
             paths = set(archive.namelist())
-            for name in ("neverd", "neverd-qt", "neverd-agent", "neverd-agent-qt"):
+            for name in ("neverd", "neverd-qt", "neverd-harness", "neverd-harness-qt"):
                 self.assertIn(f"{path.stem}/bin/{name}.exe", paths)
             self.assertFalse(any("/sdk/" in name for name in paths))
             self.assertIn(f"{path.stem}/bin/signature/pe/x86/32/b.npat", paths)
@@ -94,7 +94,7 @@ include("@MODULE@")
         path, = self.dist.glob("*.tar.xz")
         prefix = path.name.removesuffix(".tar.xz")
         with tarfile.open(path) as archive:
-            for name in ("neverd", "neverd-qt", "neverd-agent", "neverd-agent-qt", "neverd-worker"):
+            for name in ("neverd", "neverd-qt", "neverd-harness", "neverd-harness-qt", "neverd-worker"):
                 self.assertTrue(archive.getmember(f"{prefix}/bin/{name}").mode & 0o111)
             self.assertFalse(any("/sdk/" in name for name in archive.getnames()))
             self.assertIn(f"{prefix}/bin/signature/elf/x86/64/a.pat", archive.getnames())
@@ -147,11 +147,11 @@ include("@MODULE@")
                 self.assertFalse(list(self.dist.glob("*.zip")))
 
     def check_installed_entries(self, stage):
-        for name in ("neverd", "neverd-agent", "neverd-qt", "neverd-agent-qt"):
+        for name in ("neverd", "neverd-harness", "neverd-qt", "neverd-harness-qt"):
             entry = stage / "usr/bin" / name
             self.assertEqual(entry.resolve(), stage / "opt/neverd/bin" / name)
             self.assertEqual(subprocess.check_output([entry], text=True).strip(), "desktop-package-test")
-        for gui in ("neverd-qt", "neverd-agent-qt"):
+        for gui in ("neverd-qt", "neverd-harness-qt"):
             for relative in (f"applications/{gui}.desktop", f"mime/packages/{gui}.xml",
                              f"icons/hicolor/scalable/apps/{gui}.svg"):
                 self.assertTrue((stage / "usr/share" / relative).is_file())
@@ -192,15 +192,15 @@ class MacBundleDistribution(unittest.TestCase):
             helper = MODULE.with_name("NeverDMacProduct.cmake")
             (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.24)
 project(MacBundle LANGUAGES C)
-add_executable(neverd-agent-qt MACOSX_BUNDLE main.c)
+add_executable(neverd-harness-qt MACOSX_BUNDLE main.c)
 include("{helper.as_posix()}")
-neverd_install_mac_product(neverd-agent-qt "NeverD Agent")
+neverd_install_mac_product(neverd-harness-qt "NeverD Harness")
 ''')
             build = source / "build"
             stage = source / "installed"
             subprocess.run(["cmake", "-S", source, "-B", build], check=True, stdout=subprocess.PIPE)
             subprocess.run(["cmake", "--build", build], check=True, stdout=subprocess.PIPE)
-            dev = build / "neverd-agent-qt.app/Contents"
+            dev = build / "neverd-harness-qt.app/Contents"
             (dev / "Info.plist").chmod(0o444)
             (dev / "Resources").mkdir(exist_ok=True)
             (dev / "Resources/qt.conf").write_text(f"[Paths]\nQmlImports = {build}\n")
@@ -209,10 +209,10 @@ neverd_install_mac_product(neverd-agent-qt "NeverD Agent")
             (dev / "MacOS/licenses/old-build.txt").touch()
             subprocess.run(["cmake", "--install", build, "--prefix", stage], check=True, stdout=subprocess.PIPE)
             app, = stage.glob("*.app")
-            self.assertEqual(app.name, "NeverD Agent.app")
+            self.assertEqual(app.name, "NeverD Harness.app")
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-            self.assertEqual(info["CFBundleName"], "NeverD Agent")
-            self.assertEqual(info["CFBundleExecutable"], "NeverD Agent")
+            self.assertEqual(info["CFBundleName"], "NeverD Harness")
+            self.assertEqual(info["CFBundleExecutable"], "NeverD Harness")
             entry, = (app / "Contents/MacOS").iterdir()
             self.assertEqual(entry.name, info["CFBundleExecutable"])
             config = (app / "Contents/Resources/qt.conf").read_text()

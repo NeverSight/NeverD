@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | 用途 | 命令列 | Qt 應用程式 |
 | --- | --- | --- |
 | 分析二進位檔 | `neverd` | `neverd-qt` |
-| 處理 Agent 專案 | `neverd-agent` | `neverd-agent-qt` |
+| 處理 Harness 專案 | `neverd-harness` | `neverd-harness-qt` |
 
-在 Windows 上，每個名稱都會加上 `.exe`。在 macOS 上，請開啟建置目錄中的 `bin/neverd-qt.app` 或 `bin/neverd-agent-qt.app`；打包後的 `NeverD.app` 與 `NeverD Agent.app` 把 worker 放在應用程式套件內，兩個 CLI 命令則位於 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 壓縮檔，Debian 與 Ubuntu 另有選用的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，請執行 `build-gui/bin/neverd-qt FILE`，或使用已安裝的桌面項目。
+在 Windows 上，每個名稱都會加上 `.exe`。在 macOS 上，請開啟建置目錄中的 `bin/neverd-qt.app` 或 `bin/neverd-harness-qt.app`；打包後的 `NeverD.app` 與 `NeverD Harness.app` 把 worker 放在應用程式套件內，兩個 CLI 命令則位於 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 壓縮檔，Debian 與 Ubuntu 另有選用的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，請執行 `build-gui/bin/neverd-qt FILE`，或使用已安裝的桌面項目。
 
 建置需要 C++20、CMake 3.24+、Qt 6.12+（Core、Gui、Widgets、Network、Svg、附 SQLite 驅動程式的 Sql、Concurrent 與 LinguistTools，加上 GuiPrivate 與 WidgetsPrivate 標頭），測試與 MCP 配接器另需 Python 3.10+。第一次設定時會依固定的 SHA-256 雜湊值下載 nlohmann/json 3.11.3 與 KDDockWidgets 2.4.1。桌面 CI 固定使用 Qt 6.12.0；所需的安全性修補請見[打包指南](../../tools/neverd-qt/PACKAGING.md#qt-baseline)，發佈時必須附上編譯私有標頭所用的那份 Qt 建置。在 Windows 上，請把 `NEVERD_ENGINE_LIBRARY` 設為執行階段 DLL，把 `NEVERD_ENGINE_IMPLIB` 設為對應的匯入程式庫 `.lib`。也可以不依賴 Qt 單獨建置 worker：使用 `NEVERD_BUILD_WORKER=ON`，或單獨設定 `tools/neverd-worker`。
 
@@ -44,6 +44,8 @@ ctest --test-dir build-gui --output-on-failure
 **選項 → 一般 → 開啟檔案時自動套用內建簽章** 預設關閉。啟用後，只會從執行檔旁的 `signature/` 目錄自動選擇簽章。載入失敗不影響開啟檔案，也仍可手動載入。
 
 缺少結尾 TLS 或憑證資料的 PE 擷取檔仍可載入，並會回報無法取得的中繼資料；無法使用的進入點或匯入中繼資料會回報在 **輸出** 中，未知的進入點則在已對應的程式碼區域開啟供瀏覽，不會重建程式的 OEP。本機路徑在所有平台上都使用 UTF-8，因此中文名稱、空格與其他 Unicode 字元不必變更 Windows 系統字碼頁即可使用。功能表與清單使用隨附的 Noto 字型家族，大小取平台預設值，程式碼檢視使用隨附的 JetBrains Mono NL，按住 Ctrl 並滾動滾輪（macOS 上為 Command）可調整程式碼字型，**重設字型大小** 會還原為平台預設值。
+
+Windows 版預設至少使用 13 個邏輯像素，介面的拉丁文字使用 Noto Sans SemiBold，程式碼使用 JetBrains Mono NL Bold。以 `neverd-qt --default-code-font` 啟動即可在本次工作階段試用內建的程式碼字型，保留先前的設定。
 
 在程式碼檢視中按兩下函式名稱，會在同一個視窗中跟隨它。上一步與下一步一律停留在目前的程式碼視窗，並回到離開時的位置：每次跳轉在歷程記錄中增加一個停靠點，跳轉之後的點按與按鍵不會增加，工具列按鈕旁的箭頭會列出它能到達的停靠點。按兩下 goto 標籤會移到它所標記的區塊，上一步則回到 goto。
 

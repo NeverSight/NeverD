@@ -182,8 +182,31 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     std::optional<MedVar> Restores;
   };
   std::vector<FrameRead> FrameReads;
+  // Where the addresses the function hands on point: stored to memory or
+  // passed to a call (MedIR's callee-save observers count both).
+  std::vector<int64_t> HandedOn;
   VarKeySet ReadValues;
   HighExprSet ReadExpressions;
+  // Renaming gives an address a local of its own (`v0 = RSP - 8`), which a
+  // later run of this strip meets where the address was. A local the body
+  // assigns once stands for that assignment in a handed-on address: one
+  // found through it only keeps a frame pointer save.
+  VarKeyMap<ExprPtr> SingleDefinitions;
+  if (SavesEntryValue) {
+    VarKeyMap<unsigned> Definitions;
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+          S.Val && ++Definitions[varKey(S.Dst->Var)] == 1)
+        SingleDefinitions[varKey(S.Dst->Var)] = S.Val;
+    });
+    for (const auto &[Key, Count] : Definitions)
+      if (Count != 1)
+        SingleDefinitions.erase(Key);
+  }
+  const auto FrameOffset = [&](const ExprPtr &E) {
+    return high_detail::frameAddressOffset(forceInlineExpr(E), Func, TargetArch,
+                                           FrameBudget, 0, &SingleDefinitions);
+  };
   if (SavesEntryValue)
     walkStmts(Func.Body, [&](const HighStmt &S) {
       const auto Read = [&](const ExprPtr &Root) {
@@ -208,13 +231,10 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     });
   if (SavesEntryValue)
     walkStmts(Func.Body, [&](const HighStmt &S) {
-      // Publishing a frame record's address makes its incoming FP observable
-      // even if no load in this body walks the link.
-      if (TargetArch == Arch::AArch64 && S.Kind == StmtKind::Store &&
-          S.StoreVal && S.StoreVal->Kind != ExprKind::Const)
-        if (const auto At = high_detail::frameAddressOffset(
-                forceInlineExpr(S.StoreVal), Func, TargetArch, FrameBudget))
-          FrameReads.push_back({*At, TRI.PointerSize, std::nullopt});
+      if (S.Kind == StmtKind::Store && S.StoreVal &&
+          S.StoreVal->Kind != ExprKind::Const)
+        if (const auto At = FrameOffset(S.StoreVal))
+          HandedOn.push_back(*At);
       const HighExpr *Restore = S.Kind == StmtKind::Assign && S.Dst &&
                                         S.Dst->Kind == ExprKind::Var &&
                                         S.Dst->Var.Kind == MedVar::Reg &&
@@ -224,6 +244,13 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
       std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
         if (!E)
           return;
+        // A call hands its arguments on; an intrinsic, such as an alignment
+        // check, is the operation's own semantics.
+        if (E->Kind == ExprKind::Call && E->IntrinsicId == Intrinsic::None)
+          for (const ExprPtr &Argument : E->Operands)
+            if (Argument && Argument->Kind != ExprKind::Const)
+              if (const auto At = FrameOffset(Argument))
+                HandedOn.push_back(*At);
         if (E->Kind == ExprKind::Load && !E->Operands.empty() && E->Type &&
             E->Type->Size)
           if (const auto At = high_detail::frameAddressOffset(
@@ -276,6 +303,14 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     // exactly as for a home slot above the entry SP. Otherwise deleting its
     // initializer leaves a later source load undefined.
     if ((!OwnFrame && !Home) || !OnlyRestored(*Offset, V))
+      return false;
+    // Handing on a frame record's address makes its incoming FP observable
+    // even if no load in this body walks the link. A callee-saved register
+    // a handed-on address reaches (x86 C++ EH's SavedESP) is the ABI's to
+    // restore, as C keeps its own.
+    if ((IsFPReg(V) || IsLRReg(V)) && llvm::any_of(HandedOn, [&](int64_t At) {
+          return At >= *Offset && At < End;
+        }))
       return false;
     if (OwnFrame && (IsFPReg(V) || IsLRReg(V)))
       return true;

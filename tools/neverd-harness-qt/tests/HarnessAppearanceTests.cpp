@@ -1,0 +1,577 @@
+//===- HarnessAppearanceTests.cpp - Standalone UI preferences -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Exercise standalone overrides without writing the workbench's settings.
+//===----------------------------------------------------------------------===//
+
+#include "platform/HarnessAppearance.h"
+#include "platform/Translation.h"
+#include "platform/WorkbenchSettings.h"
+
+#include <QGuiApplication>
+#include <QLocale>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQmlExpression>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <memory>
+
+using namespace neverd::harness;
+
+class HarnessAppearanceTests : public QObject {
+  Q_OBJECT
+private slots:
+  void initTestCase() {
+    const auto theme = QFINDTESTDATA("../ui/Theme.qml");
+    QVERIFY(!theme.isEmpty());
+    qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
+                             "Theme");
+  }
+
+  void ordinaryUsageHasNoCeilingAndGoalsShowTheirOwnBudget() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/RunBudgetLabel.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(650, 80);
+    std::unique_ptr<QObject> label(component.create());
+    QVERIFY2(label, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(label.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    window.show();
+    label->setProperty("run", QVariantMap{{"tokens", 4200060}, {"limit", 0}});
+    QTRY_VERIFY(item->isVisible());
+    QVERIFY(!label->property("text").toString().isEmpty());
+    QVERIFY(!label->property("text").toString().contains('/'));
+    label->setProperty("run", QVariantMap{{"tokens", 100}, {"limit", 500}});
+    QVERIFY(label->property("text").toString().contains('/'));
+  }
+
+  void contextPresetsKeepExactCustomLimits() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    const auto path = QFINDTESTDATA("../ui/ContextWindowField.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> field(component.createWithInitialProperties(
+        {{"label", "Context window"}, {"text", "128000"}}));
+    QVERIFY2(field, qPrintable(component.errorString()));
+    QCOMPARE(field->property("text").toString(), "128000");
+    const auto children = qobject_cast<QQuickItem *>(field.get())->childItems();
+    QMap<int, QQuickItem *> presets;
+    for (auto *row : children)
+      for (auto *button : row->childItems())
+        if (button->objectName().startsWith("contextPreset"))
+          presets.insert(button->property("tokens").toInt(), button);
+    QCOMPARE(presets.keys(),
+             QList<int>({65536, 131072, 262144, 524288, 1048576}));
+    for (auto *button : presets) {
+      QVERIFY(QMetaObject::invokeMethod(button, "click"));
+      QCOMPARE(field->property("text").toString(),
+               button->property("tokens").toString());
+      QVERIFY(button->property("checked").toBool());
+    }
+    QCOMPARE(presets[1048576]->property("text").toString(), "1M");
+    field->setProperty("text", "1000000");
+    QCOMPARE(field->property("text").toString(), "1000000");
+    for (auto *button : presets)
+      QVERIFY(!button->property("checked").toBool());
+  }
+
+  void projectTreeFoldsObjectsAndConversationsSeparately() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ProjectSidebar.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ProjectSidebar {
+    width: 232
+    height: 680
+    property string action: ""
+    onSessionMenuRequested: (projectId, sessionId, title, busy, origin) => {
+        action = projectId + "/" + sessionId + "/" + title + "/" + busy
+    }
+    backend: QtObject {
+        property string activeId: "p"
+        property string selectedObjectId: ""
+        property var activeProject: ({sessionId: "second"})
+        property var analysisObjectApprovals: []
+        property var unavailableProjects: []
+        property var projects: [{id:"p", name:"Study", directory:"/project",
+            objects:[{id:"sample",name:"sample.dll",path:"/sample.dll"}],
+            sessions:[{id:"second",title:"New topic",running:true},{id:"",title:"Original"}]}]
+        function createSession(id) { action = "new:" + id; return true }
+        function selectSession(id, session) { action = id + ":" + session; return true }
+    }
+}
+)",
+        QUrl::fromLocalFile(QFileInfo(path).absolutePath() + "/TreeTest.qml"));
+    QQuickWindow window;
+    window.resize(232, 680);
+    std::unique_ptr<QObject> tree(component.create());
+    QVERIFY2(tree, qPrintable(component.errorString()));
+    auto *root = qobject_cast<QQuickItem *>(tree.get());
+    QVERIFY(root);
+    root->setParentItem(window.contentItem());
+    window.show();
+    const auto find = [root](const QString &name) -> QQuickItem * {
+      QList<QQuickItem *> items{root};
+      while (!items.isEmpty()) {
+        auto *item = items.takeLast();
+        if (item->objectName() == name && item->isVisible())
+          return item;
+        items.append(item->childItems());
+      }
+      return nullptr;
+    };
+    const auto click = [&](const QString &name) {
+      auto *item = find(name);
+      QVERIFY2(item, qPrintable(name));
+      const auto center = item->mapToScene(item->boundingRect().center());
+      QTest::mouseClick(&window, Qt::LeftButton, {}, center.toPoint());
+      QCoreApplication::processEvents();
+    };
+    QCoreApplication::processEvents();
+    QVERIFY(find("objects:p"));
+    QVERIFY(find("object:sample"));
+    QVERIFY(find("session:second"));
+    QVERIFY(find("session:second")->property("selected").toBool());
+    auto *spinner = find("sessionSpinner");
+    QVERIFY(spinner);
+    QVERIFY(!find("session:second")->property("marked").toBool());
+    QTRY_VERIFY(spinner->rotation() != 0);
+    click("objects:p");
+    QTRY_VERIFY(!find("object:sample"));
+    QVERIFY(find("session:second"));
+    auto *chat = find("session:");
+    QVERIFY(chat);
+    QTest::mouseClick(
+        &window, Qt::RightButton, {},
+        chat->mapToScene(chat->boundingRect().center()).toPoint());
+    QTRY_COMPARE(tree->property("action").toString(), "p//Original/false");
+    click("session:");
+    QCOMPARE(tree->property("action").toString(), "p:");
+    click("sessions:p");
+    QTRY_VERIFY(!find("session:second"));
+    click("objects:p");
+    QTRY_VERIFY(find("object:sample"));
+    QVERIFY(!find("session:second"));
+    click("newSession:p");
+    QCOMPARE(tree->property("action").toString(), "new:p");
+    QTRY_VERIFY(find("session:second"));
+  }
+
+  void workspaceSettingsNavigationAndArchiveActions() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ProjectSidebar.qml");
+    QQmlComponent component(&engine);
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    id: host
+    width: 840
+    height: 600
+    property string action: ""
+    WorkspaceSettings {
+        id: sheet
+        width: host.width
+        height: host.height
+        appWindow: host
+        frame: ({buttonWidth: 42, titleHeight: 36, maximized: false})
+        backend: QtObject {
+            property bool sharing: false
+            property bool useMemory: true
+            property bool generateMemory: false
+            property bool autoAddAnalysisObjects: false
+            property string dataDirectory: "workspace-data"
+            property string guiPath: ""
+            property var modelSettings: ({model:"Test"})
+            property var projects: [{id:"p",name:"Sample",directory:"/study",
+                archived:[{id:"legacy",title:"Original question"}]}]
+            function restoreSession(project, id) { host.action = "restore:" + project + "/" + id; return true }
+        }
+        onDeleteRequested: (projectId, sessionId, title) => host.action = "confirm:" + projectId + "/" + sessionId
+    }
+    Component.onCompleted: sheet.open()
+}
+)",
+                      QUrl::fromLocalFile(QFileInfo(path).absolutePath() +
+                                          "/SettingsTest.qml"));
+    std::unique_ptr<QObject> window(component.create());
+    QVERIFY2(window, qPrintable(component.errorString()));
+    auto *view = qobject_cast<QQuickWindow *>(window.get());
+    QVERIFY(view);
+    view->show();
+    const auto find = [view](const QString &name) -> QQuickItem * {
+      QList<QQuickItem *> items{view->contentItem()};
+      while (!items.isEmpty()) {
+        auto *item = items.takeLast();
+        if (item->objectName() == name && item->isVisible())
+          return item;
+        items.append(item->childItems());
+      }
+      return nullptr;
+    };
+    const auto click = [&](const QString &name) {
+      auto *item = find(name);
+      QVERIFY2(item, qPrintable(name));
+      const auto center = item->mapToScene(item->boundingRect().center());
+      QTest::mouseClick(view, Qt::LeftButton, {}, center.toPoint());
+      QCoreApplication::processEvents();
+    };
+    QTRY_VERIFY(find("settingsSearch"));
+    auto *save = find("saveWorkspaceSettings");
+    QVERIFY(save);
+    QTRY_VERIFY(save->width() > 0 &&
+                save->mapToScene(QPointF(save->width(), 0)).x() <
+                    view->width() - 10);
+    click("settingsAppearance");
+    QTRY_VERIFY(find("harnessLanguage"));
+    click("settingsMemory");
+    QTRY_VERIFY(!find("harnessLanguage"));
+    find("settingsSearch")->setProperty("text", "archiv");
+    QTRY_VERIFY(!find("settingsAppearance"));
+    click("settingsArchive");
+    QTRY_VERIFY(find("restoreConversation"));
+    QVERIFY(!find("saveWorkspaceSettings"));
+    click("deleteConversation");
+    QCOMPARE(window->property("action").toString(), "confirm:p/legacy");
+    click("restoreConversation");
+    QCOMPARE(window->property("action").toString(), "restore:p/legacy");
+    QTest::keyClick(view, Qt::Key_Escape);
+    QTRY_VERIFY(!find("settingsSearch"));
+  }
+
+  void sidebarModelChangesDoNotNavigateOrCoverTheCloseButton() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/SidebarTabs.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine);
+    component.setData(
+        "import QtQuick\nSidebarTabs {\n"
+        "  currentView: 0; views: []; width: 520; height: 40\n"
+        "  addHint: 'Add'; hideHint: 'Hide'\n"
+        "  labelFor: (v, i) => 'Evidence ' + (i + 1)\n"
+        "  titleFor: v => String(v)\n"
+        "  onCloseRequested: visible = false\n"
+        "}",
+        QUrl::fromLocalFile(QFileInfo(path).absolutePath() + "/TabsTest.qml"));
+    QQuickWindow window;
+    window.resize(560, 100);
+    std::unique_ptr<QObject> item(component.create());
+    QVERIFY2(item, qPrintable(component.errorString()));
+    auto *header = qobject_cast<QQuickItem *>(item.get());
+    QVERIFY(header);
+    header->setParentItem(window.contentItem());
+    window.show();
+    QSignalSpy selected(header, SIGNAL(selected(int)));
+    QSignalSpy closed(header, SIGNAL(closeRequested()));
+    QVERIFY(selected.isValid() && closed.isValid());
+    auto *hide = header->findChild<QQuickItem *>("hideSidebar");
+    QVERIFY(hide);
+    QVariantList views;
+    for (int n : {1, 4, 24, 36}) {
+      while (views.size() < n)
+        views.append(views.size());
+      header->setVisible(true);
+      header->setWidth(n <= 4 ? 520 : 300);
+      header->setProperty("views", views);
+      header->setProperty("currentView", n - 1);
+      QTRY_VERIFY(hide->width() > 0 && hide->x() > 0 &&
+                  hide->x() + hide->width() <= header->width() + 1);
+      QCoreApplication::processEvents();
+      const auto center = hide->mapToScene(hide->boundingRect().center());
+      QTest::mouseClick(&window, Qt::LeftButton, {}, center.toPoint());
+      QTRY_VERIFY(!header->isVisible());
+      QVERIFY(selected.isEmpty());
+    }
+    QCOMPARE(closed.size(), 4);
+  }
+
+  void modelLimitFollowsOnlyTheCurrentSelection() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent backendComponent(&engine);
+    backendComponent.setData(
+        "import QtQuick\n"
+        "QtObject {\n"
+        "property var modelSettings: ({protocol: \"responses\", url: "
+        "\"https://example.invalid/v1\",\n"
+        "model: \"sample\", contextTokens: 128000, outputTokens: 8192, "
+        "followModelContext: true})\n"
+        "property bool credentialBusy: false\n"
+        "property bool testingConnection: false\n"
+        "property string credentialStatus: \"\"\n"
+        "property string connectionStatus: \"\"\n"
+        "property string mcpPath: \"\"\n"
+        "property int ticket: 0\n"
+        "signal credentialChanged()\n"
+        "signal modelSettingsSaved()\n"
+        "signal modelContextResolved(int id, int tokens, string error)\n"
+        "function requestModelContext(id, settings, key, clear) { ticket = id "
+        "}\n"
+        "function cancelModelContext() {}\n"
+        "function cancelConnectionTest() {}\n"
+        "}\n",
+        QUrl());
+    std::unique_ptr<QObject> backend(backendComponent.create());
+    QVERIFY2(backend, qPrintable(backendComponent.errorString()));
+    QQuickWindow window;
+    window.resize(1200, 900);
+    const auto path = QFINDTESTDATA("../ui/ModelSettings.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> page(component.createWithInitialProperties(
+        {{"backend", QVariant::fromValue(backend.get())},
+         {"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(page, qPrintable(component.errorString()));
+    const auto value = [&](const QString &expression) {
+      return QQmlExpression(qmlContext(page.get()), page.get(), expression)
+          .evaluate();
+    };
+    const auto deliver = [&](int ticket, int limit) {
+      return QMetaObject::invokeMethod(backend.get(), "modelContextResolved",
+                                       Q_ARG(int, ticket), Q_ARG(int, limit),
+                                       Q_ARG(QString, QString{}));
+    };
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(backend->property("ticket").toInt() > 0);
+    const int first = backend->property("ticket").toInt();
+    QVERIFY(!page->property("contextReady").toBool());
+    QVERIFY(deliver(first, 1048576));
+    QCOMPARE(value("values().contextTokens").toInt(), 1048576);
+    QCOMPARE(value("values().outputTokens").toInt(), 8192);
+    QVERIFY(value("values().followModelContext").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "invalidateLimit"));
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "checkLimit"));
+    const int second = backend->property("ticket").toInt();
+    QVERIFY(second > first);
+    QVERIFY(deliver(first, 999999));
+    QVERIFY(!page->property("contextReady").toBool());
+    QVERIFY(deliver(second, 0));
+    QVERIFY(page->property("contextReady").toBool());
+    QVERIFY(!value("values().followModelContext").toBool());
+    QVERIFY(!page->property("limitMessage").toString().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
+  }
+
+  void editAndSaveInTheAppearancePage() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    const auto defaults = appearance.preferences();
+    const auto path = QFINDTESTDATA("../ui/AppearanceSettings.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    connect(&appearance, &HarnessAppearance::languageChanged, &engine,
+            &QQmlEngine::retranslate);
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> page(component.create());
+    QVERIFY2(page, qPrintable(component.errorString()));
+    auto *language = page->findChild<QObject *>("harnessLanguage");
+    auto *colors = page->findChild<QObject *>("harnessTheme");
+    QVERIFY(language && colors);
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "load"));
+    QCOMPARE(language->property("count").toInt(),
+             interfaceLanguages().size() + 2);
+    QCOMPARE(language->property("currentValue").toString(), "workbench");
+    language->setProperty("currentIndex",
+                          interfaceLanguages().indexOf("zh-CN") + 2);
+    colors->setProperty("currentIndex", 3);
+    QCOMPARE(language->property("currentText").toString(), "简体中文");
+    QCOMPARE(appearance.preferences(), defaults);
+    QQmlExpression save(qmlContext(page.get()), page.get(),
+                        "appearance.save(values())");
+    QVERIFY(save.evaluate().toString().isEmpty());
+    QVERIFY2(!save.hasError(), qPrintable(save.error().toString()));
+    QCOMPARE(appearance.language(), "zh-CN");
+    QVERIFY(appearance.light());
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "load"));
+    QCOMPARE(colors->property("currentText").toString(), "浅色");
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "restoreDefaults"));
+    QCOMPARE(language->property("currentText").toString(), "跟随 NeverD");
+    QCOMPARE(appearance.language(), "zh-CN");
+    QVERIFY(save.evaluate().toString().isEmpty());
+    QCOMPARE(appearance.preferences(), defaults);
+  }
+
+  void defaultAndOverride() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QFont font("Sans Serif", 11);
+    QVariantMap saved;
+    {
+      HarnessAppearance appearance(directory.path(), font);
+      appearance.refresh();
+      QCOMPARE(appearance.language(), workbenchLanguage());
+      QCOMPARE(appearance.preferences()["theme"].toString(), "workbench");
+      QCOMPARE(appearance.interfaceFont().pointSizeF(), 11.0);
+      const auto defaults = appearance.preferences();
+      QVERIFY(appearance.save(defaults).isEmpty());
+      QVERIFY(!QFile::exists(directory.filePath("appearance.json")));
+      saved = defaults;
+      saved["language"] = "zh-CN";
+      saved["theme"] = "hc-light";
+      saved["interfacePx"] = 15;
+      saved["conversationPx"] = 18;
+      saved["codePx"] = 13;
+      QVERIFY(appearance.save(saved).isEmpty());
+      QCOMPARE(appearance.language(), "zh-CN");
+      QCOMPARE(interfaceLanguage(), "zh-CN");
+      QCOMPARE(QCoreApplication::translate("WorkspaceSettings", "Appearance"),
+               "外观");
+      QCOMPARE(appearance.themeMode(),
+               int(HarnessAppearance::HighContrastLight));
+      const auto unit =
+          72.0 / QGuiApplication::primaryScreen()->logicalDotsPerInchY();
+      QCOMPARE(appearance.interfaceFont().pointSizeF(), 15 * unit);
+      QCOMPARE(appearance.conversationPoints(), 18 * unit);
+      QCOMPARE(appearance.codePoints(), 13 * unit);
+      auto changed = saved;
+      changed["codePx"] = 24;
+      QVERIFY(appearance.save(changed).isEmpty());
+      QCOMPARE(appearance.conversationPoints(), 18 * unit);
+      QCOMPARE(appearance.codePoints(), 24 * unit);
+      saved = changed;
+    }
+    HarnessAppearance reopened(directory.path(), font);
+    reopened.refresh();
+    QCOMPARE(reopened.preferences(), saved);
+    QCOMPARE(reopened.language(), "zh-CN");
+    QVERIFY(reopened.highContrast());
+    QVERIFY(reopened.light());
+    QTemporaryDir other;
+    QVERIFY(other.isValid());
+    HarnessAppearance independent(other.path(), font);
+    independent.refresh();
+    QCOMPARE(independent.language(), workbenchLanguage());
+    QCOMPARE(independent.preferences()["codePx"].toInt(), 0);
+  }
+
+  void languageCatalogsAndDirection() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 10));
+    appearance.refresh();
+    QStringList languages;
+    for (const auto &entry : appearance.languages()) {
+      const auto code = entry.toMap()["id"].toString();
+      languages.append(code);
+      auto values = appearance.preferences();
+      values["language"] = code;
+      QVERIFY(appearance.save(values).isEmpty());
+      QCOMPARE(appearance.language(), code);
+      QCOMPARE(QGuiApplication::isRightToLeft(), code == "ar");
+      const auto label =
+          QCoreApplication::translate("WorkspaceSettings", "Appearance");
+      QCOMPARE(label == "Appearance", code == "en");
+    }
+    QCOMPARE(languages, interfaceLanguages());
+    auto values = appearance.preferences();
+    values["language"] = "en";
+    QVERIFY(appearance.save(values).isEmpty());
+    QVERIFY(!appearance.rightToLeft());
+    QCOMPARE(QCoreApplication::translate("WorkspaceSettings", "Appearance"),
+             "Appearance");
+  }
+
+  void systemLanguages() {
+    QCOMPARE(HarnessAppearance::systemLanguage({"zh-Hant-HK"}), "zh-TW");
+    QCOMPARE(HarnessAppearance::systemLanguage({"zh-Hans-SG"}), "zh-CN");
+    QCOMPARE(HarnessAppearance::systemLanguage({"nl-NL", "de-AT"}), "de");
+    QCOMPARE(HarnessAppearance::systemLanguage({"nl-NL"}), "en");
+  }
+
+  void restoreInheritedChoices() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    const auto defaults = appearance.preferences();
+    const auto inheritedMode = appearance.themeMode();
+    auto values = defaults;
+    values["language"] = "system";
+    values["theme"] = "system";
+    values["interfacePx"] = 20;
+    QVERIFY(appearance.save(values).isEmpty());
+    QCOMPARE(appearance.language(), HarnessAppearance::systemLanguage(
+                                        QLocale::system().uiLanguages()));
+    for (const auto &entry : QList<QPair<QString, int>>{
+             {"dark", HarnessAppearance::Dark},
+             {"light", HarnessAppearance::Light},
+             {"hc-dark", HarnessAppearance::HighContrastDark},
+             {"hc-light", HarnessAppearance::HighContrastLight}}) {
+      values["theme"] = entry.first;
+      QVERIFY(appearance.save(values).isEmpty());
+      QCOMPARE(appearance.themeMode(), entry.second);
+    }
+    QVERIFY(appearance.save(defaults).isEmpty());
+    QCOMPARE(appearance.language(), workbenchLanguage());
+    QCOMPARE(appearance.themeMode(), inheritedMode);
+    QCOMPARE(appearance.interfaceFont().pointSizeF(), 11.0);
+  }
+
+  void failedSavePreservesLastGoodChoices() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    const auto valid = appearance.preferences();
+    auto values = valid;
+    values["language"] = "unsupported";
+    QVERIFY(!appearance.save(values).isEmpty());
+    values["language"] = "de";
+    values["codePx"] = 99;
+    QVERIFY(!appearance.save(values).isEmpty());
+    values["codePx"] = 16;
+    QVERIFY(QDir(directory.path()).mkdir("appearance.json"));
+    QVERIFY(!appearance.save(values).isEmpty());
+    QCOMPARE(appearance.preferences(), valid);
+    QCOMPARE(appearance.language(), workbenchLanguage());
+  }
+};
+
+QTEST_MAIN(HarnessAppearanceTests)
+#include "HarnessAppearanceTests.moc"

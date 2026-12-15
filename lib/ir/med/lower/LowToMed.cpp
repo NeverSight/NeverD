@@ -23,6 +23,7 @@
 #include "GoCurrentGoroutine.h"
 #include "GoStackGrowth.h"
 #include "GoWrapperHandOff.h"
+#include "LowToMedCallReturnDetail.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 
@@ -70,6 +71,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/MedConstantDivision.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
@@ -80,6 +82,7 @@
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
+#include "neverd/ir/med/X86/X86ReturnSlot.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -659,6 +662,11 @@ bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
   for (const FormattedCallArgument &Argument : Call->second.Arguments) {
     if (Argument.Pointer)
       MOp.ExactPointerInputs |= uint64_t(1) << (MOp.NumInputs - 1);
+    if (Argument.EntryStackOffset) {
+      MOp.addInput(loadCallStackArgument(MB, LOp, Argument.EntryStackOffset,
+                                         Argument.Bytes, MOp.IsTailCall));
+      continue;
+    }
     if (!Argument.Floating) {
       MOp.addInput(
           ndVarToMedVar(NdVar::reg(Argument.Register, Argument.Bytes)));
@@ -2495,11 +2503,13 @@ MedFunc LowToMedConverter::convertFunction(
               MOp.Output.Id = -1;
           };
           if (auto It = LinuxCalls->Direct.find(Target);
-              !TailCall && It != LinuxCalls->Direct.end())
+              !TailCall && It != LinuxCalls->Direct.end()) {
             BindKernel(It->second);
-          else if (Image && Image->X86LinuxSites &&
-                   Image->X86LinuxSites->isVoidLogger(Target) &&
-                   !Image->functionHasBytePatch(Target)) {
+            if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
+              LinuxWideSites.push_back(MOp.Addr);
+          } else if (Image && Image->X86LinuxSites &&
+                     Image->X86LinuxSites->isVoidLogger(Target) &&
+                     !Image->functionHasBytePatch(Target)) {
             // The result is independent of the format. On i386, keep
             // recovering variadic arguments from the caller's stack.
             MOp.Output = MedVar{};
@@ -2515,15 +2525,21 @@ MedFunc LowToMedConverter::convertFunction(
               It->second.Slot == Target) {
             using Contract = X86LinuxCalls::Paravirt::Contract;
             const auto ABI = It->second.ABI;
+            // The patch record and the memory-indirect instruction agree:
+            // this is the storage address, not a callable code address.
+            MOp.Inputs[0].Provenance = ConstantAddressProvenance::DataAddress;
+            MOp.Inputs[0].AddressOwnerVA = Target;
             FixedIntegerCallArguments Args;
-            if (ABI == Contract::VcpuPreempted)
+            if (ABI == Contract::VcpuPreempted || ABI == Contract::VoidDI)
               Args.Parameters.push_back(
                   {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, Args, false);
             // PVOP_*CALLEE preserves GPRs, not the flags or vector file.
-            MOp.CallPreservedGPRs = ABI == Contract::Void ? 0xffffu : 0xfffeu;
-            if (ABI == Contract::Void) {
+            if (It->second.calleeSave())
+              MOp.CallPreservedGPRs =
+                  ABI == Contract::CalleeSaveVoid ? 0xffffu : 0xfffeu;
+            if (It->second.returnsVoid()) {
               MOp.Output = MedVar{};
               MOp.Output.Id = -1;
             }
@@ -3216,12 +3232,7 @@ MedFunc LowToMedConverter::convertFunction(
     // but the current block has a PHI for a wider register (RSI), insert a
     // SUBBYTES and update the read to use the extracted value.
     {
-      int MaxSSAVer = 0;
-      for (auto &MB : Func.Blocks)
-        for (auto &Op : MB.Ops)
-          if (Op.Output.SSAVer > MaxSSAVer)
-            MaxSSAVer = Op.Output.SSAVer;
-      int NextVer = MaxSSAVer + 100;
+      int NextVer = lowtomed_detail::nextDefinitionVersion(Func);
 
       for (auto &MB : Func.Blocks) {
         if (MB.Phis.empty())
@@ -3552,6 +3563,17 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "foldImmutableTableScans");
     }
+    // A constant division reads as the C that writes it once SSA and
+    // propagation have settled its operations, before any selector plan
+    // binds them.
+    if (ConstantDivisionRecovery &&
+        recoverConstantDivisions(Func, [this] { return allocTempId(); })) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "recoverConstantDivisions");
+    }
+    // A RET that pops a slot straddling the caller's return address goes to
+    // no caller.
+    requireX86ReturnSlots(Func, TheArch, Fmt);
     if (LinuxCalls && SourceReturnProjectionEnabled) {
       // Wait for copy propagation and dead flag elimination. Otherwise
       // unused carry/borrow calculations look like escaping cursor uses.

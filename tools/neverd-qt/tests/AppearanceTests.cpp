@@ -24,12 +24,14 @@
 #include "HighlightLocks.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
+#include "JVMRecoveryDialog.h"
 #include "Language.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
 #include "ScriptRecoveryDialog.h"
 #include "Session.h"
+#include "SetTypeDialog.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -133,6 +135,14 @@ qreal contrast(const QColor &ink, const QColor &surface) {
   return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
 }
 
+void addControlThemes() {
+  QTest::addColumn<int>("mode");
+  QTest::newRow("dark") << int(Theme::Mode::Dark);
+  QTest::newRow("light") << int(Theme::Mode::Light);
+  QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
+  QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
+}
+
 /// \p count rows of a list of functions.
 QJsonArray functionRows(int count) {
   QJsonArray rows;
@@ -203,6 +213,68 @@ private slots:
       }
       if (normal)
         QVERIFY(contrast(down, bar) > contrast(hover, bar));
+    }
+  }
+
+  void artifactPathKeepsItsOwnPicker_data() {
+    QTest::addColumn<QString>("prefix");
+    for (auto *name : {"lua", "python", "jvm"})
+      QTest::newRow(name) << QString::fromLatin1(name);
+  }
+
+  void artifactPathKeepsItsOwnPicker() {
+    QFETCH(QString, prefix);
+    const bool jvm = prefix == "jvm";
+    std::unique_ptr<QDialog> dialog;
+    if (jvm)
+      dialog = std::make_unique<JVMRecoveryDialog>(QString{});
+    else
+      dialog = std::make_unique<ScriptRecoveryDialog>(
+          QString{}, nullptr,
+          prefix == "python" ? ScriptLanguage::Python : ScriptLanguage::Lua);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    auto *path = dialog->findChild<QLineEdit *>(prefix + "Path");
+    QVERIFY(path);
+    auto *browse = path->findChild<QToolButton *>();
+    QVERIFY(browse && browse->isVisible() && !browse->icon().isNull());
+    QVERIFY(!browse->accessibleName().isEmpty() &&
+            !browse->toolTip().isEmpty());
+    auto *results = dialog->findChild<QComboBox *>(
+        prefix + (jvm ? "Results" : "Prototypes"));
+    QVERIFY(results && !results->count() && !results->isVisible());
+    // The first view gives the unused export row back to the editor.
+    for (auto *suffix :
+         {"Copy", jvm ? "ExportView" : "ExportSource", "ExportReport"}) {
+      auto *action = dialog->findChild<QPushButton *>(prefix + suffix);
+      QVERIFY(action && !action->isVisible() && !action->isEnabled());
+    }
+    if (prefix == "python") {
+      auto *native = dialog->findChild<QPushButton *>("pythonNative");
+      QVERIFY(native && !native->isVisible());
+    }
+
+    // The embedded button, not the window's primary action, owns Return.
+    QVERIFY(QObject::disconnect(browse, &QToolButton::clicked, dialog.get(),
+                                nullptr));
+    QSignalSpy clicks(browse, &QToolButton::clicked);
+    path->setFocus();
+    QTest::keyClick(path, Qt::Key_Tab);
+    QCOMPARE(dialog->focusWidget(), browse);
+    QTest::keyClick(browse, Qt::Key_Return);
+    QTest::keyClick(browse, Qt::Key_Enter, Qt::KeypadModifier);
+    QCOMPARE(clicks.size(), 2);
+    path->setEnabled(false);
+    QVERIFY(!browse->isEnabled());
+    auto *primary = dialog->findChild<QPushButton *>(
+        prefix + (jvm ? "Inspect" : "Recover"));
+    QVERIFY(primary);
+    if (jvm) {
+      QVERIFY(primary->property("mainAction").toBool());
+      for (auto *button : dialog->findChildren<QPushButton *>())
+        QVERIFY(!button->isDefault() && !button->autoDefault());
+    } else {
+      QVERIFY(primary->isDefault());
     }
   }
 
@@ -1074,11 +1146,14 @@ private slots:
              Theme::Choice::Dark);
   }
 
-  void darkFieldsDistinguishTypingFromChoosing() {
+  void fieldsDistinguishTypingFromChoosing_data() { addControlThemes(); }
+
+  void fieldsDistinguishTypingFromChoosing() {
+    QFETCH(int, mode);
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
-    theme.setMode(Theme::Mode::Dark);
+    theme.setMode(Theme::Mode(mode));
     QWidget window;
     auto *layout = new QVBoxLayout(&window);
     auto *field = new QLineEdit;
@@ -1105,20 +1180,36 @@ private slots:
     field->setAttribute(Qt::WA_UnderMouse, false);
     const auto input = color(field, 3);
     const auto surface = theme.chrome("Window");
-    QVERIFY(luminance(input) < luminance(surface));
     QCOMPARE(input, theme.chrome("TextField"));
     QCOMPARE(color(editable, 3), input);
     QCOMPARE(color(spin, 3), input);
     QCOMPARE(color(notes, 3), input);
-    QCOMPARE(color(choice, 3), theme.chrome("Input"));
-    QVERIFY(luminance(color(choice, 3)) > luminance(surface));
+    const auto option = color(choice, 3);
+    if (theme.highContrast()) {
+      // Preserve the desktop's black or white canvas. The arrow and the
+      // outline, not another shade, identify a selector.
+      QCOMPARE(input, surface);
+      QCOMPARE(option, surface);
+      for (const auto *role : {"InputBorder", "FieldHover", "FieldFocus"})
+        QVERIFY(contrast(theme.chrome(role), surface) >= 3.0);
+    } else if (theme.dark()) {
+      QVERIFY(luminance(input) < luminance(surface));
+      QVERIFY(luminance(option) > luminance(surface));
+    } else {
+      QVERIFY(luminance(input) > luminance(surface));
+      QVERIFY(luminance(option) < luminance(surface));
+    }
     QCOMPARE(color(field, 0), theme.chrome("InputBorder"));
+    const auto restingEdge = color(field, 0);
     field->setAttribute(Qt::WA_UnderMouse);
-    QCOMPARE(color(field, 0), theme.chrome("FieldHover"));
+    const auto hoverEdge = color(field, 0);
+    QCOMPARE(hoverEdge, theme.chrome("FieldHover"));
+    QVERIFY(hoverEdge != restingEdge);
     QCOMPARE(color(field, 3), input);
     field->setFocus(Qt::TabFocusReason);
     QTRY_VERIFY(field->hasFocus());
     QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
+    QVERIFY(color(field, 0) != hoverEdge && color(field, 0) != restingEdge);
     // Focus moves the edge. It must not tint a path or a whole editor.
     QCOMPARE(color(field, 3), input);
     notes->setFocus(Qt::TabFocusReason);
@@ -1130,6 +1221,18 @@ private slots:
       QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
       QVERIFY(contrast(theme.chrome("FieldFocus"), fill) >= 3.0);
     }
+  }
+
+  void typeResetKeepsItsRoleBesideApply() {
+    Session session(QStringLiteral("unused-worker"));
+    SetTypeDialog dialog(session, 0, std::nullopt, QStringLiteral("reader"));
+    auto *reset = dialog.findChild<QPushButton *>("setTypeReset");
+    auto *apply = dialog.findChild<QPushButton *>("setTypeApply");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(reset && apply && buttons);
+    QVERIFY(reset->isFlat() && !reset->icon().isNull());
+    QCOMPARE(buttons->buttonRole(reset), QDialogButtonBox::ResetRole);
+    QVERIFY(apply->isDefault());
   }
 
   void inspectorCopyCommandsLeaveTheAccentToClose() {
@@ -1175,7 +1278,7 @@ private slots:
       const QPoint edge(0, center.y());
       const auto plain = face();
       QCOMPARE(plain.pixelColor(center), surface);
-      if (mode == Theme::Mode::Dark) {
+      if (!theme.highContrast()) {
         const auto ink = button.palette().color(QPalette::ButtonText);
         QVERIFY(ink.saturation() < theme.chrome("ListSelection").saturation());
         for (const auto &color : {surface, theme.chrome("ButtonHover"),
@@ -1212,11 +1315,16 @@ private slots:
     }
   }
 
+  void primaryActionGivesPressFeedbackWithoutLosingContrast_data() {
+    addControlThemes();
+  }
+
   void primaryActionGivesPressFeedbackWithoutLosingContrast() {
+    QFETCH(int, mode);
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
-    theme.setMode(Theme::Mode::Dark);
+    theme.setMode(Theme::Mode(mode));
     QPushButton button;
     button.setDefault(true);
     button.resize(100, 32);
@@ -1226,13 +1334,27 @@ private slots:
       return image.pixelColor(image.rect().center());
     };
     const auto normal = fill();
+    button.setAttribute(Qt::WA_UnderMouse);
+    const QPoint center = button.rect().center();
+    QMouseEvent move(QEvent::MouseMove, center, button.mapToGlobal(center),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&button, &move);
+    const auto hover = fill();
+    QCOMPARE(hover, theme.chrome("ButtonPrimaryHover"));
+    if (theme.highContrast()) {
+      const QImage image = button.grab().toImage();
+      QCOMPARE(image.pixelColor(0, image.height() / 2),
+               theme.chrome("ButtonHoverBorder"));
+    } else {
+      QVERIFY(normal != hover);
+    }
     button.setDown(true);
     const auto pressed = fill();
-    QVERIFY(normal != pressed);
+    QVERIFY(pressed != normal && pressed != hover);
     QCOMPARE(pressed, theme.chrome("ButtonPrimaryPressed"));
-    for (const auto &color :
-         {normal, theme.chrome("ButtonPrimaryHover"), pressed})
-      QVERIFY(contrast(theme.chrome("ButtonPrimaryText"), color) >= 4.5);
+    for (const auto &color : {normal, hover, pressed})
+      QVERIFY(contrast(theme.chrome("ButtonPrimaryText"), color) >=
+              (theme.highContrast() ? 7.0 : 4.5));
   }
 
   void aToolButtonThatIsOnTakesAQuietGray_data() {
@@ -2359,10 +2481,10 @@ private slots:
     };
     const QImage accepted = drawn(accept);
     QCOMPARE(drawn(main), accepted);
-    // And the accent is something to see where a theme fills it; a high
-    // contrast theme outlines every button alike.
+    // Even on a black canvas, the primary outline identifies the action.
+    // Disabled high contrast buttons share one subdued outline.
     const QImage ordinary = drawn(plain);
-    if (mode == int(Theme::Mode::Dark) || mode == int(Theme::Mode::Light))
+    if (enabled || !theme.highContrast())
       QVERIFY(ordinary != accepted);
     // Marked once it is shown, a button takes the accent just the same, and
     // gives it up again when a window passes it to another command.
@@ -3743,19 +3865,44 @@ private slots:
     const auto ui = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
     const auto fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     const auto code = Theme::defaultCodeFont();
-    QCOMPARE(QApplication::font().pointSizeF(), ui.pointSizeF());
-    QCOMPARE(QApplication::font().pixelSize(), ui.pixelSize());
-    QCOMPARE(code.pointSizeF(), ui.pointSizeF());
-    QCOMPARE(code.pixelSize(), ui.pixelSize());
+    const auto reading = QApplication::font();
+#ifdef Q_OS_WIN
+    QCOMPARE(QFontInfo(reading).pixelSize(),
+             std::max(13, QFontInfo(ui).pixelSize()));
+    QVERIFY(QFontInfo(reading).weight() >= QFont::DemiBold);
+    QCOMPARE(QFontInfo(code).weight(), QFont::Bold);
+    QCOMPARE(code.hintingPreference(), QFont::PreferNoHinting);
+#else
+    QCOMPARE(reading.pointSizeF(), ui.pointSizeF());
+    QCOMPARE(reading.pixelSize(), ui.pixelSize());
+#endif
+    QCOMPARE(code.pointSizeF(), reading.pointSizeF());
+    QCOMPARE(code.pixelSize(), reading.pixelSize());
     QLineEdit field("Address or expression");
     field.ensurePolished();
-    QCOMPARE(QFontInfo(field.font()).pixelSize(), QFontInfo(ui).pixelSize());
+    QCOMPARE(QFontInfo(field.font()).pixelSize(),
+             QFontInfo(reading).pixelSize());
     qInfo() << "Platform font sizes: UI" << ui.pointSizeF() << "pt /"
             << QFontInfo(ui).pixelSize() << "px; code" << code.pointSizeF()
             << "pt /" << QFontInfo(code).pixelSize() << "px; system fixed font"
             << fixed.pointSizeF() << "pt; screen DPI"
             << QGuiApplication::primaryScreen()->logicalDotsPerInch() << "DPR"
             << QGuiApplication::primaryScreen()->devicePixelRatio();
+  }
+
+  void startupFontOverrideLeavesSavedChoiceIntact() {
+    auto &theme = Theme::instance();
+    const auto original = theme.codeFont();
+    const auto restore = qScopeGuard([&] { theme.setCodeFont(original); });
+    QFont custom = original;
+    custom.setPointSize(17);
+    custom.setBold(true);
+    theme.setCodeFont(custom);
+    const auto saved = QSettings().value("appearance/codeFont");
+    theme.startWithDefaultCodeFont();
+    theme.apply();
+    QCOMPARE(theme.codeFont(), Theme::defaultCodeFont());
+    QCOMPARE(QSettings().value("appearance/codeFont"), saved);
   }
 
   void codeFontZoomPreservesFractionalAndPixelSizes_data() {
@@ -3786,7 +3933,7 @@ private slots:
     theme.zoomCodeFont(-1);
     QCOMPARE(theme.codeFont().pointSizeF(), initial);
     theme.resetCodeFontSize();
-    const auto defaults = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    const auto defaults = Theme::defaultCodeFont();
     QCOMPARE(theme.codeFont().pointSizeF(), defaults.pointSizeF());
     QCOMPARE(theme.codeFont().pixelSize(), defaults.pixelSize());
     QCOMPARE(theme.codeFont().family(), chosen.family());

@@ -343,6 +343,67 @@ TEST(ReturnContracts, AArch64SEHLeafRequiresACompleteUnwrittenResult) {
   EXPECT_FALSE(IsVoid({Leaf, Caller}));
 }
 
+TEST(ReturnContracts, AArch64SourceNeedsAnUnwrittenPathForAFullRegisterInput) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  auto X0 = [&](int Version) {
+    auto V = inRegister(TRI.IntReturnReg, TRI.FullRegWidth, 0, Version);
+    V.TheArch = Image.Arch;
+    return V;
+  };
+  const auto Word = sized(X0(-1), 4);
+  MedFunc F =
+      function(CalleeEntry,
+               {block({operation(NdOp::COND_BR, {}, {Word})}, {}, {1, 2}),
+                block({operation(NdOp::COPY, X0(1), {MedVar::makeConst(7, 8)})},
+                      {0}, {2}),
+                block({returning(X0(2))}, {0, 1})});
+  F.CompleteLiftCoverage = true;
+  F.Params.push_back(Word);
+  F.Params.front().Kind = MedVar::Param;
+  F.TypedParams.push_back({"arg0", NdType::makeInt(4)});
+  F.Blocks.back().Phis.push_back(PhiNode{X0(2), {{0, X0(-1)}, {1, X0(1)}}, {}});
+  LowFunc Body;
+  Body.Entry = CalleeEntry;
+  for (MedBlock &B : F.Blocks) {
+    LowBlock &L = Body.Blocks.emplace_back();
+    L.Id = B.Id;
+    L.StartAddr = B.StartAddr = CalleeEntry + B.Id * 4;
+    L.Preds = B.Preds;
+    L.Succs = B.Succs;
+  }
+  auto Width = [&](MedStackProjection Projection = MedStackProjection::Source) {
+    PipelineResult Probe;
+    Probe.MedFuncs.push_back(F);
+    Probe.LowFuncs.push_back(Body);
+    settleReturnContracts(Image, Probe, nullptr, Projection);
+    const auto &G = Probe.MedFuncs.front();
+    EXPECT_EQ(G.Params.front().Size, G.TypedParams.front().Type->Size);
+    return G.Params.front().Size;
+  };
+  EXPECT_EQ(Width(), 8u);
+  EXPECT_EQ(Width(MedStackProjection::Machine), 4u);
+  F.SourceParametersBound = true;
+  EXPECT_EQ(Width(), 4u);
+  F.SourceParametersBound = false;
+  Body.Blocks.front().ExceptionalSuccs.emplace_back();
+  EXPECT_EQ(Width(), 4u);
+  Body.Blocks.front().ExceptionalSuccs.clear();
+  LowOp &Op = Body.Blocks.front().Ops.emplace_back();
+  Op.Opcode = NdOp::CALL;
+  EXPECT_EQ(Width(), 4u);
+  Op.Opcode = NdOp::COPY;
+  Op.Output = NdVar::reg(TRI.IntReturnReg, 4);
+  Op.addInput(NdVar::cst(1, 4));
+  EXPECT_EQ(Width(), 4u);
+  Op.Output = NdVar::reg(TRI.IntReturnReg + TRI.FullRegWidth, 4);
+  EXPECT_EQ(Width(), 8u);
+  Body.TruncatedPathAddresses.push_back(CalleeEntry);
+  EXPECT_EQ(Width(), 4u);
+}
+
 TEST(ReturnContracts, AArch64IncomingResultRegisterRequiresACallerRead) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;
@@ -2550,6 +2611,42 @@ TEST(ReturnContracts, AnAssignedThrowDoesNotNeedAFallthroughResult) {
     ASSERT_FALSE(High.Body.empty());
     EXPECT_EQ(High.Body.back().Kind == StmtKind::Return, !NoReturn);
   }
+}
+
+TEST(ReturnContracts, WideResultDoesNotReuseAnUnreadCallClobber) {
+  // A later void call owns the highest EAX version even when nobody
+  // reads it back. Its otherwise unused EDX id is also reserved.
+  auto Low = inRegister(x86reg::RAX, 4, 1, 1);
+  Low.TheArch = Arch::X86;
+  auto Call = operation(NdOp::CALL, Low, {MedVar::makeConst(CalleeEntry, 4)});
+  Call.CallSiteId = 1;
+  Call.Addr = CallerEntry;
+  auto Later =
+      operation(NdOp::CALL, {}, {MedVar::makeConst(CalleeEntry + 64, 4)});
+  Later.CallSiteId = 2;
+  Later.Addr = CallerEntry + 5;
+  auto F = function(CallerEntry,
+                    {block({Call, Later, operation(NdOp::RETURN, {}, {})})});
+  auto Killed = Low;
+  Killed.SSAVer = 2;
+  auto High = inRegister(x86reg::RDX, 4, 2, 3);
+  High.TheArch = Arch::X86;
+  F.CallClobbers = {{Killed, 2}, {High, 2}};
+  const std::set<va_t> Wide{CalleeEntry};
+  modelCallWideIntReturn(F, Arch::X86, &Wide);
+  const auto &Ops = F.Blocks.front().Ops;
+  ASSERT_EQ(Ops.size(), 5u);
+  EXPECT_EQ(Ops[0].Output.Size, 8u);
+  EXPECT_GT(Ops[0].Output.Id, High.Id);
+  ASSERT_EQ(Ops[1].Opcode, NdOp::SUBBYTES);
+  EXPECT_EQ(Ops[1].Output.Id, Low.Id);
+  EXPECT_NE(Ops[1].Output.SSAVer, Killed.SSAVer);
+  ASSERT_EQ(Ops[2].Opcode, NdOp::SUBBYTES);
+  EXPECT_EQ(Ops[2].Output.RegOff, x86reg::RDX);
+  EXPECT_NE(Ops[2].Output.SSAVer, High.SSAVer);
+  ASSERT_EQ(F.CallClobbers.size(), 2u);
+  EXPECT_EQ(F.CallClobbers[0].Value, Killed);
+  EXPECT_EQ(F.CallClobbers[1].Value, High);
 }
 
 TEST(ReturnContracts, AResultLowWordReachesAJoinThroughASplitEdge) {

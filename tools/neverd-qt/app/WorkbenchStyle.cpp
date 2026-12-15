@@ -382,7 +382,7 @@ DeviceBox fieldFace(const QWidget &field) {
   const bool focus = field.hasFocus();
   // Paint the outer box once, including for spin boxes and editable combos.
   const bool choice = combo && !combo->isEditable();
-  face.fill = chrome(command || choice ? "Input" : "TextField");
+  face.fill = chrome(command ? "Input" : choice ? "ChoiceField" : "TextField");
   if (focus)
     face.border = chrome("FieldFocus");
   else if (editor || command)

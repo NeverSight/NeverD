@@ -86,7 +86,7 @@ void bindX86EntryHighBytes(MedFunc &Func) {
   if (Func.SkippedSSA || Func.Blocks.empty())
     return;
   auto &Entry = Func.Blocks.front();
-  if (Entry.StartAddr != Func.Entry || !Entry.Preds.empty() ||
+  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
       !Entry.ExceptionalPreds.empty())
     return;
   std::array<const MedVar *, 4> Words{};
@@ -94,7 +94,8 @@ void bindX86EntryHighBytes(MedFunc &Func) {
   auto End = Entry.Ops.begin();
   for (; End != Entry.Ops.end(); ++End) {
     auto &Op = *End;
-    if (Op.Opcode != NdOp::COPY || Op.OriginSeq >= 0 || Op.Addr != Func.Entry)
+    if (Op.Opcode != NdOp::COPY || Op.OriginSeq >= 0 ||
+        Op.Addr != Entry.StartAddr)
       break;
     const auto &V = Op.Output;
     if (V.Kind != MedVar::Reg || V.SSAVer || V.RegOff / 8 >= Words.size() ||
@@ -135,10 +136,12 @@ llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
       !isLinuxKernelTypeImage(Image))
     return Result;
   const auto &Entry = Func.Blocks.front();
-  if (Entry.StartAddr != Func.Entry || !Entry.Preds.empty() ||
+  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
       !Entry.ExceptionalPreds.empty())
     return Result;
 
+  // A loop at the entry address gets its seeds in a synthetic preheader,
+  // not in the machine block reached by the backedge.
   // Index the exact entry definitions, not all reads of a register number.
   // A PHI input after a call can name a clobber of the very same register.
   std::array<const MedVar *, 2 * (x86reg::R15 / 8 + 1)> Seeds{};

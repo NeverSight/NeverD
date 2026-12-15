@@ -14,6 +14,8 @@
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -83,6 +85,57 @@ void attachLSDA(const BinaryImage &Img, const dwarf_eh::PointerBases &Bases,
     F.Diagnostics.push_back(std::move(Diag));
   if (LSDA.Info)
     F.Itanium = std::move(*LSDA.Info);
+}
+
+/// The starts of code other metadata states, where no LC_FUNCTION_STARTS
+/// delimits the image's functions: exported code and function symbols.
+/// With the linker's starts, the rows stay as written and each function's
+/// extent comes from those starts.
+std::vector<va_t> statedFunctionStarts(const BinaryImage &Img) {
+  std::vector<va_t> Starts;
+  if (Img.MachOHasFunctionStarts)
+    return Starts;
+  for (const Export &Exp : Img.Exports)
+    if (Img.isCodeAddress(Exp.Addr))
+      Starts.push_back(canonicalCodeAddress(Img.Arch, Exp.Addr));
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc && Img.isCodeAddress(Sym.Addr))
+      Starts.push_back(canonicalCodeAddress(Img.Arch, Sym.Addr));
+  llvm::sort(Starts);
+  Starts.erase(std::unique(Starts.begin(), Starts.end()), Starts.end());
+  return Starts;
+}
+
+/// A compact row's parts, one per function the stated starts put in it.
+/// The linker writes one row for a run of adjacent functions whose recipes
+/// are equal, so each part follows the row's recipe; its frame size, when
+/// the prologue holds it, and its signing position are its own.  A row with
+/// an LSDA or an FDE describes one function: each needs a row of its own.
+std::vector<CompactUnwindEntry> rowParts(const BinaryImage &Img,
+                                         const CompactUnwindEntry &Row,
+                                         llvm::ArrayRef<va_t> Starts) {
+  const auto *Inside = llvm::upper_bound(Starts, Row.CodeRange.Begin);
+  if (Row.HasLSDA || Row.Kind == CompactUnwindKind::DwarfFDE ||
+      Inside == Starts.end() || *Inside >= Row.CodeRange.End)
+    return {Row};
+  std::vector<CompactUnwindEntry> Parts;
+  va_t Begin = Row.CodeRange.Begin;
+  const auto Part = [&](va_t End) {
+    CompactUnwindEntry Entry = Row;
+    Entry.CodeRange = {Begin, End};
+    if (Entry.Kind == CompactUnwindKind::FramelessIndirect)
+      Entry.HasStackSize = resolveIndirectStackSize(
+          Img, Row.NativeEncoding, Entry.CodeRange, Entry.StackSize);
+    if (Entry.ReturnAddressSigningOffset &&
+        !isValidEncodingRange(Img.Arch, Row.NativeEncoding, Entry.CodeRange))
+      Entry.SemanticStatus = CompactUnwindSemanticStatus::Partial;
+    Parts.push_back(std::move(Entry));
+    Begin = End;
+  };
+  for (; Inside != Starts.end() && *Inside < Row.CodeRange.End; ++Inside)
+    Part(*Inside);
+  Part(Row.CodeRange.End);
+  return Parts;
 }
 
 } // namespace
@@ -266,12 +319,17 @@ void parseDarwinExceptions(BinaryImage &Img) {
     }
   };
 
-  for (const CompactUnwindEntry &Entry : Compact.Entries) {
+  const std::vector<va_t> StatedStarts = statedFunctionStarts(Img);
+  std::vector<CompactUnwindEntry> Entries;
+  for (const CompactUnwindEntry &Row : Compact.Entries) {
     // A zero recipe only delimits a lookup interval without unwind information.
     // It supplies neither an entry nor a code extent. An independent FDE keeps
     // its own range when normalized below; raw compact parsing retains the gap.
-    if (Entry.NativeEncoding == 0)
+    if (Row.NativeEncoding == 0)
       continue;
+    llvm::append_range(Entries, rowParts(Img, Row, StatedStarts));
+  }
+  for (const CompactUnwindEntry &Entry : Entries) {
     ExceptionFunction F;
     F.Encoding = ExceptionEncoding::CompactUnwind;
     F.Kind = RuntimeFunctionKind::Primary;

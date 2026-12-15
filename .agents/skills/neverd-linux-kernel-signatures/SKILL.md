@@ -21,7 +21,8 @@ git -C signatures rev-parse HEAD
 "$cli" sigs "$image" --auto --sig-base "$PWD/signatures" --json > "$work/public.json"
 ```
 
-Use the same CLI, target and catalog for both sides of a change. Count
+When testing a pack, hold the CLI, target and catalog fixed. When testing
+the matcher, hold the pack fixed and record both CLI and SDK builds. Count
 distinct addresses per image, not rows, alias spellings or PATs. Join
 addresses as integers: CLI and receipt hexadecimal case can differ.
 Report automatic names as a subset. The CLI reports byte candidates, not proven
@@ -57,6 +58,64 @@ python3 -B signatures/scripts/build_mapped_kernel.py "$image" "$map" \
   --source "$donor" --run "$cli" --output "$work/profile"
 ```
 
+First record that byte-identical baseline. To test direct branch changes,
+repeat the command with the **same** donors, `--verify-branches` and a
+new output directory. Require every old address, alias, length and
+automatic name to survive. For each additional site inspect `branch_proof`:
+with this switch alone, only B/BL displacements may change. Even
+unchanged external B/BLs must land on corresponding unique named starts.
+Check donor code mappings,
+a real label at the donor end, and no other copy of the target bytes.
+Never use the flag to infer data references or a target function size.
+
+For remaining misses, keep `--verify-branches` and add only the checks
+for which evidence exists. Replay exactly those settings in the gap audit.
+
+- `--verify-callee-aliases`: require the complete alias set of one sized
+  callee, unique starts and a literal callee body. A zero-size marker can
+  explain an extra label, never a function. Do not select one spelling
+  as a preferred name or extend this to the caller.
+- `--alternatives "$start_hex" "$end_hex"`: obtain both table bounds
+  independently from **this Image**. Subtract its linked `_text` VA from
+  `__alt_instructions` and `__alt_instructions_end` (exclusive). The
+  numbers are hex file offsets, not text-map rows. Do not copy donor
+  bounds. Check matching records in the donor ELF and Image, identical
+  original and replacement bytes, and exact coverage of the gap to the
+  next label. Do not include the replacement bytes in the function.
+- `--reference-map "$data_vas"`: use only a complete, independently
+  recovered data map of **this** Image. First line: linked hex VA of
+  `_text`, then `T _text`. Follow with every in-file `R/r/D/d/V/v` label
+  as `HEX_VA KIND NAME`, no `0x`, once per address and spelling. Keep
+  aliases and interior labels. These are **VAs**, unlike the text offsets.
+  Check page alignment and the actual `linux_banner` before running.
+  Never use an export list or a donor map. Compare both halves of each
+  ADRP + self-consuming ADD/load, even if just one changed. Require the
+  same named object and field. Check its whole contents or all named
+  address slots up to the donor-sized end. Reject all-zero objects:
+  a next label can hide zero padding and a different underlying size.
+  For a CFI slot check the BTI and actual branch destination; never infer a
+  function size from that slot. Unproved data, aliases or registers veto
+  the reference, not just the one word.
+
+Record alias edges, replacements and address pairs separately: all can occur
+at the same address. Change one setting at a time when attributing gains.
+For a run with all checks, pass the same arguments to both commands.
+Drop each optional check lacking its required evidence:
+
+```sh
+(
+  set -e
+  skill=.agents/skills/neverd-linux-kernel-signatures
+  # Repeat --source for all donors, including the baseline donors.
+  set -- "$image" "$map" --source "$donor" --run "$cli" --verify-branches \
+    --verify-callee-aliases --alternatives "$start_hex" "$end_hex" \
+    --reference-map "$data_vas"
+  python3 -B signatures/scripts/build_mapped_kernel.py "$@" --output "$work/extended"
+  python3 -B "$skill/scripts/mapped_gaps.py" "$@" --catalog "$catalog" \
+    --output "$work/extended.jsonl" > "$work/extended-summary.json"
+)
+```
+
 Keep the resulting PAT, site list and receipt private. Verify both Image
 and PAT hashes from the receipt before loading with `--sig-file`; the PAT
 format does not enforce the target digest. Do not install it under
@@ -82,23 +141,83 @@ python3 -B "$skill/scripts/mapped_gaps.py" "$image" "$map" \
 python3 -B "$skill/scripts/test_mapped_gaps.py" -v
 ```
 
-Check that the Image, map, donor and PAT hashes agree with the receipt.
-Reconcile `matched` plus all missed categories to the denominator. The
+Use `--verify-branches` here **only if** used for that profile. Check
+that the Image, map, donor and PAT hashes agree with the receipt.
+`branch_words` counts changed words for an additional site, including
+one not returned by the CLI. The summary's `branch_check` counts only
+sites inside the selected catalog; the receipt covers the entire map.
+Optional `alias_edges`, `replacement_records` and `reference_pairs` count
+evidence within one site, not extra hits. With a reference map, compare
+`reference_map_sha256` and the catalog subset of `reference_check` too.
+`branch_words` then counts all changed words, not just branches. Reconcile
+`matched` plus all missed categories to the denominator. The
 temporary PAT is discarded. Keep the per-offset JSONL local.
 
 | Observation | Next check |
 | --- | --- |
 | `no_name` | No exact donor spelling. Compare build configuration and linkage names. Never strip compiler suffixes to manufacture agreement. |
 | `ineligible:…` | All same-name extents failed the donor rules. Inspect the listed reasons, not just the shortest example. |
-| `bytes_differ` | At least one eligible name exists, but no entire donor body fits at that offset. Seek a closer linked build; do not mask bytes. |
+| `bytes_differ` | An eligible name exists but no whole literal donor body fits and no enabled branch check admitted the site. Seek a closer build; do not mask bytes. |
 | `unaligned_entry`, `competing_lengths`, `interior_label` | Check coordinates and linkage boundaries. Do not pick a shorter body or infer size from the next symbol. |
 | `disjoint_names`, `unverified_copy` | Inspect every occurrence, including those outside the catalog. A byte-only PAT applies at every copy. |
 | `not_returned` | A projected site did not appear in CLI output. Check actual entry discovery and pack selection before collecting more donors. |
+
+For a raw arm64 Image, distinguish the complete external map used by the
+projector from the validated **embedded** kallsyms read by NeverD. At a
+known entry, a contradictory embedded spelling vetoes a standalone literal
+body, including a conflicting alias. For an otherwise undiscovered label,
+the pre-pipeline signature pass additionally requires one unambiguous
+whole literal body, all names at offset zero, an exact text spelling for
+each, and no crossing of the next symbol. This yields only a candidate.
+It neither creates a function nor establishes its end. Do not supply hints
+or edit symbols when measuring ordinary coverage.
+
+For matcher changes compare address sets against the same paired ELFs,
+not just totals. Check every added name, alias and size, and recheck lost
+addresses against the old verified set. Compare automatic names and evidence
+by address as well. Exercise the raw Image and contradictory-label fixtures
+with `python3 -B scripts/tests/test_arm64_linux_alternatives.py --neverd "$cli" --group Kallsyms`.
 
 For an attribution claim, hold the rule fixed while changing the donor
 set, then hold the donors fixed while changing the rule. Compare gains,
 losses and automatic names by address. A larger library need not improve
 a particular build.
+
+## Recheck the remaining entries with a paired ELF
+
+Only for a complete private profile from `build_mapped_kernel.py` and the
+**same build** of the raw Image and unstripped ELF. Use the trusted local
+shared SDK built alongside the CLI. This is a separate assisted result.
+
+```sh
+skill=.agents/skills/neverd-linux-kernel-signatures
+python3 -B "$skill/scripts/paired_entries.py" "$image" "$vmlinux" \
+  --profile "$work/profile" --sdk "$libneverd" > "$work/paired.json"
+python3 -B "$skill/scripts/test_paired_entries.py" -v
+```
+
+[paired_entries.py](scripts/paired_entries.py) checks the receipt, build
+ID, executable sections and exact function extents before supplying
+**addresses only** to a separate in-memory session on a temporary copy.
+For branch-checked sites it also decodes the target's complete external
+B/BL list and checks destinations and spellings against mapped function
+entries in the target ELF before replay. It rechecks alias extents,
+spellings and hashes, and the recorded table range, bytes and replacement
+layout against the target ELF. With table bounds or a reference map,
+every branch site must end (including any proved storage) at the next
+text label in llvm-nm.
+This verifies the target side; retain the donor ELFs to reproduce the
+projection.
+It checks the replay against the profile, ELF and llvm-nm. Any missing
+site, unsupported spelling, size conflict or changed automatic name fails
+the run. Report `default_addresses` and the count of `paired_only_offsets`
+separately. Never attribute this gain to the public pack or a raw Image
+without that ELF. Keep the report private.
+
+For profiles with `reference_check`, the paired audit reconstructs the
+donor instruction stream from recorded changes and checks its hash,
+then replays the pairs against the paired ELF's own objects, code and
+slots before allowing entry hints.
 
 ## When changing the public library
 

@@ -183,6 +183,12 @@ public:
   /// that budget.
   void apply(const BinaryImage &Img, const std::vector<uint64_t> &FuncEntries);
 
+  /// Supplement a completed application at otherwise undiscovered arm64
+  /// kernel text labels. Only an unambiguous, fully literal body with all
+  /// spellings independently present can contribute a candidate. Never
+  /// supply names or evidence to the ordinary reference pass this way.
+  void probeKernelText(const BinaryImage &Img, llvm::ArrayRef<va_t> Addresses);
+
   /// Name the personality routines \p Img installs but cannot name itself,
   /// and refresh the frames that installed them.
   ///

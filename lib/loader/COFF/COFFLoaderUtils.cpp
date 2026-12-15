@@ -6,6 +6,8 @@
 
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 
+#include "COFFObjectView.h"
+
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -1236,6 +1238,29 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
     bool Jump;
   };
   std::map<va_t, std::vector<TableRead>> Reads;
+  // The indirect jump or call the instruction at \p At makes through
+  // \p Loaded: unoptimized code loads a switch's case, or a callback, into
+  // a register and transfers through it next (`mov eax, [eax*4 + table];
+  // jmp eax`).  A decoder of its own keeps the walk's instruction intact.
+  Decoder Ahead;
+  bool AheadReady = false;
+  // A register an `add reg, imm` just made a table's base plus an index,
+  // keyed by the address after it: unoptimized code can read the slot
+  // through that register (`shl eax, 2; add eax, table; mov eax, [eax]`).
+  std::map<va_t, std::pair<x86_reg, uint64_t>> AddedBases;
+  auto TransferThrough = [&](va_t At, x86_reg Loaded) -> unsigned {
+    if (!AheadReady && !(AheadReady = Ahead.init(Img)))
+      return X86_INS_INVALID;
+    DecodedInsn Next{};
+    if (decodeWalkInstruction(Img, Ahead, Layout, At, Next) <= 0)
+      return X86_INS_INVALID;
+    const cs_x86 &Operands = Next.Raw->detail->x86;
+    if ((Next.Id != X86_INS_JMP && Next.Id != X86_INS_CALL) ||
+        Operands.op_count != 1 || Operands.operands[0].type != X86_OP_REG ||
+        Operands.operands[0].reg != Loaded)
+      return X86_INS_INVALID;
+    return Next.Id;
+  };
   std::map<va_t, std::vector<va_t>> TableSlots;
   std::set<va_t> FollowedTables;
   // Cache each relocation run once. Its instruction overlap and all discovered
@@ -1313,24 +1338,47 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
 
     const cs_detail &Detail = *Insn.Raw->detail;
     const cs_x86 &X86 = Detail.x86;
+    if (Insn.Id == X86_INS_ADD && X86.op_count == 2 &&
+        X86.operands[0].type == X86_OP_REG && X86.operands[0].size == Width &&
+        X86.operands[1].type == X86_OP_IMM)
+      AddedBases[End] = {X86.operands[0].reg,
+                         Width == 4 ? uint32_t(X86.operands[1].imm)
+                                    : uint64_t(X86.operands[1].imm)};
     for (uint8_t I = 0; I < X86.op_count; ++I) {
       const cs_x86_op &Operand = X86.operands[I];
       if (Insn.Id == X86_INS_LEA || Operand.type != X86_OP_MEM ||
           Operand.size != Width || !(Operand.access & CS_AC_READ) ||
           (Operand.access & CS_AC_WRITE) || X86.addr_size != Width ||
-          Operand.mem.segment != X86_REG_INVALID ||
-          Operand.mem.base != X86_REG_INVALID ||
-          Operand.mem.index == X86_REG_INVALID ||
-          Operand.mem.scale != static_cast<int>(Width))
+          Operand.mem.segment != X86_REG_INVALID)
         continue;
-      const va_t Base =
-          Width == 4 ? uint32_t(Operand.mem.disp) : uint64_t(Operand.mem.disp);
+      va_t Base = InvalidVA;
+      if (Operand.mem.base == X86_REG_INVALID &&
+          Operand.mem.index != X86_REG_INVALID &&
+          Operand.mem.scale == static_cast<int>(Width)) {
+        Base = Width == 4 ? uint32_t(Operand.mem.disp)
+                          : uint64_t(Operand.mem.disp);
+      } else if (const auto Added = AddedBases.find(Cur);
+                 Added != AddedBases.end() && Insn.Id == X86_INS_MOV &&
+                 I == 1 && Operand.mem.base == Added->second.first &&
+                 Operand.mem.index == X86_REG_INVALID &&
+                 Operand.mem.disp == 0 && X86.operands[0].type == X86_OP_REG &&
+                 TransferThrough(End, X86.operands[0].reg) != X86_INS_INVALID) {
+        // The slot's address is the base the `add` gave, plus an index:
+        // only a transfer through the loaded value makes it a table read.
+        Base = Added->second.second;
+      }
+      if (Base == InvalidVA)
+        continue;
       const Section *Table = Img.getSectionFor(Base);
       if (Base % Width == 0 && Table && Table->isReadable()) {
+        unsigned Transfer = Insn.Id;
+        if (Insn.Id == X86_INS_MOV && I == 1 && X86.op_count == 2 &&
+            X86.operands[0].type == X86_OP_REG && X86.operands[0].size == Width)
+          Transfer = TransferThrough(End, X86.operands[0].reg);
         const bool ControlFlow =
-            Insn.Id == X86_INS_CALL || Insn.Id == X86_INS_JMP;
+            Transfer == X86_INS_CALL || Transfer == X86_INS_JMP;
         Reads[Base].push_back(
-            {Cur, Insn.Id == X86_INS_CALL, Insn.Id == X86_INS_JMP});
+            {Cur, Transfer == X86_INS_CALL, Transfer == X86_INS_JMP});
         if (!ControlFlow || !FollowedTables.insert(Base).second)
           continue;
         const auto *Slots = SlotsAt(Base);
@@ -1557,8 +1605,10 @@ void recordRelocatedPointerRunsInCode(BinaryImage &Img) {
   recordDataInCode(Img, Starts);
 }
 
-void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
-                       uint64_t /*ImageBase*/) {
+namespace {
+template <typename Visit>
+void visitTLSCallbacks(const COFFObjectFile &Obj, const BinaryImage &Img,
+                       PETLSCallbackTable &Table, Visit &&OnEntry) {
   bool Is64 = (Obj.getPE32PlusHeader() != nullptr);
   uint32_t PtrSize = getPointerSize(Is64);
 
@@ -1571,6 +1621,7 @@ void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
       CallbackTableVA = TLS->AddressOfCallBacks;
   }
 
+  Table.Address = CallbackTableVA;
   if (CallbackTableVA == 0)
     return;
 
@@ -1581,22 +1632,37 @@ void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
   if (TableOff >= TableSeg->Data.size())
     return;
 
-  [[maybe_unused]] size_t Added = 0;
-  auto Existing = Img.getSymbolAddresses();
   size_t MaxCallbacks = (TableSeg->Data.size() - TableOff) / PtrSize;
+  bool ValidEntries = true;
   for (size_t I = 0; I < MaxCallbacks; ++I) {
     if (I > (InvalidVA - CallbackTableVA) / PtrSize)
       break;
-    const uint8_t *P = Img.readVA(CallbackTableVA + I * PtrSize, PtrSize);
+    const va_t Slot = CallbackTableVA + I * PtrSize;
+    const uint8_t *P = Img.readVA(Slot, PtrSize);
     if (!P)
       break;
     uint64_t RawAddr = readPtr(P, Is64);
-    if (RawAddr == 0)
+    if (RawAddr == 0) {
+      Table.Complete = ValidEntries;
       break;
+    }
     uint64_t Addr = normalizeCodeAddress(RawAddr, Img.Arch, Img.Mode);
+    ValidEntries &= OnEntry(Slot, Addr);
+  }
+}
+} // namespace
+
+void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
+                       uint64_t /*ImageBase*/) {
+  PETLSCallbackTable Table{};
+  [[maybe_unused]] size_t Added = 0;
+  std::optional<std::set<va_t>> Existing;
+  visitTLSCallbacks(Obj, Img, Table, [&](va_t, va_t Addr) {
     if (!Img.recordRuntimeFunction(Addr))
-      continue;
-    if (Existing.insert(Addr).second) {
+      return false;
+    if (!Existing)
+      Existing = Img.getSymbolAddresses();
+    if (Existing->insert(Addr).second) {
       Symbol S;
       S.Name = (kTLSCallbackPrefix + llvm::utohexstr(Addr)).str();
       S.Addr = Addr;
@@ -1604,9 +1670,37 @@ void parseTLSDirectory(const COFFObjectFile &Obj, BinaryImage &Img,
       Img.Symbols.push_back(std::move(S));
       ++Added;
     }
-  }
+    return true;
+  });
   LLVM_DEBUG(llvm::dbgs() << "coff: TLS directory found " << Added
                           << " callbacks\n");
+}
+
+std::optional<PETLSCallbackTable>
+readPETLSCallbackTable(const BinaryImage &Img) {
+  const auto &Original = Img.BytePatchOriginal ? *Img.BytePatchOriginal : Img;
+  if (!Original.DynInfo.PESubsystem || Original.Raw.empty())
+    return std::nullopt;
+  const llvm::StringRef Bytes(
+      reinterpret_cast<const char *>(Original.Raw.data()), Original.Raw.size());
+  // Read the directory through the loader's own view, which maps a section
+  // whose VirtualSize is zero where LLVM's reader alone would not.
+  auto View =
+      COFFObjectView::create(llvm::MemoryBufferRef(Bytes, "<loaded-pe>"));
+  if (!View) {
+    llvm::consumeError(View.takeError());
+    return std::nullopt;
+  }
+  PETLSCallbackTable Table{};
+  visitTLSCallbacks(View->object(), Original, Table, [&](va_t Slot, va_t Addr) {
+    if (!Original.isRuntimeFunctionAt(Addr))
+      return false;
+    Table.Entries.emplace_back(Slot, Addr);
+    return true;
+  });
+  if (!Table.Address)
+    return std::nullopt;
+  return Table;
 }
 
 namespace {

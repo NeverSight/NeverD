@@ -1,0 +1,76 @@
+//===- ResourceLimits.h - Resource limits and defaults -----*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Resource ceilings, work budgets and defaults owned by this component.
+/// Binary layouts and instruction/ABI constants remain with their models.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_TOOLS_COMMON_BINARY_RESOURCELIMITS_H
+#define NEVERD_TOOLS_COMMON_BINARY_RESOURCELIMITS_H
+
+#include "neverd/sdk/Limits.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace neverd::limits::binary_tools {
+inline constexpr unsigned kMaxDecompilationLines =
+    static_cast<unsigned>(::neverd::sdk::kMaxCodeViewPageLines);
+inline constexpr unsigned kMaxDecompilationPages = 512;
+
+// tools/common/binary/Backend.cpp
+/// Messages the workbench may have sent ahead of the one awaited.
+inline constexpr std::size_t kBackendMaxQueued = 32;
+
+// tools/common/binary/Queries.h
+/// The largest text a tool returns inline.
+inline constexpr std::size_t kServerMaxResult = 512 * 1024;
+/// The snapshot text kept at once, and the largest result.
+inline constexpr std::size_t kServerMaxCachedResults = 8 * 1024 * 1024;
+inline constexpr std::size_t kServerMaxSnapshots = 4;
+
+// tools/common/binary/Tools.h
+/// Strings a listing shows before it cuts them, unless the caller asks
+/// otherwise.
+inline constexpr unsigned kToolsDefaultStringTextLimit = 200;
+/// Matches a search returns unless the caller asks otherwise.
+inline constexpr unsigned kToolsDefaultSearchLimit = 64;
+
+// tools/common/binary/Backend.h
+inline constexpr int kBackendAttachBackendSeconds = 120;
+
+// tools/common/binary/Queries.cpp
+inline constexpr int kServerReadSnapshotCountLimit = 65536;
+
+// tools/common/binary/Tools.cpp
+inline constexpr int kToolsAddressMaxLength = 512;
+inline constexpr int kToolsPagePageLimitIntegerMaximum = 512;
+inline constexpr int kToolsFilterMaxLength = 256;
+inline constexpr int kToolsNodeMaxLength = 512;
+inline constexpr int kToolsNodesMaxItems = 32;
+inline constexpr int kToolsCatalogDepthIntegerMaximum = 64;
+inline constexpr int kToolsCatalogReadDisassemblyLimitIntegerMaximum = 512;
+inline constexpr int kToolsCatalogReadDecompilationLimitIntegerMaximum =
+    ::neverd::sdk::kMaxCodeViewPageLines;
+inline constexpr int kToolsCatalogReadBytesSizeIntegerMaximum = 4096;
+inline constexpr int kToolsCatalogListStringsTextLimitIntegerMaximum = 1024;
+inline constexpr int kToolsCatalogFindCallPathsMaxPathsIntegerMaximum = 200;
+inline constexpr int kToolsCatalogSearchLimitIntegerMaximum = 512;
+inline constexpr int DefaultOverviewRows = 12;
+inline constexpr std::int64_t MaxFunctionSize = 0x7fff'ffff'ffff'ffff;
+
+// tools/common/binary/Backend.cpp
+inline constexpr int kDefaultAttachTimeoutSeconds = 120;
+
+// tools/common/binary/Queries.cpp
+inline constexpr int kServerPageStepLimit = 64;
+inline constexpr int kServerServerSearchStepLimit = 256;
+
+} // namespace neverd::limits::binary_tools
+
+#endif // NEVERD_TOOLS_COMMON_BINARY_RESOURCELIMITS_H

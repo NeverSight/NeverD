@@ -413,6 +413,7 @@ public:
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
   void writeStmt(const HighStmt &Stmt, int Indent);
+  void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeStmtImpl(const HighStmt &Stmt, int Indent);
   void writeCxxThrowExpr(const HighStmt &Stmt, const HighExpr &ThrowCall);
   bool cxxThrowUsesRuntimeCall(const HighExpr &ThrowCall) const;
@@ -1097,6 +1098,11 @@ public:
   mipsRecordEntry(const HighFunc &Func, const FunctionSym &DebugFn,
                   const TypeRef &ReturnType) const;
   std::optional<FunctionSym> debugFunction(const HighFunc &Function) const;
+  /// The calling convention attribute that \p Func's definition carries,
+  /// \p DebugFn being debugFunction(Func): its declarations repeat it, as C
+  /// takes no convention a function's first declaration did not state.
+  std::string conventionPrefix(const HighFunc &Func,
+                               const std::optional<FunctionSym> &DebugFn) const;
   std::optional<FunctionSym> debugCallee(const HighExpr &E) const;
   /// The native debug declaration of \p Function, resolved once per
   /// output: the statement tests ask for the current function's on every
@@ -1683,6 +1689,9 @@ public:
   /// The definitions whose own names are a C library routine's, which they
   /// step aside from (copiesHeaderRoutine, libraryDeclaresDefinition).
   std::set<const HighFunc *> HeaderRoutineCopies;
+  /// Linked image callees whose bodies are omitted. Their assembler
+  /// labels can match libc, but their signatures belong to the image.
+  llvm::StringMap<std::optional<int>> ImageHeaderSymbols;
   /// Whether the signature \p Func is emitted with is one C takes for a
   /// hosted program's main.
   bool takesMainSignature(const HighFunc &Func) const;
@@ -1733,6 +1742,12 @@ public:
   std::vector<va_t> LeaveTargets;
   /// tryLeaveTargets of the try statement writeStmts is about to print.
   std::vector<va_t> NextTryLeaveTargets;
+  /// The enclosing finally's single nonlocal destination, if any.
+  va_t FinallyResume = InvalidVA;
+  bool TrackTryFallthrough = false;
+  const HighStmt *FinallyTest = nullptr;
+  std::map<const HighStmt *, va_t> FinallyTransfers;
+  void planFinallyTransfer(const HighStmt &Stmt);
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
   bool HasCIntrinsics = false;

@@ -6293,12 +6293,12 @@ int main(void) {
   }
 }
 
-TEST(SysVCallContract, APublishedFrameRecordKeepsItsCallersFrameInLLVMC) {
+TEST(SysVCallContract, APublishedFrameRecordKeepsItsCallersFrame) {
   // publish_record(cell) saves the RBP it was entered with, stores the
   // address of that save in *cell, and calls consume(cell), which reads the
   // saved word back through it, as Go's pointer wrappers publish their
-  // frame record in the panic's argp.  The save is read: LLVM C keeps it,
-  // and it holds the caller's frame, not missing machine state.
+  // frame record in the panic's argp.  The save is read: both routes keep
+  // it, and it holds the caller's frame, not missing machine state.
   constexpr va_t Consume = Text + 0x10;
   std::vector<uint8_t> Code = {0x55,             // push rbp
                                0x48, 0x89, 0x27, // mov [rdi], rsp
@@ -6313,13 +6313,17 @@ TEST(SysVCallContract, APublishedFrameRecordKeepsItsCallersFrameInLLVMC) {
                            0xC3});                 // ret
   const BinaryImage Img = makeImportImage(
       Code, {{Text, "publish_record"}, {Consume, "consume"}}, {});
-  const std::string Source = liftLLVMCEntries(Img, {Text, Consume});
-  const std::string Body = body(Source, "publish_record");
-  ASSERT_FALSE(Body.empty()) << Source;
-  EXPECT_NE(Body.find("__builtin_frame_address(1)"), std::string::npos) << Body;
-  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
-  SCOPED_TRACE(Source);
-  compileAndRun(Source + R"(
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const std::string Source = LLVM ? liftLLVMCEntries(Img, {Text, Consume})
+                                    : liftEntries(Img, {Text, Consume});
+    const std::string Body = body(Source, "publish_record");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_NE(Body.find("__builtin_frame_address(1)"), std::string::npos)
+        << Body;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    SCOPED_TRACE(Source);
+    compileAndRun(Source + R"(
 int main(void) {
   uint64_t cell[2] = {0, 0};
   /* A real call: inlined, the function would have no caller of its own. */
@@ -6328,7 +6332,66 @@ int main(void) {
   return cell[1] == (uintptr_t)__builtin_frame_address(0) ? 0 : 1;
 }
 )",
-                /*NeedsCallerFrame=*/true);
+                  /*NeedsCallerFrame=*/true);
+  }
+}
+
+TEST(SysVCallContract, HighCLeavesAHandedOnCalleeSaveToTheABI) {
+  // publish_save(cell) saves the RBX it was entered with and stores the
+  // address of that save in *cell, as x86 C++ exception handling keeps the
+  // stack pointer after its register saves in SavedESP.  What reads the
+  // slot back restores the caller's RBX, which C keeps on its own: HighC
+  // leaves the save out rather than store an unknown register.
+  const std::vector<uint8_t> Code = {0x53,             // push rbx
+                                     0x48, 0x89, 0x27, // mov [rdi], rsp
+                                     0x5B,             // pop rbx
+                                     0xC3};            // ret
+  const BinaryImage Img = makeImportImage(Code, {{Text, "publish_save"}}, {});
+  const std::string Source = liftEntries(Img, {Text});
+  const std::string Body = body(Source, "publish_save");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("*(int64_t *)arg0 = "), std::string::npos) << Body;
+}
+
+TEST(SysVCallContract, AFrameRecordPassedToACallKeepsItsCallersFrame) {
+  // pass_record() saves the RBP it was entered with, points RBP at that
+  // save and hands it to walk(record), which returns the saved word, as a
+  // backtrace helper given __builtin_frame_address(0) walks the frames.
+  // Handing the record to a call makes its saved word observable: both
+  // routes keep the save, which holds the caller's frame.
+  constexpr va_t Walk = Text + 0x10;
+  std::vector<uint8_t> Code = {0x55,             // push rbp
+                               0x48, 0x89, 0xE5, // mov rbp, rsp
+                               0x48, 0x89, 0xEF, // mov rdi, rbp
+                               0xE8};            // call walk
+  for (uint8_t B : rel32(Text + 12, Walk))
+    Code.push_back(B);
+  Code.insert(Code.end(), {0x5D, 0xC3}); // pop rbp; ret
+  Code.resize(Walk - Text, 0xCC);
+  Code.insert(Code.end(), {0x48, 0x8B, 0x07, // mov rax, [rdi]
+                           0xC3});           // ret
+  const BinaryImage Img =
+      makeImportImage(Code, {{Text, "pass_record"}, {Walk, "walk"}}, {});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const std::string Source = LLVM ? liftLLVMCEntries(Img, {Text, Walk})
+                                    : liftEntries(Img, {Text, Walk});
+    const std::string Body = body(Source, "pass_record");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_NE(Body.find("__builtin_frame_address(1)"), std::string::npos)
+        << Body;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    SCOPED_TRACE(Source);
+    compileAndRun(Source + R"(
+int main(void) {
+  /* A real call: inlined, the function would have no caller of its own. */
+  __typeof__(pass_record) *volatile call = pass_record;
+  return (uintptr_t)call() == (uintptr_t)__builtin_frame_address(0) ? 0 : 1;
+}
+)",
+                  /*NeedsCallerFrame=*/true);
+  }
 }
 
 TEST(SysVCallContract, AFunctionThatOnlyStoresItsRegistersSavesAContext) {

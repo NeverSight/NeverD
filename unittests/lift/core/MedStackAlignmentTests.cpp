@@ -15,10 +15,12 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedIntegerReturnRange.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
+#include "neverd/ir/med/X86/X86ReturnSlot.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
@@ -115,6 +117,38 @@ LowFunc boundedIntegerLeaf(Arch Architecture) {
   Func.Blocks[2].Succs = {3};
   Func.Blocks[3].Preds = {1, 2};
   return Func;
+}
+
+TEST(X86ReturnSlot, ARetOffTheReturnAddressByPartOfASlotIsRefused) {
+  for (const Arch Architecture : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    const uint16_t Slot = getTargetRegInfo(Architecture).PointerSize;
+    // A push of the frame pointer, then a pop of Pop bytes before the RET.
+    const auto Returning = [&](uint64_t Pop) {
+      MedFunc Func = frameWithEntrySP(Architecture);
+      auto &Ops = Func.Blocks[0].Ops;
+      Ops.push_back(op(NdOp::INT_SUB, reg(1, Architecture),
+                       reg(0, Architecture), MedVar::makeConst(Slot, Slot)));
+      Ops.push_back(op(NdOp::INT_ADD, reg(2, Architecture),
+                       reg(1, Architecture), MedVar::makeConst(Pop, Slot)));
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = 0x1010;
+      Ops.push_back(Return);
+      return Func;
+    };
+    // A 16-bit LEAVE pops two bytes: the RET reads two of the return
+    // address's bytes and two of the frame pointer's.
+    EXPECT_THROW(
+        requireX86ReturnSlots(Returning(2), Architecture, BinaryFormat::ELF),
+        LowToMedConversionError);
+    // A balanced frame, and a whole slot moved as a stack probe moves its
+    // return address, are for the slot's own proofs.
+    EXPECT_NO_THROW(requireX86ReturnSlots(Returning(Slot), Architecture,
+                                          BinaryFormat::ELF));
+    EXPECT_NO_THROW(
+        requireX86ReturnSlots(Returning(0), Architecture, BinaryFormat::ELF));
+  }
 }
 
 TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {
@@ -542,6 +576,42 @@ TEST(MedStackAlignment, ResidueJoinsNeedEverySeedAndMatchingAlternative) {
   EXPECT_EQ(Query(Func), (std::vector<std::optional<uint64_t>>{0, 0}));
 }
 
+TEST(MedStackAlignment,
+     AlignedFrameWithNegativeAddStaysBelowTheSavedRegisters) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    auto Func = frameWithEntrySP(A);
+    const unsigned Bytes = getTargetRegInfo(A).PointerSize;
+    const auto Word = [Bytes](uint64_t V) {
+      return MedVar::makeConst(V & (Bytes == 4 ? UINT32_MAX : UINT64_MAX),
+                               Bytes);
+    };
+    auto &Ops = Func.Blocks.front().Ops;
+    Ops.push_back(op(NdOp::INT_SUB, reg(1, A), reg(0, A), Word(48)));
+    Ops.push_back(op(NdOp::INT_AND, reg(2, A), reg(1, A), Word(-64)));
+    Ops.push_back(op(NdOp::INT_ADD, reg(3, A), reg(2, A), Word(-128)));
+    EXPECT_FALSE(entryStackOffset(Func, reg(3, A), A, BinaryFormat::ELF));
+    const auto Range = [&] {
+      return entryStackOffsetRanges(Func, {reg(3, A)}, A, BinaryFormat::ELF)
+          .front();
+    };
+    const auto Bound = Range();
+    ASSERT_TRUE(Bound);
+    EXPECT_EQ(Bound->Min, -48 - 63 - 128);
+    EXPECT_EQ(Bound->Max, -48 - 128);
+    EXPECT_EQ(
+        entryStackOffsetUpperBounds(Func, {reg(3, A)}, A, BinaryFormat::ELF)
+            .front(),
+        -48 - 128);
+    // Crossing the signed native coordinate or clearing noncontiguous
+    // bits cannot establish a stack-slot exclusion.
+    Ops.back().Inputs[1] = Word(uint64_t{1} << (Bytes * 8 - 1));
+    EXPECT_FALSE(Range());
+    Ops.back().Inputs[1] = Word(-128);
+    Ops[Ops.size() - 2].Inputs[1] = Word(-65);
+    EXPECT_FALSE(Range());
+  }
+}
+
 TEST(MedStackAlignment, BoundedDynamicOffsetsAreNotExactOffsets) {
   for (Arch Architecture : {Arch::X64, Arch::AArch64})
     for (BinaryFormat Format :
@@ -641,6 +711,43 @@ TEST(MedStackAlignment, LinearChainsKeepTheirOffsetPastTheDepthLimit) {
           entryStackOffsets(Func, {Previous, Deepest}, Architecture, Format),
           (std::vector<std::optional<int64_t>>{-8, Bottom}));
     }
+}
+
+TEST(MedStackAlignment, SubtractNegativeCleansUpALoopedOutgoingFrame) {
+  for (const auto A : {Arch::X86, Arch::X64}) {
+    auto F = frameWithEntrySP(A);
+    const unsigned Width = getTargetRegInfo(A).PointerSize;
+    auto Constant = [&](int64_t V) {
+      return MedVar::makeConst(Width == 4 ? uint32_t(V) : uint64_t(V), Width,
+                               ConstantAddressProvenance::Scalar);
+    };
+    F.Blocks[0].Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), Constant(48)));
+    F.Blocks[0].Succs = {1};
+    MedBlock Header;
+    Header.Id = 1;
+    Header.Preds = {0, 1};
+    Header.Succs = {1};
+    PhiNode Join;
+    Join.Output = reg(2, A);
+    Join.Args = {{0, reg(1, A)}, {1, reg(4, A)}};
+    Header.Phis.push_back(Join);
+    Header.Ops.push_back(
+        op(NdOp::INT_SUB, reg(3, A), reg(2, A), Constant(128)));
+    Header.Ops.push_back(
+        op(NdOp::INT_SUB, reg(4, A), reg(3, A), Constant(-128)));
+    F.Blocks.push_back(std::move(Header));
+    const auto Bound = [&] {
+      return entryStackOffsetUpperBounds(F, {reg(3, A)}, A, BinaryFormat::ELF)
+          .front();
+    };
+    EXPECT_EQ(Bound(), -176);
+    F.Blocks.back().Ops.back().Inputs[1] = Constant(-129);
+    EXPECT_FALSE(Bound());
+    F.Blocks.back().Ops.back().Inputs[1] =
+        Constant(Width == 4 ? INT32_MIN : INT64_MIN);
+    EXPECT_FALSE(Bound());
+  }
 }
 
 TEST(MedStackAlignment, NegativeFrameAddSeedsAStackJoinButNotAWrappingCycle) {

@@ -34,7 +34,9 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1570,6 +1572,17 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   switch (TargetArch) {
   case Arch::X86:
   case Arch::X64:
+    // HighC can run without call-setup recovery. In that path a fixed
+    // SysV summary still owns every argument. Do not turn a caller spill
+    // into a stack parameter after the last register the callee reads.
+    if (TargetArch == Arch::X64 && Format == BinaryFormat::ELF &&
+        Scan.CalleeInImage && Scan.CalleeRegisterArgs >= 0 &&
+        Scan.CalleeStackArgs == 0 && !Scan.HeaderVariadic && !VariadicCallee &&
+        Ops[CallIdx].CalleeVariadicRegisterFrom < 0 &&
+        !(Image && Image->X86LinuxSites &&
+          Image->X86LinuxSites->Loggers.contains(
+              Ops[CallIdx].Inputs[0].ConstVal)))
+      break;
     call_args_detail::collectCallArgsX86(Scan, Found, Args);
     break;
   case Arch::ARM:
@@ -1685,7 +1698,10 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       const auto Arity = libc::libcArityForSymbol(
           Name, Image ? libc::libcVariantOf(*Image) : libc::LibCVariant::GNU,
           Image ? getTargetRegInfo(Image->Arch).PointerSize : 0);
-      if (!Arity)
+      // A linked kernel routine can share a name with a libc API
+      // without sharing its signature. Keep the callee's measured inputs.
+      if (!Arity || (SummarizedCallee && Scan.CalleeInImage && Image &&
+                     isLinuxKernelTypeImage(*Image)))
         return Collected;
       N = static_cast<size_t>(std::max(0, Arity->IntArgs) +
                               std::max(0, Arity->FpArgs));

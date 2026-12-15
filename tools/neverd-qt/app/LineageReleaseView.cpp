@@ -78,7 +78,7 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
   Root->addWidget(Relations, 1);
   auto *Upper = new QWidget(Relations);
   auto *UL = new QVBoxLayout(Upper);
-  Search = new QLineEdit(Upper);
+  Search = makeFilterEdit(Upper);
   Search->setObjectName("lineageReleaseSearch");
   Search->setPlaceholderText(tr("Find a release or branch"));
   Search->setAccessibleName(tr("Release filter"));

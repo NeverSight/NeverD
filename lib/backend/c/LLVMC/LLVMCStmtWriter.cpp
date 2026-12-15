@@ -17,6 +17,7 @@
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
+#include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
 #include "../render/X86/X86APXAtomic.h"
 #include "../render/X86/X86AmxState.h"
@@ -278,7 +279,8 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           !Call->getType()->isVoidTy() &&
           validateAArch64AddressMemoryCall(Architecture, *Call);
       if (Call->isInlineAsm() && !Supervisor && !AddressLoad &&
-          !isAArch64SystemRegisterRead(Architecture, *Call))
+          !isAArch64SystemRegisterRead(Architecture, *Call) &&
+          !x86LinuxEntryRegister(Architecture, *Call))
         return false;
       if (Callee && Callee->isIntrinsic()) {
         // These integer intrinsics have total scalar C projections. Their
@@ -381,7 +383,11 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           case llvm::Intrinsic::umul_with_overflow:
             break;
           default:
-            return false;
+            // Native DIV/IDIV either faults at its original call or
+            // defines both words. Still prove every operand below.
+            if (!classifyX86DivRemNative(*Call, Architecture))
+              return false;
+            break;
           }
         for (const auto &Argument : Call->args()) {
           Users[Argument].push_back(Value);
@@ -3907,7 +3913,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           if (!LateCond.empty()) {
             emitIndent(Indent);
             OS << "if (" << condStr(Br->getCondition()) << ") {\n";
-            writeCondTrueEdge(From, Then, Indent + 1);
+            writeCondTrueEdge(From, Then, Indent + 1, false);
             emitIndent(Indent);
             OS << "}\n";
             for (llvm::Instruction &LateInst :
@@ -3930,6 +3936,12 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             OS << "}\n";
             InlinedFallthroughBlocks.insert(Else);
             InlinedFallthroughBlocks.insert(WorkBB);
+            // Both late arms continue at the same join. Check the printed
+            // order only after moving the arms: inside a braced guard the
+            // late test itself may have been the last block of the region.
+            const auto *Join = WorkBB->getTerminator()->getSuccessor(0);
+            if (!joinPrintsNext(From, Join) || cursorForExitsAt(Join))
+              writeGoto(WorkBB, Join, Indent);
             return;
           }
         }
@@ -6575,6 +6587,17 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
                                            ArgStrs)) {
     emitIndent(Indent);
     OS << *Atomic;
+    return true;
+  }
+  if (const auto Pair = i386SegmentPairCall(Opts.TheArch, Call)) {
+    emitIndent(Indent);
+    if (ResultLive)
+      OS << Name << " = ";
+    OS << "__extension__ ({ "
+       << renderI386SegmentPair(*Pair, ArgStrs.at(0), ArgStrs.at(1),
+                                ArgStrs.at(2), ArgStrs.at(3),
+                                freshVar("old_pair"))
+       << "; });\n";
     return true;
   }
   if (const auto Plan = x86AtomicRmwCallPlan(Opts.TheArch, Call)) {

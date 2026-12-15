@@ -910,6 +910,84 @@ def check_raw_kernel_platform(neverd, folder):
     assert "Platform: darwin" in info(bad_index=True)
 
 
+def check_kernel_signature_entries(neverd, folder):
+    # This leaf is not called and has no entry marker. A text label alone
+    # does not make it a function, and the PAT must prove every byte and
+    # every spelling before it can supplement discovery.
+    image, pat = folder / "signatures.Image", folder / "kernel.pat"
+    at, base = 0x400, 0x530000
+    body = struct.pack("<4I", add_w0(6), add_w0(8), add_w0(11), RET)
+    opts = [str(image), "--loader=binary", "--processor=aarch64",
+            f"--load-base={base:#x}", "--json"]
+    labels = [(at, "tmissing_leaf"), (at, "Wsecond_name"), (at, "ddata_alias"),
+              (at + 24, "Tafter")]
+
+    def write(symbols, **kwargs):
+        data = bytearray(make_image(0x1000, extra_symbols=symbols, **kwargs))
+        data[at:at + len(body)] = body
+        image.write_bytes(data)
+
+    def pattern(names, data=body):
+        return (f"{data.hex().upper()} 00 0000 {len(data):04X}"
+                + "".join(f" :0000 {name}" for name in names))
+
+    def matches(*lines):
+        pat.write_text("\n".join((*lines, "---", "")))
+        return json.loads(subprocess.check_output([neverd, "sigs", *opts, "--sig-file", pat]))
+
+    good = pattern(["missing_leaf", "second_name"])
+    longer = pattern(["missing_leaf"], body + bytes(4))
+    write(labels, symbol_prefixes=("tmissing_", "Wsecond_"))
+    assert not matches(pattern(["other"])), "a different name is not a match"
+    assert not matches(pattern(["missing_leaf", "data_alias"])), "data is not a text alias"
+    assert not matches(pattern(["missing_leaf", "wrong"])), "unverified alias"
+    assert not matches(pattern(["missing_leaf"], body[:12])), "short pattern"
+    assert not matches(pattern(["missing_leaf"], body[:-4] + bytes(4))), "changed tail"
+    prefix = good.replace("0010 :", "0014 :")
+    assert not matches(prefix), "prefix only"
+    # DEFC is the PAT checksum of the next four zero bytes.
+    assert not matches(prefix.replace("00 0000 0014", "04 DEFC 0014")), "CRC window"
+    assert not matches(prefix + " 00000001"), "mismatched literal tail"
+    assert len(matches(prefix + " 00000000")) == 1, "literal tail"
+    assert not matches(".." + longer[2:]), "wildcard despite enough fixed bytes"
+    assert not matches(good.replace(":0000 second_name", ":0004 second_name")), "other offset"
+    assert not matches(good + " ^0004 other"), "unresolved reference"
+    assert not matches(good, longer) and not matches(longer, good), "conflicting lengths"
+    assert not matches(good, pattern(["wrong"])), "competing spelling"
+    rows = matches(good)
+    assert len(rows) == 1, rows
+    row = rows[0]
+    assert int(row["addr"], 16) == base + at and row["func_len"] == len(body), row
+    assert {row["name"], *row["aliases"]} == {"missing_leaf", "second_name"}, row
+    assert not row["auto_name"] and row["name_evidence"] == "none", row
+    assert not row["confirmed"] and not row["caller_confirmed"], row
+    assert all(int(r["addr"], 16) != base + at for r in json.loads(
+        subprocess.check_output([neverd, "funcs", *opts, "--sig-file", pat])))
+
+    # A symbol at the start of a discovered function can veto conflicting
+    # names. The byte-identical routine at the other offset must not survive.
+    data = image.read_bytes()
+    cursor = pattern(["return_cursor"], data[0x1040:0x1054])
+    rows = matches(cursor)
+    assert len(rows) == 1 and int(rows[0]["addr"], 16) == base + 0x1040, rows
+    assert rows[0]["auto_name"] == "return_cursor", rows
+    assert not matches(cursor + " :0000 wrong"), "a conflicting alias invalidates the claim"
+    assert not matches(cursor.replace("return_cursor", "return_cursor.1")), "suffix mismatch"
+
+    write(labels + [(at + 16, "Tlimit")])
+    assert not matches(good, longer), "a crossing is not grounds to pick the shorter claim"
+    write(labels + [(at + 8, "tinterior")])
+    assert not matches(good), "a candidate crosses another entry"
+    write(labels, bad_index=True)
+    assert not matches(good), "malformed kallsyms must not supply entries"
+    write([(at, "Dmissing_leaf"), (at + 16, "Tafter")])
+    assert not matches(pattern(["missing_leaf"])), "a data label is not a function"
+    long_name = "long_symbol" * 15
+    write([(at, "t" + long_name), (at + len(body), "Tafter")], modern_kallsyms=True)
+    rows = matches(pattern([long_name]))
+    assert len(rows) == 1 and rows[0]["name"] == long_name and not rows[0]["auto_name"], rows
+
+
 def check_kallsyms_layouts(neverd, folder):
     path, output = folder / "layout.Image", folder / "layout.c"
     opts = [str(path), "--loader=binary", "--processor=aarch64"]
@@ -2699,6 +2777,7 @@ def main():
     if args.group in (None, "Kallsyms"):
         with tempfile.TemporaryDirectory() as directory:
             check_raw_kernel_platform(args.neverd, Path(directory))
+            check_kernel_signature_entries(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))
             check_flat_sections(args.neverd, Path(directory))

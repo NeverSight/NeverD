@@ -12,10 +12,11 @@
 #define NEVERD_TOOLS_GUI_APP_PROJECTFILEWATCHER_H
 
 #include <QByteArray>
-#include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
 #include <QString>
+
+class QFileSystemWatcher;
 
 namespace neverd::gui {
 

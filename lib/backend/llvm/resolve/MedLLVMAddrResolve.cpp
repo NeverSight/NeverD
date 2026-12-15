@@ -4915,12 +4915,19 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
   // the published graph. Each value still pays its original proof cost.
   // The argument and direct-constant bit of a PHI arm are immutable.
   // Within a single root proof, a repeated visit at the same depth would
-  // hit RecurrenceMemo. Keep its last complete, cycle-independent result
-  // next to the edge class to avoid constructing and hashing that key.
+  // hit RecurrenceMemo. Cache cycle-independent results per depth.
+  // The memo only grows within a root proof. Until its size changes,
+  // an arm that immediately re-entered the active path still has no
+  // memoized proof at that depth. Recheck path membership every time.
+  // Neither shortcut changes the work budget or the cycle count.
+  static_assert(MaxDepth < std::numeric_limits<uint64_t>::digits);
   struct NestedEdge {
     PhiEdgeFeasibility Class;
-    int Depth = -1;
-    RecurrencePathProof Proof;
+    unsigned MemoSize = 0;
+    uint64_t Known = 0;
+    uint64_t Preserves = 0;
+    uint64_t Reaches = 0;
+    uint64_t Cyclic = 0;
   };
   std::unordered_map<const PhiNode *, std::vector<NestedEdge>> NestedEdges;
   // Long walks can revisit a wide PHI many times. Record each complete
@@ -4997,8 +5004,7 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
         size_t Index = 0;
         for (const auto &[NestedPred, NestedArg] : Nested->Args) {
           if (Edges && Index == Edges->size())
-            Edges->push_back(
-                {classifyPhiIncomingEdge(*Nested, NestedPred), -1, {}});
+            Edges->push_back({classifyPhiIncomingEdge(*Nested, NestedPred)});
           auto *Cached = Edges ? &(*Edges)[Index++] : nullptr;
           const auto Edge = Cached
                                 ? Cached->Class
@@ -5013,18 +5019,38 @@ bool MedLLVMEmitter::phiIncomingIsRecurrentImpl(const PhiNode &Phi,
           if (!Edges)
             linkInput(NestedArg, NestedArg.isConst());
           RecurrencePathProof Arm;
-          if (Cached && Cached->Depth == Depth) {
+          const uint64_t Bit = uint64_t{1} << Depth;
+          if (Cached && (Cached->Known & Bit)) {
             if (!consume())
               return {};
-            Arm = Cached->Proof;
+            Arm = {bool(Cached->Preserves & Bit), bool(Cached->Reaches & Bit)};
+          } else if (Cached && Cached->MemoSize == RecurrenceMemo.size() &&
+                     (Cached->Cyclic & Bit) && Active.count(keyOf(NestedArg))) {
+            if (!consume())
+              return {};
+            ++CycleVisits;
+            Arm = {true, false};
           } else {
             const uint64_t Before = CycleVisits;
             Arm = proveRecurrence(NestedArg, Target, ExpectedBase, Depth + 1,
                                   /*DirectPhiConstant=*/NestedArg.isConst());
             if (Cached && Depth < MaxDepth && !Exhausted &&
                 CycleVisits == Before) {
-              Cached->Proof = Arm;
-              Cached->Depth = Depth;
+              Cached->Known |= Bit;
+              if (Arm.PreservesPointer)
+                Cached->Preserves |= Bit;
+              if (Arm.ReachesExactTarget)
+                Cached->Reaches |= Bit;
+            } else if (Cached && Depth < MaxDepth && !Exhausted &&
+                       Active.count(keyOf(NestedArg))) {
+              // The child's path has already unwound. Its key still
+              // being active proves it was an ancestor, so this arm
+              // stopped at the cycle check without expanding any inputs.
+              if (Cached->MemoSize != RecurrenceMemo.size()) {
+                Cached->Cyclic = 0;
+                Cached->MemoSize = RecurrenceMemo.size();
+              }
+              Cached->Cyclic |= Bit;
             }
           }
           // Exhaustion is final for the whole proof. Do not visit the

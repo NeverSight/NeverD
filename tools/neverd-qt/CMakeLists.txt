@@ -7,7 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_compile_options(/utf-8)
   endif()
   include(CTest)
-  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDAgent.cmake")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDHarness.cmake")
   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDZlib.cmake")
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-worker" "${CMAKE_BINARY_DIR}/worker")
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-mcp" "${CMAKE_BINARY_DIR}/mcp")
@@ -63,17 +63,16 @@ target_include_directories(neverd_gui_core PUBLIC
 target_compile_features(neverd_gui_core PUBLIC cxx_std_20)
 target_link_libraries(neverd_gui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network neverd_plugin_protocol)
 
-# Offline package presentation and local journals; all analysis stays in the
-# shared worker/C API owner. No LLVM or input runtime enters this target.
+# Offline package data, session and local journals. The dialog belongs to
+# the workbench so it can use the shared controls without a reverse link.
 add_library(neverd_gui_web STATIC
-  web/ReviewJournal.cpp web/PackageSession.cpp web/FindingModel.cpp
-  web/PackageReviewDialog.cpp)
-target_link_libraries(neverd_gui_web PUBLIC neverd_gui_core Qt6::Widgets)
+  web/ReviewJournal.cpp web/PackageSession.cpp web/FindingModel.cpp)
+target_link_libraries(neverd_gui_web PUBLIC neverd_gui_core)
 
 # The workbench: views, windows and the command set.
 file(GLOB NEVERD_GUI_APP_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/app/*.cpp")
-add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES})
+add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp)
 target_include_directories(neverd_gui_app PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/app"
   # Listing roles and address classes are shared with the worker, and
@@ -206,16 +205,16 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
 neverd_desktop_icons(neverd-qt "NeverD Workbench")
 install(FILES ../../pluginsdk/gui/GuiPluginUi.h DESTINATION include/neverd/gui)
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NEVERD_AGENT_ENABLED)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-agent-qt"
-    "${CMAKE_BINARY_DIR}/agent-qt")
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NEVERD_HARNESS_ENABLED)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-qt"
+    "${CMAKE_BINARY_DIR}/harness-qt")
 endif()
-if(NEVERD_AGENT_ENABLED)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../plugins/neverd-agent-ui" agent-ui)
-  add_dependencies(neverd-qt neverd-agent-qt neverd-agent-ui)
+if(NEVERD_HARNESS_ENABLED)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../plugins/neverd-harness-ui" harness-ui)
+  add_dependencies(neverd-qt neverd-harness-qt neverd-harness-ui)
   target_compile_definitions(neverd-qt PRIVATE
-    NEVERD_GUI_BUNDLES_AGENT
-    NEVERD_BUNDLED_AGENT_PACKAGE_DIR="$<TARGET_PROPERTY:neverd-agent-ui,NEVERD_PLUGIN_PACKAGE_DIR>")
+    NEVERD_GUI_BUNDLES_HARNESS
+    NEVERD_BUNDLED_HARNESS_PACKAGE_DIR="$<TARGET_PROPERTY:neverd-harness-ui,NEVERD_PLUGIN_PACKAGE_DIR>")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   qt_generate_deploy_script(TARGET neverd-qt OUTPUT_SCRIPT deploy_script
@@ -230,7 +229,7 @@ install(SCRIPT ${deploy_script})
 # Applications remain independent executables, with one build/install entry
 # for the enabled desktop product and its matching analysis helpers.
 add_custom_target(neverd-desktop DEPENDS neverd-qt neverd-worker neverd-mcp neverd-plugin-host)
-foreach(_desktop_application neverd-agent-qt neverd-agent neverd-agent-ui neverd)
+foreach(_desktop_application neverd-harness-qt neverd-harness neverd-harness-ui neverd)
   if(TARGET ${_desktop_application})
     add_dependencies(neverd-desktop ${_desktop_application})
   endif()
@@ -238,11 +237,11 @@ endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopPackaging.cmake")
 
 if(BUILD_TESTING)
-  if(TARGET NeverDAgentTests)
-    add_test(NAME NeverDAgent.DesktopDiscovery
-      COMMAND NeverDAgentTests discoversInstalledDesktopProgramsFromTheCliDirectory)
-    set_tests_properties(NeverDAgent.DesktopDiscovery PROPERTIES LABELS "NeverDAgent"
-      ENVIRONMENT "NEVERD_TEST_QT_WORKBENCH=$<TARGET_FILE:neverd-qt>;NEVERD_TEST_QT_AGENT=$<TARGET_FILE:neverd-agent-qt>;NEVERD_TEST_AGENT_CLI=$<TARGET_FILE:neverd-agent>")
+  if(TARGET NeverDHarnessTests)
+    add_test(NAME NeverDHarness.DesktopDiscovery
+      COMMAND NeverDHarnessTests discoversInstalledDesktopProgramsFromTheCliDirectory)
+    set_tests_properties(NeverDHarness.DesktopDiscovery PROPERTIES LABELS "NeverDHarness"
+      ENVIRONMENT "NEVERD_TEST_QT_WORKBENCH=$<TARGET_FILE:neverd-qt>;NEVERD_TEST_QT_HARNESS=$<TARGET_FILE:neverd-harness-qt>;NEVERD_TEST_HARNESS_CLI=$<TARGET_FILE:neverd-harness>")
   endif()
   option(NEVERD_GUI_CI_DIAGNOSTICS
     "Write file diagnostics for GitHub Actions GUI unit and controller test runners" OFF)
@@ -535,17 +534,17 @@ if(BUILD_TESTING)
       TEST_WORKER="$<TARGET_FILE:neverd-worker-test-server>"
       TEST_NATIVE_UI="$<TARGET_FILE:neverd-native-selection-ui>")
     add_dependencies(neverd-qt-native-ui-tests neverd-worker-test-server neverd-native-selection-ui)
-    if(TARGET neverd-agent-ui)
+    if(TARGET neverd-harness-ui)
       target_compile_definitions(neverd-qt-native-ui-tests PRIVATE
-        TEST_AGENT_UI="$<TARGET_FILE_DIR:neverd-agent-ui>/plugin.json"
+        TEST_HARNESS_UI="$<TARGET_FILE_DIR:neverd-harness-ui>/plugin.json"
         TEST_MCP="$<TARGET_FILE:neverd-mcp>")
-      add_dependencies(neverd-qt-native-ui-tests neverd-agent-ui neverd-agent neverd-mcp)
+      add_dependencies(neverd-qt-native-ui-tests neverd-harness-ui neverd-harness neverd-mcp)
     endif()
     set_target_properties(neverd-qt-native-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
     add_test(NAME NeverDGuiNativeUi COMMAND neverd-qt-native-ui-tests)
     set_tests_properties(NeverDGuiNativeUi PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    if(WIN32 AND TARGET neverd-agent-ui)
+    if(WIN32 AND TARGET neverd-harness-ui)
       set_tests_properties(NeverDGuiNativeUi PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:neverd_shared>")
     endif()

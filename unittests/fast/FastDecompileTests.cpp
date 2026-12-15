@@ -379,11 +379,15 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
-  // Fill a bucket, then visit a third immediate and both original forms.
-  constexpr uint8_t Code[] = {
-      0xc7, 0xc0, 1, 0, 0, 1, 0xc3, 0xc7, 0xc0, 1, 0, 0, 2, 0xc3,
-      0xc7, 0xc0, 1, 0, 0, 3, 0xc3, 0xc7, 0xc0, 1, 0, 0, 1, 0xc3};
-  constexpr va_t Entries[] = {0x401000, 0x401007, 0x40100e, 0x401015};
+  // One cold value should leave room for every recurring form.
+  constexpr size_t Ways = fast::limits::kX64TemplateWays;
+  std::vector<uint8_t> Code;
+  std::vector<va_t> Entries;
+  for (size_t I = 0; I <= Ways; ++I) {
+    Entries.push_back(0x401000 + Code.size());
+    Code.insert(Code.end(),
+                {0xc7, 0xc0, 1, 0, 0, static_cast<uint8_t>(I + 1), 0xc3});
+  }
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -391,16 +395,16 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   Image.Entry = Entries[0];
   fasttest::mapBytes(Image, ".text", Image.Entry,
                      SegmentFlags::Readable | SegmentFlags::Executable,
-                     std::begin(Code), std::end(Code));
+                     Code.data(), Code.data() + Code.size());
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
   fast::X64Templates::Table Table;
   fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
-  size_t Budget = std::size(Code);
+  size_t Budget = 4 * Code.size();
   Plain.setReadBudget(&Budget, nullptr);
   Plain.shareTemplates(Table);
   EXPECT_FALSE(Table);
-  for (unsigned K : {0, 1, 2, 3, 1, 0, 2}) {
+  const auto Check = [&](size_t K, bool Shared) {
     SCOPED_TRACE(K);
     fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
     Reader.shareTemplates(Table);
@@ -413,16 +417,24 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
     ASSERT_EQ(A.Instructions.size(), 2u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
     const auto &Insn = A.Instructions.front();
-    if (K == 3)
-      EXPECT_NE(Insn.Template, 0u);
-    if (K == 2)
-      EXPECT_EQ(Insn.Template, 0u);
+    EXPECT_EQ(Insn.Template != 0, Shared);
     const auto Actual = A.Ops[Insn];
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I)
       EXPECT_EQ(A.Ops.expand(Insn, Actual[I]), Expected[I].expand());
+  };
+  Check(Ways, false);
+  for (size_t K = 0; K < Ways; ++K) {
+    Check(K, false);
+    Check(K, false);
+    Check(K, true);
   }
+  // Even a repeated occurrence still has to decode if all slots are full.
+  Check(Ways, false);
+  Check(Ways, false);
+  Check(Ways, false);
+  Check(0, true);
 }
 
 TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
@@ -462,8 +474,9 @@ TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
     ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
     ASSERT_EQ(A.Instructions.size(), 4u);
     ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
-    EXPECT_EQ(A.Instructions[0].Template != 0, K != 0);
-    EXPECT_EQ(A.Instructions[1].Template != 0, K != 0);
+    // The first two occurrences admit the lift for the third.
+    EXPECT_EQ(A.Instructions[0].Template != 0, K == 2);
+    EXPECT_EQ(A.Instructions[1].Template != 0, K == 2);
     for (size_t I = 0; I < A.Instructions.size(); ++I) {
       const auto &Insn = A.Instructions[I];
       const auto Actual = A.Ops[Insn];
@@ -518,11 +531,15 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
     Plain.setReadBudget(&Budget, nullptr);
     fast::ExploredFunction X, Y;
     Cached.explore(Entry, X);
+    ASSERT_TRUE(X.Refusal.empty()) << X.Refusal;
+    Cached.explore(Entry, X);
     Plain.explore(Entry, Y);
     ASSERT_TRUE(X.Refusal.empty()) << X.Refusal;
     ASSERT_TRUE(Y.Refusal.empty()) << Y.Refusal;
     ASSERT_EQ(X.Instructions.size(), 3u);
     ASSERT_EQ(Y.Instructions.size(), X.Instructions.size());
+    EXPECT_EQ(X.Floating, Y.Floating);
+    EXPECT_EQ(X.UsesUnfollowed, Y.UsesUnfollowed);
     EXPECT_EQ(X.Instructions[1].Template != 0, !Fixed);
     for (size_t I = 0; I < X.Instructions.size(); ++I) {
       const auto &Insn = X.Instructions[I];
@@ -532,6 +549,23 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
         EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
     }
   };
+  // A real NOP may be followed by different bytes at either occurrence.
+  Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // SETNE reads flags and writes only the low byte. IMUL has a wide product.
+  Compare(Arch::X64, false, {0x0f, 0x95, 0xc0, 0x0f, 0x95, 0xc0, 0xc3, 0xcc});
+  Compare(Arch::X64, false,
+          {0x48, 0x0f, 0xaf, 0xc1, 0x48, 0x0f, 0xaf, 0xc1, 0xc3});
+  // Scalar vector loads fill the upper lanes. Bind each signed displacement
+  // and, for the second pair, the address following that particular load.
+  Compare(Arch::X64, false,
+          {0xf3, 0x0f, 0x10, 0x41, 4, 0xf3, 0x0f, 0x10, 0x41, 0xf0, 0xc3});
+  Compare(Arch::X64, false,
+          {0xf2, 0x0f, 0x10, 5, 4, 0, 0, 0, 0xf2, 0x0f, 0x10, 5, 0xf0, 0xff,
+           0xff, 0xff, 0xc3});
+  Compare(Arch::X86, false,
+          {0x0f, 0x10, 0x49, 4, 0x0f, 0x10, 0x49, 0xf0, 0xc3});
+  // An integer shift with its complete flag computation.
+  Compare(Arch::X64, false, {0x48, 0xc1, 0xe8, 8, 0x48, 0xc1, 0xe8, 8, 0xc3});
   // A positive displacement followed by a negative one with a different PC.
   Compare(
       Arch::X64, false,
@@ -767,10 +801,9 @@ BinaryImage win64Caller(llvm::ArrayRef<uint8_t> Code, uint16_t Subsystem,
   return Image;
 }
 
-TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
+void checkDirectTransfers(Arch Machine, va_t Entry) {
   // A second occurrence of each encoding goes backwards to itself. Each
   // conditional also has a return on the path through the next instruction.
-  constexpr va_t Entry = 0x401000;
   std::vector<uint8_t> Code;
   std::vector<va_t> Entries;
   const auto Add = [&](std::initializer_list<uint8_t> Bytes) {
@@ -794,11 +827,25 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
   Add({0xe8, 0xfb, 0xff, 0xff, 0xff, 0xc3});
   Add({0xe8, 0, 0, 0, 0, 0x58, 0xc3}); // Materialize the next PC.
   Add({0xe9, 0, 0, 0, 0});             // The destination is another function.
+  const va_t GetPC = Entry + Code.size();
+  Add({0xe8, 1, 0, 0, 0, 0xc3});
+  Add({0x8b, 0x1c, 0x24, 0xc3}); // MOV EBX,[ESP] / RET
+  Add({0xc2, 8, 0});             // Cleanup belongs to this occurrence only.
+  Add({0xc2, 4, 0});
+  Add({0xe8, 0, 0, 0, 0x80, 0xc3}); // May wrap the 32-bit address space.
   const va_t Fixup = Entry + Code.size();
   Add({0xe8, 1, 0, 0, 0, 0xc3});
   Add({0x0f, 0x85, 0}); // The displacement is truncated.
 
-  auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Machine;
+  Image.Bits = Machine == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+  Image.Base = Entry;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
   Image.UnappliedCodeRelocations.emplace(Fixup + 1, 4);
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
@@ -807,6 +854,10 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
     SCOPED_TRACE(Shared);
     fast::FunctionExplorer Cached(Image, Entries, Owners, NoReturn);
     fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    const auto Registers = fast::registerModel(Image);
+    for (auto *Explorer : {&Cached, &Plain})
+      Explorer->setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
+                              Registers.ReturnsCallAddress);
     fast::X64Templates::Table Table;
     if (Shared)
       Cached.shareTemplates(Table);
@@ -827,6 +878,8 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
       ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
       ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
       ASSERT_FALSE(A.Instructions.empty());
+      if (At == GetPC && Machine == Arch::X86)
+        EXPECT_FALSE(A.Instructions.front().Calls);
       if (Shared && At == Never)
         EXPECT_NE(A.Instructions.front().Template, 0u);
       for (size_t I = 0; I < A.Instructions.size(); ++I) {
@@ -834,6 +887,7 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
         const auto &Y = B.Instructions[I];
         EXPECT_EQ(X.Address, Y.Address);
         EXPECT_EQ(X.Size, Y.Size);
+        EXPECT_EQ(X.Pops, Y.Pops);
         EXPECT_EQ(X.Target, Y.Target);
         EXPECT_EQ(X.Leaves, Y.Leaves);
         EXPECT_EQ(bool(X.Calls), bool(Y.Calls));
@@ -847,6 +901,15 @@ TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
       }
     }
   }
+}
+
+TEST(FastDecompile, ReusedDirectTransfersMatchBudgetedDecodes) {
+  checkDirectTransfers(Arch::X64, 0x401000);
+}
+
+TEST(FastDecompile, ReusesX86TransfersWithTheirOriginalOperandWidths) {
+  checkDirectTransfers(Arch::X86, 0x401000);
+  checkDirectTransfers(Arch::X86, 0x90001000);
 }
 
 /// A System V x86-64 image whose code calls through the slot at 0x403000,
@@ -5114,6 +5177,8 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
     fast::X64Templates::Table Table;
     fast::FunctionExplorer Reader(Image, Entries, Owners, NoReturn);
     Reader.shareTemplates(Table);
+    Reader.explore(Image.Entry, A);
+    ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
     Reader.explore(Image.Entry, A);
   }
   fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);

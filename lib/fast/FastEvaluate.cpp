@@ -1468,38 +1468,45 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
   }
 }
 
-bool FunctionBody::hasIndependentEffect(const ValueGraph &Values) const {
+// A computation or a load from outside the frame can survive a cut.
+// Ignore incoming register copies, return slots and opaque clobbers.
+static bool isPreparedValue(const ValueGraph &Values, Value V) {
+  const ValueNode &N = Values.node(V);
+  return N.Kind == ValueKind::Constant || N.Kind == ValueKind::Operation ||
+         (N.Kind == ValueKind::Load && !Values.isStackRelative(N.A));
+}
+
+bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
+                                        bool IncludeStack) const {
   return llvm::any_of(Statements, [&](const Statement &S) {
     if (S.Kind != StatementKind::Store)
-      return S.Kind == StatementKind::Call;
+      return IncludeStack && S.Kind == StatementKind::Call;
     if (S.Space || !Values.isStackRelative(S.A))
       return true;
-    // Preserve explicitly prepared data on the stack. Saving an incoming
-    // register or moving a return address is not such a computation.
-    const ValueNode &Stored = Values.node(S.B);
-    return Stored.Kind == ValueKind::Constant ||
-           Stored.Kind == ValueKind::Operation ||
-           (Stored.Kind == ValueKind::Load &&
-            !Values.isStackRelative(Stored.A));
+    // A push after advancing ESP can overwrite the incoming return
+    // address or an argument. Even a register copy is observable there.
+    // A displacement from an unresolved call has no such origin.
+    if (Values.isStack(S.A) && Values.stackOffset(S.A) >= 0)
+      return true;
+    return IncludeStack && isPreparedValue(Values, S.B);
   });
 }
 
-// At a runtime exit the flow keeps written registers live. Count only
-// a complete, unmodified constant from this block. Saving an input,
-// writing a subregister or inheriting a value proves nothing here.
-uint32_t BlockEvaluator::constantRegister() const {
+// At a runtime exit the flow keeps written registers live. Require a
+// complete value from this block that survives up to the transfer.
+uint32_t BlockEvaluator::preparedRegister() const {
   for (uint32_t Cell : Registers.IntegerArguments) {
     const CellState &S = Cells[Cell];
     if (S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
-        S.V != NoValue && Values.isConstant(S.V) &&
+        S.V != NoValue && isPreparedValue(Values, S.V) &&
         Values.node(S.V).Size == Registers.cellBytes(Cell))
       return Cell;
   }
   return UINT32_MAX;
 }
 
-void BlockEvaluator::recordConstantWriter() {
-  const uint32_t Cell = constantRegister();
+void BlockEvaluator::recordRegisterWriter() {
+  const uint32_t Cell = preparedRegister();
   if (Cell >= 64)
     return;
   // A register assignment has no statement of its own. Find the actual
@@ -1544,12 +1551,17 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   };
   // ESP above the incoming address has already passed it. Below
   // it, require an independent effect or register value beyond frame setup.
-  // Neither case applies to an unknown call cleanup.
-  const bool KeepDisplaced =
-      !Body->UnverifiedReturn && Values.isStack(Top) &&
-      (Values.stackOffset(Top) > 0 || constantRegister() != UINT32_MAX ||
-       Body->hasIndependentEffect(Values));
-  if (!KeepDisplaced && Insn.Address >= Function->Entry &&
+  // With no frame origin, a complete register write or external store
+  // can still stand alone. A symbolic post-call position cannot prove
+  // a displaced return.
+  const bool KeepEffects =
+      !Body->UnverifiedReturn &&
+      (Values.isStack(Top)
+           ? Values.stackOffset(Top) > 0 || preparedRegister() != UINT32_MAX ||
+                 Body->hasIndependentEffect(Values, true)
+           : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
+                                  Body->hasIndependentEffect(Values, false)));
+  if (!KeepEffects && Insn.Address >= Function->Entry &&
       !Function->OverlappingStreams && !UsesIncomingFrame() &&
       !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
         const Block &B = Graph->Blocks[Id];
@@ -1577,8 +1589,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     if (Insn.Leaves == Transfer::Stop) {
       Body->Statements[Id].Jump = JumpKind::Runtime;
       if (!Insn.Size && FixedImage && FixedImage->Arch == Arch::X86 &&
-          FixedImage->Format == BinaryFormat::COFF)
-        recordConstantWriter();
+          FixedImage->Format == BinaryFormat::COFF) {
+        Body->StoppedAtGap = true;
+        recordRegisterWriter();
+      }
       return true;
     }
     const auto &Gap = Function->Gaps.find(Insn.Address)->second;
@@ -2031,6 +2045,14 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
               releasedNext(Insn, uint64_t(Made.StackArguments) *
                                      Registers.AddressBytes))
             Takes = 0;
+          // A solution for the caller constrains only the continuation.
+          // A displaced callee has no verified return to that position.
+          if (AllowSymbolicStack && Takes != CallFacts::UnknownPops && Facts &&
+              Made.A == NoValue && !Made.ThroughSlot &&
+              Facts->UnbalancedStack.contains(Made.Target)) {
+            Made.PrintedCleanup = Statement::Cleanup::Conditional;
+            Body->ConditionalStack = true;
+          }
           const Value Top = cell(Registers.StackPointer);
           // An indirect call can leave any stack position. When every
           // path overwrites it first, keep the call without inferring a

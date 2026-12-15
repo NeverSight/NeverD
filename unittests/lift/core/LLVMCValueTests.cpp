@@ -23,6 +23,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/backend/llvm/X86/I386SegmentPair.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/backend/llvm/X86/LLVMX86BitTest.h"
 #include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
@@ -724,6 +725,39 @@ int main(void) {
     compileAndRun(Source, Level, {}, true);
 }
 
+TEST(LLVMCValues, SegmentedPairRejectsChangedAssemblyContracts) {
+  const neverd::I386SegmentPair Pair{neverd::NdMemoryAddressSpace::X86FS};
+  for (unsigned Mutation = 0; Mutation != 5; ++Mutation) {
+    SCOPED_TRACE(Mutation);
+    llvm::LLVMContext Context;
+    llvm::Module Module("segmented_pair", Context);
+    Module.setDataLayout("e-p:32:32");
+    llvm::IRBuilder<> B(Context);
+    auto *Word = B.getInt32Ty();
+    auto *Type = llvm::FunctionType::get(
+        B.getInt64Ty(), {Word, Word, Word, B.getInt64Ty()}, false);
+    auto *F = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                     "segmented_pair", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    auto *Asm = llvm::InlineAsm::get(
+        Type, Mutation == 0 ? Pair.assembly() + " # changed" : Pair.assembly(),
+        Mutation == 1 ? "=A,r,{cx},{bx},0,~{memory},~{flags}"
+                      : Pair.Constraints,
+        Mutation != 2);
+    auto *Call = B.CreateCall(
+        Asm, {F->getArg(0), F->getArg(1), F->getArg(2), F->getArg(3)});
+    if (Mutation == 3)
+      Call->setMemoryEffects(llvm::MemoryEffects::none());
+    B.CreateRet(Call);
+    neverd::CEmitterOptions Options;
+    Options.TheArch = Mutation == 4 ? neverd::Arch::X64 : neverd::Arch::X86;
+    std::string Source;
+    llvm::raw_string_ostream Stream(Source);
+    EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, Stream, Options),
+                 std::invalid_argument);
+  }
+}
+
 TEST(LLVMCValues, PrefetchRejectsChangedAssemblyContracts) {
   for (unsigned Mutation = 0; Mutation != 6; ++Mutation) {
     SCOPED_TRACE(Mutation);
@@ -1119,6 +1153,59 @@ TEST(LLVMCValues, VectorTrailingZeroElementsPreserveLaneOrderAndZeroPolicy) {
   EXPECT_EQ(Source.find("experimental_cttz"), std::string::npos);
   for (llvm::StringRef Level : {"-O0", "-O2"})
     compileAndRun(Source + Main, Level, {}, true);
+}
+
+TEST(LLVMCValues, LateConditionalArmKeepsItsEarlierJoin) {
+  // The division precondition split leaves the conditional at the end of
+  // the function. Its optional work is next in layout, but its join is not.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+declare void @llvm.trap()
+define i32 @choose_path(i32 %input, ptr %out) {
+entry:
+  %fast = icmp eq i32 %input, 0
+  br i1 %fast, label %join, label %check
+join:
+  %v = load volatile i32, ptr %out
+  ret i32 %v
+check:
+  %skip = icmp eq i32 %input, 1
+  br i1 %skip, label %unrelated, label %gate
+gate:
+  %bad = icmp slt i32 %input, 0
+  br i1 %bad, label %fault, label %late
+work:
+  store volatile i32 17, ptr %out
+  br label %join
+unrelated:
+  ret i32 91
+fault:
+  call void @llvm.trap()
+  unreachable
+late:
+  %update = icmp eq i32 %input, 2
+  br i1 %update, label %work, label %join
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  EXPECT_NE(Source.find("__builtin_trap"), std::string::npos) << Source;
+  Source += R"c(
+int main(void) {
+  int x = 7;
+  if (choose_path(0, &x) != 7 || choose_path(1, &x) != 91) return 1;
+  if (choose_path(3, &x) != 7 || x != 7) return 2;
+  if (choose_path(2, &x) != 17 || x != 17) return 3;
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
 }
 
 TEST(LLVMCValues, SameTargetBranchesGroupCompoundSkipConditions) {
@@ -1787,6 +1874,36 @@ int main(void) {
       }
     }
 #endif
+}
+
+TEST(LLVMCValues, FreezePreservesX86RegisterAndFaultingDivide) {
+  for (auto A : {neverd::Arch::X86, neverd::Arch::X64}) {
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(R"ir(
+declare { i32, i32 } @llvm.x86.udivrem32(i32, i32, i32) convergent noduplicate nounwind
+define i32 @remainder(i32 %d) {
+  %x = call i32 asm sideeffect "# x86 guest entry", "={eax},~{memory}"()
+  %low = freeze i32 %x
+  %pair = call { i32, i32 } @llvm.x86.udivrem32(i32 %low, i32 0, i32 %d)
+  %r = extractvalue { i32, i32 } %pair, 1
+  %result = freeze i32 %r
+  ret i32 %result
+}
+)ir",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    Module->setDataLayout(A == neverd::Arch::X86 ? "e-p:32:32" : "e-p:64:64");
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    neverd::CEmitterOptions Options;
+    Options.TheArch = A;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, Options));
+    EXPECT_NE(Text.find("%%eax"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("divl %2"), std::string::npos) << Text;
+    EXPECT_NE(Text.find(".field_1"), std::string::npos) << Text;
+  }
 }
 
 TEST(LLVMCValues, X86NativeDivideRejectsChangedContractsAndTargets) {
@@ -8687,6 +8804,39 @@ TEST(LLVMCValues, BitProjectionRetainsOpaqueValuesAndHonorsWorkBounds) {
       EXPECT_EQ(Return->getReturnValue(), F->getArg(0));
     ASSERT_FALSE(verifyModule(Module, &errs()));
   }
+}
+
+TEST(LLVMCValues, OmittedUnknownPointerKeepsTrapAndPointerType) {
+  using namespace llvm;
+  LLVMContext Context;
+  Module M("unknown-pointer", Context);
+  M.setDataLayout("e-p:64:64");
+  auto *Ptr = PointerType::getUnqual(Context);
+  auto *Void = Type::getVoidTy(Context);
+  auto *F = Function::Create(FunctionType::get(Void, false),
+                             GlobalValue::ExternalLinkage, "publish", M);
+  auto *Sink = Function::Create(FunctionType::get(Void, {Ptr}, false),
+                                GlobalValue::ExternalLinkage, "consume", M);
+  IRBuilder<> B(BasicBlock::Create(Context, "entry", F));
+  auto *Missing =
+      neverd::llvm_source_unknown::createEntrySeed(B, B.getInt64Ty());
+  auto *Address = B.CreateIntToPtr(Missing, Ptr);
+  B.CreateCall(Sink, {Address});
+  B.CreateCall(Sink, {Address});
+  B.CreateRetVoid();
+  ASSERT_FALSE(verifyModule(M, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+  EXPECT_NE(Source.find("no recovered machine state"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("__builtin_trap()"), std::string::npos) << Source;
+  Source +=
+      "void consume(void *p) { (void)p; }\nint main(void) { return 0; }\n";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
 }
 
 TEST(LLVMCValues, OnlyLazyUsesOfAnInlineValueInheritTheSelectTest) {

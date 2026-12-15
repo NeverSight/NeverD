@@ -772,9 +772,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
       X64Templates::Control Control;
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
-      if (Templates.controlsEnabled()) {
+      if (Templates.enabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
+        // A direct call to a PC thunk lifts to a register copy. Check
+        // this occurrence's target even when another call filled the slot.
+        uint64_t Register = 0;
         if (Control.ready() &&
+            !(ReturnsCallAddress &&
+              Control.Slot->Ops.back().Opcode == NdOp::CALL &&
+              ReturnsCallAddress(Image, Control.Target, Register)) &&
             (Control.Size == 1 || isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
             Unrelocated(Cur, Control.Size)) {
@@ -788,7 +794,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Function.Ops.appendTemplate(Insn, Ops);
             if (Opcode != NdOp::RETURN) {
               WalkOp &Last = Function.Ops.edit(Insn).back();
-              Last.Inputs[0] = NdVar::cst(Control.Target, 8);
+              Last.Inputs[0].Offset = Control.Target;
               Last.Bind = WalkOp::Binding::None;
             }
           }
@@ -952,13 +958,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             // Preserve the original bytes and the terminal edge. A far
             // pointer includes a selector the image cannot resolve.
             std::string &Text = Function.RuntimeNotes[Cur];
-            Text = "__asm__(\".byte ";
-            for (unsigned I = 0; I < DI.Size; ++I) {
-              if (I)
-                Text += ", ";
-              Text += hex(BytesHere[I]);
-            }
-            Text += "\"); // far jump at " + hex(Cur) +
+            Text = x86AssemblyBytes({BytesHere, DI.Size});
+            Text += " // far jump at " + hex(Cur) +
                     ", not lifted. Runtime selector and offset, not followed.";
             Function.AssemblyExit = true;
             Insn.Gap = true;
@@ -973,9 +974,22 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               !Dec.isFunctionTerminator(DI) && Relocations.Addresses.empty() &&
               Relocations.Scalars.empty())
             Gap.Writes = x86SkippedWrites(DI);
+          // A decoded first instruction can stand alone as assembly.
+          // The decoder establishes its extent, not what follows it.
+          // Never emit a truncated, illegal or unresolved encoding.
+          if (Cur == Entry && Gap.Writes.empty() && Image.Arch == Arch::X86 &&
+              Image.Format == BinaryFormat::COFF && DI.Raw &&
+              !DI.Raw->illegal && DI.Raw->size == DI.Size && DI.Size == Size &&
+              Relocations.Addresses.empty() && Relocations.Scalars.empty()) {
+            if (const auto Bytes = readImmutableCodeBytes(Image, Cur, DI.Size))
+              Function.RuntimeNotes[Cur] = x86AssemblyBytes(*Bytes) +
+                                           " // Incomplete path, " +
+                                           Gap.Reason + ".";
+          }
           // The lifter may have emitted a prefix before failing. No part
           // of those scratch operations belongs to the listing.
-          if (!Gap.Writes.empty() || Cur != Entry) {
+          if (!Gap.Writes.empty() || Cur != Entry ||
+              Function.RuntimeNotes.contains(Cur)) {
             Insn.Gap = true;
             Insn.StackOut = StackTop;
             if (Gap.Writes.empty())
@@ -989,6 +1003,16 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Cur = Next;
             continue;
           }
+        }
+        // An unlifted instruction can also straddle a listed entry.
+        // As with a lifted crossing, the prefix owns none of its bytes.
+        if (Straddles && Image.Arch == Arch::X86 &&
+            Image.Format == BinaryFormat::COFF && Failure.getAddr() == Cur &&
+            Insn.StackIn == StackTop &&
+            EndPath(std::string(Failure.what()) +
+                    " runs into the function at " + hex(Boundary))) {
+          Function.Gaps.find(Cur)->second.CrossesEntry = true;
+          break;
         }
         if (AfterCall && Following == 0) {
           LeaveUnread(Failure.what());
@@ -1567,9 +1591,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // The listing can follow separately reached x86 streams. Every
     // fallthrough must land on a recorded start, including when several
     // instructions on one path lie inside a single instruction on another.
-    // A missing boundary remains a diagnostic, never a second decoding.
+    // A zero-length stop at an interior target owns no bytes. Leave
+    // its diagnostic on that edge without splitting the other instruction.
+    // For an interior target in another function, prefer stopping at the
+    // shared boundary over absorbing the other function's instruction stream.
     if (Listing && Image.Arch == Arch::X86 &&
-        Image.Format == BinaryFormat::COFF && A.Size && B.Size &&
+        Image.Format == BinaryFormat::COFF && A.Size &&
+        (B.Size ||
+         (B.Gap && B.Leaves == Transfer::Stop &&
+          B.Address != StopBeforeStackUse && inEntryRange(B.Address))) &&
         (!A.fallsThrough() || Function.indexOf(End) != UINT32_MAX) &&
         (!B.fallsThrough() ||
          Function.indexOf(B.Address + B.Size) != UINT32_MAX)) {

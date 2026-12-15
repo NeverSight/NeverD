@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -165,6 +166,54 @@ private slots:
         Status->text().contains("Exported a validated copy"), 15000);
   }
 
+  void commandsFitNarrowViews() {
+    QTemporaryDir Root;
+    const auto Path = Root.filePath("fixture.macho");
+    QVERIFY(write(Path, QByteArray::fromStdString(fixture::machoUserNote())));
+    ObjectInspectorView View(TEST_OBJECT_WORKER);
+    View.setInput(Path);
+    View.resize(1080, 488);
+    View.show();
+    auto *Fields = View.findChild<QTableWidget *>("objectFields");
+    auto *Filter = View.findChild<QLineEdit *>("objectFilter");
+    auto *Status = View.findChild<QLabel *>("objectStatus");
+    auto *Previous = View.findChild<QPushButton *>("objectPreviousPage");
+    auto *Next = View.findChild<QPushButton *>("objectNextPage");
+    auto *Extract = View.findChild<QPushButton *>("objectExtractMember");
+    QVERIFY(Fields && Filter && Status && Previous && Next && Extract);
+    QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 0, 15000);
+    QVERIFY(!Previous->isVisible() && !Next->isVisible());
+    // Exercise the widest footer on this small, single-page fixture.
+    for (auto *Button : {Previous, Next, Extract})
+      Button->show();
+    Status->setText("1–100 of 101");
+    const auto *Header = Fields->horizontalHeader();
+    for (auto Direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      View.setLayoutDirection(Direction);
+      View.resize(480, 420);
+      QTRY_VERIFY(View.width() <= 480);
+      QTRY_VERIFY(Status->width() >=
+                  Status->fontMetrics().horizontalAdvance(Status->text()));
+      QVERIFY(Filter->width() >= Filter->sizeHint().width());
+      QVERIFY(Fields->columnWidth(0) >= Header->defaultSectionSize());
+      QCOMPARE(Previous->mapTo(&View, QPoint()).y(),
+               Next->mapTo(&View, QPoint()).y());
+      for (auto *B : View.findChildren<QPushButton *>()) {
+        if (!B->isVisible())
+          continue;
+        QVERIFY2(
+            View.rect().contains(QRect(B->mapTo(&View, QPoint()), B->size())),
+            qPrintable(B->text()));
+        QVERIFY2(B->width() >= B->sizeHint().width(), qPrintable(B->text()));
+      }
+      const int NarrowHeight = Fields->viewport()->height();
+      View.resize(1180, 420);
+      QTRY_VERIFY(Fields->viewport()->height() > NarrowHeight);
+      QCOMPARE(Previous->mapTo(&View, QPoint()).y(),
+               Extract->mapTo(&View, QPoint()).y());
+    }
+  }
+
   void filteringReplacesMachOFieldDetails() {
     QTemporaryDir Root;
     const auto Path = Root.filePath("fixture.macho");
@@ -179,6 +228,10 @@ private slots:
     auto *Previous = View.findChild<QPushButton *>("objectPreviousPage");
     auto *Next = View.findChild<QPushButton *>("objectNextPage");
     QVERIFY(Filter && Fields && Details && Status && Previous && Next);
+    auto *Tables = View.findChild<QLineEdit *>("objectStructureFilter");
+    QVERIFY(Tables && Tables->isClearButtonEnabled());
+    QVERIFY(!Filter->textMargins().isNull());
+    QCOMPARE(Tables->textMargins(), Filter->textMargins());
     QTRY_VERIFY_WITH_TIMEOUT(Fields->rowCount() > 1, 15000);
     QVERIFY(!Previous->isVisible() && !Next->isVisible());
     const auto First = Details->toPlainText();

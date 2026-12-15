@@ -1370,9 +1370,9 @@ private:
         continue;
       }
       if (!Spec.Type && !AnyWord &&
-          (isPunct("::") ||
-           (T.Kind == TokenKind::Word && (isPunct("::", 1) || isPunct("<", 1)) &&
-            T.Text != "typename" && !reservedWord(T.Text)))) {
+          (isPunct("::") || (T.Kind == TokenKind::Word &&
+                             (isPunct("::", 1) || isPunct("<", 1)) &&
+                             T.Text != "typename" && !reservedWord(T.Text)))) {
         const std::string Name = typeName();
         if (Failed)
           return false;
@@ -1916,6 +1916,7 @@ private:
     DraftRecord Draft;
     Draft.Union = Union;
     Draft.Pack = Pack;
+    Draft.PragmaPack = Pack;
     Draft.Cpp = Cpp;
     body(Draft);
     if (Failed)
@@ -1937,6 +1938,7 @@ private:
     if (Draft.Pack && Draft.Pack == scalarAlignLimitOf(Library.recordABI())) {
       DraftRecord Loose = Draft;
       Loose.Pack = 0;
+      Loose.PragmaPack = 0;
       llvm::Expected<RecordDef> Unpacked = layOutRecord(Library, Loose);
       if (Unpacked && sameLayout(*Unpacked, *Laid))
         Laid->Pack = 0;

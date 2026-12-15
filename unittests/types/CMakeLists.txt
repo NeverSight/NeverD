@@ -4,6 +4,7 @@ add_neverd_unittest(NeverDTypesTests
   HeaderLibraryCallModelTests.cpp
   HeaderLibraryTests.cpp
   LocalTypesTests.cpp
+  MicrosoftDecorationTests.cpp
   PDBTypeImportTests.cpp
   TypeFitTests.cpp
   TypeImportTests.cpp

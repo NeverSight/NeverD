@@ -538,6 +538,9 @@ private slots:
       auto *representation =
           view.findChild<QComboBox *>("comparisonSourceRepresentation");
       QVERIFY(primary && secondary && first && representation);
+      auto *reload = view.findChild<QPushButton *>("comparisonSourceReload");
+      QVERIFY(reload && reload->isFlat() && !reload->icon().isNull());
+      QVERIFY(primary->isFlat() && !primary->icon().isNull());
       QCOMPARE(at(&view, secondary).left() - at(&view, first).right() - 1,
                gutter);
       QVERIFY(at(&view, secondary).left() - at(&view, primary).right() - 1 >=
@@ -720,6 +723,20 @@ private slots:
                           : widgets[i]->geometry().left() >
                                 widgets[i - 1]->geometry().right());
     QVERIFY(flow->heightForWidth(wide) < wrapped);
+    // An explicitly trailing command holds its edge also on a row of its
+    // own. The other items still start at the leading edge.
+    QVERIFY(flow->setAlignment(widgets.back(), Qt::AlignTrailing));
+    for (int width : {narrow, wide}) {
+      layOut(width);
+      QCOMPARE(RightToLeft ? widgets.back()->geometry().left()
+                           : width - 1 - widgets.back()->geometry().right(),
+               0);
+      QCOMPARE(RightToLeft ? width - 1 - combo->geometry().right()
+                           : combo->geometry().left(),
+               0);
+    }
+    QVERIFY(flow->setAlignment(widgets.back(), {}));
+    layOut(wide);
     // A hidden widget takes no place: the one after it moves over by its
     // width.
     const int leading = RightToLeft ? widgets[2]->geometry().right()
@@ -729,6 +746,10 @@ private slots:
     QCOMPARE(RightToLeft ? widgets[3]->geometry().right()
                          : widgets[3]->geometry().left(),
              leading);
+    for (auto *widget : widgets)
+      widget->hide();
+    QCOMPARE(flow->minimumSize(), QSize(0, 0));
+    QCOMPARE(flow->heightForWidth(narrow), 0);
   }
 
   void flowLayoutCentersOddAndEvenHeights_data() {
@@ -4072,8 +4093,8 @@ private slots:
       int glyph = 0;
       for (int y = arrow.top(); y <= arrow.bottom(); ++y)
         for (int x = arrow.left(); x <= arrow.right(); ++x)
-          glyph +=
-              pixel(combo, {x, y}) != theme.chrome(QStringLiteral("Input"));
+          glyph += pixel(combo, {x, y}) !=
+                   theme.chrome(QStringLiteral("ChoiceField"));
       QVERIFY(glyph > 4);
 
       // Text fields type in the code font; read-only text reads as content.

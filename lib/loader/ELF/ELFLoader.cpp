@@ -18,6 +18,7 @@
 
 #include "neverd/loader/ELF/ELFLoader.h"
 
+#include "ELFARMProfile.h"
 #include "ELFIntegerProfile.h"
 #include "ELFLoaderDetail.h"
 #include "ELFMIPSInstructionRelocations.h"
@@ -216,6 +217,14 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   if (llvm::Error E = elf_loader::detail::buildSections<ELFT>(
           *SectionsOr, ShStrTab, Data, Size, SecBase, IsRelocatable, Img))
     return E;
+  // A processor with no ARM state runs every instruction as Thumb, mapping
+  // symbol or not.  Applied after the symbols' own modes were checked, so a
+  // symbol contradicting the processor refuses only the code it marks.
+  if (Img.Arch == Arch::ARM)
+    if (const auto Required = elf_loader::readARMRequiredMode(Obj)) {
+      Img.ARMRequiredMode = *Required;
+      Img.Mode = *Required;
+    }
   if (IsRelocatable)
     elf_loader::detail::addObjectExterns<ELFT>(ELF, *SectionsOr, SecBase,
                                                Externs, Img);

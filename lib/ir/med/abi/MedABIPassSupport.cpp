@@ -336,6 +336,41 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
            A.Provenance == B.Provenance &&
            A.AddressOwnerVA == B.AddressOwnerVA && A.RenameTag == B.RenameTag;
   };
+  // At an i386 split call, each direct predecessor's final ESP is the
+  // incoming value of the same PHI. Earlier calls or a loop can obscure
+  // the absolute depth. Use this equivalence only on that edge, never
+  // as a global SP relation. The join below still needs every path.
+  const auto IsSP = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == C.TRI.StackPointer &&
+           V.Size == Word;
+  };
+  llvm::SmallDenseMap<int, const MedVar *, 4> EdgeSP;
+  int64_t JoinOffset = 0;
+  if (Joins && C.TheArch == Arch::X86 && C.Blk.Preds.size() > 1 &&
+      C.Blk.ExceptionalPreds.empty()) {
+    for (const auto &Phi : C.Blk.Phis) {
+      if (!IsSP(Phi.Output))
+        continue;
+      if (Phi.ExceptionalEntry || Phi.Args.size() != C.Blk.Preds.size() ||
+          Phi.Args.size() > Remaining)
+        break;
+      const auto Offset = C.CallStackOffset(Phi.Output);
+      if (!Offset || *Offset < Base || *Offset >= Limit ||
+          (*Offset - Base) % Word)
+        break;
+      JoinOffset = *Offset;
+      Remaining -= Phi.Args.size();
+      for (const auto &[Pred, V] : Phi.Args)
+        if (!IsSP(V) || !EdgeSP.try_emplace(Pred, &V).second) {
+          EdgeSP.clear();
+          break;
+        }
+      if (llvm::any_of(C.Blk.Preds,
+                       [&](int Pred) { return !EdgeSP.contains(Pred); }))
+        EdgeSP.clear();
+      break;
+    }
+  }
   std::function<Stores(const MedBlock &, size_t, unsigned)> Visit =
       [&](const MedBlock &B, size_t End, unsigned Depth) -> Stores {
     // The normal entry root reaches a split loop header through its preheader.
@@ -361,6 +396,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     Stores Local;
     std::set<int64_t> Overwritten;
     bool Inherit = true;
+    const MedVar *Cursor = Depth == 1 ? EdgeSP.lookup(B.Id) : nullptr;
+    int64_t CursorOffset = JoinOffset;
     for (size_t I = End; I > 0; --I) {
       // Every slot already has its closest store on this path, so no earlier
       // operation, predecessor or cycle reaches the call through it.
@@ -396,10 +433,23 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         Inherit = false;
         break;
       }
+      if (Cursor && IsSP(Op.Output) && Op.Output == *Cursor) {
+        Cursor = Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2 &&
+                         IsSP(Op.Inputs[0]) && Op.Inputs[1].isConst() &&
+                         Op.Inputs[1].ConstVal == uint64_t(Word) &&
+                         !isAddressProvenance(Op.Inputs[1].Provenance) &&
+                         CursorOffset < Limit - Word
+                     ? &Op.Inputs[0]
+                     : nullptr;
+        CursorOffset += Word;
+      }
       if (Op.Opcode != NdOp::STORE)
         continue;
-      const auto Offset =
+      auto Offset =
           Op.NumInputs == 2 ? C.CallStackOffset(Op.Inputs[0]) : std::nullopt;
+      if (!Offset && Cursor && Op.NumInputs == 2 && IsSP(Op.Inputs[0]) &&
+          Op.Inputs[0] == *Cursor)
+        Offset = CursorOffset;
       if (!Offset && FrameImage && storesWin32DataObject(*FrameImage, Op))
         continue;
       if (!Offset || !Op.Inputs[1].Size ||

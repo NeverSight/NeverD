@@ -131,6 +131,10 @@ bool provesNoReturn(const MedFunc &Func, Arch TheArch,
       if ((Op.DoesNotReturn &&
            (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) ||
           isDirectCallTo(Op, KnownNoReturn) || isArchitecturalNoReturn(Op)) {
+        if (Op.Opcode == NdOp::INTRINSIC &&
+            terminalMayResumeCaller(
+                static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
+          return false;
         SawProvenTerminator = true;
         PathTerminates = true;
         break;

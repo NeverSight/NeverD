@@ -278,8 +278,27 @@ private:
         return std::nullopt;
       using Kind = SEHFuncletRegisterValue::Kind;
       if (TargetArch == Arch::AArch64) {
+        // The nested handler may take its parent's inherited register as
+        // its source input. Use that exact parameter, or a proved offset
+        // from the parent's frame argument. ParentView checks that the
+        // parameter remains unassigned and has one unambiguous binding.
+        const auto &Input = Held->second;
+        if (Frame && Frame->ValueKind == Kind::EntryRegister &&
+            Input.ValueKind == Kind::EntryRegister && Input.RegOff == Reg) {
+          Frame = Input;
+          Frame->ValueKind = Kind::EntryArgument;
+          Frame->Offset = 0;
+          continue;
+        }
+        if (Frame && Frame->ValueKind == Kind::EntryArgument &&
+            Frame->RegOff == Arguments.Registers[1] && !Frame->Offset &&
+            Input.ValueKind == Kind::EntryArgument &&
+            Input.RegOff == Frame->RegOff) {
+          Frame = Input;
+          continue;
+        }
         if ((Frame && Frame->ValueKind != Kind::EntryRegister) ||
-            Held->second.ValueKind != Kind::EntryStackOffset)
+            Input.ValueKind != Kind::EntryStackOffset)
           return std::nullopt;
       } else if (Held->second.ValueKind != Kind::EntryArgument) {
         return std::nullopt;

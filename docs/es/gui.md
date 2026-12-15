@@ -31,9 +31,9 @@ ctest --test-dir build-gui --output-on-failure
 | Uso | Línea de comandos | Aplicación Qt |
 | --- | --- | --- |
 | Analizar un binario | `neverd` | `neverd-qt` |
-| Trabajar con proyectos Agent | `neverd-agent` | `neverd-agent-qt` |
+| Trabajar con proyectos Harness | `neverd-harness` | `neverd-harness-qt` |
 
-En Windows, cada nombre lleva la extensión `.exe`. En macOS, abra `bin/neverd-qt.app` o `bin/neverd-agent-qt.app` en el directorio de compilación; los `NeverD.app` y `NeverD Agent.app` empaquetados llevan su worker dentro del bundle y mantienen los dos comandos de la CLI en `bin/`. Windows se distribuye como ZIP y Linux como archivo tar.xz; Debian y Ubuntu ofrecen además un `.deb` opcional, y Arch Linux un `.pkg.tar.zst` nativo. En Linux, ejecute `build-gui/bin/neverd-qt FILE` o use la entrada de escritorio instalada.
+En Windows, cada nombre lleva la extensión `.exe`. En macOS, abra `bin/neverd-qt.app` o `bin/neverd-harness-qt.app` en el directorio de compilación; los `NeverD.app` y `NeverD Harness.app` empaquetados llevan su worker dentro del bundle y mantienen los dos comandos de la CLI en `bin/`. Windows se distribuye como ZIP y Linux como archivo tar.xz; Debian y Ubuntu ofrecen además un `.deb` opcional, y Arch Linux un `.pkg.tar.zst` nativo. En Linux, ejecute `build-gui/bin/neverd-qt FILE` o use la entrada de escritorio instalada.
 
 La compilación requiere C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql con su controlador SQLite, Concurrent y LinguistTools, más las cabeceras GuiPrivate y WidgetsPrivate) y Python 3.10+ para las pruebas y el adaptador MCP. La primera configuración descarga nlohmann/json 3.11.3 y KDDockWidgets 2.4.1 con resúmenes SHA-256 fijados. La CI de escritorio fija Qt 6.12.0; consulte la [guía de empaquetado](../../tools/neverd-qt/PACKAGING.md#qt-baseline) para los parches de seguridad necesarios, y distribuya la compilación exacta de Qt que se usó para compilar las cabeceras privadas. En Windows, establezca `NEVERD_ENGINE_LIBRARY` en la DLL de ejecución y `NEVERD_ENGINE_IMPLIB` en su biblioteca de importación `.lib`. El worker por sí solo se compila sin Qt con `NEVERD_BUILD_WORKER=ON` o configurando `tools/neverd-worker` de forma independiente.
 
@@ -44,6 +44,8 @@ Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sob
 **Aplicar las firmas incluidas al abrir un archivo** está desactivado por defecto en **Opciones → General**. Al activarlo, solo se buscan firmas en `signature/` junto al ejecutable. Si falla la carga, el archivo se abre de todos modos. La carga manual sigue disponible.
 
 Una captura PE sin los datos finales de TLS o de certificado se carga informando de los metadatos no disponibles; los metadatos de entrada o de importación inutilizables se notifican en **Salida**, y un punto de entrada desconocido se abre en una región de código asignada para navegar, sin reconstruir el OEP del programa. Las rutas locales usan UTF-8 en todas las plataformas, de modo que los nombres en chino, los espacios y otros caracteres Unicode funcionan sin cambiar la página de códigos de Windows. Los menús y las listas usan las familias Noto incluidas al tamaño predeterminado de la plataforma, las vistas de código usan JetBrains Mono NL incluida, Ctrl más la rueda (Command en macOS) cambia la fuente del código, y **Restablecer tamaño de fuente** restaura el valor predeterminado de la plataforma.
+
+En Windows se usan como mínimo 13 píxeles lógicos, Noto Sans SemiBold para el texto latino de la interfaz y JetBrains Mono NL Bold para el código. Prueba la fuente incluida durante una sesión con `neverd-qt --default-code-font` sin modificar tu preferencia guardada.
 
 Hacer doble clic en el nombre de una función en una vista de código la sigue en la misma ventana. Atrás y Adelante permanecen en la ventana de código activa y vuelven a donde estaba: cada salto añade una parada al historial, los clics y las teclas posteriores a un salto no añaden ninguna, y la flecha junto al botón de la barra de herramientas enumera las paradas que alcanza. Hacer doble clic en una etiqueta goto pasa al bloque que etiqueta, y Atrás vuelve al goto.
 

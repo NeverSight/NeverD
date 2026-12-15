@@ -24,6 +24,7 @@
 #include <tuple>
 
 using namespace neverd::binmcp;
+using namespace neverd::binary_tools;
 using neverd::binmcp::test::require;
 namespace transport = neverd::transport;
 
@@ -147,7 +148,7 @@ MCP_TEST(HandshakeAndLifecycle) {
           "tools wait for initialization");
   ready(Service);
   const auto Tools = Service.handle(request("tools/list"))["tools"];
-  require(Tools.size() == 13, "thirteen tools without a workbench");
+  require(Tools.size() == projectTools().size(), "all shared project tools");
   for (const auto &Listed : Tools) {
     require(!Listed.contains("operation"), "the operation is not listed");
     require(Listed["annotations"]["readOnlyHint"] == true, "tools only read");
@@ -164,7 +165,7 @@ MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
           "2025-06-18 is answered in kind");
 }
 
-MCP_TEST(OnlyPagesTakeARevisionGuard) {
+MCP_TEST(PagesAndAddressQueriesTakeARevisionGuard) {
   FakeBackend Session;
   Server Service(Session);
   ready(Service);
@@ -173,9 +174,10 @@ MCP_TEST(OnlyPagesTakeARevisionGuard) {
   const auto Tools = Service.handle(request("tools/list"))["tools"];
   for (const auto &Listed : Tools) {
     const auto &Properties = Listed["inputSchema"]["properties"];
-    require(Properties.contains("expected_revision") ==
-                Properties.contains("offset"),
-            Listed["name"].get<std::string>());
+    require(
+        Properties.contains("expected_revision") ==
+            (Properties.contains("offset") || Properties.contains("address")),
+        Listed["name"].get<std::string>());
   }
 }
 
@@ -195,6 +197,41 @@ MCP_TEST(AddressAndRevisionRemainStrings) {
           "the worker gets the address and revision as given");
 }
 
+MCP_TEST(RecordReadsFieldBytesAtTheLayoutRevision) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Replies.push_back(
+      {{"status", "ok"},
+       {"revision", "42"},
+       {"payload",
+        {{"defined", true},
+         {"size", 4},
+         {"members",
+          Json::array({{{"kind", "field"}, {"offset", 0}, {"size", 2}},
+                       {{"kind", "bitfield"}, {"offset", 2}, {"size", 1}},
+                       {{"kind", "field"}, {"offset", 3}, {"size", 1}}})}}}});
+  Session.Replies.push_back(
+      {{"status", "ok"},
+       {"revision", "42"},
+       {"payload", {{"data", "112233"}, {"mapping_status", "partial"}}}});
+  const auto Result = call(Service, "read_local_type",
+                           {{"name", "Record"}, {"address", "0x1000"}});
+  const auto Record = transport::parseJson(text(Result));
+  require(Result["isError"] == false && Record["mapping_status"] == "partial",
+          "partial mapped data is explicit");
+  require(Session.Calls.size() == 2 &&
+              Session.Calls[0].Operation == "local_type" &&
+              Session.Calls[1].Operation == "bytes" &&
+              Session.Calls[1].Revision == "42",
+          "field bytes are pinned to the type layout revision");
+  const auto &Members = Record["members"];
+  require(Members[0]["bytes"] == "1122" &&
+              Members[1]["storage_bytes"] == "33" &&
+              !Members[2].contains("bytes"),
+          "only fully mapped members carry bytes");
+}
+
 MCP_TEST(ValidationRejectsPathChangesAndUnboundedPages) {
   FakeBackend Session;
   Server Service(Session);
@@ -205,6 +242,10 @@ MCP_TEST(ValidationRejectsPathChangesAndUnboundedPages) {
       {"list_functions", {{"limit", true}}},
       {"list_functions", {{"limit", 1.5}}},
       {"project_metadata", {{"path", "/new/input"}}},
+      {"read_file_bytes", {{"file_offset", "main"}}},
+      {"read_file_bytes", {{"file_offset", "0x0"}, {"size", 4097}}},
+      {"inspect_binary", {{"view", "invalid"}}},
+      {"inspect_binary", {{"view", "sections"}, {"limit", 0}}},
       {"read_bytes", {{"address", "0x10000000000000000"}}},
       {"read_bytes", {{"address", 9007199254740993ULL}}},
       {"read_bytes", {{"address", "0X10"}}},
@@ -257,7 +298,8 @@ MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
            request("resources/read",
                    {{"uri", "neverd://project/navigate?address=0x1"}}));
   const auto Tools = Attached.handle(request("tools/list"))["tools"];
-  require(Tools.size() == 16, "a workbench adds three tools");
+  require(Tools.size() == projectTools().size() + workbenchTools().size(),
+          "a workbench adds its own tools");
   require(Tools.back()["annotations"]["readOnlyHint"] == false,
           "navigation is no read");
 }
@@ -358,6 +400,8 @@ MCP_TEST(ToolsReturnWhatAnAgentReads) {
         {"representation", "c"},
         {"dialect", "c"},
         {"text", "int main(void) {\n    return 0;\n}\n"},
+        {"control_flow",
+         {{"status", "partial"}, {"unresolved_terminator_count", 1}}},
         {"offset", 0},
         {"total_lines", 3},
         {"next_offset", nullptr},
@@ -372,6 +416,8 @@ MCP_TEST(ToolsReturnWhatAnAgentReads) {
   require(Header == Json{{"revision", "7"},
                          {"address", "0x401000"},
                          {"representation", "c"},
+                         {"control_flow",
+                          Session.Response["payload"]["control_flow"]},
                          {"offset", 0},
                          {"total_lines", 3},
                          {"complete", true}},
@@ -491,11 +537,16 @@ MCP_TEST(StringReferencesCutLongTextsOnACharacter) {
                       {"payload",
                        {{"items", Json::array({{{"address", "0x10"},
                                                 {"function", "main"},
+                                                {"function_address", "0x4"},
                                                 {"kind", "read"},
                                                 {"text", Long},
                                                 {"via", nullptr}}})}}}};
-  const auto Rows = transport::parseJson(
-      text(call(Service, "find_string_references")))["rows"];
+  const auto Page =
+      transport::parseJson(text(call(Service, "find_string_references")));
+  const auto &Rows = Page["rows"];
+  require(Page["columns"].back() == "function_address" &&
+              Rows[0].back() == "0x4",
+          "a reference retains the owning function's entry: " + Page.dump());
   require(Rows[0][3] == std::string(199, 'a') + "\xE2\x80\xA6",
           "a character the limit splits is left out: " + Rows.dump());
 }
@@ -708,12 +759,58 @@ MCP_TEST(LlvmCReadsInTheShortSpellingToo) {
           "the legend lists the types");
 }
 
+MCP_TEST(StatementHintPreservesTheOriginalCursor) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  const auto Page = [](const std::string &Text, int Offset, Json Next) {
+    return Json{{"status", "ok"},
+                {"project_id", "one"},
+                {"revision", "3"},
+                {"payload",
+                 {{"address", "0x10"},
+                  {"dialect", "c"},
+                  {"text", Text},
+                  {"offset", Offset},
+                  {"total_lines", 10},
+                  {"next_offset", Next},
+                  {"complete", Next.is_null()}}}};
+  };
+  const std::string Head = "/* neverd.entry: 0x10 */\nint f(void) {\n"
+                           "    _Alignas(16) struct frame_f {\n";
+  const std::string Middle = "        uint32_t var_m8;\n    } stack_storage;\n"
+                             "    int32_t t1_0;\n    int32_t t2_1;\n";
+  const std::string Tail = "    int32_t first = 7;\n    return first;\n}\n";
+  Session.Replies = {Page(Head, 0, 3), Page(Head + Middle + Tail, 0, nullptr)};
+  const auto First =
+      code(call(Service, "read_decompilation", {{"address", "0x10"}}));
+  require(
+      First.first.at("body_offset") == 7 &&
+          First.first.at("next_offset") == 3 && !First.first.at("complete") &&
+          First.second == Head,
+      "a shortcut to the initializer keeps the frame and declaration cursor");
+  Session.Calls.clear();
+  Session.Replies = {
+      Page("        uint32_t var_m8;\n    } stack_storage;\n", 3, 5)};
+  const auto Again = code(call(Service, "read_decompilation",
+                               {{"address", "0x10"}, {"offset", 3}}));
+  require(Again.first.at("body_offset") == 7 && Session.Calls.size() == 1,
+          "a later declaration page reuses the same offset");
+  Session.Replies = {Page(Tail, 7, nullptr)};
+  const auto Last = code(call(Service, "read_decompilation",
+                              {{"address", "0x10"}, {"offset", 7}}));
+  require(!Last.first.contains("body_offset") &&
+              Last.second.find(" = 7;") != std::string::npos,
+          "initializers remain visible, with no backward hint");
+}
+
 MCP_TEST(TemporariesReadAlikeOnEveryPage) {
   FakeBackend Session;
   Server Service(Session);
   ready(Service);
   const auto Page = [](const char *Text, int Offset, Json Next) {
     return Json{{"status", "ok"},
+                {"project_id", "one"},
                 {"revision", "3"},
                 {"payload",
                  {{"address", "0x10"},
@@ -738,6 +835,26 @@ MCP_TEST(TemporariesReadAlikeOnEveryPage) {
   require(Session.Calls.size() == 3 && Session.Calls[1].Revision == "3" &&
               Session.Calls[2].Payload["offset"] == 2,
           "the function is read page by page at the page's revision");
+  Session.Calls.clear();
+  Session.Replies = {Page(Tail, 2, nullptr)};
+  const auto Same =
+      code(call(Service, "read_decompilation",
+                {{"address", "0x10"}, {"offset", 2}, {"limit", 2}}));
+  require(Same.second == Code && Session.Calls.size() == 1,
+          "a later page at the same revision only needs its own text");
+  for (const char *Project : {"one", "two"}) {
+    Session.Calls.clear();
+    auto Last = Page(Tail, 2, nullptr);
+    auto First = Page("int f() { int t1; int t7_2;\n", 0, 2);
+    First["revision"] = Last["revision"] = "4";
+    First["project_id"] = Last["project_id"] = Project;
+    Session.Replies = {Last, First, Last};
+    const auto Fresh = code(call(Service, "read_decompilation",
+                                 {{"address", "0x10"}, {"offset", 2}}));
+    require(Fresh.second.find("t2 = 1") != std::string::npos &&
+                Session.Calls.size() == 3,
+            "another revision or project owns a different numbering");
+  }
 }
 
 MCP_TEST(SnapshotCacheEvictionIsExplicit) {

@@ -43,17 +43,17 @@ ctest --test-dir build-gui --output-on-failure
 | Use | Command line | Qt application |
 | --- | --- | --- |
 | Analyze a binary | `neverd` | `neverd-qt` |
-| Work with Agent projects | `neverd-agent` | `neverd-agent-qt` |
+| Work with Harness projects | `neverd-harness` | `neverd-harness-qt` |
 
 Windows adds `.exe` to each name. The two CLI programs can be invoked from a
 terminal, script or another process.
-On macOS, open `bin/neverd-qt.app` or `bin/neverd-agent-qt.app`
+On macOS, open `bin/neverd-qt.app` or `bin/neverd-harness-qt.app`
 in the build directory. To pass a file from Terminal, run
 `open build-gui/bin/neverd-qt.app --args FILE`.
-The two public command-line programs are `bin/neverd` and `bin/neverd-agent`.
+The two public command-line programs are `bin/neverd` and `bin/neverd-harness`.
 The development bundle uses the matching `bin/neverd-worker`. Finder shows
-one application each for Workbench and Agent, both with the NeverD icon.
-Open the packaged `NeverD.app` or `NeverD Agent.app` at the root of the
+one application each for Workbench and Harness, both with the NeverD icon.
+Open the packaged `NeverD.app` or `NeverD Harness.app` at the root of the
 distribution. The two CLI commands are in its `bin/` directory.
 The portable macOS app carries its worker inside the bundle.
 
@@ -62,7 +62,7 @@ and open the Qt program from its `bin/` directory. Debian and Ubuntu also
 support an optional `.deb`, and Arch Linux a native `.pkg.tar.zst`.
 On Windows, Explorer reads the icon embedded in each GUI executable. On Linux,
 run `build-gui/bin/neverd-qt FILE` or use the installed desktop entry. The
-install registers icons for the `neverd-qt` and `neverd-agent-qt` filenames in
+install registers icons for the `neverd-qt` and `neverd-harness-qt` filenames in
 the shared MIME database and icon theme. For a private prefix, its `bin` must
 be on `PATH` for menu launches and its `share` on `XDG_DATA_DIRS` for desktop
 integration. GNOME Files can also show the icon on a local build when its
@@ -132,15 +132,19 @@ loading binaries, companion PDB/MAP files, signatures and project sidecars.
 Chinese names, spaces and other Unicode characters are supported without
 changing the Windows system code page.
 
-Menus, tabs, lists, buttons and labels use bundled Noto families at the
-platform's default interface size (`QFontDatabase::GeneralFont`). Code views
-and Output use bundled JetBrains Mono NL at that same reading size. These
-sizes come from macOS, Windows or the Linux desktop; they are not a shared
-hard-coded point size.
-Qt applies the screen's normal high-DPI scaling. A saved code-font choice
-overrides the code-view default. Text fields take that font's family at the
-platform's default reading size, independently of code-view zoom.
-Reset font size restores the current platform default and keeps the chosen
+Menus, tabs, lists, buttons and labels use bundled Noto families. Code views
+and Output use bundled JetBrains Mono NL at the same reading size. Both start
+from the desktop's interface font size. The Windows workbench uses at least
+13 logical pixels, Noto Sans SemiBold for Latin interface text and JetBrains
+Mono NL Bold for code. Qt builds with FreeType use grayscale rendering on
+Windows. An explicit Qt platform selection takes precedence.
+Qt applies the screen's high-DPI scaling once.
+
+A saved code font overrides the default. Start `neverd-qt --default-code-font`
+to try the bundled face for one session without changing your saved choice.
+To keep it, choose **Options → Font → Restore Defaults** and confirm with
+**OK**. Text fields follow the chosen family at the normal reading size.
+Reset font size restores the workbench's reading size and keeps the chosen
 family and style. Zoom preserves fractional point sizes and accepts fonts
 specified in logical pixels.
 
@@ -206,6 +210,13 @@ worker never links the test engine.
 **File → Offline package review** opens a separate modeless evidence workbench.
 Preview/capture a local file or directory, select a manifest/lock file or an
 available tar/tgz/zip member, and optionally select captured registry declarations.
+For a loose manifest, archive controls stay out of the way. Choose an archive
+in **Container** to show **Inspect archive** and **Manifest member**.
+In a short window, scroll the form and findings; the review file commands,
+**Stop worker** and status stay at the bottom. The filter has a clear button.
+Return there does not open the file chooser. When no findings match, the
+details clear and **No results** appears over the table. Clear the filter
+to see the findings again.
 The table keeps evidence, binding, confidence and analyst disposition separate.
 Review files contain fixed assertions and opaque IDs; loading previews them and
 explicit restoration verifies the whole chain against the same assessment.
@@ -391,6 +402,11 @@ these commands replaces your named layouts.
 ## Views
 
 Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
+
+In a narrow inspector, commands move below the filter and the page range
+stays beside **Previous** and **Next**. Scroll the field table horizontally
+to see columns beyond the field name, or drag the divider beside the
+structure tree.
 
 **Unwind information** opens with a short status message for the selected
 address. A report expands the window to show its sources. If just one
@@ -1200,8 +1216,9 @@ GNOME would toggle the box; Space toggles it. Alt+P, Alt+O, Return thus states
 that a function does not return.
 A window of tools has no default button, because Return there belongs to
 the field or list it is typed in: MCP connections, the plugin manager, the
-shortcut list, x87 support, Unwind information, Offline package review, the
-version comparison graph and Binary comparison's review windows. Return acts in
+shortcut list, x87 support, Unwind information, Inspect JVM classes and JARs,
+Offline package review, the version comparison graph and Binary comparison's
+review windows. Return acts in
 the control that holds the focus and presses a button only while that button
 holds it. The button in the accent color is the window's main action, as the
 default button is a dialog's (**Import plugin…**, **Connect**, **Trace**,
@@ -1212,16 +1229,47 @@ Return; **Reset** always takes a click.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
-focus frame. In Instruction inspector, **Copy** and **Copy JSON** also use
-this style. Only the main action has a solid blue fill.
+focus frame. **Copy** and **Copy JSON** in Instruction inspector, **Copy** in
+IR reference, **Reload** in x87 support and **Refresh** in Unwind information
+also use this style. In Binary comparison's source view, **Reload source**
+acts on both panes; each **Show instruction** belongs to the pane above it.
 
-In a dark form, boxes you can type in are darker than the panel. A drop-down
-that only offers a choice is slightly lighter. The field with focus has a
-blue edge, even when the pointer moves to another field.
+In Dark+, boxes you can type in are darker than the panel and drop-downs
+that only offer a choice are lighter. In Light+, the typing surface is white
+and the choices slightly shaded. Moving the pointer changes the edge of a
+field, not the value or the fill. The focused field keeps its own edge.
+Both high contrast themes keep the black or white background and mark
+controls with outlines. **System** follows the desktop.
 
-In Binary comparison use the folder at the end of either path to choose
-a file. With the folder focused, Return opens the chooser rather than
-starting a comparison. Commands for a function pair appear once a
+To choose a file, use the icon at the end of the path or press Tab from
+the field and then Return. This opens the file chooser, not the primary
+action. This works in Binary comparison, the Lua, Python and JVM windows,
+the section file field and each command icon field in plugin menu settings.
+The Lua, Python and JVM result selectors appear when there are results to
+choose from. In Python and in the model and baseline fields of Model
+Security Scan, use the file icon for one file and **Folder…** for a
+directory. These controls also work with the keyboard.
+
+In the Python and Lua windows, **Copy source** and **Export source…**
+apply to the selected function or prototype. You can export original
+bytes even when there is no text to copy. **Export report…** saves the
+whole report, even if there is no source. It stays at the other end of
+the row and moves to its own line in a narrow window. Changing the input
+clears the result and hides these commands.
+
+In **Inspect JVM classes and JARs**, the class and method selectors
+appear when there are classes or members to choose from. **Copy view**
+and **Export view…** act on the current tab. If that tab is empty, you
+can still use **Export report…** to save the full result, including an
+inventory without any methods.
+
+In **Model Security Scan**, **Previous page** and **Next page** appear
+together when there are multiple pages. **Export report…** appears
+beside **Close** when a report is available. If you cancel a later page
+request, you can still go back. The previous report is no longer
+offered for export.
+
+In Binary comparison, commands for a function pair appear once a
 comparison is available and wrap in groups as the pane narrows.
 Widen the window to show more of each function name and both instructions.
 Drag an instruction column edge to choose your own width. On a narrow screen,
@@ -1230,7 +1278,8 @@ scroll the table horizontally to see the other side.
 In the version comparison graph, extra space goes to snapshot labels, branches
 and function names. Paging controls appear when a page is requested. They stay
 available for an empty result or a failed request so you can change the page
-size or retry.
+size or retry. Each pane shows the range beside the controls when there is
+room. Longer messages wrap above the controls.
 
 A command IDA also has takes IDA's default key: the legacy scheme of IDA's
 `cfg/idagui.cfg`, and the decompiler's F5, Tab and Ctrl+F5.

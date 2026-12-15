@@ -4597,8 +4597,9 @@ TEST(GoStackABI, APointerWrapperKeepsTheFrameItPublishes) {
   // and the load of the goroutine has a block to itself, whose statement
   // must still print before the panic reads it.  The published save keeps
   // the caller's frame: LLVM C read it as missing machine state and trapped
-  // on every call.  A Go function whose exception table blocks the rewrite
-  // reaches the writer unoptimized, as NoOpt does.
+  // on every call, and HighC dropped it once renaming gave the published
+  // address a local of its own.  A Go function whose exception table blocks
+  // the rewrite reaches the writer unoptimized, as NoOpt does.
   //   w:      mov rcx, fs:[-8]; cmp rsp, [rcx+0x10]; jbe grow
   //           sub rsp, 8; mov [rsp], rbp; lea rbp, [rsp]
   //           mov rbx, [rcx+0x20]; test rbx, rbx; jne adjust
@@ -4671,6 +4672,7 @@ TEST(GoStackABI, APointerWrapperKeepsTheFrameItPublishes) {
   ASSERT_TRUE(R.Success) << R.Error;
   const std::string Text = highCBody(R, T.Img, "main_T_IsDir");
   ASSERT_FALSE(Text.empty());
+  EXPECT_NE(Text.find("__builtin_frame_address(1)"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
 }
 

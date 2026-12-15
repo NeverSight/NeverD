@@ -348,6 +348,10 @@ add_neverd_unittest(NeverDMedDceTests
   core/MedDceImplicitSpTests.cpp
   LINK_COMPONENTS IRMed)
 
+add_neverd_unittest(NeverDMedConstantDivisionTests
+  core/MedConstantDivisionTests.cpp
+  LINK_COMPONENTS IRMed)
+
 add_neverd_unittest(NeverDMedPhiRecompositionTests
   core/MedPhiRecompositionTests.cpp
   core/MedConstantPropagationTests.cpp
@@ -3999,6 +4003,10 @@ if(APPLE)
       "${CMAKE_CURRENT_SOURCE_DIR}/format/test_scalar_index_cycle_a64_macho.s")
   set(scalar_index_cycle_a64_macho_exe
       "${CMAKE_CURRENT_BINARY_DIR}/test_scalar_index_cycle_a64_macho")
+  set(coalesced_tail_table_a64_macho_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/format/test_coalesced_tail_table_a64_macho.s")
+  set(coalesced_tail_table_a64_macho_exe
+      "${CMAKE_CURRENT_BINARY_DIR}/test_coalesced_tail_table_a64_macho")
   set(writable_pointer_induction_a64_macho_src
       "${CMAKE_CURRENT_SOURCE_DIR}/format/test_writable_pointer_table_induction_a64_macho.s")
   set(writable_pointer_induction_a64_macho_exe
@@ -4059,6 +4067,13 @@ if(APPLE)
     DEPENDS ${scalar_index_cycle_a64_macho_src}
     COMMENT "Linking AArch64 Mach-O scalar index-cycle table fixture")
   add_custom_command(
+    OUTPUT ${coalesced_tail_table_a64_macho_exe}
+    COMMAND /usr/bin/clang -target arm64-apple-macos14
+            ${coalesced_tail_table_a64_macho_src}
+            -o ${coalesced_tail_table_a64_macho_exe}
+    DEPENDS ${coalesced_tail_table_a64_macho_src}
+    COMMENT "Linking AArch64 Mach-O coalesced-row tail table fixture")
+  add_custom_command(
     OUTPUT ${writable_pointer_induction_a64_macho_exe}
     COMMAND /usr/bin/clang -target arm64-apple-macos14
             ${writable_pointer_induction_a64_macho_src}
@@ -4076,6 +4091,7 @@ if(APPLE)
                            ${reentrant_feasible_phi_a64_macho_exe}
                            ${bounded_mixed_pointer_table_a64_macho_exe}
                            ${scalar_index_cycle_a64_macho_exe}
+                           ${coalesced_tail_table_a64_macho_exe}
                            ${writable_pointer_induction_a64_macho_exe}
                            ${writable_pointer_induction_x64_macho_exe})
 endif()
@@ -4086,7 +4102,8 @@ if(NOT APPLE)
   find_program(MACHO_LLD_EXEC NAMES ld64.lld ld.lld lld)
   if(MACHO_LLD_EXEC)
     foreach(fixture_name test_bounded_mixed_pointer_table_a64_macho
-                         test_scalar_index_cycle_a64_macho)
+                         test_scalar_index_cycle_a64_macho
+                         test_coalesced_tail_table_a64_macho)
       set(fixture_src "${CMAKE_CURRENT_SOURCE_DIR}/format/${fixture_name}.s")
       set(fixture_obj "${CMAKE_CURRENT_BINARY_DIR}/${fixture_name}.o")
       set(fixture_exe "${CMAKE_CURRENT_BINARY_DIR}/${fixture_name}")

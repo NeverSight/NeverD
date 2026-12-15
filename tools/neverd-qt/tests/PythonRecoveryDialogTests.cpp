@@ -86,6 +86,8 @@ private slots:
     Run->click();
     QVERIFY(Cancel->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
+    auto *NativeAction = Dialog.findChild<QPushButton *>("pythonNative");
+    QVERIFY(NativeAction && !NativeAction->isVisible());
     auto Reference = report(Artifact);
     QCOMPARE(Reference["status"].toString(), QString("reconstructed_source"));
     auto Manifest = Dir.filePath("report.json");
@@ -108,6 +110,7 @@ private slots:
                  .object(),
              Selected);
     QVERIFY(Functions->count() > 1);
+    QVERIFY(Functions->isVisible());
     Functions->setCurrentIndex(1);
     auto Fn = Selected["functions"].toArray().at(1).toObject();
     auto Text = Fn["source"].toString();
@@ -139,6 +142,7 @@ private slots:
     Components->setCurrentIndex(Components->findData(Native));
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
     QVERIFY(!Copy->isEnabled());
+    QVERIFY(NativeAction->isVisible() && NativeAction->isEnabled());
     QSignalSpy Opened(&Dialog, &ScriptRecoveryDialog::nativeReady);
     auto Image = Dir.filePath("member.o");
     QVERIFY(Dialog.openNative(Image));
@@ -204,6 +208,13 @@ private slots:
     auto *Path = Dialog.findChild<QLineEdit *>("pythonPath");
     auto *Run = Dialog.findChild<QPushButton *>("pythonRecover");
     auto *Status = Dialog.findChild<QLabel *>("pythonStatus");
+    Dialog.show();
+    auto *Copy = Dialog.findChild<QPushButton *>("pythonCopy");
+    auto *Save = Dialog.findChild<QPushButton *>("pythonExportSource");
+    auto *Report = Dialog.findChild<QPushButton *>("pythonExportReport");
+    QVERIFY(Copy && Save && Report);
+    QVERIFY(!Copy->isVisible() && !Save->isVisible() && !Report->isVisible());
+    QVERIFY(!Dialog.exportFile(Dir.filePath("empty.json"), true));
     auto Source = Dir.filePath("source.py");
     QByteArray Bytes = "# coding: latin-1\r\nx = '\xe9'\r\n";
     QVERIFY(write(Source, Bytes));
@@ -211,9 +222,17 @@ private slots:
     QTRY_VERIFY(Run->isEnabled());
     Run->click();
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
+    QVERIFY(Save->isEnabled());
+    for (auto *Action : {Copy, Save, Report}) {
+      QVERIFY(Action->isVisible() && Action->isFlat());
+      QVERIFY(!Action->icon().isNull());
+      QVERIFY(!Action->isDefault() && !Action->autoDefault());
+    }
     QVERIFY(Dialog.exportFile(Dir.filePath("out.py"), false));
     QCOMPARE(contents(Dir.filePath("out.py")), Bytes);
     Path->setText(Dir.filePath("missing.pyc"));
+    QVERIFY(!Copy->isVisible() && !Save->isVisible() && !Report->isVisible());
+    QVERIFY(!Dialog.exportFile(Dir.filePath("stale.json"), true));
     Run->click();
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
     QVERIFY(Status->text().contains("io_error"));

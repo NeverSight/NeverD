@@ -132,6 +132,32 @@ TEST(LinkedI386GOTTable, EveryGetPcShapeResolvesItsSwitch) {
   }
 }
 
+// gcc and clang check a long long switch index against its bound with the
+// low word's compare and an `sbb` of the high word from zero. The borrow is
+// clear only when the high word is zero and the low compare did not borrow,
+// so on the dispatch path the low word, the table's index, is in range.
+// Before, the dispatch was printed as a call through the table entry.
+TEST(LinkedI386GOTTable, TwoWordRangeCheckBoundsItsSwitch) {
+  const std::optional<BinaryImage> Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const std::optional<std::vector<va_t>> Targets =
+      dispatchTargets(*Img, "wide_switch");
+  ASSERT_TRUE(Targets.has_value());
+  EXPECT_EQ(*Targets, caseLabels(*Img, "wide_switch", 4));
+  const std::string Source = decompile(*Img, "wide_switch");
+  EXPECT_NE(Source.find("switch ("), std::string::npos) << Source;
+}
+
+// Against 1 the high word may be zero while the low word holds any value
+// above the low bound, so nothing bounds the index.
+TEST(LinkedI386GOTTable, TwoWordCheckOfAHighBoundAboveZeroStaysUnresolved) {
+  const std::optional<BinaryImage> Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  EXPECT_FALSE(dispatchTargets(*Img, "wide_switch_high_one").has_value());
+}
+
 // GOT+4 is not the GOT address, and a register replaced on one path is not
 // the GOT address on every path, so neither table names its targets.
 TEST(LinkedI386GOTTable, AnchorThatIsNotTheGOTOnEveryPathStaysUnresolved) {

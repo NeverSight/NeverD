@@ -10,7 +10,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "Backend.h"
+#include "common/binary/Backend.h"
 #include "Testing.h"
 
 #include <atomic>
@@ -32,7 +32,7 @@
 #include <unistd.h>
 #endif
 
-using namespace neverd::binmcp;
+using namespace neverd::binary_tools;
 using neverd::binmcp::test::require;
 namespace transport = neverd::transport;
 

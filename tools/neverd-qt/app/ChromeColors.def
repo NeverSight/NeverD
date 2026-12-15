@@ -32,7 +32,7 @@ NEVERD_CHROME_COLOR(Highlight, "#0060C0", "#04395E", "#0F4A85", "#008000")
 NEVERD_CHROME_COLOR(HighlightedText, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF")
 NEVERD_CHROME_COLOR(ToolTipBase, "#F3F3F3", "#252526", "#FFFFFF", "#0C141F")
 NEVERD_CHROME_COLOR(ToolTipText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(PlaceholderText, "#697078", "#A0A6AC", "#B2292929",
+NEVERD_CHROME_COLOR(PlaceholderText, "#656C73", "#A0A6AC", "#B2292929",
                     "#B2FFFFFF")
 NEVERD_CHROME_COLOR(Link, "#006AB1", "#3794FF", "#0F4A85", "#21A6FF")
 NEVERD_CHROME_COLOR(LinkVisited, "#795E9E", "#C586C0", "#0F4A85", "#21A6FF")
@@ -192,12 +192,15 @@ NEVERD_CHROME_COLOR(ListSelectionBorder, "#00000000", "#00000000", "#006BBD",
 // Status lines and legends, which describe rather than act.
 NEVERD_CHROME_COLOR(SecondaryText, "#656C73", "#A1A7AE", "#B2292929",
                     "#B2FFFFFF")
-// A dark form distinguishes typing from choosing by depth. Only the edge
-// changes as focus moves; a wide path must not become a selection bar.
+// Keep the Output command line and progress track independent of selectors.
 NEVERD_CHROME_COLOR(Input, "#FFFFFF", "#303031", "#FFFFFF", "#000000")
+// Typing sits below the panel in Dark+ and on white paper in Light+.
+// Choices sit on the other side of the panel tone. In high contrast the
+// chevron and outline identify the choice without tinting the surface.
+NEVERD_CHROME_COLOR(ChoiceField, "#ECEDEF", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#1C1C1D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")
-NEVERD_CHROME_COLOR(FieldHover, "#C4C9CE", "#606063", "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(FieldHover, "#7F8389", "#606063", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(FieldFocus, "#426F94", "#739FC0", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DisabledBorder, "#E5E5E5", "#3C3C3C", "#7F7F7F", "#A5A5A5")
 // A button or field that cannot act recedes to a faint plate (#AARRGGBB): the
@@ -232,19 +235,23 @@ NEVERD_CHROME_COLOR(Separator, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(ButtonSecondaryText, "#3B3B3B", "#E4E4E5", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(ButtonBorder, "#C8CED3", "#49494B", "#0F4A85", "#6FC3DF")
-NEVERD_CHROME_COLOR(ButtonHover, "#E0E9F1", "#39393B", "#00000000", "#00000000")
-NEVERD_CHROME_COLOR(ButtonPressed, "#CBDDEB", "#303031", "#DDEAF5", "#183347")
+NEVERD_CHROME_COLOR(ButtonHover, "#E5E5E7", "#39393B", "#00000000", "#00000000")
+NEVERD_CHROME_COLOR(ButtonPressed, "#D8D8DB", "#303031", "#DDEAF5", "#183347")
 NEVERD_CHROME_COLOR(ButtonHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
-NEVERD_CHROME_COLOR(ButtonPrimary, "#007ACC", "#1F709B", "#0F4A85", "#000000")
-NEVERD_CHROME_COLOR(ButtonPrimaryHover, "#0062A3", "#247BA5", "#0F4A85",
+NEVERD_CHROME_COLOR(ButtonPrimary, "#1F709B", "#1F709B", "#0F4A85", "#000000")
+NEVERD_CHROME_COLOR(ButtonPrimaryHover, "#1B5F85", "#247BA5", "#0F4A85",
                     "#000000")
-NEVERD_CHROME_COLOR(ButtonPrimaryPressed, "#0062A3", "#175878", "#0F4A85",
-                    "#000000")
+// High contrast uses the border for hover. Press still needs a separate
+// cue when the pointer remains on the button.
+NEVERD_CHROME_COLOR(ButtonPrimaryPressed, "#144D6F", "#175878", "#0A335C",
+                    "#183347")
 NEVERD_CHROME_COLOR(ButtonPrimaryText, "#FFFFFF", "#FFFFFF", "#FFFFFF",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(ButtonPrimaryBorder, "#007ACC", "#1F709B", "#0F4A85",
-                    "#6FC3DF")
+// On the high contrast black canvas both faces are black. A white
+// primary outline stands apart from the cyan secondary outlines.
+NEVERD_CHROME_COLOR(ButtonPrimaryBorder, "#1F709B", "#1F709B", "#0F4A85",
+                    "#FFFFFF")
 // A primary button that cannot act keeps a faint accent behind a dimmed
 // label (#AARRGGBB).  The dark theme draws the button at 40% opacity, as
 // Visual Studio Code draws a disabled one.  In the light theme white at 40%

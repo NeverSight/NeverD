@@ -17,7 +17,7 @@ def deploy(prefix: Path, qt: Path) -> list[Path]:
     origins = set()
     installed = []
     for product, commands in (("NeverD", ("neverd", "neverd-worker", "neverd-mcp", "neverd-plugin-host")),
-                              ("NeverD Agent", ("neverd-agent",))):
+                              ("NeverD Harness", ("neverd-harness", "neverd-harness-python"))):
         app = prefix / (product + ".app")
         if not app.is_dir():
             continue
@@ -40,7 +40,7 @@ def deploy(prefix: Path, qt: Path) -> list[Path]:
     licenses = prefix / "share/neverd/licenses"
     licenses.mkdir(parents=True, exist_ok=True)
     copy_runtime_notices(licenses, origins, prefix)
-    return installed + [licenses.parent, prefix / "share/neverd-agent-qt"]
+    return installed + [licenses.parent, prefix / "share/neverd-harness-qt", prefix / "share/neverd-harness"]
 
 
 if __name__ == "__main__":

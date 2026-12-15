@@ -13,34 +13,35 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 
 namespace neverd::gui {
 
 void ProjectFileWatcher::clear() {
-  Input.clear();
   if (!Watcher)
     return;
   if (!Watcher->directories().isEmpty())
     Watcher->removePaths(Watcher->directories());
   if (!Watcher->files().isEmpty())
     Watcher->removePaths(Watcher->files());
+  Input.clear();
 }
 
 void ProjectFileWatcher::read(const QString &input, quint64 generation) {
-  if (input != Input || generation != Generation) {
-    clear();
-    Input = input;
-    Generation = generation;
-  }
-  // Session moves this wrapper to its I/O thread before the first read.
-  // On Windows, QFileSystemWatcher installs a native event filter on the
-  // constructing thread's dispatcher and removes it on the destroying thread.
+  // Session moves this object to the I/O thread before its first read.
+  // On Windows Qt registers a native event filter with the constructing
+  // thread's dispatcher. Moving the watcher cannot move that registration.
   if (!Watcher) {
     Watcher = new QFileSystemWatcher(this);
     connect(Watcher, &QFileSystemWatcher::directoryChanged, this,
             [this] { emit changed(Generation); });
     connect(Watcher, &QFileSystemWatcher::fileChanged, this,
             [this] { emit changed(Generation); });
+  }
+  if (input != Input || generation != Generation) {
+    clear();
+    Input = input;
+    Generation = generation;
   }
   // The parent sees the project folder appear after a pull or first edit;
   // the project folder sees atomic file replacements. Avoid re-registering

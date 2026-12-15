@@ -35,6 +35,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
+#include "neverd/backend/llvm/X86/I386SegmentPair.h"
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/backend/llvm/X86/X86RegistrationFrame.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
@@ -93,6 +94,35 @@ uint64_t positiveRangeEnd(int64_t Start, uint64_t Size) {
     return checkedSyntheticStackAdd(static_cast<uint64_t>(Start), Size);
   uint64_t Distance = static_cast<uint64_t>(-(Start + 1)) + 1;
   return Size > Distance ? Size - Distance : 0;
+}
+
+// The unlocked lift expresses the failed write cycle as a store of Old.
+// Fuse only the complete, same-instruction SSA chain from X86LiftAtomic.
+// In particular a later independent store must remain a separate effect.
+bool isSegmentPair(llvm::ArrayRef<MedOp> Ops) {
+  if (Ops.size() < 4)
+    return false;
+  const auto &Load = Ops[0], &Compare = Ops[1], &Select = Ops[2],
+             &Store = Ops[3];
+  if (Load.Addr == InvalidVA || Load.NumInputs != 1 || Load.Output.Size != 8 ||
+      Load.Output.Kind != MedVar::Temp || Load.ReturnAddressRead ||
+      (Load.MemoryAddressSpace != NdMemoryAddressSpace::X86FS &&
+       Load.MemoryAddressSpace != NdMemoryAddressSpace::X86GS))
+    return false;
+  for (const auto &Op : Ops.take_front(4))
+    if (Op.Dead || Op.Addr != Load.Addr ||
+        Op.MemoryOrdering != NdMemoryOrdering::None)
+      return false;
+  return Compare.Opcode == NdOp::INT_EQUAL && Compare.NumInputs == 2 &&
+         Compare.Inputs[0] == Load.Output && Compare.Inputs[1].Size == 8 &&
+         Compare.Inputs[1] != Load.Output && Compare.Output.Size == 1 &&
+         Select.Opcode == NdOp::SELECT && Select.NumInputs == 3 &&
+         Select.Inputs[0] == Compare.Output && Select.Inputs[1].Size == 8 &&
+         Select.Inputs[1] != Load.Output && Select.Inputs[2] == Load.Output &&
+         Select.Output.Size == 8 && Store.Opcode == NdOp::STORE &&
+         Store.NumInputs == 2 &&
+         Store.MemoryAddressSpace == Load.MemoryAddressSpace &&
+         Store.Inputs[0] == Load.Inputs[0] && Store.Inputs[1] == Select.Output;
 }
 
 bool isPredicatedObservableEffect(NdOp Opcode) {
@@ -1147,6 +1177,46 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       if (Op.Opcode == NdOp::RETURN) {
         emitOp(Op, Builder, Blk.Id, static_cast<int>(OI));
         break;
+      }
+      if (Op.Opcode == NdOp::LOAD && TargetArch == Arch::X86 &&
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default &&
+          TargetFormat == BinaryFormat::ELF && !Func.SkippedSSA &&
+          isSegmentPair(llvm::ArrayRef(Blk.Ops).drop_front(OI))) {
+        const I386SegmentPair Pair{Op.MemoryAddressSpace};
+        auto *I32 = Builder.getInt32Ty();
+        auto *I64 = Builder.getInt64Ty();
+        auto *Type = llvm::FunctionType::get(I64, {I32, I32, I32, I64}, false);
+        auto *Asm =
+            llvm::InlineAsm::get(Type, Pair.assembly(), Pair.Constraints,
+                                 /*hasSideEffects=*/true);
+        auto Read = [&](const MedVar &V) -> llvm::Value * {
+          if (V.isConst())
+            return llvm::ConstantInt::get(sizeToType(V.Size), V.ConstVal);
+          return getVar(V, Builder);
+        };
+        // Like the separate LOAD/STORE paths, this addresses the segment,
+        // not the image. A scale or displacement can itself match a VA.
+        rejectEscapingAddressFragment(Op.Inputs[0], "a segmented pair address");
+        auto *Address = Builder.CreateZExtOrTrunc(
+            getRawSegmentOffset(Op.Inputs[0], Builder), I32);
+        auto *Expected = Read(Blk.Ops[OI + 1].Inputs[1]);
+        auto *Desired = Read(Blk.Ops[OI + 2].Inputs[1]);
+        auto *Low = Builder.CreateTrunc(Desired, I32);
+        auto *High = Builder.CreateTrunc(Builder.CreateLShr(Desired, 32), I32);
+        auto *Old = Builder.CreateCall(Asm, {Address, Low, High, Expected},
+                                       "segment_old");
+        setVar(Op.Output, Old, Builder);
+        if (SourceMap)
+          for (const auto *Effect : {&Op, &Blk.Ops[OI + 3]})
+            if (Effect->OriginSeq >= 0)
+              SourceMap->Observations.push_back(
+                  {Func.Entry, {Effect->Addr, Effect->OriginSeq}, Old});
+        // Keep the original comparison (ZF) and all scalar users. Only the
+        // two memory effects have moved into the native operation.
+        for (size_t J = OI + 1; J <= OI + 2; ++J)
+          emitOp(Blk.Ops[J], Builder, Blk.Id, static_cast<int>(J));
+        OI += 3;
+        continue;
       }
       emitOp(Op, Builder, Blk.Id, static_cast<int>(OI));
       // Architecture side-effect emitters may terminate the block themselves

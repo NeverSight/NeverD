@@ -55,6 +55,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -1518,6 +1519,7 @@ raise SystemExit(run(handler))
     QVERIFY(settingsButton);
     bool edited = false;
     bool invalidRejected = false;
+    bool embeddedPicker = false;
     QTimer::singleShot(0, &pane, [&] {
       auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
       if (!dialog)
@@ -1527,6 +1529,10 @@ raise SystemExit(run(handler))
       auto *imageField = dialog->findChild<QLineEdit *>(
           QStringLiteral("pluginMenuIcon.menu-alpha:report"));
       if (position && imageField) {
+        const auto *browse = imageField->findChild<QToolButton *>();
+        embeddedPicker = browse && browse->isVisible() &&
+                         !browse->accessibleName().isEmpty() &&
+                         imageField->rect().contains(browse->geometry());
         position->setCurrentIndex(position->findData(QStringLiteral("inline")));
         imageField->setText(directory.filePath("missing.png"));
         if (auto *buttons = dialog->findChild<QDialogButtonBox *>()) {
@@ -1552,6 +1558,7 @@ raise SystemExit(run(handler))
     });
     settingsButton->click();
     QVERIFY(edited);
+    QVERIFY(embeddedPicker);
     QVERIFY(invalidRejected);
     QCOMPARE(
         pane.findChild<QAction *>(QStringLiteral("plugin.menu-alpha:report")),

@@ -14,6 +14,9 @@ public:
   explicit FlowLayout(QWidget *parent = nullptr);
   ~FlowLayout() override;
 
+  /// Keep a group together. Its own layout can wrap when it gets a
+  /// whole row and still does not fit.
+  void addLayout(QLayout *layout);
   void addItem(QLayoutItem *item) override;
   int count() const override;
   QLayoutItem *itemAt(int index) const override;

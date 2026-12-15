@@ -686,20 +686,56 @@ static ExprPtr foldWordIdentity(const ExprPtr &E) {
       }
     }
   }
+  // Twice the AND of a pair, however the doubling is spelled: (a & b) << 1,
+  // (a & b) * 2 or (a & b) + (a & b).  The AND it doubles, if any.
+  const auto Doubled = [&](const ExprPtr &V) -> ExprPtr {
+    const auto D = Bits(V);
+    if (!Word(D) || D->Kind != ExprKind::BinOp || D->Operands.size() != 2)
+      return nullptr;
+    const auto Literal = [&](const ExprPtr &K, uint64_t Value) {
+      return K->Kind == ExprKind::Const && K->Operands.empty() &&
+             isScalarLiteral(K) && K->ConstVal == Value;
+    };
+    for (unsigned J = 0; J < 2; ++J) {
+      const auto X = Bits(D->Operands[J]), K = Bits(D->Operands[1 - J]);
+      if (!Pair(X, NdOp::INT_AND))
+        continue;
+      if ((D->Op == NdOp::INT_LEFT && J == 0 && Literal(K, 1)) ||
+          (D->Op == NdOp::INT_MULT && Literal(K, 2)) ||
+          (D->Op == NdOp::INT_ADD && Same(X, K)))
+        return X;
+    }
+    return nullptr;
+  };
+  const auto Binary = [&](NdOp Op, const ExprPtr &L, const ExprPtr &R) {
+    auto Result = HighExpr::makeBinop(Op, L, R);
+    Result->Type = E->Type;
+    return Result;
+  };
   for (unsigned I = 0; I < 2; ++I) {
     const auto L = Bits(E->Operands[I]), R = Bits(E->Operands[1 - I]);
     // (a | b) + (a & b) = a + b, modulo the word width.
     if (E->Op == NdOp::INT_ADD && Pair(L, NdOp::INT_OR) &&
-        Pair(R, NdOp::INT_AND) && SamePair(L, R)) {
-      auto Sum =
-          HighExpr::makeBinop(NdOp::INT_ADD, L->Operands[0], L->Operands[1]);
-      Sum->Type = E->Type;
-      return Sum;
-    }
+        Pair(R, NdOp::INT_AND) && SamePair(L, R))
+      return Binary(NdOp::INT_ADD, L->Operands[0], L->Operands[1]);
+    // (a ^ b) + 2 * (a & b) = a + b: the sum without its carries, then the
+    // carries, as an adder computes it.
+    if (E->Op == NdOp::INT_ADD && Pair(L, NdOp::INT_XOR))
+      if (const auto Carries = Doubled(R); Carries && SamePair(L, Carries))
+        return Binary(NdOp::INT_ADD, L->Operands[0], L->Operands[1]);
     // XOR's set bits are already contained in OR of the same words.
     if (E->Op == NdOp::INT_AND && Pair(L, NdOp::INT_OR) &&
         Pair(R, NdOp::INT_XOR) && SamePair(L, R))
       return asIntegerType(R, E->Type);
+  }
+  // The bits both words set, and those only one sets, partition their OR:
+  // (a | b) - (a & b) = a ^ b and (a | b) - (a ^ b) = a & b.
+  if (E->Op == NdOp::INT_SUB) {
+    const auto L = Bits(A), R = Bits(B);
+    if (Pair(L, NdOp::INT_OR) &&
+        (Pair(R, NdOp::INT_AND) || Pair(R, NdOp::INT_XOR)) && SamePair(L, R))
+      return Binary(R->Op == NdOp::INT_AND ? NdOp::INT_XOR : NdOp::INT_AND,
+                    L->Operands[0], L->Operands[1]);
   }
   return nullptr;
 }

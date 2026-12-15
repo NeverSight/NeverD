@@ -11,7 +11,9 @@
 //
 // NEVERD_CORTEX_M_STACK(Low, High): where a Cortex-M part's RAM, and so the
 // initial stack pointer at the head of its vector table, sits.
-// NEVERD_CORTEX_M_LIMIT(Id, Value): the shape of the vector table.
+// NEVERD_CORTEX_M_LIMIT(Id, Value): the shape of the vector table, and how
+// the image's addresses place it (CortexM.h).
+// NEVERD_CORTEX_M_EXCEPTION(Number, Handler): the names of its handlers.
 //
 //===----------------------------------------------------------------------===//
 
@@ -37,5 +39,35 @@ NEVERD_CORTEX_M_LIMIT(FirstReserved, 7)
 NEVERD_CORTEX_M_LIMIT(Reserved, 4)
 // Handlers must point within this many bytes of one another.
 NEVERD_CORTEX_M_LIMIT(HandlerSpread, 0x1000000)
+// The architectural exceptions' words, the stack pointer's included.
+NEVERD_CORTEX_M_LIMIT(ArchitecturalWords, 16)
+// The most words a vector table holds: 16, then 496 interrupts.
+NEVERD_CORTEX_M_LIMIT(MaxWords, 512)
+// The table's address is a multiple of this (VTOR's lowest TBLOFF bit).
+NEVERD_CORTEX_M_LIMIT(TableAlignment, 128)
+// Placement: a string is this many printable bytes before its NUL; the
+// addresses that land on strings and call targets must number this many,
+// and this many times what any other base collects, to settle the base.
+NEVERD_CORTEX_M_LIMIT(MinStringBytes, 4)
+NEVERD_CORTEX_M_LIMIT(MinPlacementVotes, 4)
+NEVERD_CORTEX_M_LIMIT(PlacementMargin, 2)
 #undef NEVERD_CORTEX_M_LIMIT
+#endif
+
+#ifdef NEVERD_CORTEX_M_EXCEPTION
+// NEVERD_CORTEX_M_EXCEPTION(Number, Handler): the architectural exceptions
+// and the names CMSIS gives their handlers.  Interrupt n is exception
+// 16 + n, its handler IRQn_Handler.
+NEVERD_CORTEX_M_EXCEPTION(1, "Reset_Handler")
+NEVERD_CORTEX_M_EXCEPTION(2, "NMI_Handler")
+NEVERD_CORTEX_M_EXCEPTION(3, "HardFault_Handler")
+NEVERD_CORTEX_M_EXCEPTION(4, "MemManage_Handler")
+NEVERD_CORTEX_M_EXCEPTION(5, "BusFault_Handler")
+NEVERD_CORTEX_M_EXCEPTION(6, "UsageFault_Handler")
+NEVERD_CORTEX_M_EXCEPTION(7, "SecureFault_Handler")
+NEVERD_CORTEX_M_EXCEPTION(11, "SVC_Handler")
+NEVERD_CORTEX_M_EXCEPTION(12, "DebugMon_Handler")
+NEVERD_CORTEX_M_EXCEPTION(14, "PendSV_Handler")
+NEVERD_CORTEX_M_EXCEPTION(15, "SysTick_Handler")
+#undef NEVERD_CORTEX_M_EXCEPTION
 #endif

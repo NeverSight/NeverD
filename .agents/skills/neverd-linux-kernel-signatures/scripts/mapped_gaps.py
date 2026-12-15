@@ -13,6 +13,8 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "signatures/scripts"))
 from build_mapped_kernel import project, verify_matches
 from build_vmlinux import collect_names, digest, load, load_check, reason, sha
+from mapped_branches import branch_arguments, branch_counts, evidence_settings
+from mapped_references import read_reference_map
 
 
 def catalog_offsets(path, known):
@@ -31,7 +33,8 @@ def catalog_offsets(path, known):
     return sorted(result)
 
 
-def explain(image, sources):
+def explain(image, sources, *, verify_branches=False, verify_callee_aliases=False,
+            alternatives=None, references=None):
     """Observe donor evidence; only the real projector decides which sites survive."""
     offsets = defaultdict(list)
     for address, names in image.names.items():
@@ -52,7 +55,9 @@ def explain(image, sources):
                             exact[address][size].add(name)
             yield source
 
-    rows, sites = project(image, observe())
+    rows, sites = project(image, observe(), verify_branches=verify_branches,
+                          verify_callee_aliases=verify_callee_aliases, alternatives=alternatives,
+                          references=references)
     missing, bodies, common = {}, {}, {}
     starts = sorted(image.names)
     for address, end in zip(starts, starts[1:] + [len(image.data)]):
@@ -85,21 +90,29 @@ def explain(image, sources):
     return rows, sites, missing
 
 
-def audit(image, offsets, donors, neverd, catalog):
+def audit(image, offsets, donors, neverd, catalog, *, verify_branches=False,
+          verify_callee_aliases=False, alternatives=None, reference_map=None):
     target = load_check(image, offsets)
     scope = catalog_offsets(catalog, target.names)
     identities = set()
+    options = {"arm64_code": verify_branches}
+    references = None
+    if reference_map is not None:
+        references, map_hash = read_reference_map(target, reference_map)
+        options["arm64_objects"] = True
 
     def inputs():
         for path in donors:
-            source = load("donor", path, None)
+            source = load("donor", path, None, **options)
             identity = source.metadata["vmlinux_sha256"]
             if identity in identities:
                 raise ValueError(f"duplicate donor: {path}")
             identities.add(identity)
             yield source
 
-    rows, sites, missing = explain(target, inputs())
+    settings = evidence_settings(verify_callee_aliases, alternatives)
+    rows, sites, missing = explain(target, inputs(), verify_branches=verify_branches,
+                                   references=references, **settings)
     if not rows:
         raise ValueError("no corroborated patterns to replay")
     data = ("\n".join(rows) + "\n---\n").encode()
@@ -118,11 +131,30 @@ def audit(image, offsets, donors, neverd, catalog):
             status = "matched" if address in seen else "not_returned"
         else:
             status = missing[address]
-        records.append({"offset": hex(address), "names": sorted(target.names[address]),
-                        "status": status, "auto_name": seen.get(address, "")})
+        row = {"offset": hex(address), "names": sorted(target.names[address]),
+               "status": status, "auto_name": seen.get(address, "")}
+        if address in sites and "branch_proof" in sites[address]:
+            proof = sites[address]["branch_proof"]
+            row["branch_words"] = proof["changed_words"]
+            if "references" in proof:
+                row["reference_pairs"] = len(proof["references"])
+            if "alternatives" in proof:
+                row["replacement_records"] = len(proof["alternatives"]["records"])
+            groups = sum("callee_aliases" in e for e in proof["edges"])
+            if groups:
+                row["alias_edges"] = groups
+        records.append(row)
     summary = {**target.metadata, "donors": sorted(identities), "pattern_sha256": sha(data),
                "catalog": len(scope), "counts": Counter(r["status"] for r in records),
                "automatic": sum(bool(r["auto_name"]) for r in records)}
+    if verify_branches:
+        summary["branch_check"] = branch_counts(sites, seen, scope)
+        summary.update(settings)
+    if references is not None:
+        if digest(reference_map) != map_hash:
+            raise ValueError("reference map changed during audit")
+        summary["reference_map_sha256"] = map_hash
+        summary["reference_check"] = branch_counts(sites, seen, scope, references=True)
     return records, summary
 
 
@@ -135,10 +167,14 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, action="append", required=True, metavar="VMLINUX")
     parser.add_argument("--run", type=Path, required=True, metavar="NEVERD")
     parser.add_argument("--output", type=Path, required=True, help="new private JSONL file")
+    branch_arguments(parser)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("output already exists")
-    records, summary = audit(args.image, args.offsets, args.source, args.run, args.catalog)
+    records, summary = audit(args.image, args.offsets, args.source, args.run, args.catalog,
+                             verify_branches=args.verify_branches,
+                             verify_callee_aliases=args.verify_callee_aliases,
+                             alternatives=args.alternatives, reference_map=args.reference_map)
     with args.output.open("x", encoding="utf-8") as stream:
         for record in records:
             print(json.dumps(record), file=stream)

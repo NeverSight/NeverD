@@ -87,8 +87,9 @@ struct KernelSymbols {
   std::optional<Symbol> textSymbolAtOrBefore(va_t Address) const;
   /// Visit distinct rebased addresses in order, using the next symbol as the
   /// upper bound. The last address has no bound.
-  void forEachAddress(
-      llvm::function_ref<void(va_t, va_t, KernelAddressKind)> Visit) const;
+  void forEachAddress(llvm::function_ref<void(va_t, va_t, KernelAddressKind,
+                                              llvm::ArrayRef<uint8_t>)>
+                          Visit) const;
   va_t linkedAddress(size_t Index) const;
   size_t count() const;
   size_t marker(size_t Group) const;
@@ -101,6 +102,25 @@ struct KernelSymbols {
   Encoding Addresses = Encoding::Relative;
   unsigned MarkerWidth = 4;
   bool ExtendedNameLengths = false;
+};
+
+/// Retain the encoded groups, not a string per symbol or pointers into
+/// a transient input buffer. Entry order follows EmbeddedTextStarts.
+struct KernelTextNames {
+  explicit KernelTextNames(const KernelSymbols &Symbols);
+  void append(va_t Limit, llvm::ArrayRef<uint8_t> Group);
+  bool supports(size_t Index, va_t Address, uint64_t Length,
+                llvm::StringRef Name) const;
+
+private:
+  struct GroupEnd {
+    va_t Limit;
+    size_t End;
+  };
+  std::vector<GroupEnd> Ends;
+  std::vector<uint8_t> Encoded;
+  std::array<std::string, 256> Dictionary;
+  bool Extended;
 };
 
 inline bool isVectorTable(llvm::StringRef Name) {

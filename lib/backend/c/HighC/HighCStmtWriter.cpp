@@ -11,6 +11,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../COFFSEHTransfer.h"
+#include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
 
@@ -29,6 +31,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -345,6 +348,32 @@ bool isNoReturnCallStmt(const HighStmt &Stmt) {
   return E && isNoreturnCallExpr(*E);
 }
 
+/// Only an edge out of the handler requires a context transfer. Jumps
+/// between its own labels continue to be ordinary C branches.
+void HighCWriter::planFinallyTransfer(const HighStmt &Try) {
+  if (!Try.EHIsReducible || Try.EHClauses.size() != 1 ||
+      Try.EHClauses.front().Kind != HighEHClauseKind::SEHFinally ||
+      Try.EHClauseBodies.size() != 1 || Try.EHClauseBodies.front().empty())
+    return;
+  const auto &Body = Try.EHClauseBodies.front();
+  llvm::SmallSet<va_t, 4> Targets;
+  walkStmts(Body, [&](const HighStmt &Stmt) {
+    if (Stmt.Kind == StmtKind::Goto && !Stmt.LeavesTry &&
+        Stmt.GotoTarget != InvalidVA)
+      Targets.insert(Stmt.GotoTarget);
+  });
+  // Most cleanups have no transfer. Only look for local destinations if
+  // the handler actually branches, without allocating a set of all labels.
+  if (Targets.empty())
+    return;
+  walkStmts(Body, [&](const HighStmt &Stmt) {
+    if (Stmt.Addr)
+      Targets.erase(Stmt.Addr);
+  });
+  if (Targets.size() == 1)
+    FinallyTransfers.emplace(&Try, *Targets.begin());
+}
+
 void HighCWriter::emitIndent(int Indent) { emitCIndent(OS, Indent); }
 
 // GetExceptionCode() is only valid in the __except arm, so the arm stores it
@@ -562,6 +591,11 @@ std::string HighCWriter::failClosedComment(llvm::StringRef Reason,
 }
 
 void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
+  writeMappedStmt(Stmt, [&] { writeStmtImpl(Stmt, Indent); });
+}
+
+void HighCWriter::writeMappedStmt(const HighStmt &Stmt,
+                                  llvm::function_ref<void()> Write) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, &Stmt);
   llvm::SaveAndRestore<va_t> Site(
       EmittingAddr, Stmt.sourceAddress() ? Stmt.sourceAddress() : EmittingAddr);
@@ -570,13 +604,13 @@ void HighCWriter::writeStmt(const HighStmt &Stmt, int Indent) {
                    : std::nullopt;
   if (Event && SourceRecorder->recordsPositions()) {
     const uint64_t Begin = OS.tell();
-    writeStmtImpl(Stmt, Indent);
+    Write();
     SourceRecorder->positionStatement(*Event, Begin, OS.tell());
     return;
   }
   if (Event)
     OS << SourceRecorder->begin(*Event);
-  writeStmtImpl(Stmt, Indent);
+  Write();
   if (Event)
     OS << SourceRecorder->end(*Event);
 }
@@ -1724,7 +1758,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     if (stmtsEffectivelyEmpty(Stmt.Body))
       return;
     emitIndent(Indent);
-    OS << "if (" << condStr(*Stmt.Cond) << ") {\n";
+    if (FinallyTest == &Stmt) {
+      OS << c_stub::ClangWinEH;
+      emitIndent(Indent);
+      OS << "if (!__neverd_seh_normal)\n#else\n";
+      emitIndent(Indent);
+    }
+    OS << "if (" << condStr(*Stmt.Cond) << ")";
+    if (FinallyTest == &Stmt) {
+      OS << "\n#endif\n";
+      emitIndent(Indent);
+    } else
+      OS << " ";
+    OS << "{\n";
     writeStmtsIsolated(Stmt.Body, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
@@ -1875,7 +1921,18 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     // jump, which a filled `__finally` runs its termination handler for.
     if (Stmt.LeavesTry || (llvm::is_contained(LeaveTargets, Stmt.GotoTarget) &&
                            !Stmt.AbnormalExit)) {
+      if (TrackTryFallthrough) {
+        OS << c_stub::ClangWinEH;
+        emitIndent(Indent);
+        OS << "__neverd_seh_normal = 1;\n#endif\n";
+        emitIndent(Indent);
+      }
       OS << "__leave;\n";
+      break;
+    }
+    if (FinallyResume != InvalidVA && Stmt.GotoTarget == FinallyResume) {
+      c_stub::resumeSEHParent(OS, Opts.TheArch, blockLabel(FinallyResume),
+                              Indent);
       break;
     }
     OS << "goto " + blockLabel(Stmt.GotoTarget) + ";\n";
@@ -1963,6 +2020,36 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       break;
     }
     const HighEHClause &Clause = Stmt.EHClauses.front();
+    const auto Found = FinallyTransfers.find(&Stmt);
+    const va_t Resume =
+        Found == FinallyTransfers.end() ? InvalidVA : Found->second;
+    // A goto to the next label after an outer finally can become a normal
+    // fallthrough under Clang optimization. Record actual fallthrough (or
+    // __leave) in the protected body for a projected abnormal-only action.
+    const auto &Actions = Stmt.EHClauseBodies.front();
+    const HighStmt *Test = nullptr;
+    if (!FinallyTransfers.empty() &&
+        Clause.Kind == HighEHClauseKind::SEHFinally && Actions.size() == 1 &&
+        Actions.front().Kind == StmtKind::If && Actions.front().Cond &&
+        Actions.front().Cond->Kind == ExprKind::Call &&
+        Actions.front().Cond->CallTarget == "AbnormalTermination") {
+      bool Contains = Resume != InvalidVA;
+      if (!Contains)
+        walkStmts(Stmt.Body, [&](const HighStmt &Child) {
+          Contains |= FinallyTransfers.count(&Child) != 0;
+        });
+      if (Contains)
+        Test = &Actions.front();
+    }
+    llvm::SaveAndRestore<bool> Track(TrackTryFallthrough, Test != nullptr);
+    if (Test)
+      writeCIndentedSnippet(
+          OS,
+          "#if defined(__clang__) && defined(_MSC_VER)\n{ volatile unsigned "
+          "char __neverd_seh_normal = 0;\n#endif\n",
+          Indent);
+    if (Resume != InvalidVA)
+      c_stub::beginSEHTransfer(OS, Opts.TheArch, blockLabel(Resume), Indent);
     emitIndent(Indent);
     OS << "__try {\n";
     if (Clause.Kind == HighEHClauseKind::SEHExcept ||
@@ -1970,6 +2057,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
          Stmt.EHClauseBodies.front().empty()))
       LeaveTargets = Leave;
     writeTryBody(Stmt.Body, Indent + 1);
+    if (Test)
+      writeCIndentedSnippet(
+          OS,
+          "#if defined(__clang__) && defined(_MSC_VER)\n__neverd_seh_normal = "
+          "1;\n#endif\n",
+          Indent + 1);
+    TrackTryFallthrough = false;
     LeaveTargets.clear();
     emitIndent(Indent);
     if (Clause.Kind == HighEHClauseKind::SEHFinally) {
@@ -1987,6 +2081,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       }
       {
         const bool SavedHandler = InEHClauseBody;
+        llvm::SaveAndRestore<va_t> Transfer(FinallyResume, Resume);
+        llvm::SaveAndRestore<const HighStmt *> Guard(FinallyTest, Test);
         InEHClauseBody = true;
         writeStmtsIsolated(Stmt.EHClauseBodies.front(), Indent + 1, true);
         InEHClauseBody = SavedHandler;
@@ -2028,6 +2124,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     emitIndent(Indent);
     OS << "}\n";
+    if (Resume != InvalidVA)
+      c_stub::endSEHTransfer(OS, Indent);
+    if (Test)
+      c_stub::endSEHTransfer(OS, Indent);
     break;
   }
 
@@ -2864,6 +2964,30 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       }
     }
     NextTryLeaveTargets.clear();
+    if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
+        S.Kind == StmtKind::Assign && S.Val && S.Val->Kind == ExprKind::Load &&
+        S.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default &&
+        I + 2 < End && isI386SegmentPair(S, Stmts[I + 1], Stmts[I + 2])) {
+      const HighStmt &Compare = Stmts[I + 1];
+      const HighStmt &Store = Stmts[I + 2];
+      writeMappedStmt(S, [&] {
+        const auto Desired = MemoryIdentifiers.allocate("desired_pair");
+        emitIndent(Indent);
+        OS << varName(S.Dst->Var) << " = __extension__ ({ uint64_t " << Desired
+           << " = (uint64_t)(" << exprStr(*Store.StoreVal->Operands[1]) << "); "
+           << renderI386SegmentPair({S.Val->MemoryAddressSpace},
+                                    addrStr(*S.Val->Operands[0], 0,
+                                            /*ProjectImageBacking=*/false),
+                                    Desired, Desired + " >> 32",
+                                    exprStr(*Compare.Val->Operands[1]),
+                                    MemoryIdentifiers.allocate("old_pair"))
+           << "; });\n";
+      });
+      writeStmt(Compare, Indent);
+      I += 2;
+      AfterNoReturn = false;
+      continue;
+    }
     if (S.Kind == StmtKind::SEHTry)
       NextTryLeaveTargets = tryLeaveTargets(Stmts, I);
     writeStmt(S, Indent);

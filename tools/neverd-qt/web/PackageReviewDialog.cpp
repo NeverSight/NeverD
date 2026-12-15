@@ -12,11 +12,18 @@
 
 #include "PackageReviewDialog.h"
 
+#include "DialogReturnKey.h"
+#include "EmptyState.h"
+#include "FlowLayout.h"
+#include "Icons.h"
+#include "WorkbenchStyle.h"
+
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
@@ -25,6 +32,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QTableView>
@@ -32,6 +40,31 @@
 
 namespace neverd::gui::web {
 namespace {
+// Only the workbench knows the theme. Sorting and filtering still operate
+// on the unadorned evidence text.
+class FindingFilter final : public QSortFilterProxyModel {
+public:
+  using QSortFilterProxyModel::QSortFilterProxyModel;
+
+  QVariant data(const QModelIndex &Index, int Role) const override {
+    if (Role == Qt::DecorationRole && Index.column() == 0)
+      return rowIcon(QStringLiteral("package"));
+    return QSortFilterProxyModel::data(Index, Role);
+  }
+};
+
+// The scroll area measures the wrapped form plus the preferred height
+// of the results. Reserve one table, not a full table plus a full editor.
+// Ignoring the height altogether would clip the last row when text wraps.
+class FindingPanes final : public QSplitter {
+public:
+  using QSplitter::QSplitter;
+
+  QSize sizeHint() const override {
+    return {QSplitter::sizeHint().width(), minimumHeight()};
+  }
+};
+
 QString selection(const QComboBox *Combo) {
   return Combo->currentData().toString();
 }
@@ -68,29 +101,44 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
   resize(1100, 780);
   setMinimumSize(640, 480);
   auto *Layout = new QVBoxLayout(this);
+  // At the minimum height, expanding the registry used to squeeze even
+  // the container picker down to a line. Let the form and results scroll
+  // together; journal actions, Stop and diagnostics stay in reach.
+  auto *Scroll = new QScrollArea(this);
+  Scroll->setFrameShape(QFrame::NoFrame);
+  Scroll->setWidgetResizable(true);
+  auto *Body = new QWidget;
+  auto *Work = new QVBoxLayout(Body);
+  Work->setContentsMargins(0, 0, 0, 0);
+  Work->setSpacing(Layout->spacing());
+  Work->setSizeConstraint(QLayout::SetMinimumSize);
+  Scroll->setWidget(Body);
+  Layout->addWidget(Scroll, 1);
+
+  auto *Capture = new FlowLayout;
+  CaptureFile = new QPushButton(tr("Preview file…"), Body);
+  CaptureDirectory = new QPushButton(tr("Preview directory…"), Body);
+  Commit = new QPushButton(tr("Capture preview"), Body);
+  Analyze = new QPushButton(tr("Assess selected evidence"), Body);
+  Analyze->setObjectName(QStringLiteral("packageAssess"));
+  showAsMainAction(*CaptureFile);
+  styleCommandButton(*CaptureDirectory, "folder");
+  styleCommandButton(*Commit, "pin");
+  styleCommandButton(*Analyze, "extensions_tasks");
+  for (auto *Button : {CaptureFile, CaptureDirectory, Commit, Analyze})
+    Capture->addWidget(Button);
+  Work->addLayout(Capture);
   Coverage =
       new QLabel(tr("Evidence coverage is partial. Analyst dispositions are "
                     "caller assertions; package safety, publisher "
                     "authentication and runtime behavior are not verified."),
-                 this);
+                 Body);
   Coverage->setWordWrap(true);
+  Coverage->setProperty("statusLine", true);
   Coverage->setTextFormat(Qt::PlainText);
   Coverage->setTextInteractionFlags(Qt::TextSelectableByKeyboard |
                                     Qt::TextSelectableByMouse);
-  Layout->addWidget(Coverage);
-
-  auto *Capture = new QHBoxLayout;
-  CaptureFile = new QPushButton(tr("Preview file…"), this);
-  // The step every review starts with wears the accent of a window's main
-  // action.  The property is the one the application's showAsMainAction()
-  // sets, which this library cannot include; no button here is a default.
-  CaptureFile->setProperty("mainAction", true);
-  CaptureDirectory = new QPushButton(tr("Preview directory…"), this);
-  Commit = new QPushButton(tr("Capture preview"), this);
-  for (auto *Button : {CaptureFile, CaptureDirectory, Commit})
-    Capture->addWidget(Button);
-  Capture->addStretch();
-  Layout->addLayout(Capture);
+  Work->addWidget(Coverage);
   connect(CaptureFile, &QPushButton::clicked, this, [this] {
     const auto Path =
         QFileDialog::getOpenFileName(this, tr("Select local evidence"));
@@ -110,29 +158,39 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
 
   auto *Selection = new QFormLayout;
   Selection->setRowWrapPolicy(QFormLayout::WrapLongRows);
-  Artifact = new QComboBox(this);
+  Artifact = new QComboBox(Body);
   Artifact->setObjectName(QStringLiteral("packageArtifact"));
-  Container = new QComboBox(this);
+  Container = new QComboBox(Body);
   Container->setObjectName(QStringLiteral("packageContainer"));
   Container->addItem(tr("Loose manifest / lock file"), QStringLiteral("root"));
   for (const auto *Format : {"tgz", "tar", "zip"})
     Container->addItem(QString::fromLatin1(Format),
                        QString::fromLatin1(Format));
   auto *ArchiveRow = new QHBoxLayout;
-  ArchiveRow->addWidget(Container);
-  Extract = new QPushButton(tr("Inspect archive"), this);
+  ArchiveRow->addWidget(Container, 1);
+  Extract = new QPushButton(tr("Inspect archive"), Body);
   Extract->setObjectName(QStringLiteral("packageExtract"));
+  styleCommandButton(*Extract, "package");
   ArchiveRow->addWidget(Extract);
-  Member = new QComboBox(this);
+  Member = new QComboBox(Body);
   Member->setObjectName(QStringLiteral("packageMember"));
-  Kind = new QComboBox(this);
+  Kind = new QComboBox(Body);
   for (const auto *Input : {"package-json", "npm-lock"})
     Kind->addItem(QString::fromLatin1(Input), QString::fromLatin1(Input));
   Selection->addRow(tr("Captured artifact"), Artifact);
   Selection->addRow(tr("Container"), ArchiveRow);
   Selection->addRow(tr("Manifest member"), Member);
   Selection->addRow(tr("Manifest format"), Kind);
-  Layout->addLayout(Selection);
+  Work->addLayout(Selection);
+  // A loose manifest has neither an archive to inspect nor a member to
+  // choose. Keep the selector that brings the pair back in view.
+  const auto ShowArchive = [this, Selection] {
+    const bool Archive = selection(Container) != u"root";
+    Extract->setVisible(Archive);
+    Selection->setRowVisible(Member, Archive);
+  };
+  ShowArchive();
+  connect(Container, &QComboBox::currentIndexChanged, this, ShowArchive);
   const auto ChangedArchive = [this] {
     Member->clear();
     updateState();
@@ -146,7 +204,7 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
       Session.extractArchive(selection(Artifact), selection(Container));
   });
 
-  Registry = new QGroupBox(tr("Include captured registry declarations"), this);
+  Registry = new QGroupBox(tr("Include captured registry declarations"), Body);
   Registry->setObjectName(QStringLiteral("packageRegistry"));
   Registry->setCheckable(true);
   Registry->setChecked(false);
@@ -154,6 +212,7 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
   // for a frame to hold.
   Registry->setFlat(true);
   auto *RegistryOuter = new QVBoxLayout(Registry);
+  RegistryOuter->setContentsMargins(0, 0, 0, 0);
   auto *RegistryFields = new QWidget(Registry);
   RegistryOuter->addWidget(RegistryFields);
   auto *RegistryLayout = new QFormLayout(RegistryFields);
@@ -170,10 +229,7 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
   RegistryLayout->addRow(tr("Capture descriptor"), RegistryDescriptor);
   RegistryFields->setVisible(false);
   connect(Registry, &QGroupBox::toggled, RegistryFields, &QWidget::setVisible);
-  Layout->addWidget(Registry);
-  Analyze = new QPushButton(tr("Assess selected evidence"), this);
-  Analyze->setObjectName(QStringLiteral("packageAssess"));
-  Layout->addWidget(Analyze);
+  Work->addWidget(Registry);
   connect(Analyze, &QPushButton::clicked, this, [this] {
     if (!discardUnsaved())
       return;
@@ -184,25 +240,27 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
     Session.assess(manifestID(), selection(Kind), R);
   });
 
-  auto *Search = new QLineEdit(this);
+  auto *Search = makeFilterEdit(Body);
   Search->setObjectName(QStringLiteral("packageFindingFilter"));
   Search->setPlaceholderText(
       tr("Filter evidence, confidence, disposition or ID"));
   Search->setAccessibleName(tr("Filter findings"));
-  Layout->addWidget(Search);
-  Filter = new QSortFilterProxyModel(this);
+  Work->addWidget(Search);
+  Filter = new FindingFilter(this);
   Filter->setSourceModel(&Model);
   Filter->setFilterKeyColumn(-1);
   Filter->setFilterCaseSensitivity(Qt::CaseInsensitive);
   connect(Search, &QLineEdit::textChanged, Filter,
           &QSortFilterProxyModel::setFilterFixedString);
-  auto *Splitter = new QSplitter(Qt::Vertical, this);
+  auto *Splitter = new FindingPanes(Qt::Vertical, Body);
   Table = new QTableView(Splitter);
   Table->setObjectName(QStringLiteral("packageFindings"));
   Table->setModel(Filter);
   Table->setSelectionBehavior(QAbstractItemView::SelectRows);
   Table->setSelectionMode(QAbstractItemView::SingleSelection);
   Table->setSortingEnabled(true);
+  Table->setShowGrid(false);
+  Table->verticalHeader()->hide();
   Table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
   for (int I = 0; I < Model.columnCount(); ++I)
     Table->setColumnWidth(
@@ -211,21 +269,37 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
                              .toString()) +
                          30));
   Table->horizontalHeader()->setStretchLastSection(true);
+  auto *Empty = emptyStateLabel(
+      *Table,
+      QCoreApplication::translate("neverd::gui::ChooserView", "No results"));
+  const auto ShowEmpty = [this, Empty] {
+    Empty->setVisible(Model.rowCount() > 0 && Filter->rowCount() == 0);
+  };
+  connect(Filter, &QAbstractItemModel::modelReset, this, [this, ShowEmpty] {
+    ShowEmpty();
+    // Select by model index. In a mirrored table, selectRow(0) can miss
+    // the first finding while the header is still laying out its columns.
+    Table->setCurrentIndex(Filter->index(0, 0));
+  });
+  connect(Filter, &QAbstractItemModel::rowsRemoved, this, ShowEmpty);
+  connect(Filter, &QAbstractItemModel::rowsInserted, this, ShowEmpty);
+
   Details = new QPlainTextEdit(Splitter);
   Details->setObjectName(QStringLiteral("packageFindingDetails"));
   Details->setReadOnly(true);
   Details->setAccessibleName(tr("Selected finding evidence anchors"));
   Splitter->setStretchFactor(0, 3);
   Splitter->setStretchFactor(1, 1);
-  Layout->addWidget(Splitter, 1);
+  Splitter->setMinimumHeight(Table->sizeHint().height());
+  Work->addWidget(Splitter, 1);
   connect(Table->selectionModel(), &QItemSelectionModel::currentChanged, this,
           [this] {
             showFinding();
             updateState();
           });
 
-  auto *ReviewRow = new QHBoxLayout;
-  Disposition = new QComboBox(this);
+  auto *ReviewRow = new FlowLayout;
+  Disposition = new QComboBox(Body);
   Disposition->setObjectName(QStringLiteral("packageDisposition"));
   Disposition->addItem(tr("Unreviewed"), QStringLiteral("unreviewed"));
   Disposition->addItem(tr("Needs review"), QStringLiteral("needs_review"));
@@ -233,11 +307,11 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
                        QStringLiteral("accepted_risk"));
   Disposition->addItem(tr("False positive (analyst assertion)"),
                        QStringLiteral("false_positive"));
-  Apply = new QPushButton(tr("Record disposition"), this);
+  Apply = new QPushButton(tr("Record disposition"), Body);
+  styleCommandButton(*Apply, "rename");
   ReviewRow->addWidget(Disposition);
   ReviewRow->addWidget(Apply);
-  ReviewRow->addStretch();
-  Layout->addLayout(ReviewRow);
+  Work->addLayout(ReviewRow);
   connect(Apply, &QPushButton::clicked, this, [this] {
     Session.review(selectedFinding()["finding_id"].toString(),
                    selection(Disposition));
@@ -249,10 +323,15 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
   Load = new QPushButton(tr("Load review…"), this);
   Restore = new QPushButton(tr("Restore loaded review"), this);
   Cancel = new QPushButton(tr("Stop worker"), this);
+  styleCommandButton(*Save, "save");
+  styleCommandButton(*Load, "open");
+  styleCommandButton(*Restore, "undo");
+  styleCommandButton(*Cancel, "cancel");
+  auto *Journal = new FlowLayout;
   for (auto *Button : {Save, Load, Restore})
-    JournalRow->addWidget(Button);
-  JournalRow->addStretch();
-  JournalRow->addWidget(Cancel);
+    Journal->addWidget(Button);
+  JournalRow->addLayout(Journal, 1);
+  JournalRow->addWidget(Cancel, 0, Qt::AlignBottom);
   Layout->addLayout(JournalRow);
   connect(Save, &QPushButton::clicked, this, &PackageReviewDialog::saveJournal);
   connect(Load, &QPushButton::clicked, this, &PackageReviewDialog::loadJournal);
@@ -262,10 +341,12 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
   JournalStatus = new QLabel(this);
   JournalStatus->setWordWrap(true);
   JournalStatus->setTextFormat(Qt::PlainText);
+  JournalStatus->hide();
   Layout->addWidget(JournalStatus);
   Status = new QLabel(tr("Starting NeverD analysis worker…"), this);
   Status->setWordWrap(true);
   Status->setTextFormat(Qt::PlainText);
+  Status->setProperty("statusLine", true);
   Layout->addWidget(Status);
   Progress = new QProgressBar(this);
   Progress->setRange(0, 0);
@@ -279,11 +360,8 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
           &PackageReviewDialog::fillMembers);
   connect(&Session, &PackageSession::assessmentReady, this,
           &PackageReviewDialog::showAssessment);
-  // Left to Qt, "Preview file…" was the default as the first push button,
-  // and Return in the filter opened its chooser.  It keeps the accent, as
-  // the step every review starts with, and gives up the key.
-  for (auto *Button : findChildren<QPushButton *>())
-    Button->setAutoDefault(false);
+  // Return in the filter must not open the file chooser.
+  leaveWithoutDefaultButton(*this);
   updateState();
 }
 
@@ -314,14 +392,16 @@ void PackageReviewDialog::showAssessment() {
       LoadedJournal["review_head_id"] == Session.assessment()["review_head_id"])
     SavedHead = LoadedJournal["review_head_id"].toString();
   Model.setRows(Session.findings());
-  if (Model.rowCount() > 0)
-    Table->selectRow(0);
   showFinding();
   updateState();
 }
 void PackageReviewDialog::showFinding() {
-  Details->setPlainText(QString::fromUtf8(
-      QJsonDocument(selectedFinding()).toJson(QJsonDocument::Indented)));
+  const auto Finding = selectedFinding();
+  if (Finding.isEmpty())
+    Details->clear();
+  else
+    Details->setPlainText(QString::fromUtf8(
+        QJsonDocument(Finding).toJson(QJsonDocument::Indented)));
 }
 void PackageReviewDialog::updateState() {
   const bool Idle = Session.ready() && !Session.busy();
@@ -338,6 +418,12 @@ void PackageReviewDialog::updateState() {
   Extract->setEnabled(Idle && !selection(Artifact).isEmpty() &&
                       selection(Container) != u"root");
   Analyze->setEnabled(Idle && !manifestID().isEmpty());
+  // These belong to the report, not to a filter hit. A search with no
+  // matches should not move the splitter or lose the chosen disposition.
+  const bool HasRows = Model.rowCount() > 0;
+  Details->setVisible(HasRows);
+  Disposition->setVisible(HasRows);
+  Apply->setVisible(HasRows);
   Apply->setEnabled(Idle && HasAssessment && !selectedFinding().isEmpty());
   Save->setEnabled(!Session.busy() && HasAssessment);
   Load->setEnabled(!Session.busy());
@@ -371,6 +457,7 @@ void PackageReviewDialog::saveJournal() {
   if (Path.isEmpty())
     return;
   QString Error;
+  JournalStatus->show();
   if (!ReviewJournal::save(Path, Session.journal(), Error)) {
     JournalStatus->setText(tr("Review save refused: %1").arg(Error));
     return;
@@ -385,6 +472,7 @@ void PackageReviewDialog::loadJournal() {
   if (Path.isEmpty())
     return;
   QString Error;
+  JournalStatus->show();
   const auto Journal = ReviewJournal::load(Path, Error);
   if (!Journal) {
     JournalStatus->setText(tr("Review load refused: %1").arg(Error));

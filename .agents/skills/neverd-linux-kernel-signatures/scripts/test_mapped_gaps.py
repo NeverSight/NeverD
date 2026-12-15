@@ -17,6 +17,37 @@ def donor(body, *names):
 
 
 class GapTests(unittest.TestCase):
+    def test_reference_settings_are_bound_to_the_map_and_catalog(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image, offsets, refs = root / "Image", root / "text", root / "data"
+            body = struct.pack("<II", 0xd0000008, 0x91080108) + A[:16]
+            head = bytes(56) + b"ARM\x64" + bytes(4)
+            image.write_bytes((head + body + b"Linux version 5\0").ljust(0x2200, b"\0") + B)
+            offsets.write_text("0 T _text\n40 t caller\n58 t end\n")
+            refs.write_text("100000 T _text\n100058 R linux_banner\n102200 D item\n102210 d next\n")
+            source = donor(struct.pack("<II", 0xb0000008, 0x91040108) + A[:16], "caller")
+            source.sections[1].code_ranges = ((0, 24),)
+            source.objects = ({2: Section(".data", 0x2100, B)},
+                              [(2, 0, 16, "item"), (2, 16, 16, "next")])
+            reply = [{"addr": "0x40", "name": "caller", "func_len": 24, "auto_name": ""}]
+            with patch("mapped_gaps.load", return_value=source), \
+                    patch("mapped_gaps.subprocess.check_output", return_value=json.dumps(reply)):
+                args = image, offsets, ["donor"], "neverd"
+                with self.assertRaisesRegex(ValueError, "requires --verify-branches"):
+                    audit(*args, None, reference_map=refs)
+                rows, summary = audit(*args, None, verify_branches=True, reference_map=refs)
+                self.assertEqual(summary["reference_map_sha256"], sha(refs.read_bytes()))
+                self.assertEqual(summary["reference_check"]["matched_addresses"], 1)
+                self.assertEqual((rows[1]["reference_pairs"], rows[1]["branch_words"]), (1, 2))
+                catalog = root / "catalog"
+                catalog.write_text("0\n")
+                rows, summary = audit(*args, catalog, verify_branches=True, reference_map=refs)
+                self.assertNotIn("reference_pairs", rows[0])
+                self.assertEqual(summary["reference_check"]["sites"], 0)
+
     def test_exclusions_mismatch_and_absence_are_different(self):
         image = ImageCheck(A + B + A, {0: {"x"}, 32: {"f"}, 64: {"g"}}, {})
         _, sites, reasons = explain(image, [donor(A, "f"), donor(A[:8], "g")])
@@ -50,6 +81,55 @@ class GapTests(unittest.TestCase):
         _, _, reasons = explain(image, [donor(A[:-1] + b"x", "alias")])
         self.assertEqual(reasons, {0: "bytes_differ"})
         self.assertEqual(explain(image, [donor(A, "alias$abc")])[2], {0: "no_name"})
+
+    def test_verified_branch_counts_follow_the_catalog_and_require_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image, offsets, catalog = root / "Image", root / "map", root / "catalog"
+            image.write_bytes(bytes(56) + b"ARM\x64" + bytes(4) +
+                              bytes.fromhex("08000094") + A[:16] + bytes(12) + B)
+            offsets.write_text("0 T _text\n40 T caller\n54 t next\n60 t callee\n")
+            source = donor(bytes.fromhex("05000094") + A[:16] + B, "caller")
+            source.functions = {(1, 0, 20): {"caller"}, (1, 20, 32): {"callee"}}
+            source.sections[1].code_ranges = ((0, 52),)
+            results = [{"addr": "0x60", "name": "callee", "func_len": 32, "auto_name": ""}]
+            with patch("mapped_gaps.load", return_value=source) as load, \
+                    patch("mapped_gaps.subprocess.check_output") as cli:
+                args = image, offsets, ["donor"], "neverd"
+                cli.return_value = json.dumps(results)
+                rows, summary = audit(*args, None)
+                self.assertNotIn("branch_check", summary)
+                self.assertEqual(rows[1]["status"], "bytes_differ")
+                catalog.write_text("40\n")
+                rows, summary = audit(*args, catalog, verify_branches=True)
+                load.assert_called_with("donor", "donor", None, arm64_code=True)
+                self.assertEqual(rows[0]["status"], "not_returned")
+                self.assertEqual(rows[0]["branch_words"], 1)
+                self.assertEqual(summary["branch_check"],
+                                 {"sites": 1, "matched_addresses": 0, "automatic": 0})
+                results.append({"addr": "0x40", "name": "caller", "func_len": 20,
+                                "auto_name": "caller", "name_evidence": "image_symbol"})
+                cli.return_value = json.dumps(results)
+                _, summary = audit(*args, catalog, verify_branches=True)
+                self.assertEqual(summary["branch_check"],
+                                 {"sites": 1, "matched_addresses": 1, "automatic": 1})
+                catalog.write_text("60\n")
+                rows, summary = audit(*args, catalog, verify_branches=True)
+                self.assertNotIn("branch_words", rows[0])
+                self.assertEqual(summary["branch_check"]["sites"], 0)
+
+    def test_groups_require_whole_callee_and_extra_switch(self):
+        image = ImageCheck(bytes.fromhex("08000094") + A[:16] + bytes(12) + B,
+                           {0: {"caller"}, 20: {"next"}, 32: {"callee", "second"}}, {})
+        source = donor(bytes.fromhex("05000094") + A[:16] + B, "caller")
+        source.functions = {(1, 0, 20): {"caller"}, (1, 20, 32): {"callee", "second"}}
+        source.sections[1].code_ranges = ((0, 52),)
+        self.assertEqual(explain(image, [source], verify_branches=True)[2][0], "bytes_differ")
+        _, sites, _ = explain(image, [source], verify_branches=True, verify_callee_aliases=True)
+        self.assertEqual(sites[0]["branch_proof"]["edges"][0]["callee_aliases"], ["second"])
+        image.data = image.data[:-1] + b"!"
+        _, _, missing = explain(image, [source], verify_branches=True, verify_callee_aliases=True)
+        self.assertEqual(missing[0], "bytes_differ")
 
     def test_catalog_and_actual_replay(self):
         with tempfile.TemporaryDirectory() as tmp:

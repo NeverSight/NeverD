@@ -19,9 +19,9 @@ constexpr UnmarkedModeCase UnmarkedModeCases[] = {
 .globl generic_add
 .type generic_add,%function
 generic_add:
-  eor r2, r0, r1
-  and r0, r0, r1
-  add r0, r2, r0, lsl #1
+  orr r2, r0, r1
+  eor r0, r0, r1
+  rsb r0, r0, r2, lsl #1
   bx lr
 .size generic_add, .-generic_add
 )",
@@ -34,10 +34,10 @@ generic_add:
 .type generic_add,%function
 .thumb_func
 generic_add:
-  eors r2, r0, r1
-  ands r0, r0, r1
-  lsls r0, r0, #1
-  adds r0, r0, r2
+  orrs r2, r0, r1
+  eors r0, r0, r1
+  lsls r2, r2, #1
+  subs r0, r2, r0
   bx lr
 .size generic_add, .-generic_add
 )",

@@ -212,37 +212,16 @@ struct Summary {
   bool ReturnsOnlyThroughItself = false;
 };
 
-/// Summaries are large and each belongs to exactly one range of callers.
-/// Construct and retire those ranges on the workers that scan them. The
-/// index of a function stays stable throughout argument and result analysis.
-class SummaryTable {
-public:
-  explicit SummaryTable(size_t Count)
-      : Count(Count), Ranges(Count / Width + (Count % Width != 0)) {
-    eachRange([&](size_t Begin, size_t End) {
-      Ranges[Begin / Width] = std::make_unique<Summary[]>(End - Begin);
-    });
-  }
-
-  template <class Fn> void eachRange(Fn Work) const {
-    parallelForEach(Ranges.size(), [&](auto Claim, size_t Total) {
-      for (size_t P = Claim(); P < Total; P = Claim())
-        Work(P * Width, std::min(Count, (P + 1) * Width));
-    });
-  }
-
-  Summary &operator[](size_t I) { return Ranges[I / Width][I % Width]; }
-  const Summary &operator[](size_t I) const {
-    return Ranges[I / Width][I % Width];
-  }
-
-  void release(size_t Begin) { Ranges[Begin / Width].reset(); }
-
-private:
-  static constexpr size_t Width = fast::limits::kCallersPerPiece;
-  size_t Count;
-  std::vector<std::unique_ptr<Summary[]>> Ranges;
-};
+/// Both passes scan the same ranges of callers. Printing still revisits
+/// callers after their summaries have been released.
+template <class Fn> void eachCallerRange(size_t Count, Fn Work) {
+  constexpr size_t Width = fast::limits::kCallersPerPiece;
+  const size_t Ranges = Count / Width + (Count % Width != 0);
+  parallelForEach(Ranges, [&](auto Claim, size_t Total) {
+    for (size_t P = Claim(); P < Total; P = Claim())
+      Work(P * Width, std::min(Count, (P + 1) * Width));
+  });
+}
 
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
@@ -465,9 +444,9 @@ public:
   /// Release the much larger operation buffers before building the text.
   void finishWalk() { Function.Ops.clear(); }
   bool needsPartialListingNote() const {
-    return Body.UnverifiedReturn || !Function.Gaps.empty() ||
-           !Function.FloatingFailure.empty() || !Body.Unknowns.empty() ||
-           !Function.MissingStackInputs.empty();
+    return Body.UnverifiedReturn || Body.ConditionalStack ||
+           !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||
+           !Body.Unknowns.empty() || !Function.MissingStackInputs.empty();
   }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
@@ -478,7 +457,12 @@ private:
                 const Refused *Known,
                 const std::string *FloatingFailure = nullptr);
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
-                          const Refused *Known);
+                          const Refused *Known,
+                          const std::string *FloatingFailure = nullptr);
+  bool readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
+                              const Refused *Known,
+                              const std::string *FloatingFailure,
+                              bool CutShared);
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
@@ -551,39 +535,64 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   Explorer.setListing(true);
   if (readBody(Entry, Facts, Use, Known, &Why))
     return true;
+  // An opaque floating operand can expose a second, independent
+  // failure at a call. Keep both diagnostics when the prefix survives.
+  if (Function.UnprovedStackAt != InvalidVA &&
+      readIndependentArm(Entry, Facts, Known, &Why))
+    return true;
   Function.Refusal = std::move(Why);
   return false;
 }
 
 bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
-                                const Refused *Known) {
-  // Cut off foreign code or stop before a stack failure on a separate arm.
-  // Rebuild from the entry so unreachable instructions cannot become marks.
-  const bool Shared = Explorer.reachedSharedCode();
-  const va_t Before = Shared ? InvalidVA : Function.UnprovedStackAt;
-  const bool CallBoundary = !Shared && !FailedFloating;
-  bool BlockedCall = false;
-  if (!Shared) {
-    if (Before == InvalidVA || Image.Arch != Arch::X86 ||
-        Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
-      return false;
-    const Block &Start = Graph.Blocks[Graph.Entry];
-    const uint32_t Index = Function.indexOf(Before);
-    if (Index == UINT32_MAX || Before == Entry)
-      return false;
-    // A call boundary can retain a prepared register even in the
-    // entry block. Floating failures try the opaque bank separately.
-    BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
-    if (FailedFloating && Index >= Start.First &&
-        Index - Start.First < Start.Count)
-      return false;
-  }
+                                const Refused *Known,
+                                const std::string *FloatingFailure) {
+  if (!Explorer.reachedSharedCode())
+    return readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, false);
+
+  // Removing shared code can leave a local stack failure.
+  // Retry that boundary once, without reintroducing the shared paths.
+  // A floating failure still gets its full opaque listing first.
+  const bool TryFloating = FailedFloating && !FloatingFailure;
   auto Why = std::move(Function.Refusal);
-  Explorer.setListing(true, Shared, Before);
+  Explorer.setListing(true, true);
+  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) &&
+      (TryFloating || FailedFloating ||
+       !readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, true))) {
+    Function.Refusal = std::move(Why);
+    return false;
+  }
+  if (Explorer.reachedSharedCode())
+    Function.SharedFailure = std::move(Why);
+  return true;
+}
+
+bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
+                                    const Refused *Known,
+                                    const std::string *FloatingFailure,
+                                    bool CutShared) {
+  const va_t Before = Function.UnprovedStackAt;
+  if (Before == InvalidVA || Before == Entry || Image.Arch != Arch::X86 ||
+      Image.Format != BinaryFormat::COFF || Graph.Entry == NoBlock)
+    return false;
+  const Block &Start = Graph.Blocks[Graph.Entry];
+  const uint32_t Index = Function.indexOf(Before);
+  if (Index == UINT32_MAX)
+    return false;
+  // A call boundary can retain a prepared register in the entry block.
+  // Floating failures try the opaque bank separately.
+  const bool CallBoundary = !FailedFloating;
+  const bool BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
+  if (FailedFloating && Index >= Start.First &&
+      Index - Start.First < Start.Count)
+    return false;
+  auto Why = std::move(Function.Refusal);
+  Explorer.setListing(true, CutShared, Before);
   // A branch into the diagnostic or a bare prologue gives no useful
-  // listing. A prior call or external store survives a blocked call.
+  // listing. An external store survives even contradictory cleanup.
+  // In that case avoid retaining the very calls or pushes in dispute.
   const auto HasIndependentWork = [&] {
-    if (BlockedCall && Body.hasIndependentEffect(Values))
+    if (CallBoundary && Body.hasIndependentEffect(Values, BlockedCall))
       return true;
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
       if (S.Kind == StatementKind::Gap && S.Address == Before)
@@ -595,15 +604,12 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
              S.Kind == StatementKind::ComputedJump;
     });
   };
-  if (!readBody(Entry, Facts, Purpose::Listing, Known) ||
-      (!Shared && (!Function.Gaps.contains(Before) || !HasIndependentWork()))) {
+  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) ||
+      !Function.Gaps.contains(Before) || !HasIndependentWork()) {
     Function.Refusal = std::move(Why);
     return false;
   }
-  if (Shared)
-    Function.SharedFailure = std::move(Why);
-  else
-    Function.Gaps.find(Before)->second.Reason = std::move(Why);
+  Function.Gaps.find(Before)->second.Reason = std::move(Why);
   return true;
 }
 
@@ -1654,7 +1660,7 @@ void Worker::resultSources(Summary &Out) {
 /// Bound results in callee-first order. Each frame resumes at the callee it
 /// needs. A cycle has no independently established bound, even if one of
 /// its members also returns a constant on another path.
-void collectResultBounds(const SummaryTable &Summaries,
+void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
                          llvm::ArrayRef<va_t> Entries,
                          const llvm::DenseMap<va_t, size_t> &IndexOf,
                          llvm::DenseMap<va_t, uint64_t> &Bounds) {
@@ -3145,7 +3151,7 @@ llvm::Error run(const BinaryImage &Image,
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
-  SummaryTable Summaries(Count);
+  std::vector<Summary> Summaries(Count);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
@@ -3167,7 +3173,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<uint8_t> Revisit;
   const auto SelectCallers = [&](auto Changed) {
     Revisit.resize(Count);
-    Summaries.eachRange([&](size_t Begin, size_t End) {
+    eachCallerRange(Count, [&](size_t Begin, size_t End) {
       for (size_t I = Begin; I < End; ++I)
         Revisit[I] = Changed(I);
     });
@@ -3485,7 +3491,7 @@ llvm::Error run(const BinaryImage &Image,
     return Summaries[I].Read || Declared[I];
   };
   std::atomic<size_t> WithArguments{0};
-  Summaries.eachRange([&](size_t Begin, size_t End) {
+  eachCallerRange(Count, [&](size_t Begin, size_t End) {
     size_t Local = 0;
     for (size_t I = Begin; I < End; ++I) {
       SavesAll[I] = Summaries[I].Variadic;
@@ -4264,7 +4270,7 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].FailedReturn == ReturnStackFailure::Displaced)
         Facts.UnbalancedStack.insert(Entries[I]);
-  Summaries.eachRange([&](size_t Begin, size_t End) {
+  eachCallerRange(Count, [&](size_t Begin, size_t End) {
     for (size_t I = Begin; I < End; ++I) {
       Summary &S = Summaries[I];
       const bool CanRefine =
@@ -4284,8 +4290,8 @@ llvm::Error run(const BinaryImage &Image,
                   CheckVoid,
                   CheckResults};
     }
-    Summaries.release(Begin);
   });
+  std::vector<Summary>().swap(Summaries);
   std::vector<size_t>().swap(SameName);
   std::vector<uint64_t>().swap(Writes);
   std::vector<uint8_t>().swap(Declared);

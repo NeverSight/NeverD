@@ -6,7 +6,7 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core Network Test)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 enable_testing()
 add_executable(neverd-mcp-qt-tests test_mcp.cpp ../McpConnectionManager.cpp ../GuiSessionBroker.cpp)
-target_include_directories(neverd-mcp-qt-tests PRIVATE ..)
+target_include_directories(neverd-mcp-qt-tests PRIVATE .. ../../../../include)
 target_compile_definitions(neverd-mcp-qt-tests PRIVATE
   TEST_PYTHON="${Python3_EXECUTABLE}" TEST_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/fake_mcp.py")
 target_link_libraries(neverd-mcp-qt-tests PRIVATE Qt6::Core Qt6::Network Qt6::Test)

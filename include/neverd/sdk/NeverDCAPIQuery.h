@@ -246,7 +246,11 @@ NEVERD_API const char *neverd_relocs_json(neverd_session_t Sess);
 /// "c++-itanium", "c++-msvc", "rust", "go", "objective-c", "swift", "delphi",
 /// "ada", "d" or "unknown", with the Go release when the image names one;
 /// "pseudocode" lists "c", plus "cpp", "rust" or "go" for an image with
-/// that language's code.
+/// that language's code. For PE images with a known subsystem, "pe" gives
+/// "subsystem", "subsystem_source" and an optional "subsystem_name". When
+/// present, "tls_callback_table" describes the original image's table address
+/// and the accepted callback slot and entry pairs. "complete" requires a
+/// terminating zero and a valid entry in every preceding slot.
 NEVERD_API const char *neverd_headers_json(neverd_session_t Sess);
 NEVERD_API const char *neverd_entrypoints_json(neverd_session_t Sess);
 /// An overview of the loaded image: "file" (path, name, format, arch, bits,

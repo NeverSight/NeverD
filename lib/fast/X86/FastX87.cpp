@@ -34,6 +34,7 @@
 #include "../FastOperation.h"
 #include "../FastRegisters.h"
 #include "../FastSummary.h"
+#include "FastX86Gaps.h"
 
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -218,7 +219,8 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
                                    const BinaryImage &Image,
                                    const RegisterModel &Registers,
                                    const CallFacts &Facts) {
-  bool HasIntegerWork = false, HasCall = false, HasFloatingStore = false;
+  bool HasIntegerWork = false, HasCall = false, ReadsFloating = false;
+  bool HasFloatingStore = false, PushesFloating = false;
   for (ExploredInstruction &Insn : Function.Instructions) {
     HasCall |= Insn.Calls;
     // A conditional external arm has no argument snapshot. Other
@@ -258,13 +260,10 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
       return false;
     auto &Gap = Function.Gaps[Insn.Address];
     Gap.OpaqueFloating = true;
-    Gap.Reason = "__asm__(\".byte ";
-    for (unsigned I = 0; I < Insn.Size; ++I) {
-      if (I)
-        Gap.Reason += ", ";
-      Gap.Reason += hex((*Bytes)[I]);
-    }
-    Gap.Reason += "\");";
+    Gap.Reason = x86AssemblyBytes(*Bytes);
+    const StackUse Use = stackUse(Function, Insn);
+    ReadsFloating |= Use.Deepest >= 0;
+    PushesFloating |= Use.Pops < 0;
     for (const WalkOp &Op : Ops) {
       HasFloatingStore |= Op.Opcode == NdOp::STORE;
       const NdVar &Out = Op.Output;
@@ -287,9 +286,11 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
     Insn.Intrinsic = false;
     Insn.Count = 0;
   }
-  // A call followed by an opaque floating store still has two visible
-  // effects. A transfer on its own has no independently readable body.
-  return HasIntegerWork || (HasCall && HasFloatingStore);
+  // A store or a local computation is worth showing even without integer
+  // work. Neither a lone read nor a push followed only by a transfer
+  // establishes an incoming or outgoing floating argument.
+  return HasIntegerWork || HasFloatingStore ||
+         ((HasCall || PushesFloating) && ReadsFloating);
 }
 
 std::string neverd::fast::x87StackName(unsigned Slot) {

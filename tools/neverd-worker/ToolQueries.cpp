@@ -1,0 +1,78 @@
+//===- ToolQueries.cpp - Native binary tool commands ----------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Dispatch binary tool queries over the worker protocol.
+///
+//===----------------------------------------------------------------------===//
+
+#include "ToolQueries.h"
+
+#include "Engine.h"
+#include "Protocol.h"
+
+#include <filesystem>
+
+namespace neverd::worker {
+bool ToolQueries::handles(std::string_view Operation) {
+  return Operation == "analysis_tools_open" ||
+         Operation == "analysis_tool_call" ||
+         Operation == "analysis_tool_resource";
+}
+
+Json ToolQueries::execute(Engine &Session, std::string_view Operation,
+                          const Json &Arguments) {
+  if (Operation == "analysis_tools_open") {
+    if (Queries)
+      throw Error("session_already_open",
+                  "A binary tool session is already open");
+    const auto Path = stringField(Arguments, "path");
+    const auto Attachment = stringField(Arguments, "attachment");
+    const auto Hash = stringField(Arguments, "sha256");
+    if (Path.empty() || Hash.empty())
+      throw Error("invalid_request", "A binary path and identity are required");
+
+    Json Metadata;
+    std::unique_ptr<binary_tools::Backend> Next;
+    if (Attachment.empty()) {
+      Metadata = Session.execute(
+          "open", {{"path", Path}, {"read_only", true}, {"warm", true}});
+      Next = std::make_unique<binary_tools::EngineBackend>(Session);
+    } else {
+      auto Attached =
+          std::make_unique<binary_tools::AttachBackend>(std::filesystem::path(
+              std::u8string(Attachment.begin(), Attachment.end())));
+      auto Response = Attached->query("metadata", Json::object(), std::nullopt);
+      if (Response.value("status", "") != "ok")
+        throw Error("workbench_unavailable",
+                    "Could not read attached image metadata");
+      Metadata = std::move(Response.at("payload"));
+      Next = std::move(Attached);
+    }
+    if (Metadata.value("sha256", "") != Hash)
+      throw Error("stale_project", "ND opened a different binary identity");
+    if (!Next->attached())
+      ProjectId = Session.projectId();
+    Backend = std::move(Next);
+    Queries = std::make_unique<binary_tools::Queries>(*Backend);
+    return Queries->listTools();
+  }
+  if (!Queries)
+    throw Error("no_session", "Open a binary tool session first");
+  if (!Backend->attached() && ProjectId != Session.projectId())
+    throw Error("stale_project", "The binary tool session's project changed");
+  try {
+    if (Operation == "analysis_tool_call")
+      return Queries->invoke(binary_tools::member(Arguments, "name"),
+                             Arguments.value("arguments", Json::object()));
+    return Queries->readResource(binary_tools::member(Arguments, "uri"));
+  } catch (const binary_tools::QueryError &Failure) {
+    throw Error(Failure.Code == -32602 ? "invalid_request"
+                                       : "query_unavailable",
+                Failure.Message);
+  }
+}
+} // namespace neverd::worker

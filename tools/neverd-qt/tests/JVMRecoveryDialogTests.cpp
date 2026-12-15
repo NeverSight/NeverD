@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -95,6 +96,12 @@ private slots:
     QVERIFY(Input && Release && Classes && Methods && Results && Run &&
             Inspect && Source && Bytecode && IR && Evidence && Mappings &&
             Tabs && Copy);
+    QVERIFY(!Classes->isVisible() && !Methods->isVisible());
+    QVERIFY(!Dialog.exportView(Temp.filePath("empty.json"), true));
+    auto *Save = Dialog.findChild<QPushButton *>("jvmExportView");
+    auto *Full = Dialog.findChild<QPushButton *>("jvmExportReport");
+    QVERIFY(Save && Full);
+    QVERIFY(!Copy->isVisible() && !Save->isVisible() && !Full->isVisible());
     Input->setText(Path);
     Release->setCurrentIndex(Release->findData(17));
     QTRY_VERIFY_WITH_TIMEOUT(Inspect->isEnabled(), 15000);
@@ -102,6 +109,13 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(Inspect->isEnabled(), 15000);
     QCOMPARE(Tabs->currentWidget(), Evidence);
     QVERIFY(Evidence->toPlainText().contains(JarName));
+    // An inventory has a view and a report even without a method.
+    for (auto *Button : {Copy, Save, Full}) {
+      QVERIFY(Button->isVisible() && Button->isEnabled());
+      QVERIFY(Button->isFlat() && !Button->icon().isNull());
+      QVERIFY(!Button->autoDefault() && !Button->isDefault());
+    }
+    QCOMPARE(Results->isVisible(), Results->count() > 0);
     QCOMPARE(Evidence->document()->defaultFont().styleStrategy(),
              Evidence->font().styleStrategy());
     auto Inventory = cli(Path, {"--inventory"});
@@ -117,6 +131,7 @@ private slots:
         Attached = C["id"].toInt();
     }
     QVERIFY(Variant >= 0 && Attached >= 0);
+    QVERIFY(Classes->isVisible() && Methods->isVisible());
     QVERIFY(Classes->findData(Variant) > 0);
     Classes->setCurrentIndex(Classes->findData(Variant));
     const QString Key = "arithmetic(II)I";
@@ -126,6 +141,7 @@ private slots:
     Run->click();
     QVERIFY(!Run->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(Run->isEnabled(), 15000);
+    QVERIFY(Results->isVisible());
     auto Expected = cli(
         Path, {"--component=" + QString::number(Variant), "--method=" + Key});
     QVERIFY(!Expected.isEmpty());
@@ -229,7 +245,9 @@ private slots:
     QCOMPARE(readFile(View), F["source"].toString().toUtf8());
     Tabs->setCurrentWidget(Bytecode);
     QVERIFY(Bytecode->document()->isEmpty());
-    QVERIFY(!Copy->isEnabled());
+    QVERIFY(!Copy->isEnabled() && !Save->isEnabled());
+    QVERIFY(Copy->isVisible() && Save->isVisible());
+    QVERIFY(Full->isVisible() && Full->isEnabled());
     Tabs->setCurrentWidget(IR);
     QVERIFY(IR->document()->isEmpty());
     Inspect->click();
@@ -239,6 +257,10 @@ private slots:
              Evidence->font().styleStrategy());
     Copy->click();
     QVERIFY(QApplication::clipboard()->text().contains(JarName));
+    Input->clear();
+    QVERIFY(!Full->isVisible() && !Copy->isVisible() && !Save->isVisible());
+    QVERIFY(!Classes->isVisible() && !Methods->isVisible());
+    QVERIFY(!Dialog.exportView(Temp.filePath("cleared.json"), true));
   }
   void sourceShapingFollowsSelectedText() {
     QTemporaryDir Temp;
@@ -277,12 +299,17 @@ private slots:
   void tabPaneTracksSizeChanges() {
     neverd::gui::JVMRecoveryDialog Dialog(TEST_JVM_WORKER);
     Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
     auto *Tabs = Dialog.findChild<QTabWidget *>();
     auto *Split = Dialog.findChild<QSplitter *>();
     auto *Source = Dialog.findChild<QPlainTextEdit *>("jvmSource");
     auto *IR = Dialog.findChild<QPlainTextEdit *>("jvmIR");
     QVERIFY(Tabs && Split && Source && IR);
+    // Give both editors their native metrics before measuring the same
+    // tab transition with a child minimum applied and then removed.
+    Tabs->setCurrentWidget(IR);
     Tabs->setCurrentWidget(Source);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
     const QSize Minimum = Dialog.minimumSizeHint();
     const int Width = Minimum.width() + Tabs->width();
     Source->setMinimumWidth(Width);

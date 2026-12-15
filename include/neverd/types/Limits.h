@@ -74,6 +74,11 @@ inline constexpr int kMaxFuzzyPatternBytes = 64;
 // lib/types/TypeFit.cpp
 inline constexpr int kMaxFuzzyCandidateBytes = 1024;
 
+// lib/types/MicrosoftDecoration.cpp
+/// Types nested in one another that a decorated name's function type is read
+/// through: pointers to pointers, and function pointers' parameters.
+inline constexpr unsigned kMicrosoftDecorationMaxDepth = 16;
+
 } // namespace neverd::limits::types
 
 #endif // NEVERD_TYPES_LIMITS_H

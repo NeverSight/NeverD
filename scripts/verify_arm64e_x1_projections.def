@@ -22,7 +22,7 @@
     "target": "NeverDArm64eAnalysisTests",
     "bin_dir": "bin",
     "dependencies": ["git", "submodule", "update", "--init", "--depth", "1", "--", "third_party/capstone", "third_party/unicorn", "signatures"],
-    "configure": ["cmake", "-S", ".", "-B", "{build}", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", "-DNEVERD_BUILD_GUI=OFF", "-DNEVERD_BUILD_AGENT=OFF", "-DNEVERD_BUILD_WORKER=OFF", "-DNEVERD_ENABLE_WEB_ANALYSIS=OFF", "-DNEVERD_LLVM_PREBUILT=ON", "-DNEVERD_LLVM_PREBUILT_TAG={tag}", "-DNEVERD_LLVM_PREBUILT_SHA256={sha256}"],
+    "configure": ["cmake", "-S", ".", "-B", "{build}", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", "-DNEVERD_BUILD_GUI=OFF", "-DNEVERD_BUILD_HARNESS=OFF", "-DNEVERD_BUILD_WORKER=OFF", "-DNEVERD_ENABLE_WEB_ANALYSIS=OFF", "-DNEVERD_LLVM_PREBUILT=ON", "-DNEVERD_LLVM_PREBUILT_TAG={tag}", "-DNEVERD_LLVM_PREBUILT_SHA256={sha256}"],
     "compile": ["scripts/build.py", "{build}", "--target", "{target}", "--parallel", "3"]
   },
   "source_name": "projection.c",

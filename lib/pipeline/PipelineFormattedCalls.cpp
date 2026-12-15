@@ -24,6 +24,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -105,58 +106,19 @@ TypeRef fixedType(std::string_view Type) {
 struct PrintfCallee {
   const libc::LibCPrintfFormat *Routine = nullptr;
   unsigned FormatFamily = 0;
-  bool KernelLog = false;
+  const X86LinuxPatchSites::Logger *KernelLog = nullptr;
 };
 
 std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
-  if (Img.X86LinuxSites && Img.Arch == Arch::X64) {
-    const auto &Loggers = Img.X86LinuxSites->Loggers;
-    if (auto It = Loggers.find(Target);
-        It != Loggers.end() && !Img.functionHasBytePatch(Target)) {
-      static constexpr libc::LibCPrintfFormat Printk{
-          "_printk", "int", {"const char *"}, 1};
-      static constexpr libc::LibCPrintfFormat Warn{
-          "__warn_printk", "void", {"const char *"}, 1};
-      static constexpr libc::LibCPrintfFormat Buffer{
-          "sysfs_emit", "int", {"void *", "const char *"}, 2};
-      static constexpr libc::LibCPrintfFormat Context{
-          "seq_printf", "void", {"void *", "const char *"}, 2};
-      static constexpr libc::LibCPrintfFormat Dynamic{
-          "__dynamic_dev_dbg", "void", {"void *", "void *", "const char *"}, 3};
-      static constexpr libc::LibCPrintfFormat Bounded{
-          "snprintf", "int", {"void *", "size_t", "const char *"}, 3};
-      static constexpr libc::LibCPrintfFormat Allocate{
-          "kasprintf", "char *", {"unsigned int", "const char *"}, 2};
-      static constexpr libc::LibCPrintfFormat Managed{
-          "devm_kasprintf",
-          "char *",
-          {"void *", "unsigned int", "const char *"},
-          3};
-      static constexpr libc::LibCPrintfFormat Kobject{
-          "kobject_init_and_add",
-          "int",
-          {"void *", "void *", "void *", "const char *"},
-          4};
-      const auto &Logger = It->second;
-      using Prefix = X86LinuxPatchSites::Logger::Prefix;
-      const libc::LibCPrintfFormat *Routine;
-      if (Logger.Form == Prefix::Allocating)
-        Routine = Logger.FixedCount == 2 ? &Allocate : &Managed;
-      else if (Logger.Form == Prefix::Bounded)
-        Routine = &Bounded;
-      else if (Logger.FixedCount == 1)
-        Routine = Logger.ReturnsValue ? &Printk : &Warn;
-      else if (Logger.FixedCount == 2)
-        Routine = Logger.ReturnsValue ? &Buffer : &Context;
-      else
-        Routine = Logger.FixedCount == 3 ? &Dynamic : &Kobject;
-      const auto Family = formatRegister(
-          Img.Arch, getTargetRegInfo(Img.Arch).integerParamRegs(
-                        Img.abiFormat())[Routine->ParamCount - 1]);
-      if (Family)
-        return PrintfCallee{Routine, *Family, true};
+  if (Img.Arch == Arch::X64)
+    if (const auto *Logger = x86LinuxLogger(&Img, Target)) {
+      const auto Registers =
+          getTargetRegInfo(Img.Arch).integerParamRegs(Img.abiFormat());
+      if (const auto Family =
+              formatRegister(Img.Arch, Registers[Logger->FixedCount - 1]))
+        return PrintfCallee{nullptr, *Family, Logger};
+      return std::nullopt;
     }
-  }
   const std::string Name = importCalleeName(Img, Target);
   const libc::LibCPrintfFormat *Routine =
       Name.empty() ? nullptr
@@ -175,20 +137,26 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
   return PrintfCallee{Routine, *Family};
 }
 
-/// The arguments of a call to \p Routine with the format at \p Format, given
+/// The arguments of a call to \p Callee with the format at \p Format, given
 /// the count of vector arguments AL holds, if known.
-std::optional<FormattedCall>
-formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
-              uint64_t Format, std::optional<uint8_t> VectorCount,
-              bool KernelLog) {
+std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
+                                           const PrintfCallee &Callee,
+                                           uint64_t Format,
+                                           std::optional<uint8_t> VectorCount) {
+  const auto *KernelLog = Callee.KernelLog;
+  const unsigned Fixed =
+      KernelLog ? KernelLog->FixedCount : Callee.Routine->ParamCount;
   SourceFunctionTypeHint Signature;
   Signature.Origin = SourceFunctionTypeHint::OriginKind::NativeAnalysis;
   Signature.Architecture = Img.Arch;
-  Signature.ReturnType = fixedType(Routine.Return);
+  Signature.ReturnType = KernelLog ? x86LinuxLoggerResult(*KernelLog)
+                                   : fixedType(Callee.Routine->Return);
   if (!Signature.ReturnType)
     return std::nullopt;
-  for (unsigned I = 0; I < Routine.ParamCount; ++I) {
-    TypeRef Type = fixedType(Routine.Params[I]);
+  for (unsigned I = 0; I < Fixed; ++I) {
+    TypeRef Type =
+        KernelLog ? x86LinuxLoggerParameter(*KernelLog, I, Img.getPointerSize())
+                  : fixedType(Callee.Routine->Params[I]);
     if (!Type || Type->Kind == NdTypeKind::Void)
       return std::nullopt;
     Signature.Parameters.push_back({"", std::move(Type)});
@@ -209,8 +177,7 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
     Signature.Parameters.push_back({"", Type});
   if (Img.Arch == Arch::X64) {
     std::string Diagnostic;
-    if (!assignSysVX64VariadicSourceABI(Signature, Routine.ParamCount,
-                                        Diagnostic))
+    if (!assignSysVX64VariadicSourceABI(Signature, Fixed, Diagnostic))
       return std::nullopt;
   } else {
     // AAPCS64's promoted scalar variadic values use the same independent
@@ -237,13 +204,18 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
     const SourceABIValueLocation &Location = Parameter.Location;
     const bool Floating =
         Location.Kind == SourceABICarrierKind::FloatingRegister;
-    // An argument the registers do not hold is on the stack, which this
-    // binding does not read: such a call keeps the ordinary argument scan.
-    if (!Floating && Location.Kind != SourceABICarrierKind::IntegerRegister)
+    // The amd64 kernel uses integer words only. Once the register bank
+    // fills, the same placement supplies the exact stack offsets. Other
+    // stack conventions still use the ordinary argument scan.
+    const bool Stack =
+        KernelLog && Location.Kind == SourceABICarrierKind::Stack;
+    if (!Stack && !Floating &&
+        Location.Kind != SourceABICarrierKind::IntegerRegister)
       return std::nullopt;
     Result.Arguments.push_back(
         {Location.RegisterOffset, Location.ValueBytes, Floating,
-         Parameter.Type && Parameter.Type->Kind == NdTypeKind::Ptr});
+         Parameter.Type && Parameter.Type->Kind == NdTypeKind::Ptr,
+         Stack ? static_cast<uint32_t>(Location.EntryStackOffset) : 0u});
     Vectors += Floating;
   }
   // The caller counts the vector arguments in AL; a format that disagrees
@@ -255,7 +227,7 @@ formattedCall(const BinaryImage &Img, const libc::LibCPrintfFormat &Routine,
   return Result;
 }
 
-/// Whether \p A and \p B pass their arguments in the same registers, each
+/// Whether \p A and \p B pass their arguments in the same locations, each
 /// of the same width and class.
 bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
   return A.Arguments.size() == B.Arguments.size() &&
@@ -263,7 +235,8 @@ bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
                     [](const FormattedCallArgument &X,
                        const FormattedCallArgument &Y) {
                       return X.Register == Y.Register && X.Bytes == Y.Bytes &&
-                             X.Floating == Y.Floating;
+                             X.Floating == Y.Floating &&
+                             X.EntryStackOffset == Y.EntryStackOffset;
                     });
 }
 
@@ -445,15 +418,15 @@ void collectFormattedCalls(const BinaryImage &Img,
   if (!Convention || !Convention->FormattedCallArguments || Blocks.empty())
     return;
   // A call that paths setting different formats share passes the one its
-  // path set: each must name the arguments in the same registers, and an
+  // path set: each must name the arguments in the same locations, and an
   // argument carries an address only where every format says so.
   const auto Bind = [&](const LowOp &Call, const PrintfCallee &Callee,
                         const std::set<uint64_t> &Formats,
                         std::optional<uint8_t> VectorCount) {
     std::optional<FormattedCall> Bound;
     for (const uint64_t Format : Formats) {
-      std::optional<FormattedCall> Each = formattedCall(
-          Img, *Callee.Routine, Format, VectorCount, Callee.KernelLog);
+      std::optional<FormattedCall> Each =
+          formattedCall(Img, Callee, Format, VectorCount);
       if (!Each || (Bound && !sameCarriers(*Bound, *Each)))
         return;
       if (!Bound) {

@@ -14,6 +14,7 @@
 
 #include "../CDeferredValue.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFSEHTransfer.h"
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
@@ -1717,7 +1718,8 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     // A first block that only jumps prints nothing; the clause prints its
     // jump.
     if (const auto Jump = EHRangeHandlerJumps.find(Clause.Body.front());
-        Jump != EHRangeHandlerJumps.end())
+        Jump != EHRangeHandlerJumps.end() &&
+        isPrintPassthrough(Clause.Body.front()))
       writeGoto(Jump->first, Jump->first->getTerminator()->getSuccessor(0),
                 Indent + 1, Jump->second);
     for (const llvm::BasicBlock *BB : Clause.Body)
@@ -4362,8 +4364,12 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   if (Msvc)
     return std::max(Declared, static_cast<unsigned>(msvcPrintedArgLimit(
                                   *Msvc, Have, UnknownAt, KeepExtra)));
-  // The arity tables know symbols; a C++ callee's C name is its stem.
+  // A distinct image routine already has its own declaration. Its
+  // undecorated link name cannot give it the host library's arity.
   const auto *Callee = Call.getCalledFunction();
+  if (Callee && HeaderRoutineCopies.count(Callee))
+    return Have;
+  // The arity tables know symbols; a C++ callee's C name is its stem.
   const unsigned WordBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
   auto Arity = libc::libcArityForSymbol(Callee ? Callee->getName() : CalleeName,
                                         libcVariant(), WordBytes);
@@ -6260,6 +6266,10 @@ LLVMCWriter::straightAssignArmJoin(const llvm::BasicBlock *Arm) const {
 bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
                                  const llvm::BasicBlock *Join) {
   if (!From || !Join || !From->getParent())
+    return false;
+  // A handler printed before the normal continuation may have been
+  // adjacent to its destination only in the original block order.
+  if (!EHRangeHandlerJumps.empty() && EHRangeHandlerJumps.count(From))
     return false;
   // A bridge that only branches is not printed, so the else target after
   // that bridge is still the next statement.
@@ -12072,6 +12082,27 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           RangeExitGotos.try_emplace(End, Target);
       }
 
+      // The catch body moves before Next. Even a nonempty handler whose
+      // branch fell through in LLVM order must skip the normal edge's
+      // copies when its actual continuation is farther on.
+      for (const llvm::BasicBlock *Handler : Clause.Body) {
+        const auto *Br =
+            llvm::dyn_cast<llvm::UncondBrInst>(Handler->getTerminator());
+        if (!Br || !Printed(*Handler) || isPrintPassthrough(Handler) ||
+            !PathCopies(Handler, Br->getSuccessor(0)))
+          continue;
+        const llvm::BasicBlock *Resume = printBranchTarget(Br->getSuccessor(0));
+        if (!Resume || Resume == Next ||
+            llvm::is_contained(Clause.Body, Resume) ||
+            !joinPrintsNext(Handler, Resume))
+          continue;
+        if (!Reaches(After, Resume))
+          throw std::runtime_error(
+              "LLVMC SEH range handler has no C jump to its continuation");
+        ReferencedBlocks.insert(Resume);
+        EHRangeHandlerJumps.emplace(Handler, true);
+      }
+
       // The clause's first block has no jump that leads to it; the clause
       // leaves the statement for the block printed after it. One that only
       // jumps prints nothing, so the clause prints its jump: the edge's
@@ -12579,6 +12610,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // `__finally` around the clause.
     using ExitJumpFn = llvm::function_ref<std::pair<std::string, bool>(
         const llvm::BasicBlock *)>;
+    auto ResumeTarget =
+        [&](const SEHBlockClause &Clause) -> const llvm::BasicBlock * {
+      if (Clause.ResumeTo)
+        return Clause.ResumeTo;
+      if (Clause.Exits.size() == 1)
+        return Clause.Exits.front();
+      return nullptr;
+    };
     auto WriteClause = [&](const llvm::BasicBlock *Entry, int Level,
                            const llvm::BasicBlock *Landing, bool Leaves,
                            ExitJumpFn ExitJump) {
@@ -12623,7 +12662,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
               OS << NormalExit << " = 1;\n";
             }
             emitIndent(Depth);
-            OS << "goto " << Target << ";\n";
+            if (To == ResumeTarget(Clause))
+              c_stub::resumeSEHParent(OS.stream(), Opts.TheArch, Target, Depth);
+            else
+              OS << "goto " << Target << ";\n";
           };
           for (const auto *Body : Clause.CleanupBody) {
             llvm::SaveAndRestore<const llvm::Instruction *> AtEnd(
@@ -12717,8 +12759,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         // `goto` out of a `__finally` does.
         if (Clause.ResumeTo) {
           emitIndent(Indent + 2);
-          OS << "goto " << blockLabel(Clause.ResumeTo) << "; "
-             << LLVMCHandlerResumeNote << "\n";
+          c_stub::resumeSEHParent(OS.stream(), Opts.TheArch,
+                                  blockLabel(Clause.ResumeTo), Indent + 2,
+                                  LLVMCHandlerResumeNote);
         }
         emitIndent(Indent + 1);
         OS << "}\n";
@@ -12741,6 +12784,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       }
       emitIndent(Indent);
       OS << "}\n";
+      if (ResumeTarget(Clause))
+        c_stub::endSEHTransfer(OS.stream(), Indent);
     };
     for (auto &BB : Fn) {
       const auto Scope = BlockScopes->Protected.find(&BB);
@@ -13017,7 +13062,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         OS << NormalExit << " = 0;\n";
       }
       for (size_t Level = Open; Level < Chain.size(); ++Level) {
-        emitIndent(1 + static_cast<int>(Level));
+        const int Depth = 1 + static_cast<int>(Level);
+        const auto &Clause = BlockScopes->Clauses.at(Chain[Level]);
+        if (const auto *Resume = ResumeTarget(Clause))
+          c_stub::beginSEHTransfer(
+              OS.stream(), Opts.TheArch,
+              blockLabel(Clause.ResumeTo ? Resume : LandsAt(Resume)), Depth);
+        emitIndent(Depth);
         OS << "__try {\n";
       }
       std::string Text = Block.Body;

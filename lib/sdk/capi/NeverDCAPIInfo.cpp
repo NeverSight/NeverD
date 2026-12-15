@@ -21,6 +21,7 @@
 #include "neverd/backend/c/dialect/SourceDialect.h"
 #include "neverd/evm/bytecode/EVMBytecode.h"
 #include "neverd/loader/COFF/COFFException.h"
+#include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ExceptionCommon.h"
 #include "neverd/loader/ExceptionEncoding.h"
@@ -906,6 +907,25 @@ const char *neverd_headers_json(neverd_session_t Sess) {
   Root["arch"] = getArchName(S->Img.Arch);
   Root["instruction_mode"] = getInstructionModeName(S->Img.Mode);
   Root["format"] = S->Img.getFormatName();
+  if (const auto Subsystem = S->Img.DynInfo.PESubsystem) {
+    llvm::json::Object PE{{"subsystem", *Subsystem},
+                          {"subsystem_source", "pe_optional_header"}};
+    if (*Subsystem == llvm::COFF::IMAGE_SUBSYSTEM_WINDOWS_CUI)
+      PE["subsystem_name"] = "windows_console";
+    else if (*Subsystem == llvm::COFF::IMAGE_SUBSYSTEM_WINDOWS_GUI)
+      PE["subsystem_name"] = "windows_gui";
+    if (auto Table = coff_loader::readPETLSCallbackTable(S->Img)) {
+      llvm::json::Array Entries;
+      for (const auto &[Slot, Entry] : Table->Entries)
+        Entries.emplace_back(
+            llvm::json::Object{{"entry", vaHex(Entry)}, {"slot", vaHex(Slot)}});
+      PE["tls_callback_table"] =
+          llvm::json::Object{{"address", vaHex(Table->Address)},
+                             {"complete", Table->Complete},
+                             {"callbacks", std::move(Entries)}};
+    }
+    Root["pe"] = std::move(PE);
+  }
   const ImageProfile Profile = identifyImageProfile(S->Img);
   llvm::json::Object Target;
   Target["system"] = imageSystemName(Profile.System);

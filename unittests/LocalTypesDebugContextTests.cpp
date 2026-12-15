@@ -9,6 +9,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
@@ -265,6 +266,62 @@ TEST(LocalTypesDebugContext,
                                      {}, {}, Declaration);
     EXPECT_TRUE(Data.boundFunctionEntries().empty());
   }
+}
+
+TEST(LocalTypesDebugContext,
+     CallBindingReadsNoDecoratedNameWhateverWasWritten) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+  NamesOnlyDebugContext Names;
+  sdk::LocalTypesDebugContext Context(Names, Library);
+  // int clampi(int, int, int) declares its routine; binding a call reads no
+  // such name, before the declaration is written and after.
+  const char *Name = "?clampi@@YAHHHH@Z";
+  EXPECT_FALSE(Context.resolvePrototypeABI(Name));
+  const auto Written = Context.resolvePrototype(Name);
+  ASSERT_TRUE(Written);
+  EXPECT_EQ(Written->PrototypeLibrary, DecoratedNamePrototypeLibrary);
+  EXPECT_FALSE(Context.resolvePrototypeABI(Name));
+}
+
+TEST(LocalTypesDebugContext, ADecoratedNameStatesThePrototypeNoLibraryHolds) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+  ASSERT_TRUE(
+      types::parseCTypes("struct Item { int a; long long b; };", *Library)
+          .ok());
+  NamesOnlyDebugContext Names;
+  sdk::LocalTypesDebugContext Context(Names, Library);
+  // long Process::AddItem(Item *, unsigned long long), as clang names it.
+  const auto Member =
+      Context.resolvePrototype("?AddItem@Process@@QEAAJPEAUItem@@_K@Z");
+  ASSERT_TRUE(Member);
+  EXPECT_EQ(Member->PrototypeLibrary, DecoratedNamePrototypeLibrary);
+  EXPECT_FALSE(Member->PrototypeFromHeader);
+  EXPECT_FALSE(Member->PrototypeFromCLibrary);
+  EXPECT_EQ(Member->CallConv, DebugCallConv::Cdecl);
+  ASSERT_TRUE(Member->ReturnType);
+  EXPECT_EQ(Member->ReturnType->Size, 4u);
+  EXPECT_TRUE(Member->ReturnType->IsSigned);
+  ASSERT_EQ(Member->Params.size(), 3u);
+  EXPECT_EQ(Member->Params[0].first, "this");
+  EXPECT_EQ(Member->Params[0].second->Kind, NdTypeKind::Ptr);
+  ASSERT_EQ(Member->Params[1].second->Kind, NdTypeKind::Ptr);
+  ASSERT_TRUE(Member->Params[1].second->Pointee);
+  EXPECT_EQ(Member->Params[1].second->Pointee->Kind, NdTypeKind::Struct);
+  EXPECT_EQ(Member->Params[2].second->Size, 8u);
+  EXPECT_FALSE(Member->Params[2].second->IsSigned);
+  // Item byValue(Item) passes a record the library lays out.
+  const auto Record = Context.resolvePrototype("?byValue@@YA?AUItem@@U1@@Z");
+  ASSERT_TRUE(Record);
+  ASSERT_EQ(Record->Params.size(), 1u);
+  EXPECT_EQ(Record->Params[0].second->Kind, NdTypeKind::Struct);
+  EXPECT_EQ(Record->Params[0].second->Size, 16u);
+  // void take(Other) passes a record no library holds: no signature.
+  EXPECT_FALSE(Context.resolvePrototype("?take@@YAXUOther@@@Z"));
+  // A constructor's name and a C name state none.
+  EXPECT_FALSE(Context.resolvePrototype("??0Process@@QEAA@H@Z"));
+  EXPECT_FALSE(Context.resolvePrototype("AddItem"));
 }
 
 TEST(LocalTypesDebugContext, ComplexPrototypesKeepTheirCallingClass) {

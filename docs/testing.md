@@ -7520,15 +7520,73 @@ must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
 The shared frame tests separately exercise native edge gestures.
-`darkFieldsDistinguishTypingFromChoosing` samples rendered fields, including
-editable and noneditable combos, and checks that focus changes the edge,
-not the fill. `secondaryButtonsRestOnTheWindow` checks unfilled buttons and
-neutral feedback. `inspectorCopyCommandsLeaveTheAccentToClose` checks the
+`fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
+and both kinds of combo across all four palettes. It checks that hover and
+focus change the edge, not the fill. Ordinary themes distinguish typing from
+choosing by depth; high contrast keeps the canvas and checks the outlines.
+`secondaryButtonsRestOnTheWindow` checks unfilled buttons and neutral feedback. `inspectorCopyCommandsLeaveTheAccentToClose` checks the
 two flat commands beside Close. In `NeverDGuiComparison`,
 `browseStaysInsideThePathAndKeyboardReachable` checks text clearance in
 both layout directions and Return on each file chooser button.
-`primaryActionGivesPressFeedbackWithoutLosingContrast` checks the pressed
-face and the enabled label contrast across the three primary states.
+`artifactPathKeepsItsOwnPicker` checks Tab, Return and keypad Enter on
+the same control in Lua, Python and JVM windows, including a disabled
+path and no empty result selector. The three recovery suites cover the
+populated selectors. `NeverDGuiPlugins` exercises the icon field in a table
+cell and `NeverDGuiAnalysisSections` the section file field beside OK.
+The IR reference, x87 and Unwind information tests check that Copy,
+Reload and Refresh stay secondary to Close. The model dialog checks Tab
+from each path to its own file picker. Check on Cocoa too: an offscreen
+pass does not establish native tab order.
+
+For the Python and Lua footer, `artifactPathKeepsItsOwnPicker` checks
+that no export commands appear before a result. The Lua dialog test
+`commandsWrapByScope` clears and restores the selection, wraps a long
+report label and widens the window in both layout directions. The Python
+dialog tests check the secondary buttons, native component and path reset.
+`NeverDGuiUnits` checks the trailing edge with one row and with several,
+and a zero minimum when all the commands are hidden.
+When reviewing themes, switch between text, metadata and byte-only rows
+without reloading. Verify Copy and Export source separately; Export report
+must remain available.
+
+In the JVM dialog, `physicalSelectionAndViews` checks that no report
+can be saved before a result or after clearing the path. It checks an
+inventory, then an empty tab with a report still available. In the model
+dialog, `noReportLeavesOnlyClose` and `evidenceMatchesCLI` check the
+initial, single-page and cleared states. They also send Return to Close
+and keypad Enter to Export and verify that neither starts a job. The
+x87 test `reloadKeepsItsWidthAcrossThemes` measures Reload before and
+after theme changes in one open window. The workbench test
+`modelScanSeparatesPageActionsFromClose` checks the button roles.
+Also check a narrow two-page result: Tab from Next to Export report,
+cancel a page request and verify Previous remains available without an
+export. Repeat with right-to-left layout and with System following both
+normal and high contrast themes.
+
+In `NeverDGuiObjectInspector`, `commandsFitNarrowViews` shows the page and
+member actions together, narrows the inspector to 480 logical pixels and
+widens it again in both reading directions. It checks the filter, field
+column, page range, buttons and table viewport. In `NeverDGuiLineage`,
+`snapshotsAndFunctionsUseTheirWidthForNames` checks that a short range
+shares the navigation row, a long message wraps above it and the selected
+row survives resizing. In `localizedWorkspace`, switching to Releases can
+change the dialog minimum. Wait for the selected row and button bounds
+together, even when not capturing screenshots. Compare both panes at once
+with a long translation and System following each of the four palettes.
+
+When `NeverDGuiWebReview` is enabled, `archiveFieldsRemainUsableInAShortWindow`
+expands Offline package review at 640 × 480 in both layout directions. It
+checks the field heights, scrollable results, fixed footer and return to a
+loose manifest. `theWindowKeepsTheWorkbenchsManners` checks the one accent,
+the secondary commands and Clear and Return in the filter.
+`filteringKeepsTheReportInPlace` checks the initial selection with a filter
+already set, in both layout directions. A populated report must fit the
+default window. Filtering it to zero rows clears the details without
+adding a placeholder row or discarding the chosen disposition.
+`primaryActionGivesPressFeedbackWithoutLosingContrast` checks the rendered
+normal, hover and pressed states, including high contrast outlines and
+the label on each fill. `highContrastFollowsTheDesktop` also switches the
+palette under System without changing the desktop itself.
 `stringTypesReadAsMetadata` checks the encoding column's alignment, width
 and color. `stringListsKeepTheirTextInView` resizes Strings, String
 references and Computed strings from a wide pane to a narrow split and back,
@@ -9394,6 +9452,12 @@ lists (each nesting must flatten back exactly), the PDB import against
 and Go renderers. The fixture's source says how to rebuild the
 `local_types.exe` and `local_types.pdb` pair with clang-cl and lld-link.
 `NeverDSessionCAPITests` reads the same fixture through the C API.
+
+`MicrosoftDecoration` reads the function type a Microsoft C++ decorated name
+states, from names clang writes for x86-64 and i386: the return, the
+parameters with `this` first for a member function, and the convention.
+Constructors, destructors, a member function that returns a record,
+`__vectorcall` and member pointers state none.
 
 `DWARFTypeImportCpp.MemberPointersAndReusedBasePaddingKeepTheirABI` compiles
 small AArch64 and x86-64 C++ fixtures with Clang. It checks empty bases,
@@ -17127,7 +17191,10 @@ which would otherwise get 1 MiB there against 8 MiB on Linux and macOS.
 | `unittests/libc` | `NeverDLibCTests` | Known libc names and classification |
 | `unittests/safety` | `NeverDSafetyTests`, `NeverDSafetyIntegrationTests` | Sink catalog, identity precedence, argument prefilter, copy-overflow hunt, heap-lifetime audit, and the mandatory six-cell PE/ELF/Mach-O × x86-64/AArch64 matrix |
 | `unittests/loader` | `NeverDRawISATests` | Binary files: instruction-set identification from the bytes (data, the test's own code, code two bytes in, 32- versus 64-bit encodings per family, files that start with zeros) and the Cortex-M vector table. `scripts/validate_isa_model.py --engine build/bin/libneverd.so` checks the model on 180 real programs and libraries it never saw, downloaded by hash; it needs the network and is not part of CTest |
+| `unittests/loader/CortexMLoadTests.cpp` | `NeverDCortexMLoadTests` | Cortex-M images: an M-profile ELF image's build attributes make every instruction Thumb; a binary file that opens with a vector table loads without options, placed where the strings and call targets its own addresses name land, with each handler named and the code addresses its literals and tables hold proposed to discovery |
+| `unittests/loader/PEDispatchTableTests.cpp` | `NeverDPEDispatchTableTests` | Tables unoptimized i386 code jumps through: a load of the case into a register that the next instruction jumps through, indexed or through an added table base, marks the table's slots as a dispatch's cases, so none of them becomes a function |
 | `unittests/lift` | `NeverDLiftTests` | Decoder/lifter LowIR shapes, IR stages, loaders, relocations, format fixtures, decompilation, and representative patch flows |
+| `unittests/lift/core/MedConstantDivisionTests.cpp` | `NeverDMedConstantDivisionTests` | Divisions by constants: the proof that a multiplication by a reciprocal with its shifts and sign corrections is C's quotient or remainder for every dividend, checked against LLVM's recipes for every 8- and 16-bit divisor and by brute force on near misses, and the MedIR shapes of x86-64 and RISC-V code it rewrites or must leave as they are |
 | Most files in `unittests/semantic` | `NeverDSemanticTests` | Instruction, ABI, control-flow, C-expression, and lift/recompile differential semantics |
 | `unittests/evm` | `NeverDEVMOpcodeTests`, `NeverDEVMBytecodeTests`, `NeverDEVMLoaderTests`, `NeverDEVMABITests`, `NeverDEVMAnalyzerTests`, `NeverDEVMDecoderPropertyTests`, `NeverDEVMProxyTests`, `NeverDEVMCallTests`, `NeverDEVMSemanticTests`, `NeverDEVMEmitterTests`, `NeverDEVMIntegrationTests` | Hardfork metadata, input normalization, ABI and signature ambiguity, CFG/SSA/recovery, exhaustive decoder boundaries and hostile inputs, proxy/call facts, interpreter semantics, LLVM/C/Solidity differential execution, and public API routing |
 | `unittests/sbf` | `NeverDSBFMetadataTests`, `NeverDSBFProgramImageTests`, `NeverDSBFLoaderTests`, `NeverDSBFAnalyzerTests`, `NeverDSBFVerifierTests`, `NeverDSBFISAConformanceTests`, `NeverDSBFAgaveConformanceTests`, `NeverDSBFSemanticTests`, `NeverDSBFEmitterTests`, `NeverDSBFLLVMEmitterTests`, `NeverDSBFLLVMDifferentialTests`, `NeverDSBFSourceDifferentialTests`, `NeverDSBFMalformedCorpusTests`, `NeverDSBFUpstreamConformanceTests`, `NeverDSBFExternalOracleTests`, `NeverDSBFSolanaModelTests`, `NeverDSBFIntegrationTests` | v0-v4 metadata/layouts, strict verifier and loader behavior, 23 pinned ELF artifacts, official-process oracle, exhaustive opcode availability, hostile inputs, CFG/recovery, and executed LLVM/C/Rust differential behavior |
@@ -26722,6 +26789,14 @@ preservation and the pending attempt and connection index at exhaustion.
 compares complete SDK/CLI reports and guarded memory across O0/O2 callers,
 large finite counts, recovery at an exact IPv6 peer, exhausted inputs and
 failed-description reuse.
+
+With `NeverDAndroidFixtures` and `neverd-process-probe` built, run
+`python3 scripts/test_android_connect_replay.py --build build-release`.
+This offline check extends the [counted TCP input](linux-network-contracts.md#counted-tcp-failures)
+one peer at a time. It checks the complete native and raw call prefixes and
+guarded guest results, including a negative control that moves the failure
+run by omitting `after_connections`. Select `--backend hvf` on Apple Silicon
+to repeat the check with the signed native probe.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,

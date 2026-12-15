@@ -524,15 +524,15 @@ void FunctionPrinter::slot(int64_t Offset) {
 FunctionPrinter::Shown FunctionPrinter::cast(size_t Begin, size_t End,
                                              unsigned Size, bool Signed,
                                              const Shown &Was) {
-  CastText.assign(1, '(');
-  typeName(CastText, Size, Signed);
-  CastText.push_back(')');
+  InsertionScratch.assign(1, '(');
+  typeName(InsertionScratch, Size, Signed);
+  InsertionScratch.push_back(')');
   // In parentheses when its outermost operator binds less than the cast.
   if (Was.Prec < PrecUnary) {
     Out->insert(End, 1, ')');
-    CastText.push_back('(');
+    InsertionScratch.push_back('(');
   }
-  Out->insert(Begin, CastText);
+  Out->insert(Begin, InsertionScratch);
   Shown T = typed(Size, PrecUnary);
   T.Signed = Signed || Size <= 2;
   T.Ext = Signed ? Extension::Sign : Extension::Zero;
@@ -2372,6 +2372,9 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
           " // stack cleanup unknown, stack pointer replaced before use");
     else if (S.PrintedCleanup == Statement::Cleanup::Symbolic)
       Out->append(" // stack cleanup unknown, stack pointer kept symbolic");
+    else if (S.PrintedCleanup == Statement::Cleanup::Conditional)
+      Out->append(" // Callee return unverified. Continuation assumes the "
+                  "stack position required by this caller.");
     Out->push_back('\n');
     Others();
     break;
@@ -3377,10 +3380,12 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             Out->append(Raw->second);
             Out->push_back('\n');
           } else {
-            // A shared suffix has no decoded instruction at its boundary.
+            // A path can stop at a boundary with no decoded instruction.
             // A direct jump to it may be the only instruction in the
             // listing. Anchor the transfer, never the missing destination.
-            if (!Last.Size && !Function->SharedFailure.empty())
+            const bool MissingTarget = !Last.Size && Image.Arch == Arch::X86 &&
+                                       Image.Format == BinaryFormat::COFF;
+            if (MissingTarget)
               for (uint32_t Pred : Graph->preds(G)) {
                 const Block &From = Graph->Blocks[Pred];
                 const auto &Jump =
@@ -3394,8 +3399,14 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                 Out->append("; ");
                 break;
               }
+            // With only a straight prefix, there may be no printed
+            // statement to select. Anchor its last real instruction.
+            const auto &Gap = Function->Gaps.find(End->Address)->second;
+            if (Gap.CrossesEntry && G.Count > 1 && LineMarks &&
+                LineMarks->empty())
+              mark(Function->Instructions[G.First + G.Count - 2].Address);
             Out->append("// Incomplete path, ");
-            Out->append(Function->Gaps.find(End->Address)->second.Reason);
+            Out->append(Gap.Reason);
             Out->append(". Further path not followed.\n");
           }
         } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
@@ -3860,7 +3871,8 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
          I != B.FirstStatement + B.StatementCount; ++I) {
       const Statement &S = Body->Statements[I];
       if (S.Kind == StatementKind::Store && S.Space == 0 &&
-          Values.isStack(S.A)) {
+          Values.isStack(S.A) &&
+          !Body->keepsIncomingStore(Values.stackOffset(S.A))) {
         const ValueNode &Stored = Values.node(S.B);
         // The value every landing pad starts with in the register, which
         // the blocks only pads lead to carry, is what the unwinder put back,
@@ -4705,7 +4717,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Text.append("    // Partial listing. Floating stack not modeled because ");
     Text.append(F.FloatingFailure);
     Text.append(".\n");
-  } else if (Body->UnverifiedReturn || !F.Gaps.empty())
+  } else if (Body->UnverifiedReturn || Body->ConditionalStack ||
+             !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
   if (Unprototyped)
@@ -4732,38 +4745,42 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   if (Declared.empty() && FloatDeclared.empty())
     return;
   llvm::sort(Declared);
-  std::string Body = Text.substr(BodyStart);
-  Text.resize(BodyStart);
+  // Compose only the declarations. Inserting them moves the body once
+  // without first copying it to a second string.
+  std::string &Declarations = InsertionScratch;
+  Declarations.clear();
+  Out = &Declarations;
   for (uint32_t Cell : FloatDeclared) {
-    Text.append("    ");
-    Text.append(floatTypeName(CellFloat[Cell]));
-    Text.push_back(' ');
-    Text.append(CellNames[Cell]);
-    Text.append(";\n");
+    Declarations.append("    ");
+    Declarations.append(floatTypeName(CellFloat[Cell]));
+    Declarations.push_back(' ');
+    Declarations.append(CellNames[Cell]);
+    Declarations.append(";\n");
   }
   for (const auto &[Offset, Bytes] : Declared) {
-    Text.append("    ");
+    Declarations.append("    ");
     // An array of slots that overlap: its bytes.
     if (const uint32_t Span = SlotBytes.find(Offset)->second.Span) {
-      Text.append("uint8_t ");
+      Declarations.append("uint8_t ");
       slot(Offset);
-      Text.push_back('[');
+      Declarations.push_back('[');
       decimal(Span);
-      Text.append("];\n");
+      Declarations.append("];\n");
       continue;
     }
     if (Bytes == 10 && SlotBytes.find(Offset)->second.Bytes == 10)
-      Text.append(floatTypeName(10));
+      Declarations.append(floatTypeName(10));
     else
       type(Bytes);
-    Text.push_back(' ');
+    Declarations.push_back(' ');
     slot(Offset);
-    Text.append(";\n");
+    Declarations.append(";\n");
   }
   // The statements' lines moved down by the declarations.
   if (LineMarks)
     for (auto &[Byte, Address] : *LineMarks)
       if (Byte >= BodyStart)
-        Byte += Text.size() - BodyStart;
-  Text.append(Body);
+        Byte += Declarations.size();
+  Out = &Text;
+  Text.insert(BodyStart, Declarations);
 }

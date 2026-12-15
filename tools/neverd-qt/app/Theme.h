@@ -78,7 +78,11 @@ public:
 
   QFont codeFont() const { return codeFont_; }
   void setCodeFont(const QFont &font);
-  /// Bundled code face at the platform's default interface reading size.
+  /// Start with the bundled face without replacing a saved font choice.
+  void startWithDefaultCodeFont();
+  /// Apply the same text rendering when previewing a font and using it.
+  static QFont withWorkbenchMetrics(QFont font);
+  /// Bundled code face at the workbench's interface reading size.
   static QFont defaultCodeFont();
   /// Grow or shrink the code font by whole points, within sane bounds.
   void zoomCodeFont(int steps);

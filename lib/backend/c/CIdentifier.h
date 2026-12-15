@@ -490,6 +490,14 @@ inline llvm::StringRef cDefinitionName(llvm::StringRef Name,
 /// routine the header declares, whose declaration keeps the name: the
 /// definition takes its address (`strlen_8048A10`), in HighC and LLVM-C.
 inline bool copiesHeaderRoutine(llvm::StringRef Name, BinaryFormat Format) {
+  // Header namespace collisions are not libc signatures. A kernel
+  // definition may share a spelling with a GNU macro or a declaration
+  // pulled in transitively by sched.h or signal.h.
+  if (Format == BinaryFormat::ELF &&
+      (Name == "__cpuid" || Name == "__cpuid_count" ||
+       Name == "sched_setattr" || Name == "sched_getattr" ||
+       Name == "sigsuspend"))
+    return true;
   return libc::isKnownFunction(Name) ||
          (Format == BinaryFormat::COFF && libc::windowsHeadersDeclare(Name));
 }

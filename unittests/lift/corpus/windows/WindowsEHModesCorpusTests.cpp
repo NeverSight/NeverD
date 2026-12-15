@@ -449,6 +449,97 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationNeedsTheEntirePrefix) {
   }
 }
 
+// A masked byte store cannot change the two frame words the normal
+// finally call skips reloading. The handler must bypass the normal
+// path's join copies after it updates the returned register.
+TEST(WindowsEHModesCorpus, RegistrationFinallyAfterFrameFill) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o2/"
+                     "abi-probe/seh_probe-msvc-x86-native-no-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  StringRef Text(*Source);
+  const size_t At = Text.find("sub_4010E0(uint32_t arg0) {");
+  ASSERT_NE(At, StringRef::npos);
+  const StringRef Body = Text.substr(At).split("\n}\n").first;
+  EXPECT_FALSE(Body.contains("no recovered"));
+  EXPECT_TRUE(Body.contains("RaiseException("));
+  EXPECT_TRUE(Body.contains("__finally"));
+  ASSERT_TRUE(Body.contains("__except"));
+  const auto Handler = Body.split("__except").second.split('}').first;
+  EXPECT_TRUE(Handler.contains("goto ")) << Handler.str();
+}
+
+// A pushed ECX reserves the local which receives the result of a
+// four-argument import. It must not propagate through two callers.
+TEST(WindowsEHModesCorpus, ImportResultInitializesAWin32Local) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2026/x86/native/gs/o0/windows-seh-tests/"
+      "xframe_eh_exe-msvc-x86-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 240, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    StringRef Text(*Source);
+    for (StringRef Name : {"sub_401B40", "sub_401E40"}) {
+      const std::string Signature = Name.str() + (LLVM ? "() {" : "(void) {");
+      ASSERT_TRUE(Text.contains(Signature)) << Signature;
+    }
+    EXPECT_TRUE(Text.contains("sub_401B40();"));
+    EXPECT_TRUE(Text.contains("return sub_401E40();"));
+    EXPECT_TRUE(Text.contains("VirtualAlloc("));
+    EXPECT_FALSE(Text.contains("sub_401E40((__builtin_trap"));
+  }
+}
+
+// One arm of a finally only reads a narrow view of the incoming argument,
+// then returns the entire X0. The other arm defines its own result.
+TEST(WindowsEHModesCorpus, AArch64FinallyReturnsUnmodifiedX0) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o0/"
+      "windows-seh-tests/xcpt4-clang-cl-aarch64-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = decompileToSource(Input, 240, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    StringRef Text(*Source);
+    for (StringRef Name : {"sub_140004A48", "sub_14000622C"}) {
+      const std::string Signature =
+          Name.str() + (LLVM ? "(uint64_t arg0," : "(int64_t arg0,");
+      const size_t At = Text.rfind(Signature);
+      ASSERT_NE(At, StringRef::npos) << Signature;
+      const StringRef Body = Text.substr(At).split("\n}\n").first;
+      ASSERT_TRUE(Body.split('\n').first.ends_with(") {"));
+      EXPECT_TRUE(Body.contains("return "));
+      EXPECT_FALSE(Body.contains("no recovered")) << Body.str();
+    }
+  }
+}
+
+// A call proved not to return ends immediately before a runtime cleanup
+// with a switch. The old fallthrough must not seed another try level.
+TEST(WindowsEHModesCorpus, RegistrationFinallyAfterTerminatingCall) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240, {}, true);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  StringRef Text(*Source);
+  const size_t At = Text.find("sub_405640(uint32_t arg0) {");
+  ASSERT_NE(At, StringRef::npos);
+  const StringRef Body = Text.substr(At).split("\n}\n").first;
+  EXPECT_FALSE(Body.contains("no recovered"));
+  const auto [Before, Cleanup] = Body.split("__finally {");
+  EXPECT_TRUE(Before.contains("sub_405620("));
+  EXPECT_TRUE(Before.contains("__builtin_unreachable"));
+  const auto [Switch, Handler] = Cleanup.split("__except");
+  EXPECT_TRUE(Switch.contains("switch ("));
+  EXPECT_TRUE(Switch.contains("case 5"));
+  EXPECT_TRUE(Handler.contains("return "));
+}
+
 // The normal finally returns the low half of a multiplication. The outer
 // exception handler computes a different product on its own path.
 TEST(WindowsEHModesCorpus, RegistrationFinallyReturnsTheClonedWord) {

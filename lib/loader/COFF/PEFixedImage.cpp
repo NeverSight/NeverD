@@ -107,9 +107,8 @@ llvm::Error preflightFixedHeader(llvm::ArrayRef<uint8_t> Bytes) {
   if (Sections * sizeof(coff_section) > Bytes.size() - Optional - OptionalSize)
     return invalid("truncated PE section table");
   constexpr unsigned ExcludedDirectories[] = {
-      TLS_TABLE,          BOUND_IMPORT, DELAY_IMPORT_DESCRIPTOR,
-      CLR_RUNTIME_HEADER, ARCHITECTURE,
-      GLOBAL_PTR,         ReservedDirectory};
+      TLS_TABLE,    BOUND_IMPORT, DELAY_IMPORT_DESCRIPTOR, CLR_RUNTIME_HEADER,
+      ARCHITECTURE, GLOBAL_PTR,   ReservedDirectory};
   for (unsigned Index : ExcludedDirectories) {
     if (Index >= Count)
       continue;
@@ -210,8 +209,12 @@ public:
         return invalid("section extent is outside its address space");
       if (Section.ContentSize)
         Virtual.push_back({Section.RVA, Section.RVA + Section.ContentSize});
-      if (Section.RawSize)
-        Raw.push_back({Section.Offset, Section.Offset + Section.RawSize});
+      // The loader maps no file bytes past a section's content, and owner()
+      // reads none: raw data an image dumped from memory keeps beyond them
+      // may lie under the next section's file bytes.
+      if (const uint64_t Mapped =
+              std::min<uint64_t>(Section.RawSize, Section.ContentSize))
+        Raw.push_back({Section.Offset, Section.Offset + Mapped});
       Sections.push_back(Section);
       if (Section.ContentSize)
         ByRVA.push_back(Sections.size() - 1);
@@ -264,7 +267,7 @@ public:
   }
 
   llvm::Expected<Range> string(uint64_t RVA, uint64_t Prefix = 0,
-                              std::string *Text = nullptr) {
+                               std::string *Text = nullptr) {
     const auto *S = owner(RVA, Prefix + 1);
     if (!S)
       return invalid("import name is not file-backed");
@@ -511,7 +514,7 @@ llvm::Expected<LoadConfigInventory> loadConfiguration(RawImage &Raw) {
     LoadConfigPolicy Policy;
   };
   static constexpr Field Fields[] = {
-#define NEVERD_PE_FIXED_LOAD_CONFIG_FIELD(Name, Policy)                         \
+#define NEVERD_PE_FIXED_LOAD_CONFIG_FIELD(Name, Policy)                        \
   {offsetof(Config, Name), sizeof(Config::Name), LoadConfigPolicy::Policy},
 #include "PEFixedLoadConfigFields.def"
   };
@@ -531,9 +534,8 @@ llvm::Expected<LoadConfigInventory> loadConfiguration(RawImage &Raw) {
       continue;
     }
     if (Field.Policy == LoadConfigPolicy::GuardFlags) {
-      constexpr uint32_t Allowed =
-          uint32_t(GuardFlags::CF_INSTRUMENTED) |
-          uint32_t(GuardFlags::SECURITY_COOKIE_UNUSED);
+      constexpr uint32_t Allowed = uint32_t(GuardFlags::CF_INSTRUMENTED) |
+                                   uint32_t(GuardFlags::SECURITY_COOKIE_UNUSED);
       if (read32le(Value.data()) & ~Allowed)
         return unsupported("unmodeled load-configuration guard flags");
       continue;
@@ -562,7 +564,8 @@ llvm::Error validateLoaderWrites(RawImage &Raw, ImportInventory &Imports,
                                  Range RelocationDirectory) {
   Imports.Writes.insert(Imports.Writes.end(), Config.Writes.begin(),
                         Config.Writes.end());
-  llvm::sort(Imports.Writes, [](Range A, Range B) { return A.Begin < B.Begin; });
+  llvm::sort(Imports.Writes,
+             [](Range A, Range B) { return A.Begin < B.Begin; });
   if (!disjoint(Imports.Writes))
     return invalid("overlapping loader destination slots");
   Imports.Reads.push_back({{0, Raw.HeaderSize}, std::nullopt});
@@ -790,8 +793,8 @@ PEFixedImageView::create(const BinaryImage &Image,
   std::set<va_t> ImportSlots;
   for (Range Write : Imports->Writes)
     ImportSlots.insert(Image.Base + Write.Begin);
-  if (auto Error = validateLoaderWrites(Raw, *Imports, *Config,
-                                        Relocations->Directory))
+  if (auto Error =
+          validateLoaderWrites(Raw, *Imports, *Config, Relocations->Directory))
     return std::move(Error);
   const auto CheckSlot = [&](va_t Address) {
     return ImportSlots.contains(Address);
@@ -886,7 +889,8 @@ PEFixedImageView::create(const BinaryImage &Image,
     Data->Mappings.insert(Data->Mappings.begin(), Raw.Sections.size());
   Data->Writes = std::move(Imports->Writes);
   Data->IAT = Imports->IAT;
-  if (auto Error = Raw.account(0, Imports->Names.size() + Relocations->Fields.size()))
+  if (auto Error =
+          Raw.account(0, Imports->Names.size() + Relocations->Fields.size()))
     return std::move(Error);
   auto Fields = Relocations->Fields;
   llvm::sort(Fields, [](Range A, Range B) { return A.Begin < B.Begin; });
@@ -902,9 +906,8 @@ PEFixedImageView::create(const BinaryImage &Image,
     if (!Relocated)
       Data->Names.push_back(std::move(Name));
   }
-  llvm::sort(Data->Names, [](const auto &A, const auto &B) {
-    return A.Slot < B.Slot;
-  });
+  llvm::sort(Data->Names,
+             [](const auto &A, const auto &B) { return A.Slot < B.Slot; });
   // Raw binds all headers, directory declarations, thunk/relocation records,
   // complete fixup values and file bytes. Mapping validation above proves its
   // identity with the current image. The bounded parser owns derived ranges.

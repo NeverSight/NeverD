@@ -18,6 +18,7 @@
 #include "EmptyState.h"
 #include "ExportDataDialog.h"
 #include "ExtensionsView.h"
+#include "FilePathEdit.h"
 #include "FindInViewDialog.h"
 #include "FocusSidebar.h"
 #include "FunctionEditDialog.h"
@@ -611,7 +612,7 @@ protected:
 
 MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
                        GuiSessionBroker &broker,
-                       const QString &bundledAgentManifest)
+                       const QString &bundledHarnessManifest)
     : KDDockWidgets::QtWidgets::MainWindow(QStringLiteral("NeverDMainWindow")),
       session_(session), mcp_(mcp), broker_(broker), actions_(this) {
   instance_ = this;
@@ -637,7 +638,7 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
           navigate(*parsed);
       });
   plugins_ = new AnalysisPlugins(session_, actions_, nullptr,
-                                 bundledAgentManifest, pluginUi_);
+                                 bundledHarnessManifest, pluginUi_);
   plugins_->setSelectionProvider(
       [this, last = QJsonObject{}, epoch = quint64{}]() mutable {
         if (epoch != session_.epoch()) {
@@ -3114,13 +3115,10 @@ void MainWindow::addAnalysisSection() {
   explanation->setProperty("statusLine", true);
   layout->addWidget(explanation);
   auto *form = new QFormLayout;
-  auto *path = new QLineEdit(dialog);
+  const auto prompt = tr("Select binary bytes");
+  auto *path = new FilePathEdit(tr("Browse…"), prompt, dialog);
   path->setObjectName(QStringLiteral("sectionFile"));
-  auto *fileRow = new QHBoxLayout;
-  fileRow->addWidget(path);
-  auto *browse = new QPushButton(tr("Browse…"), dialog);
-  fileRow->addWidget(browse);
-  form->addRow(tr("Binary bytes:"), fileRow);
+  form->addRow(tr("Binary bytes:"), path);
   auto *name = new QLineEdit(QStringLiteral(".recovered"), dialog);
   name->setObjectName(QStringLiteral("sectionName"));
   form->addRow(tr("Section name:"), name);
@@ -3148,9 +3146,8 @@ void MainWindow::addAnalysisSection() {
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   layout->addWidget(buttons);
-  connect(browse, &QPushButton::clicked, dialog, [dialog, path] {
-    const auto file =
-        QFileDialog::getOpenFileName(dialog, tr("Select binary bytes"));
+  connect(path->Browse, &QToolButton::clicked, dialog, [dialog, path, prompt] {
+    const auto file = QFileDialog::getOpenFileName(dialog, prompt);
     if (!file.isEmpty())
       path->setText(file);
   });
@@ -7006,7 +7003,7 @@ void MainWindow::toggleFocusMode() {
     functions->revealAddress(*function);
   focusSidebar_ =
       new FocusSidebar(*floating, *area, *functions, tr("Functions"));
-  // Plugin views, such as the Agent's Ask Agent button and conversation,
+  // Plugin views, such as the Harness's Ask Harness button and conversation,
   // stay with the person in the workspace that covers the workbench.
   pluginUi_->lendViews(*floating, [this,
                                    workspace = QPointer<QWidget>(floating),

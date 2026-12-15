@@ -36,7 +36,20 @@ function(neverd_require_unicorn)
      CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     string(APPEND CMAKE_C_FLAGS " /clang:-fwrapv")
   endif()
-  add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/unicorn"
+  # QEMU diagnostics embed __FILE__ from both source and included files.
+  # Keep those names relative to the dependency in desktop distributions.
+  set(_unicorn_source "${CMAKE_SOURCE_DIR}/third_party/unicorn")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+      file(TO_NATIVE_PATH "${_unicorn_source}" _unicorn_native)
+      string(APPEND CMAKE_C_FLAGS
+        " \"/clang:-fmacro-prefix-map=${_unicorn_native}=unicorn\""
+        " \"/clang:-fmacro-prefix-map=${_unicorn_source}=unicorn\"")
+    else()
+      string(APPEND CMAKE_C_FLAGS " \"-fmacro-prefix-map=${_unicorn_source}=unicorn\"")
+    endif()
+  endif()
+  add_subdirectory("${_unicorn_source}"
                    "${CMAKE_BINARY_DIR}/third_party/unicorn"
                    EXCLUDE_FROM_ALL)
   # Keep Unicorn's private CRC helper separate from static zlib on COFF.

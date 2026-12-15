@@ -28,6 +28,12 @@ namespace neverd {
 /// the program's local types, not one a header library holds.
 inline constexpr llvm::StringLiteral UserPrototypeLibrary = "local-types";
 
+/// The FunctionSym::PrototypeLibrary of a prototype a Microsoft C++ decorated
+/// name states of itself (types::microsoftDecoratedFunction), where no
+/// library declares the name.
+inline constexpr llvm::StringLiteral DecoratedNamePrototypeLibrary =
+    "decorated-name";
+
 /// A complete source declaration supplied by the analyst for the entry or by
 /// its unique local C prototype resolves the logical types in a stripped ELF.
 inline bool isUserFunctionDeclaration(const FunctionSym &Function) {

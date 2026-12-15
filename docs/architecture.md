@@ -14883,7 +14883,12 @@ LLVM C stores the same value wherever a store of that entry frame pointer
 stays because something may read it, on x86 as on AArch64: Go 1.16 and
 earlier pointer wrappers publish the address of their saved RBP in the
 panic's `argp`, and that save read as missing machine state and trapped on
-every call.
+every call. HighC keeps such a save too when the function hands its address
+on, stored to memory or passed to a call, on every architecture, as MedIR's
+callee-save observers count both; it resolves an address that renaming gave
+a local of its own through that local's only assignment. A callee-saved
+register that a handed-on address reaches, as x86 C++ exception handling's
+saved ESP does, stays the ABI's to restore, as C keeps its own.
 A function that hands that frame pointer back keeps its caller's frame the
 same way (`isCallerFrameEntry`): Go's `runtime.getfp` is `mov rax, rbp;
 ret`, from which `getcallerfp` and `traceStack` walk the frames. The return
@@ -16846,8 +16851,11 @@ unplaced x87 or MMX instructions. It labels the failure and shows the
 original bytes of the affected operations. It discards the entire bank's
 values, invalidates other written register cells, clears saved frame
 values and keeps potentially observed stores. Calls cannot receive an
-argument from a stale floating register. A bare transfer cannot justify
-this recovery. These listings supply no new callee facts.
+argument from a stale floating register. A local read of a floating
+operand or a floating store alongside a call can survive this way.
+A bare transfer cannot justify this recovery. If the new walk also
+encounters an unproved call boundary, the retained prefix carries both
+diagnostics. These listings supply no new callee facts.
 
 32-bit ARM asks more of the walk, and its model says so. The image has ARM
 and Thumb code and says which an address is in, so each path of a walk starts
@@ -17115,11 +17123,16 @@ stop before an implicated call when a different arm still reaches an exit.
 The rebuilt graph retains the diagnostic and omits the unproved path from
 navigation. When a known displaced callee blocks continuation, earlier
 effects such as a call or a store of a computed value can also survive.
-A full constant written to an integer argument register can survive
-either cutoff when the same block still holds it at the call. The
-printer anchors the assignment to its last write. The missing call
-supplies no instruction position and no evidence for a parameter.
-Saving registers alone does not suffice. A feasible but ambiguous
+An external store or a write over the incoming return or argument area
+can survive either cutoff. The listing keeps those writes even if the
+local code never reads them. A full integer argument register can also
+carry a constant, computation or non-frame load up to the cutoff. The
+printer anchors that assignment to its last write in the block. The
+missing call supplies no instruction position and no evidence for a
+parameter. Saving incoming registers below the entry stack alone does
+not suffice. When the caller constrains a continuation but the callee
+has a displaced return, the listing marks the continuation conditional.
+That local requirement supplies no callee cleanup fact. A feasible but ambiguous
 system may produce a partial listing. Each unresolved call gets a note,
 and an address relative to its outgoing stack pointer uses
 `__stack_after_call` with the call site and a byte displacement. These
@@ -17152,7 +17165,8 @@ at return. The evaluator revisits callers when a callee's cleanup changes.
 The listing can also keep a verified near return as machine code when
 the pointer has passed the entry address on the stack or a displaced
 return ends a path with independent effects or a known register
-assignment. This terminates the path without supplying a C return
+assignment. An unplaced stack can retain the machine return after an
+independent store. This terminates the path without supplying a C return
 value or a cleanup amount.
 
 Compilers pass the arguments of a function whose every call they see in
@@ -17448,9 +17462,12 @@ functions before consulting that answer. Unlisted targets and bounded
 requests keep their local lookup and dependency tracking.
 
 An unbudgeted x86 or x64 read shares a table of integer fallthroughs between
-workers and passes on that image. Each bucket offers two slots. A worker
-can claim an empty slot after validating its lift, then publishes the
-completed copy. Published slots stay immutable until all workers join.
+workers and passes on that image. Each bucket offers four slots. A worker
+records a small tag for a candidate in an empty slot. A repeated tag
+allows a validated lift to claim the slot. One-off immediates rarely
+occupy a permanent slot. A race or a tag collision can change which lift
+wins. Every hit still checks the full masked encoding. Published lifts
+stay immutable until all workers join.
 A concurrent reader of a slot still being filled can try the next slot
 or decode locally. A standalone explorer keeps its own table. Bounded
 foreground requests do not allocate one.
@@ -17458,36 +17475,38 @@ foreground requests do not allocate one.
 An exact hit in a shared table can refer directly to the stored operations.
 Each instruction keeps its own address and independent liveness bits. The
 walk keeps the table alive, and LowIR replay restores the occurrence PC.
-A changed displacement or an instruction-pointer-relative operand needs
-a private copy. The register stack pass edits only owned operations since
+The evaluator binds displacements and instruction-pointer-relative operands
+at each use. The register stack pass edits only owned operations since
 shared scalar templates never name stack registers.
 
 `X64Templates` compares up to eight bytes, including immediates. The 32-bit
-reader uses a smaller table and requires an exact encoding. Bytes 0x40
-through 0x4f are single-byte INC and DEC opcodes in this mode. A complete
+reader uses a smaller table. Bytes 0x40 through 0x4f are single-byte
+INC and DEC opcodes in this mode. A complete
 encoding of six bytes or more can refer to the instruction pointer, so the
 worker checks decoded memory operands before keeping an exact match.
 
-On x64, moves, extending loads, LEA, comparisons and register arithmetic
+On x86 and x64, moves, extending loads, LEA, comparisons and register arithmetic
 can share a lift across different nonzero displacements. All bytes before
 the displacement must match, including any REX prefix and SIB byte.
 Arithmetic that updates memory can form its address twice and needs
-an exact match. The original lift must add
-the signed displacement to the address temporary. For RIP-relative forms
-it must also copy the end address of the instruction. A hit updates those
-operands and the address on every operation in the new copy. A zero
+an exact match. The original lift must add the signed displacement to
+the address temporary. For RIP-relative forms it must also copy the end
+address of the instruction. A hit binds those operands and the current PC. A zero
 displacement can omit the addition and needs its own lift. The decoder
 also handles EIP-relative operands, relocations, operations with out-of-line
 inputs and short buffers.
 The table size and maximum operations per entry live in `fast/Limits.h`.
 
-Each worker retains one successful lift for each unprefixed x64 near
-return, relative call, direct jump and conditional jump encoding. Only the
-last operation takes a destination. Rebind it from the new instruction end
-and signed displacement, and decide function ownership and nonreturning
-calls again at that address. A call to the next instruction, a relocation
-field or an incomplete encoding always goes through the ordinary decoder.
-A budgeted foreground walk uses neither table.
+On x86 and x64 the table also holds one successful lift for each plain
+near return, relative call, direct jump and conditional jump encoding.
+Only the last operation takes a destination. Rebind it from the new
+instruction end and signed displacement, preserving the lift's operand
+width. A 32-bit call uses four bytes, while branches use eight. Resolve
+ownership and nonreturning calls again at the new destination. A call
+to the next instruction or to a routine that copies its return address,
+a wrapping 32-bit transfer, a relocation field or an incomplete encoding
+goes through the ordinary decoder. A budgeted foreground walk uses
+neither table.
 
 During the backward pass that finds unused flags, the evaluator records
 which register cells each block writes. The function summary includes all
@@ -17995,8 +18014,12 @@ and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
-A Xen hypercall through the verified amd64 trampoline preserves RCX and R11;
-`__stack_chk_fail` consumes no arguments. Two constant formats selected
+A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
+and R11. A known selector loaded immediately before the call can establish
+the number of payload words: two for multicall, three for a vCPU operation.
+Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
+payload registers can still be clobbered. `__stack_chk_fail` and
+`kernel_fpu_end` consume no arguments. Two constant formats selected
 within a block must agree on argument carriers, just like formats from
 separate predecessors. After calls are bound, a partial register write
 needs its old high bits only if a use reads them. In HighIR a void return
@@ -18029,6 +18052,50 @@ guarded dispatch establish the incoming EDX/ECX views and consecutive stack
 words. A wide event argument can leave ECX unused. Never bind from the
 trampoline name or the number of source parameters alone.
 
+The x86 register contract distinguishes preserved registers from a
+second result. The Linux software population-count helpers save and
+restore their scratch registers. In contrast, amd64 `__get_user_*` takes
+its pointer in RAX and returns status in RAX and data in RDX. Reading DL
+does not shorten the helper's return type. On i386 the Linux atomic64
+set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
+accumulator pair without returning it. Exchange and the wide arithmetic
+helpers return EDX:EAX; the conditional increment returns EAX alone.
+For an omitted SysV x86-64 callee, a full pair read can propose a common carrier for narrower uses,
+but the callee must define both words on every return. DCE keeps the
+second word across shared return blocks for that proof. A missing word
+is not zero. An unresolved pointer keeps its trapping expression, cast
+to a pointer rather than passed as an integer. Post-SSA return modeling
+reserves the versions of unread call clobbers and secondary outputs too.
+A stack realignment can bound a call's footprint without providing an
+exact offset: rounding down by a power of two subtracts at most that
+alignment minus one. Both ends of the displaced range must fit.
+Subtracting a negative constant from SP can release outgoing arguments.
+That raises the stack bound; it does not reset the proof at a loop edge.
+
+In i386 ELF source projection an unlocked FS/GS `CMPXCHG8B` reads and
+writes the pair in one instruction, even on a failed comparison. HighC
+and LLVM require the load, comparison, choice and store to belong to the
+same instruction. Both C routes tie the observed pair to EDX:EAX and
+preserve the comparison result without adding `LOCK`. For REP counts a
+loop-carried scalar needs a proved initializer and updates; a cycle
+alone does not establish a numeric value. In the original address space,
+a scalar field offset inside an unrelated low-VA segment is not a pointer
+table. A partial read of an actual relocated pointer still fails.
+
+LLVM C can project a freeze of a validated x86 entry capture or a
+member of a native divide result. Division still executes and can fault;
+each operand must have a defined C projection. HighC keeps a use-site
+diagnostic for a numbered temporary with no definition or storage.
+
+ELF preserves leading underscores. A linked kernel routine sharing a
+name with a C header declaration or macro uses a distinct identifier
+and retains its recovered operands. GNU x86-64 C represents SWAPGS as
+volatile assembly with a memory clobber. Duplicating a short tail
+preserves any jump entry used by the original code or by another copy.
+For an unsized data label in a large linked x86 Linux mapping, HighC can
+refer to the original address rather than inventing an array extent.
+This requires the original mapping, not standalone storage.
+
 Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier
 `L`. The fixed prefix distinguishes printk from seq_file and device
@@ -18036,9 +18103,30 @@ logging, and includes both context arguments before a dynamic device or
 ACPI handle format. The operand before the format can also be a native
 size in snprintf or a 32-bit allocation mask in kasprintf and
 devm_kasprintf. The allocating variants return a string, not a byte count.
-On i386 the variadic prefix is stack-based even for
-a regparm kernel. On both architectures the result is independent of
-that prefix: `_printk`
+The same fixed types drive operand recovery and C declarations. ACPICA
+diagnostics take a module string and a 32-bit line number, with an extra
+32-bit status for `acpi_exception`; `acpi_info` takes the format first.
+Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
+context pointer. The wait flag in `__request_module` occupies one byte.
+The ACPICA table operations `acpi_tb_resize_root_table_list`,
+`acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
+status without reading arguments, even after a logging call.
+On i386 the variadic prefix is stack-based even for a regparm kernel.
+A complete immutable format requiring only single-word arguments can
+exclude contiguous caller locals beyond the last argument. A wide
+conversion alone does not establish that bound.
+A full aligned word in a required prefix slot is an
+argument even when the caller pushes an incoming nonvolatile register.
+This does not reclassify saves outside the prefix. The prefix remains
+typed when later arguments spill to the stack. The amd64 binding uses
+the callee-entry stack offsets from the same ABI layout as the registers.
+A fixed, register-only call does not consume a caller spill. At an i386
+join, an ESP PHI can bind stack slots on its individual incoming edges
+without assuming equal absolute depths. Every path must supply the slot.
+A scheduled CR or DR read does not overwrite a pushed argument.
+When a loop branches to the entry address, both C routes capture the
+register live-ins from the one-time preheader, not from the backedge. On both
+architectures the result is independent of that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
 cannot be resolved. A void call clobber reaching a shared return does not
 supply an integer; a later EAX definition does. An unresolved format is
@@ -18072,6 +18160,12 @@ Require the moved result on that incoming edge, a still-live EDX and
 a borrow from the low comparison feeding the high operation. This proof
 does not depend on whether the callee is also selected for emission.
 
+An x86 far return ends the current instruction path, not necessarily its
+caller's continuation. An EFI mixed-mode thunk, for example, can transfer
+to a runtime service whose return trampoline restores the original stack.
+LowIR and MedIR keep the terminal CS:IP transfer but do not infer a
+non-returning call from it.
+
 An unsized Linux x86 retpoline label is not evidence of a non-returning
 callee. Recognize a local call over the speculation stop only when the
 actual bytes overwrite the pushed PC with a full-width register and end
@@ -18091,9 +18185,17 @@ the result of an unrelated callback. Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,
-the instruction, the pv_ops slot and the native implementation. For a
-callee-save vCPU predicate the thunk must save and restore the complete
-register set around the named native call. The i386 APIC ICR callback
+the instruction, the pv_ops slot and the native implementation. The
+ordinary paravirtual halt and cache-flush calls take no arguments; CR2
+and CR3 writes take one word in RDI. These void calls retain the normal
+caller-saved clobbers, even when the initial implementation happens to
+preserve those registers. A verified void call with no result register
+uses a void declaration on both C routes. Its clobber can reach a return
+through a join; an intervening EAX write establishes a new result. An
+unused call result alone does not prove void.
+For a callee-save vCPU predicate the thunk must
+save and restore the complete register set around the named native call.
+The i386 APIC ICR callback
 uses the linked table initializer to prove its field and EDX:EAX result;
 both mutable pointer loads remain. Stack argument joins require every
 normal predecessor; an exact forward MOVS

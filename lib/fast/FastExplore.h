@@ -177,7 +177,7 @@ public:
   static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
     if (Op.Bind == WalkOp::Binding::Target)
-      return NdVar::cst(Insn.Target, 8);
+      return NdVar::cst(Insn.Target, Op.Inputs[0].Size);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;
     NdVar V = Op.Inputs[PC ? 0 : 1];
     V.Offset = PC ? Insn.Address + Insn.Size
@@ -262,6 +262,9 @@ struct ExploredFunction {
     /// An unplaced floating instruction has its original bytes here and
     /// may observe or change memory in addition to the named registers.
     bool OpaqueFloating = false;
+    /// The undecoded suffix belongs in part to another entry. A prefix
+    /// without statements can still anchor this diagnostic.
+    bool CrossesEntry = false;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
   /// Proven runtime exits with a source worth recording at the transfer.

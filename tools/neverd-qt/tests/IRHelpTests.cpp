@@ -682,6 +682,8 @@ private slots:
     auto *copy = dialog.findChild<QPushButton *>("copyIRReference");
     auto *help = dialog.findChild<IRHelpView *>();
     QVERIFY(list && filter && copy && help);
+    QVERIFY(copy->isFlat() && !copy->icon().isNull());
+    QVERIFY(filter->isClearButtonEnabled());
     QCOMPARE(dialog.windowTitle(), QStringLiteral("IR reference"));
     QVERIFY(!copy->isEnabled());
 
