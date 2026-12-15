@@ -6650,14 +6650,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         for (const auto i : functionOrder_) {
           // The old synthetic index field replaced any row field of this name.
           auto key = sort == "\x01index" ? TableSortKey{i, {}}
-                                        : tableValueSortKey(rows[i], sort);
+                                         : tableValueSortKey(rows[i], sort);
           keyed.emplace_back(std::move(key), i);
         }
-        std::stable_sort(keyed.begin(), keyed.end(),
-                         [&](const auto &a, const auto &b) {
-                           return descending ? b.first < a.first
-                                             : a.first < b.first;
-                         });
+        std::stable_sort(
+            keyed.begin(), keyed.end(), [&](const auto &a, const auto &b) {
+              return descending ? b.first < a.first : a.first < b.first;
+            });
         for (std::size_t i = 0; i < keyed.size(); ++i)
           functionOrder_[i] = keyed[i].second;
       }
@@ -6711,7 +6710,15 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     } else if (const auto named = resolvedName(query)) {
       std::tie(index, address) = *named;
     } else {
-      throw Error("not_found", "No function or name matches that symbol");
+      // Digits alone are a name here. Say so, because a caller who meant an
+      // address would otherwise look for the fault in the address.
+      const bool digits =
+          std::all_of(query.begin(), query.end(),
+                      [](unsigned char c) { return std::isxdigit(c) != 0; });
+      throw Error("not_found",
+                  digits ? "No function or name matches that symbol. An "
+                           "address starts with 0x."
+                         : "No function or name matches that symbol");
     }
     auto result =
         index < 0

@@ -193,6 +193,9 @@ def run(executable):
         assert disasm["next_address"] == "0xffff800012340002"
         assert disasm["items"][0]["mnemonic"] == "nop"
         assert client.call("resolve", {"query": "function_0"})["payload"]["address"] == BASE
+        # Digits without the prefix are a name, and the answer says how an address is written.
+        assert client.call("resolve", {"query": "12340003"})["error"]["message"].endswith("An address starts with 0x.")
+        assert client.call("resolve", {"query": "no_such_name"})["error"]["message"].endswith("that symbol")
         assert client.call("resolve", {"query": "0xffff800012340003"})["payload"]["function_address"] == BASE
         assert client.call("strings", {"offset": 599, "limit": 4})["payload"]["complete"]
 
