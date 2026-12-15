@@ -1,6 +1,7 @@
 #include "GuiSessionBroker.h"
 
 #include "../ResourceLimits.h"
+#include "SharedReads.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -15,22 +16,6 @@
 #include <QTimer>
 #include <QUuid>
 #include <QtEndian>
-
-namespace {
-/// Worker reads exported by the attached binary query service.
-const QSet<QString> ReadOperations{"metadata",    "functions",
-                                   "disasm",      "bytes",
-                                   "decompile",   "cfg",
-                                   "xrefs",       "strings",
-                                   "imports",     "string_references",
-                                   "call_paths",  "call_tree",
-                                   "search",      "resolve",
-                                   "file_bytes",  "binary_layout",
-                                   "cfg_summary", "function_type",
-                                   "stack_frame", "source_variables",
-                                   "local_types", "local_type",
-                                   "unwind_frame"};
-} // namespace
 
 GuiSessionBroker::GuiSessionBroker(QObject *parent)
     : QObject(parent),
@@ -284,7 +269,7 @@ void GuiSessionBroker::handle(QLocalSocket *socket,
                    {"payload", selection_}});
     return;
   }
-  if (!ReadOperations.contains(operation)) {
+  if (!neverd::gui::sharedSessionReads().contains(operation)) {
     error(socket, id, "unsupported", "Only session read queries are exposed");
     return;
   }
