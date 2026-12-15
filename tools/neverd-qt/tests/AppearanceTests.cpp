@@ -28,6 +28,7 @@
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
 #include "Language.h"
+#include "LoadQuestionDialog.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
@@ -95,6 +96,7 @@
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
@@ -1117,6 +1119,49 @@ private slots:
     }
   }
 
+  void loadQuestionKeepsItsAnswerAndIconAcrossThemes() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode::Dark);
+    LoadQuestionDialog::Text prompt;
+    prompt.glyph = QStringLiteral("names");
+    prompt.question = QStringLiteral("Continue?");
+    LoadQuestionDialog question(QStringLiteral("loadQuestion"), prompt);
+    QLabel *heading = nullptr;
+    for (auto *label : question.findChildren<QLabel *>())
+      if (!label->pixmap().isNull())
+        heading = label;
+    QVERIFY(heading);
+    question.show();
+    question.activateWindow();
+    QTRY_VERIFY(question.isActiveWindow());
+    auto *yes = question.findChild<QPushButton *>("yes");
+    auto *no = question.findChild<QPushButton *>("no");
+    QVERIFY(yes && no);
+    QTRY_VERIFY(yes->hasFocus());
+    auto *answer = yes;
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      // Move off the initial default before the two high contrast themes.
+      if (mode == Theme::Mode::HighContrastLight) {
+        answer = no;
+        answer->setFocus(Qt::TabFocusReason);
+        QVERIFY(answer->hasFocus());
+      }
+      theme.setMode(mode);
+      QCOMPARE(question.focusWidget(), answer);
+      QVERIFY(answer->isDefault());
+      const int side = heading->style()->pixelMetric(QStyle::PM_SmallIconSize);
+      QCOMPARE(heading->pixmap().toImage(),
+               icon(prompt.glyph).pixmap(side, side).toImage());
+    }
+    QSignalSpy rejected(&question, &QDialog::rejected);
+    QTest::keyClick(no, Qt::Key_Return);
+    QCOMPARE(rejected.count(), 1);
+  }
+
   void themeFollowsTheDesktopWhileChosen() {
     Theme &theme = Theme::instance();
     const auto restore = qScopeGuard([&] {
@@ -1679,6 +1724,39 @@ private slots:
     QCOMPARE(at(QPoint(second.right(), middle)), outline);
     QVERIFY(at(QPoint(first.right(), middle)) != outline);
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
+  }
+
+  void fileDialogFitsItsPlacesOnce() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto folder = root.filePath(QStringLiteral("Shared documents"));
+    QVERIFY(QDir().mkdir(folder));
+    QFileDialog dialog(nullptr, QString(), root.path());
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    // Qt remembers the sidebar separately from the workbench settings.
+    const auto original = dialog.saveState();
+    const auto restore = qScopeGuard([&] { dialog.restoreState(original); });
+    dialog.setSidebarUrls({QUrl::fromLocalFile(folder)});
+    auto *places = dialog.findChild<QListView *>("sidebar");
+    QVERIFY(places);
+    auto *split = qobject_cast<QSplitter *>(places->parentWidget());
+    QVERIFY(split);
+    // Start narrow, regardless of the width Qt remembered last time.
+    split->setSizes({places->minimumSizeHint().width(), dialog.width()});
+    dialog.show();
+    QTRY_VERIFY(places->isVisible());
+    const int needed = places->sizeHintForColumn(0);
+    QVERIFY(needed > 0);
+    QVERIFY(places->viewport()->width() >= needed);
+    QVERIFY(places->width() < split->widget(1)->width());
+
+    // Do not fight a user making more room for the file list.
+    split->setSizes({places->minimumSizeHint().width(), dialog.width()});
+    const int chosen = places->width();
+    QVERIFY(chosen < needed);
+    dialog.hide();
+    dialog.show();
+    QCOMPARE(places->width(), chosen);
   }
 
   void listRowsUseSmallIconsByDefault() {

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.33"
+  version: "1.34"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep default list icons on the workbench grid in the command palette, file chooser and completion popups. Check the size passed to the row delegate."
+  changelog: "Fit file chooser places once, check translated field labels and preserve the focused answer and heading icon across live theme changes."
 ---
 # Qt UI Design
 

@@ -15,11 +15,14 @@
 #include "WorkbenchStyle.h"
 
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QEvent>
 #include <QFile>
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QPalette>
+#include <QPointer>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
@@ -495,7 +498,17 @@ void Theme::apply() {
       last = match.capturedEnd();
     }
     resolved += QStringView(sheet).mid(last);
+    // A style change relays out QDialogButtonBox, briefly hiding its
+    // buttons. Do not let focus (and Return) move to a different answer.
+    const QPointer<QPushButton> answer =
+        qobject_cast<QPushButton *>(application->focusWidget());
     application->setStyleSheet(resolved);
+    auto *focus = application->focusWidget();
+    if (answer && focus && focus != answer && answer->isVisible() &&
+        answer->isEnabled() &&
+        focus->parentWidget() == answer->parentWidget() &&
+        qobject_cast<QDialogButtonBox *>(answer->parentWidget()))
+      answer->setFocus();
   }
   emit changed();
 }

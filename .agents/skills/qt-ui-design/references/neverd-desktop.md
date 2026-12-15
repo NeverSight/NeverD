@@ -1113,9 +1113,9 @@ The user's condition for the audit: what works here must not break there.
 - Do not compare a widget's picture before and after an event on a real
   window; activation can fall between the two. Take both once it has
   settled (the heading check selects a row, then clears the selection).
-- `QFileDialog::getOpenFileName` is native on both. A test that expects no
-  chooser sets `Qt::AA_DontUseNativeDialogs` for its length, so a regression
-  fails there instead of holding the run until it times out.
+- NeverD sets `Qt::AA_DontUseNativeDialogs` in
+  `WindowFrame::prepareNativeWindows`. A standalone test without that setup
+  should opt into Qt widgets too, or a native chooser may block the run.
 - A test that presses a key in a dialog opened over the workbench waits for
   `dialog->isActiveWindow()`, not for `activeModalWidget()` or `isVisible()`.
   Return in a code view is "Jump to operand" (`Actions.def`), and a key sent
@@ -1462,6 +1462,15 @@ replacement and deletion with Cancel as the default.
 
 ### Opening a file and answering load questions
 
+- In the Qt file chooser, measure the places column with its actual delegate,
+  font and viewport, not a sample string. Widen a narrow initial split just
+  enough, bounded like the other file columns. Keep the file list usable.
+  Do not shrink a wider sidebar or impose a minimum that prevents dragging.
+  Check List, Details, a long favorite, RTL and a large font.
+- Check the location and file type labels in a translated Open and Save As
+  dialog. Qt catalogs can lag a change to an access key. Supply the exact
+  missing Qt keys in the application catalogs; let Qt translations take
+  priority and leave custom labels and keyboard buddies intact.
 - Put the file name above its quieter parent folder. Elide the lines
   independently, keep the full path on the name, and put the access key on
   **Load as**, never on a string assembled from the path. Check long names,
@@ -1477,6 +1486,10 @@ replacement and deletion with Cancel as the default.
   **No** as its default. Paths elide in the middle, sample names at the end.
   Keep full details accessible. Never leave an empty path line in a PDB
   question when only the file name is available.
+- Switch the theme while the question is visible. Its `IconLabel` should
+  match a fresh window. Check the focused button and what Return activates,
+  not just the fill. Restyling a button box must not change the answer,
+  including when the user has moved focus away from the initial default.
 
 ## Hierarchy and proportion
 

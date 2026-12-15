@@ -1252,6 +1252,10 @@ choose from. In Python and in the model and baseline fields of Model
 Security Scan, use the file icon for one file and **Folder…** for a
 directory. These controls also work with the keyboard.
 
+The file chooser gives its sidebar room for common folder names when it
+opens. Drag the divider to make more room for folders or for the file list.
+Switching between list and detail views keeps the divider where you put it.
+
 In the Python and Lua windows, **Copy source** and **Export source…**
 apply to the selected function or prototype. You can export original
 bytes even when there is no text to copy. **Export report…** saves the

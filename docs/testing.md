@@ -7524,6 +7524,13 @@ The shared frame tests separately exercise native edge gestures.
 delegate in all four themes, including when a view requests its own size.
 Compare the command palette and filename completions with the file dialog's
 list and details modes: switching modes should not enlarge the glyphs.
+`fileDialogFitsItsPlacesOnce` starts with a narrow sidebar, checks the folder
+label fits, then narrows it again and reopens the same chooser. Check the
+location and type labels in a non-English Open and Save As window too:
+`NeverDGuiLanguages` covers both catalog keys even without Qt language packs.
+`loadQuestionKeepsItsAnswerAndIconAcrossThemes` changes themes with a load
+question open. Its icon should match a fresh rendering, and its focused
+answer must remain the default.
 `fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
 and both kinds of combo across all four palettes. It checks that hover and
 focus change the edge, not the fill. Ordinary themes distinguish typing from

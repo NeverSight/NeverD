@@ -52,6 +52,8 @@ namespace {
 constexpr char FileDialogPlaces[] = "sidebar";
 /// The object name of Qt's file dialog detail view.
 constexpr char FileDialogDetails[] = "treeView";
+/// A user can resize the places pane after its first fit.
+constexpr char FittedPlaces[] = "neverdFittedPlaces";
 /// Marks a detail view whose columns already follow its folders.
 constexpr char FittedColumns[] = "neverdFittedColumns";
 /// Marks a header whose columns keep their headings whole.
@@ -63,6 +65,29 @@ constexpr char QuickStartAction[] = "quickStartAction";
 constexpr char PatchEditor[] = "patchEditor";
 constexpr char LoadProgressCard[] = "loadProgressCard";
 constexpr char CommandPalette[] = "commandPalette";
+
+/// Give common folder names room without letting a long favorite take
+/// over the file list. Change the initial split, not the pane's minimum.
+void fitFilePlaces(QFileDialog &dialog) {
+  auto *places =
+      dialog.findChild<QAbstractItemView *>(QLatin1String(FileDialogPlaces));
+  if (!places || places->property(FittedPlaces).toBool())
+    return;
+  auto *split = qobject_cast<QSplitter *>(places->parentWidget());
+  if (!split || split->count() != 2 || split->widget(0) != places)
+    return;
+  places->setProperty(FittedPlaces, true);
+  const auto sizes = split->sizes();
+  const int room = sizes.front() + sizes.back();
+  const int frame = places->width() - places->viewport()->width();
+  const int wanted = places->sizeHintForColumn(0) + frame +
+                     ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+  const int width = std::min(
+      {wanted, room / 2,
+       ::neverd::limits::gui_config::kWorkbenchStyleFileColumnMaximumWidth});
+  if (sizes.front() > 0 && sizes.front() < width)
+    split->setSizes({width, room - width});
+}
 
 /// Lets a file dialog's names take the width its size, type and date leave.
 /// Qt sizes those three from samples narrower than what it shows ("128.88
@@ -1402,11 +1427,12 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
         (qobject_cast<QFileDialog *>(dialog) ||
          qobject_cast<QFontDialog *>(dialog))) {
       openWithRoom(*dialog);
-      auto *files = qobject_cast<QFileDialog *>(dialog);
-      if (auto *details = files ? files->findChild<QTreeView *>(
-                                      QLatin1String(FileDialogDetails))
-                                : nullptr)
-        fitFileColumns(*files, *details);
+      if (auto *files = qobject_cast<QFileDialog *>(dialog)) {
+        fitFilePlaces(*files);
+        if (auto *details =
+                files->findChild<QTreeView *>(QLatin1String(FileDialogDetails)))
+          fitFileColumns(*files, *details);
+      }
     }
     break;
   case QEvent::Move:
