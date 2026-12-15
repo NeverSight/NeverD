@@ -121,6 +121,9 @@ public:
                {"usage",
                 QJsonObject{{"prompt_tokens", 20}, {"completion_tokens", 10}}}};
     }
+    sendJson(index, value);
+  }
+  void sendJson(int index, const QJsonObject &value) {
     const auto data = QJsonDocument(value).toJson(QJsonDocument::Compact);
     auto *socket = Sockets[index].data();
     socket->write("HTTP/1.1 200 OK\r\nContent-Type: "
@@ -133,6 +136,33 @@ public:
 class InteractionTests final : public QObject {
   Q_OBJECT
 private slots:
+  void fetchModelsThroughTheWorkspaceBeforeSavingSettings() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ModelServer server;
+    WorkspaceClient workspace(directory.path());
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    const auto saved = workspace.modelSettings();
+    QSignalSpy done(&workspace, &WorkspaceClient::modelListResolved);
+    workspace.requestModelList(
+        42, {{"url", server.profile().BaseUrl}, {"protocol", "responses"}}, {},
+        false);
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.sendJson(
+        0, {{"data", QJsonArray{QJsonObject{{"id", "sample"},
+                                            {"context_length", 65536}}}}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 42);
+    const auto models = done[0][1].toList();
+    QCOMPARE(models.size(), 1);
+    QCOMPARE(models.front().toMap()["id"].toString(), "sample");
+    QCOMPARE(models.front().toMap()["contextTokens"].toInt(), 65536);
+    QVERIFY(done[0][2].toString().isEmpty());
+    QCOMPARE(workspace.modelSettings(), saved);
+    QVERIFY(workspace.prepareClose());
+  }
+
   void dependencyImportsRespectWorkspaceApprovals() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

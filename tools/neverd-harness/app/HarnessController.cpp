@@ -373,6 +373,7 @@ bool HarnessController::flush(QString &error) {
 
 ShutdownStatus HarnessController::prepareShutdown() {
   cancelModelContext();
+  cancelModelList();
   MemoryTimer.stop();
   Learner.cancel();
   if (credentialBusy()) {

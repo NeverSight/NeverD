@@ -10,6 +10,9 @@ Dialog {
     property var efforts: ["", "low", "medium", "high", "max"]
     property var baseline: ({})
     property int lookupId: 0
+    property int listId: 0
+    property bool fetchingModels: false
+    property string listError: ""
     property bool checkingLimit: false
     property bool verifiedLimit: false
     property string limitMessage: ""
@@ -33,6 +36,32 @@ Dialog {
             completionTokenField: tokenField.currentIndex === 0 ? "max_completion_tokens" : "max_tokens",
             reasoningEffort: efforts[effort.currentIndex]}
     }
+    function serverSettings() {
+        return {protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(),
+                anthropicVersion: version.text}
+    }
+    function invalidateModels() {
+        ++listId
+        if (fetchingModels) backend.cancelModelList()
+        fetchingModels = false
+        listError = ""
+        picker.close()
+        picker.models = []
+    }
+    function serverChanged() {
+        invalidateModels()
+        invalidateLimit()
+    }
+    function fetchModels() {
+        invalidateModels()
+        fetchingModels = true
+        backend.requestModelList(listId, serverSettings(), secret.text, removeKey.checked)
+    }
+    function setLimit(tokens) {
+        contextSize.text = String(tokens)
+        verifiedLimit = true
+        limitMessage = qsTr("Server limit · %1 tokens").arg(tokens.toLocaleString(Qt.locale(), "f", 0))
+    }
     // Only results for the current edit can replace the number in the form.
     function invalidateLimit() {
         lookupDelay.stop()
@@ -53,10 +82,9 @@ Dialog {
         if (!visible || !followLimit.checked || verifiedLimit || checkingLimit ||
             !endpoint.text.trim() || !modelName.text.trim() || backend.credentialBusy) return
         checkingLimit = true
-        backend.requestModelContext(++lookupId, {
-            protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(),
-            model: modelName.text.trim(), anthropicVersion: version.text
-        }, secret.text, removeKey.checked)
+        const settings = serverSettings()
+        settings.model = modelName.text.trim()
+        backend.requestModelContext(++lookupId, settings, secret.text, removeKey.checked)
     }
     Timer {
         id: lookupDelay
@@ -84,7 +112,7 @@ Dialog {
     readonly property bool hasSavedKey: !!(baseline && baseline.hasKey)
     onOpened: load()
     onClosed: {
-        invalidateLimit()
+        serverChanged()
         secret.clear()
         backend.cancelConnectionTest()
     }
@@ -92,15 +120,23 @@ Dialog {
         target: dialog.backend
         function onModelSettingsSaved() { if (dialog.visible) dialog.close() }
         function onCredentialChanged() {
+            if (dialog.backend.credentialBusy) dialog.invalidateModels()
             if (!dialog.backend.credentialBusy && !secret.activeFocus) dialog.checkLimit()
+        }
+        function onModelListResolved(requestId, models, error) {
+            if (requestId !== dialog.listId || !dialog.fetchingModels || !dialog.visible) return
+            dialog.fetchingModels = false
+            dialog.listError = error
+            if (models.length) {
+                picker.models = models
+                picker.show(modelName.text.trim())
+            }
         }
         function onModelContextResolved(requestId, tokens, error) {
             if (requestId !== dialog.lookupId || !dialog.checkingLimit || !dialog.visible) return
             dialog.checkingLimit = false
             if (tokens > 0) {
-                contextSize.text = String(tokens)
-                dialog.verifiedLimit = true
-                dialog.limitMessage = qsTr("Server limit · %1 tokens").arg(tokens.toLocaleString(Qt.locale(), "f", 0))
+                dialog.setLimit(tokens)
             } else {
                 followLimit.checked = false
                 dialog.manualLimit = contextSize.text
@@ -120,12 +156,13 @@ Dialog {
                 id: protocol
                 model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
                 Layout.fillWidth: true
-                onActivated: { dialog.invalidateLimit(); dialog.checkLimit() }
+                onActivated: { dialog.serverChanged(); dialog.checkLimit() }
             }
             Label { textFormat: Text.PlainText; text: qsTr("API URL"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
             Field {
                 id: endpoint; Layout.fillWidth: true
                 onTextEdited: {
+                    dialog.invalidateModels()
                     // A key typed for the previous address needs an explicit new choice.
                     if (secret.text) dialog.useManualLimit()
                     else dialog.invalidateLimit()
@@ -138,7 +175,7 @@ Dialog {
             Field {
                 id: secret
                 Layout.fillWidth: true
-                onTextEdited: dialog.invalidateLimit()
+                onTextEdited: dialog.serverChanged()
                 onEditingFinished: dialog.checkLimit()
                 echoMode: reveal.checked ? TextInput.Normal : TextInput.Password
                 placeholderText: dialog.hasSavedKey ? qsTr("Saved · Leave empty to keep the current key") : qsTr("Enter an API key, or leave empty for a local service without authentication")
@@ -149,20 +186,65 @@ Dialog {
                 CheckField { id: reveal; text: qsTr("Show new key") }
                 CheckField {
                     id: removeKey; visible: dialog.hasSavedKey; text: qsTr("Remove saved key")
-                    onToggled: { dialog.invalidateLimit(); dialog.checkLimit() }
+                    onToggled: { dialog.serverChanged(); dialog.checkLimit() }
                 }
             }
-            Label { textFormat: Text.PlainText; text: qsTr("Model name"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
-            Field {
-                id: modelName
-                objectName: "modelName"
+            Label { id: modelLabel; textFormat: Text.PlainText; text: qsTr("Model name"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
+            RowLayout {
+                id: modelRow
                 Layout.fillWidth: true
-                placeholderText: qsTr("Model ID used by the server")
-                onTextEdited: {
-                    dialog.invalidateLimit()
-                    if (followLimit.checked) lookupDelay.restart()
+                spacing: Theme.spaceSmall
+                Field {
+                    id: modelName
+                    objectName: "modelName"
+                    Accessible.name: modelLabel.text
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    rightPadding: openPicker.visible && !mirrored ? openPicker.width + 4 : 10
+                    leftPadding: openPicker.visible && mirrored ? openPicker.width + 4 : 10
+                    placeholderText: qsTr("Model ID used by the server")
+                    onTextEdited: {
+                        if (dialog.fetchingModels) dialog.invalidateModels()
+                        dialog.listError = ""
+                        dialog.invalidateLimit()
+                        if (followLimit.checked) lookupDelay.restart()
+                    }
+                    onEditingFinished: dialog.checkLimit()
+                    ActionButton {
+                        id: openPicker
+                        visible: picker.models.length > 0
+                        x: mirrored ? 1 : parent.width - width - 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        glyph: "chevron_down"
+                        hint: qsTr("Choose a model")
+                        onClicked: picker.show(modelName.text.trim())
+                    }
                 }
-                onEditingFinished: dialog.checkLimit()
+                ActionButton {
+                    objectName: "fetchModels"
+                    text: dialog.fetchingModels ? qsTr("Fetching…") : qsTr("Fetch models")
+                    enabled: !dialog.fetchingModels && !dialog.backend.credentialBusy && !!endpoint.text.trim()
+                    onClicked: dialog.fetchModels()
+                }
+                ModelPicker {
+                    id: picker
+                    parent: modelRow
+                    onSelected: (modelId, tokens) => {
+                        modelName.text = modelId
+                        dialog.invalidateLimit()
+                        if (followLimit.checked && tokens > 0) dialog.setLimit(tokens)
+                        else dialog.checkLimit()
+                        modelName.forceActiveFocus()
+                    }
+                }
+            }
+            Label {
+                visible: text.length > 0
+                text: dialog.listError
+                textFormat: Text.PlainText
+                color: Theme.error
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -243,7 +325,7 @@ Dialog {
                 Label { textFormat: Text.PlainText; text: qsTr("Chat output field"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Field {
                     id: version; Layout.fillWidth: true
-                    onTextEdited: dialog.invalidateLimit()
+                    onTextEdited: dialog.serverChanged()
                     onEditingFinished: dialog.checkLimit()
                 }
                 ChoiceField { id: tokenField; model: ["max_completion_tokens", "max_tokens"]; Layout.fillWidth: true }

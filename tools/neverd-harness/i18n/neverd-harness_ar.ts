@@ -1095,6 +1095,17 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>البحث عن نماذج</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>لا توجد نماذج مطابقة</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model ID used by the server</source>
         <translation>معرّف النموذج لدى الخادم</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>اختيار نموذج</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>جارٍ الجلب…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>جلب النماذج</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>تتجاوز استجابة النموذج حد الحجم المُكوَّن.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>تعذّر جلب النماذج (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>تعذّر جلب النماذج. تحقّق من عنوان URL لواجهة API أو أدخل اسم النموذج يدويًا.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>لم يُرجع الخادم أي نماذج. أدخل اسم النموذج يدويًا.</translation>
     </message>
 </context>
 <context>

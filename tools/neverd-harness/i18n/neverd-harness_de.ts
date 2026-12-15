@@ -1095,6 +1095,17 @@ Analyserevision %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Modelle suchen</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>Keine passenden Modelle</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1139,6 +1150,18 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>Model ID used by the server</source>
         <translation>Vom Server verwendete Modell-ID</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Modell auswählen</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Wird geladen…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>Modelle abrufen</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2394,6 +2417,21 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>Die Modellantwort überschreitet die konfigurierte Größenbegrenzung.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>Modelle konnten nicht abgerufen werden (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>Modelle konnten nicht abgerufen werden. Prüfen Sie die API-URL oder geben Sie den Modellnamen manuell ein.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>Keine Modelle zurückgegeben. Geben Sie den Modellnamen manuell ein.</translation>
     </message>
 </context>
 <context>
