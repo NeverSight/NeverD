@@ -345,7 +345,11 @@ if(BUILD_TESTING)
 
   qt_add_executable(neverd-qt-query-tests tests/QueryServiceTests.cpp QueryService.cpp
     PageDelta.cpp)
-  target_link_libraries(neverd-qt-query-tests PRIVATE Qt6::Core Qt6::Test)
+  if(NOT TARGET neverd_binary_queries)
+    add_subdirectory("../common/binary" nd-binary-queries)
+  endif()
+  target_link_libraries(neverd-qt-query-tests PRIVATE Qt6::Core Qt6::Test
+    neverd_binary_queries)
   target_include_directories(neverd-qt-query-tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../include")

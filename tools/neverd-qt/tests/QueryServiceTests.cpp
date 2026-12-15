@@ -1,5 +1,6 @@
 #include "QueryService.h"
 #include "ResourceLimits.h"
+#include "common/binary/Tools.h"
 #include "mcp/SharedReads.h"
 
 #include <QCoreApplication>
@@ -132,6 +133,21 @@ private slots:
       QCOMPARE(h.sent.last().operation, operation);
       h.reply(h.sent.size() - 1);
       QTRY_COMPARE(answer["status"].toString(), QString("ok"));
+    }
+  }
+
+  // An attached client is offered every project tool of the shared
+  // catalog, and the broker forwards only shared reads: a tool whose
+  // operation is not one was refused when called. The register trace, the
+  // C++ classes and the call arguments were.
+  void everyProjectToolIsASharedRead() {
+    // The catalog composes the overview from other reads.
+    const QSet<QString> composed{"binary_overview"};
+    const auto &reads = neverd::gui::sharedSessionReads();
+    for (const auto &tool : neverd::binary_tools::projectTools()) {
+      const auto operation = QString::fromStdString(tool.Operation);
+      QVERIFY2(composed.contains(operation) || reads.contains(operation),
+               qPrintable(operation));
     }
   }
 

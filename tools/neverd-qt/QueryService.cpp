@@ -93,7 +93,9 @@ bool readable(const QString &operation) {
                                         "call_tree",
                                         "search",
                                         "binary_layout",
-                                        "file_bytes"};
+                                        "file_bytes",
+                                        "classes",
+                                        "call_arguments"};
   return operation == QLatin1String(neverd::gui::unwind_info::kOperation) ||
          cacheable(operation) || operations.contains(operation);
 }
