@@ -437,6 +437,24 @@ TEST(TypeParse, GrowingTokenStreamsKeepMacroValuesSpellingAndSourceOrder) {
   }
 }
 
+TEST(TypeParse, WideMacroValuesSurviveRedefinitionAndPackChanges) {
+  const auto Library = parsed(R"(
+    #define BIG 0x100000003ULL
+    #define COUNT (BIG - 0x100000000ULL)
+    #define ALIGNMENT 1
+    #pragma pack(push, ALIGNMENT)
+    struct Before { char a[COUNT]; unsigned int b; };
+    #pragma pack(pop)
+    #undef BIG
+    #define BIG 0x100000005ULL
+    struct After { char a[COUNT]; unsigned int b; };
+    struct Characters { char a['D' - 'A']; };
+  )");
+  EXPECT_EQ(recordOf(Library, "Before").Size, 7u);
+  EXPECT_EQ(recordOf(Library, "After").Size, 12u);
+  EXPECT_EQ(recordOf(Library, "Characters").Size, 3u);
+}
+
 TEST(TypeParse, EmptyAndGrowingMacroReplacementsKeepDeclarations) {
   constexpr unsigned Fields = 96;
   constexpr unsigned Records = 24;
