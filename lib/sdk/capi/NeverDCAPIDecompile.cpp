@@ -310,11 +310,21 @@ void emitMedView(const MedFunc &F, const LowFunc *Low, const IRRowSink &Sink) {
 
 namespace {
 /// Why \p Entry has no HighIR, naming the pipeline's audit disposition when
-/// it recorded one (for example a rejected or absorbed candidate).
+/// it recorded one (for example a rejected or absorbed candidate), and the
+/// section of \p Img that holds it where that section runs no code: a
+/// function asked for at an address of its data has no instructions there.
 std::string missingHighFunctionReason(const PipelineResult &Result,
+                                      const BinaryImage &Img,
                                       neverd_va_t Entry) {
-  return missingPipelineFunctionReason(Result, Entry,
-                                       "function not found in HighIR");
+  std::string Reason = missingPipelineFunctionReason(
+      Result, Entry, "function not found in HighIR");
+  if (const Section *Holder = Img.getSectionFor(Entry);
+      Holder && !Holder->isExecutable())
+    Reason += ": 0x" + llvm::utohexstr(Entry) + " lies in " +
+              (Holder->Name.empty() ? std::string("a section") : Holder->Name) +
+              ", which the image does not execute; it holds data, and no "
+              "code starts there";
+  return Reason;
 }
 
 std::string refusedFunctionNotes(const PipelineResult &Result,
@@ -1024,7 +1034,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
     return dupStr(std::string());
   const HighFunc *HF = S->findHighFunc(FuncEntry);
   if (!HF) {
-    S->setError(missingHighFunctionReason(S->PipeResult, FuncEntry));
+    S->setError(missingHighFunctionReason(S->PipeResult, S->Img, FuncEntry));
     return dupStr(std::string());
   }
 
@@ -2720,7 +2730,7 @@ const char *neverd_ir_high(neverd_session_t Sess, neverd_va_t FuncEntry) {
 
   const HighFunc *HF = S->findHighFunc(FuncEntry);
   if (!HF) {
-    S->setError(missingHighFunctionReason(S->PipeResult, FuncEntry));
+    S->setError(missingHighFunctionReason(S->PipeResult, S->Img, FuncEntry));
     return dupStr(std::string());
   }
 

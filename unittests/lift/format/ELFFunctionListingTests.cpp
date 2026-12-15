@@ -484,6 +484,40 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
   EXPECT_FALSE(AtEntry.errContains("lies inside")) << AtEntry.err;
 }
 
+TEST_F(ELFFunctionListingTest, AnEntryInDataSaysItHoldsNoCode) {
+  // An address of the image's data that a function is asked for at holds
+  // no instruction: the failure names the section and says so.
+  const fs::path Source = tmpFile("dataentry.c");
+  std::ofstream(Source) << "const char table[32] = \"abcdefgh\";\n"
+                           "int helper(int x) { return table[x & 7]; }\n";
+  const fs::path Library = tmpFile("dataentry.so");
+  const RunResult Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-O1", "-fPIC", "-shared",
+                     "-nostdlib", Source.string(), "-o", Library.string()});
+  if (!Built.ok())
+    GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
+                 << Built.err;
+  auto Image = ELFLoader().load(Library);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const Symbol *Table = Image->findSymbol("table");
+  ASSERT_NE(Table, nullptr);
+  const Section *Holder = Image->getSectionFor(Table->Addr);
+  ASSERT_NE(Holder, nullptr);
+  ASSERT_FALSE(Holder->isExecutable());
+  const fs::path C = tmpFile("dataentry-out.c");
+  const RunResult InData =
+      exec(ndBin(), {"decompile", "--func=0x" + llvm::utohexstr(Table->Addr),
+                     "-o", C.string(), Library.string()});
+  EXPECT_FALSE(InData.ok());
+  EXPECT_TRUE(InData.errContains("lies in " + Holder->Name +
+                                 ", which the image does not execute"))
+      << InData.err;
+  const RunResult AtEntry = exec(ndBin(), {"decompile", "--func=helper", "-o",
+                                           C.string(), Library.string()});
+  ASSERT_TRUE(AtEntry.ok()) << AtEntry.err;
+  EXPECT_FALSE(AtEntry.errContains("does not execute")) << AtEntry.err;
+}
+
 TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   // A 16-bit LEAVE pops two bytes. After a 32-bit push of %ebp it leaves
   // the RET two bytes below the return address, so the RET goes to the
