@@ -42,6 +42,7 @@ namespace neverd {
 bool simplifyAllExprs(std::vector<HighStmt> &);
 void zeroUndemandedUnknownBytes(HighFunc &, Arch);
 void eliminateUnusedValues(HighFunc &);
+ExprPtr projectHighIntegerBits(const ExprPtr &, uint64_t);
 } // namespace neverd
 
 namespace {
@@ -3789,6 +3790,22 @@ TEST(HighExprSimplify, ADefinitionKeepsTheNumberItWrites) {
     EXPECT_EQ(F.Body.front().Val->ConstVal, 64U);
     EXPECT_EQ(F.Body.front().Val->Type->Size, 4U);
   }
+}
+
+TEST(HighExprSimplify, AnAndOfABitsNoOneReadsIsZero) {
+  // `(x & 0xFF00) | flag` read as its low byte: the AND's bits are all above
+  // it, so the AND is zero, not `0 & 0`.
+  auto X = HighExpr::makeVar(tempOfSize(1, 4));
+  auto Flag = HighExpr::makeVar(tempOfSize(2, 4));
+  auto High =
+      HighExpr::makeBinop(NdOp::INT_AND, X, HighExpr::makeConst(0xFF00, 4));
+  auto Word = HighExpr::makeBinop(NdOp::INT_OR, High, Flag);
+  const auto Projected = projectHighIntegerBits(Word, 0xFF);
+  ASSERT_EQ(Projected->Kind, ExprKind::BinOp) << Projected->str();
+  ASSERT_EQ(Projected->Operands.size(), 2U);
+  EXPECT_EQ(Projected->Operands[0]->Kind, ExprKind::Const) << Projected->str();
+  EXPECT_EQ(Projected->Operands[0]->ConstVal, 0U);
+  EXPECT_EQ(Projected->Operands[1], Flag);
 }
 
 TEST(HighExprSimplify, VoidReturnDiscardsOnlyUnobservedResultBits) {

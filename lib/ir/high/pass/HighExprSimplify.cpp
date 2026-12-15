@@ -165,6 +165,10 @@ static bool zeroOrOne(const ExprPtr &E, unsigned Depth = 0) {
              zeroOrOne(E->Operands[2], Depth + 1);
     if (E->Operands.size() != 2)
       return false;
+    // The low bytes of zero or one are that value.
+    if (E->Op == NdOp::SUBBYTES)
+      return isScalarLiteral(E->Operands[1]) && E->Operands[1]->ConstVal == 0 &&
+             zeroOrOne(E->Operands[0], Depth + 1);
     if (E->Op == NdOp::INT_AND)
       return zeroOrOne(E->Operands[0], Depth + 1) ||
              zeroOrOne(E->Operands[1], Depth + 1);
@@ -1471,6 +1475,22 @@ static ExprPtr demandMaskedBits(const ExprPtr &E, uint64_t Demand,
     Copy->Operands = {std::move(Projected)};
     return Copy;
   }
+  // A view of bytes at an offset reads those bits of its operand.
+  if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+      E->Operands.size() == 2 && E->Operands[0] && E->Operands[1] &&
+      isScalarLiteral(E->Operands[1]) && E->Operands[0]->Type &&
+      E->Operands[0]->Type->Kind == NdTypeKind::Int &&
+      E->Operands[0]->Type->Size <= 8 &&
+      E->Operands[1]->ConstVal + E->Type->Size <= E->Operands[0]->Type->Size) {
+    const auto &In = E->Operands[0];
+    auto Projected = demandMaskedBits(
+        In, Demand << (E->Operands[1]->ConstVal * 8), Budget, Discardability);
+    if (Projected == In)
+      return E;
+    auto Copy = std::make_shared<HighExpr>(*E);
+    Copy->Operands[0] = std::move(Projected);
+    return Copy;
+  }
   if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
       E->Operands.size() == 3 && E->Operands[0] && E->Operands[1] &&
       E->Operands[2] && E->Operands[1]->Type && E->Operands[2]->Type &&
@@ -1552,6 +1572,17 @@ static ExprPtr demandMaskedBits(const ExprPtr &E, uint64_t Demand,
   auto Right = demandMaskedBits(R, ChildDemand(L), Budget, Discardability);
   if (Left == L && Right == R)
     return E;
+  // An AND with an operand the projection made zero is zero.
+  if (E->Op == NdOp::INT_AND)
+    for (const auto &[Zero, Other] :
+         {std::pair{&Left, &Right}, std::pair{&Right, &Left}})
+      if (isScalarLiteral(*Zero) && (*Zero)->ConstVal == 0 &&
+          Discardability.canDiscard(*Other)) {
+        auto Result = HighExpr::makeConst(0, E->Type->Size,
+                                          ConstantAddressProvenance::Scalar);
+        Result->Type = E->Type;
+        return Result;
+      }
   auto Copy = std::make_shared<HighExpr>(*E);
   Copy->Operands = {std::move(Left), std::move(Right)};
   return Copy;

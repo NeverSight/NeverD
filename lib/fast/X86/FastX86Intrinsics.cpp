@@ -22,7 +22,8 @@
 ///   formats, and conversions to an integer that round toward zero.
 /// - Comparisons, whose flags are the outcomes of the comparison: CF where
 ///   the first operand is less or the two are unordered, ZF where they are
-///   equal or unordered, PF where they are unordered.
+///   equal or unordered, PF where they are unordered; and CMPSS's and
+///   CMPSD's masks, all ones where their predicate's comparison holds.
 /// - Rounding to an integral value to the nearest even, down or up.
 ///
 /// The MXCSR value such an instruction reads is a value of its own, which the
@@ -256,6 +257,50 @@ IntrinsicMeaning neverd::fast::readX86Intrinsic(ValueGraph &Values,
   case X86PlainOperation::Compare:
     Number = Compared();
     break;
+  case X86PlainOperation::CompareMask: {
+    // The element's bits all set where the predicate's comparison holds.
+    using Test = X86ComparePredicate::Test;
+    const X86ComparePredicate Form = x86ComparePredicate(Reading->Predicate);
+    const Value A = Form.Swapped ? Right : Left;
+    const Value B = Form.Swapped ? Left : Right;
+    const uint64_t Ones =
+        Bytes >= 8 ? ~UINT64_C(0) : (UINT64_C(1) << (Bytes * 8)) - 1;
+    Value Truth = NoValue;
+    switch (Form.Holds) {
+    case Test::Less:
+      Truth = Values.operation(NdOp::FLOAT_LESS, 1, A, B);
+      break;
+    case Test::LessEqual:
+      Truth = Values.operation(NdOp::FLOAT_LESSEQUAL, 1, A, B);
+      break;
+    case Test::Equal:
+      Truth = Values.operation(NdOp::FLOAT_EQUAL, 1, A, B);
+      break;
+    case Test::NotEqual:
+      Truth = Values.operation(NdOp::FLOAT_NOTEQUAL, 1, A, B);
+      break;
+    case Test::Unordered:
+      Truth = Values.operation(NdOp::BOOL_OR, 1,
+                               Values.operation(NdOp::FLOAT_ISNAN, 1, A),
+                               Values.operation(NdOp::FLOAT_ISNAN, 1, B));
+      break;
+    case Test::LessOrGreater:
+      Truth = Values.operation(NdOp::BOOL_OR, 1,
+                               Values.operation(NdOp::FLOAT_LESS, 1, A, B),
+                               Values.operation(NdOp::FLOAT_LESS, 1, B, A));
+      break;
+    case Test::False:
+    case Test::True:
+      Truth = Values.constant(Form.Holds == Test::True, 1);
+      break;
+    }
+    if (Form.Negated)
+      Truth = Values.operation(NdOp::BOOL_NOT, 1, Truth);
+    Number = Values.operation(NdOp::SELECT, Bytes, Truth,
+                              Values.constant(Ones, Bytes),
+                              Values.constant(0, Bytes));
+    break;
+  }
   case X86PlainOperation::RoundEven:
     Number = Values.operation(NdOp::FLOAT_ROUNDEVEN, Bytes, Right);
     break;

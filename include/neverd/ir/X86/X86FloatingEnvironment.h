@@ -159,7 +159,69 @@ enum class X86PlainOperation : uint8_t {
   RoundEven,
   Floor,
   Ceil,
+  /// The element's bits all set where a comparison of the left operand with
+  /// the right one holds, all clear elsewhere: CMPSS's and CMPSD's mask, its
+  /// comparison the predicate's (x86ComparePredicate).
+  CompareMask,
 };
+
+/// The comparison an x86 compare predicate (CMPSS's immediate, 0 to 31)
+/// tests: one of these of the left operand L and the right one R, with the
+/// operands swapped and the outcome negated as it says. The signaling and
+/// quiet twins (P and P + 16) test the same.
+struct X86ComparePredicate {
+  enum class Test : uint8_t {
+    Less,          // L < R
+    LessEqual,     // L <= R
+    Equal,         // L == R
+    NotEqual,      // L != R, a NaN included
+    Unordered,     // either a NaN
+    LessOrGreater, // L < R || L > R
+    False,
+    True,
+  };
+  Test Holds = Test::False;
+  bool Swapped = false;
+  bool Negated = false;
+};
+
+constexpr X86ComparePredicate x86ComparePredicate(unsigned Predicate) {
+  using T = X86ComparePredicate::Test;
+  switch (Predicate & 15) {
+  case 0: // EQ
+    return {T::Equal};
+  case 1: // LT
+    return {T::Less};
+  case 2: // LE
+    return {T::LessEqual};
+  case 3: // UNORD
+    return {T::Unordered};
+  case 4: // NEQ
+    return {T::NotEqual};
+  case 5: // NLT
+    return {T::Less, false, true};
+  case 6: // NLE
+    return {T::LessEqual, false, true};
+  case 7: // ORD
+    return {T::Unordered, false, true};
+  case 8: // EQ_UQ
+    return {T::LessOrGreater, false, true};
+  case 9: // NGE
+    return {T::LessEqual, true, true};
+  case 10: // NGT
+    return {T::Less, true, true};
+  case 11: // FALSE
+    return {T::False};
+  case 12: // NEQ_OQ
+    return {T::LessOrGreater};
+  case 13: // GE
+    return {T::LessEqual, true};
+  case 14: // GT
+    return {T::Less, true};
+  default: // TRUE
+    return {T::True};
+  }
+}
 
 /// How a numerical-state intrinsic reads as C's operation (x86PlainFloating).
 /// Inputs are counted with the intrinsic's name as input 0.
@@ -185,6 +247,8 @@ struct X86PlainFloating {
   unsigned ResultBytes = 0;
   /// The operands' bytes where the controls say; 0 where their widths do.
   unsigned OperandBytes = 0;
+  /// A mask comparison's predicate (x86ComparePredicate).
+  unsigned Predicate = 0;
 };
 
 namespace x86_plain_detail {
@@ -364,6 +428,32 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
       Plain.MemoryBytes = Plain.OperandBytes;
     } else {
       Plain.Right = 2;
+    }
+    return Plain;
+  }
+  case Intrinsic::X86FPMaskCompareState:
+  case Intrinsic::X86FPMaskCompareMemoryState: {
+    // The control, the predicate, the operands and MXCSR; a memory form
+    // reads its right operand's address first.
+    const bool Memory = Id == Intrinsic::X86FPMaskCompareMemoryState;
+    const std::optional<uint64_t> Control = Constant(Memory ? 2 : 1);
+    const std::optional<uint64_t> Immediate = Constant(Memory ? 3 : 2);
+    if (NumInputs != 6 || !Control || !Immediate || *Control >= 8 ||
+        !x86FPMaskCompareIsScalar(unsigned(*Control)))
+      return std::nullopt;
+    Plain.Operation = X86PlainOperation::CompareMask;
+    Plain.Predicate =
+        x86FPMaskComparePredicate(unsigned(*Control), unsigned(*Immediate));
+    Plain.OperandBytes = x86FPMaskCompareElementBytes(unsigned(*Control));
+    Plain.ResultBytes = Plain.OperandBytes;
+    Plain.State = 5;
+    if (Memory) {
+      Plain.Left = 4;
+      Plain.Address = 1;
+      Plain.MemoryBytes = Plain.OperandBytes;
+    } else {
+      Plain.Left = 3;
+      Plain.Right = 4;
     }
     return Plain;
   }

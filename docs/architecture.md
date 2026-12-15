@@ -19558,9 +19558,15 @@ instructions of a function that does neither as C's operations
 (`readX86FloatingAsC`, which LowToMed runs for both C routes). That covers
 arithmetic, square root, x86's minimum and maximum as selections, conversions,
 truncation through the x86-indefinite conversion, rounding to an integral
-value, and comparisons, whose flags become the comparisons they hold for.
-Such an operation rounds as the environment the function runs in says and
-raises the same flags there, as the C the function was compiled from did.
+value, and comparisons, whose flags become the comparisons they hold for. A
+compare mask (`CMPSD`, `CMPSS` and their VEX forms, every predicate) is its
+comparison choosing all ones or zero, so the mask anded with one, or read
+through a narrower view, is the comparison. Such an operation rounds as the
+environment the function runs in says and raises the same flags there, as
+the C the function was compiled from did, with one exception: whether a
+comparison raises the invalid flag for a quiet NaN is the recompiling
+compiler's choice (C's Annex F makes `<` signaling, as GCC does; Clang makes
+it quiet unless its floating environment is strict).
 The instruction's MXCSR read and write go with it. Lifting, patching and
 analysis keep the completion scope above, and so does every function that
 touches the environment itself. HighIR folds a boolean combination of

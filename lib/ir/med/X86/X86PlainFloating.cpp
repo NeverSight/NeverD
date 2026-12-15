@@ -408,6 +408,52 @@ bool readX86FloatingAsC(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     case X86PlainOperation::Ceil:
       Value = Emit(NdOp::FLOAT_CEIL, Bytes, {Right});
       break;
+    case X86PlainOperation::CompareMask: {
+      // The element's bits all set where the predicate's comparison holds.
+      using Test = X86ComparePredicate::Test;
+      const X86ComparePredicate Form = x86ComparePredicate(Reading.Predicate);
+      const MedVar &A = Form.Swapped ? Right : Left;
+      const MedVar &B = Form.Swapped ? Left : Right;
+      const uint64_t Ones =
+          Number >= 8 ? ~UINT64_C(0) : (UINT64_C(1) << (Number * 8)) - 1;
+      if (Form.Holds == Test::False || Form.Holds == Test::True) {
+        Value = MedVar::makeConst(
+            (Form.Holds == Test::True) != Form.Negated ? Ones : 0,
+            uint16_t(Number));
+        break;
+      }
+      MedVar Truth;
+      switch (Form.Holds) {
+      case Test::Less:
+        Truth = Emit(NdOp::FLOAT_LESS, 1, {A, B});
+        break;
+      case Test::LessEqual:
+        Truth = Emit(NdOp::FLOAT_LESSEQUAL, 1, {A, B});
+        break;
+      case Test::Equal:
+        Truth = Emit(NdOp::FLOAT_EQUAL, 1, {A, B});
+        break;
+      case Test::NotEqual:
+        Truth = Emit(NdOp::FLOAT_NOTEQUAL, 1, {A, B});
+        break;
+      case Test::Unordered:
+        Truth = Emit(
+            NdOp::BOOL_OR, 1,
+            {Emit(NdOp::FLOAT_ISNAN, 1, {A}), Emit(NdOp::FLOAT_ISNAN, 1, {B})});
+        break;
+      default:
+        Truth = Emit(NdOp::BOOL_OR, 1,
+                     {Emit(NdOp::FLOAT_LESS, 1, {A, B}),
+                      Emit(NdOp::FLOAT_LESS, 1, {B, A})});
+        break;
+      }
+      if (Form.Negated)
+        Truth = Emit(NdOp::BOOL_NOT, 1, {Truth});
+      Value = Emit(NdOp::SELECT, Number,
+                   {Truth, MedVar::makeConst(Ones, uint16_t(Number)),
+                    MedVar::makeConst(0, uint16_t(Number))});
+      break;
+    }
     case X86PlainOperation::Compare: {
       // CF where left is less or the two are unordered, ZF where they are
       // equal or unordered, PF where they are unordered: those read, and all

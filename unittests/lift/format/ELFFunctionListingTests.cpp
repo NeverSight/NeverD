@@ -916,6 +916,135 @@ three:
       << FastBody("tested");
 }
 
+TEST_F(ELFFunctionListingTest, ScalarCompareMasksReadAsCComparisons) {
+  // CMPSD, CMPSS and their VEX forms set an element's bits where their
+  // predicate holds. Where the function leaves the floating environment
+  // alone, the mask is the comparison: a predicate's operands may be
+  // swapped (VEX GT_OQ is `b < a`) or the test negated (NLT is `!(a < b)`),
+  // and a mask read whole is all ones or zero. A function that stores MXCSR
+  // keeps the exact helper.
+  const fs::path Source = tmpFile("compare-masks.s");
+  std::ofstream(Source) << R"(.intel_syntax noprefix
+.text
+.globl equal
+.type equal,@function
+equal:
+  cmpeqsd xmm0, xmm1
+  movq rax, xmm0
+  and eax, 1
+  ret
+.size equal, .-equal
+.globl not_less
+.type not_less,@function
+not_less:
+  cmpnltss xmm0, xmm1
+  movd eax, xmm0
+  and eax, 1
+  ret
+.size not_less, .-not_less
+.globl at_most
+.type at_most,@function
+at_most:
+  movsd qword ptr [rsp - 16], xmm1
+  cmplesd xmm0, qword ptr [rsp - 16]
+  movq rax, xmm0
+  and eax, 1
+  ret
+.size at_most, .-at_most
+.globl greater
+.type greater,@function
+greater:
+  vcmpsd xmm2, xmm0, xmm1, 30
+  vmovq rax, xmm2
+  and eax, 1
+  ret
+.size greater, .-greater
+.globl mask
+.type mask,@function
+mask:
+  cmpeqsd xmm0, xmm1
+  movq rax, xmm0
+  ret
+.size mask, .-mask
+.globl kept
+.type kept,@function
+kept:
+  stmxcsr dword ptr [rsp - 4]
+  cmpltsd xmm0, xmm1
+  movq rax, xmm0
+  and eax, 1
+  ret
+.size kept, .-kept
+)";
+  const fs::path Library = tmpFile("compare-masks.so");
+  const auto Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-fPIC", "-shared",
+                     "-nostdlib", "-o", Library.string(), Source.string()});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  const auto Read = [&](const fs::path &Path) {
+    std::ifstream Input(Path);
+    return std::string((std::istreambuf_iterator<char>(Input)), {});
+  };
+  const auto Lower = [](std::string Text) {
+    for (char &C : Text)
+      C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+    return Text;
+  };
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C =
+        tmpFile(LLVM ? "compare-masks-llvm.c" : "compare-masks.c.out");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Library.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    const std::string Text = Read(C);
+    for (const char *Name :
+         {"equal", "not_less", "at_most", "greater", "mask"}) {
+      SCOPED_TRACE(Name);
+      const std::string Body = definitionBody(Text, Name);
+      ASSERT_FALSE(Body.empty()) << Text;
+      EXPECT_EQ(Lower(Body).find("mxcsr"), std::string::npos) << Body;
+    }
+    const std::string Kept = definitionBody(Text, "kept");
+    ASSERT_FALSE(Kept.empty()) << Text;
+    EXPECT_NE(Lower(Kept).find("mxcsr"), std::string::npos) << Kept;
+    if (LLVM)
+      continue;
+    const std::pair<const char *, const char *> Expected[] = {
+        {"equal", "return (uint8_t)(arg0 == arg1);"},
+        {"not_less", "!(arg0 < arg1)"},
+        {"at_most", "arg0 <= "},
+        {"greater", "return (uint8_t)(arg1 < arg0);"},
+        {"mask", "return (arg0 == arg1 ? (int64_t)(-1) : (int64_t)0);"}};
+    for (const auto &[Name, Line] : Expected)
+      EXPECT_NE(definitionBody(Text, Name).find(Line), std::string::npos)
+          << Name << "\n"
+          << definitionBody(Text, Name);
+  }
+  const fs::path Pseudo = tmpFile("compare-masks.fast.c");
+  const auto Fast = exec(
+      ndBin(), {"fast-decompile", "-o", Pseudo.string(), Library.string()});
+  ASSERT_EQ(Fast.exitCode, 0) << Fast.err;
+  const std::string Text = Read(Pseudo);
+  const auto FastBody = [&](llvm::StringRef Name) {
+    const size_t At = Text.find("\n" + Name.str() + "(");
+    const size_t End = At == std::string::npos ? At : Text.find("\n}\n", At);
+    return End == std::string::npos ? std::string() : Text.substr(At, End - At);
+  };
+  EXPECT_NE(FastBody("equal").find("return xmm0_0 == xmm1_0;"),
+            std::string::npos)
+      << FastBody("equal");
+  EXPECT_NE(FastBody("greater").find("return xmm1_0 < xmm0_0;"),
+            std::string::npos)
+      << FastBody("greater");
+  EXPECT_NE(FastBody("kept").find("__neverd_x86_read_mxcsr("),
+            std::string::npos)
+      << FastBody("kept");
+}
+
 TEST_F(ELFFunctionListingTest, AnIndexedAccessTakesItsIndexAsAnInteger) {
   // `movzx eax, byte [rdi+rsi]` adds its index register to its base
   // register: the base is the pointer, and the index the integer it is, not
