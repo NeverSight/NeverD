@@ -1177,6 +1177,26 @@ TEST(FastX86Windows, RetainsAnEarlierBalancedCallAtAConflictingCleanup) {
   EXPECT_EQ(Caller.find("return "), std::string::npos);
 }
 
+TEST(FastX86Windows, LeavesPriorCleanupSymbolicAcrossAStackReset) {
+  // PUSH EBP / MOV EBP,ESP / CALL EAX / MOV ESP,EBP / CALL EDX /
+  // ADD ESP,2 / RET. The reset separates the first call from the
+  // contradictory equation at the second. Its cleanup stays unknown.
+  const auto Image = stackFixture({0x55, 0x89, 0xe5, 0xff, 0xd0, 0x89, 0xec,
+                                   0xff, 0xd2, 0x83, 0xc4, 2, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image, {{Text, "nd_fixture_119"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("stack cleanup unknown"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("return "), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 5);
+}
+
 TEST(FastX86Windows, KeepsWholeRegisterComputationsAtAStackBoundary) {
   // An external load before a conflicting call and an addition before
   // a displaced RET. A copy from the caller's return slot is neither.
