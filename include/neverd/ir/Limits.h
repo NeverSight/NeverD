@@ -595,6 +595,9 @@ inline constexpr int kHighDemandedBytesShiftAmountsDepthLimit = 4;
 
 // lib/ir/high/pass/HighExprSimplify.cpp
 inline constexpr int kHighExprSimplifyZeroOrOneDepthLimit = 8;
+/// The depth of boolean operations over comparisons of one floating pair
+/// that the simplifier reads as the orderings they hold for.
+inline constexpr unsigned kHighExprSimplifyFloatRelationDepthLimit = 8;
 inline constexpr unsigned kHighExprSimplifyZeroTestViewDepthLimit = 16;
 inline constexpr int kHighExprSimplifySameIntegerValuePeelPeelDepthLimit = 4;
 

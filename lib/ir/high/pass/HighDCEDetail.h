@@ -128,10 +128,15 @@ public:
   explicit HighSSAWords(const std::vector<HighStmt> &Stmts);
   /// The word \p Local holds, or null.
   ExprPtr wordOf(const HighExpr &Local) const;
-  bool empty() const { return Words.empty(); }
+  /// The truth \p Local holds where it is a boolean combination of
+  /// comparisons of one floating pair of stable leaves, or null: x86's flags
+  /// of one UCOMISD, which a SETA and a JBE both test, are such locals.
+  ExprPtr truthOf(const HighExpr &Local) const;
+  bool empty() const { return Words.empty() && Truths.empty(); }
 
 private:
   VarKeyMap<ExprPtr> Words;
+  VarKeyMap<ExprPtr> Truths;
 };
 
 /// Return whether an expression or a shared node's operands were rewritten.

@@ -24,7 +24,12 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -14144,4 +14149,226 @@ TEST(HighControlFlowSemantics, WordIdentitiesReadExtendedPairsThroughLocals) {
       EXPECT_EQ(*Value & 0xFFFFFFFFu, (XValue + 0xA5) & 0xFFFFFFFFu);
     }
   }
+}
+
+TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
+  // UCOMISD's flags are the orderings they hold for: CF less or unordered,
+  // ZF equal or unordered, PF unordered. `ja` (!CF && !ZF) is `a > b`, `jae`
+  // (!CF) is `a >= b`, `je` past `jp` (ZF && !PF) is `a == b`, and `jne` or
+  // `jp` (!ZF || PF) is `a != b`. Each folds to one comparison that holds for
+  // the same orderings, NaN included; a value compared with itself, a NaN
+  // test. Tests of another pair stay apart.
+  auto floating = [](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.Id = Id;
+    V.Size = 8;
+    auto E = HighExpr::makeVar(V);
+    E->Type = NdType::makeFloat(8);
+    return E;
+  };
+  auto truth = [](ExprPtr E) {
+    E->Type = NdType::makeInt(1, false);
+    return E;
+  };
+  auto both = [&](NdOp Op, ExprPtr A, ExprPtr B) {
+    return truth(HighExpr::makeBinop(Op, std::move(A), std::move(B)));
+  };
+  auto one = [&](NdOp Op, ExprPtr A) {
+    return truth(HighExpr::makeUnary(Op, std::move(A)));
+  };
+  // The flags of comparing Left with Right, as the lifter's reading of
+  // UCOMISD writes them.
+  struct Flags {
+    ExprPtr Carry, Zero, Parity;
+  };
+  auto flags = [&](int Left, int Right) {
+    return Flags{
+        one(NdOp::BOOL_NOT,
+            both(NdOp::FLOAT_LESSEQUAL, floating(Right), floating(Left))),
+        one(NdOp::BOOL_NOT,
+            both(NdOp::BOOL_OR,
+                 both(NdOp::FLOAT_LESS, floating(Left), floating(Right)),
+                 both(NdOp::FLOAT_LESS, floating(Right), floating(Left)))),
+        both(NdOp::BOOL_OR, one(NdOp::FLOAT_ISNAN, floating(Left)),
+             one(NdOp::FLOAT_ISNAN, floating(Right)))};
+  };
+  std::function<bool(const ExprPtr &, double, double, double)> holds =
+      [&](const ExprPtr &E, double A, double B, double C) -> bool {
+    const auto Number = [&](const ExprPtr &X) {
+      if (X->Kind == ExprKind::Const) {
+        double Value;
+        std::memcpy(&Value, &X->ConstVal, sizeof Value);
+        return Value;
+      }
+      EXPECT_EQ(X->Kind, ExprKind::Var) << X->str();
+      return X->Var.Id == 0 ? A : X->Var.Id == 1 ? B : C;
+    };
+    if (E->Kind == ExprKind::Const)
+      return E->ConstVal != 0;
+    if (E->Kind == ExprKind::Cast)
+      return holds(E->Operands[0], A, B, C);
+    switch (E->Op) {
+    case NdOp::BOOL_NOT:
+      return !holds(E->Operands[0], A, B, C);
+    case NdOp::INT_ZEXT:
+      return holds(E->Operands[0], A, B, C);
+    case NdOp::BOOL_AND:
+    case NdOp::INT_AND:
+      return holds(E->Operands[0], A, B, C) && holds(E->Operands[1], A, B, C);
+    case NdOp::BOOL_OR:
+    case NdOp::INT_OR:
+      return holds(E->Operands[0], A, B, C) || holds(E->Operands[1], A, B, C);
+    case NdOp::BOOL_XOR:
+    case NdOp::INT_XOR:
+      return holds(E->Operands[0], A, B, C) != holds(E->Operands[1], A, B, C);
+    case NdOp::FLOAT_ISNAN:
+      return std::isnan(Number(E->Operands[0]));
+    case NdOp::FLOAT_LESS:
+      return Number(E->Operands[0]) < Number(E->Operands[1]);
+    case NdOp::FLOAT_LESSEQUAL:
+      return Number(E->Operands[0]) <= Number(E->Operands[1]);
+    case NdOp::FLOAT_EQUAL:
+      return Number(E->Operands[0]) == Number(E->Operands[1]);
+    case NdOp::FLOAT_NOTEQUAL:
+      return Number(E->Operands[0]) != Number(E->Operands[1]);
+    default:
+      ADD_FAILURE() << E->str();
+      return false;
+    }
+  };
+  const double NaN = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::array<double, 3>> Orderings{
+      {1, 2, 3},   {2, 1, 3},   {1, 1, 3},      {NaN, 1, 3},
+      {1, NaN, 3}, {1, 2, NaN}, {-0.0, 0.0, 3}, {2, 1, 1}};
+  struct Case {
+    const char *Name;
+    ExprPtr Cond;
+    NdOp Folded;
+  };
+  const Flags F = flags(1, 0);
+  std::vector<Case> Cases;
+  Cases.push_back({"ja",
+                   both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, F.Carry),
+                        one(NdOp::BOOL_NOT, F.Zero)),
+                   NdOp::FLOAT_LESS});
+  Cases.push_back({"jae", one(NdOp::BOOL_NOT, F.Carry), NdOp::FLOAT_LESSEQUAL});
+  Cases.push_back({"je past jp",
+                   both(NdOp::BOOL_AND, F.Zero, one(NdOp::BOOL_NOT, F.Parity)),
+                   NdOp::FLOAT_EQUAL});
+  Cases.push_back({"jne or jp",
+                   both(NdOp::BOOL_OR, one(NdOp::BOOL_NOT, F.Zero), F.Parity),
+                   NdOp::FLOAT_NOTEQUAL});
+  // Go's `==` reads ZF && !PF, which the simplifier may write with each NaN
+  // test apart, or as SETE and SETNP bytes ANDed as integers.
+  auto integer = [](ExprPtr E, uint16_t Bytes, bool Cast) {
+    if (!Cast) {
+      auto Wide = HighExpr::makeUnary(NdOp::INT_ZEXT, std::move(E));
+      Wide->Type = NdType::makeInt(Bytes, false);
+      return Wide;
+    }
+    auto View = std::make_shared<HighExpr>();
+    View->Kind = ExprKind::Cast;
+    View->Type = View->CastTo = NdType::makeInt(Bytes, false);
+    View->Operands = {std::move(E)};
+    return ExprPtr(View);
+  };
+  Cases.push_back(
+      {"go == apart",
+       both(NdOp::BOOL_AND,
+            both(NdOp::BOOL_AND,
+                 both(NdOp::BOOL_AND,
+                      one(NdOp::BOOL_NOT,
+                          both(NdOp::FLOAT_LESS, floating(1), floating(0))),
+                      one(NdOp::BOOL_NOT,
+                          both(NdOp::FLOAT_LESS, floating(0), floating(1)))),
+                 one(NdOp::BOOL_NOT, one(NdOp::FLOAT_ISNAN, floating(1)))),
+            one(NdOp::BOOL_NOT, one(NdOp::FLOAT_ISNAN, floating(0)))),
+       NdOp::FLOAT_EQUAL});
+  {
+    const Flags Go = flags(1, 0);
+    auto Bytes = HighExpr::makeBinop(
+        NdOp::INT_AND, integer(integer(Go.Zero, 8, false), 4, true),
+        integer(integer(one(NdOp::BOOL_NOT, Go.Parity), 8, false), 4, true));
+    Bytes->Type = NdType::makeInt(4, false);
+    Cases.push_back(
+        {"go == bytes", integer(std::move(Bytes), 1, true), NdOp::FLOAT_EQUAL});
+  }
+  // A constant is no NaN: testing it adds nothing.
+  {
+    auto Zero = HighExpr::makeConst(0, 8);
+    Zero->Type = NdType::makeFloat(8);
+    Cases.push_back({"a constant's NaN test",
+                     both(NdOp::BOOL_OR, one(NdOp::FLOAT_ISNAN, floating(0)),
+                          one(NdOp::FLOAT_ISNAN, std::move(Zero))),
+                     NdOp::FLOAT_ISNAN});
+  }
+  // A value compared with itself is equal unless it is a NaN.
+  const Flags Self = flags(0, 0);
+  Cases.push_back(
+      {"self je past jp",
+       both(NdOp::BOOL_AND, Self.Zero, one(NdOp::BOOL_NOT, Self.Parity)),
+       NdOp::BOOL_NOT});
+  Cases.push_back({"self jp", Self.Parity, NdOp::FLOAT_ISNAN});
+  // Another pair's test stays its own.
+  const Flags G = flags(2, 0);
+  Cases.push_back({"two pairs",
+                   both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, F.Carry),
+                        one(NdOp::BOOL_NOT, G.Zero)),
+                   NdOp::BOOL_AND});
+  for (Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    std::vector<bool> Expected;
+    for (const auto &[A, B, X] : Orderings)
+      Expected.push_back(holds(C.Cond, A, B, X));
+    HighFunc Func;
+    Func.Body = {result(0x10, C.Cond)};
+    simplifyAllExprs(Func.Body);
+    const ExprPtr &Folded = Func.Body[0].RetVal;
+    EXPECT_EQ(Folded->Op, C.Folded) << Folded->str();
+    for (size_t I = 0; I < Orderings.size(); ++I) {
+      const auto &[A, B, X] = Orderings[I];
+      EXPECT_EQ(holds(Folded, A, B, X), Expected[I])
+          << Folded->str() << " at " << A << ", " << B << ", " << X;
+    }
+  }
+
+  // Flags a SETA and a JBE both test live in locals of their own. While names
+  // are SSA, each test reads through them to the one comparison it is; a
+  // local read alone stays its name, which is no longer.
+  auto flag = [](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Flag;
+    V.Id = Id;
+    V.Size = 1;
+    auto E = HighExpr::makeVar(V);
+    E->Type = NdType::makeInt(1, false);
+    return E;
+  };
+  auto define = [&](va_t Address, int Id, ExprPtr Value) {
+    HighStmt S;
+    S.Kind = StmtKind::Assign;
+    S.Addr = Address;
+    S.Dst = flag(Id);
+    S.Val = std::move(Value);
+    return S;
+  };
+  const Flags H = flags(1, 0);
+  HighFunc Func;
+  Func.Body = {define(0x10, 5, H.Carry), define(0x11, 6, H.Zero),
+               result(0x20, both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, flag(5)),
+                                 one(NdOp::BOOL_NOT, flag(6))))};
+  HighFunc Alone;
+  Alone.Body = {define(0x10, 5, H.Carry), result(0x20, flag(5))};
+  ASSERT_TRUE(foldWordIdentities(Func.Body, HighSSAWords(Func.Body)));
+  const ExprPtr &Seta = Func.Body.back().RetVal;
+  EXPECT_EQ(Seta->Op, NdOp::FLOAT_LESS) << Seta->str();
+  for (size_t I = 0; I < Orderings.size(); ++I) {
+    const auto &[A, B, X] = Orderings[I];
+    // `ja` holds where the right operand is greater: no NaN, no equality.
+    EXPECT_EQ(holds(Seta, A, B, X), A < B) << Seta->str() << " at " << A;
+  }
+  foldWordIdentities(Alone.Body, HighSSAWords(Alone.Body));
+  EXPECT_EQ(Alone.Body.back().RetVal->Kind, ExprKind::Var)
+      << Alone.Body.back().RetVal->str();
 }
