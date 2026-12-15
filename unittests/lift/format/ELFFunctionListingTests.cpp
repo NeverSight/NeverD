@@ -630,6 +630,61 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   EXPECT_NE(Text.find(Jump), std::string::npos) << Text;
 }
 
+TEST_F(ELFFunctionListingTest, AnUndefinedNameTheObjectDefinesIsItsDefinition) {
+  // dmd states `_Dmain` both ways in one object: defined (weak) where its
+  // code is, and undefined where `main` takes its address. A linker merges
+  // the two by name. The undefined one got an extern of its own, which the
+  // LLVM route declared as data of the function's name, and failed.
+  const fs::path Source = tmpFile("twice-named.s");
+  std::ofstream(Source) << R"(.intel_syntax noprefix
+.text
+.weak _Dmain
+.type _Dmain,@function
+_Dmain:
+  mov eax, 7
+  ret
+.size _Dmain, .-_Dmain
+.globl caller
+.type caller,@function
+caller:
+  lea rax, [rip + _Xmain]
+  ret
+.size caller, .-caller
+)";
+  const fs::path Object = tmpFile("twice-named.o");
+  const auto Built = exec("clang", {"--target=x86_64-linux-gnu", "-c", "-o",
+                                    Object.string(), Source.string()});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  // Give the undefined symbol the defined one's name, as dmd writes it.
+  std::string Bytes;
+  {
+    std::ifstream Input(Object, std::ios::binary);
+    Bytes.assign((std::istreambuf_iterator<char>(Input)), {});
+  }
+  const std::string Undefined("_Xmain\0", 7);
+  const size_t At = Bytes.find(Undefined);
+  ASSERT_NE(At, std::string::npos);
+  ASSERT_EQ(Bytes.find(Undefined, At + 1), std::string::npos);
+  Bytes[At + 1] = 'D';
+  std::ofstream(Object, std::ios::binary | std::ios::trunc) << Bytes;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "twice-named-llvm.c" : "twice-named.c");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Object.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    const std::string Body = definitionBody(Text, "caller");
+    ASSERT_FALSE(Body.empty()) << Text;
+    // The address `caller` takes is the function's own.
+    EXPECT_NE(Body.find("_Dmain"), std::string::npos) << Body;
+  }
+}
+
 TEST_F(ELFFunctionListingTest, ACarrySaveSumReadsAsTheSumItIs) {
   // (x ^ y) + 2 * (x & y) is x + y on both routes by default, also where the
   // AND is a register doubled in place (add r8, r8) or one two identities

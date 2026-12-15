@@ -24,6 +24,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 
@@ -46,6 +47,7 @@ bool isBranchReference(Arch A, uint32_t Type) {
   if (A == Arch::TheArch && Type == BranchType)                                \
     return true;
 #include "ELFObjectRelocations.def"
+
   return false;
 }
 
@@ -155,12 +157,56 @@ void forEachObjectRelocation(const llvm::object::ELFFile<ELFT> &ELF,
 } // namespace
 
 template <typename ELFT>
+std::unordered_map<std::string, uint32_t>
+definedGlobalsByName(const llvm::object::ELFFile<ELFT> &ELF,
+                     const typename ELFT::Shdr &SymTab) {
+  using namespace llvm::ELF;
+  std::unordered_map<std::string, uint32_t> Defined;
+  auto SymsOr = ELF.symbols(&SymTab);
+  auto StrTabOr = ELF.getStringTableForSymtab(SymTab);
+  if (!SymsOr || !StrTabOr) {
+    if (!SymsOr)
+      llvm::consumeError(SymsOr.takeError());
+    if (!StrTabOr)
+      llvm::consumeError(StrTabOr.takeError());
+    return Defined;
+  }
+  for (size_t I = 1; I < SymsOr->size(); ++I) {
+    const auto &Sym = (*SymsOr)[I];
+    if ((Sym.getBinding() != STB_GLOBAL && Sym.getBinding() != STB_WEAK) ||
+        Sym.st_shndx == SHN_UNDEF || Sym.st_shndx == SHN_COMMON)
+      continue;
+    auto NameOr = Sym.getName(*StrTabOr);
+    if (!NameOr) {
+      llvm::consumeError(NameOr.takeError());
+      continue;
+    }
+    if (!NameOr->empty())
+      Defined.try_emplace(NameOr->str(), static_cast<uint32_t>(I));
+  }
+  return Defined;
+}
+
+template <typename ELFT>
 llvm::Expected<ObjectExterns>
 planObjectExterns(const llvm::object::ELFFile<ELFT> &ELF,
                   llvm::ArrayRef<typename ELFT::Shdr> Sections,
                   const uint8_t *Data, size_t Size, Arch A, va_t ImageEnd) {
   using namespace llvm::ELF;
   object_externs::ExternRequests Requests;
+  // The definitions each symbol table holds: an undefined symbol naming one
+  // is that definition, not an extern.
+  std::map<uint32_t, std::unordered_map<std::string, uint32_t>> Defined;
+  const auto DefinedHere = [&](uint32_t Table, llvm::StringRef Name) {
+    auto It = Defined.find(Table);
+    if (It == Defined.end()) {
+      std::unordered_map<std::string, uint32_t> Names;
+      if (const auto *SymTab = getShdr<ELFT>(Sections, Table))
+        Names = definedGlobalsByName(ELF, *SymTab);
+      It = Defined.emplace(Table, std::move(Names)).first;
+    }
+    return It->second.count(Name.str()) != 0;
+  };
   std::vector<std::pair<uint32_t, uint32_t>> Referenced;
   std::set<std::pair<uint32_t, uint32_t>> SeenReferenced;
   // A common symbol's value is its alignment.
@@ -179,7 +225,8 @@ planObjectExterns(const llvm::object::ELFFile<ELFT> &ELF,
         if (Sym.st_shndx == SHN_COMMON)
           NoteCommon(Sym, Name);
         else if (Sym.st_shndx == SHN_UNDEF && Name != kGlobalOffsetTable &&
-                 Sym.getBinding() != STB_WEAK)
+                 Sym.getBinding() != STB_WEAK &&
+                 !DefinedHere(Rel.SymbolTable, Name))
           Requests.noteUndefined(
               Name,
               (Rel.InCode && isBranchReference(A, Rel.Type)) ||
@@ -303,6 +350,23 @@ void addObjectExterns(const llvm::object::ELFFile<ELFT> &ELF,
   for (const auto &[EntryVA, Target] : PointerEntries)
     recordAbsolutePointerRelocation(Img, EntryVA, Target.first, Target.second);
 }
+
+template std::unordered_map<std::string, uint32_t>
+definedGlobalsByName<llvm::object::ELF32LE>(
+    const llvm::object::ELFFile<llvm::object::ELF32LE> &,
+    const llvm::object::ELF32LE::Shdr &);
+template std::unordered_map<std::string, uint32_t>
+definedGlobalsByName<llvm::object::ELF32BE>(
+    const llvm::object::ELFFile<llvm::object::ELF32BE> &,
+    const llvm::object::ELF32BE::Shdr &);
+template std::unordered_map<std::string, uint32_t>
+definedGlobalsByName<llvm::object::ELF64LE>(
+    const llvm::object::ELFFile<llvm::object::ELF64LE> &,
+    const llvm::object::ELF64LE::Shdr &);
+template std::unordered_map<std::string, uint32_t>
+definedGlobalsByName<llvm::object::ELF64BE>(
+    const llvm::object::ELFFile<llvm::object::ELF64BE> &,
+    const llvm::object::ELF64BE::Shdr &);
 
 template llvm::Expected<ObjectExterns> planObjectExterns<llvm::object::ELF32LE>(
     const llvm::object::ELFFile<llvm::object::ELF32LE> &,

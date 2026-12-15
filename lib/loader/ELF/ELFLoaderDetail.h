@@ -34,6 +34,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -137,6 +138,15 @@ std::optional<uint32_t> directTypeOfGOTReference(Arch A, uint32_t Type);
 /// True when \p Type relocates a call or branch of \p A, so the symbol it
 /// names is a function (ELFObjectRelocations.def).
 bool isBranchReference(Arch A, uint32_t Type);
+
+/// The global and weak symbols the symbol table \p SymTab defines, by name,
+/// with their indices. A relocatable object's undefined symbol of such a
+/// name is that definition, which a linker merges it with by name (dmd
+/// states `_Dmain` both ways). Empty when the table cannot be read.
+template <typename ELFT>
+std::unordered_map<std::string, uint32_t>
+definedGlobalsByName(const llvm::object::ELFFile<ELFT> &ELF,
+                     const typename ELFT::Shdr &SymTab);
 
 /// Place the undefined and common symbols of a relocatable object, and the
 /// GOT entries its GOT references reach, past \p ImageEnd, the end of its
