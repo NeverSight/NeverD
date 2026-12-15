@@ -1161,8 +1161,9 @@ Open, in order:
   (i386 Mach-O, MIPS, RISC-V, PowerPC, setjmp/longjmp unwinding, SEH-based C++
   outside COFF) keeps its pads readable and says why (`cExceptionSupportGap`);
   LLVM C leaves such a function out with that reason.
-- **32-bit lane residue.** The i386, armv7 and MinGW lanes (docs/testing.md)
-  found failures outside exception flow, each also on dev before the lanes:
+- **32-bit lane residue.** The i386 and armv7 lanes (docs/testing.md) still
+  fail on these. i386 HighC refuses `outer` and `fixture::main` in the Rust
+  unwind fixture because a landing pad prints no label (not yet located).
   i386 HighC prints data that GCC's `__x86.get_pc_thunk` addresses as raw
   addresses (`completeExactI386GOTBaseModels` gives the thunk seed no
   `RawPCAuthenticated` in a linked image, and `resolveI386GetPcModels` binds
