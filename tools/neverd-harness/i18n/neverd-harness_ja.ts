@@ -939,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>この会話とサイドチャットを、下書き、コンテキスト、計画、目標を含めて完全に削除します。プロジェクトファイル、分析対象、メモリ、証拠、実行ログは残ります。</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>ARM/Thumb 関数モード…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 関数モード</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2095,6 +2103,18 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>この会話またはサイドチャットの分析を先に停止してください。</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>この解析対象では、解析、サイドチャット、または証拠の照会がまだ実行中です。解析対象の読み込み方法を変更する前に、完了するか停止してください。</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>16 進数の関数アドレスをそれぞれ 1 回ずつ、:arm または :thumb を付けて入力してください。項目はカンマで区切ります。</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>関数モードを保存しました。新しい解析はこのモードで解析対象を読み込みます。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2712,6 +2732,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>ワークスペース設定</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>32 ビット ARM イメージには、関数が ARM コードか Thumb コードかが記録されていないことがあり、NeverD はそのような関数をデコードしません。それぞれの関数のモードを入力してください。NeverD は指定どおりにデコードするため、保存後に関数の先頭の命令を確認してください。モードはファイルの隣に保存され、ワークベンチにも適用されます。</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>NeverD による解析対象の読み込み方法を読み取り中…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>保存中…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>保存しました。関数の先頭は次のとおりです:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>保存しました。指定された関数モードはありません。</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>表示されていない関数: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>関数モード</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>ARM/Thumb 関数モードは、NeverD が固有の形式で読み込む 32 ビット ARM イメージに適用されます。この解析対象は該当しません。</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD から応答がありませんでした。</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD は入力どおりの関数モードを保持しませんでした。</translation>
     </message>
 </context>
 </TS>

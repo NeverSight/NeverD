@@ -939,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>ستُحذف المحادثة ومحادثاتها الجانبية نهائيًا مع المسودات والسياق والخطط والأهداف. ستبقى ملفات المشروع وعناصر التحليل والذاكرة والأدلة وسجلات التشغيل.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>أوضاع دوال ARM/Thumb…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>أوضاع دوال ARM/Thumb</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2095,6 +2103,18 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>أوقف التحليل في هذه المحادثة أو في المحادثة الجانبية أولًا.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>لا يزال تحليل أو دردشة جانبية أو استعلام أدلة قيد التشغيل لهذا الكائن. أكمله أو أوقفه قبل تغيير طريقة تحميل الكائن.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>أدخل كل عنوان دالة ست عشري مرة واحدة، متبوعًا بـ :arm أو :thumb. افصل بين الإدخالات بفواصل.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>حُفظت أوضاع الدوال. تقرأ التحليلات الجديدة الكائن بها.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2712,6 +2732,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>إعدادات مساحة العمل</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>قد لا تسجّل صورة ARM ذات 32 بت ما إذا كانت الدالة شيفرة ARM أم Thumb، ولا يفكّ NeverD ترميز دالة كهذه. أدخل وضع كل دالة منها. يفكّ NeverD الترميز كما حُدِّد، فتحقّق بعد الحفظ ممّا تبدأ به الدوال. تُحفظ الأوضاع بجوار الملف وتسري في مساحة العمل أيضًا.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>جارٍ قراءة طريقة تحميل NeverD للكائن…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>جارٍ الحفظ…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>تم الحفظ. تبدأ الدوال الآن بما يلي:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>تم الحفظ. لا يوجد وضع دالة محدَّد.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>الدوال غير المعروضة: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>أوضاع الدوال</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>تنطبق أوضاع دوال ARM/Thumb على صورة ARM ذات 32 بت يحمّلها NeverD وفق تنسيقها الخاص. هذا الكائن ليس كذلك.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>لم يُجب NeverD.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>لم يحتفظ NeverD بأوضاع الدوال كما أُدخلت.</translation>
     </message>
 </context>
 </TS>

@@ -939,6 +939,14 @@ Analysis revision %3 · %4</translation>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>ARM/Thumb function modes…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb function modes</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2095,6 +2103,18 @@ Notes, scripts and reports appear here.</translation>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>Stop the analysis in this conversation or its side chat first.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>Function modes saved. New analysis reads the object with them.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2712,6 +2732,60 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Workspace settings</source>
         <translation>Workspace settings</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>Reading how NeverD loads the object…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Saving…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>Saved. The functions now begin with:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>Saved. No function mode is asserted.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>Functions not shown: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>Function modes</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD did not answer.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD did not keep the function modes as entered.</translation>
     </message>
 </context>
 </TS>

@@ -939,6 +939,14 @@ Revisión del análisis %3 · %4</translation>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>Se eliminarán permanentemente la conversación y sus chats laterales, incluidos los borradores, el contexto, los planes y los objetivos. Se conservarán los archivos del proyecto, los objetos de análisis, la memoria, las evidencias y los registros de ejecución.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>Modos de función ARM/Thumb…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>Modos de función ARM/Thumb</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2095,6 +2103,18 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>Detén primero el análisis en esta conversación o en su chat lateral.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>Todavía hay un análisis, un chat lateral o una consulta de evidencia en curso para este objeto. Termínelo o deténgalo antes de cambiar cómo se carga el objeto.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>Introduzca cada dirección hexadecimal de función una sola vez, seguida de :arm o :thumb. Separe las entradas con comas.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>Modos de función guardados. Los análisis nuevos leen el objeto con ellos.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2712,6 +2732,60 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Workspace settings</source>
         <translation>Ajustes del espacio de trabajo</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>Una imagen ARM de 32 bits puede no registrar si una función es código ARM o Thumb, y NeverD no decodifica una función así. Indique el modo de cada una. NeverD decodifica según lo indicado, así que compruebe con qué empiezan las funciones después de guardar. Los modos se conservan junto al archivo y se aplican también en el entorno de trabajo.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>Leyendo cómo carga NeverD el objeto…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Guardando…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>Guardado. Las funciones empiezan ahora con:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>Guardado. No hay ningún modo de función indicado.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>Funciones no mostradas: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>Modos de función</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>Los modos de función ARM/Thumb se aplican a una imagen ARM de 32 bits que NeverD carga por su propio formato. Este objeto no lo es.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD no respondió.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD no conservó los modos de función tal como se introdujeron.</translation>
     </message>
 </context>
 </TS>

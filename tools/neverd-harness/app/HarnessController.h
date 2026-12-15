@@ -96,6 +96,10 @@ public:
   QVariantMap evidence() const { return Evidence.toVariantMap(); }
   bool evidenceBusy() const { return InspectionJobs.contains(ActiveId); }
   bool reviewBusy() const { return WritingProjects.contains(ActiveId); }
+  /// The ARM/Thumb function modes of the object last asked about, as its
+  /// sheet shows them: {"projectId", "objectId", "name", "state", "text",
+  /// "error", "decoded", "more"}.
+  QVariantMap functionModes() const { return FunctionModes.toVariantMap(); }
   QVariantList changes();
   QVariantMap researchPlan(bool side = false);
   bool applyChange(const QString &id, bool undo = false);
@@ -121,6 +125,11 @@ public:
   bool resolveAnalysisObjectApproval(const QString &id, bool allow);
   void relocateObject(const QString &projectId, const QString &objectId,
                       const QString &path);
+  /// Reads the function modes NeverD loads the object with.
+  void readFunctionModes(const QString &projectId, const QString &objectId);
+  /// Saves the modes \p text asserts as part of how NeverD loads the object.
+  void applyFunctionModes(const QString &projectId, const QString &objectId,
+                          const QString &text);
   void setDraft(const QString &text);
   bool saveRequest(const QString &objectId);
   void refreshFiles();
@@ -212,6 +221,7 @@ signals:
   void evidenceChanged();
   void evidenceOpened(const QString &id, const QString &title);
   void reviewChanged();
+  void functionModesChanged();
   void sideChatOpened();
   void connectionChanged();
   void runFinished(const QString &projectId, const QString &text,
@@ -376,6 +386,10 @@ private:
   QHash<QString, AnalysisSession *> Inspectors;
   QSet<QString> InspectionJobs;
   QSet<QString> WritingProjects;
+  QJsonObject FunctionModes;
+  /// Counts the requests for function modes: an answer to an earlier one
+  /// is dropped.
+  quint64 FunctionModesRequest = 0;
 };
 } // namespace neverd::harness
 

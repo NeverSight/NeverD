@@ -31,6 +31,7 @@ int nativeFixture(QFile &input, QFile &output) {
         {"capabilities",
          QJsonArray{"annotation_set", "history", "save", "resolve"}}});
   QString path, mode, hash;
+  QJsonObject modes;
   bool saved = false;
   while (!input.atEnd()) {
     const auto header = input.read(4);
@@ -57,14 +58,73 @@ int nativeFixture(QFile &input, QFile &output) {
       auto progress = result;
       progress["status"] = "progress";
       send(progress);
-      path = request["payload"].toObject()["path"].toString();
+      const auto asked = request["payload"].toObject();
+      path = asked["path"].toString();
       QFile file(path);
       file.open(QIODevice::ReadOnly);
       const auto bytes = file.readAll();
       mode = QString::fromUtf8(bytes);
       hash = QString::fromLatin1(
           QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-      payload = {{"sha256", hash}};
+      // The load choice, as the engine keeps it beside the input: a file
+      // whose bytes begin with "arm" is a 32-bit ARM image, and a writing
+      // open saves the function modes it is given once they load.
+      const bool arm = mode.startsWith("arm");
+      QFile choice(path + ".load");
+      if (choice.open(QIODevice::ReadOnly))
+        modes = QJsonDocument::fromJson(choice.readAll()).object();
+      choice.close();
+      QString refusal;
+      if (asked.contains("arm_function_modes")) {
+        const auto given = asked["arm_function_modes"].toObject();
+        if (!given.isEmpty() && !arm)
+          refusal = "ARM function mode hints require a 32-bit ARM image\n";
+        else if (given.contains("0xbad"))
+          refusal = "ARM function mode hint at 0xbad did not decode a "
+                    "reachable instruction in the asserted mode\n";
+        else if (!asked["read_only"].toBool() && mode.startsWith("arm-locked"))
+          refusal = "Cannot acquire the sidecar writer lock: Permission "
+                    "denied";
+        if (refusal.isEmpty()) {
+          modes = given;
+          if (!asked["read_only"].toBool()) {
+            const auto saved = QJsonDocument(modes).toJson();
+            if (!choice.open(QIODevice::WriteOnly) ||
+                choice.write(saved) != saved.size())
+              return 9;
+            choice.close();
+          }
+        }
+      }
+      if (!refusal.isEmpty()) {
+        result["status"] = "error";
+        result["error"] =
+            QJsonObject{{"code", "load_failed"}, {"message", refusal}};
+      } else {
+        QJsonObject load{{"loader", "auto"}};
+        if (!modes.isEmpty())
+          load["arm_function_modes"] = modes;
+        payload = {{"sha256", hash},
+                   {"architecture", arm ? "arm" : "x86_64"},
+                   {"load_options", load}};
+      }
+    } else if (operation == "disasm") {
+      const auto at = request["payload"].toObject()["address"].toString();
+      if (!modes.contains(at)) {
+        result["status"] = "error";
+        result["error"] = QJsonObject{
+            {"code", "engine_error"},
+            {"message", "unknown or conflicting instruction mode at address"}};
+      } else if (modes[at] == "arm") {
+        payload = {
+            {"items", QJsonArray{QJsonObject{{"mnemonic", "push"},
+                                             {"operands", "{r11, lr}"}},
+                                 QJsonObject{{"mnemonic", "add"},
+                                             {"operands", "r11, sp, #4"}}}}};
+      } else {
+        payload = {{"items", QJsonArray{QJsonObject{{"mnemonic", "bx"},
+                                                    {"operands", "lr"}}}}};
+      }
     } else if (operation == "resolve")
       payload = {{"address", "0x1000"}, {"name", "Fixture"}, {"comment", ""}};
     else if (operation == "history") {

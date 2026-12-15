@@ -59,8 +59,10 @@ WorkerSession::~WorkerSession() {
   }
 }
 void WorkerSession::start(const QString &program, const AnalysisObject &object,
-                          bool readOnly, int timeoutSeconds, Done ready) {
+                          bool readOnly, int timeoutSeconds, Done ready,
+                          const QJsonObject &choice) {
   Object = object;
+  Choice = choice;
   ReadOnly = readOnly;
   TimeoutMs = timeoutSeconds * 1000;
   Ready = std::move(ready);
@@ -119,12 +121,13 @@ void WorkerSession::receive() {
       }
       for (const auto &capability : message["capabilities"].toArray())
         Capabilities.append(capability.toString());
-      request("open",
-              {{"path", Object.Path},
-               {"read_only", ReadOnly},
-               {"analysis", false},
-               {"warm", false}},
-              false, [this](const auto &result) { opened(result); });
+      QJsonObject open = Choice;
+      open["path"] = Object.Path;
+      open["read_only"] = ReadOnly;
+      open["analysis"] = false;
+      open["warm"] = false;
+      request("open", open, false,
+              [this](const auto &result) { opened(result); });
     } else if (message["type"] == "response" &&
                message["request_id"] == RequestId && Current) {
       if (message["status"] == "progress")

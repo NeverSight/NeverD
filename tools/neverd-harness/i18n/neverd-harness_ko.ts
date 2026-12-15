@@ -939,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>대화와 사이드 채팅을 초안, 컨텍스트, 계획, 목표와 함께 영구 삭제합니다. 프로젝트 파일, 분석 대상, 메모리, 증거 및 실행 로그는 유지됩니다.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>ARM/Thumb 함수 모드…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 함수 모드</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2095,6 +2103,18 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>먼저 이 대화 또는 사이드 채팅의 분석을 중지하세요.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>이 대상에 대한 분석, 사이드 채팅 또는 증거 조회가 아직 실행 중입니다. 대상을 불러오는 방식을 변경하기 전에 완료하거나 중지하세요.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>16진수 함수 주소를 각각 한 번씩, 뒤에 :arm 또는 :thumb를 붙여 입력하세요. 항목은 쉼표로 구분합니다.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>함수 모드를 저장했습니다. 새 분석은 이 모드로 대상을 읽습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2712,6 +2732,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>작업 공간 설정</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>32비트 ARM 이미지에는 함수가 ARM 코드인지 Thumb 코드인지 기록되어 있지 않을 수 있으며, NeverD는 그런 함수를 디코딩하지 않습니다. 각 함수의 모드를 입력하세요. NeverD는 지정한 대로 디코딩하므로 저장한 뒤 함수가 무엇으로 시작하는지 확인하세요. 모드는 파일 옆에 보관되며 워크벤치에도 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>NeverD가 대상을 불러오는 방식을 읽는 중…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>저장하는 중…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>저장했습니다. 이제 함수는 다음으로 시작합니다:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>저장했습니다. 지정된 함수 모드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>표시되지 않은 함수: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>함수 모드</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>ARM/Thumb 함수 모드는 NeverD가 고유 형식으로 불러오는 32비트 ARM 이미지에 적용됩니다. 이 대상은 해당하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD가 응답하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD가 함수 모드를 입력한 대로 유지하지 않았습니다.</translation>
     </message>
 </context>
 </TS>

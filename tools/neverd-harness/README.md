@@ -891,6 +891,22 @@ conversations and evidence references, retires cached analysis processes, and
 updates side chats. Rebinding is refused while that project is analyzing or
 applying changes, including if work starts while the file is being hashed.
 
+A 32-bit ARM image may not record whether a function is ARM or Thumb code, and
+NeverD refuses to decode such a function instead of guessing. A tool answers
+that with `instruction_mode_unknown`, and the model can still read the bytes
+and say which mode it infers. Right-click the object and choose **ARM/Thumb
+function modes…** to assert the modes, as `0x1874:arm, 0x1880:thumb`. NeverD
+decodes as told and checks an assertion only as far as one instruction
+decoding there, so after saving the sheet shows what each function begins
+with. The modes are part of how NeverD loads the file and are kept beside it,
+with the object's other NeverD state: the workbench's load dialog shows the
+same modes, and a file bound again from a new location needs them again unless
+its `.neverd` folder moved with it. An assertion that does not load is refused
+with the loader's reason, and the earlier modes stay. Saving is refused while
+the object is being analyzed, and afterwards every analysis reads the object
+anew. The object's metadata lists the asserted modes for the model as
+`arm_function_modes`, since they are the person's word and not the image's.
+
 Right-click a project and choose **Remove project…** to take it off the list.
 By itself, removing forgets the project and deletes nothing: its folder and
 the `.nd-harness` state in it stay where they are, and **Open project…** brings

@@ -121,6 +121,8 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(bool reviewBusy READ reviewBusy NOTIFY reviewChanged)
   Q_PROPERTY(QVariantList changes READ changes NOTIFY reviewChanged)
   Q_PROPERTY(
+      QVariantMap functionModes READ functionModes NOTIFY functionModesChanged)
+  Q_PROPERTY(
       QVariantList draftContext READ draftContext NOTIFY conversationChanged)
   Q_PROPERTY(
       QString connectionStatus READ connectionStatus NOTIFY connectionChanged)
@@ -167,6 +169,11 @@ public:
   Q_INVOKABLE bool resolveAnalysisObjectApproval(const QString &id, bool allow);
   Q_INVOKABLE void relocateObject(const QString &projectId,
                                   const QString &objectId, const QString &path);
+  Q_INVOKABLE void readFunctionModes(const QString &projectId,
+                                     const QString &objectId);
+  Q_INVOKABLE void applyFunctionModes(const QString &projectId,
+                                      const QString &objectId,
+                                      const QString &text);
   Q_INVOKABLE void setDraft(const QString &text);
   Q_INVOKABLE bool saveRequest(const QString &objectId);
   Q_INVOKABLE void refreshFiles();
@@ -248,6 +255,7 @@ signals:
   void goalChanged();
   void evidenceChanged();
   void reviewChanged();
+  void functionModesChanged();
   void connectionChanged();
   void sideChatChanged();
   void operationError(const QString &message);

@@ -939,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>這會永久刪除這段對話及其側邊聊天，包括草稿、上下文、計畫和目標。專案檔案、分析物件、記憶、證據和執行記錄會保留。</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>ARM/Thumb 函式模式…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 函式模式</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2095,6 +2103,18 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>請先停止這段對話或側邊聊天中正在進行的分析。</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>此物件仍有分析、側邊聊天或證據查詢正在執行。請先完成或停止，再變更物件的載入方式。</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>每個十六進位函式位址填寫一次，後接 :arm 或 :thumb。各項之間以逗號分隔。</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>函式模式已儲存。新的分析將依這些模式讀取物件。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2712,6 +2732,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>工作區設定</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>32 位元 ARM 映像不一定記錄某個函式是 ARM 程式碼還是 Thumb 程式碼，NeverD 不會解碼這樣的函式。請填寫每個此類函式的模式。NeverD 依填寫的模式解碼，因此儲存後請核對各函式開頭的指令。模式儲存在檔案旁邊，在工作台中同樣生效。</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>正在讀取 NeverD 載入此物件的方式…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>正在儲存…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>已儲存。各函式現在的開頭為：</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>已儲存。未指定任何函式模式。</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>未顯示的函式：%1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>函式模式</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>ARM/Thumb 函式模式適用於 NeverD 依其自身格式載入的 32 位元 ARM 映像。此物件不是。</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD 沒有回應。</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD 沒有依填寫的內容保留函式模式。</translation>
     </message>
 </context>
 </TS>

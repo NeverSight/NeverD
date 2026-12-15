@@ -1,4 +1,4 @@
-//===- WorkspaceProtocol.def - Harness workspace properties and actions ----===//
+//===- WorkspaceProtocol.def - Harness workspace properties and actions ---===//
 //
 // NeverD Decompiler
 //
@@ -29,7 +29,7 @@ HARNESS_PROPERTY(QVariantList, projectMemory, objectChanged)
 HARNESS_PROPERTY(bool, lightTheme, settingsChanged)
 HARNESS_PROPERTY(bool, autoAddAnalysisObjects, settingsChanged)
 HARNESS_PROPERTY(QVariantList, analysisObjectApprovals,
-               analysisObjectApprovalsChanged)
+                 analysisObjectApprovalsChanged)
 HARNESS_PROPERTY(bool, busy, busyChanged)
 HARNESS_PROPERTY(QString, previewTitle, previewChanged)
 HARNESS_PROPERTY(QString, previewText, previewChanged)
@@ -49,6 +49,7 @@ HARNESS_PROPERTY(QVariantMap, evidence, evidenceChanged)
 HARNESS_PROPERTY(bool, evidenceBusy, evidenceChanged)
 HARNESS_PROPERTY(bool, reviewBusy, reviewChanged)
 HARNESS_PROPERTY(QVariantList, changes, reviewChanged)
+HARNESS_PROPERTY(QVariantMap, functionModes, functionModesChanged)
 HARNESS_PROPERTY(QVariantList, draftContext, conversationChanged)
 HARNESS_PROPERTY(QString, connectionStatus, connectionChanged)
 HARNESS_PROPERTY(bool, testingConnection, connectionChanged)
@@ -71,6 +72,7 @@ HARNESS_STATE_SIGNAL(sideChatsChanged)
 HARNESS_STATE_SIGNAL(goalChanged)
 HARNESS_STATE_SIGNAL(evidenceChanged)
 HARNESS_STATE_SIGNAL(reviewChanged)
+HARNESS_STATE_SIGNAL(functionModesChanged)
 HARNESS_STATE_SIGNAL(connectionChanged)
 HARNESS_STATE_SIGNAL(sideChatChanged)
 #endif
@@ -82,29 +84,37 @@ HARNESS_ACTION(bool, applyChange, (const QString &id, bool undo), (id, undo))
 HARNESS_ACTION(void, dismissChange, (const QString &id), (id))
 HARNESS_ACTION(void, refreshResearch, (), ())
 HARNESS_ACTION(bool, createProject,
-             (const QString &name, const QString &directory), (name, directory))
+               (const QString &name, const QString &directory),
+               (name, directory))
 HARNESS_ACTION(bool, openProject, (const QString &directory), (directory))
 HARNESS_ACTION(bool, removeProject,
-             (const QString &directory, bool deleteRecords),
-             (directory, deleteRecords))
+               (const QString &directory, bool deleteRecords),
+               (directory, deleteRecords))
 HARNESS_ACTION(bool, selectProject, (const QString &id), (id))
-HARNESS_ACTION(bool, archiveSession, (const QString &projectId, const QString &id),
-               (projectId, id))
-HARNESS_ACTION(bool, restoreSession, (const QString &projectId, const QString &id),
-               (projectId, id))
-HARNESS_ACTION(bool, deleteSession, (const QString &projectId, const QString &id),
-               (projectId, id))
+HARNESS_ACTION(bool, archiveSession,
+               (const QString &projectId, const QString &id), (projectId, id))
+HARNESS_ACTION(bool, restoreSession,
+               (const QString &projectId, const QString &id), (projectId, id))
+HARNESS_ACTION(bool, deleteSession,
+               (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(bool, createSession, (const QString &projectId), (projectId))
-HARNESS_ACTION(bool, selectSession, (const QString &projectId, const QString &id),
-               (projectId, id))
+HARNESS_ACTION(bool, selectSession,
+               (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(void, selectObject, (const QString &id), (id))
 HARNESS_ACTION(void, addObject, (const QString &path), (path))
 HARNESS_ACTION(bool, resolveAnalysisObjectApproval,
-             (const QString &id, bool allow), (id, allow))
+               (const QString &id, bool allow), (id, allow))
 HARNESS_ACTION(void, relocateObject,
-             (const QString &projectId, const QString &objectId,
-              const QString &path),
-             (projectId, objectId, path))
+               (const QString &projectId, const QString &objectId,
+                const QString &path),
+               (projectId, objectId, path))
+HARNESS_ACTION(void, readFunctionModes,
+               (const QString &projectId, const QString &objectId),
+               (projectId, objectId))
+HARNESS_ACTION(void, applyFunctionModes,
+               (const QString &projectId, const QString &objectId,
+                const QString &text),
+               (projectId, objectId, text))
 HARNESS_ACTION(void, setDraft, (const QString &text), (text))
 HARNESS_ACTION(bool, saveRequest, (const QString &objectId), (objectId))
 HARNESS_ACTION(void, refreshFiles, (), ())
@@ -114,60 +124,62 @@ HARNESS_ACTION(void, openTextLink, (const QString &link), (link))
 HARNESS_ACTION(void, closePreview, (), ())
 HARNESS_ACTION(void, showProjectFolder, (), ())
 HARNESS_ACTION(bool, updateSettings,
-             (bool sharing, bool lightTheme, const QString &guiPath),
-             (sharing, lightTheme, guiPath))
+               (bool sharing, bool lightTheme, const QString &guiPath),
+               (sharing, lightTheme, guiPath))
 HARNESS_ACTION(bool, updateWorkspaceSettings,
-             (bool sharing, bool lightTheme, const QString &guiPath,
-              bool autoAddObjects),
-             (sharing, lightTheme, guiPath, autoAddObjects))
+               (bool sharing, bool lightTheme, const QString &guiPath,
+                bool autoAddObjects),
+               (sharing, lightTheme, guiPath, autoAddObjects))
 HARNESS_ACTION(void, openInGui, (const QString &objectId), (objectId))
 HARNESS_ACTION(bool, addMemory, (const QString &objectId, const QString &text),
-             (objectId, text))
+               (objectId, text))
 HARNESS_ACTION(bool, transferMemory,
-             (const QString &projectId, const QString &objectId,
-              const QString &path, bool importing),
-             (projectId, objectId, path, importing))
+               (const QString &projectId, const QString &objectId,
+                const QString &path, bool importing),
+               (projectId, objectId, path, importing))
 HARNESS_ACTION(void, refreshMemory, (), ())
 HARNESS_ACTION(bool, updateMemorySettings, (bool use, bool generate),
-             (use, generate))
+               (use, generate))
 HARNESS_ACTION(bool, editMemory,
-             (const QString &objectId, const QString &id, const QString &text),
-             (objectId, id, text))
+               (const QString &objectId, const QString &id,
+                const QString &text),
+               (objectId, id, text))
 HARNESS_ACTION(bool, forgetMemory, (const QString &objectId, const QString &id),
-             (objectId, id))
+               (objectId, id))
 HARNESS_ACTION(void, organizeMemory, (bool retryFailures), (retryFailures))
 HARNESS_ACTION(bool, updateModelSettings,
-             (const QVariantMap &settings, const QString &key, bool clearKey,
-              const QString &mcpPath),
-             (settings, key, clearKey, mcpPath))
+               (const QVariantMap &settings, const QString &key, bool clearKey,
+                const QString &mcpPath),
+               (settings, key, clearKey, mcpPath))
 HARNESS_ACTION(void, testConnection,
-             (const QVariantMap &settings, const QString &key, bool clearKey),
-             (settings, key, clearKey))
+               (const QVariantMap &settings, const QString &key, bool clearKey),
+               (settings, key, clearKey))
 HARNESS_ACTION(void, cancelConnectionTest, (), ())
 HARNESS_ACTION(void, requestModelContext,
-             (int requestId, const QVariantMap &settings, const QString &key,
-              bool clearKey),
-             (requestId, settings, key, clearKey))
+               (int requestId, const QVariantMap &settings, const QString &key,
+                bool clearKey),
+               (requestId, settings, key, clearKey))
 HARNESS_ACTION(void, cancelModelContext, (), ())
 HARNESS_ACTION(bool, sendRequest, (const QString &objectId), (objectId))
 // The controller's verbatim flag is reserved for headless prompts.
 HARNESS_ACTION(bool, submitRequest,
-             (const QString &objectId, const QString &mode), (objectId, mode, false))
+               (const QString &objectId, const QString &mode),
+               (objectId, mode, false))
 HARNESS_ACTION(void, discardQueuedInput, (const QString &id), (id))
 HARNESS_ACTION(bool, resumeInputQueue, (), ())
 HARNESS_ACTION(QVariantList, execution, (const QString &runId), (runId))
 HARNESS_ACTION(bool, openEvidence, (const QString &id, qint64 offset),
-             (id, offset))
+               (id, offset))
 HARNESS_ACTION(void, inspectObject,
-             (const QString &objectId, const QString &query,
-              const QString &representation),
-             (objectId, query, representation))
+               (const QString &objectId, const QString &query,
+                const QString &representation),
+               (objectId, query, representation))
 HARNESS_ACTION(void, attachObjectReference,
-             (const QString &objectId, const QString &query, bool side),
-             (objectId, query, side))
+               (const QString &objectId, const QString &query, bool side),
+               (objectId, query, side))
 HARNESS_ACTION(void, attachSelection,
-             (const QString &text, const QString &title, bool side),
-             (text, title, side))
+               (const QString &text, const QString &title, bool side),
+               (text, title, side))
 HARNESS_ACTION(void, attachEvidence, (const QString &id, bool side), (id, side))
 HARNESS_ACTION(void, attachPreview, (bool side), (side))
 HARNESS_ACTION(void, removeContext, (int index, bool side), (index, side))
@@ -179,11 +191,11 @@ HARNESS_ACTION(bool, sendSideRequest, (), ())
 HARNESS_ACTION(bool, submitSideRequest, (const QString &mode), (mode))
 HARNESS_ACTION(void, quoteSideAnswer, (const QString &messageId), (messageId))
 HARNESS_ACTION(bool, startGoal,
-             (const QString &objective, qint64 tokenBudget, int roundLimit),
-             (objective, tokenBudget, roundLimit))
+               (const QString &objective, qint64 tokenBudget, int roundLimit),
+               (objective, tokenBudget, roundLimit))
 HARNESS_ACTION(bool, updateGoal,
-             (const QString &objective, qint64 tokenBudget, int roundLimit),
-             (objective, tokenBudget, roundLimit))
+               (const QString &objective, qint64 tokenBudget, int roundLimit),
+               (objective, tokenBudget, roundLimit))
 HARNESS_ACTION(bool, resumeGoal, (), ())
 HARNESS_ACTION(void, pauseGoal, (), ())
 #endif

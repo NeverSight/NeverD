@@ -185,6 +185,122 @@ private slots:
     QTest::qWait(50);
   }
 
+  // The sheet for ARM/Thumb function modes: what NeverD holds fills the
+  // field, a refusal leaves what was typed, and after saving the sheet shows
+  // what the asserted functions begin with.
+  void functionModesEditorFollowsWhatNeverDHolds() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/FunctionModesEditor.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(560, 420);
+    std::unique_ptr<QObject> editor(component.create());
+    QVERIFY2(editor, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(editor.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setWidth(520);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTest::failOnWarning(QRegularExpression("."));
+    const auto named = [&](const QString &name) {
+      QList<QQuickItem *> found, open{item};
+      while (!open.isEmpty()) {
+        auto *each = open.takeFirst();
+        if (each->objectName() == name)
+          found.append(each);
+        open += each->childItems();
+      }
+      return found;
+    };
+    const auto one = [&](const QString &name) -> QQuickItem * {
+      const auto found = named(name);
+      return found.size() == 1 ? found.first() : nullptr;
+    };
+    auto *field = one("functionModesField");
+    auto *status = one("functionModesStatus");
+    auto *save = one("functionModesSave");
+    QVERIFY(field && status && save);
+    QSignalSpy saved(editor.get(), SIGNAL(saveRequested(QString)));
+    const auto hold = [&](QVariantMap modes) {
+      editor->setProperty("modes", modes);
+    };
+
+    // Nothing is known yet: the field waits.
+    QCOMPARE(editor->property("phase").toString(), QString("reading"));
+    QVERIFY(!field->isEnabled() && !save->isEnabled());
+    QVERIFY(status->isVisible() &&
+            !status->property("text").toString().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
+    QCOMPARE(saved.size(), 0);
+
+    hold({{"name", "validate"}, {"state", "ready"}, {"text", "0x1874:arm"}});
+    QVERIFY(field->isEnabled() && save->isEnabled());
+    QCOMPARE(field->property("text").toString(), QString("0x1874:arm"));
+    QVERIFY(!status->isVisible());
+
+    // A refusal says why and leaves what the person typed.
+    field->setProperty("text", "0x1874:arm, 0x424");
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved[0][0].toString(), QString("0x1874:arm, 0x424"));
+    hold({{"name", "validate"}, {"state", "saving"}, {"text", "0x1874:arm"}});
+    QVERIFY(!field->isEnabled() && !save->isEnabled());
+    hold({{"name", "validate"},
+          {"state", "failed"},
+          {"text", "0x1874:arm, 0x424"},
+          {"error", "Enter each address once."}});
+    QVERIFY(field->isEnabled());
+    QCOMPARE(field->property("text").toString(), QString("0x1874:arm, 0x424"));
+    QCOMPARE(status->property("text").toString(),
+             QString("Enter each address once."));
+
+    // Saved: what NeverD kept, and what each function now begins with. One
+    // that does not decode says so in place of code.
+    hold({{"name", "validate"},
+          {"state", "saved"},
+          {"text", "0x424:thumb, 0x1874:arm"},
+          {"more", 3},
+          {"decoded",
+           QVariantList{QVariantMap{{"address", "0x424"},
+                                    {"mode", "thumb"},
+                                    {"code", ""},
+                                    {"issue", "nothing decodes here"}},
+                        QVariantMap{{"address", "0x1874"},
+                                    {"mode", "arm"},
+                                    {"code", "push {r11, lr}; add r11, sp, #4"},
+                                    {"issue", ""}}}}});
+    QCOMPARE(field->property("text").toString(),
+             QString("0x424:thumb, 0x1874:arm"));
+    QTRY_COMPARE(named("functionModesDecoded").size(), 2);
+    const auto rows = named("functionModesDecoded");
+    QCOMPARE(rows[0]->property("text").toString(),
+             QString("0x424  thumb  nothing decodes here"));
+    QCOMPARE(rows[1]->property("text").toString(),
+             QString("0x1874  arm  push {r11, lr}; add r11, sp, #4"));
+    QVERIFY(status->isVisible());
+
+    // An image that takes no modes: the reason shows and nothing is typed.
+    hold({{"name", "plain"},
+          {"state", "unsupported"},
+          {"error", "This object is not one."}});
+    QVERIFY(!field->isEnabled() && !save->isEnabled());
+    QCOMPARE(status->property("text").toString(),
+             QString("This object is not one."));
+    QTRY_COMPARE(named("functionModesDecoded").size(), 0);
+
+    // What is held about another object is not this sheet's.
+    hold({{"name", "other"}, {"state", "ready"}, {"text", "0x10:arm"}});
+    editor->setProperty("current", false);
+    QCOMPARE(editor->property("phase").toString(), QString("reading"));
+    QVERIFY(!field->isEnabled());
+  }
+
   void ordinaryUsageHasNoCeilingAndGoalsShowTheirOwnBudget() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

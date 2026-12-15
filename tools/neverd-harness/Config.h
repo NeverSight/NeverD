@@ -29,6 +29,10 @@ inline constexpr int kMaxFunctionContexts = 8;
 // a larger one is listed on request.
 inline constexpr int kObjectRosterSize = 8;
 inline constexpr int kObjectRosterNameCharacters = 80;
+// After a person asserts ARM or Thumb function modes, the window shows what
+// the first of those functions now begin with.
+inline constexpr int kFunctionModePreviewFunctions = 16;
+inline constexpr int kFunctionModePreviewInstructions = 3;
 // Keep the total row allowance of one eight-filter group. Larger requests
 // share that allowance across at most four groups on the same revision.
 inline constexpr int kStringFilterGroupSize = 8;
