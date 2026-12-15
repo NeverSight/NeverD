@@ -3,6 +3,31 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 local unwinds using a saved register (2026-12-14)
+
+The nine xcpt4 cleanups reached from seven local unwinds use X25 at
+entry SP minus 464. X29 is 384 bytes higher. A selected parent's second
+argument recovery could replace an already bound call's operands in the
+call table only. Match the synthetic call and handler to a certified exit,
+prove the saved register against both the protected ranges and the entry
+definition, and update the operation and call table together. Any ordinary
+call vetoes the change. A selected leaf names its single inherited input.
+
+Compared with 632dd0e4da, four of 1,536 files changed. Optimized output
+lost nine diagnostics and raw output lost 18. Of the 826 open sites, 18
+are direct, 530 conditional, 42 exceptional, 232 behind other stops and
+four lack an SSA edge. Both sets of guards are unchanged. HighC kept the
+same parent body. LLVM C now passes the right word for these calls but
+still reports missing exception scopes in this parent.
+
+The 72 callback views matched the original instructions in 2,304 ARM64
+comparisons. Seven extracted sequences passed 784 frame comparisons.
+These runs emulate the code and supply dispatch inputs. They do not test
+Windows dispatch. All 54 negative selections declined the extra binding.
+The 16 parent IR and object checks passed, as did 12,057 tests across
+31 groups (62 skipped) and all 36 separate i386 tests. The 24 Windows
+EH3/EH4 transcript comparisons from run 49485641254 still match by hash.
+
 ## Win32 reports with local CONTEXT storage (2026-12-14)
 
 The two stack layouts in the CRT report preserve ESI (36 functions) or

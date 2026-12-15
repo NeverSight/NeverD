@@ -1441,6 +1441,71 @@ TEST(WindowsEHModesCorpus, Arm64StandaloneUnwindRetainsItsFrameInput) {
   }
 }
 
+// The frame pointer names the saved register area. The nine termination
+// handlers instead update the word at the bottom of the parent's frame.
+TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
+  auto Expectations = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(Expectations))
+      << toString(Expectations.takeError());
+  auto Artifact = selectUnique(
+      *Expectations, {"xcpt4", "msvc", "aarch64", "native", true, "o2", 2026});
+  ASSERT_TRUE(static_cast<bool>(Artifact)) << toString(Artifact.takeError());
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / (*Artifact)->Path;
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    auto Source = decompileToSource(Input, 240, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    auto Parent = decompileToSource(Input, 240, {"--func=0x140001650"}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Parent)) << toString(Parent.takeError());
+    for (StringRef Address :
+         {"1400058C4", "14000592C", "140005948", "140005964", "1400059E0",
+          "140005A48", "140005A64", "140005A80", "140005AFC"}) {
+      SCOPED_TRACE(Address.str());
+      const std::string Name = "sub_" + Address.str() + "(";
+      const std::string Site =
+          LLVMC ? Name + "1, (uint64_t)(uintptr_t)(&frame0.var_m1D0));"
+                : "/* finally handler @ 0x" + Address.str() + " */";
+      EXPECT_TRUE(StringRef(*Source).contains(Site));
+      EXPECT_TRUE(StringRef(*Parent).contains(Site));
+      const auto At = Source->rfind(Name);
+      ASSERT_NE(At, std::string::npos);
+      const StringRef Body = StringRef(*Source).substr(At).split("\n}").first;
+      EXPECT_TRUE(Body.contains("parent_X25"));
+      EXPECT_FALSE(Body.contains("__builtin_trap"));
+    }
+    auto Leaf = decompileToSource(Input, 120, {"--func=0x1400058C4"}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Leaf)) << toString(Leaf.takeError());
+    EXPECT_TRUE(StringRef(*Leaf).contains("parent_X25"));
+    EXPECT_FALSE(StringRef(*Leaf).contains("__builtin_trap"));
+  }
+
+  // A direct call of the same handler is no longer a local unwind.
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  auto Bytes = (*File)->getBuffer().str();
+  const StringRef Unwind("\x20\x07\x40\xf9\xcf\x0a\x00\x94", 8);
+  const auto At = StringRef(Bytes).find(Unwind);
+  ASSERT_NE(At, StringRef::npos);
+  ASSERT_EQ(StringRef(Bytes).rfind(Unwind), At);
+  // BL at 0x1400024E0 now targets 0x1400058C4.
+  Bytes[At + 4] = static_cast<char>(0xf9);
+  Bytes[At + 5] = static_cast<char>(0x0c);
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-direct-cleanup", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  auto Direct =
+      decompileToSource(Path.str().str(), 240, {"--func=0x140001650"}, true);
+  ASSERT_TRUE(static_cast<bool>(Direct)) << toString(Direct.takeError());
+  EXPECT_TRUE(StringRef(*Direct).contains("sub_1400058C4();"));
+}
+
 // These two outlined bodies are outside the parent's active scope rows.
 // Their local unwind arguments still name different blocks of that parent.
 TEST(WindowsEHModesCorpus, Arm64OutlinedUnwindsKeepTheirParentTargets) {
