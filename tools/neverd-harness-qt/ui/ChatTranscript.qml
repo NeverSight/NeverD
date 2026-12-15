@@ -176,7 +176,9 @@ ListView {
                     }
                     TurnUsageLabel {
                         id: stats
+                        objectName: "turnUsage"
                         Layout.fillWidth: true
+                        lineWidth: summary.width
                         compact: messageList.compact
                         usage: messageRow.fromUser || messageRow.entry.status === "running"
                             ? null : messageRow.entry.turnUsage || null

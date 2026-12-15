@@ -107,6 +107,84 @@ private slots:
     QTRY_VERIFY(settledAtEnd());
   }
 
+  // The usage line asks how wide it may be, to put the cache figure on a
+  // line of its own where one line does not fit. Its own width follows its
+  // text until a layout has set it, so asking that made the text depend on
+  // itself when the usage of a shown answer arrived.
+  void usageArrivesOnAShownAnswer() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine);
+    component.setData(
+        "import QtQuick\nChatTranscript { width: 640; height: 360 }",
+        QUrl::fromLocalFile(path).resolved(QUrl("TranscriptTest.qml")));
+    QQuickWindow window;
+    window.resize(640, 360);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(list);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTest::failOnWarning(QRegularExpression("Binding loop"));
+    const QVariantMap question{{"id", "q"},
+                               {"role", "user"},
+                               {"text", "Question"},
+                               {"status", "saved"}};
+    QVariantMap answer{{"id", "a"},
+                       {"role", "assistant"},
+                       {"text", "Working"},
+                       {"status", "running"}};
+    root->setProperty("messages", QVariantList{question, answer});
+    QTRY_COMPARE(root->property("count").toInt(), 2);
+    // The usage lines of the messages, as the view's item tree has them.
+    const auto usageLines = [&] {
+      QList<QQuickItem *> found, open{list};
+      while (!open.isEmpty()) {
+        auto *item = open.takeFirst();
+        if (item->objectName() == "turnUsage")
+          found.append(item);
+        open += item->childItems();
+      }
+      return found;
+    };
+    const auto usageText = [&] {
+      QStringList shown;
+      for (const auto *item : usageLines())
+        if (item->isVisible())
+          shown.append(item->property("text").toString());
+      return shown.join('|');
+    };
+    QTRY_COMPARE(usageLines().size(), 2);
+    QCOMPARE(usageText(), QString());
+    answer["text"] = "Done";
+    answer["status"] = "done";
+    answer["turnUsage"] = QVariantMap{{"input", 123456},
+                                      {"output", 2345},
+                                      {"elapsedMs", 65000},
+                                      {"cached", 61728},
+                                      {"cacheIncomplete", false}};
+    root->setProperty("messages", QVariantList{question, answer});
+    const auto oneLine =
+        QString("%1 in / %2 out · 1m 5s elapsed · Cache hits %3 (50%)")
+            .arg(QLocale().toString(123456), QLocale().toString(2345),
+                 QLocale().toString(61728));
+    QTRY_COMPARE(usageText(), oneLine);
+    // A column too narrow for the line gives the cache figure its own, and
+    // a wide one takes it back.
+    list->setWidth(260);
+    QTRY_COMPARE(usageText(), QString(oneLine).replace(" · Cache", "\nCache"));
+    list->setWidth(640);
+    QTRY_COMPARE(usageText(), oneLine);
+    QTest::qWait(50);
+  }
+
   void ordinaryUsageHasNoCeilingAndGoalsShowTheirOwnBudget() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -144,7 +222,7 @@ private slots:
     QVERIFY2(label, qPrintable(component.errorString()));
     const auto text = [&] { return label->property("text").toString(); };
     QVERIFY(text().isEmpty());
-    label->setProperty("width", 1200);
+    label->setProperty("lineWidth", 1200);
     QVariantMap usage{{"input", 123}, {"output", 14}, {"elapsedMs", 5030}};
     label->setProperty("usage", usage);
     QCOMPARE(text(), "123 in / 14 out · 5s elapsed");
@@ -176,7 +254,7 @@ private slots:
     QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
     label->setProperty("compact", false);
     QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache hits 0 (0%)");
-    label->setProperty("width", 120);
+    label->setProperty("lineWidth", 120);
     QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
   }
 

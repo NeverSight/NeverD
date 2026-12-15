@@ -6,6 +6,10 @@ Label {
     id: footer
     property var usage: null
     property bool compact: false
+    // The width one line may take: the container's, which this text does not
+    // change. The label's own width follows its text until a layout has set
+    // it, so the text cannot ask for that.
+    property real lineWidth: 0
     visible: text.length > 0
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
@@ -47,7 +51,7 @@ Label {
         if (usage.cacheIncomplete === undefined && usage.cached === undefined) return summary
         const cache = cacheText()
         const line = summary + " · " + cache
-        return compact || (width > 0 && metrics.advanceWidth(line) > width)
+        return compact || (lineWidth > 0 && metrics.advanceWidth(line) > lineWidth)
             ? summary + "\n" + cache : line
     }
 }
