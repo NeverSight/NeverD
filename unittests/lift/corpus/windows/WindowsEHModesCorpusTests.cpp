@@ -12,6 +12,7 @@
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/loader/BinaryImage.h"
@@ -468,6 +469,169 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyAfterFrameFill) {
   ASSERT_TRUE(Body.contains("__except"));
   const auto Handler = Body.split("__except").second.split('}').first;
   EXPECT_TRUE(Handler.contains("goto ")) << Handler.str();
+}
+
+// The call in the optimized loop enters after the handler's first
+// reload. Its EAX is the preceding call's result, not the frame word.
+TEST(WindowsEHModesCorpus, RegistrationInteriorCallKeepsProducer) {
+  for (StringRef Version : {"vs2019", "vs2026", ""}) {
+    SCOPED_TRACE(Version.str());
+    const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                       "corpus/windows-eh/msvc" / Version.str() /
+                       "x86/native/no-gs/o2/windows-seh-tests/"
+                       "xcpt4-msvc-x86-native-no-gs-o2.exe";
+    auto ImageLoader = Loader::create(Input);
+    ASSERT_NE(ImageLoader, nullptr);
+    auto Image = ImageLoader->load(Input);
+    ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Arch::X86));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    auto Low = Builder.build(
+        *Image, Dec, Version == "vs2019" ? 0x4014B0 : 0x4014C0, "registration");
+    ASSERT_TRUE(Low.RegistrationStates && Low.RegistrationStates->Display);
+    const auto &Facts = *Low.RegistrationStates->Display;
+    bool Found = false;
+    for (const auto &[Address, Binding] : Facts.BoundInteriorCalls) {
+      EXPECT_FALSE(Facts.InteriorCalls.count(Address));
+      if (!Binding.CallResult)
+        continue;
+      EXPECT_LT(Binding.ValueAt, Address);
+      EXPECT_GE(Binding.Reload, Binding.Handler);
+      const auto *Pred = Low.blockFor(Binding.ValueAt);
+      ASSERT_NE(Pred, nullptr);
+      if (llvm::any_of(Pred->Ops, [&](const LowOp &Op) {
+            return Op.Addr == Binding.ValueAt && Op.Opcode == NdOp::CALL &&
+                   Op.NumInputs && Op.Inputs[0].isConst() &&
+                   Op.Inputs[0].Offset == 0x4011B0;
+          }))
+        Found = true;
+    }
+    EXPECT_TRUE(Found);
+  }
+}
+
+TEST(WindowsEHModesCorpus, Win32CallerOwnedRegistrationFrame) {
+  const auto Root =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
+  const auto Input = Root / "clang-cl/x86/native/gs/o0/abi-probe/"
+                            "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  std::string Bytes = (*File)->getBuffer().str();
+  // The handler must reference the very word the frame setup read.
+  const StringRef Args("\x68\x23\x18\x40\0\x68\xc0\x40\x40\0\xe8", 11);
+  const size_t At = StringRef(Bytes).find(Args);
+  ASSERT_NE(At, StringRef::npos);
+  Bytes[At + 6] = static_cast<char>(0xc4);
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-eh4", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    auto Source = decompileToSource(Input, 240, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    EXPECT_TRUE(Text.contains("pushl $_neverd_handler4_sub_402510"));
+    EXPECT_TRUE(Text.contains(".safeseh _neverd_handler4_sub_402510"));
+    EXPECT_TRUE(Text.contains("movl %esp, -24(%ebp)"));
+    EXPECT_TRUE(Text.contains("calll __except_handler4_common"));
+    auto Different = decompileToSource(Path.str().str(), 240, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Different))
+        << toString(Different.takeError());
+    EXPECT_FALSE(StringRef(*Different).contains("neverd_handler4_sub_402510"));
+  }
+}
+
+TEST(WindowsEHModesCorpus, Win32ReadModifyWriteChecksAddressOnce) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/windows-seh-tests/"
+      "xcpt4-msvc-x86-native-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  for (StringRef Site : {"0x403A5C", "0x403AFB"}) {
+    const auto Marker = ("no recovered semantics at " + Site).str();
+    const StringRef Text(*Source);
+    ASSERT_EQ(Text.count(Marker), 1u);
+    const auto Read = Text.split(Marker).first.rsplit('\n').second;
+    EXPECT_TRUE(Read.contains("= *(uint32_t *)"));
+    EXPECT_TRUE(Read.contains("_known ?"));
+  }
+}
+
+// The feature query has one ABI result, but its caller records the
+// actual ECX and EDX as well. Keep the save in one instruction sequence
+// before a C prologue can repurpose the other registers.
+TEST(WindowsEHModesCorpus, Win32ContextReportPreservesObservedRegisters) {
+  const auto Root =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
+  const auto Direct = Root / "clang-cl/x86/native/gs/o0/abi-probe/"
+                             "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  const auto Split = Root / "msvc/vs2019/x86/native/gs/o0/windows-seh-tests/"
+                            "nested_collided-msvc-x86-native-gs-o0.exe";
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    auto Source = decompileToSource(Direct, 240, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    EXPECT_EQ(Text.count("pushfl\\n\\tpushal"), 3u);
+    EXPECT_EQ(Text.count("eax[-2] = saved[5]"), 3u);
+    EXPECT_EQ(Text.count("eax[-5] = saved[0]"), 3u);
+    EXPECT_EQ(Text.count("calll _IsProcessorFeaturePresent@4"), 3u);
+    EXPECT_TRUE(Text.contains("if (frame[3] > 14) --frame[3];"));
+    if (LLVMC) {
+      // The first store still observes the missing input. Its immediately
+      // following exit consumes the same word on the same normal path.
+      const size_t At = Text.find("sub_401C74() {");
+      ASSERT_NE(At, StringRef::npos);
+      const auto Body = Text.substr(At).split("\n}\n").first;
+      EXPECT_TRUE(Body.contains("_known"));
+      EXPECT_TRUE(Body.contains("exit(ESI_"));
+      EXPECT_FALSE(Body.contains("exit((ESI_"));
+    }
+    auto Pair = decompileToSource(Split, 240, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Pair)) << toString(Pair.takeError());
+    EXPECT_TRUE(StringRef(*Pair).contains("jmp _sub_4020B0"));
+    EXPECT_TRUE(StringRef(*Pair).contains("neverd_context_sub_4020B0"));
+  }
+
+  auto Unoptimized = decompileToSource(Split, 240, {"--no-opt"}, true);
+  ASSERT_TRUE(static_cast<bool>(Unoptimized))
+      << toString(Unoptimized.takeError());
+  EXPECT_TRUE(StringRef(*Unoptimized).contains("jmp _sub_4020B0"));
+  EXPECT_TRUE(StringRef(*Unoptimized).contains("neverd_context_sub_4020B0"));
+
+  // A different register at the first context store invalidates the
+  // contract, even if the other two reports in the file still match.
+  auto File = MemoryBuffer::getFile(Direct.string());
+  ASSERT_TRUE(File);
+  std::string Bytes = (*File)->getBuffer().str();
+  const StringRef Stores("\xA3\x48\x42\x40\0\x89\x0D\x44\x42\x40\0", 11);
+  const size_t At = StringRef(Bytes).find(Stores);
+  ASSERT_NE(At, StringRef::npos);
+  Bytes[At + 6] = 0x15; // Store EDX instead of ECX.
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-context", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool LLVMC : {false, true}) {
+    auto Source = decompileToSource(Path.str().str(), 240, {}, LLVMC);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    EXPECT_FALSE(Text.contains("neverd_context_sub_401836"));
+    EXPECT_TRUE(Text.contains("neverd_context_sub_401906"));
+  }
 }
 
 // A pushed ECX reserves the local which receives the result of a

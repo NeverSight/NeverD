@@ -3,6 +3,57 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 context reports and caller-owned registration frames (2026-12-14)
+
+Both C writers now recognize the complete instruction sequences for
+120 Win32 CRT report functions and 60 caller-owned registration helpers.
+Keep the entry registers and the values left by the feature query. Only
+use the registration helper when the handler, data word, callbacks and
+import all agree. The 5,760 report and 2,880 registration comparisons
+check the machine state at controlled runtime boundaries across both
+writers, raw and optimized output, and two compiler optimization levels.
+They do not establish the behavior of a complete Windows dispatcher.
+
+The first access in a read-modify-write can prove its own store address.
+A checked store can likewise prove the identical SSA argument of the
+immediately following call. The 12 HighC and 44 LLVM C sites passed 960
+and 1,760 comparisons respectively, including missing inputs. All 48
+previously retained ARM32 guards still match in 88 standalone outputs.
+
+The 384-image sweep against a4901cfd25 changed 248 of 1,536 files.
+Optimized output lost 840 report diagnostics, 180 registration
+diagnostics and 56 repeated checks. Of 1,017 remaining sites, 47 are
+locally direct, 666 conditional, 42 exceptional, 258 behind another
+stop and four without an SSA edge. For 444 sites the actual initializer
+and its constant-return leaves were compiled into the caller. Under
+ordinary ABI returns 146 markers disappeared, including 94 guards.
+Changing the leaf result to zero brought all 146 back. Retain the
+checks when emitting the caller independently.
+
+The interior entry of a cleanup may consume the preceding call's EAX.
+Record the producer and the skipped load separately. Only the ordinary
+copy can take that SSA value. A definition that determines the held
+words locally avoids a whole-function fixed point. In 126 paired runs
+the output hashes matched. The second run saved 5.9 to 6.4 percent of
+median CPU time on the three optimized xcpt4 inputs. The other three
+were within one percent. Peak RSS rose 2.6 to 3.0 percent in that run.
+
+The six full nested projections remain open. In the separate Windows
+experiment the parent must own the inner completion flag. A flag in
+the outer cleanup led to an inconsistent count in test 67. With the
+parent flag and the original UCRT math bindings, all 12 builds matched
+the 66 transcript lines outside tests 25 and 26, including three skips.
+These checks cover the first 68 cases only, with logging substituted
+and the two later suites excluded. In the uninterrupted run, all 12
+failed test 25 and four terminated in test 26. Tracing showed a 16 to
+28 byte difference in the frame address during nonlocal unwind. The
+nested projection is withheld. See the [Windows experiment](https://github.com/gmh5225/test_mac_intel/actions/runs/49463150281).
+
+Local checks passed 12,051 tests in 31 groups with 62 skips, plus all
+36 i386 call-contract tests. The 67 functions covering 309 cross-scope
+transfers passed IR verification and object compilation at O0 and O2.
+There is no new hosted CI verdict at commit time.
+
 ## Win32 locals initialized by a fixed import (2026-12-14)
 
 A scratch push below the saved frame pointer can allocate a local

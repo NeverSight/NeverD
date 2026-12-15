@@ -15,6 +15,8 @@
 #include "../CDeferredValue.h"
 #include "../COFFRegisterThunk.h"
 #include "../COFFSEHTransfer.h"
+#include "../COFFWin32ContextReport.h"
+#include "../COFFWin32RegistrationPrologue.h"
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
@@ -3251,6 +3253,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   ObservedKnownBits.clear();
   CheckedJoinCallReads.clear();
   ReadingDeferredPayload = false;
+  LastObservedStore = nullptr;
   AvailabilityFlow.reset();
   AvailabilityPoints.clear();
   PointerParams.clear();
@@ -10549,6 +10552,160 @@ static bool isRegisterTailTransfer(const llvm::Function &Fn,
   return Return && Return->getReturnValue() == Call && I == End;
 }
 
+bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {
+  auto Plain = [&](llvm::Function &F) {
+    return SelectedFunctions.contains(F) && !F.isDeclaration() &&
+           F.getReturnType()->isIntegerTy(32) && !F.isVarArg() &&
+           F.getCallingConv() == llvm::CallingConv::C &&
+           !isLocalSourceDefinition(F) && !debugFunction(F) &&
+           !F.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) &&
+           !F.hasFnAttribute(windows_eh_md::MsvcSourceRefusal) &&
+           !carriesSEHScopeTable(F) &&
+           !userDeclaresRoutine(functionIdentifier(F)) &&
+           !definitionSourceTypes(F).Result.Type &&
+           llvm::all_of(F.args(),
+                        [](auto &A) { return A.getType()->isIntegerTy(32); });
+  };
+  constexpr unsigned Prologue = 3;
+  auto Start = Entry;
+  llvm::Function *Body = &Fn;
+  llvm::Function *Outer = nullptr;
+  auto Original = [](const llvm::Function &F) -> std::optional<va_t> {
+    if (auto A = rewrite_source::getOriginalVA(F))
+      return *A;
+    else
+      llvm::consumeError(A.takeError());
+    return std::nullopt;
+  };
+  if (Fn.arg_size() == 2 && Fn.use_empty() && Plain(Fn) &&
+      Opts.PrecallMemory == Win64PrecallMemory::None) {
+    const auto Frame = c_stub::Win32RegistrationPrologue::read(*Img, Entry);
+    if (!Frame || userDeclaresRoutine("_except_handler4_common"))
+      return false;
+    llvm::Function *Translate = nullptr;
+    llvm::Function *Check = nullptr;
+    for (auto &F : *Fn.getParent()) {
+      if (F.isDeclaration() || !SelectedFunctions.contains(F))
+        continue;
+      const auto VA = Original(F);
+      if (VA == Frame->Translate)
+        Translate = &F;
+      if (VA == Frame->Check)
+        Check = &F;
+    }
+    if (!Translate || !Plain(*Translate) || Translate->arg_size() != 2 ||
+        !Check || Check->arg_size() != 1 || Check->isVarArg() ||
+        Check->getCallingConv() != llvm::CallingConv::C ||
+        !Check->getArg(0)->getType()->isIntegerTy(32) ||
+        isLocalSourceDefinition(*Check) || debugFunction(*Check) ||
+        userDeclaresRoutine(functionIdentifier(*Check)))
+      return false;
+    const std::string Object = namedImageObject(Img->Base) + "+" +
+                               std::to_string(Frame->Cookie - Img->Base);
+    DefinitionDeclarations[&Fn] = Frame->write(
+        OS.stream(), functionIdentifier(Fn), "uint32_t", Object,
+        functionIdentifier(*Translate), functionIdentifier(*Check));
+    return true;
+  }
+  // A split entry is valid only with its one caller, a three-byte
+  // prologue falling straight through. Do not fabricate a frame for
+  // a separately selected interior entry or an address-taken target.
+  const auto *Bytes = Img->readVA(Start, Prologue);
+  if (!Bytes || (Bytes[0] != 0x55 && Bytes[0] != 0x81))
+    return false;
+  // Without simplification the prologue also has an empty setup block.
+  // In either form it must do nothing but return its sole direct call.
+  const auto Forwarded = [](llvm::Function &F) -> llvm::Function * {
+    if (F.empty() || !F.arg_empty() || F.size() > 2)
+      return nullptr;
+    auto *BB = &F.front();
+    if (F.size() == 2) {
+      auto *Jump = llvm::dyn_cast<llvm::UncondBrInst>(BB->getTerminator());
+      if (BB->size() != 1 || !Jump || Jump->getSuccessor(0) != &F.back() ||
+          F.back().hasAddressTaken())
+        return nullptr;
+      BB = &F.back();
+    }
+    if (BB->size() != 2)
+      return nullptr;
+    auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(BB->getTerminator());
+    auto *Call = llvm::dyn_cast<llvm::CallInst>(&BB->front());
+    if (!Ret || !Call || !Call->arg_empty() || Ret->getReturnValue() != Call)
+      return nullptr;
+    return Call->getCalledFunction();
+  };
+  if (Fn.arg_empty()) {
+    if (Bytes[0] == 0x81 && Bytes[1] == 0xec && Fn.hasOneUse() &&
+        Start >= Prologue) {
+      if (auto *C = llvm::dyn_cast<llvm::CallInst>(*Fn.user_begin())) {
+        Outer = C->getFunction();
+        Start -= Prologue;
+      }
+    } else if (Bytes[0] == 0x55 && Bytes[1] == 0x8b && Bytes[2] == 0xec) {
+      if (auto *Dest = Forwarded(Fn); Dest && Dest->arg_empty() &&
+                                      Dest->hasOneUse() &&
+                                      Original(*Dest) == Start + Prologue) {
+        Outer = &Fn;
+        Body = Dest;
+      }
+    }
+  }
+  if (auto Report =
+          c_stub::Win32ContextReport::read(*Img, Start, Body->arg_size());
+      Report && Plain(*Body) &&
+      (!Outer ||
+       (Plain(*Outer) && Original(*Outer) == Start &&
+        !Img->functionHasBytePatch(Start + Prologue) && Body->hasOneUse() &&
+        Original(*Body) == Start + Prologue && Forwarded(*Outer) == Body))) {
+    llvm::Function *Submit = nullptr;
+    bool Query = false;
+    for (auto &B : *Body)
+      for (auto &I : B)
+        if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&I)) {
+          if (auto *Callee = Call->getCalledFunction()) {
+            if (!Callee->isDeclaration() &&
+                Original(*Callee) == Report->Submit &&
+                Callee->arg_size() == 1 &&
+                Callee->getReturnType()->isIntegerTy(32) &&
+                Callee->getArg(0)->getType()->isIntegerTy(32))
+              Submit = Callee;
+          } else if (Call->arg_size() == 1 &&
+                     Call->getType()->isIntegerTy(32)) {
+            Query = boundImportCallee(*Call) == "IsProcessorFeaturePresent";
+          }
+        }
+    if (Query && Submit && !userDeclaresRoutine("IsProcessorFeaturePresent")) {
+      const std::string Name = functionIdentifier(Fn);
+      if (&Fn == Outer) {
+        const std::string Decl = "uint32_t " + Name + "(void)";
+        OS << "__attribute__((naked)) " << Decl
+           << " {\n"
+              "    __asm__(\"pushl %ebp\\n\\tmovl %esp, %ebp\\n\\tjmp _"
+           << functionIdentifier(*Body) << "\");\n}\n";
+        DefinitionDeclarations[&Fn] = Decl;
+      } else {
+        const auto Address = [&](uint32_t VA) {
+          return namedImageObject(Img->Base) + " + " +
+                 std::to_string(VA - Img->Base);
+        };
+        c_stub::Win32ContextReport::Bindings Storage;
+        Storage.Eax = Address(Report->Eax);
+        Storage.Record = Address(Report->Record);
+        Storage.Info = Address(Report->Info);
+        if (!Report->Args)
+          for (unsigned I = 0; I != 2; ++I)
+            Storage.Cookies[I] = Address(Report->Cookies[I]);
+        const std::vector<std::string> Parameters(Report->Args, "uint32_t");
+        DefinitionDeclarations[&Fn] = Report->write(
+            OS.stream(), Name, Storage, functionIdentifier(*Submit),
+            Outer != nullptr, "uint32_t", Parameters);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 void LLVMCWriter::writeFunction(llvm::Function &Fn) {
   // A native registration frame whose callbacks C cannot state keeps its
   // frame intrinsics. A unit that names what it leaves out says why.
@@ -10644,6 +10801,12 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
       Entry = *VA;
     else
       llvm::consumeError(VA.takeError());
+    if (Entry && EmitFunctionWrapper && Opts.Format == BinaryFormat::COFF &&
+        Opts.TheArch == Arch::X86 && Fn.getReturnType()->isIntegerTy(32) &&
+        Fn.arg_size() <= 3 && !Fn.isVarArg() &&
+        isOriginalImageStorageBase(Img->Base) &&
+        writeWin32ContextReport(Fn, *Entry))
+      return;
     if (Entry && EmitFunctionWrapper && Opts.Format == BinaryFormat::COFF &&
         Opts.PrecallMemory == Win64PrecallMemory::None &&
         isRegisterTailTransfer(Fn, Opts.TheArch))

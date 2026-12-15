@@ -477,6 +477,20 @@ struct RegistrationDisplayFacts {
   /// those registers holds its word already, by the body's start, the
   /// scope's handler: such a call runs as a call of the start does.
   std::map<va_t, va_t> InteriorCalls;
+  /// A normal call can skip one reload whose word is not known equal.
+  /// Only its normal copy takes the caller's value. The unwind entry still
+  /// reads the frame. ValueAt names a register use or an EAX-producing call
+  /// on the sole entering edge, with no intervening clobber.
+  struct BoundInteriorCall {
+    va_t Handler;
+    va_t Reload;
+    va_t ValueAt;
+    uint64_t Register;
+    bool CallResult;
+
+    bool operator==(const BoundInteriorCall &) const = default;
+  };
+  std::map<va_t, BoundInteriorCall> BoundInteriorCalls;
   /// Where the code reads and writes each word of the frame, by its distance
   /// from the frame pointer, and the words whose address it takes.
   std::map<int32_t, std::vector<va_t>> FrameReads;

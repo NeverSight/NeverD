@@ -274,6 +274,9 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     if (const auto Interior = Facts.InteriorCalls.find(Call.Addr);
         Interior != Facts.InteriorCalls.end())
       return Interior->second;
+    if (const auto Bound = Facts.BoundInteriorCalls.find(Call.Addr);
+        Bound != Facts.BoundInteriorCalls.end())
+      return Bound->second.Handler;
     return Call.Inputs[0].ConstVal;
   };
   std::set<va_t> FinallyRoots;
@@ -339,9 +342,71 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     va_t Owner = 0;
     const MedOp *Special = nullptr;
     llvm::CallInst *Call = nullptr;
+    llvm::LoadInst *SkippedLoad = nullptr;
+    llvm::AllocaInst *CallerWord = nullptr;
     std::vector<size_t> UnwindScopes;
     /// Levels at the outgoing edge, including a quiet trailing state change.
     std::vector<int32_t> ExitLevels;
+  };
+  // A normal call may skip a handler's reload even when its register
+  // differs from the frame word. Require both occurrences and the sole
+  // entering edge to survive conversion. Only the normal copy substitutes
+  // the live SSA value. Never change what the OS entry reads.
+  auto BindEntry = [&](const MedBlock &Site, BlockPlan &Plan,
+                       const RegistrationDisplayFacts::BoundInteriorCall &B) {
+    const auto Root = ByStart.find(B.Handler);
+    if (Plan.Owner || Site.Preds.size() != 1 || Root == ByStart.end() ||
+        !Mapped.count(Root->second->Id) || !ById.count(Site.Preds.front()) ||
+        !Mapped.count(Site.Preds.front()) || B.Reload < B.Handler ||
+        B.Reload >= Plan.Special->Inputs[0].ConstVal ||
+        B.Reload >= Root->second->EndAddr)
+      return false;
+    const auto &Pred = *ById.at(Site.Preds.front());
+    if (Mapped.at(Site.Id)->getSinglePredecessor() != Mapped.at(Pred.Id) ||
+        Mapped.at(Pred.Id)->getSingleSuccessor() != Mapped.at(Site.Id) ||
+        EmittedBlocks[Pred.Id] != 1)
+      return false;
+    const MedVar *Value = nullptr;
+    for (const MedOp &Op : Pred.Ops) {
+      if (Op.Dead || Op.Addr != B.ValueAt)
+        continue;
+      if (B.CallResult) {
+        if (Op.Opcode == NdOp::CALL && Op.Output.Kind == MedVar::Reg &&
+            Op.Output.RegOff == B.Register && CallAt.count(Op.Addr) &&
+            CallAt.at(Op.Addr)->getType()->isIntegerTy(32))
+          Value = &Op.Output;
+        continue;
+      }
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const MedVar &V = Op.Inputs[I];
+        if (V.Kind != MedVar::Reg || V.RegOff != B.Register)
+          continue;
+        if (Value && *Value != V)
+          return false;
+        Value = &V;
+      }
+    }
+    if (!Value || Value->Size != sizeof(uint32_t) || Value->SSAVer <= 0)
+      return false;
+    const auto Slot = VarAllocs.find({Value->Id, Value->SSAVer});
+    if (Slot == VarAllocs.end() || !Slot->second ||
+        !Slot->second->getAllocatedType()->isIntegerTy(32))
+      return false;
+    Plan.CallerWord = Slot->second;
+    for (const MedOp &Op : Root->second->Ops) {
+      if (Op.Dead || Op.Addr != B.Reload || Op.Opcode != NdOp::LOAD)
+        continue;
+      const auto Found = RegistrationMemoryIR.find({Op.Addr, Op.OriginSeq});
+      if (Plan.SkippedLoad || Op.OriginSeq < 0 ||
+          Found == RegistrationMemoryIR.end())
+        return false;
+      Plan.SkippedLoad = llvm::dyn_cast_or_null<llvm::LoadInst>(Found->second);
+      if (!Plan.SkippedLoad || !Plan.SkippedLoad->isSimple() ||
+          !Plan.SkippedLoad->getType()->isIntegerTy(32) ||
+          Plan.SkippedLoad->getParent() != Mapped.at(Root->second->Id))
+        return false;
+    }
+    return Plan.SkippedLoad != nullptr;
   };
   // The display graph predates return inference. A throw can still
   // have a fallthrough into a finally at the next instruction, even
@@ -425,6 +490,10 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           !Found->second->getNextNode())
         return false;
       Plan.Call = Found->second;
+      if (const auto It = Facts.BoundInteriorCalls.find(Plan.Special->Addr);
+          It != Facts.BoundInteriorCalls.end() &&
+          !BindEntry(Block, Plan, It->second))
+        return false;
       if (EmittedBlocks[Block.Id] != 1)
         return false;
     }
@@ -966,7 +1035,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   // cannot stand in for the runtime's local unwind.
   auto CopyBody = [&](const Region &R, llvm::BasicBlock *Next, int32_t Level,
                       llvm::StringRef Suffix,
-                      llvm::CallInst *NormalCall = nullptr) {
+                      llvm::CallInst *NormalCall = nullptr,
+                      const BlockPlan *Binding = nullptr) {
     llvm::ValueToValueMapTy Copies;
     llvm::SmallVector<llvm::BasicBlock *, 8> Cloned;
     for (llvm::BasicBlock *Block : R.Body) {
@@ -978,6 +1048,11 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       LevelOfBlock[Copy] = Level;
     }
     llvm::remapInstructionsInBlocks(Cloned, Copies);
+    if (Binding && Binding->SkippedLoad) {
+      auto *Load = llvm::cast<llvm::LoadInst>(Copies[Binding->SkippedLoad]);
+      Load->setOperand(llvm::LoadInst::getPointerOperandIndex(),
+                       Binding->CallerWord);
+    }
     // The normal call's users are stores in its freshly split continuation.
     // Only returns in this copy enter it. Take the actual cloned word before
     // replaceReturn drops the computations used only by the old terminator.
@@ -1031,7 +1106,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       if (R.NormalResult && Call->getType()->isIntegerTy(32))
         Call->replaceAllUsesWith(
             llvm::ConstantInt::get(Call->getType(), *R.NormalResult));
-      ReplaceCall(*Call, CopyBody(R, After, Plan.After, ".normal", Call));
+      ReplaceCall(*Call,
+                  CopyBody(R, After, Plan.After, ".normal", Call, &Plan));
     }
   for (const auto &[Id, Plan] : Plans) {
     if (!Plan.Special || !Facts.LocalUnwinds.count(Plan.Special->Addr))

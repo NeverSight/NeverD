@@ -11,6 +11,7 @@
 
 #include "LowToMedCallReturnDetail.h"
 
+#include "neverd/ir/RegistrationState.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -393,6 +394,11 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
     for (size_t OI = 0; OI < Blk.Ops.size(); ++OI) {
       auto &Op = Blk.Ops[OI];
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+        continue;
+      // Joins after a registration cleanup may carry both scratch words.
+      // They cannot turn a call with no result into an EDX:EAX return.
+      if (Func.RegistrationStates && Func.RegistrationStates->Display &&
+          Func.RegistrationStates->Display->NoValueCalls.count(Op.Addr))
         continue;
       if (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != LoReg ||
           (TheArch == Arch::X86 &&

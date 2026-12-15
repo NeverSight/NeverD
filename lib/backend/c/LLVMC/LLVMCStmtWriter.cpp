@@ -1772,6 +1772,11 @@ void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
   // A block laid out inside another's region prints no label of its own; one
   // whose address is taken keeps the place its code starts at.
   noteLabelPlace(Inst.getParent());
+  if (LastObservedStore && !llvm::isa<llvm::CallBase>(Inst)) {
+    const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
+    if (!Load || !isImportCalleeOnlyLoad(Load))
+      LastObservedStore = nullptr;
+  }
   llvm::SaveAndRestore<const llvm::Instruction *> Context(EmittingInstruction,
                                                           &Inst);
   auto Event =
@@ -1782,6 +1787,8 @@ void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
       Opts.EmitComments ? llvm::dyn_cast<llvm::LoadInst>(&Inst) : nullptr;
   const auto Begin = Load ? OS.stream().tell() : 0;
   writeInstructionImpl(Inst, Indent);
+  if (llvm::isa<llvm::CallBase>(Inst))
+    LastObservedStore = nullptr;
   // Annotate only a read that emitted code. Forwarded or inlined reads must
   // not leave an orphan comment where their old instruction used to be.
   if (Load && OS.stream().tell() != Begin)
@@ -2812,6 +2819,9 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         OS << "*(" << typeToCLLVM(SI->getValueOperand()->getType()) << "*)"
            << valueStr(SI->getPointerOperand()) << " = "
            << integerPointerOperandStr(SI->getValueOperand()) << ";\n";
+        if (DeferredUnknownFlags.count(Stored) &&
+            !ObservedKnownBits.count(Stored) && !ReadingDeferredPayload)
+          LastObservedStore = SI;
       } else {
         const auto *Init =
             llvm::dyn_cast<llvm::ConstantInt>(SI->getValueOperand());
@@ -2830,6 +2840,9 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         OS << "*(" << typeToCLLVM(SI->getValueOperand()->getType()) << "*)"
            << valueStr(SI->getPointerOperand()) << " = "
            << integerPointerOperandStr(SI->getValueOperand()) << ";\n";
+        if (DeferredUnknownFlags.count(Stored) &&
+            !ObservedKnownBits.count(Stored) && !ReadingDeferredPayload)
+          LastObservedStore = SI;
       }
     }
     return;

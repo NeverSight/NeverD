@@ -14,6 +14,8 @@
 #include "../CDeferredValue.h"
 #include "../CExceptionSupport.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFWin32ContextReport.h"
+#include "../COFFWin32RegistrationPrologue.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/X64DispatchFrame.h"
@@ -1513,6 +1515,138 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
     It->second.writeThunk(OS, functionIdentifier(Func));
     return;
+  }
+  if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
+      Opts.PrecallMemory == Win64PrecallMemory::None &&
+      Opts.Format == BinaryFormat::COFF && Opts.TheArch == Arch::X86 &&
+      !Func.SourceTypeHint && Func.Params.size() <= 3) {
+    const auto EmitContext = [&]() {
+      const auto Get = [&](va_t VA) -> const HighFunc * {
+        const auto It = DefinedFunctionsByAddress.find(VA);
+        return It == DefinedFunctionsByAddress.end() ? nullptr : It->second;
+      };
+      const auto Plain = [&](const HighFunc &F) {
+        return !F.SourceTypeHint && !F.IsVariadic && !F.AnalysisOnly &&
+               !F.ReturnsNoValue && !F.HasUnresolvedSEHFrame &&
+               !F.ReturnProtection && !debugFunction(F) &&
+               !sourceBodyOrigin(F) &&
+               !userDeclaresCallee(functionIdentifier(F)) &&
+               !Opts.Image->functionHasBytePatch(F.Entry);
+      };
+      if (Func.Params.size() == 2) {
+        if (!Plain(Func) || UnitCallTargets.count(functionIdentifier(Func)) ||
+            AddressTakenDefinitions.count(&Func) ||
+            userDeclaresCallee("_except_handler4_common"))
+          return false;
+        const auto Frame =
+            c_stub::Win32RegistrationPrologue::read(*Opts.Image, Func.Entry);
+        if (!Frame || Func.OriginalSize != Frame->Size)
+          return false;
+        const auto *Translate = Get(Frame->Translate);
+        const auto *Check = Get(Frame->Check);
+        const auto Type = typeToC(Func.ReturnType);
+        if (!Translate || Translate->Params.size() != 2 || !Plain(*Translate) ||
+            !Check || Check->Params.size() != 1 || Check->SourceTypeHint ||
+            Check->IsVariadic || Check->AnalysisOnly || debugFunction(*Check) ||
+            sourceBodyOrigin(*Check) ||
+            userDeclaresCallee(functionIdentifier(*Check)) ||
+            (Type != "int32_t" && Type != "uint32_t") ||
+            typeToC(Func.Params[0].Type) != Type ||
+            typeToC(Func.Params[1].Type) != Type)
+          return false;
+        for (const auto &B : ImageBackings) {
+          if (Frame->Cookie < B.Base || Frame->Cookie + 4 > B.End || B.Header ||
+              B.External || B.UsesOriginalAddress)
+            continue;
+          const std::string Storage =
+              (B.Words.empty() ? B.Name : B.Words) + "+" +
+              std::to_string(B.Pad + (Frame->Cookie - B.Base));
+          OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+          Frame->write(OS, functionIdentifier(Func), Type, Storage,
+                       functionIdentifier(*Translate),
+                       functionIdentifier(*Check));
+          return true;
+        }
+        return false;
+      }
+      constexpr unsigned Prologue = 3;
+      const HighFunc *Start = &Func;
+      const HighFunc *Body = &Func;
+      // Splitting the fall-through adds a synthetic call at the boundary.
+      // Check the return of that very call instead of trusting the inferred
+      // extent of the prologue, which includes the synthetic operation.
+      const auto Forwards = [&](const HighFunc &F, const HighFunc *Target) {
+        if (!Target || !F.Params.empty() || !Target->Params.empty() ||
+            F.Body.size() != 2 || F.Entry + Prologue != Target->Entry)
+          return false;
+        const auto &Assign = F.Body.front();
+        const auto &Ret = F.Body.back();
+        return Assign.Kind == StmtKind::Assign && Assign.Dst &&
+               Assign.Dst->Kind == ExprKind::Var && Assign.Val &&
+               Assign.Val->Kind == ExprKind::Call &&
+               !Assign.Val->IsIndirectCall && Assign.Val->Operands.empty() &&
+               calledDefinition(*Assign.Val) == Target &&
+               Ret.Kind == StmtKind::Return && Ret.RetVal &&
+               Ret.RetVal->Kind == ExprKind::Var &&
+               Ret.RetVal->Var == Assign.Dst->Var;
+      };
+      if (Func.Params.empty()) {
+        if (const auto *Next = Get(Func.Entry + Prologue); Forwards(Func, Next))
+          Body = Next;
+        else if (Func.Entry >= Prologue)
+          if (const auto *Prior = Get(Func.Entry - Prologue);
+              Prior && Forwards(*Prior, &Func))
+            Start = Prior;
+      }
+      const auto R = c_stub::Win32ContextReport::read(*Opts.Image, Start->Entry,
+                                                      Body->Params.size());
+      if (!R)
+        return false;
+      const auto *Submit = Get(R->Submit);
+      if (!Submit || !Plain(*Body) || !Plain(*Start) ||
+          Submit->Params.size() != 1 ||
+          R->End != Body->Entry + Body->OriginalSize)
+        return false;
+      const auto Eax = imageBackingAddress(R->Eax);
+      const auto Record = imageBackingAddress(R->Record);
+      const auto Info = imageBackingAddress(R->Info);
+      if (!Eax || !Record || !Info)
+        return false;
+      c_stub::Win32ContextReport::Bindings Storage;
+      Storage.Eax = *Eax;
+      Storage.Record = *Record;
+      Storage.Info = *Info;
+      if (!R->Args)
+        for (unsigned I = 0; I != 2; ++I) {
+          const auto Cookie = imageBackingAddress(R->Cookies[I]);
+          if (!Cookie)
+            return false;
+          Storage.Cookies[I] = *Cookie;
+        }
+      const auto Type = typeToC(Func.ReturnType);
+      if (Type != "int32_t" && Type != "uint32_t")
+        return false;
+      std::vector<std::string> Parameters;
+      for (const HighParam &P : Func.Params) {
+        const std::string Param = typeToC(P.Type);
+        if (Param != "int32_t" && Param != "uint32_t" && Param != "void*")
+          return false;
+        Parameters.push_back(Param);
+      }
+      OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+      if (&Func != Body)
+        OS << "__attribute__((naked)) " << Type << " "
+           << functionIdentifier(Func)
+           << "(void) {\n"
+              "    __asm__(\"pushl %ebp\\n\\tmovl %esp, %ebp\\n\\tjmp _"
+           << functionIdentifier(*Body) << "\");\n}\n";
+      else
+        R->write(OS, functionIdentifier(Func), Storage,
+                 functionIdentifier(*Submit), Start != Body, Type, Parameters);
+      return true;
+    };
+    if (EmitContext())
+      return;
   }
   if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
       Opts.PrecallMemory == Win64PrecallMemory::None &&

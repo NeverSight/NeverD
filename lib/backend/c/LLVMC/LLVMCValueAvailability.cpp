@@ -287,6 +287,21 @@ void LLVMCWriter::buildAvailabilityFlow(const llvm::Function &Fn) {
 bool LLVMCWriter::deferredValueAvailable(const llvm::Value *Value) {
   if (!EmittingInstruction)
     return false;
+  // On the ordinary path, a scalar store has already consumed its value
+  // or stopped at the guard. Only reuse that observation for the exact
+  // same argument in the same block, never for an expression cached at
+  // its definition or for a call reached through an exceptional edge.
+  if (LastObservedStore && LastObservedStore->getValueOperand() == Value &&
+      LastObservedStore->getParent() == EmittingInstruction->getParent()) {
+    const auto *Next = LastObservedStore->getNextNode();
+    if (const auto *Load = llvm::dyn_cast_or_null<llvm::LoadInst>(Next);
+        Load && isImportCalleeOnlyLoad(Load))
+      Next = Next->getNextNode();
+    if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(EmittingInstruction);
+        Call && Next == Call && Call->arg_size() == 1 &&
+        Call->getArgOperand(0) == Value)
+      return true;
+  }
   if (!AvailabilityFlow)
     buildAvailabilityFlow(*EmittingInstruction->getFunction());
   // Do not move a predicate back across a definition or an iteration.

@@ -238,6 +238,7 @@ public:
   /// definition's personality or a global's initializer.
   bool isReferencedByProjection(const llvm::Function &Fn) const;
   void writeFunction(llvm::Function &Fn);
+  bool writeWin32ContextReport(llvm::Function &Fn, va_t Entry);
   void writeAnalysisOnlyFunction(llvm::Function &Fn);
   void writeFunctionProjection(llvm::Function &Fn);
   void renderFunctionProjection(llvm::Function &Fn);
@@ -1050,6 +1051,9 @@ public:
   /// establishes its own context, so cached expressions never inherit a
   /// caller's address or the unknown seed's definition site.
   const llvm::Instruction *EmittingInstruction = nullptr;
+  // An emitted store observes its whole RHS before control reaches a
+  // following call. A skipped or folded store cannot establish this.
+  const llvm::StoreInst *LastObservedStore = nullptr;
   /// A complete vector assembly observes scalar lanes at this consumer.
   /// Only diagnostic attribution uses it; availability proofs retain the
   /// scalar instruction's own context, and lane spellings are not cached.

@@ -32,6 +32,7 @@
 #include "RegistrationABIPrivate.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/libc/LibCNames.h"
@@ -164,6 +165,13 @@ public:
     popImportArguments();
     restoreStackPointers();
     const std::set<int> RanBefore = runByEntries();
+    // A `__finally` that reloads the stack pointer has left its clause, as
+    // `goto` or `return` out of it does, and what follows is the function's.
+    for (const va_t Reload : StackReloads)
+      if (const LowBlock *Block = Func.blockFor(Reload))
+        if (const auto [It, New] = ClauseEnds.try_emplace(Block->Id, Reload);
+            !New)
+          It->second = std::min(It->second, Reload);
     readFinallyBodies();
     readOutlinedBodies();
     dropWhatRanOnlyPastACall(RanBefore);
@@ -806,16 +814,18 @@ private:
         continue;
       FinallyBody Body;
       Body.Root = RootVA;
-      Body.Blocks = reachedFrom(Root->second->Id);
-      if (Body.Blocks.size() == 1)
+      Body.Blocks = reachedFrom(Root->second->Id, {}, &ClauseEnds);
+      if (Body.Blocks.size() == 1 && !ClauseEnds.count(Root->second->Id))
         Body.SingleBlock = ById.at(*Body.Blocks.begin());
       else
         Body.Ranges.reserve(Body.Blocks.size());
       for (int Id : Body.Blocks) {
         const LowBlock &Block = *ById.at(Id);
-        if (!Body.SingleBlock && Block.StartAddr < Block.EndAddr)
-          Body.Ranges.push_back({Block.StartAddr, Block.EndAddr});
-        if (leavesFunction(Block))
+        const auto Exit = ClauseEnds.find(Id);
+        va_t End = Exit == ClauseEnds.end() ? Block.EndAddr : Exit->second;
+        if (!Body.SingleBlock && Block.StartAddr < End)
+          Body.Ranges.push_back({Block.StartAddr, End});
+        if (Exit != ClauseEnds.end() || leavesFunction(Block))
           continue;
         for (const LowOp &Op : Block.Ops)
           if (Op.Opcode == NdOp::RETURN) {
@@ -969,13 +979,13 @@ private:
         continue;
       if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1) {
         const auto Slot = Local.find(locationOf(Op.Inputs[0]));
-        if (Slot == Local.end())
+        if (Reload || !Loaded.empty() || Slot == Local.end())
           return std::nullopt;
         if (Op.Output.isTemp()) {
           Loaded[locationOf(Op.Output)] = Slot->second;
           continue;
         }
-        if (Reload || !IsTarget(Op.Output))
+        if (!IsTarget(Op.Output))
           return std::nullopt;
         Reload = {Op.Output, Slot->second};
         continue;
@@ -1001,10 +1011,11 @@ private:
   const FinallyBody *bodyRunBy(const LowOp &Op) const {
     if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst())
       return nullptr;
+    const auto It = Facts.InteriorCalls.find(Op.Addr);
+    const va_t Root =
+        It == Facts.InteriorCalls.end() ? Op.Inputs[0].Offset : It->second;
     for (const FinallyBody &Body : Bodies)
-      if (Op.Inputs[0].Offset == Body.Root ||
-          (Body.contains(Op.Inputs[0].Offset) &&
-           Facts.InteriorCalls.count(Op.Addr)))
+      if (Root == Body.Root)
         return &Body;
     return nullptr;
   }
@@ -1150,6 +1161,15 @@ private:
   /// or one the runtime enters, starts knowing nothing.
   std::set<int64_t> heldWords(const LowBlock &Site, size_t Before,
                               const NdVar &Reg) const {
+    // An unconditional definition in the site or its sole predecessor
+    // cuts off all earlier dependencies. Start at the lattice top, not
+    // an empty set: a store alone cannot establish a path into a loop.
+    HeldWords Local;
+    if (Site.Preds.size() == 1)
+      if (const auto Pred = ById.find(Site.Preds.front()); Pred != ById.end())
+        Local = throughBlock(*Pred->second, Pred->second->Ops.size(), Reg, {});
+    if (auto Known = throughBlock(Site, Before, Reg, std::move(Local)))
+      return *Known;
     std::map<int, HeldWords> Out;
     auto InOf = [&](const LowBlock &Block) -> HeldWords {
       if (Block.Preds.empty())
@@ -1195,9 +1215,11 @@ private:
   }
 
   /// Whether running \p Body keeps the frame word \p Word, which \p Reg
-  /// holds: nothing it stores or calls reaches the word.
-  bool keepsWord(const FinallyBody &Body, const NdVar &Reg,
-                 int64_t Word) const {
+  /// holds. When checking a new value returned in the register, also
+  /// allow writing the entire register back to that word. In that case
+  /// neither escaped pointers nor calls can prove the return value.
+  bool keepsWord(const FinallyBody &Body, const NdVar &Reg, int64_t Word,
+                 bool WriteBack = false) const {
     for (const int Id : Body.Blocks) {
       std::map<Location, int64_t> Local;
       va_t Instruction = InvalidVA;
@@ -1206,11 +1228,14 @@ private:
           Instruction = Op.Addr;
           Local = {{locationOf(FP), 0}};
         }
-        if (isCall(Op) && reachable(Word))
+        if (isCall(Op) && (WriteBack || reachable(Word)))
           return false;
         if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2) {
           const auto Slot = Local.find(locationOf(Op.Inputs[0]));
-          if (Slot == Local.end() ? reachable(Word)
+          if (WriteBack && Slot != Local.end() && Slot->second == Word &&
+              Op.Inputs[1] == Reg)
+            continue;
+          if (Slot == Local.end() ? WriteBack || reachable(Word)
                                   : Slot->second < Word + Reg.Size &&
                                         Word < Slot->second + Op.Inputs[1].Size)
             return false;
@@ -1408,6 +1433,49 @@ private:
     return Holds && Raised;
   }
 
+  /// Recover a value observed immediately before a call that bypasses a
+  /// reload. Restrict this to a single edge with no intervening writes,
+  /// including writes of a smaller view. Check the surviving SSA use or
+  /// call result separately when mapping the normal copy to LLVM.
+  std::optional<RegistrationDisplayFacts::BoundInteriorCall>
+  bindNormalEntry(const LowBlock &Site, size_t Before, const NdVar &Reg,
+                  va_t Handler, va_t Reload) const {
+    if (Reg.Size != sizeof(uint32_t) || Site.Preds.size() != 1 ||
+        Site.Ops[Before].Addr != Site.StartAddr ||
+        !ById.count(Site.Preds.front()))
+      return std::nullopt;
+    const auto &Pred = *ById.at(Site.Preds.front());
+    if (Pred.Succs.size() != 1 || Pred.Succs.front() != Site.Id ||
+        Pred.EndAddr != Site.StartAddr)
+      return std::nullopt;
+    for (size_t I = 0; I < Before; ++I)
+      if (Site.Ops[I].Opcode != NdOp::NOP)
+        return std::nullopt;
+    for (const LowOp &Op : llvm::reverse(Pred.Ops)) {
+      if (Op.Opcode == NdOp::NOP)
+        continue;
+      if (isCall(Op)) {
+        if (Op.Opcode == NdOp::CALL && Reg.Offset == x86reg::RAX &&
+            !Facts.NoValueCalls.count(Op.Addr))
+          return RegistrationDisplayFacts::BoundInteriorCall{
+              Handler, Reload, Op.Addr, Reg.Offset, true};
+        return std::nullopt;
+      }
+      if (Op.Opcode == NdOp::INTRINSIC &&
+          !(Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+            Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::X87Wait)))
+        return std::nullopt;
+      if (Op.Output.isReg() && Op.Output.Offset < Reg.Offset + Reg.Size &&
+          Reg.Offset < Op.Output.Offset + Op.Output.Size)
+        return std::nullopt;
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I] == Reg)
+          return RegistrationDisplayFacts::BoundInteriorCall{
+              Handler, Reload, Op.Addr, Reg.Offset, false};
+    }
+    return std::nullopt;
+  }
+
   /// The normal path of an optimized frame calls a `__finally` body past the
   /// frame words its handler first reloads, `mov r, [ebp + k]`, into the
   /// registers the body reads: the runtime's call finds them unset, and the
@@ -1418,6 +1486,7 @@ private:
       const FinallyBody *Body = nullptr;
       // The handler's reloads, by the address past each.
       std::vector<std::pair<NdVar, int64_t>> Reloads;
+      std::vector<va_t> Addresses;
       std::map<va_t, size_t> Past;
     };
     std::vector<Candidate> Candidates;
@@ -1436,6 +1505,7 @@ private:
         const auto Reload = frameReload(First, Boundary);
         if (!Reload)
           break;
+        C.Addresses.push_back(Boundary.Address);
         C.Reloads.push_back(*Reload);
         C.Past[Boundary.Address + Boundary.Size] = C.Reloads.size();
       }
@@ -1456,6 +1526,8 @@ private:
             const auto Entered = C.Past.find(Op.Inputs[0].Offset);
             if (Entered == C.Past.end())
               continue;
+            Facts.BoundInteriorCalls.erase(Op.Addr);
+            std::optional<RegistrationDisplayFacts::BoundInteriorCall> Bound;
             bool Held = true;
             bool ReturnsFromRaise = false;
             for (size_t K = 0; K < Entered->second && Held; ++K) {
@@ -1465,9 +1537,20 @@ private:
                 ReturnsFromRaise = true;
                 continue;
               }
-              Held = heldWords(*Site, I, Reg).count(Word);
+              if (heldWords(*Site, I, Reg).count(Word))
+                continue;
+              if (Bound) {
+                Held = false;
+                break;
+              }
+              Bound =
+                  bindNormalEntry(*Site, I, Reg, C.Body->Root, C.Addresses[K]);
+              Held = Bound.has_value();
             }
-            if (Held) {
+            if (Held && Bound) {
+              if (!ReturnsFromRaise)
+                Facts.BoundInteriorCalls.emplace(Op.Addr, *Bound);
+            } else if (Held) {
               Facts.InteriorCalls[Op.Addr] = C.Body->Root;
               if (ReturnsFromRaise)
                 for (size_t K = 0; K < Entered->second; ++K) {
@@ -1638,10 +1721,29 @@ private:
         std::vector<LowOp> Reloads;
         for (const uint64_t Offset : Registers) {
           const NdVar Reg = NdVar::reg(Offset, sizeof(uint32_t));
-          const auto Skipped = SkippedReloads.find(Call.Addr);
-          if (!isScratch(Reg) && (Skipped == SkippedReloads.end() ||
-                                  !Skipped->second.count(locationOf(Reg))))
-            continue;
+          std::optional<int64_t> EntryWord;
+          if (!isScratch(Reg)) {
+            if (const auto It = SkippedReloads.find(Call.Addr);
+                It != SkippedReloads.end() &&
+                It->second.count(locationOf(Reg))) {
+              EntryWord = It->second.at(locationOf(Reg));
+            } else if (Call.Inputs[0].Offset == Body.Root) {
+              // An ordinary entry can deliberately return a nonvolatile
+              // register too. Require a full reload on entry and agreement
+              // on the same frame word at every return below.
+              const LowBlock &Entry = *ByStart.at(Body.Root);
+              if (!Entry.InstructionBoundaries.empty() &&
+                  Entry.InstructionBoundaries.front().Address == Body.Root) {
+                const auto Reload =
+                    frameReload(Entry, Entry.InstructionBoundaries.front());
+                if (Reload && Reload->first == Reg &&
+                    keepsWord(Body, Reg, Reload->second, /*WriteBack=*/true))
+                  EntryWord = Reload->second;
+              }
+            }
+            if (!EntryWord)
+              continue;
+          }
           // After the call, in this block or the next.
           bool Read = false;
           bool Decided = false;
@@ -1658,8 +1760,7 @@ private:
           if (!Read)
             continue;
           const std::optional<int64_t> Word = wordLeftByBody(Body, Reg);
-          if (!Word ||
-              (!isScratch(Reg) && Skipped->second.at(locationOf(Reg)) != *Word))
+          if (!Word || (EntryWord && EntryWord != Word))
             continue;
           // `t = ebp + word; r = load t`, at the call.
           const NdVar Address = NdVar::tmp(nextTemporary(), sizeof(uint32_t));
@@ -1988,13 +2089,6 @@ private:
           Scope.IsFinally && It != ByStart.end())
         FinallyRoots.insert(It->second->Id);
     std::set<int> Main = reachedFrom(Entry->second->Id, FinallyRoots);
-    // A `__finally` that reloads the stack pointer has left its clause, as
-    // `goto` or `return` out of it does, and what follows is the function's.
-    for (const va_t Reload : StackReloads)
-      if (const LowBlock *Block = Func.blockFor(Reload))
-        if (const auto [It, New] = ClauseEnds.try_emplace(Block->Id, Reload);
-            !New)
-          It->second = std::min(It->second, Reload);
     for (int Root : FinallyRoots)
       for (int Id : reachedFrom(Root, {}, &ClauseEnds))
         if (ClauseEnds.count(Id))
