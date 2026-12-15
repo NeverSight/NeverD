@@ -5878,6 +5878,10 @@ add_neverd_unittest(NeverDX86F16CStateTests
   LINK_COMPONENTS Pipeline BackendC CodeGen)
 target_include_directories(NeverDX86F16CStateTests PRIVATE
   ${CMAKE_SOURCE_DIR}/unittests)
+if(WIN32)
+  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/X86F16CStateTestExecution.cmake")
+endif()
 
 add_neverd_unittest(NeverDX86X87ConstantTests
   x86_64/X86_64_X87ConstantTests.cpp
