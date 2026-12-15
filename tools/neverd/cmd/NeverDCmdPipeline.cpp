@@ -516,6 +516,33 @@ std::optional<uint64_t> exportedAddress(neverd_session_t Sess, StringRef Name) {
   return std::nullopt;
 }
 
+/// Warns where \p Entry, an address asked for as an entry, is no listed
+/// function's start but lies inside one's extent: the decompilation starts
+/// there all the same, decoding that function's bytes from the middle.
+void warnInteriorEntry(neverd_session_t Sess, uint64_t Entry) {
+  const int Count = neverd_func_count(Sess);
+  int Owner = -1;
+  for (int I = 0; I < Count; ++I) {
+    const uint64_t Start = neverd_func_entry(Sess, I);
+    if (Start == Entry)
+      return;
+    const int Size = neverd_func_size(Sess, I);
+    if (Size > 0 && Start < Entry &&
+        Entry - Start < static_cast<uint64_t>(Size))
+      Owner = I;
+  }
+  if (Owner < 0)
+    return;
+  const char *Name = neverd_func_name(Sess, Owner);
+  const std::string Owned = Name ? Name : "";
+  neverd_free_string(Name);
+  WithColor::warning() << "0x" << utohexstr(Entry) << " lies inside "
+                       << (Owned.empty() ? std::string("the function") : Owned)
+                       << " at 0x" << utohexstr(neverd_func_entry(Sess, Owner))
+                       << ", which does not start there; decompiling from 0x"
+                       << utohexstr(Entry) << "\n";
+}
+
 } // namespace
 
 std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
@@ -527,7 +554,10 @@ std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
     if (auto Address = exportedAddress(Sess, Name))
       return Address;
   }
-  return parseAddrArg(Name);
+  const std::optional<uint64_t> Address = parseAddrArg(Name);
+  if (Address)
+    warnInteriorEntry(Sess, *Address);
+  return Address;
 }
 
 bool configureAnalysisSession(neverd_session_t Sess) {

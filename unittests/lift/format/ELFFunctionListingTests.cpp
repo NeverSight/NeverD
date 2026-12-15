@@ -9,6 +9,7 @@
 
 #include "neverd/loader/ELF/ELFLoader.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/Error.h"
@@ -430,6 +431,35 @@ std::optional<unsigned> referencesFound(const std::string &Report) {
   if (Start == At)
     return std::nullopt;
   return static_cast<unsigned>(std::stoul(Report.substr(Start, At - Start)));
+}
+
+TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
+  // An address inside a function's extent that no function starts at is
+  // decompiled as asked, its bytes decoded from the middle: a warning names
+  // the function it lies in.
+  const fs::path Source = tmpFile("interior.c");
+  std::ofstream(Source) << "int helper(int x) { return x * 3 + 7; }\n";
+  const fs::path Library = tmpFile("interior.so");
+  const RunResult Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-O1", "-fPIC", "-shared",
+                     "-nostdlib", Source.string(), "-o", Library.string()});
+  if (!Built.ok())
+    GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
+                 << Built.err;
+  auto Image = ELFLoader().load(Library);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const Symbol *Helper = Image->findSymbol("helper");
+  ASSERT_NE(Helper, nullptr);
+  ASSERT_GT(Helper->Size, 1u);
+  const fs::path C = tmpFile("interior-out.c");
+  const RunResult Interior = exec(
+      ndBin(), {"decompile", "--func=0x" + llvm::utohexstr(Helper->Addr + 1),
+                "-o", C.string(), Library.string()});
+  EXPECT_TRUE(Interior.errContains("lies inside helper")) << Interior.err;
+  const RunResult AtEntry = exec(ndBin(), {"decompile", "--func=helper", "-o",
+                                           C.string(), Library.string()});
+  ASSERT_TRUE(AtEntry.ok()) << AtEntry.err;
+  EXPECT_FALSE(AtEntry.errContains("lies inside")) << AtEntry.err;
 }
 
 TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressIsRefused) {
