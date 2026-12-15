@@ -99,6 +99,7 @@ ColumnLayout {
         border.width: 1
         border.color: composer.activeFocus ? Theme.focusBorder : Theme.inputLine
         ColumnLayout {
+            id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
             ScrollView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
@@ -117,9 +118,10 @@ ColumnLayout {
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
             }
-                RowLayout {
-                    Layout.fillWidth: true
-                    ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+            RowLayout {
+                id: composerActions
+                Layout.fillWidth: true
+                ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
                 Label {
                     textFormat: Text.PlainText
                     text: view.objectApproval ? qsTr("Waiting for approval")
@@ -150,6 +152,10 @@ ColumnLayout {
                     }
                 }
             }
+        }
+        ComposerFocusArea {
+            editor: composer
+            height: composerColumn.y + composerActions.y
         }
     }
     Connections { target: view.chat; function onDraftChanged() { composer.text = view.chat.draft } }

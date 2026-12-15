@@ -1,4 +1,4 @@
-//===- WorkspaceClient.h - QML frontend to the Harness CLI --------*- C++ -*-===//
+//===- WorkspaceClient.h - QML frontend to the Harness CLI ------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -40,7 +40,7 @@ public:
   QVariantList inheritedMessages() const {
     return State.value("inheritedMessages").toArray().toVariantList();
   }
-#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                                \
+#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                              \
   Type Name() const { return State.value(#Name).toVariant().value<Type>(); }
 #include "WorkspaceProtocol.def"
 #undef HARNESS_SIDE_PROPERTY
@@ -129,7 +129,8 @@ class WorkspaceClient final : public QObject {
 
 public:
   explicit WorkspaceClient(const QString &directory, QObject *parent = nullptr);
-  bool initialize(const QString &project, QString &error);
+  bool initialize(const QString &project, QString &error,
+                  bool automaticTitles = false);
   QString dataDirectory() const { return Directory; }
   SideChatClient *sideChat() const { return Side; }
   Q_INVOKABLE bool prepareClose();
@@ -137,7 +138,7 @@ public:
   void setLanguage(const QString &language);
   Q_INVOKABLE QString pathFromUrl(const QString &url) const;
   Q_INVOKABLE QString shortcutText(const QString &sequence) const;
-#define HARNESS_PROPERTY(Type, Name, Signal)                                     \
+#define HARNESS_PROPERTY(Type, Name, Signal)                                   \
   Type Name() const { return State.value(#Name).toVariant().value<Type>(); }
 #include "WorkspaceProtocol.def"
 #undef HARNESS_PROPERTY
@@ -196,7 +197,8 @@ public:
   Q_INVOKABLE void testConnection(const QVariantMap &settings,
                                   const QString &key, bool clearKey);
   Q_INVOKABLE void cancelConnectionTest();
-  Q_INVOKABLE void requestModelContext(int requestId, const QVariantMap &settings,
+  Q_INVOKABLE void requestModelContext(int requestId,
+                                       const QVariantMap &settings,
                                        const QString &key, bool clearKey);
   Q_INVOKABLE void cancelModelContext();
   Q_INVOKABLE bool sendRequest(const QString &objectId);

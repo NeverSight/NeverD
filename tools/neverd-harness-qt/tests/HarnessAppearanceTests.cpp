@@ -182,6 +182,68 @@ private slots:
       QVERIFY(!button->property("checked").toBool());
   }
 
+  void composerFocusCoversTheEmptyScrollViewAndPadding() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+Rectangle {
+    width: 400; height: 130
+    ScrollView {
+        x: 14; y: 14; width: 372; height: 62; clip: true
+        ChatComposer {
+            id: draft
+            objectName: "input"
+            placeholderText: "Ask a question"
+            color: "white"
+            background: null
+        }
+    }
+    Button { y: 90; width: 80; height: 32; objectName: "tool" }
+    ComposerFocusArea { editor: draft; height: 90 }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ComposerTest.qml")));
+    QQuickWindow window;
+    window.resize(400, 130);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *panel = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(panel);
+    panel->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *input = panel->findChild<QQuickItem *>("input");
+    auto *tool = panel->findChild<QQuickItem *>("tool");
+    QVERIFY(input && tool);
+    for (const auto &point :
+         {QPoint(55, 26), QPoint(215, 70), QPoint(7, 36), QPoint(125, 6)}) {
+      panel->forceActiveFocus();
+      QTest::mouseClick(&window, Qt::LeftButton, {}, point);
+      QTRY_VERIFY(input->hasActiveFocus());
+      auto *caret = input->findChild<QQuickItem *>("composerCaret");
+      QVERIFY(caret);
+      QTRY_VERIFY(caret->isVisible() && caret->opacity() == 1);
+      QVERIFY(caret->width() >= 2);
+      QTest::keyClick(&window, Qt::Key_A);
+      QCOMPARE(input->property("text").toString(), "a");
+      QTest::keyClick(&window, Qt::Key_Backspace);
+      QCOMPARE(input->property("text").toString(), "");
+    }
+    QSignalSpy clicked(tool, SIGNAL(clicked()));
+    QTest::mouseClick(&window, Qt::LeftButton, {}, {35, 105});
+    QCOMPARE(clicked.size(), 1);
+    panel->forceActiveFocus();
+    QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
+  }
+
   void projectTreeFoldsObjectsAndConversationsSeparately() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

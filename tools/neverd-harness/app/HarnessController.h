@@ -133,6 +133,7 @@ public:
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
+  void enableAutomaticTitles() { AutomaticTitles = true; }
   void openInGui(const QString &objectId);
   bool addMemory(const QString &objectId, const QString &text);
   bool transferMemory(const QString &projectId, const QString &objectId,
@@ -336,6 +337,7 @@ private:
   bool LightTheme = false;
   bool AutoAddAnalysisObjects = false;
   bool InteractiveObjectApprovals = false;
+  bool AutomaticTitles = false;
   QList<ObjectImport> ObjectApprovals;
   int PendingImports = 0;
   bool DraftDirty = false;

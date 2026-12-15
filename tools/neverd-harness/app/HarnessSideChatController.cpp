@@ -38,6 +38,7 @@ void HarnessController::connectSideChat(SideChat *chat,
                                         const SessionKey &session) {
   const auto &projectId = session.ProjectId;
   chat->ImportObject = objectImportFor(session, chat->id());
+  chat->AutomaticTitles = AutomaticTitles;
   connect(chat, &SideChat::memorySource, this,
           [this, projectId](const QJsonObject &source) {
             queueMemory(projectId, source);

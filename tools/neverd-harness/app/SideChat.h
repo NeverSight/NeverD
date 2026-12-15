@@ -51,6 +51,7 @@ public:
   QString WorkerPath;
   RequestObjectImport ImportObject;
   bool UseMemory = true, GenerateMemory = false;
+  bool AutomaticTitles = false;
   void retireEngines() { Runtime.retireEngines(); }
   bool reviewPending() const { return Runtime.reviewPending(); }
   void setDraft(const QString &text);

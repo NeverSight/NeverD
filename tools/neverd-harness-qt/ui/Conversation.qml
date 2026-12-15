@@ -228,6 +228,7 @@ Surface {
                     }
                 }
                 RowLayout {
+                    id: composerActions
                     Layout.fillWidth: true
                     spacing: 7
                     ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
@@ -299,6 +300,10 @@ Surface {
                         }
                     }
                 }
+            }
+            ComposerFocusArea {
+                editor: composer
+                height: composerColumn.y + composerActions.y
             }
         }
         RowLayout {

@@ -323,6 +323,116 @@ private slots:
     QVERIFY(workspace.prepareClose());
   }
 
+  void firstQuestionTitlesStayWithTheirConversation() {
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto folder = directory.filePath("project");
+    const auto protocol = ModelProtocol::Responses;
+    QString error, project;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error, true), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", folder));
+      project = workspace.activeId();
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      workspace.attachSelection("Attached note", "Reference", false);
+      workspace.setDraft("比较这两版目录的变化");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      const int title = server.Requests[0].contains("tools") ? 1 : 0;
+      const auto request = server.Requests[title];
+      QVERIFY(!request.contains("tools"));
+      const auto input = request["input"].toArray();
+      QCOMPARE(input.size(), 1);
+      QCOMPARE(input.first().toObject()["content"].toString(),
+               "比较这两版目录的变化");
+      QVERIFY(!QJsonDocument(request).toJson().contains("Attached note"));
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
+               "比较这两版目录的变化");
+      // The reply can finish while its title is still pending.
+      server.respond(1 - title, protocol, "Main answer");
+      QTRY_VERIFY(!workspace.running());
+      workspace.setDraft("Draft stays here");
+      QVERIFY(workspace.archiveSession(project, ""));
+      workspace.setDraft("Other draft");
+      server.respond(title, protocol, "目录版本对比");
+      QTRY_COMPARE(workspace.projects()
+                       .first()
+                       .toMap()["archived"]
+                       .toList()
+                       .first()
+                       .toMap()["title"]
+                       .toString(),
+                   "目录版本对比");
+      QCOMPARE(workspace.draft(), "Other draft");
+      QVERIFY(workspace.activeProject()["sessionTitle"].toString().isEmpty());
+      QVERIFY(workspace.restoreSession(project, ""));
+      QVERIFY(workspace.selectSession(project, ""));
+      QCOMPARE(workspace.draft(), "Draft stays here");
+      QCOMPARE(workspace.messages().size(), 2);
+      QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
+               "Main answer");
+      workspace.setDraft("Follow up");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      QVERIFY(server.Requests[2].contains("tools"));
+      server.respond(2, protocol, "Follow-up answer");
+      QTRY_VERIFY(!workspace.running());
+
+      QVERIFY(workspace.createSideChat());
+      workspace.sideChat()->setDraft("Summarize appendix B");
+      QVERIFY(workspace.sendSideRequest());
+      QTRY_COMPARE(server.Requests.size(), 5);
+      const int branchTitle = server.Requests[3].contains("tools") ? 4 : 3;
+      const auto branch = server.Requests[branchTitle]["input"].toArray();
+      QCOMPARE(branch.size(), 1);
+      QCOMPARE(branch.first().toObject()["content"].toString(),
+               "Summarize appendix B");
+      server.respond(branchTitle, protocol, "Appendix B summary");
+      QTRY_COMPARE(workspace.sideChat()->title(), "Appendix B summary");
+      QVERIFY(workspace.sideChat()->running());
+      server.respond(7 - branchTitle, protocol, "Side answer");
+      QTRY_VERIFY(!workspace.sideChat()->running());
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
+               "目录版本对比");
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(folder, error, true), qPrintable(error));
+    QCOMPARE(reopened.activeProject()["sessionTitle"].toString(),
+             "目录版本对比");
+    QVERIFY(reopened.sideChat());
+    QCOMPARE(reopened.sideChat()->title(), "Appendix B summary");
+    QCOMPARE(server.Requests.size(), 5);
+    QVERIFY(reopened.prepareClose());
+  }
+
+  void invalidTitleKeepsTheFirstQuestion() {
+    QTemporaryDir directory;
+    ModelServer server;
+    QString error;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QVERIFY2(workspace.initialize({}, error, true), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    const auto protocol = ModelProtocol::ChatCompletions;
+    QVERIFY(workspace.updateModelSettings(
+        server.profile(protocol).toJson().toVariantMap(), "", false, ""));
+    workspace.setDraft("Review the notes");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const int title = server.Requests[0].contains("tools") ? 1 : 0;
+    server.respond(title, protocol, "Title\nExtra text");
+    server.respond(1 - title, protocol, "Reviewed");
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
+             "Review the notes");
+    QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
+             "Reviewed");
+    QVERIFY(workspace.prepareClose());
+  }
+
   void archivedConversationsStayWithTheirProject() {
     QTemporaryDir directory;
     const auto home = directory.filePath("home");

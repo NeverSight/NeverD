@@ -1,4 +1,4 @@
-//===- HarnessWorkspace.h - CLI project workspace ----------------*- C++ -*-===//
+//===- HarnessWorkspace.h - CLI project workspace ---------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -26,9 +26,8 @@ bool initializeWorkspace(HarnessController &controller, QLockFile &lock,
 class HarnessWorkspace final : public QObject {
 public:
   HarnessWorkspace(const QString &directory,
-                 std::function<void(const QJsonObject &)> publish);
-  bool initialize(const QString &project, bool interactiveObjectApprovals,
-                  QString &error);
+                   std::function<void(const QJsonObject &)> publish);
+  bool initialize(const QJsonObject &request, QString &error);
   std::optional<QJsonValue> dispatch(const QString &method,
                                      const QJsonArray &args,
                                      const QString &sideId);

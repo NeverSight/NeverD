@@ -1,4 +1,4 @@
-//===- WorkspaceClient.cpp - QML frontend to the Harness CLI ----------------===//
+//===- WorkspaceClient.cpp - QML frontend to the Harness CLI --------------===//
 //
 // NeverD Decompiler
 //
@@ -53,7 +53,7 @@ void SideChatClient::discardQueuedInput(const QString &id) {
 bool SideChatClient::update(const QJsonObject &message) {
   const auto fields = message.value("values").toObject();
   merge(State, fields);
-#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                                \
+#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                              \
   if (fields.contains(#Name))                                                  \
     Changed.insert(#Signal);
 #include "WorkspaceProtocol.def"
@@ -86,12 +86,14 @@ WorkspaceClient::WorkspaceClient(const QString &directory, QObject *parent)
   connect(&Process, &HarnessProcess::failed, this, &WorkspaceClient::fail);
 }
 
-bool WorkspaceClient::initialize(const QString &project, QString &error) {
+bool WorkspaceClient::initialize(const QString &project, QString &error,
+                                 bool automaticTitles) {
   if (!Process.start(Directory, interfaceLanguage(), error))
     return false;
   auto request = wire::initialize("workspace");
   request["project"] = project;
   request["interactiveObjectApprovals"] = true;
+  request["automaticTitles"] = automaticTitles;
   if (!Process.send(request))
     fail(tr("Could not initialize NeverD Harness CLI."));
   if (!waitFor(Ready)) {
@@ -121,7 +123,7 @@ QString WorkspaceClient::shortcutText(const QString &sequence) const {
       .toString(QKeySequence::NativeText);
 }
 
-#define HARNESS_ACTION(Return, Name, Signature, Arguments)                       \
+#define HARNESS_ACTION(Return, Name, Signature, Arguments)                     \
   Return WorkspaceClient::Name Signature {                                     \
     return call<Return>(#Name, wire::arguments Arguments);                     \
   }
@@ -234,7 +236,7 @@ void WorkspaceClient::receive(const QJsonObject &message) {
 void WorkspaceClient::notify() {
   const auto changed = std::exchange(Changed, {});
   const auto events = std::exchange(Events, {});
-#define HARNESS_STATE_SIGNAL(Name)                                               \
+#define HARNESS_STATE_SIGNAL(Name)                                             \
   if (changed.contains(#Name))                                                 \
     emit Name();
 #include "WorkspaceProtocol.def"

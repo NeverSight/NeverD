@@ -697,6 +697,11 @@ and calls `resolveAnalysisObjectApproval`
 with the request ID and a boolean decision. The terminal `run` command reports
 that interactive approval is unavailable when a new object requires it.
 
+Workspace clients can request short model-generated conversation titles by
+setting `automaticTitles` to `true` in `initialize`. This is enabled in the
+standalone desktop app. Clients that omit the option, the workbench plugin
+and the terminal `run` command do not make title requests.
+
 ## First use
 
 1. Create a named project in a chosen directory, or open a directory containing
@@ -748,9 +753,19 @@ native dialog support.
 
 Expand a project to see **Analysis objects** and **Conversations**. Fold either
 group independently. Click **+** beside **Conversations** to start with an empty
-history. The first question supplies the title. The list shows the newest
+history. The first question supplies a temporary title. The list shows the newest
 conversations first. Click a title to resume that discussion. The project
 remembers the last selection across restarts.
+
+The desktop app sends one additional background request to the configured
+model when a new conversation starts. It asks for a short title in the
+language of the first question. Only the first 4,096 characters of that
+question are supplied, without attachments, memory, tools or prior messages.
+A side chat uses its own first question. This request may incur separate API
+usage and is excluded from the analysis reply's usage and speed indicators.
+The title is saved with the conversation. Follow-ups, switching projects and
+reopening existing conversations do not trigger new title requests. If naming
+fails, the conversation keeps the initial excerpt.
 
 Conversations in a project share the registered objects, files and enabled
 long-term memory. Each keeps its own messages, draft, attachments, pending
