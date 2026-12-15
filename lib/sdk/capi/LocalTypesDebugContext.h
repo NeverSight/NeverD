@@ -74,11 +74,15 @@ TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
 /// \p Function's signature, named \p Name, as the decompiler's types
 /// describe it. Variadic declarations retain their fixed prefix and ellipsis.
 /// A prototype speller keeps scalar C conversions consistent with its
-/// declaration. None for a type the decompiler cannot describe.
+/// declaration. With \p MicrosoftClassPointees a pointer to a class or union
+/// \p Library does not define points to that incomplete record, as a
+/// Microsoft C++ name states it; otherwise to void. None for a type the
+/// decompiler cannot describe.
 std::optional<FunctionSym>
 signatureOf(const types::TypeLibrary &Library,
             const types::FunctionDef &Function, llvm::StringRef Name,
-            const types::TypeSpeller *PrototypeSpeller = nullptr);
+            const types::TypeSpeller *PrototypeSpeller = nullptr,
+            bool MicrosoftClassPointees = false);
 
 /// Whether \p A and \p B take and return alike: as many parameters, each
 /// of the same class and size, and returns of the same class and size, as
