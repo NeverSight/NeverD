@@ -35,6 +35,13 @@ ListView {
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
     onHeightChanged: if (followTail) followTimer.restart()
+    // A conversation of several turns is laid out from its first message, so
+    // the end is found by going there again as the content is measured.
+    // The messages near the end have to outlive those moves: one created
+    // anew starts short, the estimated content height collapses with it, and
+    // the view chases an end that keeps moving.
+    cacheBuffer: 20000
+    onContentHeightChanged: if (followTail) followTimer.restart()
 
     property bool followTail: true
     Timer {

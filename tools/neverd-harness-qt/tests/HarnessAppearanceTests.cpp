@@ -7,6 +7,7 @@
 /// Exercise standalone overrides without writing the workbench's settings.
 //===----------------------------------------------------------------------===//
 
+#include "app/MarkdownDocument.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
@@ -34,6 +35,76 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<MarkdownDocument>("NeverD.Harness", 1, 0,
+                                      "MarkdownDocument");
+  }
+
+  // A conversation of several turns used to open at its first message, and
+  // a question sent from there stayed out of view: the transcript waited for
+  // the height of a last message that was never created.
+  void aConversationOpensAtItsLatestMessage_data() {
+    QTest::addColumn<int>("turns");
+    QTest::newRow("one turn") << 1;
+    QTest::newRow("four turns") << 4;
+    QTest::newRow("forty turns") << 40;
+  }
+  void aConversationOpensAtItsLatestMessage() {
+    QFETCH(int, turns);
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine);
+    component.setData(
+        "import QtQuick\nChatTranscript { width: 640; height: 360 }",
+        QUrl::fromLocalFile(path).resolved(QUrl("TranscriptTest.qml")));
+    QQuickWindow window;
+    window.resize(640, 360);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(list);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto turn = [](int index) {
+      QString answer;
+      for (int line = 0; line < 40; ++line)
+        answer +=
+            QString("Paragraph %1 of answer %2.\n\n").arg(line).arg(index);
+      return QVariantList{QVariantMap{{"id", QString("q%1").arg(index)},
+                                      {"role", "user"},
+                                      {"text", "Question"},
+                                      {"status", "saved"}},
+                          QVariantMap{{"id", QString("a%1").arg(index)},
+                                      {"role", "assistant"},
+                                      {"text", answer},
+                                      {"status", "done"}}};
+    };
+    // The view is at its end and stays there: no later measurement moves it.
+    const auto settledAtEnd = [&] {
+      if (!root->property("atYEnd").toBool())
+        return false;
+      const auto position = root->property("contentY").toReal();
+      QTest::qWait(60);
+      return root->property("atYEnd").toBool() &&
+             root->property("contentY").toReal() == position;
+    };
+    QVariantList messages;
+    for (int index = 0; index < turns; ++index)
+      messages += turn(index);
+    root->setProperty("messages", messages);
+    QTRY_COMPARE(root->property("count").toInt(), 2 * turns);
+    QTRY_VERIFY(root->property("contentHeight").toReal() > 360);
+    QTRY_VERIFY(settledAtEnd());
+    // The next question and its answer come into view as they arrive.
+    messages += turn(turns);
+    root->setProperty("messages", messages);
+    QTRY_COMPARE(root->property("count").toInt(), 2 * turns + 2);
+    QTRY_VERIFY(settledAtEnd());
   }
 
   void ordinaryUsageHasNoCeilingAndGoalsShowTheirOwnBudget() {

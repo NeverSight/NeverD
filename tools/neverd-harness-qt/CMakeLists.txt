@@ -114,7 +114,7 @@ install(SCRIPT ${_harness_deploy_script})
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
-    platform/HarnessAppearance.cpp ${harness_contrast}
+    platform/HarnessAppearance.cpp app/MarkdownDocument.cpp ${harness_contrast}
     "${harness_dir}/platform/Translation.cpp" "${harness_dir}/platform/WorkbenchSettings.cpp")
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
   qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
