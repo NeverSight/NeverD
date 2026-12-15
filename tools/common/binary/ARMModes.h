@@ -25,6 +25,9 @@
 namespace neverd::binary_tools::arm_modes {
 using transport::Json;
 
+/// The code of a failure for want of an instruction mode.
+inline constexpr char UnknownModeCode[] = "instruction_mode_unknown";
+
 /// The function modes the load choice of the metadata payload \p Metadata
 /// asserts, as {"0xADDRESS": "arm" | "thumb"}; null where it asserts none.
 Json asserted(const Json &Metadata);

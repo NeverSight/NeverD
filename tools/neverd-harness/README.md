@@ -893,9 +893,11 @@ applying changes, including if work starts while the file is being hashed.
 
 A 32-bit ARM image may not record whether a function is ARM or Thumb code, and
 NeverD refuses to decode such a function instead of guessing. A tool answers
-that with `instruction_mode_unknown`, and the model can still read the bytes
-and say which mode it infers. Right-click the object and choose **ARM/Thumb
-function modes…** to assert the modes, as `0x1874:arm, 0x1880:thumb`. NeverD
+that with `instruction_mode_unknown`, and the model can still read the bytes.
+An answer given after such a refusal is asked, once, to name the entries and
+modes the model inferred, so its notes say what to assert. Right-click the
+object and choose **ARM/Thumb function modes…** to assert the modes, as
+`0x1874:arm, 0x1880:thumb`. NeverD
 decodes as told and checks an assertion only as far as one instruction
 decoding there, so after saving the sheet shows what each function begins
 with. The modes are part of how NeverD loads the file and are kept beside it,

@@ -43,6 +43,17 @@ QString text(const QJsonObject &modes);
 /// Says that an object takes no function modes.
 QString unsupported();
 
+/// Whether the tool result \p result is NeverD's refusal to decode for want
+/// of an ARM or Thumb mode.
+bool refusedForMode(const QJsonObject &result);
+
+/// Whether \p text names a function mode to assert, as ADDRESS:mode.
+bool namesMode(const QString &text);
+
+/// What a model is asked to add to its answer once reads of \p objects were
+/// refused for want of a mode: the person can assert one only if told which.
+QString deliveryRequest(const QStringList &objects);
+
 /// Reads how NeverD loads \p object: {"supported", "modes", "text"}, or
 /// {"error"}. Only a 32-bit ARM image loaded by its own format takes
 /// function modes, and "supported" says whether the object is one.

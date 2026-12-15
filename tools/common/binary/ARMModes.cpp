@@ -21,8 +21,6 @@
 
 namespace neverd::binary_tools::arm_modes {
 namespace {
-/// The code of a failure for want of an instruction mode.
-constexpr char UnknownModeCode[] = "instruction_mode_unknown";
 /// The engine's words where no instruction decodes at an address for want
 /// of a mode, or because two modes claim it.
 constexpr std::string_view UndecodedAddress =

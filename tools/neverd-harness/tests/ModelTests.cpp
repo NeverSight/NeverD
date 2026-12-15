@@ -780,6 +780,95 @@ private slots:
     QTRY_COMPARE(finished.size(), 1);
   }
 
+  // A model that read undecoded ARM code from its bytes knows which mode a
+  // function has. The user can assert the mode only if the answer says it,
+  // so an answer that leaves it out is asked for it, once.
+  void anAnswerNamesTheModesNeverDWasNotTold_data() {
+    QTest::addColumn<bool>("refused");
+    QTest::addColumn<bool>("named");
+    QTest::newRow("refused and left out") << true << false;
+    QTest::newRow("refused and named") << true << true;
+    QTest::newRow("nothing refused") << false << false;
+  }
+  void anAnswerNamesTheModesNeverDWasNotTold() {
+    QFETCH(bool, refused);
+    QFETCH(bool, named);
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Modes", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile image(directory.filePath("image.bin"));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    image.write("ARM image");
+    image.close();
+    QVERIFY2(ProjectStore::addObject(
+                 *project, ProjectStore::fingerprint(image.fileName()), error),
+             qPrintable(error));
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "What does it check?",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    server.respond(
+        0,
+        response({toolCall("read_decompilation", "code",
+                           {{"address", refused ? "mode_fixture" : "0x1000"}}),
+                  toolCall("read_file_bytes", "bytes", {{"size", 4}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    QCOMPARE(output(1, "code")["error"].toString().contains(
+                 "instruction_mode_unknown"),
+             refused);
+    const QJsonArray findings{QJsonObject{
+        {"claim", "The check was read from the bytes"},
+        {"evidence_ids", QJsonArray{output(1, "bytes")["evidence_id"]}}}};
+    const auto submit = [&](const QString &callId, const QJsonArray &caveats) {
+      return toolCall("submit_result", callId,
+                      {{"result", QJsonObject{{"answer", "It checks a key."},
+                                              {"findings", findings},
+                                              {"unresolved", QJsonArray{}},
+                                              {"caveats", caveats}}}});
+    };
+    const QJsonArray caveat{"Assert 0x1000:arm for the check to be decoded."};
+    server.respond(1,
+                   response({submit("first", named ? caveat : QJsonArray{})}));
+    if (refused && !named) {
+      // The answer is not delivered yet: the model is told what is missing.
+      QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 15000);
+      const auto asked = output(2, "first")["error"].toString();
+      QVERIFY2(asked.contains("image.bin") &&
+                   asked.contains("0xADDRESS:arm or 0xADDRESS:thumb"),
+               qPrintable(asked));
+      QCOMPARE(finished.size(), 0);
+      // It is asked once: an answer that still does not say is delivered.
+      server.respond(2, response({submit("second", {})}));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 15000);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+    QCOMPARE(finished[0][0].toString().contains("0x1000:arm"), named);
+    QCOMPARE(server.Requests.size(), refused && !named ? 3 : 2);
+  }
+
   void builtinsUseTheNativeToolLoop_data() {
     QTest::addColumn<bool>("delegate");
     QTest::addColumn<bool>("implicit");

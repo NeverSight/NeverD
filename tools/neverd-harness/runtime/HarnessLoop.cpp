@@ -684,6 +684,11 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   if (!blocker.isUndefined() && gaps.isEmpty())
     return "A blocker needs its obstacle in unresolved. Omit blocker when "
            "nothing stopped the work.";
+  // The runtime saw something the user has to be told and the result
+  // leaves out.
+  if (DeliveryRequest)
+    if (const auto request = DeliveryRequest(receipt); !request.isEmpty())
+      return request;
   const bool blocked = !blocker.isUndefined() ||
                        (PendingWork.isEmpty() && !BlockedWork.isEmpty());
   gaps.append(PendingWork);

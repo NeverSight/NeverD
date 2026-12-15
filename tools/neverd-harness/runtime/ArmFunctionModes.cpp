@@ -14,9 +14,12 @@
 
 #include "Config.h"
 #include "WorkerSession.h"
+#include "common/binary/ARMModes.h"
+#include "project/EvidenceStore.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
 
@@ -192,6 +195,32 @@ void run(const QString &worker, const AnalysisObject &object,
 QString unsupported() {
   return Text::tr("ARM/Thumb function modes apply to a 32-bit ARM image that "
                   "NeverD loads by its own format. This object is not one.");
+}
+
+bool refusedForMode(const QJsonObject &result) {
+  const auto answer =
+      QJsonDocument::fromJson(EvidenceStore::resultText(result).toUtf8());
+  return answer.object()["error"].toObject()["code"].toString() ==
+         binary_tools::arm_modes::UnknownModeCode;
+}
+
+bool namesMode(const QString &text) {
+  static const QRegularExpression entry(
+      "0[xX][0-9a-fA-F]{1,8}\\s*:\\s*(arm|thumb)\\b",
+      QRegularExpression::CaseInsensitiveOption);
+  return entry.match(text).hasMatch();
+}
+
+QString deliveryRequest(const QStringList &objects) {
+  return QStringLiteral(
+             "Reads of %1 were refused because the image does not record "
+             "whether the code is ARM or Thumb. Only the user can assert "
+             "that, in the object's menu under ARM/Thumb function modes, and "
+             "only if told what to enter. Resubmit with a caveat that lists "
+             "each function entry you identified with its mode, written "
+             "0xADDRESS:arm or 0xADDRESS:thumb. If you cannot tell an "
+             "entry's mode, say so in the caveat instead.")
+      .arg(objects.join(", "));
 }
 
 std::optional<QJsonObject> parse(const QString &text) {

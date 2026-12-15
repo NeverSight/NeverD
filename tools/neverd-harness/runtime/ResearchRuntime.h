@@ -150,6 +150,10 @@ private:
   QHash<QString, QList<Call>> EngineCalls;
   QSet<QString> DependencyObjects;
   QSet<QString> ReportedSlips;
+  /// The objects whose reads NeverD refused in this run for want of an ARM
+  /// or Thumb mode, and whether the answer was asked to name the modes.
+  QStringList ModeRefusals;
+  bool ModesRequested = false;
   struct Subtask {
     std::optional<AnalysisObject> Object;
     QString Task;

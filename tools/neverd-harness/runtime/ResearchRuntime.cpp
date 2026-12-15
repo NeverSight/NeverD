@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 #include "ResearchRuntime.h"
 
+#include "ArmFunctionModes.h"
 #include "ChangeReview.h"
 #include "Config.h"
 #include "EvidenceCapture.h"
@@ -210,8 +211,22 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     return false;
   }
   Running = true;
+  ModeRefusals.clear();
+  ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->OutputSchema = std::move(options.OutputSchema);
+  // A model that read undecoded code from its bytes knows which functions
+  // are ARM and which Thumb. The user can assert that only if the answer
+  // says it, so an answer that does not is asked for it, once.
+  Root->DeliveryRequest = [this](const QJsonObject &receipt) -> QString {
+    if (ModeRefusals.isEmpty() || ModesRequested)
+      return {};
+    ModesRequested = true;
+    if (arm_function_modes::namesMode(
+            QString::fromUtf8(QJsonDocument(receipt).toJson())))
+      return {};
+    return arm_function_modes::deliveryRequest(ModeRefusals);
+  };
   connect(Root, &HarnessLoop::textDelta, this, &ResearchRuntime::textDelta);
   connect(Root, &HarnessLoop::steeringApplied, this,
           &ResearchRuntime::steeringApplied);
@@ -948,6 +963,9 @@ void ResearchRuntime::queryEngine(AnalysisSession *engine,
         if (call->snapshot().CancelRequested ||
             plugin::terminal(call->snapshot().Phase))
           return;
+        if (arm_function_modes::refusedForMode(result) &&
+            !ModeRefusals.contains(target.Name))
+          ModeRefusals.append(target.Name);
         QPointer<EvidenceCapture> capture = EvidenceCapture::captureAndSave(
             engine, ProjectValue, target, RunId, tool, arguments, result,
             [call, done = std::move(done)](QJsonObject captured) {

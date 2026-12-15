@@ -65,6 +65,9 @@ public:
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
+  /// What the runtime still needs a submitted result to tell the user, or
+  /// nothing. The model is answered with it in place of a delivery.
+  std::function<QString(const QJsonObject &)> DeliveryRequest;
   QString submitResult(const plugin::Json &result, QJsonObject &response);
   QJsonObject submittedResult() const { return SubmittedResult; }
   QString reviewError() const {

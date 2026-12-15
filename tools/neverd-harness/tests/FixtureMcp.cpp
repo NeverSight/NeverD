@@ -246,6 +246,30 @@ int main(int argc, char **argv) {
       const auto requested = args["address"].toString();
       const auto inputPath =
           app.arguments().value(app.arguments().indexOf("--file") + 1);
+      // A function whose ARM or Thumb mode the image does not record: the
+      // refusal as the tools word it for an agent.
+      if (requested == "mode_fixture") {
+        const QJsonObject refusal{
+            {"revision", "1"},
+            {"status", "error"},
+            {"error",
+             QJsonObject{{"code", "instruction_mode_unknown"},
+                         {"message", "ARM/Thumb mode cannot be established "
+                                     "for function at 0x1000."}}}};
+        result = {{"content",
+                   QJsonArray{QJsonObject{
+                       {"type", "text"},
+                       {"text", QString::fromUtf8(QJsonDocument(refusal).toJson(
+                                    QJsonDocument::Compact))}}}},
+                  {"isError", true}};
+        output.write(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"},
+                                               {"id", request["id"]},
+                                               {"result", result}})
+                         .toJson(QJsonDocument::Compact) +
+                     '\n');
+        output.flush();
+        continue;
+      }
       const bool countReads = inputPath.endsWith("source-count.bin");
       if (countReads) {
         QFile reads(inputPath + ".reads");
