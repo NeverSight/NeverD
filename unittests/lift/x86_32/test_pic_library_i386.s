@@ -66,6 +66,9 @@
 //   }
 // keeps its locals at ESP offsets, and its landing pad passes the exception
 // object, then the caught one, on the stack.
+// `clang_register_scale` hands a library routine the address of the local
+// `clang_scale_three`, which its call/pop and a GOTOFF displacement compute:
+//   int clang_register_scale(void) { return register_hook(clang_scale_three); }
 
 	.text
 	.p2align 4
@@ -307,6 +310,32 @@ clang_scale_three:
 	movl	$3, %eax
 	retl
 	.size	clang_scale_three, .-clang_scale_three
+
+	.p2align 4
+	.globl	clang_register_scale
+	.type	clang_register_scale, @function
+clang_register_scale:
+	.cfi_startproc
+	pushl	%ebx
+	.cfi_def_cfa_offset 8
+	subl	$8, %esp
+	.cfi_def_cfa_offset 16
+	.cfi_offset %ebx, -8
+	calll	clang_register_scale_pop
+clang_register_scale_pop:
+	popl	%ebx
+.Lregister_got:
+	addl	$_GLOBAL_OFFSET_TABLE_+(.Lregister_got-clang_register_scale_pop), %ebx
+	leal	clang_scale_three@GOTOFF(%ebx), %eax
+	movl	%eax, (%esp)
+	calll	register_hook@PLT
+	addl	$8, %esp
+	.cfi_def_cfa_offset 8
+	popl	%ebx
+	.cfi_def_cfa_offset 4
+	retl
+	.cfi_endproc
+	.size	clang_register_scale, .-clang_register_scale
 
 	.p2align 4
 	.globl	clang_spill_call

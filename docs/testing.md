@@ -14044,6 +14044,12 @@ switches (`test_i386_gotpc_thunk.s`): a get-PC thunk call followed by the GOTPC
 add, with a separate or fused GOTOFF table read. Each must publish one GOT-base
 model and its exact cases. `GetPcThunkSeedsOnlyTheRegisterItLoads` adds the GOT
 to a register the thunk did not load and must publish neither.
+`X86_32PICLibrary.AGOTRelativeFunctionEntryIsTheFunction` decompiles a
+library routine that hands another the address of a local function, which a
+call/pop and a GOTOFF displacement compute (`test_pic_library_i386.s`), and
+requires HighC to pass the function, not the number of its entry: a
+PC-rooted value at a function entry the image authenticates is that function's
+(`i386PcRootedConstant`), as C++ hands `__cxa_throw` its destructor.
 `LLVMCValues.ANamedCalleeOfNoDeclarationTakesItsRegisterPairAsOneInteger` and
 `ADefinitionReturnsItsRegisterPairAsNativeCallersReadIt` emit i386 IR whose
 routine returns two words, as a Rust function returns a fat pointer, and

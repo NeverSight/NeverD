@@ -14411,6 +14411,12 @@ value and the immediate are scalars, so the target-role and displaced-base
 proofs accept the scalar GOT address besides an address constant, and still
 prove that the register holds it on every path. An object file keeps its
 relocation-authenticated GOT-base model instead.
+HighIR reads a value an authenticated get-PC rooted at data the image holds as
+that data, and one at the exact entry of a function the image authenticates
+(`hasAuthenticatedFunctionEntryAt`) as that function, as an x86-64 PC-relative
+address of either is (`i386PcRootedConstant`): C++ hands `__cxa_throw` its
+destructor this way. The PC itself, other code and the GOT address stay
+numbers.
 
 On 32-bit x86, ARM and MIPS a C record of two words returns through a hidden
 pointer, while the code returns two words in EDX:EAX, r0:r1 or v0:v1, as a Rust
