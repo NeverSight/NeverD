@@ -1189,7 +1189,16 @@ Open, in order:
   with an unwind record but no personality, as libgcc's outline atomics
   (`__aarch64_ldadd8_acq_rel`) are, counts as a callee that may unwind, so a
   noexcept function calls it through the terminate pad: harmless, but a proof
-  that the callee makes no call would keep the call plain.
+  that the callee makes no call would keep the call plain. Routing every call
+  a table with rows leaves out through the terminate pad, as an empty
+  table's are, more than doubled the bridged calls of GCC's libstdc++
+  (HighC 6,397 to 14,669, LLVM C 5,029 to 10,086), nearly all to callees GCC
+  proved cannot unwind (operator delete, `__cxa_end_catch`, destructors),
+  since a function of the image with an unwind record and no LSDA counts as
+  one that may: the rule needs that summary first. HighC's `SiteOf` gives
+  only rows with a landing pad, so a call in a row without one (the
+  `_Unwind_Resume` such a row covers) must also be told from a call outside
+  every row, as LLVM C's `InnermostSite` does.
 - **Cold parts entered by a jump.** A `.cold` part GCC gives a name of its own
   stays a function, entered with the registers its hot part leaves: its
   parameters are those analysis finds it reads, and C calls it by its local
