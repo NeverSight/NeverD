@@ -37,6 +37,16 @@
 
 namespace neverd::test {
 
+/// The bytes a pointer of \p Image takes: 4 for a 32-bit image, else 8.
+inline unsigned originalImagePointerBytes(const std::string &Image) {
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return 8;
+  }
+  return Binary->getBinary()->getBytesInAddress();
+}
+
 /// The bytes \p Image loads from \p Base, \p Size of them: its segments'
 /// (ELF, Mach-O) or its sections' from the image base (PE), each section as
 /// long as its virtual size where the file holds more; zero elsewhere.
@@ -84,20 +94,29 @@ originalImageBytes(const std::string &Image, uint64_t Base, uint64_t Size) {
     }
     return Bytes;
   }
-  const auto *ELF =
-      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
-  if (!ELF)
-    return std::nullopt;
-  auto Headers = ELF->getELFFile().program_headers();
-  if (!Headers) {
-    llvm::consumeError(Headers.takeError());
-    return std::nullopt;
-  }
-  const llvm::StringRef File = ELF->getData();
-  for (const auto &Header : *Headers)
-    if (Header.p_type == llvm::ELF::PT_LOAD && Header.p_offset < File.size())
-      Place(Header.p_vaddr, File.substr(Header.p_offset, Header.p_filesz));
-  return Bytes;
+  // A 64-bit or a 32-bit ELF image's loadable segments.
+  const auto Load = [&](const auto &File, llvm::StringRef Data) {
+    auto Headers = File.program_headers();
+    if (!Headers) {
+      llvm::consumeError(Headers.takeError());
+      return false;
+    }
+    for (const auto &Header : *Headers)
+      if (Header.p_type == llvm::ELF::PT_LOAD && Header.p_offset < Data.size())
+        Place(Header.p_vaddr, Data.substr(Header.p_offset, Header.p_filesz));
+    return true;
+  };
+  if (const auto *ELF =
+          llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary()))
+    return Load(ELF->getELFFile(), ELF->getData())
+               ? std::optional<std::string>(Bytes)
+               : std::nullopt;
+  if (const auto *ELF =
+          llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(Binary->getBinary()))
+    return Load(ELF->getELFFile(), ELF->getData())
+               ? std::optional<std::string>(Bytes)
+               : std::nullopt;
+  return std::nullopt;
 }
 
 /// The image's own addresses in \p Image's storage from \p Base, \p Size
@@ -116,9 +135,10 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
     return std::nullopt;
   }
   std::vector<std::pair<uint64_t, uint64_t>> Pointers;
+  // A slot is a pointer of the image: 4 bytes in a 32-bit one.
+  const unsigned Width = Binary->getBinary()->getBytesInAddress();
   const auto HoldsWord = [&](uint64_t Slot) {
-    return Slot >= Base && Size >= sizeof(uint64_t) &&
-           Slot - Base <= Size - sizeof(uint64_t);
+    return Slot >= Base && Size >= Width && Slot - Base <= Size - Width;
   };
   const auto Note = [&](uint64_t Slot, uint64_t Target) {
     if (HoldsWord(Slot) && Target >= Base && Target - Base <= Size)
@@ -129,7 +149,7 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
     if (!HoldsWord(Slot))
       return std::nullopt;
     uint64_t Value = 0;
-    for (unsigned I = 0; I < 8; ++I)
+    for (unsigned I = 0; I < Width; ++I)
       Value |= uint64_t(uint8_t(Bytes[Slot - Base + I])) << (8 * I);
     return Value;
   };
@@ -176,45 +196,75 @@ originalImagePointers(const std::string &Image, uint64_t Base, uint64_t Size,
     }
     return Pointers;
   }
-  const auto *ELF =
-      llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary());
-  if (!ELF)
-    return std::nullopt;
-  const auto &File = ELF->getELFFile();
-  if (File.getHeader().e_type != llvm::ELF::ET_DYN)
-    return std::nullopt;
-  const uint32_t Relative = File.getHeader().e_machine == llvm::ELF::EM_AARCH64
-                                ? uint32_t(llvm::ELF::R_AARCH64_RELATIVE)
-                                : uint32_t(llvm::ELF::R_X86_64_RELATIVE);
-  auto Sections = File.sections();
-  if (!Sections) {
-    llvm::consumeError(Sections.takeError());
-    return std::nullopt;
-  }
-  for (const auto &Section : *Sections) {
-    if (Section.sh_type == llvm::ELF::SHT_RELA) {
-      auto Relas = File.relas(Section);
-      if (!Relas) {
-        llvm::consumeError(Relas.takeError());
-        return std::nullopt;
-      }
-      for (const auto &Rela : *Relas)
-        if (Rela.getType(false) == Relative)
-          Note(Rela.r_offset, Rela.r_addend);
-    } else if (Section.sh_type == llvm::ELF::SHT_RELR ||
-               Section.sh_type == llvm::ELF::SHT_ANDROID_RELR) {
-      // A packed relocation's slot holds its addend.
-      auto Relrs = File.relrs(Section);
-      if (!Relrs) {
-        llvm::consumeError(Relrs.takeError());
-        return std::nullopt;
-      }
-      for (const auto &Rel : File.decode_relrs(*Relrs))
-        if (const auto Value = Stored(Rel.r_offset))
-          Note(Rel.r_offset, *Value);
+  // A position-independent ELF image's relative relocations, RELA (x86-64,
+  // AArch64) or REL (i386, ARM), whose slot then holds the addend, and RELR.
+  const auto Relocate = [&](const auto &File) {
+    if (File.getHeader().e_type != llvm::ELF::ET_DYN)
+      return false;
+    uint32_t Relative = 0;
+    switch (File.getHeader().e_machine) {
+    case llvm::ELF::EM_X86_64:
+      Relative = llvm::ELF::R_X86_64_RELATIVE;
+      break;
+    case llvm::ELF::EM_AARCH64:
+      Relative = llvm::ELF::R_AARCH64_RELATIVE;
+      break;
+    case llvm::ELF::EM_386:
+      Relative = llvm::ELF::R_386_RELATIVE;
+      break;
+    case llvm::ELF::EM_ARM:
+      Relative = llvm::ELF::R_ARM_RELATIVE;
+      break;
+    default:
+      return false;
     }
-  }
-  return Pointers;
+    auto Sections = File.sections();
+    if (!Sections) {
+      llvm::consumeError(Sections.takeError());
+      return false;
+    }
+    for (const auto &Section : *Sections) {
+      if (Section.sh_type == llvm::ELF::SHT_RELA) {
+        auto Relas = File.relas(Section);
+        if (!Relas) {
+          llvm::consumeError(Relas.takeError());
+          return false;
+        }
+        for (const auto &Rela : *Relas)
+          if (Rela.getType(false) == Relative)
+            Note(Rela.r_offset, Rela.r_addend);
+      } else if (Section.sh_type == llvm::ELF::SHT_REL) {
+        auto Rels = File.rels(Section);
+        if (!Rels) {
+          llvm::consumeError(Rels.takeError());
+          return false;
+        }
+        for (const auto &Rel : *Rels)
+          if (Rel.getType(false) == Relative)
+            if (const auto Value = Stored(Rel.r_offset))
+              Note(Rel.r_offset, *Value);
+      } else if (Section.sh_type == llvm::ELF::SHT_RELR ||
+                 Section.sh_type == llvm::ELF::SHT_ANDROID_RELR) {
+        // A packed relocation's slot holds its addend.
+        auto Relrs = File.relrs(Section);
+        if (!Relrs) {
+          llvm::consumeError(Relrs.takeError());
+          return false;
+        }
+        for (const auto &Rel : File.decode_relrs(*Relrs))
+          if (const auto Value = Stored(Rel.r_offset))
+            Note(Rel.r_offset, *Value);
+      }
+    }
+    return true;
+  };
+  if (const auto *ELF =
+          llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Binary->getBinary()))
+    return Relocate(ELF->getELFFile()) ? std::optional(Pointers) : std::nullopt;
+  if (const auto *ELF =
+          llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(Binary->getBinary()))
+    return Relocate(ELF->getELFFile()) ? std::optional(Pointers) : std::nullopt;
+  return std::nullopt;
 }
 
 /// The symbols a unit says slots of the storage hold, by slot address,
@@ -247,16 +297,18 @@ inline void originalImageCodeSlots(const std::string &Unit,
 }
 
 /// C that stores each of \p Pointers again into the storage \p Name as the
-/// program starts: the slot's offset holds the storage's address of the
-/// target's offset, or, for a slot \p Functions names by its offset, the
-/// address of that symbol (originalImageCodeSlots' spelling), which the
-/// program links by the image's symbol: the storage's copy of the code does
-/// not run, and a symbol another module defines is where the loader binds
-/// the slot.
+/// program starts, each a pointer of \p PointerBytes: the slot's offset holds
+/// the storage's address of the target's offset, or, for a slot \p Functions
+/// names by its offset, the address of that symbol (originalImageCodeSlots'
+/// spelling), which the program links by the image's symbol: the storage's copy
+/// of the code does not run, and a symbol another module defines is where the
+/// loader binds the slot.
 inline std::string originalImageRelocation(
     const std::string &Name,
     const std::vector<std::pair<uint64_t, uint64_t>> &Pointers,
-    const std::map<uint64_t, std::string> &Functions = {}) {
+    const std::map<uint64_t, std::string> &Functions = {},
+    unsigned PointerBytes = 8) {
+  const std::string Word = PointerBytes == 4 ? "uint32_t" : "uint64_t";
   std::string Table, Externs, Stores;
   for (const auto &[Slot, Target] : Pointers)
     if (!Functions.count(Slot))
@@ -277,8 +329,8 @@ inline std::string originalImageRelocation(
     const std::string Function = "neverd_function_" + std::to_string(Count++);
     Externs += "extern char " + Function + "[] __asm__(\"" + Symbol.str() +
                "\")" + (Weak ? " __attribute__((weak))" : "") + ";\n";
-    Stores += "  *(uint64_t *)(" + Name + " + " + std::to_string(Slot) +
-              "u) = (uint64_t)(uintptr_t)" + Function + Addend + ";\n";
+    Stores += "  *(" + Word + " *)(" + Name + " + " + std::to_string(Slot) +
+              "u) = (" + Word + ")((uintptr_t)" + Function + Addend + ");\n";
   }
   return "#include <stddef.h>\n#include <stdint.h>\nextern uint8_t " + Name +
          "[];\n" + Externs +
@@ -286,9 +338,10 @@ inline std::string originalImageRelocation(
          "    {0u, 0u}};\n__attribute__((constructor)) static void "
          "neverd_relocate(void) {\n  for (size_t i = 0; i + 1 < "
          "sizeof neverd_pointers / sizeof neverd_pointers[0]; ++i)\n"
-         "    *(uint64_t *)(" +
-         Name + " + neverd_pointers[i][0]) = (uint64_t)(uintptr_t)(" + Name +
-         " + neverd_pointers[i][1]);\n" + Stores + "}\n";
+         "    *(" +
+         Word + " *)(" + Name + " + neverd_pointers[i][0]) = (" + Word +
+         ")(uintptr_t)(" + Name + " + neverd_pointers[i][1]);\n" + Stores +
+         "}\n";
 }
 
 } // namespace neverd::test

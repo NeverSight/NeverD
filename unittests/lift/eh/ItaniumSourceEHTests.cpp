@@ -53,6 +53,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <optional>
@@ -432,8 +433,11 @@ struct Printed {
   std::set<std::string> Support;
 };
 
-/// The LLVM C of \p Body as a whole unit that names what it leaves out.
-Printed print(const std::string &Body) {
+/// The LLVM C of \p Body as a whole unit built for \p Target in \p Format
+/// that names what it leaves out, or with \p LeavesOut false one that keeps
+/// every definition.
+Printed print(const std::string &Body, Arch Target = Arch::X64,
+              BinaryFormat Format = BinaryFormat::ELF, bool LeavesOut = true) {
   Printed Result;
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;
@@ -453,9 +457,10 @@ Printed print(const std::string &Body) {
   llvm::raw_string_ostream OS(Result.Source);
   CEmitterOptions Options;
   Options.EmitIncludes = false;
-  Options.TheArch = Arch::X64;
-  Options.Format = BinaryFormat::ELF;
-  Options.RefusedDefinitions = &Result.Refused;
+  Options.TheArch = Target;
+  Options.Format = Format;
+  if (LeavesOut)
+    Options.RefusedDefinitions = &Result.Refused;
   Options.SupportFiles = &Result.Support;
   EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
   OS.flush();
@@ -600,6 +605,68 @@ TEST(ItaniumSourceEH, AnExceptionSpecificationLeavesTheFunctionOut) {
       << Unit.Refused.front().Reason;
 }
 
+TEST(ItaniumSourceEH, PadsOfATargetWithNoTrampolineSayWhyTheyStayReadable) {
+  // i386 Mach-O has no neverd_eh_invoke: a unit that names what it leaves
+  // out leaves the function out, another keeps its readable form,
+  // analysis-only with the reason.
+  const std::string Body = catchingFunction("cleanup catch ptr @_ZTIi", kTypes);
+  Printed Unit = print(Body, Arch::X86, BinaryFormat::MachO);
+  ASSERT_EQ(Unit.Refused.size(), 1u) << Unit.Source;
+  EXPECT_NE(Unit.Refused.front().Reason.find(
+                "implements no neverd_eh_invoke for x86 Mach-O"),
+            std::string::npos)
+      << Unit.Refused.front().Reason;
+  EXPECT_TRUE(Unit.Support.empty()) << Unit.Source;
+  Unit = print(Body, Arch::X86, BinaryFormat::MachO, /*LeavesOut=*/false);
+  EXPECT_NE(Unit.Source.find("neverd.analysis-only: recovered C++ exception "
+                             "flow as readable C; C++ exception flow has no C "
+                             "form: the support library implements no "
+                             "neverd_eh_invoke for x86 Mach-O"),
+            std::string::npos)
+      << Unit.Source;
+  EXPECT_EQ(Unit.Source.find("neverd_eh_invoke("), std::string::npos)
+      << Unit.Source;
+  EXPECT_TRUE(Unit.Support.empty()) << Unit.Source;
+  // MinGW-w64's x64 C++ reaches __gxx_personality_v0's rules through SEH,
+  // and its pads lower through the MinGW trampoline; its ELF spelling names
+  // an unwinder no ELF image has.
+  std::string Seh = Body;
+  for (size_t At = Seh.find("@__gxx_personality_v0"); At != std::string::npos;
+       At = Seh.find("@__gxx_personality_v0", At))
+    Seh.replace(At, std::strlen("@__gxx_personality_v0"),
+                "@__gxx_personality_seh0");
+  Seh = "declare i32 @__gxx_personality_seh0(...)\n" + Seh;
+  Unit = print(Seh, Arch::X64, BinaryFormat::COFF);
+  EXPECT_TRUE(Unit.Refused.empty()) << Unit.Source;
+  EXPECT_NE(Unit.Source.find("neverd_eh_invoke("), std::string::npos)
+      << Unit.Source;
+  EXPECT_EQ(Unit.Support,
+            (std::set<std::string>{"neverd_eh.h", "neverd_eh_itanium.cpp",
+                                   "neverd_eh_mingw_x86_64.S"}));
+  Unit = print(Seh, Arch::X64, BinaryFormat::ELF);
+  ASSERT_EQ(Unit.Refused.size(), 1u) << Unit.Source;
+  EXPECT_NE(Unit.Refused.front().Reason.find(
+                "Windows SEH-based unwinding on x86_64 ELF"),
+            std::string::npos)
+      << Unit.Refused.front().Reason;
+}
+
+TEST(ItaniumSourceEH, ARMPadsResumeThroughTheSupportLibrary) {
+  // ARM's EHABI resumes from the frame the unwinder entered the pad in: the
+  // C's resume goes through neverd_eh_resume, a C++ cleanup's
+  // __cxa_end_cleanup through neverd_eh_end_cleanup.
+  std::string Body = catchingFunction("cleanup catch ptr @_ZTIi", kTypes);
+  Printed Unit = print(Body, Arch::ARM, BinaryFormat::ELF);
+  EXPECT_TRUE(Unit.Refused.empty()) << Unit.Source;
+  EXPECT_NE(Unit.Source.find("neverd_eh_resume("), std::string::npos)
+      << Unit.Source;
+  EXPECT_EQ(Unit.Source.find("_Unwind_Resume("), std::string::npos)
+      << Unit.Source;
+  EXPECT_EQ(Unit.Support,
+            (std::set<std::string>{"neverd_eh.h", "neverd_eh_arm.S",
+                                   "neverd_eh_itanium.cpp"}));
+}
+
 TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
   const Printed Unit = print(catchingFunction("catch ptr @_ZTId", kTypes));
   ASSERT_EQ(Unit.Refused.size(), 1u) << Unit.Source;
@@ -629,6 +696,39 @@ std::string crossTarget() {
   return Target ? Target : "";
 }
 
+/// What else the compilers take to build for the crossTarget, from the
+/// environment's NEVERD_TEST_EH_TARGET_FLAGS, as `-L` of a directory that
+/// holds the target's C++ runtime where the system has none to link with.
+std::vector<std::string> crossTargetFlags() {
+  std::vector<std::string> Flags;
+  if (const char *Text = std::getenv("NEVERD_TEST_EH_TARGET_FLAGS")) {
+    llvm::SmallVector<llvm::StringRef, 4> Words;
+    llvm::StringRef(Text).split(Words, ' ', -1, /*KeepEmpty=*/false);
+    for (llvm::StringRef Word : Words)
+      Flags.push_back(Word.str());
+  }
+  return Flags;
+}
+
+/// Whether the fixtures are built for i386, as the crossTarget, which an
+/// x86-64 host runs itself and its g++ builds with -m32.
+bool i386Target() {
+  const std::string Target = crossTarget();
+  for (const char *Prefix : {"i386", "i486", "i586", "i686"})
+    if (llvm::StringRef(Target).starts_with(Prefix))
+      return true;
+  return false;
+}
+
+/// Whether the fixtures are built for 32-bit ARM, as the crossTarget
+/// (`arm-linux-gnueabihf` under `qemu-arm`), whose unwinder is EHABI's.
+bool arm32Target() {
+  const std::string Target = crossTarget();
+  const llvm::StringRef Triple(Target);
+  return (Triple.starts_with("arm") && !Triple.starts_with("arm64")) ||
+         Triple.starts_with("thumb");
+}
+
 /// Whether the fixtures are built for AArch64: the host, or the target
 /// crossTarget names.
 bool aarch64Target() {
@@ -653,6 +753,18 @@ llvm::ArrayRef<const char *> hostSupportFiles() {
       "neverd_eh.h", "neverd_eh_aarch64.S", "neverd_eh_itanium.cpp"};
   static constexpr const char *X86_64[] = {
       "neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_x86_64.S"};
+  static constexpr const char *I386[] = {"neverd_eh.h", "neverd_eh_i386.S",
+                                         "neverd_eh_itanium.cpp"};
+  static constexpr const char *Arm32[] = {"neverd_eh.h", "neverd_eh_arm.S",
+                                          "neverd_eh_itanium.cpp"};
+  static constexpr const char *MinGW[] = {
+      "neverd_eh.h", "neverd_eh_itanium.cpp", "neverd_eh_mingw_x86_64.S"};
+  if (i386Target())
+    return I386;
+  if (arm32Target())
+    return Arm32;
+  if (llvm::StringRef(crossTarget()).contains("mingw"))
+    return MinGW;
   return aarch64Target() ? llvm::ArrayRef<const char *>(AArch64)
                          : llvm::ArrayRef<const char *>(X86_64);
 }
@@ -754,6 +866,16 @@ struct Scratch {
   }
 };
 
+/// A program the fixtures build in \p Dir: a Windows target's linker names
+/// its executables with `.exe` (x86_64-w64-mingw32 under Wine).
+std::string programFile(const Scratch &Dir, const std::string &Stem) {
+  const std::string Target = crossTarget();
+  const llvm::StringRef Triple(Target);
+  return Dir.file(Stem + (Triple.contains("mingw") || Triple.contains("windows")
+                              ? ".exe"
+                              : ""));
+}
+
 bool writeFile(const std::string &Path, llvm::StringRef Text) {
   std::error_code EC;
   llvm::raw_fd_ostream OS(Path, EC);
@@ -772,11 +894,14 @@ int run(llvm::StringRef Program, std::vector<std::string> Args,
   (void)llvm::sys::fs::remove(Captured);
   std::vector<std::string> Runner;
   if (const std::string Target = crossTarget(); !Target.empty()) {
-    if (Program == llvm::StringRef(NEVERD_TEST_CLANG))
-      Args.insert(Args.begin(), {"--target=" + Target, "-fuse-ld=lld",
-                                 "-Wno-unused-command-line-argument"});
-    else if (const char *Command = std::getenv("NEVERD_TEST_EH_RUNNER");
-             Command && Program.starts_with(Dir.Path.str())) {
+    if (Program == llvm::StringRef(NEVERD_TEST_CLANG)) {
+      std::vector<std::string> Prefix{"--target=" + Target, "-fuse-ld=lld",
+                                      "-Wno-unused-command-line-argument"};
+      for (std::string &Flag : crossTargetFlags())
+        Prefix.push_back(std::move(Flag));
+      Args.insert(Args.begin(), Prefix.begin(), Prefix.end());
+    } else if (const char *Command = std::getenv("NEVERD_TEST_EH_RUNNER");
+               Command && Program.starts_with(Dir.Path.str())) {
       llvm::SmallVector<llvm::StringRef, 4> Words;
       llvm::StringRef(Command).split(Words, ' ', -1, /*KeepEmpty=*/false);
       for (llvm::StringRef Word : Words)
@@ -798,6 +923,16 @@ int run(llvm::StringRef Program, std::vector<std::string> Args,
   Output = Error;
   if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
     Output += (*Buffer)->getBuffer().str();
+  // A Windows program writes its lines in text mode, ending in CR LF.
+  if (const std::string Target = crossTarget();
+      llvm::StringRef(Target).contains("mingw") ||
+      llvm::StringRef(Target).contains("windows")) {
+    std::string Lines;
+    for (size_t I = 0; I < Output.size(); ++I)
+      if (Output[I] != '\r' || I + 1 == Output.size() || Output[I + 1] != '\n')
+        Lines += Output[I];
+    Output = std::move(Lines);
+  }
   return Status;
 }
 
@@ -954,7 +1089,9 @@ public:
             Functions[Slot - Extent.first] = Symbol;
         const std::string Relocation = Dir.file(Name + "_relocate.c");
         EXPECT_TRUE(writeFile(
-            Relocation, originalImageRelocation(Name, *Pointers, Functions)));
+            Relocation,
+            originalImageRelocation(Name, *Pointers, Functions,
+                                    originalImagePointerBytes(Original))));
         const std::string RelocationObject = Dir.file(Name + "_relocate.o");
         EXPECT_EQ(
             run(Clang, {"-c", Relocation, "-o", RelocationObject}, Dir, Output),
@@ -1150,13 +1287,24 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
 #if defined(__APPLE__)
     GTEST_SKIP() << "g++ is Apple's clang on macOS";
 #endif
-    if (!crossTarget().empty())
+    // An x86-64 host's g++ builds for i386 too.
+#if defined(__x86_64__)
+    const bool Biarch = i386Target();
+#else
+    const bool Biarch = false;
+#endif
+    if (!crossTarget().empty() && !Biarch)
       GTEST_SKIP() << "g++ builds for the host";
     auto Gxx = llvm::sys::findProgramByName("g++");
     if (!Gxx)
       GTEST_SKIP() << "no host g++";
     Compiler = *Gxx;
     Driver.clear();
+    if (Biarch) {
+      Driver.push_back("-m32");
+      for (std::string &Flag : crossTargetFlags())
+        Driver.push_back(std::move(Flag));
+    }
   }
   Scratch Dir;
   ASSERT_FALSE(Dir.Path.empty());
@@ -1169,7 +1317,7 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
       SCOPED_TRACE(Level);
       SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
       std::string Output;
-      const std::string Original = Dir.file("original");
+      const std::string Original = programFile(Dir, "original");
       std::vector<std::string> Build = Driver;
       Build.insert(Build.end(), {"-std=c++17", Level, "-g"});
       Build.insert(Build.end(), F.Flags.begin(), F.Flags.end());
@@ -1191,7 +1339,7 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
         return;
       // An inline function only the translated functions called is one the
       // rest of the fixture no longer emits: it is translated too.
-      const std::string Program = Dir.file("translated");
+      const std::string Program = programFile(Dir, "translated");
       int Linked = -1;
       std::vector<std::string> Link;
       for (unsigned Round = 0; Round < kMaxTranslatedLinkRounds && Linked != 0;
@@ -1952,7 +2100,7 @@ TEST(ItaniumSourceEH, TheGraphDrawsTheCallsOfOneRowAsOneBlock) {
   ASSERT_FALSE(Dir.Path.empty());
   const std::string Source = Dir.file("fixture.cpp");
   ASSERT_TRUE(writeFile(Source, ProgressFixture));
-  const std::string Original = Dir.file("original");
+  const std::string Original = programFile(Dir, "original");
   std::string Output;
   ASSERT_EQ(
       run(Clang,
@@ -2170,7 +2318,7 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
       SCOPED_TRACE(Level);
       SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
       std::string Output;
-      const std::string Original = Dir.file("original");
+      const std::string Original = programFile(Dir, "original");
       ASSERT_EQ(run(Clang,
                     {"-std=c11", Level, "-g", "-fexceptions", "-c", CSource,
                      "-o", Dir.file("frame.o")},
@@ -2187,49 +2335,31 @@ TEST(ItaniumSourceEH, AC_FrameCleansUpAsTheOriginalDoes) {
       ASSERT_EQ(run(Original, {}, Dir, Printed), 0) << Printed;
       ASSERT_EQ(Printed, Expected);
 
-      const std::string C = Dir.file("c_frame.c");
-      std::vector<std::string> Decompile{"decompile", "--func", "c_frame",
-                                         "--support-dir", Support};
-      if (LLVMC)
-        Decompile.push_back("--llvm");
-      Decompile.insert(Decompile.end(), {"--language=c", "-o", C, Original});
-      ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
-      auto Text = llvm::MemoryBuffer::getFile(C);
-      ASSERT_TRUE(static_cast<bool>(Text));
-      const std::string Translated = (*Text)->getBuffer().str();
-      EXPECT_TRUE(llvm::StringRef(Translated).contains("neverd_eh_invoke("))
-          << Translated;
-      const std::string Stripped = Dir.file("c_frame_code.c");
-      ASSERT_TRUE(writeFile(Stripped, withoutComments(Translated)));
-      ASSERT_EQ(
-          run(Clang,
-              {"-std=c11", Level, "-funwind-tables", "-fno-strict-aliasing",
-               "-c", Stripped, "-o", Dir.file("c_frame.o")},
-              Dir, Output),
-          0)
-          << Output << Translated;
+      // The translated function, with the image storage its C reads where
+      // it reads any.
+      Translation Translated(Clang, Original, LLVMC, Level, Dir, Support);
+      Translated.add({"c_frame"}, /*Bridged=*/true);
+      if (testing::Test::HasFatalFailure())
+        return;
       ASSERT_EQ(run(Clang,
                     {"-std=c11", Level, "-DNEVERD_TRANSLATED", "-c", CSource,
                      "-o", Dir.file("rest.o")},
                     Dir, Output),
                 0)
           << Output;
-      const std::string Program = Dir.file("translated");
-      std::vector<std::string> Link{"--driver-mode=g++",
-                                    "-std=c++17",
-                                    Level,
-                                    "-I",
-                                    Support,
-                                    CxxSource,
-                                    Dir.file("rest.o"),
-                                    Dir.file("c_frame.o")};
-      for (const std::string &File : unitSupportSources(Translated, Support))
+      const std::string Program = programFile(Dir, "translated");
+      std::vector<std::string> Link{
+          "--driver-mode=g++", "-std=c++17",      Level, "-I", Support,
+          CxxSource,           Dir.file("rest.o")};
+      for (const std::string &Object : Translated.objects())
+        Link.push_back(Object);
+      for (const std::string &File : Translated.supportSources())
         Link.push_back(File);
       Link.insert(Link.end(), {"-o", Program});
       ASSERT_EQ(run(Clang, Link, Dir, Output), 0) << Output;
       std::string Actual;
       EXPECT_EQ(run(Program, {}, Dir, Actual), 0) << Actual;
-      EXPECT_EQ(Actual, Expected) << Translated;
+      EXPECT_EQ(Actual, Expected);
     }
 #endif
 }
@@ -2375,13 +2505,16 @@ void expectTranslatedRustRunsAsOriginal(
   const std::string Source = Dir.file("fixture.rs");
   ASSERT_TRUE(writeFile(Source, Fixture));
   std::string Output;
-  const std::string Original = Dir.file("original");
+  const std::string Original = programFile(Dir, "original");
   std::vector<std::string> Cross;
-  if (!crossTarget().empty())
+  if (!crossTarget().empty()) {
     Cross = {"--target", RustTarget,
              "-C",       "linker=" + Clang,
              "-C",       "link-arg=--target=" + crossTarget(),
              "-C",       "link-arg=-fuse-ld=lld"};
+    for (const std::string &Flag : crossTargetFlags())
+      Cross.insert(Cross.end(), {"-C", "link-arg=" + Flag});
+  }
   std::vector<std::string> Build{"-C", "opt-level=2", "-g"};
   Build.insert(Build.end(), Cross.begin(), Cross.end());
   Build.insert(Build.end(), Strategy.begin(), Strategy.end());
@@ -2405,8 +2538,8 @@ void expectTranslatedRustRunsAsOriginal(
     std::vector<std::string> Link{"-C", "opt-level=2"};
     Link.insert(Link.end(), Cross.begin(), Cross.end());
     Link.insert(Link.end(), Strategy.begin(), Strategy.end());
-    Link.insert(Link.end(),
-                {"--cfg", "translated", Source, "-o", Dir.file("translated")});
+    Link.insert(Link.end(), {"--cfg", "translated", Source, "-o",
+                             programFile(Dir, "translated")});
     for (const std::string &Object : Translated.objects())
       Link.insert(Link.end(), {"-C", "link-arg=" + Object});
     // Each translated dependency can require support independently of the
@@ -2432,13 +2565,15 @@ void expectTranslatedRustRunsAsOriginal(
     for (size_t I = 0; I < Runs.size(); ++I) {
       SCOPED_TRACE("run " + std::to_string(I));
       std::string Actual;
-      const int Status = run(Dir.file("translated"), Runs[I], Dir, Actual);
+      const int Status =
+          run(programFile(Dir, "translated"), Runs[I], Dir, Actual);
       EXPECT_EQ(Status, Want[I].first) << Actual;
       EXPECT_EQ(Actual, Want[I].second);
       if ((Status != Want[I].first || Actual != Want[I].second) && !Reported) {
         Reported = true;
         ADD_FAILURE() << mismatchReport(Translated, Rustc, Link,
-                                        Dir.file("translated"), Runs[I], Dir);
+                                        programFile(Dir, "translated"), Runs[I],
+                                        Dir);
       }
     }
   }

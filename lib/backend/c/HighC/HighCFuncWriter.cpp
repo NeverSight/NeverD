@@ -551,6 +551,9 @@ bool HighCWriter::isAnalysisOnlyFunction(const HighFunc &Func) const {
   // A Go flow the C cannot state keeps its readable form.
   if (GoRefusals.count(&Func))
     return true;
+  // So do landing pads the support library cannot enter.
+  if (!itaniumSupportGap(Func).empty())
+    return true;
   // C++ tables the C lowers (lowersMsvcExceptions) are executable C.
   if (lowersMsvcExceptions(Func)) {
     bool HasSEH = false;
@@ -1772,6 +1775,10 @@ void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
       OS << "/* neverd.analysis-only: recovered Go defer, panic and recover "
             "as readable C; "
          << Go->second << ". */\n";
+    else if (const std::string Gap = itaniumSupportGap(Func); !Gap.empty())
+      OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
+            "C; "
+         << Gap << ". */\n";
     else
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C. "
             "*/\n";
@@ -8021,8 +8028,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         "Go defer, panic and recover have no C form: the deferreturn path at "
         "0x" +
         llvm::utohexstr(Func.GoSource->DeferReturn) + " prints no label");
-  if (!ItaniumInvokesPrinted.empty() || MsvcSupportWritten)
-    noteCExceptionSupport(Opts);
+  // Microsoft C++ invokes print as Itanium ones do, through their own
+  // support routine.
+  if (!ItaniumInvokesPrinted.empty() && lowersItaniumExceptions(Func))
+    noteItaniumCExceptionSupport(Opts);
+  if (MsvcSupportWritten)
+    noteMsvcCExceptionSupport(Opts);
   if (GoSupportWritten)
     noteGoExceptionSupport(Opts);
   std::unordered_set<std::string_view> BodyIdents;

@@ -10140,11 +10140,33 @@ cannot be told covered or not, or where the body prints no label for a pad, as
 when the pad is a loop's head; a copy of the call the body does not print, as
 one after a call that never returns, runs nowhere and needs none. The translated C is compiled with
 unwind tables (`-funwind-tables`) and linked with `neverd_eh_itanium.cpp`,
-built against the program's C++ runtime, and the trampoline of the target:
-`neverd_eh_x86_64.S` for x86-64 System V, `neverd_eh_aarch64.S` for AArch64
-ELF and Mach-O; C for any other target, as ARM's EHABI or x86-32, keeps its
-landing pads as described above, since nothing implements the calls into them
-there (`hasCExceptionSupport`). `__gcc_personality_v0`, which C compiled with
+built against the program's C++ runtime, and the trampoline of the target
+(`cExceptionTrampoline`): `neverd_eh_x86_64.S` for x86-64 System V,
+`neverd_eh_aarch64.S` for AArch64 ELF and Mach-O, `neverd_eh_i386.S` for
+i386 System V ELF, `neverd_eh_arm.S` for 32-bit ARM ELF and
+`neverd_eh_mingw_x86_64.S` for MinGW-w64 on x64 Windows. On ARM, EHABI's
+unwinder calls the personality with its own state; the personality unwinds
+its frame itself where it takes nothing, keeps the search's answer in the
+exception's barrier cache, where `__cxa_begin_catch` reads the catch object,
+and enters a C++ cleanup after `__cxa_begin_cleanup`, as the C++ runtimes do
+there. EHABI's `_Unwind_Resume` resumes from the frame the unwinder entered the
+pad in, with the registers of the frame that calls it, while translated C runs
+a pad in its function's own frame: both views make a pad's `_Unwind_Resume` and
+a C++ cleanup's `__cxa_end_cleanup` calls of `neverd_eh_resume` and
+`neverd_eh_end_cleanup`, which make them from a frame laid out as
+`neverd_eh_invoke`'s at its protected call (`cExceptionResumeRoutine`). On x64
+Windows GCC's SEH-based unwinder reaches `__gxx_personality_v0`'s rules
+through `__gxx_personality_seh0` (and `rust_eh_personality` on windows-gnu):
+the trampoline's language handler, `neverd_eh_seh_handler`, reads the pad from
+the home slot it came in and hands the dispatch to libgcc's
+`_GCC_specific_handler` with `neverd_eh_personality`, as the program's own
+handler does with its own; which rules a personality's pads follow on which
+target is `cExceptionPersonalityProfile`. C for any other target, or of a
+personality whose unwinder has no trampoline, as i386 Mach-O, MIPS or
+setjmp/longjmp-based tables, cannot enter a landing pad: the function keeps
+its readable form, marked analysis-only with the reason
+(`cExceptionSupportGap`), and LLVM C leaves it out with that reason where the
+unit names what it leaves out. `__gcc_personality_v0`, which C compiled with
 `-fexceptions` has, reads no action: it takes nothing in the search phase and
 enters every pad as a cleanup, a catch of any exception too, which clang gives
 a cleanup's own calls, and the C lowers its pads so. `rust_eh_personality`
@@ -22330,9 +22352,13 @@ contracts. Symbolic execution depends on neither an emulator nor a loader.
 Both C views state C++ exceptions, Rust panics and Go's defer, panic and
 recover as executable C control flow. In a function with Itanium
 (`__gxx_personality_v0`) or Rust (`rust_eh_personality`) landing pads, each
-call that may unwind goes through `neverd_eh_invoke`; Microsoft C++ FH3/FH4
-tables go through `neverd_eh_msvc_invoke`; Go functions call the `neverd_go_*`
-routines in place of the runtime's defer, panic and recover entries. A unit
+call that may unwind goes through `neverd_eh_invoke`, on x86-64 and AArch64
+ELF and Mach-O, i386 and 32-bit ARM (EHABI) ELF, and MinGW-w64's x64 Windows
+(`__gxx_personality_seh0`); Microsoft C++ FH3/FH4 tables go through
+`neverd_eh_msvc_invoke`; Go functions call the `neverd_go_*` routines in place
+of the runtime's defer, panic and recover entries, for Go's register-based ABI
+on x86-64 and arm64. Elsewhere such a function keeps its readable form,
+marked analysis-only with why (`cExceptionSupportGap`, `goSourceFlow`). A unit
 names the files of NeverD's C support library it calls into in a `/*
 neverd.support: ... */` note, which `neverd decompile --support-dir DIR`, the
 SDK's `neverd_c_support_file` and the workbench's Create C file write. A Go

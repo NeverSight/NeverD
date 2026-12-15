@@ -206,11 +206,15 @@ bool readsJoinAt(const MedFunc &Func, const MedBlock &Block) {
 
 std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
                                                  const BinaryImage &Img) {
-  if (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64)
-    return std::nullopt;
   const auto &Module = Img.ExceptionMetadata.GoModule;
-  if (!Module || !Module->RegisterArguments ||
-      !usesGoRegisterArguments(Img, Func.Entry))
+  if (!Module)
+    return std::nullopt;
+  // The support library states the runtime's entries for Go's register-based
+  // internal ABI on x86-64 and arm64. Go assembly, which keeps the stack ABI
+  // there, defers and recovers nothing.
+  const bool Stated = (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64) &&
+                      Module->RegisterArguments;
+  if (Stated && !usesGoRegisterArguments(Img, Func.Entry))
     return std::nullopt;
   const GoFunctionEH *Go = Func.ExceptionMetadata && Func.ExceptionMetadata->Go
                                ? &*Func.ExceptionMetadata->Go
@@ -238,6 +242,34 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
       }
     }
   GoSourceFlow Flow;
+  // Elsewhere, a function that defers, panics or recovers keeps its readable
+  // form, saying why; one that only allocates or throws keeps its calls.
+  if (!Stated) {
+    const bool Flows = (Go && Go->DeferReturnOffset) ||
+                       llvm::any_of(Runtime, [](const auto &Call) {
+                         switch (Call.second) {
+                         case GoSupportCall::Panic:
+                         case GoSupportCall::Recover:
+                         case GoSupportCall::DeferProc:
+                         case GoSupportCall::DeferProcStack:
+                         case GoSupportCall::DeferReturn:
+                         case GoSupportCall::Goexit:
+                           return true;
+                         default:
+                           return false;
+                         }
+                       });
+    if (!Flows)
+      return std::nullopt;
+    Flow.Refusal = "Go defer, panic and recover have no C form: the support "
+                   "library states them for Go's register-based internal ABI "
+                   "on x86-64 and arm64 only, not for ";
+    Flow.Refusal += Module->RegisterArguments
+                        ? std::string(getArchName(Img.Arch))
+                        : std::string("the stack-based ABI this image's Go "
+                                      "code uses");
+    return Flow;
+  }
   Flow.Calls = std::move(Calls);
   Flow.Defers = Go && Go->DeferReturnOffset;
   Flow.Wrapper = std::binary_search(Module->WrapperEntries.begin(),

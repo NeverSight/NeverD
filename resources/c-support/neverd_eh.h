@@ -86,6 +86,15 @@ uint32_t neverd_eh_invoke(void (*thunk)(void *), void *context,
                           const neverd_eh_pad *pad, void **exception,
                           intptr_t *selector);
 
+#if defined(__arm__) && defined(__ARM_EABI__)
+/* ARM's EHABI resumes an unwind from the frame it entered the landing pad
+   in, which for a pad of translated C is neverd_eh_invoke's: a cleanup's
+   _Unwind_Resume(exception) is neverd_eh_resume(exception), and a C++
+   cleanup's __cxa_end_cleanup() is neverd_eh_end_cleanup(). */
+void neverd_eh_resume(void *exception) __attribute__((noreturn));
+void neverd_eh_end_cleanup(void) __attribute__((noreturn));
+#endif
+
 #ifdef __cplusplus
 }
 #endif

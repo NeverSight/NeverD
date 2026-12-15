@@ -13,6 +13,9 @@
 
 #include "neverd/Common.h"
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/loader/ExceptionPersonality.h"
+
+#include "llvm/ADT/StringRef.h"
 
 #include <set>
 #include <string>
@@ -20,12 +23,127 @@
 namespace neverd {
 
 /// Whether the support library implements neverd_eh_invoke for C built for
-/// \p Target in \p Format: the x86-64 System V and AArch64 ABIs on ELF and
-/// Mach-O. C for another target keeps its landing pads as it printed them
-/// before, since nothing would implement the calls into them.
+/// \p Target in \p Format: with the DWARF unwinder on ELF and Mach-O for the
+/// x86-64 System V and AArch64 ABIs and on ELF for the i386 System V ABI,
+/// with ARM's EHABI unwinder for 32-bit ARM ELF, and for x64 Windows with
+/// GCC's SEH-based unwinder (MinGW-w64). C for another target cannot enter a
+/// landing pad (cExceptionSupportGap).
 inline bool hasCExceptionSupport(Arch Target, BinaryFormat Format) {
-  return (Target == Arch::X64 || Target == Arch::AArch64) &&
-         (Format == BinaryFormat::ELF || Format == BinaryFormat::MachO);
+  switch (Format) {
+  case BinaryFormat::ELF:
+    return Target == Arch::X64 || Target == Arch::AArch64 ||
+           Target == Arch::X86 || Target == Arch::ARM;
+  case BinaryFormat::MachO:
+    return Target == Arch::X64 || Target == Arch::AArch64;
+  case BinaryFormat::COFF:
+    return Target == Arch::X64;
+  default:
+    return false;
+  }
+}
+
+/// The rules neverd_eh_invoke follows for a landing pad of \p Personality in
+/// C built for \p Target in \p Format, as neverd_eh_pad.personality states
+/// them: NEVERD_EH_GXX_PERSONALITY_V0 (1), NEVERD_EH_GCC_PERSONALITY_V0 (2)
+/// or NEVERD_EH_RUST_PERSONALITY (3), or 0 where it enters none. On x64
+/// Windows MinGW-w64's routines reach those rules through SEH
+/// (`__gxx_personality_seh0`, `__gcc_personality_seh0`), as Rust's
+/// windows-gnu std does through rust_eh_personality.
+inline int cExceptionPersonalityProfile(ExceptionPersonality Personality,
+                                        Arch Target, BinaryFormat Format) {
+  if (!hasCExceptionSupport(Target, Format))
+    return 0;
+  const bool Windows = Format == BinaryFormat::COFF;
+  switch (Personality) {
+  case ExceptionPersonality::GxxPersonalityV0:
+    return Windows ? 0 : 1;
+  case ExceptionPersonality::GccPersonalityV0:
+    return Windows ? 0 : 2;
+  case ExceptionPersonality::GxxPersonalitySEH0:
+    return Windows ? 1 : 0;
+  case ExceptionPersonality::GccPersonalitySEH0:
+    return Windows ? 2 : 0;
+  case ExceptionPersonality::RustEhPersonality:
+    return 3;
+  default:
+    return 0;
+  }
+}
+
+/// Why the C views cannot enter the landing pads of a function whose
+/// personality is \p Personality, built for \p Target in \p Format, where
+/// that personality is one of the C++, C and Rust routines whose pads
+/// neverd_eh_invoke enters: the support library implements it for no such
+/// target or unwinder. Such a function keeps its readable form, marked
+/// analysis-only with this reason, as no pad of its C could run. Empty where
+/// the pads lower, and for any other personality.
+inline std::string cExceptionSupportGap(ExceptionPersonality Personality,
+                                        Arch Target, BinaryFormat Format) {
+  switch (Personality) {
+  case ExceptionPersonality::GxxPersonalityV0:
+  case ExceptionPersonality::GccPersonalityV0:
+  case ExceptionPersonality::GxxPersonalitySEH0:
+  case ExceptionPersonality::GccPersonalitySEH0:
+  case ExceptionPersonality::GxxPersonalitySJ0:
+  case ExceptionPersonality::GccPersonalitySJ0:
+  case ExceptionPersonality::RustEhPersonality:
+    break;
+  default:
+    return {};
+  }
+  if (cExceptionPersonalityProfile(Personality, Target, Format))
+    return {};
+  std::string Why = "C++ exception flow has no C form: the support library "
+                    "implements no neverd_eh_invoke for ";
+  if (Personality == ExceptionPersonality::GxxPersonalitySJ0 ||
+      Personality == ExceptionPersonality::GccPersonalitySJ0)
+    return Why + "setjmp/longjmp unwinding";
+  const char *Container = Format == BinaryFormat::ELF     ? "ELF"
+                          : Format == BinaryFormat::COFF  ? "PE"
+                          : Format == BinaryFormat::MachO ? "Mach-O"
+                                                          : "this format";
+  if (Personality == ExceptionPersonality::GxxPersonalitySEH0 ||
+      Personality == ExceptionPersonality::GccPersonalitySEH0)
+    return Why + "Windows SEH-based unwinding on " + getArchName(Target) + " " +
+           Container;
+  return Why + getArchName(Target) + " " + Container;
+}
+
+/// The support library's trampoline that implements neverd_eh_invoke for C
+/// built for \p Target in \p Format, where hasCExceptionSupport holds.
+inline const char *cExceptionTrampoline(Arch Target, BinaryFormat Format) {
+  if (Format == BinaryFormat::COFF)
+    return "neverd_eh_mingw_x86_64.S";
+  switch (Target) {
+  case Arch::AArch64:
+    return "neverd_eh_aarch64.S";
+  case Arch::X86:
+    return "neverd_eh_i386.S";
+  case Arch::ARM:
+    return "neverd_eh_arm.S";
+  default:
+    return "neverd_eh_x86_64.S";
+  }
+}
+
+/// The support routine C built for \p Target in \p Format calls in place of
+/// \p Callee, a call that resumes an unwind at a cleanup's end, or null for
+/// the call as it is. ARM's EHABI resumes from the frame the unwinder entered
+/// the landing pad in, by what it kept of it, with the registers of the frame
+/// that calls it; translated C runs a pad in its function's own frame, so
+/// there `_Unwind_Resume` and a C++ cleanup's `__cxa_end_cleanup` become
+/// neverd_eh_resume and neverd_eh_end_cleanup, which call them from a frame
+/// laid out as neverd_eh_invoke's (neverd_eh_arm.S). Elsewhere the unwinder
+/// finds the frames from the call itself.
+inline const char *cExceptionResumeRoutine(Arch Target, BinaryFormat Format,
+                                           llvm::StringRef Callee) {
+  if (Target != Arch::ARM || Format != BinaryFormat::ELF)
+    return nullptr;
+  if (Callee == "_Unwind_Resume")
+    return "neverd_eh_resume";
+  if (Callee == "__cxa_end_cleanup")
+    return "neverd_eh_end_cleanup";
+  return nullptr;
 }
 
 /// Whether the support library implements neverd_eh_msvc_invoke and
@@ -36,18 +154,22 @@ inline bool hasMsvcCExceptionSupport(Arch Target, BinaryFormat Format) {
          Format == BinaryFormat::COFF;
 }
 
-/// The support library's files that C calling into it, built for \p Target
-/// in \p Format, links with: the interface, the routines built against the
-/// program's C++ runtime, and the target's trampoline.
-inline std::set<std::string> cExceptionSupportFiles(Arch Target,
-                                                    BinaryFormat Format) {
-  if (hasMsvcCExceptionSupport(Target, Format))
-    return {"neverd_eh_msvc.h", "neverd_eh_msvc.c",
-            Target == Arch::AArch64 ? "neverd_eh_msvc_aarch64.S"
-                                    : "neverd_eh_msvc_x86_64.S"};
+/// The files of the support library's Itanium bridge that C calling
+/// neverd_eh_invoke, built for \p Target in \p Format, links with: the
+/// interface, the personality built against the program's C++ runtime, and
+/// the target's trampoline.
+inline std::set<std::string>
+itaniumCExceptionSupportFiles(Arch Target, BinaryFormat Format) {
   return {"neverd_eh.h", "neverd_eh_itanium.cpp",
-          Target == Arch::AArch64 ? "neverd_eh_aarch64.S"
-                                  : "neverd_eh_x86_64.S"};
+          cExceptionTrampoline(Target, Format)};
+}
+
+/// The files of the support library's Microsoft bridge that C calling
+/// neverd_eh_msvc_invoke, built for \p Target Windows, links with.
+inline std::set<std::string> msvcCExceptionSupportFiles(Arch Target) {
+  return {"neverd_eh_msvc.h", "neverd_eh_msvc.c",
+          Target == Arch::AArch64 ? "neverd_eh_msvc_aarch64.S"
+                                  : "neverd_eh_msvc_x86_64.S"};
 }
 
 /// The support library's files that C translated from Go functions calls
@@ -65,11 +187,18 @@ inline void noteGoExceptionSupport(const CEmitterOptions &Opts) {
       Opts.SupportFiles->insert(File);
 }
 
-/// Records in \p Opts that the unit calls into the support library.
-inline void noteCExceptionSupport(const CEmitterOptions &Opts) {
+/// Records in \p Opts that the unit calls neverd_eh_invoke.
+inline void noteItaniumCExceptionSupport(const CEmitterOptions &Opts) {
   if (Opts.SupportFiles)
     for (const std::string &File :
-         cExceptionSupportFiles(Opts.TheArch, Opts.Format))
+         itaniumCExceptionSupportFiles(Opts.TheArch, Opts.Format))
+      Opts.SupportFiles->insert(File);
+}
+
+/// Records in \p Opts that the unit calls the Microsoft bridge's routines.
+inline void noteMsvcCExceptionSupport(const CEmitterOptions &Opts) {
+  if (Opts.SupportFiles)
+    for (const std::string &File : msvcCExceptionSupportFiles(Opts.TheArch))
       Opts.SupportFiles->insert(File);
 }
 

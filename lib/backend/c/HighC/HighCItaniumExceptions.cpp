@@ -106,7 +106,8 @@ ExprPtr replacing(const HighExpr &E, const HighExpr *Call, ExprPtr Copy) {
 }
 
 /// The C support interface, as resources/c-support/neverd_eh.h declares it,
-/// under that header's guard.
+/// under that header's guard, which the writer closes after the routines only
+/// some targets call.
 constexpr const char *SupportInterface = R"c(#ifndef NEVERD_EH_H
 #define NEVERD_EH_H
 #include <stdint.h>
@@ -124,7 +125,14 @@ typedef struct neverd_eh_pad {
 uint32_t neverd_eh_invoke(void (*thunk)(void *), void *context,
                           const neverd_eh_pad *pad, void **exception,
                           intptr_t *selector);
-#endif
+)c";
+
+/// The routines a pad resumes an unwind through where the unwinder resumes
+/// from the frame it entered the pad in (cExceptionResumeRoutine), as the
+/// interface declares them for ARM's EHABI.
+constexpr const char *SupportResumeRoutines =
+    R"c(void neverd_eh_resume(void *exception) __attribute__((noreturn));
+void neverd_eh_end_cleanup(void) __attribute__((noreturn));
 )c";
 
 } // namespace
@@ -142,15 +150,21 @@ const HighExpr *HighCWriter::itaniumStatementCall(const HighStmt &S) const {
 
 bool HighCWriter::lowersItaniumExceptions(const HighFunc &Func) const {
   return !Opts.StructuredExceptionSyntax && EmitFunctionWrapper &&
-         hasCExceptionSupport(Opts.TheArch, Opts.Format) &&
          Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
          Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
-         (Func.ExceptionMetadata->Personality ==
-              ExceptionPersonality::GxxPersonalityV0 ||
-          Func.ExceptionMetadata->Personality ==
-              ExceptionPersonality::GccPersonalityV0 ||
-          Func.ExceptionMetadata->Personality ==
-              ExceptionPersonality::RustEhPersonality);
+         cExceptionPersonalityProfile(Func.ExceptionMetadata->Personality,
+                                      Opts.TheArch, Opts.Format) != 0;
+}
+
+std::string HighCWriter::itaniumSupportGap(const HighFunc &Func) const {
+  if (Opts.StructuredExceptionSyntax || !EmitFunctionWrapper ||
+      !Func.ExceptionMetadata || !Func.ExceptionMetadata->Itanium ||
+      llvm::none_of(
+          Func.ExceptionMetadata->Itanium->CallSites,
+          [](const ItaniumCallSite &Site) { return Site.LandingPadVA != 0; }))
+    return {};
+  return cExceptionSupportGap(Func.ExceptionMetadata->Personality, Opts.TheArch,
+                              Opts.Format);
 }
 
 void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
@@ -161,10 +175,14 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
   ItaniumCallOutsideBridge.reset();
   ItaniumException.reset();
   ItaniumSelector.reset();
+  ItaniumResumesThroughSupport = false;
   // A function with Microsoft tables states its calls by state.
   collectMsvcInvokes(Func);
   if (!lowersItaniumExceptions(Func))
     return;
+  ItaniumResumesThroughSupport =
+      cExceptionResumeRoutine(Opts.TheArch, Opts.Format, "_Unwind_Resume") !=
+      nullptr;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   const ItaniumEHInfo &Itanium = *EH.Itanium;
   if (Itanium.ParseStatus != ExceptionParseStatus::Complete)
@@ -197,13 +215,14 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
              " is not code of the function");
     Pad.Cleanup = !Site.FirstActionOffset;
     // __gcc_personality_v0 enters every pad as a cleanup and reads no action.
-    const bool CleanupOnly =
-        EH.Personality == ExceptionPersonality::GccPersonalityV0;
+    const int Profile =
+        cExceptionPersonalityProfile(EH.Personality, Opts.TheArch, Opts.Format);
+    const bool CleanupOnly = Profile == GccPersonalityV0;
     if (CleanupOnly)
       Pad.Cleanup = true;
     // rust_eh_personality reads the first action alone: a catch takes every
     // exception, and either way the pad receives selector 0.
-    const bool Rust = EH.Personality == ExceptionPersonality::RustEhPersonality;
+    const bool Rust = Profile == RustPersonality;
     if (Rust && Site.FirstActionOffset) {
       auto First = Actions.find(*Site.FirstActionOffset);
       if (First == Actions.end())
@@ -372,6 +391,9 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
 
 void HighCWriter::writeItaniumPads(const HighFunc &Func) {
   OS << SupportInterface;
+  if (cExceptionResumeRoutine(Opts.TheArch, Opts.Format, "_Unwind_Resume"))
+    OS << SupportResumeRoutines;
+  OS << "#endif\n";
   // Each catch type's descriptor, by an identifier of its own.
   std::map<std::string, std::string> TypeIdentifiers;
   for (const ItaniumPad &Pad : ItaniumPads)
@@ -399,13 +421,8 @@ void HighCWriter::writeItaniumPads(const HighFunc &Func) {
       OS << "};\n";
     }
     OS << "static const neverd_eh_pad " << Pad.Name << " = {"
-       << (Func.ExceptionMetadata->Personality ==
-                   ExceptionPersonality::GccPersonalityV0
-               ? GccPersonalityV0
-           : Func.ExceptionMetadata->Personality ==
-                   ExceptionPersonality::RustEhPersonality
-               ? RustPersonality
-               : GxxPersonalityV0)
+       << cExceptionPersonalityProfile(Func.ExceptionMetadata->Personality,
+                                       Opts.TheArch, Opts.Format)
        << ", "
        << (Pad.Clauses.empty() ? std::string("0") : Pad.Name + "_clauses")
        << ", " << Pad.Clauses.size() << ", " << (Pad.Cleanup ? 1 : 0) << "};\n";

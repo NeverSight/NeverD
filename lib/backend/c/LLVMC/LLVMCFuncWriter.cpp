@@ -10900,7 +10900,7 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
     else if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
       OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
             "C; "
-         << llvmc::ItaniumUnloweredReason << ". */\n";
+         << llvmc::itaniumUnloweredReason(Fn) << ". */\n";
     else if (Fn.hasFnAttribute(GoSourceRefusalAttribute))
       OS << "/* neverd.analysis-only: recovered Go defer, panic and recover as "
             "readable C; "

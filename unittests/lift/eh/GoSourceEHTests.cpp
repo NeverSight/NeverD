@@ -1013,4 +1013,89 @@ TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
       }
 }
 
+TEST(GoSourceEH, StackABITargetsSayWhyTheirFlowStaysReadable) {
+  // Go keeps its stack-based ABI on i386 and 32-bit ARM, for which the
+  // support library states no runtime: each function that defers, panics or
+  // recovers keeps its readable form in both views, marked analysis-only
+  // with the reason, where it would otherwise call the runtime's entries as
+  // C that runs no such flow.
+  std::string Go, Why;
+  if (!runsHere(Go, Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  ASSERT_TRUE(writeFile(Dir.file("main.go"), DeferFixture));
+  std::string Output, Release;
+  ASSERT_EQ(run(Go, {"version"}, Dir, Release), 0) << Release;
+  std::smatch Version;
+  ASSERT_TRUE(std::regex_search(Release, Version, std::regex(R"(go1\.(\d+))")))
+      << Release;
+  const int Minor = std::stoi(Version[1].str());
+  if (Minor < 20)
+    GTEST_SKIP() << Release << " has no go build -C";
+  ASSERT_TRUE(writeFile(Dir.file("go.mod"),
+                        "module fixture\n\ngo 1." +
+                            std::to_string(std::min(Minor, 22)) + "\n"));
+  const std::string Expected =
+      "neverd.analysis-only: recovered Go defer, panic and recover as "
+      "readable C; Go defer, panic and recover have no C form: the support "
+      "library states them for Go's register-based internal ABI on x86-64 "
+      "and arm64 only, not for the stack-based ABI this image's Go code uses";
+  for (const char *Arch : {"386", "arm"}) {
+    SCOPED_TRACE(Arch);
+    std::vector<std::string> Variables;
+    for (const char *Name :
+         {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SystemRoot", "USERPROFILE",
+          "LOCALAPPDATA", "APPDATA", "PATHEXT", "ComSpec"})
+      if (const char *Value = std::getenv(Name))
+        Variables.push_back(std::string(Name) + "=" + Value);
+    Variables.push_back("GOCACHE=" + Dir.file("gocache"));
+    Variables.push_back("GOPATH=" + Dir.file("gopath"));
+    Variables.push_back("GOFLAGS=-mod=mod");
+    Variables.push_back("GOTOOLCHAIN=local");
+    Variables.push_back("CGO_ENABLED=0");
+    Variables.push_back("GOOS=linux");
+    Variables.push_back(std::string("GOARCH=") + Arch);
+    Variables.push_back("GOARM=7");
+    std::vector<llvm::StringRef> Environment(Variables.begin(),
+                                             Variables.end());
+    const std::string Original = Dir.file(std::string("original-") + Arch);
+    ASSERT_EQ(run(Go,
+                  {"build", "-C", Dir.Path.str().str(), "-trimpath", "-o",
+                   Original, "."},
+                  Dir, Output, Environment),
+              0)
+        << Output;
+    unsigned Stated = 0;
+    for (const char *Function :
+         {"main.recoverInPlace", "main.catchDeep", "main.panicDuringDefer"})
+      for (const View Into : {View::HighC, View::LLVMC}) {
+        SCOPED_TRACE(Function);
+        SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+        const std::string C = Dir.file("unit.c");
+        (void)llvm::sys::fs::remove(C);
+        std::vector<std::string> Arguments = {"decompile", "--func", Function};
+        if (Into == View::LLVMC)
+          Arguments.push_back("--llvm");
+        Arguments.insert(Arguments.end(), {"--language=c", "-o", C, Original});
+        // Code the lifter cannot take fails the request outright, as the
+        // 32-bit ARM deferreturn path Go reaches only by a recovery does:
+        // no C of it calls the runtime's entries either.
+        if (run(NEVERD_BINARY, Arguments, Dir, Output) != 0) {
+          EXPECT_NE(Output.find("decompile failed"), std::string::npos)
+              << Output;
+          continue;
+        }
+        auto Text = llvm::MemoryBuffer::getFile(C);
+        ASSERT_TRUE(static_cast<bool>(Text));
+        const std::string Source = (*Text)->getBuffer().str();
+        EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
+        EXPECT_EQ(Source.find("neverd_go_"), std::string::npos) << Source;
+        ++Stated;
+      }
+    // Each target states the reason for some function.
+    EXPECT_GT(Stated, 0u);
+  }
+}
+
 } // namespace

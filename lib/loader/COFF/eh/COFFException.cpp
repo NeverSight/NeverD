@@ -356,6 +356,10 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
         break;
       case ExceptionPersonality::GxxPersonalitySEH0:
       case ExceptionPersonality::GccPersonalitySEH0:
+      // Rust's windows-gnu std names rust_eh_personality itself as the
+      // language handler, which hands GCC's SEH bridge the same record
+      // (std's gcc.rs, _GCC_specific_handler).
+      case ExceptionPersonality::RustEhPersonality:
         parseMinGWLSDA(F, Img);
         break;
       case ExceptionPersonality::DelphiExceptionHandler: {

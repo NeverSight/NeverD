@@ -24152,14 +24152,42 @@ The Rust tests build the crate for the Rust target
 `NEVERD_TEST_EH_RUST_TARGET` names (`aarch64-unknown-linux-gnu`, with a rustc
 whose sysroot holds its std) and skip without it; the GCC and x86-64 graph
 tests skip there.
+`NEVERD_TEST_EH_TARGET_FLAGS` adds driver flags to every build of a lane
+(Clang's C and C++ and the Rust link) and the test strips a Windows target's
+carriage returns before it compares output. The i386 lane is
+`NEVERD_TEST_EH_TARGET=i686-linux-gnu` with the 32-bit libstdc++ headers and
+library in the flags, run natively; its GCC fixtures build with `g++ -m32` and
+the same flags. The 32-bit ARM lane is `arm-linux-gnueabihf` with
+`--sysroot` naming an armhf sysroot and `qemu-arm -L <sysroot>` as the runner.
+The MinGW lane is `x86_64-w64-mingw32` with MinGW-w64 GCC's libstdc++ headers,
+`-L` to its library, `-static` and `-Wl,-lpthread`, and Wine as the runner
+with `WINEPATH` naming the MinGW runtime DLL directories. The Rust targets are
+`i686-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` and
+`x86_64-pc-windows-gnu`. Each lane runs the same fixtures, with the
+trampoline its target needs (`neverd_eh_i386.S`, `neverd_eh_arm.S`,
+`neverd_eh_mingw_x86_64.S`). The table below gives what each lane matched.
+`PadsOfATargetWithNoTrampolineSayWhyTheyStayReadable` lowers LLVM IR with a
+`__gxx_personality_v0` pad for i386 Mach-O, for which the support library has
+no trampoline, and requires the function to stay readable with the reason
+`cExceptionSupportGap` gives; `__gxx_personality_seh0` lowers on Windows x64
+and states the SEH reason on ELF.
+`ARMPadsResumeThroughTheSupportLibrary` requires a 32-bit ARM cleanup's
+`_Unwind_Resume` and `__cxa_end_cleanup` to resume through `neverd_eh_resume`
+and `neverd_eh_end_cleanup`, whose unwind entry is the trampoline's: EHABI's
+`_Unwind_Resume` resumes from the frame that entered the pad.
+`ItaniumHandlerBodies.ATargetWithNoTrampolineKeepsThePadReadable` requires the
+same of HighC: i386 and ARM ELF lower with their own files, ARM resuming
+through the support library, i386 Mach-O and SEH-based C++ on ELF stay
+readable with their reasons, and MinGW's lowers with its files.
 CI runs them with the pinned official toolchain, whose std carries line-table
 debug information only, where the distribution's rustc inlined what the
 official one calls; the test
 `HighCIntegerConversion.ATypelessResultItsCallsReadInThePairIsThePair` pins
 the declaration that broke.
 `NeverDCSupportTests` (`sdk/CSupportTests.cpp`) requires
-`neverd_c_support_file` to return each file a unit can name, for x86-64 and
-AArch64 and for Go, byte for byte as `resources/c-support` holds it, and
+`neverd_c_support_file` to return each file a unit can name, for x86-64,
+AArch64, i386, 32-bit ARM and MinGW x64 and for Go, byte for byte as
+`resources/c-support` holds it, and
 nothing for any other name; `TheNoteReadsBackTheFilesItWasPrintedWith`
 requires `supportNoteFiles` (`neverd/sdk/SupportNote.h`) to read back from
 the note the SDK prints the files it was printed with, which the CLI's
@@ -24233,6 +24261,13 @@ whose runtime.gorecover takes its caller's argument pointer and whose
 compiler wrappers move a running panic's on entry, and Go 1.21.13 builds,
 whose open-coded deferred calls keep their closures in slots apart, as do Go
 1.18.10 builds, behind a go command that builds in the module's directory.
+`GoSourceEH.StackABITargetsSayWhyTheirFlowStaysReadable` builds the fixture
+for 386 and for arm (`GOARM=7`), whose Go code keeps Go's stack-based internal
+ABI, and translates three functions that defer, panic and recover in both
+views. Each must stay readable with the reason `goSourceFlow` gives, or its
+decompilation must fail; none may print its runtime calls as plain calls. Some
+arm functions do not decode yet: the code after a `RET` that only reaches
+`runtime.deferreturn` stops the decoder.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
@@ -30200,6 +30235,10 @@ both views at both optimization levels produced the original sequence
 | Android arm64 ELF | C++, Go and Rust | Android 13 Bionic, QEMU 10.2.1 user mode | Local replay | All 42 comparisons matched using the 22 programs from [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). Hardware execution remains open. |
 | iOS arm64 Simulator | C++, Go and Rust | Xcode 16.4, SDK 18.5, Go 1.26.5, rustc 1.93.1 | Simulator replay | All 42 comparisons matched in [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). |
 | iOS arm64 device | C++, Go and Rust | Xcode 16.4, SDK 18.5 | Cross-link | [Run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658) linked all 22 programs and checked their platform. Device execution remains open. |
+| Linux i386 ELF | C++, Itanium, libstdc++, and Rust | Clang 23, GCC 15.2 `-m32`, rustc 1.93.1 `i686-unknown-linux-gnu` | `NeverDItaniumSourceEHTests`, i386 lane | Local run on 2026-12-14. HighC matched all 10 Clang-built C++ fixtures. LLVM C matched nine of them built at `-O2` and none built at `-O0`, where Clang spills its GOT address to the frame and LLVM C then reads data at the original addresses. In the rethrow fixture LLVM C also passes the type_info and destructor that the GOT computes as raw addresses. HighC fails on every GCC-built fixture: a linked image does not authenticate the PC that `__x86.get_pc_thunk` loads, so the data it addresses prints as raw addresses, as in code without exceptions. The C cleanup fixture and two of the four Rust fixtures matched. In the Rust unwind fixture LLVM C calls a vtable's `type_id`, which returns its `TypeId` through memory and pops the pointer, as a plain function, and HighC refuses `outer` because one of its landing pads prints no label. Under `panic=abort` LLVM C traps before the panic hook. |
+| Linux armv7 ELF | C++, Itanium, libstdc++, and Rust | Clang 23, rustc 1.93.1 `armv7-unknown-linux-gnueabihf`, QEMU 10.2.1 user mode | `NeverDItaniumSourceEHTests`, ARM lane | Local run on 2026-12-14. Seven of the 10 C++ fixtures and the C cleanup fixture matched in both views. The other three fail on code that dev printed the same way before this lane existed. In LLVM C a `printf` passes an extra argument that is unknown and traps. A call in a HighC landing pad loses its `this` argument. The type_info and destructor a throw passes, which PC-relative literals compute, print as raw sums in both views. All four Rust fixtures fail: `catch_unwind::cleanup` reserves its frame with `push {r2, r3, ...}`, so its callers pass r2 and r3, which are unknown in the landing pad. |
+| Windows x64 PE, MinGW | C++, Itanium over SEH, libstdc++, and Rust | Clang 23 `x86_64-w64-mingw32`, MinGW-w64 GCC 13 runtime, rustc 1.93.1 `x86_64-pc-windows-gnu`, Wine 10.0 | `NeverDItaniumSourceEHTests`, MinGW lane | Local run on 2026-12-14. All 10 C++ fixtures and the C cleanup fixture matched in both views at both levels. All four Rust fixtures fail. One translated function cannot show that the untranslated `catch_unwind::cleanup` returns its `Box<dyn Any>` in RAX:RDX, because Win64 recovers such pairs only from callee bodies it lifts. The vtable half is therefore unknown. |
+| Linux i386 and armv7 ELF | Go, stack-based internal ABI | Go 1.26.5 `GOARCH=386`, `GOARCH=arm GOARM=7` | `NeverDGoSourceEHTests` | Functions that defer, panic or recover stay readable with the reason `goSourceFlow` gives, or fail to decompile. None prints its runtime calls as plain calls. |
 
 On Windows arm64, select `exception_demo` from the MSVC scalar program
 and `inner` and `outer` from the Rust unwind program built in run

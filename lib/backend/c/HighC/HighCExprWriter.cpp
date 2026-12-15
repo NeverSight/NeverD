@@ -2434,6 +2434,22 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
     ItaniumCallOutsideBridge = E.CallSiteAddr;
+  // A pad's resumption of the unwind, where the unwinder resumes from the
+  // frame it entered the pad in (ARM's EHABI), goes through the support
+  // library, which makes it from a frame laid out as neverd_eh_invoke's.
+  if (ItaniumResumesThroughSupport && !E.IsIndirectCall &&
+      E.IntrinsicId == Intrinsic::None)
+    if (const char *Routine = cExceptionResumeRoutine(Opts.TheArch, Opts.Format,
+                                                      callIdentifier(E))) {
+      if (llvm::StringRef(Routine) == "neverd_eh_end_cleanup")
+        return std::string(Routine) + "()";
+      if (E.Operands.size() != 1 || !E.Operands.front())
+        throw std::invalid_argument(
+            "C++ exception flow has no C form: a resumption at 0x" +
+            llvm::utohexstr(E.CallAddr) + " passes no exception");
+      return std::string(Routine) + "((void *)(uintptr_t)(" +
+             exprStr(*E.Operands.front()) + "))";
+    }
   if (E.Win64WordPairCall && !calledDefinition(E)) {
     if (Opts.TheArch == Arch::AArch64 && Opts.Format == BinaryFormat::COFF &&
         E.Operands.size() == 1 && E.Operands.front())

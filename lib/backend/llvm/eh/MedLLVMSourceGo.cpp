@@ -123,10 +123,11 @@ llvm::Constant *MedLLVMEmitter::sourceGoFuncValue(va_t Address) {
 bool MedLLVMEmitter::emitSourceGo(
     const MedFunc &Func, llvm::Function &LLVMFunc,
     const std::map<int, llvm::BasicBlock *> &BlockMap) {
-  if (!AnalysisRecoveryForSource ||
-      (TargetArch != Arch::X64 && TargetArch != Arch::AArch64) || !Img || !Mod)
+  if (!AnalysisRecoveryForSource || !Img || !Mod)
     return false;
-  // What the function's MedIR and record say, as HighC reads them too.
+  // What the function's MedIR and record say, as HighC reads them too: on a
+  // target or ABI the support library does not state the runtime for, a
+  // refusal.
   const std::optional<GoSourceFlow> Flow = goSourceFlow(Func, *Img);
   if (!Flow)
     return false;
@@ -134,6 +135,8 @@ bool MedLLVMEmitter::emitSourceGo(
     LLVMFunc.addFnAttr(GoSourceRefusalAttribute, Flow->Refusal);
     return false;
   }
+  if (TargetArch != Arch::X64 && TargetArch != Arch::AArch64)
+    return false;
   auto Refuse = [&](const std::string &Why) {
     LLVMFunc.addFnAttr(GoSourceRefusalAttribute,
                        "Go defer, panic and recover have no C form: " + Why);

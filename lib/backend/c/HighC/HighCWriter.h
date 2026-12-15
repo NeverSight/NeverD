@@ -453,6 +453,10 @@ public:
   /// __gxx_personality_v0 states their entry: each call that may unwind
   /// into one calls through neverd_eh_invoke (HighCItaniumExceptions.cpp).
   bool lowersItaniumExceptions(const HighFunc &Func) const;
+  /// Why the explicit C of a function with C++, C or Rust landing pads
+  /// cannot enter them (cExceptionSupportGap): its readable form is then
+  /// analysis-only. Empty where they lower or it has none.
+  std::string itaniumSupportGap(const HighFunc &Func) const;
   /// The C view of a function whose Microsoft C++ tables (FH3 or FH4) state
   /// its try blocks and unwind actions by state: each call in a state calls
   /// through neverd_eh_msvc_invoke (COFF/HighCMsvcExceptions.cpp). The calls
@@ -628,6 +632,9 @@ public:
   std::set<va_t> ItaniumCallSites;
   std::optional<va_t> ItaniumCallOutsideBridge;
   bool RenderingItaniumThunk = false;
+  /// Whether the function's pads resume an unwind through the support
+  /// library (cExceptionResumeRoutine), as on ARM's EHABI.
+  bool ItaniumResumesThroughSupport = false;
   /// The variables the pads read the exception and the selector from.
   std::optional<MedVar> ItaniumException, ItaniumSelector;
   /// What a thunk's call reads in place of its operands, by variable id.

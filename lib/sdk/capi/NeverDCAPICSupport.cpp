@@ -31,6 +31,15 @@ constexpr unsigned char X86_64Data[] = {
 constexpr unsigned char AArch64Data[] = {
 #include "neverd_eh_aarch64.S.inc"
 };
+constexpr unsigned char I386Data[] = {
+#include "neverd_eh_i386.S.inc"
+};
+constexpr unsigned char ArmData[] = {
+#include "neverd_eh_arm.S.inc"
+};
+constexpr unsigned char MinGWData[] = {
+#include "neverd_eh_mingw_x86_64.S.inc"
+};
 constexpr unsigned char MsvcInterfaceData[] = {
 #include "neverd_eh_msvc.h.inc"
 };
@@ -75,6 +84,9 @@ const char *neverd_c_support_file(const char *Name) {
       {"neverd_eh_itanium.cpp", bytes(PersonalityData)},
       {"neverd_eh_x86_64.S", bytes(X86_64Data)},
       {"neverd_eh_aarch64.S", bytes(AArch64Data)},
+      {"neverd_eh_i386.S", bytes(I386Data)},
+      {"neverd_eh_arm.S", bytes(ArmData)},
+      {"neverd_eh_mingw_x86_64.S", bytes(MinGWData)},
       {"neverd_eh_msvc.h", bytes(MsvcInterfaceData)},
       {"neverd_eh_msvc.c", bytes(MsvcFrameData)},
       {"neverd_eh_msvc_aarch64.S", bytes(MsvcAArch64Data)},

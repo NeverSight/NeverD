@@ -23,7 +23,9 @@ extern "C" {
 /// The text of the support library's file \p Name, one a `neverd.support`
 /// note names: `neverd_eh.h`, the interface; `neverd_eh_itanium.cpp`, the
 /// personality, built against the program's C++ runtime; the trampolines
-/// `neverd_eh_x86_64.S` and `neverd_eh_aarch64.S`; for Microsoft C++ tables
+/// `neverd_eh_x86_64.S`, `neverd_eh_aarch64.S`, `neverd_eh_i386.S`,
+/// `neverd_eh_arm.S` and, for MinGW-w64 on x64 Windows,
+/// `neverd_eh_mingw_x86_64.S`; for Microsoft C++ tables
 /// on Windows, `neverd_eh_msvc.h`, `neverd_eh_msvc.c` and the target's
 /// `neverd_eh_msvc_x86_64.S` or `neverd_eh_msvc_aarch64.S`. Go uses
 /// `neverd_go.h` and `neverd_go.c`; and for AArch64 result storage in X8,
