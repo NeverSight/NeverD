@@ -1,4 +1,4 @@
-//===- HarnessWindowFrame.cpp - Application-painted Quick window ------------===//
+//===- HarnessWindowFrame.cpp - Application-painted Quick window ----------===//
 //
 // NeverD Decompiler
 //
@@ -10,6 +10,7 @@
 
 #include "HarnessWindowFrame.h"
 
+#include "../../neverd-harness/Config.h"
 #include "../../neverd-qt/Config.h"
 #include "../../neverd-qt/app/WindowFramePlatform.h"
 
@@ -76,9 +77,6 @@ int HarnessWindowFrame::titleHeight() const { return metrics::kTitleBarHeight; }
 int HarnessWindowFrame::buttonWidth() const {
   return metrics::kTitleBarButtonWidth;
 }
-int HarnessWindowFrame::dragDistance() const {
-  return QGuiApplication::styleHints()->startDragDistance();
-}
 bool HarnessWindowFrame::maximized() const {
   return Window && Window->windowStates().testFlag(Qt::WindowMaximized);
 }
@@ -109,19 +107,58 @@ void HarnessWindowFrame::updateState() {
 void HarnessWindowFrame::minimize() { Window->showMinimized(); }
 
 void HarnessWindowFrame::toggleMaximized() {
+  cancelTitleDrag();
   if (maximized())
     Window->showNormal();
   else
     Window->showMaximized();
 }
 
-void HarnessWindowFrame::startMove() {
-  if (!Window->startSystemMove()) {
-    GestureOrigin = QCursor::pos();
-    GestureGeometry = Window->geometry();
+void HarnessWindowFrame::pressTitle(QPointF anchor) {
+  showEdges({});
+  MoveAnchor = anchor;
+  Moving = false;
+}
+
+void HarnessWindowFrame::cancelTitleDrag() {
+  MoveAnchor.reset();
+  Moving = false;
+}
+
+void HarnessWindowFrame::moveTitle(QPointF pointer, bool released) {
+  if (!Moving) {
+    const QPointF delta = pointer - Window->mapToGlobal(*MoveAnchor);
+#ifdef Q_OS_WIN
+    Q_UNUSED(released);
+    // Keep small caption adjustments responsive and stay out of the Windows
+    // system move loop, where shaking can minimize other windows.
+    if (std::max(qAbs(delta.x()), qAbs(delta.y())) < kTitleDragThresholdPx)
+      return;
+#else
+    if (released || delta.manhattanLength() <
+                        QGuiApplication::styleHints()->startDragDistance())
+      return;
+    if (Window->startSystemMove()) {
+      cancelTitleDrag();
+      return;
+    }
+#endif
+    if (maximized()) {
+      const auto fraction = MoveAnchor->x() / Window->width();
+      platform::restoreForResize(*Window);
+      Window->showNormal();
+      updateState();
+      if (!MoveAnchor)
+        return;
+      const auto margin = shadowMargin();
+      MoveAnchor->setX(margin + fraction * (Window->width() - 2 * margin));
+      MoveAnchor->ry() += margin;
+    }
     Moving = true;
-    Window->setMouseGrabEnabled(true);
   }
+  const auto position = (pointer - *MoveAnchor).toPoint();
+  if (Window->position() != position)
+    Window->setPosition(position);
 }
 
 Qt::Edges HarnessWindowFrame::edgesAt(QPoint point) const {
@@ -191,9 +228,9 @@ void HarnessWindowFrame::prepareResize() {
 }
 
 void HarnessWindowFrame::finishManualGesture() {
-  if (!Moving && !Resizing)
+  cancelTitleDrag();
+  if (!Resizing)
     return;
-  Moving = false;
   Resizing = {};
   if (Window)
     Window->setMouseGrabEnabled(false);
@@ -204,7 +241,8 @@ bool HarnessWindowFrame::eventFilter(QObject *object, QEvent *event) {
     return false;
   if (event->type() == QEvent::Show)
     updateState();
-  if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse) {
+  if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse ||
+      event->type() == QEvent::WindowDeactivate) {
     finishManualGesture();
     showEdges({});
   }
@@ -215,28 +253,35 @@ bool HarnessWindowFrame::eventFilter(QObject *object, QEvent *event) {
       event->type() != QEvent::MouseButtonRelease)
     return false;
   auto *mouse = static_cast<QMouseEvent *>(event);
-  if (Moving || Resizing) {
+  if (MoveAnchor) {
+    const bool released = event->type() == QEvent::MouseButtonRelease &&
+                          mouse->button() == Qt::LeftButton;
+    if (released || (event->type() == QEvent::MouseMove &&
+                     mouse->buttons() & Qt::LeftButton))
+      moveTitle(mouse->globalPosition(), released);
+    // Let the MouseArea see the release so its next click starts cleanly.
+    if (!(mouse->buttons() & Qt::LeftButton))
+      cancelTitleDrag();
+    return event->type() == QEvent::MouseMove && Moving;
+  }
+  if (Resizing) {
     const QPoint delta = mouse->globalPosition().toPoint() - GestureOrigin;
     QRect next = GestureGeometry;
-    if (Moving) {
-      next.translate(delta);
-    } else {
-      if (Resizing & (Qt::LeftEdge | Qt::RightEdge)) {
-        next.setWidth(
-            std::clamp(GestureGeometry.width() +
-                           (Resizing & Qt::LeftEdge ? -delta.x() : delta.x()),
-                       Window->minimumWidth(), Window->maximumWidth()));
-        if (Resizing & Qt::LeftEdge)
-          next.moveRight(GestureGeometry.right());
-      }
-      if (Resizing & (Qt::TopEdge | Qt::BottomEdge)) {
-        next.setHeight(
-            std::clamp(GestureGeometry.height() +
-                           (Resizing & Qt::TopEdge ? -delta.y() : delta.y()),
-                       Window->minimumHeight(), Window->maximumHeight()));
-        if (Resizing & Qt::TopEdge)
-          next.moveBottom(GestureGeometry.bottom());
-      }
+    if (Resizing & (Qt::LeftEdge | Qt::RightEdge)) {
+      next.setWidth(
+          std::clamp(GestureGeometry.width() +
+                         (Resizing & Qt::LeftEdge ? -delta.x() : delta.x()),
+                     Window->minimumWidth(), Window->maximumWidth()));
+      if (Resizing & Qt::LeftEdge)
+        next.moveRight(GestureGeometry.right());
+    }
+    if (Resizing & (Qt::TopEdge | Qt::BottomEdge)) {
+      next.setHeight(
+          std::clamp(GestureGeometry.height() +
+                         (Resizing & Qt::TopEdge ? -delta.y() : delta.y()),
+                     Window->minimumHeight(), Window->maximumHeight()));
+      if (Resizing & Qt::TopEdge)
+        next.moveBottom(GestureGeometry.bottom());
     }
     Window->setGeometry(next);
     if (event->type() == QEvent::MouseButtonRelease)

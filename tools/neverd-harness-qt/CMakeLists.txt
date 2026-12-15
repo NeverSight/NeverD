@@ -155,7 +155,7 @@ if(BUILD_TESTING)
     target_compile_features(NeverDHarnessFrameTests PRIVATE cxx_std_20)
     target_include_directories(NeverDHarnessFrameTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
-    target_link_libraries(NeverDHarnessFrameTests PRIVATE Qt6::Gui Qt6::Test dwmapi)
+    target_link_libraries(NeverDHarnessFrameTests PRIVATE Qt6::Quick Qt6::Test dwmapi)
     if(MSVC)
       target_compile_options(NeverDHarnessFrameTests PRIVATE /utf-8)
     endif()
