@@ -613,6 +613,46 @@ TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
   }
 }
 
+TEST(FastDecompile, IndexesDenseExtensionsWithoutHidingEarlierDistantStarts) {
+  constexpr va_t Entry = 0x401000;
+  constexpr size_t Span = fast::limits::kWalkBitmapBytes;
+  std::vector<uint8_t> Code(Span + 130, 0x90);
+  Code.front() = Code.back() = 0xc3;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const va_t Entries[] = {Entry};
+  fast::FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  fast::ExploredFunction Function;
+  size_t Budget = 0;
+  Explorer.setReadBudget(&Budget, nullptr);
+  for (bool DistantFirst : {true, false}) {
+    Budget = Code.size();
+    Explorer.explore(Entry, Function);
+    // The same start can be reached first by a distant branch or by
+    // continuing a dense walk. Neither path should charge it twice.
+    const va_t DistantInsnStart = Entry + Span + 128;
+    if (DistantFirst)
+      Explorer.extend(Function, {DistantInsnStart});
+    Explorer.extend(Function, {Entry + 2});
+    Explorer.extend(Function, {Entry + 1});
+    Explorer.extend(Function, {DistantInsnStart, Entry + Span});
+    ASSERT_TRUE(Function.Refusal.empty()) << Function.Refusal;
+    ASSERT_EQ(Function.Instructions.size(), Code.size());
+    EXPECT_EQ(Budget, 0u);
+    EXPECT_EQ(Function.indexOf(DistantInsnStart), Span + 128);
+    EXPECT_EQ(Function.Starts.empty(), DistantFirst);
+  }
+}
+
 TEST(FastDecompile, ReadsAFunctionWhoseLastJumpHoldsAnotherEntry) {
   // ends: mov ecx, 0x4000; rex.W jmp [rip+X] through the slot of puts, as
   // MSVC ends a function with a tail jump through the import table; the

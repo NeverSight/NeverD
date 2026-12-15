@@ -724,7 +724,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                            ? " conflicts with the incoming path or code mapping"
                            : " is not known"));
       const uint64_t Offset = Cur - Entry;
-      if (!ModeByAddress && Cur >= Entry && Offset < limits::kWalkBitmapBytes) {
+      // Extend a dense walk one word at a time. Once any distant start
+      // is in the address map, keep the boundary fixed so the bitmap
+      // cannot hide that start on a later visit.
+      if (!ModeByAddress && Cur >= Entry &&
+          (Offset < limits::kWalkBitmapBytes ||
+           Offset / 64 < SeenWords.size() ||
+           (Offset / 64 == SeenWords.size() && Seen.empty()))) {
         const size_t Word = Offset / 64;
         const uint64_t Bit = uint64_t{1} << (Offset % 64);
         if (Word >= SeenWords.size())
