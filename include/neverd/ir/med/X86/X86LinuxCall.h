@@ -26,6 +26,7 @@ struct MedBlock;
 struct MedOp;
 struct LowFunc;
 struct LowBlock;
+struct NdVar;
 
 /// Dispatch register of a verified direct call to an i386 kernel thunk.
 std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
@@ -61,10 +62,9 @@ struct X86LinuxCalls {
   llvm::DenseSet<va_t> Pairs;
   std::optional<va_t> XenTrampoline;
   llvm::DenseSet<va_t> TaskPrinters;
-  std::optional<X86LinuxCall> siteCall(const BinaryImage &Image,
-                                       const MedFunc &Caller,
-                                       const MedBlock &Block,
-                                       const MedOp &Call) const;
+  std::optional<X86LinuxCall>
+  siteCall(const MedFunc &Caller, const MedBlock &Block, const MedOp &Call,
+           std::optional<uint64_t> XenSelector) const;
   /// A forwarding wrapper and its mutable, typed dispatch slot must
   /// agree. Do not bind the routine stored there at link time.
   const FixedIntegerCallArguments *
@@ -73,19 +73,32 @@ struct X86LinuxCalls {
   struct Paravirt {
     va_t Slot;
     va_t Native;
-    enum class Contract { CalleeSaveVoid, Flags, VcpuPreempted, Void, VoidDI };
+    enum class Contract {
+      CalleeSaveVoid,
+      Flags,
+      PageWord,
+      PageStore,
+      VcpuPreempted,
+      SpinUnlock,
+      Void,
+      VoidDI
+    };
     Contract ABI;
 
     bool returnsVoid() const {
-      return ABI == Contract::CalleeSaveVoid || ABI == Contract::Void ||
-             ABI == Contract::VoidDI;
+      return ABI == Contract::CalleeSaveVoid || ABI == Contract::SpinUnlock ||
+             ABI == Contract::Void || ABI == Contract::VoidDI ||
+             ABI == Contract::PageStore;
     }
+
+    llvm::ArrayRef<uint64_t> argumentRegisters() const;
 
     // PVOP_VCALL uses the ordinary caller-saved set. A native initializer
     // that happens to preserve more registers is not a slot-wide guarantee.
     bool calleeSave() const {
       return ABI == Contract::CalleeSaveVoid || ABI == Contract::Flags ||
-             ABI == Contract::VcpuPreempted;
+             ABI == Contract::PageWord || ABI == Contract::VcpuPreempted ||
+             ABI == Contract::SpinUnlock;
     }
   };
   llvm::DenseMap<va_t, Paravirt> ParavirtSites;
@@ -96,6 +109,15 @@ struct X86LinuxCalls {
     uint32_t Offset;
   };
   std::optional<Member> WideMember;
+
+  /// The target stays indirect. Only a proven path from a typed caller
+  /// parameter to a function pointer supplies a register signature.
+  struct CallbackIndex;
+  std::shared_ptr<CallbackIndex> Callbacks;
+  std::optional<X86LinuxCall> callback(const BinaryImage &Image,
+                                       const LowFunc &Func,
+                                       const LowBlock &Block, size_t Index,
+                                       const NdVar &Target, size_t &Work) const;
 
   /// An indirect call keeps its actual target. Only the carrier contract
   /// belongs to the storage from which the pointer was loaded.
@@ -119,6 +141,7 @@ TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature);
 
 /// Publish proved void results after the last call-operand recovery.
 void bindX86LinuxVoidCalls(const BinaryImage &Image,
+                           llvm::ArrayRef<LowFunc> LowFunctions,
                            llvm::MutableArrayRef<MedFunc> Functions);
 
 /// Bind only the machine inputs of a proved Linux exchange. Unknown protocols

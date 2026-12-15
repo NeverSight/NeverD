@@ -971,6 +971,8 @@ public:
   std::string constStr(const llvm::Constant *C,
                        bool *PointerSpelling = nullptr);
   std::string selectExpr(const llvm::SelectInst &Select);
+  std::string mergeOperandStr(const llvm::Instruction &Merge,
+                              const llvm::Value *Operand);
   std::string blockLabel(const llvm::BasicBlock *BB);
   std::string binopStr(unsigned Opcode, const std::string &LHS,
                        const std::string &RHS, llvm::Type *Ty);

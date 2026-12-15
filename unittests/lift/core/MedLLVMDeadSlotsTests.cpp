@@ -249,6 +249,41 @@ TEST_F(MedLLVMDeadSlots, TwoFlagWritesPrecedeTheFirstObservation) {
   EXPECT_EQ(Slot->getNumUses(), 3u);
 }
 
+TEST_F(MedLLVMDeadSlots, FullWriteDefinesBothRegisterViews) {
+  // A register-pair result overwrites AX before both its 64-bit value
+  // and its 32-bit subregister are read, even before mem2reg.
+  auto *Slot = Builder.CreateAlloca(Builder.getInt64Ty());
+  auto *Initial = neverd::llvm_source_unknown::createEntrySeed(
+      Builder, Builder.getInt64Ty());
+  llvm::WeakTrackingVH InitialHandle(Initial);
+  auto *Seed = Builder.CreateStore(Initial, Slot);
+  llvm::WeakTrackingVH SeedHandle(Seed);
+  auto *Body = llvm::BasicBlock::Create(Context, "defined", Function);
+  Builder.CreateBr(Body);
+  Builder.SetInsertPoint(Body);
+  Builder.CreateStore(Builder.getInt64(0x123456789), Slot);
+  auto *Full = Builder.CreateLoad(Builder.getInt64Ty(), Slot);
+  auto *Low = Builder.CreateLoad(Builder.getInt32Ty(), Slot);
+  Builder.CreateRet(
+      Builder.CreateAdd(Low, Builder.CreateTrunc(Builder.CreateLShr(Full, 32),
+                                                 Builder.getInt32Ty())));
+  neverd::discardOverwrittenMedLLVMSeeds({Seed});
+  EXPECT_EQ(SeedHandle, nullptr);
+  EXPECT_EQ(InitialHandle, nullptr);
+  EXPECT_EQ(Slot->getNumUses(), 3u);
+}
+
+TEST_F(MedLLVMDeadSlots, NarrowReadBeforeDefinitionStillNeedsTheSeed) {
+  auto *Slot = Builder.CreateAlloca(Builder.getInt64Ty());
+  auto *Seed = Builder.CreateStore(Builder.getInt64(11), Slot);
+  llvm::WeakTrackingVH SeedHandle(Seed);
+  auto *Low = Builder.CreateLoad(Builder.getInt32Ty(), Slot);
+  Builder.CreateStore(Builder.getInt64(41), Slot);
+  Builder.CreateRet(Low);
+  neverd::discardOverwrittenMedLLVMSeeds({Seed});
+  EXPECT_NE(SeedHandle, nullptr);
+}
+
 TEST_F(MedLLVMDeadSlots, NarrowStoreLeavesSomeEntryBytesObservable) {
   auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
   auto *Seed = Builder.CreateStore(Builder.getInt32(0x100), Slot);

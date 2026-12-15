@@ -153,6 +153,7 @@ add_neverd_component_library(NeverDIRMed
   IR
   Loader
   Sigs
+  Types
 )
 
 # A class/struct mismatch in a forward declaration changes MSVC's decorated

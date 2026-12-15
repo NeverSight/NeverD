@@ -101,9 +101,7 @@ TypeRef fixedType(std::string_view Type) {
   return nullptr;
 }
 
-/// A printf-family routine a call reaches, and the integer register family
-/// its format arrives in: the last fixed parameter, an integer register
-/// argument since every fixed parameter here is one.
+/// A formatted routine and the integer register family carrying its format.
 struct PrintfCallee {
   const libc::LibCPrintfFormat *Routine = nullptr;
   unsigned FormatFamily = 0;
@@ -116,7 +114,7 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
       const auto Registers =
           getTargetRegInfo(Img.Arch).integerParamRegs(Img.abiFormat());
       if (const auto Family =
-              formatRegister(Img.Arch, Registers[Logger->FixedCount - 1]))
+              formatRegister(Img.Arch, Registers[Logger->formatIndex()]))
         return PrintfCallee{nullptr, *Family, Logger};
       return std::nullopt;
     }
@@ -165,10 +163,13 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
   // Each conversion names one promoted argument; a format the strict parser
   // cannot read whole (%n, long double, a wide string) binds nothing.
   const std::optional<std::vector<uint16_t>> Units =
-      constantFormat(Img, Format, KernelLog);
+      x86LinuxNullMessage(KernelLog, Format)
+          ? std::vector<uint16_t>{}
+          : constantFormat(Img, Format, KernelLog);
   const std::optional<std::vector<TypeRef>> Named =
       !Units      ? std::nullopt
-      : KernelLog ? linuxPrintfArgumentTypes(*Units)
+      : KernelLog ? linuxFormatArgumentTypes(*Units, Img.getPointerSize(),
+                                             KernelLog->Scan)
                   : objcFormatArgumentTypes(
                         *Units, SourceCallTypeHint::FormatSyntax::Printf);
   if (!Named || Signature.Parameters.size() + Named->size() >

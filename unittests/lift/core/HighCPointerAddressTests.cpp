@@ -1541,6 +1541,39 @@ TEST(HighCPointerAddresses, SameAddressSignedIncrementKeepsModularExpression) {
   EXPECT_NE(Source.find("(uint32_t)"), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, LaterLoadDoesNotProveAnEarlierIncrement) {
+  const auto Word = NdType::makeInt(4, false);
+  HighFunc F;
+  F.Name = "store_then_reload";
+  F.Entry = 0x140001000;
+  F.ReturnType = Word;
+  F.Params = {{"out", NdType::makePtr(Word)}, {"input", Word}};
+  const auto Addr = parameter(0, F.Params.front().Type);
+  MedVar V;
+  V.Kind = MedVar::Temp;
+  V.Id = 94;
+  V.Size = 4;
+  V.TheArch = Arch::X64;
+  auto Base = HighExpr::makeVar(V, Word);
+  HighStmt Init;
+  Init.Kind = StmtKind::Assign;
+  Init.Dst = Base;
+  Init.Val = parameter(1, Word);
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = Addr;
+  Store.StoreVal =
+      HighExpr::makeBinop(NdOp::INT_ADD, Base, HighExpr::makeConst(7, 4));
+  Store.StoreVal->Type = Word;
+  HighStmt Reload = Init;
+  Reload.Val = HighExpr::makeLoad(Addr, Word);
+  F.Body = {Init, Store, Reload};
+  returnValue(F, Base);
+  const auto Text = emitFunctions({F});
+  EXPECT_EQ(Text.find("+="), std::string::npos) << Text;
+  EXPECT_NE(Text.find("+ 7"), std::string::npos) << Text;
+}
+
 TEST(HighCPointerAddresses, InlinedSignedIncrementKeepsModularExpression) {
   auto Rec = NdType::makeNamedRecord("CAuxData", 16);
   const auto I32 = NdType::makeInt(4, true);

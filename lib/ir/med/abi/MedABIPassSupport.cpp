@@ -32,6 +32,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -1989,30 +1990,8 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
 }
 
 std::pair<va_t, va_t> RelocationSymbolIndex::kernelLogData() const {
-  if (LogData)
-    return *LogData;
-  LogData.emplace(0, 0);
-  va_t Start = 0, Mutable = 0, MutableEnd = 0, End = 0;
-  for (const auto &S : Img.Symbols) {
-    if (S.IsFunc || S.IsSection || S.Origin != NameOrigin::Stated)
-      continue;
-    va_t *Bound = nullptr;
-    if (S.Name == "__start_rodata")
-      Bound = &Start;
-    else if (S.Name == "__start_ro_after_init")
-      Bound = &Mutable;
-    else if (S.Name == "__end_ro_after_init")
-      Bound = &MutableEnd;
-    else if (S.Name == "__end_rodata")
-      Bound = &End;
-    if (Bound) {
-      if (*Bound || !S.Addr)
-        return *LogData;
-      *Bound = S.Addr;
-    }
-  }
-  if (Start && Start < Mutable && Mutable <= MutableEnd && MutableEnd <= End)
-    *LogData = {Start, Mutable};
+  if (!LogData)
+    LogData = x86LinuxLogData(Img);
   return *LogData;
 }
 

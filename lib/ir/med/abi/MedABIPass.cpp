@@ -146,7 +146,14 @@ i386FrameCallback(const BinaryImage &Image, const MedFunc &F, const MedBlock &B,
 std::optional<size_t>
 formatIntegerArguments(const BinaryImage &Img, va_t Address,
                        bool SingleWord = false, bool PlainInitialText = false,
-                       const RelocationSymbolIndex *KernelSymbols = nullptr) {
+                       const RelocationSymbolIndex *KernelSymbols = nullptr,
+                       const X86LinuxPatchSites::Logger *Logger = nullptr,
+                       uint64_t *PointerMask = nullptr) {
+  if (x86LinuxNullMessage(Logger, Address)) {
+    if (PointerMask)
+      *PointerMask = 0;
+    return 0;
+  }
   const Segment *Seg = Img.getSegmentFor(Address);
   const Section *Sec = Img.getSectionFor(Address);
   const bool Raw = Img.Format == BinaryFormat::Raw;
@@ -224,7 +231,10 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
     return 0;
   }
   const auto Types =
-      objcFormatArgumentTypes(Units, SourceCallTypeHint::FormatSyntax::Printf);
+      Logger
+          ? linuxFormatArgumentTypes(Units, Img.getPointerSize(), Logger->Scan)
+          : objcFormatArgumentTypes(Units,
+                                    SourceCallTypeHint::FormatSyntax::Printf);
   if (!Types || llvm::any_of(*Types, [SingleWord](const TypeRef &Type) {
         return !Type || Type->Kind == NdTypeKind::Float ||
                (SingleWord && Type->Kind != NdTypeKind::Ptr &&
@@ -232,6 +242,14 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
                  Type->Size > sizeof(uint32_t)));
       }))
     return std::nullopt;
+  if (PointerMask && Logger && Logger->FixedCount + Types->size() <= 64) {
+    uint64_t Mask = 0;
+    for (auto [I, Type] : llvm::enumerate(*Types))
+      if (Type->Kind == NdTypeKind::Ptr)
+        Mask |= uint64_t{1} << (Logger->FixedCount + I);
+    // A join can agree on the arity but not on the type of each word.
+    *PointerMask &= Mask;
+  }
   return Types->size();
 }
 
@@ -2310,6 +2328,18 @@ void recoverCallAbi(
                                    Op.CalleeVariadicFrom < 0
                                ? x86LinuxLogger(Img, CI.TargetAddr)
                                : nullptr;
+      // The literal supplied every operand before SSA, including any
+      // forwarded inputs. Scanning the callee's register-save area first
+      // would promote unused RCX/R8/R9 into the caller's parameter list.
+      // Replacing only the call arguments afterwards cannot undo that.
+      if (Logger && TheArch == Arch::X64 && Op.ExactArguments) {
+        CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
+        CI.VarArgFixedCount = Logger->FixedCount;
+        CI.SourceCalleeType =
+            x86LinuxLoggerType(*Logger, Img->getPointerSize());
+        RecordCall();
+        continue;
+      }
       // Variadic i386 functions use cdecl even in a regparm kernel.
       // Their fixed prefix is not an upper bound on outgoing stack slots.
       const int VariadicFrom = Logger && TheArch == Arch::X86
@@ -3129,14 +3159,16 @@ void recoverCallAbi(
       // joins. The declaration's fixed prefix does not change. Only use
       // a full, unchanged word reaching the call on every incoming path.
       std::optional<size_t> LoggerWords;
+      uint64_t LoggerPointers = UINT64_MAX;
       if (Logger && TheArch == Arch::X86 && StackOnlyCall) {
         const auto FormatSlot =
-            CallLayout.CallStackBase + (Logger->FixedCount - 1) * 4;
+            CallLayout.CallStackBase + Logger->formatIndex() * 4;
         const auto Words = [&](const MedVar &V) -> std::optional<size_t> {
           if (V.Size == 4 && V.isConst())
             if (auto Named = formatIntegerArguments(
                     *Img, V.ConstVal, /*SingleWord=*/true,
-                    /*PlainInitialText=*/false, RelocationSymbols))
+                    /*PlainInitialText=*/false, RelocationSymbols, Logger,
+                    &LoggerPointers))
               return Logger->FixedCount + *Named;
           return std::nullopt;
         };
@@ -5716,7 +5748,7 @@ void recoverCallAbi(
       // Discard adjacent locals only after the entire proved argument
       // run is present. Wide conversions never supply this word bound.
       if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
-          *LoggerWords < StackPart.size() &&
+          *LoggerWords <= StackPart.size() &&
           StackPartOffsets.size() == StackPart.size()) {
         size_t I = 0;
         while (I < *LoggerWords && StackPart[I].Size == 4 &&
@@ -5725,6 +5757,18 @@ void recoverCallAbi(
         if (I == *LoggerWords) {
           StackPart.resize(I);
           StackPartOffsets.resize(I);
+          // cdecl reaches the format through stack stores, not through
+          // LowToMed's register binder. Carry the same exact operands
+          // into HighC and LLVM only after proving every stack position.
+          if (LoggerPointers && I <= limits::kMaxBoundSourceCallArgs &&
+              Op.NumInputs == 1 && !Op.SourceCallHint &&
+              !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+              CI.Args.empty()) {
+            for (const auto &Word : StackPart)
+              Op.addInput(Word);
+            Op.ExactArguments = true;
+            Op.ExactPointerInputs = LoggerPointers;
+          }
         }
       }
       if (KernelRegparm && CI.IsIndirect && !IsIndirectImport &&
@@ -5994,11 +6038,8 @@ void recoverCallAbi(
       // those, as HighIR passes them; the scan above, which keeps a vector
       // register whole, still finds the registers this function passes on.
       // A local definition normally takes what its own parameters do.
-      // A linked kernel logger instead saves the *whole* variadic register
-      // bank; its literal format says which of those registers are passed.
-      const bool ExactFormat = IsDirectImport || IsIndirectImport ||
-                               IsRelocExtern ||
-                               (Logger && TheArch == Arch::X64);
+      const bool ExactFormat =
+          IsDirectImport || IsIndirectImport || IsRelocExtern;
       if (Op.ExactArguments && ExactFormat) {
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.ArgReadBytes.clear();

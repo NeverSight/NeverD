@@ -9441,6 +9441,11 @@ bool LLVMCWriter::pureSameTargetSkip(const llvm::BasicBlock *BB,
     return false;
   if (printBranchTarget(Br->getSuccessor(0)) != Target)
     return false;
+  // Folding this test into its predecessor removes both of its edges.
+  // The true target is shared, but the false target must actually
+  // print next. A cold test can jump back to an earlier shared block.
+  if (!joinPrintsNext(BB, Br->getSuccessor(1)))
+    return false;
   if (edgePrintsPhiCopy(BB, Br->getSuccessor(0)) ||
       edgePrintsPhiCopy(BB, Br->getSuccessor(1)))
     return false;

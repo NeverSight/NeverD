@@ -4690,7 +4690,15 @@ std::string LLVMCWriter::icmpInlineText(const llvm::ICmpInst &CI, bool Invert) {
   GroupBitwise(CI.getOperand(0), LHS);
   GroupBitwise(CI.getOperand(1), RHS);
   const auto *Type = CI.getOperand(0)->getType();
-  if (Type->isIntegerTy() && llvm::CmpInst::isSigned(Predicate)) {
+  if (Type->isPointerTy() && !CI.isEquality()) {
+    // LLVM orders address bits (e.g. IS_ERR), including unrelated objects.
+    // Relational C pointer operators cannot do that, and unsigned int
+    // drops the high word on 64-bit targets. Keep pointer equality intact.
+    const char *Cast =
+        llvm::CmpInst::isSigned(Predicate) ? "(intptr_t)(" : "(uintptr_t)(";
+    LHS = Cast + LHS + ")";
+    RHS = Cast + RHS + ")";
+  } else if (Type->isIntegerTy() && llvm::CmpInst::isSigned(Predicate)) {
     LHS = signedIntegerOperand(CI.getOperand(0), LHS);
     RHS = signedIntegerOperand(CI.getOperand(1), RHS);
   } else if (llvm::CmpInst::isUnsigned(Predicate) ||
@@ -5013,7 +5021,7 @@ std::string LLVMCWriter::selectExpr(const llvm::SelectInst &Select) {
     llvm::SaveAndRestore<const llvm::SelectInst *> Scope(
         EmittingSelect, DeferredUnknownFlags.empty() ? nullptr : &Select);
     llvm::SaveAndRestore<bool> Which(EmittingTrueArm, Taken);
-    return Select.getType()->isIntegerTy() ? integerPointerOperandStr(Value)
+    return Select.getType()->isIntegerTy() ? mergeOperandStr(Select, Value)
                                            : valueStr(Value);
   };
   if (auto Condition = foldImmediate(Select.getCondition());

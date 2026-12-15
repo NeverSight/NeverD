@@ -127,27 +127,31 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
     Symbol.st_value = ImageBase + Offset;
     Symbol.st_size = Size;
   };
-  std::array<Sym, 10> Symbols{};
+  std::array<Sym, 11> Symbols{};
   SetSymbol(Symbols[1], "local", STB_LOCAL, STT_FUNC, 1, TextOff + 0x10, 4);
   SetSymbol(Symbols[2], "local", STB_LOCAL, STT_FUNC, 1, TextOff + 0x18, 4);
-  SetSymbol(Symbols[3], "primary", ExerciseIdentity ? STB_LOCAL : STB_GLOBAL,
-            STT_FUNC, 1, TextOff, 4);
-  SetSymbol(Symbols[4], "alias", STB_WEAK, STT_FUNC, 1, TextOff, 4);
-  SetSymbol(Symbols[5], "resolver", STB_GLOBAL, STT_GNU_IFUNC, 1, TextOff + 8,
-            4);
-  SetSymbol(Symbols[6], "object", STB_GLOBAL, STT_OBJECT, 2, DataOff, 8);
-  // Even a nonzero address cannot turn an undefined symbol into a definition.
-  SetSymbol(Symbols[7], "imported", STB_GLOBAL, STT_FUNC, SHN_UNDEF, TextOff,
+  // A local assembler equate has no storage, even when its number falls
+  // inside an allocated data object (e.g. a zero-based per-CPU template).
+  SetSymbol(Symbols[3], "equate", STB_LOCAL, STT_NOTYPE, SHN_ABS, DataOff + 5,
             0);
-  SetSymbol(Symbols[8], "label", STB_GLOBAL, STT_NOTYPE, 1, TextOff + 0x20, 0);
-  SetSymbol(Symbols[9], "code_data", STB_GLOBAL, STT_OBJECT, 1, TextOff + 0x28,
+  SetSymbol(Symbols[4], "primary", ExerciseIdentity ? STB_LOCAL : STB_GLOBAL,
+            STT_FUNC, 1, TextOff, 4);
+  SetSymbol(Symbols[5], "alias", STB_WEAK, STT_FUNC, 1, TextOff, 4);
+  SetSymbol(Symbols[6], "resolver", STB_GLOBAL, STT_GNU_IFUNC, 1, TextOff + 8,
+            4);
+  SetSymbol(Symbols[7], "object", STB_GLOBAL, STT_OBJECT, 2, DataOff, 8);
+  // Even a nonzero address cannot turn an undefined symbol into a definition.
+  SetSymbol(Symbols[8], "imported", STB_GLOBAL, STT_FUNC, SHN_UNDEF, TextOff,
+            0);
+  SetSymbol(Symbols[9], "label", STB_GLOBAL, STT_NOTYPE, 1, TextOff + 0x20, 0);
+  SetSymbol(Symbols[10], "code_data", STB_GLOBAL, STT_OBJECT, 1, TextOff + 0x28,
             4);
   if (ExerciseIdentity) {
     // Distinct raw types may share a name and address. Keep OBJECT and NOTYPE
     // separate too: both become non-functions in the normalized symbol model.
     // The function is local here and global in .dynsym, with locals first.
-    SetSymbol(Symbols[8], "primary", STB_GLOBAL, STT_NOTYPE, 1, TextOff, 0);
-    SetSymbol(Symbols[9], "primary", STB_GLOBAL, STT_OBJECT, 1, TextOff, 4);
+    SetSymbol(Symbols[9], "primary", STB_GLOBAL, STT_NOTYPE, 1, TextOff, 0);
+    SetSymbol(Symbols[10], "primary", STB_GLOBAL, STT_OBJECT, 1, TextOff, 4);
   }
   std::array<Sym, 5> DynamicSymbols{};
   SetSymbol(DynamicSymbols[1], "primary", STB_GLOBAL, STT_FUNC, 1, TextOff,
@@ -188,11 +192,11 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
              sizeof(DynamicSymbols), alignof(Sym));
   for (uint32_t Index : {4u, 5u}) {
     Sections[Index].sh_link = 3;
-    Sections[Index].sh_info = Index == 4 ? 3 : 1;
+    Sections[Index].sh_info = Index == 4 ? 4 : 1;
     Sections[Index].sh_entsize = sizeof(Sym);
   }
   if (ExerciseIdentity)
-    Sections[4].sh_info = 4;
+    Sections[4].sh_info = 5;
   SetSection(6, ".shstrtab", SHT_STRTAB, 0, 0, SectionNameOff, 0, 1);
   Sections[6].sh_size = SectionNames.size();
   if (DynamicFirst)
@@ -390,6 +394,7 @@ TEST_F(
       EXPECT_EQ(ImageOrErr->Symbols.size(), 8u);
       for (const Symbol &Symbol : ImageOrErr->Symbols) {
         EXPECT_NE(Symbol.Name, "imported");
+        EXPECT_NE(Symbol.Name, "equate");
         if (Symbol.Name == "object" || Symbol.Name == "code_data" ||
             Symbol.Name == "label")
           EXPECT_FALSE(Symbol.IsFunc) << Symbol.Name;

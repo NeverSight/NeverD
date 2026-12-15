@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../abi/MedABIPassDetail.h"
+#include "../pass/MedScalarBounds.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -21,6 +22,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -41,16 +43,28 @@ struct KernelVaList {
   int64_t Registers = 0;
 };
 
+bool clearsOffsetWord(const MedOp &Op) {
+  return Op.Opcode == NdOp::STORE && Op.Inputs[1].isConst() &&
+         Op.Inputs[1].Size == 8 && Op.Inputs[1].ConstVal == 0 &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None;
+}
+
 // The three stores can be scheduled in any order. Match one uninterrupted
 // group within one block; in particular, never assemble fields from
 // different arms of a logging guard.
-std::optional<KernelVaList> findKernelVaList(MedFunc &F, unsigned Fixed,
-                                             EntryStackOffsetProof &Offsets) {
+std::optional<KernelVaList>
+findKernelVaList(MedFunc &F, unsigned Fixed, EntryStackOffsetProof &Offsets,
+                 llvm::function_ref<bool(const MedOp &)> ContextAccess) {
   std::optional<KernelVaList> Result;
   for (auto &B : F.Blocks) {
     MedOp *First = nullptr, *Second = nullptr;
     for (auto &Op : B.Ops) {
       if (Op.Dead)
+        continue;
+      // The compiler can schedule a read of the caller's context
+      // between stores to the private va_list. Never cross a call.
+      if (Second && Op.Opcode == NdOp::LOAD && ContextAccess(Op))
         continue;
       if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INTRINSIC) {
@@ -63,6 +77,25 @@ std::optional<KernelVaList> findKernelVaList(MedFunc &F, unsigned Fixed,
           Op.MemoryOrdering != NdMemoryOrdering::None) {
         First = Second = nullptr;
         continue;
+      }
+      // Stack auto-initialization can clear the offset word after
+      // overflow_arg_area but before gp_offset. Keep the store. The
+      // overlap check below still rejects overwriting a live field.
+      if (Second && clearsOffsetWord(Op) && Offsets.offset(Op.Inputs[0]))
+        continue;
+      // A wrapper can set va_format.va = &args just after writing
+      // args.overflow_arg_area. Keep that store: it takes the address
+      // without reading the list. Require a separate local word and
+      // an entry-block lifetime; a guarded list must not escape.
+      if (Second && &B == &F.Blocks.front() && Op.Inputs[1].Size == 8 &&
+          Second->Inputs[1].Size == 8 &&
+          Offsets.offset(Second->Inputs[1]) == 8) {
+        const auto Base = Offsets.offset(Op.Inputs[1]);
+        const auto At = Offsets.offset(Op.Inputs[0]);
+        if (Base && *Base <= -24 && At && *At <= -8 &&
+            (*At + 8 <= *Base || *At >= *Base + 24) &&
+            Offsets.offset(Second->Inputs[0]) == *Base + 8)
+          continue;
       }
       MedOp *Group[] = {First, Second, &Op};
       First = Second;
@@ -122,9 +155,72 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       return;
 
   EntryStackOffsetProof Offsets(F, Arch::X64, BinaryFormat::ELF);
-  const auto V = findKernelVaList(F, Fixed, Offsets);
+  MedDefSiteIndex Defs(F);
+  auto NamedBase = [&](MedVar Address) {
+    if (auto Def = Defs.find(Address);
+        Def.Op && !Def.Ambiguous && Def.Op->Opcode == NdOp::INT_ADD &&
+        Def.Op->NumInputs == 2 && Def.Op->Inputs[1].isConst())
+      Address = Def.Op->Inputs[0];
+    if (Address.Kind == MedVar::Reg || Address.Kind == MedVar::Param)
+      for (unsigned I = 0; I < Fixed; ++I)
+        if (Address.Id == F.Params[I].Id &&
+            Address.SSAVer == F.Params[I].SSAVer)
+          return I;
+    return Fixed;
+  };
+  // A fixed field of the incoming object is disjoint from the
+  // callee's own frame. This says nothing about a pointer loaded from
+  // that object, or about the value stored through it.
+  using Prefix = X86LinuxPatchSites::Logger::Prefix;
+  auto ContextAccess = [&](const MedOp &Op) {
+    return (Log->Form == Prefix::Context || Log->Form == Prefix::LogLevel ||
+            Log->Form == Prefix::ContextOffset) &&
+           Fixed > 1 &&
+           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Op.MemoryOrdering == NdMemoryOrdering::None &&
+           NamedBase(Op.Inputs[0]) == 0;
+  };
+  const auto V = findKernelVaList(F, Fixed, Offsets, ContextAccess);
   if (!V)
     return;
+  // The fs_context logger also indexes its array of message pointers.
+  // Require the incoming object itself, a scaled word index and a bound
+  // on every path; a pointer loaded out of that object is not the base.
+  llvm::SmallVector<MedVar, 2> MessageIndices;
+  auto MessageSlot = [&](const MedOp &Op, unsigned Bytes) {
+    if (Log->Form != Prefix::LogLevel || Bytes != 8 ||
+        Op.MemoryOrdering != NdMemoryOrdering::None)
+      return false;
+    const auto Field = Defs.find(Op.Inputs[0]);
+    if (!Field.Op || Field.Ambiguous || Field.Op->Opcode != NdOp::INT_ADD ||
+        !Field.Op->Inputs[1].isConst() ||
+        Field.Op->Inputs[1].ConstVal > UINT32_MAX)
+      return false;
+    const auto Base = Defs.find(Field.Op->Inputs[0]);
+    if (!Base.Op || Base.Ambiguous || Base.Op->Opcode != NdOp::INT_ADD ||
+        NamedBase(Base.Op->Inputs[0]) != 0)
+      return false;
+    const auto Scale = Defs.find(Base.Op->Inputs[1]);
+    if (!Scale.Op || Scale.Ambiguous || Scale.Op->Opcode != NdOp::INT_MULT ||
+        !Scale.Op->Inputs[1].isConst() || Scale.Op->Inputs[1].ConstVal != Bytes)
+      return false;
+    const auto &Index = Scale.Op->Inputs[0];
+    const auto Def = Defs.find(Index);
+    if (Def.Ambiguous)
+      return false;
+    if (!Def.Phi) {
+      MessageIndices.push_back(Index);
+    } else {
+      // Full and non-full buffer paths can mask the index separately.
+      // A recursive join or any unproved arm still has no scalar bound.
+      if (Def.Phi->Args.empty() ||
+          Def.Phi->Args.size() != Def.Block->Preds.size())
+        return false;
+      for (const auto &[Pred, Value] : Def.Phi->Args)
+        MessageIndices.push_back(Value);
+    }
+    return true;
+  };
   llvm::SmallVector<MedOp *, 6> Spills(Regs.size(), nullptr);
   llvm::SmallVector<MedOp *, 6> Seeds;
   auto Anonymous = [&](const MedVar &Arg) -> std::optional<size_t> {
@@ -148,23 +244,9 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   // A conditional va_start must end on its own path. Require one
   // returning consumer in the same block, after the complete initializer.
   MedOp *Consumer = nullptr;
-  MedDefSiteIndex Defs(F);
-  auto NamedInput = [&](MedVar Address) {
-    if (auto Def = Defs.find(Address);
-        Def.Op && !Def.Ambiguous && Def.Op->Opcode == NdOp::INT_ADD &&
-        Def.Op->NumInputs == 2 && Def.Op->Inputs[1].isConst())
-      Address = Def.Op->Inputs[0];
-    return (Address.Kind == MedVar::Reg || Address.Kind == MedVar::Param) &&
-           Address.Size == 8 &&
-           llvm::any_of(llvm::ArrayRef(F.Params).take_front(Fixed),
-                        [&](const MedVar &P) {
-                          return P.Id == Address.Id &&
-                                 P.SSAVer == Address.SSAVer;
-                        });
-  };
-  // Nested guards may merge unnamed inputs with call clobbers at
-  // several successive joins. Compute their forward phi closure once;
-  // remove it only if absolutely no value escapes to a non-phi user.
+  // Nested guards may merge unnamed inputs or a register holding the
+  // save base with call clobbers. Compute their forward phi closure
+  // once; remove it only if no value escapes to a non-phi user.
   using Key = std::pair<int, int>;
   const auto key = [](const MedVar &V) { return Key{V.Id, V.SSAVer}; };
   llvm::SmallDenseSet<Key, 8> Joins;
@@ -173,10 +255,22 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     if (Joins.insert(K).second)
       Work.push_back(K);
   };
+  // A save pointer materialized in a GPR may also seed a low-word
+  // view on a cold edge. Treat it like an unused spill join, but
+  // only if neither the view nor any of its phis is observed.
+  auto SaveView = [&](const MedOp &Op) {
+    return Op.Opcode == NdOp::SUBBYTES && Op.Inputs[0] == V->Save->Inputs[1] &&
+           Op.Inputs[1].isConst() && !Op.Inputs[1].ConstVal;
+  };
+  for (auto &Op : Entry.Ops)
+    if (!Op.Dead && SaveView(Op)) {
+      Enqueue(key(Op.Output));
+      Seeds.push_back(&Op);
+    }
   for (const auto &B : F.Blocks)
     for (const auto &Phi : B.Phis)
       if (llvm::any_of(Phi.Args, [&](const auto &A) {
-            return Anonymous(A.second).has_value();
+            return Anonymous(A.second).has_value() || InArea(A.second);
           }))
         Enqueue(key(Phi.Output));
   auto Joined = [&](const MedVar &V) {
@@ -200,15 +294,73 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       if (llvm::any_of(Candidate.Fields, Joined))
         return;
   }
+  // A guard may traverse the logger's input objects, e.g. a chain
+  // of parent descriptors or a table indexed by an object field. Walk
+  // the address dependencies once, including every phi arm. A stack
+  // reload, an implicit input or an opaque result cannot certify that
+  // the load is independent of the private register-save area.
+  llvm::SmallDenseSet<Key, 16> Checked;
+  auto ExternalValue = [&](const MedVar &Root) {
+    llvm::SmallVector<MedVar, 8> Pending{Root};
+    while (!Pending.empty()) {
+      const auto Value = Pending.pop_back_val();
+      if (Value.isConst() || NamedBase(Value) != Fixed)
+        continue;
+      if (Value.Id < 0)
+        return false;
+      if (!Checked.insert(key(Value)).second)
+        continue;
+      if (Offsets.offset(Value))
+        return false;
+      const auto Def = Defs.find(Value);
+      if (Def.Ambiguous)
+        return false;
+      if (Def.Phi) {
+        if (Def.Phi->Args.empty() ||
+            Def.Phi->Args.size() != Def.Block->Preds.size())
+          return false;
+        for (const auto &[Pred, Input] : Def.Phi->Args)
+          Pending.push_back(Input);
+        continue;
+      }
+      if (!Def.Op || Def.Op->Dead || !Def.Op->NumInputs)
+        return false;
+      const auto &Op = *Def.Op;
+      switch (Op.Opcode) {
+      case NdOp::CALL:
+        if (!Op.Inputs[0].isConst() || Op.NumInputs == 1)
+          return false;
+        break;
+      case NdOp::LOAD:
+        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          return false;
+        break;
+      case NdOp::COPY:
+        if (Op.Inputs[0] == Value)
+          return false;
+        break;
+      case NdOp::SUBBYTES:
+      case NdOp::INT_ZEXT:
+      case NdOp::INT_SEXT:
+      case NdOp::INT_ADD:
+      case NdOp::INT_SUB:
+      case NdOp::INT_MULT:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_AND:
+        break;
+      default:
+        return false;
+      }
+      Pending.append(Op.Inputs.begin(), Op.Inputs.begin() + Op.NumInputs);
+    }
+    return true;
+  };
   bool HasReturn = false;
   for (auto &B : F.Blocks) {
     if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
         (&B != &F.Blocks.front() && B.Preds.empty()))
       return;
-    for (const auto &Phi : B.Phis)
-      for (const auto &Value : Phi.Args)
-        if (InArea(Value.second))
-          return;
     bool Before = &B == &Entry;
     unsigned Fields = 0;
     for (auto &Op : B.Ops) {
@@ -220,11 +372,20 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         ++Fields;
         Before = false;
       }
+      // Calls before initialization or after the consumer need not
+      // consume the list (e.g. releasing the scanned input). Check all
+      // argument uses against the one consumer below.
       if (Guarded && &B == V->Init &&
           (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
-        if (Fields != 3 || Consumer || Op.DoesNotReturn || !Op.NumInputs)
+        if (Op.DoesNotReturn || !Op.NumInputs)
           return;
-        Consumer = &Op;
+        if (Fields == 3 && !Consumer)
+          Consumer = &Op;
+        else if ((Fields && !Consumer) ||
+                 !llvm::all_of(
+                     llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+                     ExternalValue))
+          return;
       }
       if (Op.IsTailCall)
         return;
@@ -240,13 +401,19 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         const auto At = Offsets.offset(Op.Inputs[0]);
         const auto Bytes =
             Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size : Op.Output.Size;
-        // A guard may inspect a field of the named logging context.
-        // Unknown addresses still cannot authorize erasing a spill.
-        if (!At &&
-            !(Guarded && Op.Opcode == NdOp::LOAD && NamedInput(Op.Inputs[0])))
+        // Retain context accesses. An escaping va_list or register
+        // save pointer is not an ordinary field update.
+        if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
+            !(Guarded && Op.Opcode == NdOp::LOAD &&
+              Op.MemoryOrdering == NdMemoryOrdering::None &&
+              ExternalValue(Op.Inputs[0])))
+          return;
+        if (!At && Op.Opcode == NdOp::STORE && Offsets.offset(Op.Inputs[1]))
           return;
         if (At && !Before && *At < V->Base + 24 && *At > V->Base - Bytes &&
-            !Initializer)
+            !Initializer &&
+            !(*At == V->Base && &B == V->Init && &Op < V->GP &&
+              clearsOffsetWord(Op)))
           return;
         if (At && *At < End && *At > Begin - Bytes &&
             (Op.Opcode != NdOp::STORE || !Anonymous(Op.Inputs[1])))
@@ -255,7 +422,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       for (unsigned K = 0; K < Op.NumInputs; ++K) {
         // The spill block may only feed address arithmetic and the
         // matched store of reg_save_area. Do not lose an escaped pointer.
-        if (InArea(Op.Inputs[K]) &&
+        if (InArea(Op.Inputs[K]) && !(&B == &Entry && SaveView(Op)) &&
             !(Op.Opcode == NdOp::STORE && (K == 0 || &Op == V->Save)) &&
             Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ADD &&
             Op.Opcode != NdOp::INT_SUB)
@@ -281,6 +448,11 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   }
   if (!HasReturn || (Guarded && !Consumer))
     return;
+  // include/linux/fs_context.h: one bit per buffer slot in need_free.
+  if (!MessageIndices.empty())
+    for (auto Upper : unsignedScalarUpperBounds(F, Image, MessageIndices))
+      if (!Upper || *Upper >= 8)
+        return;
   bool Observed =
       Guarded && llvm::any_of(llvm::ArrayRef(Consumer->Inputs)
                                   .take_front(Consumer->NumInputs)
@@ -291,6 +463,9 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   for (const auto &Call : F.CallInfos)
     for (const auto &Arg : Call.Args) {
       if (Anonymous(Arg) || InArea(Arg) || Joined(Arg))
+        return;
+      if (Guarded && Call.BlockId == V->Init->Id &&
+          Call.OpIdx != Consumer - V->Init->Ops.data() && !ExternalValue(Arg))
         return;
       if (Guarded && Offsets.offset(Arg) == V->Base) {
         if (Call.BlockId != V->Init->Id ||
@@ -330,8 +505,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     Replaced.erase(V->Overflow);
     Replaced.erase(V->Save);
     for (auto &CI : F.CallInfos)
-      if (CI.BlockId == V->Init->Id && CI.OpIdx == Index)
-        CI.OpIdx -= 2;
+      if (CI.BlockId == V->Init->Id && CI.OpIdx >= Index)
+        CI.OpIdx -= CI.OpIdx == Index ? 2 : 1;
     llvm::erase_if(V->Init->Ops, [&](const MedOp &Op) {
       return &Op == V->Overflow || &Op == V->Save;
     });
@@ -351,6 +526,19 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   F.Params.resize(Fixed);
   if (F.TypedParams.size() > Fixed)
     F.TypedParams.resize(Fixed);
+  // A wrapper can forward a format or a level string without reading
+  // it. Keep the external pointer contract on a co-selected definition
+  // too, or LLVM can fold the address round trip to a stale image VA.
+  if (F.TypedParams.size() == Fixed)
+    for (unsigned I = 0; I < Fixed; ++I) {
+      auto &Type = F.TypedParams[I].Type;
+      if (!Type || Type->Kind != NdTypeKind::Int ||
+          Type->Size != Image.getPointerSize())
+        continue;
+      auto Expected = x86LinuxLoggerParameter(*Log, I, Image.getPointerSize());
+      if (Expected->Kind == NdTypeKind::Ptr)
+        Type = std::move(Expected);
+    }
   F.IsVariadic = true;
   F.NativeIntegerVaList = true;
   if (Guarded)
