@@ -256,9 +256,16 @@ void AnalysisSession::start(const QString &executable,
                         installCatalog);
                 return;
               }
+              // The provider's answers go to a model that is not given
+              // the host's file system: NeverD's MCP adapter then names
+              // files, and another provider ignores the capability.
               request("initialize",
                       {{"protocolVersion", "2025-06-18"},
-                       {"capabilities", QJsonObject{}},
+                       {"capabilities",
+                        QJsonObject{
+                            {"experimental",
+                             QJsonObject{{"neverd",
+                                          QJsonObject{{"nameFiles", true}}}}}}},
                        {"clientInfo", QJsonObject{{"name", "neverd-harness"},
                                                   {"version", "0.1"}}}},
                       [this, installCatalog](QJsonObject result) {

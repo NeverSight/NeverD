@@ -533,6 +533,78 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  // What the model is sent about an object, and what is kept as evidence of
+  // it, says which file was read and not which folder of the host holds it.
+  void nativeWorkerAnswersNameFilesNotFolders() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    const auto path = qEnvironmentVariable("NEVERD_HARNESS_TEST_BINARY");
+    if (worker.isEmpty() || path.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_BINARY to "
+            "test "
+            "native analysis.");
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Places", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    const QDir host(directory.filePath("host folder"));
+    QVERIFY(host.mkpath("."));
+    QVERIFY(QFile::copy(path, host.filePath("sample.bin")));
+    QVERIFY2(ProjectStore::addObject(
+                 *project,
+                 ProjectStore::fingerprint(host.filePath("sample.bin")), error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    options.EagerTools = true;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Describe the file",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(
+        0, response(
+               {toolCall("project_metadata", "metadata", {}),
+                toolCall("inspect_binary_overview", "overview", {}),
+                toolCall("inspect_binary", "headers", {{"view", "headers"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 60000);
+    QJsonArray cited;
+    for (const auto *callId : {"metadata", "overview", "headers"}) {
+      QJsonObject output;
+      for (const auto &item : server.Requests[1]["input"].toArray()) {
+        const auto row = item.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          output = QJsonDocument::fromJson(row["output"].toString().toUtf8())
+                       .object();
+      }
+      QVERIFY2(output.contains("evidence_id") && !output.contains("error"),
+               callId);
+      QJsonObject record;
+      QString issue;
+      QVERIFY2(EvidenceStore::read(*project, output["evidence_id"].toString(),
+                                   record, issue),
+               qPrintable(issue));
+      const auto text = record["text"].toString();
+      QVERIFY2(!text.contains("host folder"), qPrintable(text));
+      QVERIFY2(text.contains("sample.bin"), qPrintable(text));
+      cited.append(output["evidence_id"]);
+    }
+    const auto sent = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY2(!sent.contains("host folder"), sent.constData());
+    server.respond(
+        1, response({submission(
+               "final", "Described.",
+               QJsonArray{QJsonObject{{"claim", "The file was described"},
+                                      {"evidence_ids", cited}}})}));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+  }
   // The instructions list objects as ID and name, and a model sometimes
   // sends the name where a tool takes the ID.
   void toolsFindAnObjectByItsUniqueName() {
@@ -620,6 +692,92 @@ private slots:
     QTRY_COMPARE(finished.size(), 1);
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
+  }
+
+  // A failure to open an object quotes the location the Harness passed.
+  // The model knows the object by name and is not told the host's folders.
+  void startFailuresNameTheObjectNotItsLocation() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Places", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    // The objects live outside the project, in a folder of the host.
+    const QDir host(directory.filePath("host folder/\u6837\u672c"));
+    QVERIFY(host.mkpath("."));
+    const auto add = [&](const QString &name, const QByteArray &content) {
+      QFile file(host.filePath(name));
+      if (!file.open(QIODevice::WriteOnly) ||
+          file.write(content) != content.size())
+        return false;
+      file.close();
+      return ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(host.filePath(name)), error);
+    };
+    QVERIFY2(add("unloadable.bin", "not an image") &&
+                 add("gone.bin", "removed later") &&
+                 add("capabilities.bin", "ABCD-readable"),
+             qPrintable(error));
+    QVERIFY(QFile::remove(host.filePath("gone.bin")));
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Read each file", {}, {},
+                           error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto read = [](const QString &callId, const QString &object) {
+      return toolCall("read_file_bytes", callId,
+                      {{"size", 4}, {"object_id", object}});
+    };
+    server.respond(0, response({read("unloadable", "unloadable.bin"),
+                                read("gone", "gone.bin"),
+                                read("readable", "capabilities.bin")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[1]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    QCOMPARE(output("unloadable")["error"].toString(),
+             "unknown binary format: unloadable.bin");
+    QCOMPARE(output("gone")["error"].toString(),
+             "Cannot read the analysis object: gone.bin");
+    QVERIFY(output("readable").contains("evidence_id"));
+    // Nothing the model was sent says where the host keeps the objects.
+    const auto sent = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY2(!sent.contains("host folder") &&
+                 !sent.contains(host.absolutePath().toUtf8()),
+             sent.constData());
+    // An MCP provider is asked to name files as well.
+    QFile asked(host.filePath("capabilities.bin.capabilities"));
+    QVERIFY(asked.open(QIODevice::ReadOnly));
+    QCOMPARE(QJsonDocument::fromJson(asked.readAll())
+                 .object()["experimental"]
+                 .toObject()["neverd"]
+                 .toObject()["nameFiles"]
+                 .toBool(),
+             true);
+    server.respond(
+        1, response({submission(
+               "done", "Read",
+               QJsonArray{QJsonObject{
+                   {"claim", "One file was read"},
+                   {"evidence_ids",
+                    QJsonArray{output("readable")["evidence_id"]}}}})}));
+    QTRY_COMPARE(finished.size(), 1);
   }
 
   void builtinsUseTheNativeToolLoop_data() {

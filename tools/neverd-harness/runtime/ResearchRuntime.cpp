@@ -30,6 +30,21 @@
 namespace neverd::harness {
 namespace {
 QString uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+/// A failure to start \p object's analysis as the model reads it.  The
+/// provider and the file check quote the location the Harness passed them;
+/// the model knows the object by its name, and is not told where the host
+/// keeps it.
+QJsonObject namedFailure(QJsonObject failure, const AnalysisObject &object) {
+  QStringList locations{object.Path, QFileInfo(object.Path).absoluteFilePath()};
+  for (const auto &location : QStringList(locations))
+    locations.append(QDir::toNativeSeparators(location));
+  auto text = failure["error"].toString();
+  for (const auto &location : std::as_const(locations))
+    if (!location.isEmpty())
+      text.replace(location, object.Name);
+  failure["error"] = text.trimmed();
+  return failure;
+}
 QString argument(const QObject *,
                  const std::shared_ptr<plugin::ActionCall> &call,
                  const char *key) {
@@ -986,9 +1001,11 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
       native ? AnalysisSession::Transport::Worker
              : AnalysisSession::Transport::Mcp,
       Profile.TimeoutSeconds,
-      [this, engine, id = object.Id](QJsonObject result) {
-        const auto waiters = EngineWaiters.take(id);
-        const auto calls = EngineCalls.take(id);
+      [this, engine, object](QJsonObject result) {
+        const auto waiters = EngineWaiters.take(object.Id);
+        const auto calls = EngineCalls.take(object.Id);
+        if (result.contains("error"))
+          result = namedFailure(std::move(result), object);
         for (qsizetype i = 0; i < waiters.size(); ++i) {
           if (plugin::terminal(calls[i]->snapshot().Phase))
             continue;

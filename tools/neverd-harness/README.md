@@ -1394,6 +1394,10 @@ on `PATH`, and uses its matching engine library. The native catalog and
 Object identity is verified before process start and when the worker opens
 the image. The bundled Ask Harness uses the same tools against the attached
 workbench session. An explicit external MCP path selects that provider.
+Tool answers name an object's file and the debug files read with it, without
+the folder the host keeps them in, and a failure to open an object names the
+object. An external provider is asked for the same through the `neverd.nameFiles`
+client capability; a provider that does not know it answers in its own words.
 Project file reads are scoped to ordinary UTF-8 project files, outside private
 state; reports create new files. Shared object memory follows the opt-in hash
 index. Private conversations are not shared between projects.

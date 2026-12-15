@@ -113,13 +113,41 @@ int main(int argc, char **argv) {
       continue;
     const auto method = request["method"].toString();
     QJsonObject result;
-    if (method == "initialize")
+    if (method == "initialize") {
+      const auto inputPath =
+          app.arguments().value(app.arguments().indexOf("--file") + 1);
+      // An input no loader takes fails as the engine words it, location
+      // and line end included.
+      if (inputPath.endsWith("unloadable.bin")) {
+        output.write(
+            QJsonDocument(
+                QJsonObject{{"jsonrpc", "2.0"},
+                            {"id", request["id"]},
+                            {"error",
+                             QJsonObject{{"code", -32000},
+                                         {"message", "unknown binary format: " +
+                                                         inputPath + "\n"}}}})
+                .toJson(QJsonDocument::Compact) +
+            '\n');
+        output.flush();
+        continue;
+      }
+      if (inputPath.endsWith("capabilities.bin")) {
+        QFile asked(inputPath + ".capabilities");
+        const auto capabilities =
+            QJsonDocument(
+                request["params"].toObject()["capabilities"].toObject())
+                .toJson(QJsonDocument::Compact);
+        if (!asked.open(QIODevice::WriteOnly) ||
+            asked.write(capabilities) != capabilities.size())
+          return 8;
+      }
       result = {{"protocolVersion", "2025-06-18"}};
-    else if (method == "tools/list") {
+    } else if (method == "tools/list") {
       QJsonArray tools;
-      const bool sourceOnly =
-          app.arguments().value(app.arguments().indexOf("--file") + 1)
-              .endsWith("source-only.bin");
+      const bool sourceOnly = app.arguments()
+                                  .value(app.arguments().indexOf("--file") + 1)
+                                  .endsWith("source-only.bin");
       for (const auto *name :
            {"read_cfg", "read_file_bytes", "read_decompilation", "list_xrefs",
             "list_imports", "find_string_references", "list_call_tree"}) {
@@ -128,9 +156,9 @@ int main(int argc, char **argv) {
         if (sourceOnly && tool["name"] == "read_decompilation") {
           const QJsonObject representation{{"type", "string"},
                                            {"enum", QJsonArray{"source", "c"}}};
-          tool["inputSchema"] =
-              QJsonObject{{"type", "object"},
-                          {"properties", QJsonObject{{"representation", representation}}}};
+          tool["inputSchema"] = QJsonObject{
+              {"type", "object"},
+              {"properties", QJsonObject{{"representation", representation}}}};
         }
         tools.append(tool);
       }
