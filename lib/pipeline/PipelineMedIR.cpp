@@ -1304,6 +1304,7 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
   med_calling_conv_detail::settleARMSourceSpills(Image, Result.MedFuncs,
                                                  Callees, Originals);
   med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
+  med_calling_conv_detail::settleI386OnexitInputs(Image, Result.MedFuncs);
   if (!HasCallerBatch)
     return;
   // What preparation reads of each callee it may follow: kept with the

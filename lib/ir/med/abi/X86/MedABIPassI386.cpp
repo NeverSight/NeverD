@@ -19,8 +19,12 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
+
+#include "llvm/Support/Endian.h"
 
 namespace neverd {
 
@@ -131,6 +135,222 @@ registrationCookieCallABI(const BinaryImage &Image, const MedFunc &Func,
     return std::nullopt;
   return RegistrationCookieCallABI{Info.Args.front(), States.CookieCheckVA,
                                    Success->SecurityCookieVA};
+}
+
+namespace {
+
+// This Win32 CRT initializer falls through INT3 into a filter wrapper
+// when execution resumes. The wrapper consumes two more stack words
+// and may read the saved ESI. They are not inputs to either normal exit.
+// Check every instruction on those paths, including the leaf called to
+// query startup state and both calls through the UCRT table import.
+bool checkedOnexitCode(const BinaryImage &Image, va_t Start, unsigned Size) {
+  return Start >= Image.Base && Start <= UINT32_MAX - Size &&
+         Image.isCodeRange(Start, Size) && !Image.hasBytePatchIn(Start, Size) &&
+         !Image.functionHasBytePatch(Start);
+}
+
+bool onexitImport(const BinaryImage &Image, va_t Target, llvm::StringRef Name,
+                  bool (*Provider)(llvm::StringRef)) {
+  if (!checkedOnexitCode(Image, Target, 6))
+    return false;
+  const auto *Jump = Image.readVA(Target, 6);
+  if (!Jump || Jump[0] != 0xff || Jump[1] != 0x25)
+    return false;
+  const auto Slot = llvm::support::endian::read32le(Jump + 2);
+  const auto *I = Image.findImportAt(Slot);
+  return I && I->IATAddr == Slot && !I->IsDelayImport && I->Name == Name &&
+         Provider(I->Module) && Image.isValidImportStorageSlot(Slot, Name) &&
+         !Image.ConflictingImportStorageSlots.count(Slot) &&
+         !Image.hasBytePatchIn(Slot, sizeof(uint32_t));
+}
+
+bool checkedOnexitInitializer(const BinaryImage &Image, va_t Entry) {
+  // End just after the breakpoint. Nothing below assumes it is terminal.
+  constexpr unsigned Size = 135;
+  const auto *Code = Image.readVA(Entry, Size);
+  if (!Code || Code[0] != 0x55 || !checkedOnexitCode(Image, Entry, Size))
+    return false;
+  const auto Match = [&](unsigned Off, llvm::ArrayRef<uint8_t> Bytes) {
+    return llvm::ArrayRef(Code + Off, Bytes.size()) == Bytes;
+  };
+  const auto Word = [&](unsigned Off) {
+    return llvm::support::endian::read32le(Code + Off);
+  };
+  const auto Target = [&](unsigned Call) {
+    return Entry + Call + 5 + static_cast<int32_t>(Word(Call + 1));
+  };
+  if (!Match(0, {0x55, 0x8b, 0xec, 0x80, 0x3d}) ||
+      !Match(9, {0,    0x74, 4,    0xb0, 1,    0x5d, 0xc3, 0x56, 0x8b, 0x75, 8,
+                 0x85, 0xf6, 0x74, 5,    0x83, 0xfe, 1,    0x75, 0x62, 0xe8}) ||
+      !Match(34, {0x85, 0xc0, 0x74, 0x26, 0x85, 0xf6, 0x75, 0x22, 0x68}) ||
+      Code[47] != 0xe8 || !Match(52, {0x59, 0x85, 0xc0, 0x75, 15, 0x68}) ||
+      Code[62] != 0xe8 ||
+      !Match(67, {0x59, 0x85, 0xc0, 0x74, 0x2b, 0x32, 0xc0, 0xeb, 0x30, 0x83,
+                  0xc9, 0xff}) ||
+      !Match(115, {0xc6, 5}) ||
+      !Match(121, {1, 0xb0, 1, 0x5e, 0x5d, 0xc3, 0x6a, 5, 0xe8}) ||
+      Code[134] != 0xcc)
+    return false;
+  const auto Data = [&](va_t Addr, unsigned Bytes) {
+    const auto *Seg = Image.getSegmentFor(Addr);
+    return Addr >= Image.Base && Addr <= UINT32_MAX - Bytes && Seg &&
+           Seg->isWritable() && !Seg->isExecutable() &&
+           Seg == Image.getSegmentFor(Addr + Bytes - 1) &&
+           !Image.hasBytePatchIn(Addr, Bytes);
+  };
+  const va_t Flag = Word(5), Table = Word(43);
+  if (!Data(Flag, 1) || !Data(Table, 24) || Word(117) != Flag ||
+      Word(58) != Table + 12 || (Flag >= Table && Flag < Table + 24))
+    return false;
+  for (unsigned I = 0; I != 6; ++I)
+    if (!Match(79 + 6 * I, {0x89, 0x0d}) || Word(81 + 6 * I) != Table + 4 * I)
+      return false;
+  const auto Leaf = Target(29);
+  if (!checkedOnexitCode(Image, Leaf, 12))
+    return false;
+  const auto *Query = Image.readVA(Leaf, 12);
+  if (!Query || llvm::support::endian::read32le(Query) != 0x0539c033 ||
+      llvm::support::endian::read32le(Query + 8) != 0xc3c0950f)
+    return false;
+  const va_t State = llvm::support::endian::read32le(Query + 4);
+  return Data(State, 4) && (State + 4 <= Flag || State > Flag) &&
+         (State + 4 <= Table || State >= Table + 24) &&
+         Target(47) == Target(62) &&
+         onexitImport(Image, Target(47), "_initialize_onexit_table",
+                      coff_loader::isUCRTRuntimeProvider);
+}
+
+// In the source view only, the C ABI preserves ESI on normal returns.
+// Keep its stack value on the sole edge where it can have another use.
+// Do not remove the stack adjustment, change the ABI or drop the edge.
+bool projectOnexitSave(MedFunc &F, const BinaryImage &Image) {
+  if (F.Params.size() != 3 || F.Blocks.size() != 16 || F.SkippedSSA ||
+      !F.CompleteLiftCoverage || !F.UnsafeIndirectBranchAddresses.empty() ||
+      F.ExceptionMetadata || F.RegistrationStates || F.AnalystStackFrame ||
+      F.EntryKind != StackEntryKind::Call || F.CalleePopBytes ||
+      F.Blocks.front().StartAddr != F.Entry ||
+      !F.Blocks.front().Preds.empty() ||
+      !checkedOnexitInitializer(Image, F.Entry))
+    return false;
+  for (const auto &P : F.Params)
+    if (P.Kind != MedVar::Param || P.Size != 4 || P.RegOff != kNoParamReg)
+      return false;
+  MedBlock *Save = nullptr, *Compare = nullptr, *Failure = nullptr;
+  for (auto &B : F.Blocks) {
+    if (B.Role != MedBlockRole::Machine || !B.ExceptionalPreds.empty() ||
+        !B.ExceptionalSuccs.empty() ||
+        (&B != &F.Blocks.front() && B.Preds.empty()))
+      return false;
+    if (B.StartAddr == F.Entry + 16)
+      Save = &B;
+    if (B.StartAddr == F.Entry + 24)
+      Compare = &B;
+    if (B.StartAddr == F.Entry + 127)
+      Failure = &B;
+  }
+  if (!Save || !Compare || !Failure || Save->EndAddr != Compare->StartAddr ||
+      Compare->EndAddr != F.Entry + 29 || Save->Ops.size() < 2 ||
+      Save->Preds.size() != 1 || Save->Preds.front() != F.Blocks.front().Id ||
+      Compare->Preds.size() != 1 || Compare->Preds.front() != Save->Id ||
+      Failure->Preds.size() != 1 || Failure->Preds.front() != Compare->Id ||
+      !llvm::is_contained(Save->Succs, Compare->Id) ||
+      !llvm::is_contained(Compare->Succs, Failure->Id))
+    return false;
+  const auto &Reserve = Save->Ops.front();
+  auto &Store = Save->Ops[1];
+  if (Reserve.Opcode != NdOp::INT_SUB || Reserve.NumInputs != 2 ||
+      Reserve.Addr != Save->StartAddr || Reserve.Output.Kind != MedVar::Reg ||
+      Reserve.Output.RegOff != x86reg::RSP || !Reserve.Inputs[1].isConst() ||
+      Reserve.Inputs[1].ConstVal != 4 || Store.Opcode != NdOp::STORE ||
+      Store.Addr != Reserve.Addr || Store.Dead || Store.PrologueSave ||
+      Store.NumInputs != 2 || Store.Inputs[0] != Reserve.Output ||
+      Store.Inputs[1].Kind != MedVar::Reg || Store.Inputs[1].Size != 4 ||
+      Store.Inputs[1].RegOff != x86reg::RSI || Store.Inputs[1].SSAVer ||
+      Store.MemoryOrdering != NdMemoryOrdering::None ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  // Keep the push's original source location on the conditional copy.
+  Failure->Ops.insert(Failure->Ops.begin(), Store);
+  Store.PrologueSave = true;
+  for (auto &Call : F.CallInfos)
+    if (Call.BlockId == Failure->Id)
+      ++Call.OpIdx;
+  return true;
+}
+
+// The only intervening write between PUSH 1 and CALL goes through the
+// UCRT's __p__commode accessor to the CRT-owned word.
+bool callsOnexitWithOne(const BinaryImage &Image, const MedFunc &F,
+                        const MedCallInfo &Call) {
+  if (Call.IsIndirect || Call.SourceCallHint || Call.ArgumentsFromPrototype ||
+      Call.Args.size() != 3 || !Call.Args[0].isConst() ||
+      Call.Args[0].ConstVal != 1 || Call.Args[0].Size != 4 ||
+      Call.Args[1].Kind != MedVar::Unspecified || Call.Args[1].Size != 4 ||
+      Call.Args[2].Kind != MedVar::Unspecified || Call.Args[2].Size != 4 ||
+      Call.OpIdx < 0 || F.Blocks.empty() ||
+      Call.BlockId != F.Blocks.front().Id || !F.Blocks.front().Preds.empty() ||
+      !F.Blocks.front().ExceptionalPreds.empty() ||
+      static_cast<size_t>(Call.OpIdx) >= F.Blocks.front().Ops.size())
+    return false;
+  const auto &Op = F.Blocks.front().Ops[Call.OpIdx];
+  if (Op.Dead || Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+      !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != Call.TargetAddr ||
+      Op.ExactArguments || Op.SourceCallHint || Op.Addr < 9 ||
+      Op.Addr - 9 < F.Blocks.front().StartAddr ||
+      !checkedOnexitCode(Image, Op.Addr - 9, 14))
+    return false;
+  const auto *B = Image.readVA(Op.Addr - 9, 14);
+  if (!B || B[0] != 0xe8 || B[5] != 0x6a || B[6] != 1 || B[7] != 0x89 ||
+      B[8] != 0x30 || B[9] != 0xe8)
+    return false;
+  const auto Relative = [&](unsigned Index) {
+    return static_cast<int32_t>(llvm::support::endian::read32le(B + Index));
+  };
+  if (Op.Addr + 5 + Relative(10) != Call.TargetAddr)
+    return false;
+  // An E8 byte inside another instruction's displacement is not a call.
+  // Require the actual preceding call on this single-entry path, with
+  // the same target as the bytes leading into PUSH and MOV.
+  const va_t Accessor = Op.Addr - 4 + Relative(1);
+  for (int I = Call.OpIdx; I > 0; --I) {
+    const auto &Prev = F.Blocks.front().Ops[I - 1];
+    if (Prev.Addr < Op.Addr - 9)
+      return false;
+    if (Prev.Opcode != NdOp::CALL && Prev.Opcode != NdOp::INDIR_CALL)
+      continue;
+    return !Prev.Dead && Prev.Addr == Op.Addr - 9 &&
+           Prev.Opcode == NdOp::CALL && Prev.NumInputs == 1 &&
+           Prev.Inputs[0].isConst() && Prev.Inputs[0].ConstVal == Accessor &&
+           !Prev.DoesNotReturn && !Prev.SourceCallHint &&
+           onexitImport(Image, Accessor, "__p__commode",
+                        coff_loader::isUCRTStdioProvider);
+  }
+  return false;
+}
+
+} // namespace
+
+void med_calling_conv_detail::settleI386OnexitInputs(
+    const BinaryImage &Image, std::vector<MedFunc> &Funcs) {
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.Bits != Bitness::Bits32 || Image.IsRelocatable || !Image.Base)
+    return;
+  std::set<va_t> Initializers;
+  for (auto &F : Funcs)
+    if (projectOnexitSave(F, Image))
+      Initializers.insert(F.Entry);
+  if (Initializers.empty())
+    return;
+  for (auto &F : Funcs)
+    if (F.CompleteLiftCoverage && !F.SkippedSSA && !F.AnalystStackFrame &&
+        F.UnsafeIndirectBranchAddresses.empty() && !F.ExceptionMetadata &&
+        !Image.functionHasBytePatch(F.Entry))
+      for (auto &Call : F.CallInfos)
+        if (Initializers.count(Call.TargetAddr) &&
+            callsOnexitWithOne(Image, F, Call))
+          Call.Args[1] = Call.Args[2] =
+              MedVar::makeConst(0, 4, ConstantAddressProvenance::Scalar);
 }
 
 extern const AbiCallPolicy I386AbiCallPolicy;

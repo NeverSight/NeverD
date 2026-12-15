@@ -1561,6 +1561,69 @@ TEST(WindowsEHModesCorpus, Arm64OutlinedUnwindsKeepTheirParentTargets) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Full = decompileToSource(Input, 120, {}, LLVM);
+    ASSERT_TRUE(static_cast<bool>(Full)) << toString(Full.takeError());
+    const auto Call =
+        StringRef(*Full).split("sub_401FC1((void*)").second.split('\n').first;
+    EXPECT_TRUE(Call.contains("1, 0, 0)")) << Call.str();
+    for (bool Alone : {false, true}) {
+      SCOPED_TRACE(Alone);
+      const std::array<StringRef, 1> Select{"--func=0x401fc1"};
+      auto Single = Alone ? decompileToSource(Input, 120, Select, LLVM)
+                          : Expected<std::string>(*Full);
+      ASSERT_TRUE(static_cast<bool>(Single)) << toString(Single.takeError());
+      const auto Body = StringRef(*Single)
+                            .rsplit("sub_401FC1(void* arg0,")
+                            .second.split(" {\n")
+                            .second.split("\n}")
+                            .first;
+      ASSERT_TRUE(Body.contains("__debugbreak()"));
+      ASSERT_EQ(Body.count("__builtin_trap()"), 1u);
+      const auto Before = Body.split("__builtin_trap()").first;
+      EXPECT_TRUE(Before.contains(LLVM ? "arg0 <" : "arg0 != 1"));
+      EXPECT_TRUE(Body.contains("_seh_filter_dll(arg1,"));
+    }
+  }
+
+  // The last variant embeds the entire E8 rel32 pattern in a MOV.
+  // There is no __p__commode call to prove the destination of the store.
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Embedded("\x8b\xf0\xe8\x8a\x10\x00\x00\x6a\x01\x89\x30\xe8",
+                           12);
+  for (StringRef Needle : {StringRef("\x83\xfe\x01\x75\x62"),
+                           StringRef("_initialize_onexit_table"),
+                           StringRef("\x89\x0d\x80\x44\x40"), Embedded}) {
+    auto Bytes = (*File)->getBuffer().str();
+    const auto At = StringRef(Bytes).find(Needle);
+    ASSERT_NE(At, StringRef::npos);
+    if (Needle == Embedded)
+      Bytes.replace(At, 2, "\xc7\x40");
+    else
+      Bytes[At + 2] ^= 1;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-onexit", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    auto Source = decompileToSource(Path.str().str(), 120, {}, true);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const auto Call =
+        StringRef(*Source).split("sub_401FC1((void*)").second.split('\n').first;
+    EXPECT_TRUE(Call.contains("no recovered")) << Call.str();
+  }
+}
+
 // Neither literal asks vfprintf for an argument. R9 reaches the first
 // print only through a caller whose other parameters remain observable.
 TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {

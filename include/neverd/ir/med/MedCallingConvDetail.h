@@ -168,6 +168,11 @@ void settleARMSourceSpills(const BinaryImage &Image,
 void bindARMSourceHandlerFrames(const BinaryImage &Image,
                                 std::vector<MedFunc> &Funcs);
 
+/// Project the Win32 onexit initializer's stack inputs onto the paths
+/// that observe them, retaining the continuation after a breakpoint.
+void settleI386OnexitInputs(const BinaryImage &Image,
+                            std::vector<MedFunc> &Funcs);
+
 /// Name the inherited GPRs read by standalone Microsoft funclets,
 /// after ordinary call arguments have been recovered for source output.
 void exposeARMHandlerInputs(const BinaryImage &Image,

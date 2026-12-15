@@ -3,6 +3,48 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 onexit initialization and breakpoint resumption (2026-12-15)
+
+In six clang-cl probes the initializer continues into a filter wrapper
+if INT3 resumes. Keep that edge, the three-word signature and the ESI
+save on the failure path. For a checked call with a literal one the
+normal initializer never consumes the last two slots. Require both
+table calls and the storage and provider of the CRT imports. The E8 of
+the commode accessor must be a lifted call. A MOV whose displacement
+and immediate spell out that call fooled a byte-only trial. The test
+`Win32OnexitInitializationSkipsResumedInputs` covers that counterexample.
+
+Against ff2818692c, 24 of 1,536 files changed, two functions in each.
+Both modes lost 24 diagnostics. The six remaining ESI reads are now
+conditional on an uninitialized table and an invalid argument. All 132
+mutated inputs kept the call diagnostics. In 432 controlled instruction
+traces, 72 simulated resumptions consumed the last two words. Six of
+them also read the saved ESI. The invalid path still stops in generated
+source. Do not treat the breakpoint as a return.
+
+Across both source writers and selections, 6,912 emulated comparisons
+checked the normal returns, state changes and invalid-input stops.
+[Windows x86 run 49493737021](https://github.com/gmh5225/test_mac_intel/actions/runs/49493737021)
+ran 96 builds with the system UCRT. All 1,152 checks passed. These
+tests used extracted initializers and caller prefixes, controlled
+startup state and separate backing storage.
+
+799 optimized sites remain. Three standalone ARM64 leaves have only
+their own runtime function entries. Six instructions add two to a word
+through X25 or X27 in 72 controlled executions. No scope identifies
+an owner. There are 530 conditional sites, 220 behind an earlier stop,
+four with no SSA edge and 42 in the initial block of a C++ try.
+
+The last 42 require no exception to reach. In the 14 original Win32
+C++ probes the success message follows three direct calls.
+[Windows x86 run 49494955684](https://github.com/gmh5225/test_mac_intel/actions/runs/49494955684)
+checked the unmodified programs. Both builds of every extracted LLVM C
+prefix stop saving EBX before the ESI and EDI saves. Clang reports a
+missing catch in all 84 complete body extracts. The prefixes use a
+test-only catch. They do not prove whole-body C++ dispatch. Keep all
+three inputs per frame until catch continuations and cleanup semantics
+can be verified together.
+
 ## ARM64 filters using a parent stack word (2026-12-14)
 
 Three leaf filters read the same protected word as the nine cleanups
