@@ -59,6 +59,16 @@ def run(executable):
         # The worker's own answer is for the program that opened the input.
         assert ok(client, "metadata")["path"] == str(image)
 
+        # A call that failed leaves the engine's error set until the next
+        # call that reports through it. The layout views do not, so they
+        # still answer and do not repeat that error as their own.
+        failed = client.call("call_paths", {"waypoints": ["function_0"]})
+        assert failed["status"] == "error", failed
+        for view in ("sections", "segments", "exports", "headers"):
+            assert ok(client, "binary_layout", {"view": view})["view"] == view
+        assert client.call("call_paths", {"waypoints": ["function_0"]})["status"] == "error"
+        assert "status" not in json.loads(tool(client, "inspect_binary", {"view": "sections"}))
+
         # A second session in one process is refused, and so is another
         # input's identity.
         again = client.call("analysis_tools_open", {"path": str(image), "sha256": identity})

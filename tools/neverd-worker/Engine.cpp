@@ -7184,7 +7184,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!query)
       throw Error("unsupported",
                   "The loaded engine does not expose this layout view");
-    auto data = backendJson(query(session_), true);
+    // The engine answers these from the loaded image and neither sets nor
+    // clears its error for them: an error still set is an earlier call's.
+    auto data = backendJson(query(session_));
     if (view == "headers")
       return {{"view", view}, {"headers", std::move(data)}};
     auto result =
