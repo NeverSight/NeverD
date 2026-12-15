@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CLogicalCondition.h"
+#include "../COFFArm64Break.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -64,7 +65,6 @@
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
-#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
@@ -5192,7 +5192,9 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if (BreakCode) {
     if (!AfterCxxThrow) {
       emitIndent(Indent);
-      OS << aarch64BreakC(*BreakCode) << ";\n";
+      OS << arm64BreakAtEntryC(Img, FunctionEntry.value_or(0), *BreakCode,
+                               false)
+         << ";\n";
       if (IID != llvm::Intrinsic::debugtrap &&
           !llvm::isa_and_nonnull<llvm::UnreachableInst>(Call.getNextNode())) {
         emitIndent(Indent);

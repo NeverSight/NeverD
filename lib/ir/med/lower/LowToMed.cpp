@@ -57,6 +57,7 @@
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
@@ -1319,7 +1320,14 @@ MedFunc LowToMedConverter::convertFunction(
         StaticAllocatorSlots ? llvm::function_ref<bool(va_t)>(StaticSlot)
                              : nullptr);
   }
+  if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
+      SourceReturnProjectionEnabled && !BoundEntry)
+    Physical = seh_local_unwind::projectArm64StackCookie(*Image, SourceLow);
   const LowFunc &Low = Physical ? *Physical : SourceLow;
+  // The unwind protocol counts the original BL and its implicit allocation.
+  // Reusing the expanded SP arithmetic would count the cookie slot twice.
+  const LowFunc &UnwindEvidence =
+      TheArch == Arch::AArch64 && Physical ? SourceLow : Low;
   if (isPowerPC(TheArch))
     requirePPCConditionalReturnLinks(Low);
   const bool MIPS16Literals =
@@ -3057,7 +3065,7 @@ MedFunc LowToMedConverter::convertFunction(
   }
 
   try {
-    modelSEHLocalUnwindExits(Func, Low);
+    modelSEHLocalUnwindExits(Func, UnwindEvidence);
     debugVerifyMedFunc(Func, "modelSEHLocalUnwindExits");
 
     x86_registration::RegistrationRoots(Low, TheArch, Fmt)
@@ -3251,7 +3259,7 @@ MedFunc LowToMedConverter::convertFunction(
             }
       }
     }
-    buildSsa(Func, Low);
+    buildSsa(Func, UnwindEvidence);
     if (LinuxCalls && SourceReturnProjectionEnabled &&
         (TheArch == Arch::X86 || TheArch == Arch::X64))
       bindX86EntryHighBytes(Func);

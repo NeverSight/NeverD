@@ -3,6 +3,47 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 stack cookie calls and failure code (2026-12-15)
+
+The caller reserves its cookie through a BL. Its matching check reloads
+the slot from SP+8, decodes it relative to SP, and compares it against
+the current global. On success it preserves X0. On mismatch it passes
+the decoded value to the second comparison. Require both helper bodies,
+the inverse epilogue, the only normal return and the whole reporting
+chain. Even a direct branch to a candidate entry proved insufficient.
+A self-call in the reporter passed that test. Match the final routine
+and keep W0 equal to 2 at the fast-fail BRK.
+
+Expand the pair only for source projection. Keep the physical BL for
+the unwind convention or it will count the 16-byte allocation twice.
+An analysis-only flag added to every projection also reintroduced
+entry-register reads in LLVM C. Preserve the original flag instead.
+
+Against 167cae29ef the 1,536-file sweep changed 92 files. Of the 1,920
+changed definitions, 64 are parents, 40 are memory helpers, 92 are
+failure routines and 1,724 move a handler's offsets by 16. The latter
+cover 431 callbacks. Four parent frame placements and two optimization
+levels checked 14,752 compiled address expressions. All 1,698 mutations
+kept ordinary call handling. The 16 parents lost 102 diagnostics in
+each mode.
+
+[Windows ARM64 run 49562776862](https://github.com/gmh5225/test_mac_intel/actions/runs/49562776862)
+ran the extracted pairs and their comparisons with controlled frame
+storage and an observed reporting call. All 101,376 checks passed.
+With the emitted terminal routine enabled, all 256 children exited
+with 0xc0000409. The linked images contain the W0 setup next to BRK.
+The same run repeated the leaf, filter and cleanup drivers. The full
+128 parent bodies compiled to verified IR and objects at /Od-equivalent
+and /O2. This does not establish whole-program equivalence.
+
+544 sites remain in the original 1,017-site ledger. There are 472
+conditional paths, 70 behind stops or without a usable edge and two
+dispatch edges. None is locally direct in the current model. The
+throw object in two ARM64 catch funclets is live on input 31. Do not
+classify them as dead. Keep the 406 remaining guards under open call
+contracts. A fixed AL result removes 184 of them in an experiment,
+but the opposite result brings them back.
+
 ## Win32 catch paths and ARM64 register leaves (2026-12-15)
 
 340a674774 recovers the Win32 nested reference, rethrow and cleanup

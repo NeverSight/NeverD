@@ -1572,6 +1572,67 @@ TEST(WindowsEHModesCorpus, Arm64StandaloneUnwindRetainsItsFrameInput) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Arm64StackCookieRequiresTheWholePair) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/gs/o0/"
+                     "abi-probe/seh_probe-msvc-aarch64-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Bytes = (*File)->getBuffer();
+  constexpr size_t Text = 0x400;
+  ASSERT_EQ(Bytes.substr(Text + 0x1a4, 4), StringRef("\x97\xff\xff\x97", 4));
+  ASSERT_EQ(Bytes.substr(Text + 0x29c, 4), StringRef("\x61\xff\xff\x97", 4));
+
+  // Change a single operand of the store, global load, conditional branch,
+  // failure thunk, second comparison, terminal trap or epilogue. Neither
+  // end of a mismatched pair may consume the other end's stack adjustment.
+  for (size_t Offset :
+       {0u, 0x10u, 0x28u, 0x34u, 0x58u, 0x80u, 0xacu, 0xb0u, 0x298u, 0x1578u}) {
+    SCOPED_TRACE(Offset);
+    auto Patched = Bytes.str();
+    if (Offset)
+      Patched[Text + Offset] ^= Offset == 0x1578 ? 0x20 : 1;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-gs", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Patched;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x140001198"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      if (!Offset || Offset == 0x1578) {
+        auto Failure = decompileToSource(Path.str().str(), 120,
+                                         {"--func=0x140002570"}, LLVM);
+        ASSERT_TRUE(static_cast<bool>(Failure))
+            << toString(Failure.takeError());
+        EXPECT_EQ(StringRef(*Failure).contains("mov w0, #2\\n\\tbrk #0xF003"),
+                  !Offset);
+      }
+      const auto Body = StringRef(*Source).rsplit(" sub_140001198(").second;
+      ASSERT_FALSE(Body.empty());
+      EXPECT_EQ(Body.count(LLVM ? "__atomic_store("
+                                : "neverd_mem_store_relaxed_i64("),
+                Offset ? 0u : 1u);
+      EXPECT_EQ(
+          Body.count(LLVM ? "__atomic_load(" : "neverd_mem_load_relaxed_i64("),
+          Offset ? 0u : 1u);
+      if (!Offset) {
+        EXPECT_EQ(Body.count("sub_140001070("), 1u);
+        EXPECT_TRUE(
+            Body.contains(LLVM ? "&frame0 + 88" : "&stack_storage.var_m28"));
+        EXPECT_FALSE(Body.contains("no recovered"));
+      } else {
+        EXPECT_TRUE(Body.contains("sub_140001000("));
+        EXPECT_TRUE(Body.contains("sub_140001020("));
+      }
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64UnownedLeafKeepsItsRegisterAndUnwind) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2026/aarch64/native/gs/o2/"
@@ -1675,7 +1736,7 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
       SCOPED_TRACE(Address.str());
       const std::string Name = "sub_" + Address.str() + "(";
       const std::string Site =
-          LLVMC ? Name + "1, (uint64_t)(uintptr_t)(&frame0.var_m1D0));"
+          LLVMC ? Name + "1, (uint64_t)(uintptr_t)(&frame0.var_m1E0));"
                 : "/* finally handler @ 0x" + Address.str() + " */";
       EXPECT_TRUE(StringRef(*Source).contains(Site));
       EXPECT_TRUE(StringRef(*Parent).contains(Site));
@@ -1697,10 +1758,10 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
           ASSERT_NE(At, StringRef::npos);
           const auto Clause = Text.substr(At).split('\n').first;
           EXPECT_TRUE(Clause.contains("GetExceptionInformation()"));
-          EXPECT_TRUE(Clause.contains("&frame0.var_m1D0 + 0)"));
+          EXPECT_TRUE(Clause.contains("&frame0.var_m1E0 + 0)"));
         }
       } else {
-        EXPECT_TRUE(Text.contains("__except (stack_storage.var_m1D0 - 3)"));
+        EXPECT_TRUE(Text.contains("__except (stack_storage.var_m1E0 - 3)"));
       }
     }
     auto Filter = decompileToSource(Input, 120, {"--func=0x140005C84"}, LLVMC);

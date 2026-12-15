@@ -15,6 +15,7 @@
 #include "../CDisplayFrameRecord.h"
 #include "../CExceptionSupport.h"
 #include "../CLogicalCondition.h"
+#include "../COFFArm64Break.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -52,7 +53,6 @@
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
-#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
@@ -2852,8 +2852,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (Opts.TheArch != Arch::AArch64 || E.Operands.size() != 1 || !Code ||
           Code->Kind != ExprKind::Const)
         throw std::invalid_argument("AArch64 BRK requires an imm16");
-      return aarch64BreakC(
-          Code->ConstVal,
+      return arm64BreakAtEntryC(
+          Opts.Image, CurrentFunc ? CurrentFunc->Entry : 0, Code->ConstVal,
           E.DoesNotReturn ||
               isUnconditionalTrapIntrinsic(Intrinsic::Brk, Code->ConstVal));
     }
