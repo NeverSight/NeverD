@@ -346,14 +346,17 @@ NEVERD_API const char *neverd_search_string(neverd_session_t Sess,
                                             int CaseSensitive, int MaxResults);
 /// Bounded search in address order. Options: kind (bytes/text/immediate),
 /// pattern, limit (1..4096), optional exclusive from address, backward and
-/// case_sensitive booleans. Returns owned JSON {items,complete,next_address};
-/// a non-null next_address resumes after the last item in the same direction.
-/// Immediate pages decode native executable ranges in bounded chunks. Repeat
-/// the same request while building is true. coverage and undecoded_ranges
-/// report skipped ranges; matches do not assert reachability or include memory
-/// displacements. Numeric values use the logical operand width.
-/// Matches stay within one segment's initialized bytes. Invalid options fail
-/// with null and a session error. Legacy search uses the same matcher.
+/// case_sensitive booleans. A bytes pattern is hexadecimal pairs, where `?`
+/// stands for a digit of any value: `48 8B ?? 24` and `4?` match any byte
+/// there and any byte 0x40-0x4F. Returns owned JSON
+/// {items,complete,next_address}; a non-null next_address resumes after the
+/// last item in the same direction. Immediate pages decode native executable
+/// ranges in bounded chunks. Repeat the same request while building is true.
+/// coverage and undecoded_ranges report skipped ranges; matches do not assert
+/// reachability or include memory displacements. Numeric values use the logical
+/// operand width. Matches stay within one segment's initialized bytes. Invalid
+/// options fail with null and a session error. Legacy search uses the same
+/// matcher.
 NEVERD_API const char *neverd_search_page(neverd_session_t Sess,
                                           const char *OptionsJSON);
 

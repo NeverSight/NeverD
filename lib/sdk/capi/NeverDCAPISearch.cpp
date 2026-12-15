@@ -32,11 +32,14 @@ using namespace neverd::sdk;
 namespace {
 // Both the legacy queries and the paged query share segment boundaries,
 // overlap matching and case folding here. A cursor is exclusive.
+// A byte matches its pattern byte in the bits \p Mask keeps, all of them
+// where it is empty: a wildcard nibble keeps none of its four.
 llvm::json::Object searchPage(neverd::sdk::Session &S,
                               llvm::ArrayRef<unsigned char> Pattern,
                               bool CaseSensitive, bool TextContext,
                               std::optional<uint64_t> From, bool Backward,
-                              size_t Limit) {
+                              size_t Limit,
+                              llvm::ArrayRef<unsigned char> Mask = {}) {
   llvm::json::Array Items;
   using Segment = typename std::decay_t<decltype(S.Img.Segments)>::value_type;
   std::vector<const Segment *> Segments;
@@ -70,7 +73,8 @@ llvm::json::Object searchPage(neverd::sdk::Session &S,
           return CaseSensitive ? C
                                : static_cast<unsigned char>(std::tolower(C));
         };
-        if (Fold(Seg->Data[I + J]) != Fold(Pattern[J])) {
+        const unsigned char Kept = Mask.empty() ? 0xFF : Mask[J];
+        if ((Fold(Seg->Data[I + J]) & Kept) != (Fold(Pattern[J]) & Kept)) {
           Match = false;
           break;
         }
@@ -181,7 +185,7 @@ const char *neverd_search_page(neverd_session_t Sess, const char *OptionsJSON) {
       return Fail("search cursor must be an address string");
     From = Value;
   }
-  std::vector<unsigned char> Bytes;
+  std::vector<unsigned char> Bytes, Mask;
   if (Kind == "immediate") {
     try {
       return dupStr(jsonToString(llvm::json::Value(searchNativeImmediates(
@@ -192,25 +196,38 @@ const char *neverd_search_page(neverd_session_t Sess, const char *OptionsJSON) {
     }
   }
   if (Kind == "bytes") {
-    int High = -1;
+    // Pairs of hexadecimal digits, `?` standing for a digit of any value:
+    // `??` matches any byte, and `4?` one of 0x40 to 0x4F.
+    int High = -1, HighMask = 0;
+    bool Known = false;
     for (const unsigned char C : *Pattern) {
       if (C == ' ' || C == '\t')
         continue;
       const int Digit = C >= '0' && C <= '9'   ? C - '0'
                         : C >= 'a' && C <= 'f' ? C - 'a' + 10
                         : C >= 'A' && C <= 'F' ? C - 'A' + 10
+                        : C == '?'             ? 0
                                                : -1;
       if (Digit < 0)
-        return Fail("Byte patterns contain hexadecimal pairs");
-      if (High < 0)
+        return Fail("Byte patterns contain hexadecimal pairs, ? standing "
+                    "for any digit");
+      const int DigitMask = C == '?' ? 0 : 0xF;
+      Known |= DigitMask != 0;
+      if (High < 0) {
         High = Digit;
-      else {
+        HighMask = DigitMask;
+      } else {
         Bytes.push_back(static_cast<unsigned char>(High * 16 + Digit));
+        Mask.push_back(static_cast<unsigned char>(HighMask * 16 + DigitMask));
         High = -1;
       }
     }
     if (Bytes.empty() || High >= 0)
-      return Fail("Byte patterns contain hexadecimal pairs");
+      return Fail("Byte patterns contain hexadecimal pairs, ? standing "
+                  "for any digit");
+    // A pattern of wildcards alone matches at every address.
+    if (!Known)
+      return Fail("A byte pattern needs at least one hexadecimal digit");
   } else if (Kind == "text") {
     Bytes.assign(Pattern->bytes_begin(), Pattern->bytes_end());
   } else
@@ -219,7 +236,7 @@ const char *neverd_search_page(neverd_session_t Sess, const char *OptionsJSON) {
       *S, Bytes,
       Kind == "bytes" || Options->getBoolean("case_sensitive").value_or(false),
       Kind == "text", From, Options->getBoolean("backward").value_or(false),
-      size_t(Limit));
+      size_t(Limit), Mask);
   return dupStr(jsonToString(llvm::json::Value(std::move(Page))));
 }
 

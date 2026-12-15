@@ -262,21 +262,19 @@ std::vector<Tool> catalog() {
             {"data_refs", Flag},
             {"exclude", nodes()}},
            {}, {"address", "function"}),
-      tool(
-          "search", "search",
-          "Find hex bytes (\"48 89 e5\"), text or an immediate operand "
-          "(\"0x40000000\"), in address order; from=next_address "
-          "continues.",
-          {{"kind",
-            {{"type", "string"}, {"enum", {"bytes", "text", "immediate"}}}},
-           {"pattern", {{"type", "string"}, {"minLength", 1}}},
-           {"from", {{"type", "string"}}},
-           {"limit",
-            integer(
-                1,
-                ::neverd::limits::binary_tools::kToolsCatalogSearchLimitIntegerMaximum)},
-           {"case_sensitive", Flag}},
-          {"kind", "pattern"}),
+      tool("search", "search",
+           "Find hex bytes (\"48 89 e5\"; ?? matches any byte and 4? "
+           "any of 0x40-0x4F), text or an immediate operand "
+           "(\"0x40000000\"), in address order; from=next_address "
+           "continues.",
+           {{"kind",
+             {{"type", "string"}, {"enum", {"bytes", "text", "immediate"}}}},
+            {"pattern", {{"type", "string"}, {"minLength", 1}}},
+            {"from", {{"type", "string"}}},
+            {"limit", integer(1, ::neverd::limits::binary_tools::
+                                     kToolsCatalogSearchLimitIntegerMaximum)},
+            {"case_sensitive", Flag}},
+           {"kind", "pattern"}),
   };
 }
 
@@ -594,8 +592,9 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
   if (Representation == "fast")
     copy(Payload, Out, {"mapping_status", "reason", "left_out"});
-  for (const char *Key : {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
-                          "next_offset", "complete", "unread"}) {
+  for (const char *Key :
+       {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
+        "next_offset", "complete", "unread"}) {
     const auto &Value = member(Payload, Key);
     if (!(Value.is_null() || (Value.is_array() && Value.empty()) ||
           (Value.is_string() && Value.get_ref<const std::string &>().empty())))
@@ -608,7 +607,8 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       (Out["representation"] == "c" || Out["representation"] == "llvmc") &&
       !Text.empty()) {
     // The same C in fewer tokens; the legend lists every abbreviation.
-    auto View = Numbers ? reading::readingPage(Text, *Numbers) : reading::readingView(Text);
+    auto View = Numbers ? reading::readingPage(Text, *Numbers)
+                        : reading::readingView(Text);
     Text = std::move(View.Text);
     if (!View.Legend.empty())
       Out["legend"] = View.Legend;
@@ -818,7 +818,7 @@ void validate(const Json &Arguments, const Json &Schema) {
     for (const auto &Name : *Required)
       if (!Arguments.contains(Name.get_ref<const std::string &>()))
         throw QueryError{-32602, "Missing required tool argument: " +
-                                   Name.get<std::string>()};
+                                     Name.get<std::string>()};
   if (const auto Alts = Schema.find("oneOf"); Alts != Schema.end()) {
     size_t Present = 0;
     std::string Names;
@@ -847,10 +847,9 @@ bool hexAddress(std::string_view Text) {
   });
 }
 
-std::pair<std::string, bool> compactResult(const std::string &Operation,
-                                           const Json &Arguments,
-                                           const Json &Response,
-                                           const reading::TemporaryNames *Numbers) {
+std::pair<std::string, bool>
+compactResult(const std::string &Operation, const Json &Arguments,
+              const Json &Response, const reading::TemporaryNames *Numbers) {
   if (!Response.is_object())
     return {Response.dump(-1, ' ', false, Json::error_handler_t::replace),
             true};

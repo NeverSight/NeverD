@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace {
 std::string takeString(const char *value) {
@@ -104,6 +105,44 @@ TEST_F(SearchCAPITest, SearchPagesContinuePast4096AndReverseWithoutRepeating) {
         R"({"pattern":"C","kind":"bytes"})",
         R"({"pattern":"CC","from":"oops"})",
         R"({"pattern":"CC","backward":0})"})
+    EXPECT_EQ(neverd_search_page(Session, Options), nullptr) << Options;
+}
+
+TEST_F(SearchCAPITest, ByteWildcardsMatchAnyDigitTheyStandFor) {
+  // `??` matches any byte and `4?` any byte 0x40-0x4F, as signatures write
+  // the operands that vary between builds.
+  std::string Bytes(64, '\x90');
+  Bytes.replace(8, 4, "\x48\x8B\x05\x24");
+  Bytes.replace(20, 4, "\x48\x8B\x7F\x24");
+  Bytes.replace(32, 4, "\x48\x8B\x05\x25");
+  Bytes.replace(44, 4, std::string("\x4F\x8B\x00\x24", 4));
+  const auto Path = write("wildcards.bin", Bytes);
+  ASSERT_EQ(
+      neverd_session_set_load_options(
+          Session, R"({"loader":"binary","processor":"x86_64","base":"0x0"})"),
+      0);
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Addresses = [&](const char *Options) {
+    std::vector<std::string> Found;
+    auto Page =
+        llvm::json::parse(takeString(neverd_search_page(Session, Options)));
+    if (!Page)
+      return Found;
+    for (const auto &Item : *Page->getAsObject()->getArray("items"))
+      Found.push_back(Item.getAsObject()->getString("addr")->str());
+    return Found;
+  };
+  EXPECT_EQ(Addresses(R"({"kind":"bytes","pattern":"48 8B ?? 24"})"),
+            (std::vector<std::string>{"0x8", "0x14"}));
+  EXPECT_EQ(Addresses(R"({"kind":"bytes","pattern":"4? 8B ?? 24"})"),
+            (std::vector<std::string>{"0x8", "0x14", "0x2C"}));
+  EXPECT_EQ(Addresses(R"({"kind":"bytes","pattern":"488B?5"})"),
+            (std::vector<std::string>{"0x8", "0x20"}));
+  // Wildcards alone would match at every address, and a lone digit or `?`
+  // completes no pair.
+  for (const char *Options : {R"({"kind":"bytes","pattern":"?? ??"})",
+                              R"({"kind":"bytes","pattern":"48 ?"})",
+                              R"({"kind":"bytes","pattern":"4G"})"})
     EXPECT_EQ(neverd_search_page(Session, Options), nullptr) << Options;
 }
 
