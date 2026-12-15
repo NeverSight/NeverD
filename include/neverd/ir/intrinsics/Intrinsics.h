@@ -622,6 +622,12 @@ enum class Intrinsic : uint16_t {
   PPCFAdd = 18120,
   PPCFMul = 18121,
 
+  // Append-only. An x86 RET that pops a word other than the caller's return
+  // address goes to that word (X86ReturnSlot.h): operands the target and
+  // the word's offset from the entry stack pointer. Control leaves the
+  // function; whether it reaches the caller again is unknown.
+  X86ReturnTransfer = 18122,
+
   _Count = 21000
 };
 

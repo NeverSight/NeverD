@@ -3584,9 +3584,11 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "recoverConstantDivisions");
     }
-    // A RET that pops a slot straddling the caller's return address goes to
-    // no caller.
-    requireX86ReturnSlots(Func, TheArch, Fmt);
+    // A RET that pops a slot straddling the caller's return address jumps to
+    // the word it pops.
+    if (lowerX86ReturnTransfers(Func, TheArch, Fmt,
+                                [this] { return allocVarId(); }))
+      debugVerifyMedFunc(Func, "lowerX86ReturnTransfers");
     if (LinuxCalls && SourceReturnProjectionEnabled) {
       // Wait for copy propagation and dead flag elimination. Otherwise
       // unused carry/borrow calculations look like escaping cursor uses.

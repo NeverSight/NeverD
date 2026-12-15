@@ -200,6 +200,25 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
   return Bytes;
 }
 
+/// The body of the definition of \p Name in \p Text, from the end of the
+/// line that opens it to its closing brace. A declaration, which ends in a
+/// semicolon, is not it.
+std::string definitionBody(const std::string &Text, llvm::StringRef Name) {
+  const std::string Key = " " + Name.str() + "(";
+  for (size_t At = Text.find(Key); At != std::string::npos;
+       At = Text.find(Key, At + 1)) {
+    const size_t LineEnd = Text.find('\n', At);
+    if (LineEnd == std::string::npos)
+      return {};
+    if (!llvm::StringRef(Text).slice(At, LineEnd).ends_with("{"))
+      continue;
+    const size_t End = Text.find("\n}\n", LineEnd);
+    return End == std::string::npos ? std::string()
+                                    : Text.substr(LineEnd, End - LineEnd);
+  }
+  return {};
+}
+
 class ELFFunctionListingTest : public NeverDLiftTest {
 protected:
   llvm::Expected<BinaryImage> loadFixture(bool Is64, bool DynamicFirst,
@@ -462,11 +481,13 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
   EXPECT_FALSE(AtEntry.errContains("lies inside")) << AtEntry.err;
 }
 
-TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressIsRefused) {
+TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   // A 16-bit LEAVE pops two bytes. After a 32-bit push of %ebp it leaves
-  // the RET two bytes below the return address, so the RET goes to bytes
-  // of it and of the saved frame pointer: no caller a C return names. A
-  // frame pushed with 16 bits too is balanced and decompiles.
+  // the RET two bytes below the return address, so the RET goes to the
+  // word made of the saved frame pointer's high half and the return
+  // address's low half. The function keeps its body, and C jumps to that
+  // word in assembly where the RET is. A frame pushed with 16 bits too is
+  // balanced and returns.
   const fs::path Source = tmpFile("leave16.s");
   {
     std::ofstream Out(Source);
@@ -478,6 +499,8 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressIsRefused) {
            "  movl %esp, %ebp\n"
            "  movl 8(%ebp), %eax\n"
            "  addl $5, %eax\n"
+           "  movl 12(%ebp), %ecx\n"
+           "  movl %eax, (%ecx)\n"
            "  .byte 0x66, 0xc9\n"
            "  retl\n"
            ".size unbalanced, .-unbalanced\n"
@@ -490,7 +513,19 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressIsRefused) {
            "  addl $5, %eax\n"
            "  .byte 0x66, 0xc9\n"
            "  retl\n"
-           ".size balanced, .-balanced\n";
+           ".size balanced, .-balanced\n"
+           ".globl caller\n"
+           ".type caller,@function\n"
+           "caller:\n"
+           "  pushl 4(%esp)\n"
+           "  pushl $3\n"
+           "  call unbalanced\n"
+           "  addl $8, %esp\n"
+           "  pushl $4\n"
+           "  call balanced\n"
+           "  addl $4, %esp\n"
+           "  retl\n"
+           ".size caller, .-caller\n";
   }
   const fs::path Object = tmpFile("leave16.o");
   const fs::path Library = tmpFile("leave16.so");
@@ -499,24 +534,63 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressIsRefused) {
                      Object.string()});
   if (!Assembled.ok())
     GTEST_SKIP() << "clang cannot assemble i386 here: " << Assembled.err;
-  const RunResult Linked = exec("ld.lld", {"-shared", "-m", "elf_i386", "-o",
-                                           Library.string(), Object.string()});
+  const RunResult Linked =
+      exec("ld.lld", {"-shared", "-Bsymbolic", "-m", "elf_i386", "-o",
+                      Library.string(), Object.string()});
   if (!Linked.ok())
     GTEST_SKIP() << "ld.lld cannot link i386 here: " << Linked.err;
-  const fs::path C = tmpFile("leave16.c");
-  const RunResult Decompiled =
-      exec(ndBin(), {"decompile", "-o", C.string(), Library.string()});
-  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
-  std::ifstream Input(C);
+  const std::string Jump = "__asm__ volatile(\"jmp {*%0|%0}\"";
+  const std::string Note =
+      "pops its target 2 bytes below the caller's return address */";
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "leave16-llvm.c" : "leave16.c");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Library.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const RunResult Decompiled = exec(ndBin(), Args);
+    ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    EXPECT_EQ(Text.find("neverd.not-decompiled"), std::string::npos) << Text;
+    const std::string Unbalanced = definitionBody(Text, "unbalanced");
+    ASSERT_FALSE(Unbalanced.empty()) << Text;
+    // The store before the RET, then the jump with what the RET does.
+    const size_t Store = Unbalanced.find(" = ");
+    const size_t At = Unbalanced.find(Jump);
+    ASSERT_NE(At, std::string::npos) << Unbalanced;
+    EXPECT_LT(Store, At) << Unbalanced;
+    EXPECT_NE(Unbalanced.find(Note), std::string::npos) << Unbalanced;
+    // The word is the saved frame pointer's high half and the return
+    // address's low half, both named, with nothing left unknown.
+    EXPECT_NE(Unbalanced.find("__builtin_return_address(0)"), std::string::npos)
+        << Unbalanced;
+    EXPECT_NE(Unbalanced.find("__builtin_frame_address(1)"), std::string::npos)
+        << Unbalanced;
+    EXPECT_EQ(Unbalanced.find("__builtin_trap"), std::string::npos)
+        << Unbalanced;
+    EXPECT_NE(Unbalanced.find("__builtin_unreachable();", At),
+              std::string::npos)
+        << Unbalanced;
+    // The balanced frame returns, and the caller goes on to call it.
+    const std::string Balanced = definitionBody(Text, "balanced");
+    EXPECT_NE(Balanced.find("return"), std::string::npos) << Text;
+    EXPECT_EQ(Balanced.find(Jump), std::string::npos) << Text;
+    const std::string Caller = definitionBody(Text, "caller");
+    const size_t First = Caller.find("unbalanced(");
+    ASSERT_NE(First, std::string::npos) << Text;
+    EXPECT_NE(Caller.find("balanced(4)", First), std::string::npos) << Text;
+  }
+  // The function alone, where a refusal would fail the run.
+  const fs::path Alone = tmpFile("leave16-alone.c");
+  const RunResult Viewed =
+      exec(ndBin(), {"decompile", "--func=unbalanced", "-o", Alone.string(),
+                     Library.string()});
+  ASSERT_TRUE(Viewed.ok()) << Viewed.err;
+  std::ifstream Input(Alone);
   const std::string Text((std::istreambuf_iterator<char>(Input)), {});
-  const size_t Refusal = Text.find("neverd.not-decompiled: unbalanced");
-  ASSERT_NE(Refusal, std::string::npos) << Text;
-  EXPECT_NE(Text.find("2 bytes below the caller's return address", Refusal),
-            std::string::npos)
-      << Text;
-  EXPECT_EQ(Text.find("neverd.not-decompiled: balanced"), std::string::npos)
-      << Text;
-  EXPECT_NE(Text.find(" balanced("), std::string::npos) << Text;
+  EXPECT_NE(Text.find(Jump), std::string::npos) << Text;
 }
 
 TEST_F(ELFFunctionListingTest, CrossReferencesTakeAFunctionOrImportName) {

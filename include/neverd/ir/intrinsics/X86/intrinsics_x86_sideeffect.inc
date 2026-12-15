@@ -23,6 +23,7 @@ SIDEEFFECT(Intrinsic::IntN);
 // far / interrupt / syscall returns (terminal architectural control transfers)
 SIDEEFFECT(Intrinsic::Retf);
 SIDEEFFECT(Intrinsic::Iret);
+SIDEEFFECT(Intrinsic::X86ReturnTransfer);
 SIDEEFFECT(Intrinsic::Sysretq);
 SIDEEFFECT(Intrinsic::Sysexitq);
 SIDEEFFECT(Intrinsic::X86Sysenter);

@@ -25,6 +25,7 @@
 #include "neverd/backend/llvm/X86/X86BoundNative.h"
 #include "neverd/backend/llvm/X86/X86DescriptorStateNative.h"
 #include "neverd/backend/llvm/X86/X86FlagsNative.h"
+#include "neverd/backend/llvm/X86/X86ReturnTransferAsm.h"
 #include "neverd/backend/llvm/X86/X86ScalarSystemNative.h"
 #include "neverd/backend/llvm/X86/X86SystemRegisterAsm.h"
 
@@ -222,6 +223,24 @@ bool MedLLVMEmitter::emitX86DebugTrap(const MedOp &Op, Intrinsic IC,
         llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);
     // A UD1 a sanitizer raised carries the check it names.
     markInstructionText(*Builder.CreateCall(Fn, {}), Op, IC);
+    return true;
+  }
+  case I::X86ReturnTransfer: {
+    // A RET that pops a word other than its return address jumps to that
+    // word (X86ReturnSlot.h), which C reaches in assembly that LLVMC prints.
+    // The call returns, as the jump may reach the caller again: LLVM must not
+    // take a caller's continuation for dead.
+    if (Op.Output.Size || Op.NumInputs != 3 || !Op.Inputs[2].isConst())
+      return false;
+    llvm::Value *Target = getVar(Op.Inputs[1], Builder);
+    auto *Type = llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx),
+                                         {Target->getType()}, false);
+    auto *Asm = llvm::InlineAsm::get(
+        Type,
+        x86ReturnTransferAssembly(x86ReturnTransferNote(
+            Op.Addr, static_cast<int64_t>(Op.Inputs[2].ConstVal))),
+        X86ReturnTransferConstraints, /*hasSideEffects=*/true);
+    Builder.CreateCall(Asm, {Target});
     return true;
   }
   case I::Retf:

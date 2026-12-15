@@ -32,6 +32,7 @@
 #include "../render/X86/X86FourSource.h"
 #include "../render/X86/X86Hle.h"
 #include "../render/X86/X86RepState.h"
+#include "../render/X86/X86ReturnTransfer.h"
 #include "../render/X86/X86Sgx.h"
 #include "../render/X86/X86SystemState.h"
 #include "../render/X86/X86UD0.h"
@@ -6650,6 +6651,16 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
                                                   ResultLive, ArgStrs)) {
     emitIndent(Indent);
     OS << *SystemState;
+    return true;
+  }
+  if (auto Transfer =
+          renderX86ReturnTransferCall(Opts.TheArch, Call, ArgStrs)) {
+    // Nothing runs after the jump: the return LLVM keeps after it, so no
+    // caller's continuation reads as dead, is not the source's.
+    writeCIndentedSnippet(OS.stream(), *Transfer, Indent);
+    emitIndent(Indent);
+    OS << "__builtin_unreachable();\n";
+    AfterCxxThrow = true;
     return true;
   }
 

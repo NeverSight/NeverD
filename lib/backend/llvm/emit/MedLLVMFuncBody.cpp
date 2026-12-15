@@ -1248,10 +1248,29 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         // A debugger trap CFGBuilder ends a path with goes on, if a debugger
         // resumes it, in code that is not the function's: the path traps
         // there, as one that leaves the image does, rather than return.
+        // An x86 RET's jump to a computed word (X86ReturnSlot.h) may reach
+        // the caller again: the path returns after it, so LLVM keeps the
+        // caller's continuation, and LLVMC prints nothing after the jump.
+        const auto ReturnTransfer = [&] {
+          const MedOp &Last = Blk.Ops.back();
+          return Last.NumInputs >= 1 && Last.Inputs[0].isConst() &&
+                 Last.Inputs[0].ConstVal ==
+                     static_cast<uint64_t>(Intrinsic::X86ReturnTransfer);
+        };
         if (Func.DoesNotReturn)
           Builder.CreateUnreachable();
-        else if (RunsOff ||
-                 (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC))
+        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC &&
+                 ReturnTransfer()) {
+          // What reaches a caller after the jump, if anything does, is no
+          // value it could know: an unrecovered one, which its code cannot
+          // fold.
+          if (auto *Integer =
+                  llvm::dyn_cast<llvm::IntegerType>(CurFunc->getReturnType()))
+            Builder.CreateRet(llvm_source_unknown::create(Builder, Integer));
+          else
+            EmitDefaultRet();
+        } else if (RunsOff || (!Blk.Ops.empty() &&
+                               Blk.Ops.back().Opcode == NdOp::INTRINSIC))
           EmitLeftImage(Builder);
         else
           EmitDefaultRet();

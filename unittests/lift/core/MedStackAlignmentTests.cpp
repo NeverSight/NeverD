@@ -14,8 +14,8 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/LowToMed.h"
-#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedIntegerReturnRange.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
@@ -119,7 +119,7 @@ LowFunc boundedIntegerLeaf(Arch Architecture) {
   return Func;
 }
 
-TEST(X86ReturnSlot, ARetOffTheReturnAddressByPartOfASlotIsRefused) {
+TEST(X86ReturnSlot, ARetOffTheReturnAddressByPartOfASlotJumpsToItsWord) {
   for (const Arch Architecture : {Arch::X86, Arch::X64}) {
     SCOPED_TRACE(static_cast<int>(Architecture));
     const uint16_t Slot = getTargetRegInfo(Architecture).PointerSize;
@@ -137,17 +137,48 @@ TEST(X86ReturnSlot, ARetOffTheReturnAddressByPartOfASlotIsRefused) {
       Ops.push_back(Return);
       return Func;
     };
-    // A 16-bit LEAVE pops two bytes: the RET reads two of the return
-    // address's bytes and two of the frame pointer's.
-    EXPECT_THROW(
-        requireX86ReturnSlots(Returning(2), Architecture, BinaryFormat::ELF),
-        LowToMedConversionError);
+    int Next = 100;
+    const auto NewTemp = [&] { return Next++; };
+    // A 16-bit LEAVE pops two bytes: the RET takes the frame pointer's bytes
+    // from the third on and the return address's first ones, and jumps there.
+    MedFunc Unbalanced = Returning(2);
+    ASSERT_TRUE(lowerX86ReturnTransfers(Unbalanced, Architecture,
+                                        BinaryFormat::ELF, NewTemp));
+    const auto &Ops = Unbalanced.Blocks[0].Ops;
+    ASSERT_EQ(Ops.size(), 11u);
+    const std::vector<NdOp> Opcodes = {
+        NdOp::INT_SUB,   NdOp::LOAD,     NdOp::INT_ADD, NdOp::LOAD,
+        NdOp::INT_RIGHT, NdOp::INT_LEFT, NdOp::INT_OR,  NdOp::INTRINSIC};
+    for (size_t I = 0; I < Opcodes.size(); ++I) {
+      EXPECT_EQ(Ops[3 + I].Opcode, Opcodes[I]) << I;
+      EXPECT_EQ(Ops[3 + I].Addr, 0x1010u) << I;
+    }
+    EntryStackOffsetProof Proof(Unbalanced, Architecture, BinaryFormat::ELF);
+    EXPECT_EQ(Proof.offset(Ops[3].Output), -int64_t(Slot));
+    EXPECT_EQ(Proof.offset(Ops[5].Output), 0);
+    EXPECT_EQ(Ops[4].Inputs[0].Id, Ops[3].Output.Id);
+    EXPECT_EQ(Ops[6].Inputs[0].Id, Ops[5].Output.Id);
+    EXPECT_EQ(Ops[7].Inputs[0].Id, Ops[4].Output.Id);
+    EXPECT_EQ(Ops[7].Inputs[1].ConstVal, 16u);
+    EXPECT_EQ(Ops[8].Inputs[0].Id, Ops[6].Output.Id);
+    EXPECT_EQ(Ops[8].Inputs[1].ConstVal, (Slot - 2u) * 8u);
+    // The jump: its target and the word's offset from the entry stack
+    // pointer.
+    ASSERT_EQ(Ops[10].NumInputs, 3u);
+    EXPECT_EQ(Ops[10].Inputs[0].ConstVal,
+              static_cast<uint64_t>(Intrinsic::X86ReturnTransfer));
+    EXPECT_EQ(Ops[10].Inputs[1].Id, Ops[9].Output.Id);
+    EXPECT_EQ(static_cast<int64_t>(Ops[10].Inputs[2].ConstVal),
+              2 - int64_t(Slot));
+    EXPECT_FALSE(Ops[10].Output.Size);
     // A balanced frame, and a whole slot moved as a stack probe moves its
-    // return address, are for the slot's own proofs.
-    EXPECT_NO_THROW(requireX86ReturnSlots(Returning(Slot), Architecture,
-                                          BinaryFormat::ELF));
-    EXPECT_NO_THROW(
-        requireX86ReturnSlots(Returning(0), Architecture, BinaryFormat::ELF));
+    // return address, stay returns for the slot's own proofs.
+    for (const uint64_t Pop : {uint64_t(Slot), uint64_t(0)}) {
+      MedFunc Func = Returning(Pop);
+      EXPECT_FALSE(lowerX86ReturnTransfers(Func, Architecture,
+                                           BinaryFormat::ELF, NewTemp));
+      EXPECT_EQ(Func.Blocks[0].Ops.back().Opcode, NdOp::RETURN);
+    }
   }
 }
 

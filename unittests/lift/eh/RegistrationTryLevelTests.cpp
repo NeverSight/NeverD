@@ -32,7 +32,6 @@
 #include "neverd/ir/low/RegistrationCxxState.h"
 #include "neverd/ir/low/RegistrationSharedCall.h"
 #include "neverd/ir/med/LowToMed.h"
-#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/ir/med/X86/X86RegistrationPhysicalFrame.h"
@@ -2808,13 +2807,6 @@ TEST(RegistrationTryLevel, CxxEAXHelperProjectionRechecksTheCurrentEntry) {
     LowToMedConverter Converter;
     if (Mutation != 23)
       Converter.setBinaryImage(&Image);
-    // A five-byte first push leaves the RET popping a slot one byte off the
-    // caller's return address: no conversion accepts that body.
-    if (Mutation == 14) {
-      EXPECT_THROW(Converter.convert(Low, Arch::X86, BinaryFormat::COFF),
-                   LowToMedConversionError);
-      continue;
-    }
     const auto Med = Converter.convert(Low, Arch::X86, BinaryFormat::COFF);
     const bool KeepsCall =
         std::any_of(Med.Blocks.begin(), Med.Blocks.end(), [&](const auto &B) {

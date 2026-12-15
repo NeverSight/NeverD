@@ -13,6 +13,7 @@
 
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
+#include "../render/X86/X86ReturnTransfer.h"
 #include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
 
@@ -1611,6 +1612,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
   case StmtKind::Call:
     if (!Stmt.CallExpr)
       return;
+    // An x86 RET's jump to a word other than its return address, which C
+    // reaches only in assembly; nothing runs after it.
+    if (const HighExpr &Call = *Stmt.CallExpr;
+        Call.IntrinsicId == Intrinsic::X86ReturnTransfer &&
+        Call.Operands.size() == 2 && Call.Operands[0] && Call.Operands[1] &&
+        Call.Operands[1]->Kind == ExprKind::Const) {
+      writeCIndentedSnippet(
+          OS,
+          renderX86ReturnTransfer(
+              Stmt.sourceAddress(),
+              static_cast<int64_t>(Call.Operands[1]->ConstVal),
+              exprStr(*Call.Operands[0])),
+          Indent);
+      emitIndent(Indent);
+      OS << "__builtin_unreachable();\n";
+      break;
+    }
     if (isCxxThrowExpr(Stmt.CallExpr.get())) {
       emitIndent(Indent);
       writeCxxThrowExpr(Stmt, *Stmt.CallExpr);
