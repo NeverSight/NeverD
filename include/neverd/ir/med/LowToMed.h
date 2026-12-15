@@ -516,11 +516,11 @@ private:
   /// the effect nor exposes an uninitialized post-instruction register value.
   void materializePredicatedEffects(MedFunc &Func, const LowFunc &Low);
 
+  /// Registers and temporaries share these identities, before SSA and after
+  /// it: a pass that adds a temporary takes the next one.
   int allocVarId() { return NextVarId++; }
-  int allocTempId() { return NextTempId++; }
 
   int NextVarId = 0;
-  int NextTempId = 0;
   uint32_t NextCallSiteId = 1;
   Arch TargetArch = Arch::Unknown;
   /// Set by convert(). Win64 COFF preserves RSI/RDI; SysV does not.

@@ -1649,7 +1649,6 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
   NextVarId = 0;
-  NextTempId = 0;
   NextCallSiteId = 1;
   StackSlots.clear();
   RegVarMap.clear();
@@ -3563,11 +3562,25 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "foldImmutableTableScans");
     }
+    // The passes below add temporaries. Whatever numbered the values before
+    // them, a new one repeats no identity the function already holds.
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const PhiNode &Phi : Block.Phis)
+        NextVarId = std::max(NextVarId, Phi.Output.Id + 1);
+      for (const MedOp &Op : Block.Ops) {
+        if (Op.Output.Kind == MedVar::Reg || Op.Output.Kind == MedVar::Temp)
+          NextVarId = std::max(NextVarId, Op.Output.Id + 1);
+        for (uint8_t I = 0; I < Op.NumInputs; ++I)
+          if (Op.Inputs[I].Kind == MedVar::Reg ||
+              Op.Inputs[I].Kind == MedVar::Temp)
+            NextVarId = std::max(NextVarId, Op.Inputs[I].Id + 1);
+      }
+    }
     // A constant division reads as the C that writes it once SSA and
     // propagation have settled its operations, before any selector plan
     // binds them.
     if (ConstantDivisionRecovery &&
-        recoverConstantDivisions(Func, [this] { return allocTempId(); })) {
+        recoverConstantDivisions(Func, [this] { return allocVarId(); })) {
       runDce(Func);
       debugVerifyMedFunc(Func, "recoverConstantDivisions");
     }
