@@ -82,6 +82,7 @@
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
+#include "neverd/ir/med/X86/X86ReturnSlot.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -3570,6 +3571,9 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "recoverConstantDivisions");
     }
+    // A RET that pops a slot straddling the caller's return address goes to
+    // no caller.
+    requireX86ReturnSlots(Func, TheArch, Fmt);
     if (LinuxCalls && SourceReturnProjectionEnabled) {
       // Wait for copy propagation and dead flag elimination. Otherwise
       // unused carry/borrow calculations look like escaping cursor uses.

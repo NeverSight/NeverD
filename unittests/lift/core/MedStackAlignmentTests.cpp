@@ -15,10 +15,12 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedIntegerReturnRange.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
+#include "neverd/ir/med/X86/X86ReturnSlot.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
@@ -115,6 +117,38 @@ LowFunc boundedIntegerLeaf(Arch Architecture) {
   Func.Blocks[2].Succs = {3};
   Func.Blocks[3].Preds = {1, 2};
   return Func;
+}
+
+TEST(X86ReturnSlot, ARetOffTheReturnAddressByPartOfASlotIsRefused) {
+  for (const Arch Architecture : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    const uint16_t Slot = getTargetRegInfo(Architecture).PointerSize;
+    // A push of the frame pointer, then a pop of Pop bytes before the RET.
+    const auto Returning = [&](uint64_t Pop) {
+      MedFunc Func = frameWithEntrySP(Architecture);
+      auto &Ops = Func.Blocks[0].Ops;
+      Ops.push_back(op(NdOp::INT_SUB, reg(1, Architecture),
+                       reg(0, Architecture), MedVar::makeConst(Slot, Slot)));
+      Ops.push_back(op(NdOp::INT_ADD, reg(2, Architecture),
+                       reg(1, Architecture), MedVar::makeConst(Pop, Slot)));
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = 0x1010;
+      Ops.push_back(Return);
+      return Func;
+    };
+    // A 16-bit LEAVE pops two bytes: the RET reads two of the return
+    // address's bytes and two of the frame pointer's.
+    EXPECT_THROW(
+        requireX86ReturnSlots(Returning(2), Architecture, BinaryFormat::ELF),
+        LowToMedConversionError);
+    // A balanced frame, and a whole slot moved as a stack probe moves its
+    // return address, are for the slot's own proofs.
+    EXPECT_NO_THROW(requireX86ReturnSlots(Returning(Slot), Architecture,
+                                          BinaryFormat::ELF));
+    EXPECT_NO_THROW(
+        requireX86ReturnSlots(Returning(0), Architecture, BinaryFormat::ELF));
+  }
 }
 
 TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {

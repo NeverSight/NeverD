@@ -432,6 +432,63 @@ std::optional<unsigned> referencesFound(const std::string &Report) {
   return static_cast<unsigned>(std::stoul(Report.substr(Start, At - Start)));
 }
 
+TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressIsRefused) {
+  // A 16-bit LEAVE pops two bytes. After a 32-bit push of %ebp it leaves
+  // the RET two bytes below the return address, so the RET goes to bytes
+  // of it and of the saved frame pointer: no caller a C return names. A
+  // frame pushed with 16 bits too is balanced and decompiles.
+  const fs::path Source = tmpFile("leave16.s");
+  {
+    std::ofstream Out(Source);
+    Out << ".text\n"
+           ".globl unbalanced\n"
+           ".type unbalanced,@function\n"
+           "unbalanced:\n"
+           "  pushl %ebp\n"
+           "  movl %esp, %ebp\n"
+           "  movl 8(%ebp), %eax\n"
+           "  addl $5, %eax\n"
+           "  .byte 0x66, 0xc9\n"
+           "  retl\n"
+           ".size unbalanced, .-unbalanced\n"
+           ".globl balanced\n"
+           ".type balanced,@function\n"
+           "balanced:\n"
+           "  pushw %bp\n"
+           "  movl %esp, %ebp\n"
+           "  movl 6(%esp), %eax\n"
+           "  addl $5, %eax\n"
+           "  .byte 0x66, 0xc9\n"
+           "  retl\n"
+           ".size balanced, .-balanced\n";
+  }
+  const fs::path Object = tmpFile("leave16.o");
+  const fs::path Library = tmpFile("leave16.so");
+  const RunResult Assembled =
+      exec("clang", {"--target=i386-linux-gnu", "-c", Source.string(), "-o",
+                     Object.string()});
+  if (!Assembled.ok())
+    GTEST_SKIP() << "clang cannot assemble i386 here: " << Assembled.err;
+  const RunResult Linked = exec("ld.lld", {"-shared", "-m", "elf_i386", "-o",
+                                           Library.string(), Object.string()});
+  if (!Linked.ok())
+    GTEST_SKIP() << "ld.lld cannot link i386 here: " << Linked.err;
+  const fs::path C = tmpFile("leave16.c");
+  const RunResult Decompiled =
+      exec(ndBin(), {"decompile", "-o", C.string(), Library.string()});
+  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+  std::ifstream Input(C);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  const size_t Refusal = Text.find("neverd.not-decompiled: unbalanced");
+  ASSERT_NE(Refusal, std::string::npos) << Text;
+  EXPECT_NE(Text.find("2 bytes below the caller's return address", Refusal),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("neverd.not-decompiled: balanced"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find(" balanced("), std::string::npos) << Text;
+}
+
 TEST_F(ELFFunctionListingTest, CrossReferencesTakeAFunctionOrImportName) {
   // `xrefs --addr` reads its target as `disasm --func` does: a function's
   // name, then an import's, where its PLT entry takes the calls, then a
