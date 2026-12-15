@@ -586,6 +586,43 @@ TEST(FastX86Windows, RejectsAnUnmappedTableWithoutInventingCases) {
   EXPECT_NE(Walk.find("computed jump"), std::string::npos) << Walk;
 }
 
+TEST(FastX86Windows, KeepsAMappedDispatchWithoutAssumingTableContents) {
+  // A guard can bound a writable table without proving either destination.
+  auto Image = stackFixture({0x83, 0xf8, 1, 0x77, 7, 0xff, 0x24, 0x85, 0, 0x20,
+                             0x40, 0, 0xb8, 7, 0, 0, 0, 0xc3});
+  const uint8_t Slots[] = {0x0c, 0x10, 0x40, 0, 0x0c, 0x10, 0x40, 0};
+  fasttest::mapBytes(Image, ".data", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_109"}};
+  const auto Output = fasttest::decompile(Image, Entries);
+  ASSERT_FALSE(leftOut(Output, "nd_fixture_109")) << Output;
+  EXPECT_NE(Output.find("goto *"), std::string::npos) << Output;
+  EXPECT_NE(Output.find("unverified jump table entry at"), std::string::npos)
+      << Output;
+  EXPECT_NE(Output.find("return 7;"), std::string::npos) << Output;
+  EXPECT_EQ(Output.find("case "), std::string::npos);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("computed jump"), std::string::npos) << Walk;
+}
+
+TEST(FastX86Windows, KeepsADirectCallBeforeAnUnplacedReturn) {
+  // The callee returns normally. Loading ESP from memory afterwards
+  // leaves the destination of the following RET unknown.
+  const auto Image = stackFixture(
+      {0xe8, 3, 0, 0, 0, 0x8b, 0x21, 0xc3, 0xb8, 7, 0, 0, 0, 0xc3});
+  const auto Output = fasttest::decompile(
+      Image, {{Text, "nd_fixture_110"}, {Text + 8, "nd_fixture_111"}});
+  ASSERT_FALSE(leftOut(Output, "nd_fixture_110")) << Output;
+  const auto Caller = functionText(Output, "nd_fixture_110");
+  EXPECT_NE(Caller.find("nd_fixture_111("), std::string::npos) << Output;
+  EXPECT_NE(Caller.find("Stack pointer at RET"), std::string::npos) << Output;
+  EXPECT_EQ(Caller.find("return 7;"), std::string::npos);
+}
+
 TEST(FastX86Windows, KeepsOpaqueFloatingStoresWithoutAnIntegerComputation) {
   // FLD1 / FXCH ST(2) / FSTP [ECX] / RET. The store has known bytes,
   // but there is no proof of the value it stores or of a floating result.

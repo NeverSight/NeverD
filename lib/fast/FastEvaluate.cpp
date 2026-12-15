@@ -1554,13 +1554,21 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   // With no frame origin, a complete register write or external store
   // can still stand alone. A symbolic post-call position cannot prove
   // a displaced return.
+  // A direct call remains observable even if a later instruction
+  // replaces ESP. Its cleanup must still pass the ordinary checks.
+  const auto HasDirectCall = [&] {
+    return llvm::any_of(Body->Statements, [](const Statement &S) {
+      return S.Kind == StatementKind::Call && S.A == NoValue;
+    });
+  };
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
            ? Values.stackOffset(Top) > 0 || preparedRegister() != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
-                                  Body->hasIndependentEffect(Values, false)));
+                                  Body->hasIndependentEffect(Values, false) ||
+                                  HasDirectCall()));
   if (!KeepEffects && Insn.Address >= Function->Entry &&
       !Function->OverlappingStreams && !UsesIncomingFrame() &&
       !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
