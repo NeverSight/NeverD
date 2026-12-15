@@ -8,6 +8,35 @@ TextArea {
     ContextMenu.menu: EditMenu { editor: composer }
     signal submitRequested()
 
+    // Leave a steady mark in the padding beside an empty prompt. Once there
+    // is text, Qt positions the delegate and the desktop sets its blink rate.
+    cursorDelegate: Rectangle {
+        id: caret
+        objectName: "composerCaret"
+        width: 2
+        color: composer.color
+        readonly property bool empty: !composer.length && !composer.inputMethodComposing
+        visible: composer.activeFocus && composer.cursorVisible && !composer.readOnly
+                 && composer.selectionStart === composer.selectionEnd
+        transform: Translate {
+            x: !caret.empty ? 0 : composer.effectiveHorizontalAlignment === TextEdit.AlignRight ? 4 : -4
+        }
+        Timer {
+            id: flash
+            interval: Math.max(0, Qt.styleHints.cursorFlashTime / 2)
+            running: caret.visible && !caret.empty && interval > 0
+            repeat: true
+            onTriggered: caret.opacity = 1 - caret.opacity
+            onRunningChanged: caret.opacity = 1
+        }
+        Connections {
+            target: composer
+            function onCursorPositionChanged() {
+                if (flash.running) flash.restart()
+            }
+        }
+    }
+
     Keys.onPressed: event => {
         if (inputMethodComposing || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
                 || (event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
