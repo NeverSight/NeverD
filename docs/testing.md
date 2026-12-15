@@ -24296,6 +24296,13 @@ views. Each must stay readable with the reason `goSourceFlow` gives, or its
 decompilation must fail; none may print its runtime calls as plain calls. Some
 arm functions do not decode yet: the code after a `RET` that only reaches
 `runtime.deferreturn` stops the decoder.
+`GoSourceEH.EveryResultReachesACallerOutsideTheRun` translates, on x86-64
+Linux, three functions no translated caller reads every result of: one whose
+deferred call recovers a panic and sets its error beside its count, one that
+returns a flag beside a value, and one that returns two floats around an
+integer. Each unit returns the record Go's registers hold, integer results
+first, which the C main reads whole, and both views must print what the
+program's main prints.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value

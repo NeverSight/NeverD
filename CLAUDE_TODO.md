@@ -1238,15 +1238,27 @@ Open, in order:
   `runtime.throw` control matched normal return and fatal exit without
   recovery on eight targets in runs 48941449310 and 48941817459. Android
   arm64 and iOS device builds have link coverage only. The mixed-result
-  support described below requires proof of the result locations. Other
-  two-result functions can still expose only the first result in C.
+  support described below requires proof of the result locations. A
+  function translated alone returns every result where x86-64 ELF DWARF
+  gives each registers (`resolveGoRegisterResults`); without that DWARF, and
+  on arm64, Mach-O and PE, it returns only the results its callers in the
+  run read.
   The test uses host threads to stand in for goroutines. The image storage
   provider must relocate pointers using PE base relocations, Mach-O rebases
   or ELF relocations, or place a fixed executable at its original address.
   Code addresses in Go data still refer to the original code. HighC prints the
   statements after a write barrier routine, which never returns, as if it did
   (dead code), and declares the runtime entries whose calls it rewrote.
-  Goroutines, cgo and signal-delivered panics remain unsupported.
+  Translated Go starts no goroutine: a `go` statement stays a call of
+  `runtime.newproc`, which the support library does not stand for, so the
+  program does not link. A cgo call goes through a `_Cfunc_` wrapper, which
+  Go compiles under the stack ABI (`cgo_unsafe_args`) without the pclntab's
+  assembly flag, so NeverD takes it for register-ABI code; its C function
+  writes the result through the address of the wrapper's argument words, and
+  both views read that word where nothing wrote it (the general "results
+  written through an address" case of Go's stack results). A hardware fault
+  in translated Go, such as a nil dereference a deferred recover would stop,
+  ends the program where Go would panic.
   Go code on its stack-based internal ABI (386, arm, amd64 before Go 1.17)
   states no defer, panic or recover: `goSourceFlow` keeps such a function
   readable with the reason. Go 386's own C drops ABI0 results, which its

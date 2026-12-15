@@ -1448,6 +1448,17 @@ std::vector<uint8_t> makeELFDWARFGoFixture(bool RegisterABI) {
   result("~r0", Int);
   result("~r1", Int);
   Info.push_back(0);
+  // Go lists the results of a function that defers twice.
+  function("main.twice", 1);
+  result("~r0", Int);
+  result("~r0", Int);
+  result("~r1", Pointer);
+  result("~r1", Pointer);
+  Info.push_back(0);
+  function("main.clash", 1);
+  result("~r0", Int);
+  result("~r0", Pointer);
+  Info.push_back(0);
   const auto mixed = [&](llvm::StringRef Name, unsigned Words, uint32_t Stack) {
     function(Name, 1);
     input("a", {DW_OP_reg0});
@@ -2426,6 +2437,27 @@ TEST(DWARFGoSignatures, ARegisterABIResultIsTheReturnValue) {
   }
   EXPECT_TRUE(Go.ByName.at("main.text").Params.empty());
   EXPECT_TRUE(Go.ByName.at("main.two").Params.empty());
+}
+
+TEST(DWARFGoSignatures, AResultListedTwiceIsOneResult) {
+  // A deferring function's DWARF lists each result again for the copy its
+  // deferred calls may change: Go returns it once, in its register.
+  const GoDWARFFunctions Go = loadGoDWARFFixture(/*RegisterABI=*/true);
+  ASSERT_NE(Go.Context, nullptr);
+  const auto Results = [&](const char *Name) {
+    return Go.Context->resolveGoRegisterResults(Go.ByName.at(Name).Addr);
+  };
+  const auto Two = Results("main.two");
+  ASSERT_TRUE(Two);
+  EXPECT_EQ(Two->Integer, (std::vector<uint16_t>{8, 8}));
+  const auto Twice = Results("main.twice");
+  ASSERT_TRUE(Twice);
+  EXPECT_EQ(Twice->Integer, (std::vector<uint16_t>{8, 8}));
+  EXPECT_TRUE(Twice->Floating.empty());
+  // A repeat of another type says nothing certain of the results, and
+  // neither does a record of 16 bytes whose members the DWARF leaves out.
+  EXPECT_FALSE(Results("main.clash"));
+  EXPECT_FALSE(Results("main.text"));
 }
 
 TEST(DWARFGoSignatures, EqualInputAndFrameSizesHaveDistinctResultRegisters) {

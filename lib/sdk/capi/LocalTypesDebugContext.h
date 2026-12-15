@@ -162,6 +162,10 @@ public:
   resolveGoMixedResultLayout(va_t Entry) const override {
     return Inner.resolveGoMixedResultLayout(Entry);
   }
+  std::optional<GoRegisterResults>
+  resolveGoRegisterResults(va_t Entry) const override {
+    return Inner.resolveGoRegisterResults(Entry);
+  }
   bool hasAuthenticatedObjectExtents() const override {
     return Inner.hasAuthenticatedObjectExtents();
   }

@@ -7626,7 +7626,18 @@ runtime_mapaccess2(...); if (!(uint8_t)t.field_1)`, beside a definition that
 returns `{zeroVal, 0}` and `{elem, 1}`. A function whose return hands back
 what a call it makes returns (`CALL g; RET`) reads those results of that call,
 until no count grows. A run of some functions alone shapes the callees it
-calls from its own calls. A read that only keeps the bytes a byte write leaves
+calls from its own calls. Where the image's DWARF gives each result of a
+function registers by Go's register assignment (x86-64 ELF,
+`resolveGoRegisterResults`: an integer or pointer takes a register, a float a
+floating one, a string, slice or interface its words, a struct the fields its
+DWARF lists and an array of at most one element its element; Go lists the
+results of a function that defers twice, and a repeat is the same result),
+every call of the function
+returns them all, and so does the function, whichever its callers in the run
+read: a unit translating `func split(n int) (int, error)` alone returned the
+count without the error, and a unit translating a caller now declares the
+record the callee's own unit returns. Without that DWARF, a function a run
+translates alone returns only what its callers in the run read. A read that only keeps the bytes a byte write leaves
 (`t = R[1:]; concat(t, v)` as well as `R & ~0xff | v`) reads no result, also
 where copy propagation dropped the merge's copy back into the register: `setg
 r9b; movzx r9d, r9b` in `runtime.traceStack` gave `callers` seven results, and

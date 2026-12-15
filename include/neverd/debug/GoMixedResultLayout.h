@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// A Go ABIInternal signature with scalar register values and a stack result.
+/// Go ABIInternal signatures: results in registers alone, and scalar register
+/// values with a stack result.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -28,6 +29,14 @@ struct GoMixedResultLayout {
   uint32_t StackResultOffset = 0;
   uint32_t StackResultBytes = 0;
   uint32_t ArgumentFrameBytes = 0;
+};
+
+/// The results a Go ABIInternal function returns, each in registers: the
+/// byte width of each in Go's integer bank (RAX, RBX, RCX, ...) and in its
+/// floating bank (X0, X1, ...), in order.
+struct GoRegisterResults {
+  std::vector<uint16_t> Integer;
+  std::vector<uint16_t> Floating;
 };
 
 } // namespace neverd

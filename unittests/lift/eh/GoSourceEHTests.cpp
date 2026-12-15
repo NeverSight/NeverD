@@ -988,6 +988,95 @@ int main(void) {
 }
 #endif
 
+#if defined(__linux__) && defined(__x86_64__)
+/// A function translated alone returns every result its DWARF gives a
+/// register, integer and floating, where no caller in its run reads them: a
+/// recovered panic's error beside its count, a flag beside a value, and
+/// floats around an integer, which the C caller reads as the record Go's
+/// registers hold. The DWARF of x86-64 ELF images states them
+/// (resolveGoRegisterResults).
+TEST(GoSourceEH, EveryResultReachesACallerOutsideTheRun) {
+  constexpr const char *Source = R"go(package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+var errNegative = errors.New("negative")
+
+//go:noinline
+func split(n int) (q int, err error) {
+	defer func() {
+		if recover() != nil {
+			q, err = -1, errNegative
+		}
+	}()
+	if n < 0 {
+		panic("negative")
+	}
+	return n / 2, nil
+}
+
+//go:noinline
+func pair(n int) (int, bool) {
+	if n < 0 {
+		return -n, false
+	}
+	return n, true
+}
+
+//go:noinline
+func floats(n int) (float64, int, float32) {
+	return float64(n) / 4, n * 3, float32(n) / 2
+}
+
+func main() {
+	q, err := split(9)
+	fmt.Println(q, err == nil)
+	q, err = split(-3)
+	fmt.Println(q, err == nil)
+	a, ok := pair(-7)
+	fmt.Println(a, ok)
+	x, y, z := floats(6)
+	fmt.Println(x, y, z)
+}
+)go";
+  constexpr const char *Driver = R"c(#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+/* Go's integer results first, then its floating ones, as C records. */
+typedef struct { int64_t q; uint64_t tab, data; } split_results;
+typedef struct { int64_t n; uint8_t ok; } pair_results;
+typedef struct { int64_t y; double x; float z; } floats_results;
+extern split_results split(int64_t) __asm__("main.split");
+extern pair_results pair(int64_t) __asm__("main.pair");
+extern floats_results floats(int64_t) __asm__("main.floats");
+int main(void) {
+  split_results s = split(9);
+  printf("%" PRId64 " %s\n", s.q, s.tab ? "false" : "true");
+  s = split(-3);
+  printf("%" PRId64 " %s\n", s.q, s.tab ? "false" : "true");
+  pair_results p = pair(-7);
+  printf("%" PRId64 " %s\n", p.n, p.ok ? "true" : "false");
+  floats_results f = floats(6);
+  printf("%g %" PRId64 " %g\n", f.x, f.y, (double)f.z);
+  return 0;
+}
+)c";
+  const GoFixture F{Source, {"main.split", "main.pair", "main.floats"}, Driver};
+  for (const View Into : {View::HighC, View::LLVMC}) {
+    SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+    std::string Want, Got;
+    translateAndRun(F, "", Into, "-O2", Want, Got);
+    if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+      return;
+    EXPECT_EQ(Want, "4 true\n-1 false\n7 false\n1.5 18 3\nexit 0: 4 true\n");
+    EXPECT_EQ(Got, Want);
+  }
+}
+#endif
+
 TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
   const GoFixture F{DeferFixture,
                     {"main.recoverInPlace", "main.namedResultRewrite",

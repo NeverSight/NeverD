@@ -309,7 +309,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   modelWideIntReturns(Img, Result, medStackProjection(Opts));
 
-  materializeGoCallResults(Img, Result);
+  materializeGoCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
   materializeGoStackResults(Img, Result,
                             Opts.SourceProjection && !Opts.PatchMode,
                             Opts.SourceProjection && !Opts.PatchMode);
