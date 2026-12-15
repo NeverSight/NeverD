@@ -344,6 +344,10 @@ private slots:
       const int title = server.Requests[0].contains("tools") ? 1 : 0;
       const auto request = server.Requests[title];
       QVERIFY(!request.contains("tools"));
+      // A reasoning model thinks inside the same allowance before it writes
+      // the title. A live one needed up to about 800 tokens for 24 characters.
+      QCOMPARE(request["max_output_tokens"].toInt(), kTitleOutputTokens);
+      QVERIFY(kTitleOutputTokens >= 1024);
       const auto input = request["input"].toArray();
       QCOMPARE(input.size(), 1);
       QCOMPARE(input.first().toObject()["content"].toString(),

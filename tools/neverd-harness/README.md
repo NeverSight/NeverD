@@ -810,6 +810,8 @@ language of the first question. Only the first 4,096 characters of that
 question are supplied, without attachments, memory, tools or prior messages.
 A side chat uses its own first question. This request may incur separate API
 usage and is excluded from the analysis reply's usage and speed indicators.
+Its output allowance is 1,024 tokens, because a reasoning model counts its
+thought against the same allowance as the title.
 The title is saved with the conversation. Follow-ups, switching projects and
 reopening existing conversations do not trigger new title requests. If naming
 fails, the conversation keeps the initial excerpt.

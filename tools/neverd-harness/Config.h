@@ -69,9 +69,11 @@ inline constexpr int kCaptureSettleMs = 200;
 // How long a second start waits to reach the window already running.
 inline constexpr int kInstanceProbeMs = 500;
 inline constexpr int kChatTitleCharacters = 24;
-// A single optional request labels each new desktop conversation.
+// A single optional request labels each new desktop conversation. Its output
+// allowance covers a reasoning model's thought as well as the title: such a
+// model spent several hundred tokens before writing 24 characters.
 inline constexpr int kTitleQuestionCharacters = 4096;
-inline constexpr int kTitleOutputTokens = 256;
+inline constexpr int kTitleOutputTokens = 1024;
 inline constexpr int kTitleTimeoutSeconds = 20;
 inline constexpr qint64 kDefaultGoalTokens = 100000;
 inline constexpr int kDefaultGoalRounds = 20;
