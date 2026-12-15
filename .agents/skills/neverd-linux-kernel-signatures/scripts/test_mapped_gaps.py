@@ -42,6 +42,19 @@ class GapTests(unittest.TestCase):
                 self.assertEqual(summary["reference_map_sha256"], sha(refs.read_bytes()))
                 self.assertEqual(summary["reference_check"]["matched_addresses"], 1)
                 self.assertEqual((rows[1]["reference_pairs"], rows[1]["branch_words"]), (1, 2))
+                self.assertNotIn("linkage_check", summary)
+                versions = root / "Module.symvers"
+                versions.write_text("0xa1234567\titem\tvmlinux\tEXPORT_SYMBOL\t\n")
+                for flag in ({"verify_cfi_markers": True}, {"export_versions": versions}):
+                    with self.assertRaisesRegex(ValueError, "requires --reference-map"):
+                        audit(*args, None, verify_branches=True, **flag)
+                same, extended = audit(*args, None, verify_branches=True, reference_map=refs,
+                                       export_versions=versions, verify_cfi_markers=True)
+                self.assertEqual(rows, same)
+                self.assertEqual(extended["export_versions_sha256"], sha(versions.read_bytes()))
+                self.assertIs(extended["verify_cfi_markers"], True)
+                self.assertEqual(extended["linkage_check"],
+                                 {"sites": 0, "export_loads": 0, "marked_slots": 0})
                 catalog = root / "catalog"
                 catalog.write_text("0\n")
                 rows, summary = audit(*args, catalog, verify_branches=True, reference_map=refs)
