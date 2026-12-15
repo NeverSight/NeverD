@@ -579,10 +579,10 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   const uint32_t Index = Function.indexOf(Before);
   if (Index == UINT32_MAX)
     return false;
-  // A call boundary can retain a prepared register in the entry block.
+  // A stack boundary can retain a prepared register in the entry block.
   // Floating failures try the opaque bank separately.
-  const bool CallBoundary = !FailedFloating;
-  const bool BlockedCall = CallBoundary && Evaluator.hasUnbalancedCallee();
+  const bool IntegerStack = !FailedFloating;
+  const bool BlockedCall = IntegerStack && Evaluator.hasUnbalancedCallee();
   if (FailedFloating && Index >= Start.First &&
       Index - Start.First < Start.Count)
     return false;
@@ -592,11 +592,11 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   // listing. An external store survives even contradictory cleanup.
   // In that case avoid retaining the very calls or pushes in dispute.
   const auto HasIndependentWork = [&] {
-    if (CallBoundary && Body.hasIndependentEffect(Values, BlockedCall))
+    if (IntegerStack && Body.hasIndependentEffect(Values, BlockedCall))
       return true;
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
       if (S.Kind == StatementKind::Gap && S.Address == Before)
-        return CallBoundary && S.Block == Body.BeforeCall.Block;
+        return IntegerStack && S.Block == Body.BeforeCall.Block;
       return S.Kind == StatementKind::Return ||
              S.Kind == StatementKind::TailCall ||
              S.Kind == StatementKind::RunsInto ||
@@ -679,7 +679,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
                             Use == Purpose::Listing)) {
       FailedReturn = Evaluator.returnStackFailure();
-      Function.UnprovedStackAt = Evaluator.unprovedCallAt();
+      Function.UnprovedStackAt = Evaluator.unprovedStackAt();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {

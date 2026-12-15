@@ -259,8 +259,9 @@ struct ExploredFunction {
   struct Gap {
     std::string Reason;
     llvm::SmallVector<uint64_t, 2> Writes;
-    /// An unplaced floating instruction has its original bytes here and
-    /// may observe or change memory in addition to the named registers.
+    /// An unplaced floating instruction may observe or change memory
+    /// in addition to the named registers. Reason holds assembly only
+    /// when the instruction bytes are immutable.
     bool OpaqueFloating = false;
     /// The undecoded suffix belongs in part to another entry. A prefix
     /// without statements can still anchor this diagnostic.

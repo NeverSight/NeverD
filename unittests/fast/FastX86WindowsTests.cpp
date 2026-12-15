@@ -609,6 +609,72 @@ TEST(FastX86Windows, KeepsOpaqueFloatingStoresWithoutAnIntegerComputation) {
   EXPECT_NE(Walk.find("x87"), std::string::npos) << Walk;
 }
 
+TEST(FastX86Windows, SkipsMutableFloatingInstructionsWithoutReplayingBytes) {
+  // Both stores can overwrite the word pushed before the floating stack
+  // ran out of inputs. The integer load must not see that old constant.
+  auto Image =
+      stackFixture({0x6a, 7, 0xd9, 0x1c, 0x24, 0xd9, 0x1c, 0x24, 0x58, 0xc3});
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_105"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Floating stack not modeled"), std::string::npos);
+  EXPECT_NE(Page.Text.find("Skipped x87/MMX instruction at 0x401002"),
+            std::string::npos);
+  EXPECT_NE(Page.Text.find("Skipped x87/MMX instruction at 0x401005"),
+            std::string::npos);
+  EXPECT_EQ(Page.Text.find("__asm__"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("return 7;"), std::string::npos);
+  EXPECT_EQ(Page.Instructions.size(), 5u);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("x87"), std::string::npos);
+}
+
+TEST(FastX86Windows, OpaqueFloatingFallthroughSuppliesNoArgument) {
+  // An exchange without a second input falls through to an entry
+  // that consumes ST0. The exchange cannot prove that argument.
+  const auto Image = stackFixture(
+      {0xb8, 7, 0, 0, 0, 0xd9, 0xc9, 0x50, 0xdb, 0x1c, 0x24, 0x58, 0xc3});
+  const auto Output = fasttest::decompile(
+      Image, {{Text, "nd_fixture_107"}, {Text + 7, "nd_fixture_108"}});
+  ASSERT_FALSE(leftOut(Output, "nd_fixture_107")) << Output;
+  const auto First = functionText(Output, "nd_fixture_107");
+  EXPECT_NE(First.find("Floating stack not modeled"), std::string::npos);
+  EXPECT_NE(First.find("x87 argument unavailable on fallthrough"),
+            std::string::npos)
+      << Output;
+  EXPECT_EQ(First.find("nd_fixture_108(st0"), std::string::npos);
+}
+
+TEST(FastX86Windows, StopsBeforeAnUnverifiedReturnAfterAnExternalStore) {
+  // The store stands on its own. A writable RET at the displaced ESP
+  // cannot be quoted as assembly or used as evidence about the caller.
+  auto Image = stackFixture({0xc7, 1, 7, 0, 0, 0, 0x50, 0xc3});
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image, {{Text, "nd_fixture_106"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find(" = 7;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("stack pointer at the return"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("__asm__"), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 2u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 6);
+}
+
 TEST(FastX86Windows, StopsBeforeAnUnliftedInstructionCrossingAnotherEntry) {
   // MOV EAX,7 / VMCALL. A separate entry starts inside the last instruction.
   const auto Image = stackFixture({0xb8, 7, 0, 0, 0, 0x0f, 0x01, 0xc1, 0xc3});

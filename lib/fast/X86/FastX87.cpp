@@ -253,14 +253,16 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
       continue;
     }
     if (!Insn.Size || Insn.Template || Insn.Calls ||
-        Insn.Leaves != Transfer::None || Insn.FallsIntoEntry)
+        Insn.Leaves != Transfer::None)
       return false;
-    const auto Bytes = readImmutableCodeBytes(Image, Insn.Address, Insn.Size);
-    if (!Bytes)
-      return false;
+    // The decoder supplies the extent and clobbers even when a fixup
+    // or a writable mapping prevents quoting the original bytes. A
+    // fallthrough into another entry still snapshots the opaque bank.
     auto &Gap = Function.Gaps[Insn.Address];
     Gap.OpaqueFloating = true;
-    Gap.Reason = x86AssemblyBytes(*Bytes);
+    if (const auto Bytes =
+            readImmutableCodeBytes(Image, Insn.Address, Insn.Size))
+      Gap.Reason = x86AssemblyBytes(*Bytes);
     const StackUse Use = stackUse(Function, Insn);
     ReadsFloating |= Use.Deepest >= 0;
     PushesFloating |= Use.Pops < 0;

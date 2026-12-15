@@ -2456,8 +2456,15 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     indent();
     const auto &Gap = Function->Gaps.find(S.Address)->second;
     if (Gap.OpaqueFloating) {
-      Out->append(Gap.Reason);
-      Out->append(" // x87/MMX state and memory effects unknown.\n");
+      if (Gap.Reason.empty()) {
+        Out->append("// Skipped x87/MMX instruction at 0x");
+        hex(S.Address);
+        Out->append(". ");
+      } else {
+        Out->append(Gap.Reason);
+        Out->append(" // ");
+      }
+      Out->append("x87/MMX state and memory effects unknown.\n");
     } else {
       Out->append("// Skipped ");
       Out->append(Gap.Reason);

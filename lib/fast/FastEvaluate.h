@@ -459,8 +459,17 @@ public:
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
   ReturnStackFailure returnStackFailure() const { return FailedReturn; }
-  va_t unprovedCallAt() const {
-    return UnbalancedCallAt != InvalidVA ? UnbalancedCallAt : ConflictAt;
+  va_t unprovedStackAt() const {
+    if (UnbalancedCallAt != InvalidVA)
+      return UnbalancedCallAt;
+    if (ConflictAt != InvalidVA)
+      return ConflictAt;
+    // If the return itself cannot be represented, an external store
+    // before it can still stand alone. Never retry a bare frame setup.
+    if (AllowSymbolicStack && FailedReturn != ReturnStackFailure::None &&
+        Body->hasIndependentEffect(Values, false))
+      return InstructionAt;
+    return InvalidVA;
   }
   bool hasUnbalancedCallee() const { return UnbalancedCallAt != InvalidVA; }
 
