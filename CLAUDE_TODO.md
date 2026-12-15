@@ -1167,8 +1167,12 @@ Open, in order:
   addresses (`completeExactI386GOTBaseModels` gives the thunk seed no
   `RawPCAuthenticated` in a linked image, and `resolveI386GetPcModels` binds
   only a POP's temporary); i386 LLVM C keeps no address provenance for a
-  PC-rooted value past Clang's `-O0` GOT spill, or outside a pointer-typed
-  operand (a throw's type_info and destructor); i386 LLVM C calls a vtable
+  PC-rooted value outside a pointer-typed operand (a throw's type_info and
+  destructor); whole-image i386 LLVM C reads data through a GOT address
+  Clang spills at `-O0` at its raw address (`foldAuthenticatedI386PicAddress`
+  folds the reload only in an original-image view: in an image mirror the
+  GOT-relative read-only resolver then took a Rust thread-id counter, which
+  is writable, for a code-pointer run); i386 LLVM C calls a vtable
   entry that returns a record through memory and pops the pointer as a plain
   function (Rust `type_id`); i386 LLVM C traps before the panic hook under
   `panic=abort` (not yet located); armv7 PC-relative literals at a throw

@@ -24,7 +24,6 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
-#include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -280,9 +279,7 @@ MedLLVMEmitter::tryResolveDirectGlobalDataAddress(const MedVar &Address,
         Address.isConst())
       return std::nullopt;
 
-    return foldI386PicAddress(*CurMedFunc, Address, [&](const MedVar &Value) {
-      return lookupDef(Value);
-    });
+    return foldAuthenticatedI386PicAddress(Address);
   };
 
   std::optional<uint64_t> NumericAddress =

@@ -9,12 +9,64 @@
 
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/X86/I386PicAddress.h"
+
+#include <vector>
 
 namespace {
 
 using namespace neverd;
 using namespace neverd::macho_loader::detail;
 using namespace neverd::macho_i386_test;
+
+TEST(I386PicAddress, AReloadFoldsToWhatEveryStoreReachingItWrote) {
+  // clang -O0 spills the PC a POP loads to a frame slot and reloads it before
+  // it adds the GOT displacement. The reload folds only as what the stores
+  // reaching it wrote, as the view's frame proof names them: the PC itself,
+  // not a number equal to it, and never two different values.
+  const auto Temp = [](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.TheArch = Arch::X86;
+    V.Id = Id;
+    V.Size = 4;
+    return V;
+  };
+  const MedVar Popped = Temp(1), Reloaded = Temp(2), GOT = Temp(3);
+  MedFunc Func;
+  Func.I386GetPcModels.push_back({Popped, Popped, 0x124C});
+  MedOp Load;
+  Load.Opcode = NdOp::LOAD;
+  Load.Output = Reloaded;
+  Load.addInput(Temp(4));
+  MedOp Add;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = GOT;
+  Add.addInput(Reloaded);
+  Add.addInput(MedVar::makeConst(0x2DA8, 4, ConstantAddressProvenance::Scalar));
+  Func.Blocks.emplace_back().Ops = {Load, Add};
+  const auto Definition = [&](const MedVar &V) -> const MedOp * {
+    for (const MedOp &Op : Func.Blocks.front().Ops)
+      if (Op.Output == V)
+        return &Op;
+    return nullptr;
+  };
+  EXPECT_EQ(foldI386PicAddress(Func, GOT, Definition), std::nullopt);
+  const auto Fold = [&](std::vector<MedVar> Stored) {
+    return foldI386PicAddress(
+        Func, GOT, Definition,
+        [&](const MedOp &Reload, std::vector<MedVar> &Sources) {
+          EXPECT_EQ(Reload.Output, Reloaded);
+          Sources = Stored;
+          return !Stored.empty();
+        });
+  };
+  EXPECT_EQ(Fold({Popped}), std::optional<uint64_t>(0x3FF4));
+  EXPECT_EQ(Fold({Popped, Popped}), std::optional<uint64_t>(0x3FF4));
+  EXPECT_EQ(Fold({}), std::nullopt);
+  EXPECT_EQ(Fold({Popped, Temp(5)}), std::nullopt);
+  EXPECT_EQ(Fold({MedVar::makeConst(0x124C, 4)}), std::nullopt);
+}
 
 TEST_F(MachOI386Relocation, SectionDefinedFunctionAtZeroIsRetainedAndDetected) {
   auto Path = fixture("test_macho_i386.o");

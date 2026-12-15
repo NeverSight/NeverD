@@ -23,7 +23,6 @@
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedScalarSelection.h"
-#include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X86RepAddresses.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/RelocationProvenance.h"
@@ -5627,8 +5626,7 @@ MedLLVMEmitter::matchI386GotRelative(const MedVar &Address) const {
       return false;
     if (const auto C = traceSSAConst(V); C && uint32_t(*C) == uint32_t(*GOT))
       return true;
-    const auto Folded = foldI386PicAddress(
-        *CurMedFunc, V, [&](const MedVar &X) { return lookupDef(X); });
+    const auto Folded = foldAuthenticatedI386PicAddress(V);
     return Folded && uint32_t(*Folded) == uint32_t(*GOT);
   };
   auto Displacement = [&](const MedVar &V) -> std::optional<uint32_t> {

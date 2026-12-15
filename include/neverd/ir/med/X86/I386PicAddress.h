@@ -12,15 +12,18 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <vector>
 
 namespace neverd {
 /// Folds only COPY/ADD/zero-extension expressions rooted at exactly one
-/// authenticated call-next/POP occurrence. Equal numeric values elsewhere
-/// carry no permission to use the original image's address space.
-template <typename LookupDefinition>
-std::optional<uint64_t> foldI386PicAddress(const MedFunc &Function,
-                                           const MedVar &Address,
-                                           LookupDefinition Lookup) {
+/// authenticated call-next/POP occurrence, and reloads of what such an
+/// expression stored: \p Reloads lists every value a LOAD may read, as the
+/// view's frame-reload proof decides, or returns false. Equal numeric values
+/// elsewhere carry no permission to use the original image's address space.
+template <typename LookupDefinition, typename ReloadSources>
+std::optional<uint64_t>
+foldI386PicAddress(const MedFunc &Function, const MedVar &Address,
+                   LookupDefinition Lookup, ReloadSources Reloads) {
   if (Function.I386GetPcModels.empty() || Address.isConst())
     return std::nullopt;
   auto key = [](const MedVar &Value) {
@@ -82,6 +85,24 @@ std::optional<uint64_t> foldI386PicAddress(const MedFunc &Function,
         Input->Value = atSize(Input->Value, Def->Output.Size);
       return Leave(std::move(Input));
     }
+    // clang -O0 spills the PC and the GOT address to frame slots and reloads
+    // them at each use: a reload is what every store reaching it wrote.
+    if (Def->Opcode == NdOp::LOAD) {
+      std::vector<MedVar> Sources;
+      if (!Reloads(*Def, Sources) || Sources.empty())
+        return Leave(std::nullopt);
+      std::optional<Folded> Agreed;
+      for (const MedVar &Source : Sources) {
+        if (Source.Size != Def->Output.Size)
+          return Leave(std::nullopt);
+        const std::optional<Folded> Stored = Visit(Source, Depth + 1);
+        if (!Stored || (Agreed && (Agreed->Value != Stored->Value ||
+                                   Agreed->GetPcRoots != Stored->GetPcRoots)))
+          return Leave(std::nullopt);
+        Agreed = Stored;
+      }
+      return Leave(Agreed);
+    }
     if (Def->Opcode != NdOp::INT_ADD || Def->NumInputs != 2)
       return Leave(std::nullopt);
     auto Left = Visit(Def->Inputs[0], Depth + 1);
@@ -96,6 +117,16 @@ std::optional<uint64_t> foldI386PicAddress(const MedFunc &Function,
   if (!Result || Result->GetPcRoots != 1)
     return std::nullopt;
   return Result->Value;
+}
+
+/// foldI386PicAddress where no reload is proven.
+template <typename LookupDefinition>
+std::optional<uint64_t> foldI386PicAddress(const MedFunc &Function,
+                                           const MedVar &Address,
+                                           LookupDefinition Lookup) {
+  return foldI386PicAddress(
+      Function, Address, Lookup,
+      [](const MedOp &, std::vector<MedVar> &) { return false; });
 }
 } // namespace neverd
 #endif

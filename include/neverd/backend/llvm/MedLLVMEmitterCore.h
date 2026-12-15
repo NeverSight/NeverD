@@ -1716,6 +1716,11 @@ private:
   /// constant or an undefined variable.  Backed by \ref ensureDefPhiIndex.
   const MedOp *lookupDef(const MedVar &V) const;
   const PhiNode *lookupPhi(const MedVar &V) const;
+  /// The address an i386 PIC expression folds to (foldI386PicAddress), in an
+  /// original-image view also through the frame reloads
+  /// collectFrameReloadSources proves.
+  std::optional<uint64_t>
+  foldAuthenticatedI386PicAddress(const MedVar &Address) const;
   /// The block of CurMedFunc holding \p Phi, or null.
   const MedBlock *lookupPhiBlock(const PhiNode *Phi) const;
   /// CurMedFunc's blocks by id, or null when two blocks share an id. Backed

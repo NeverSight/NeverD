@@ -29,7 +29,6 @@
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
-#include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
@@ -1044,6 +1043,26 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       Result = llvm::ConstantInt::get(ValTy, 0);
       break;
     }
+    // In an original-image view, a frame reload of an authenticated i386 PC
+    // or GOT address, as clang -O0 spills them, is that address in the
+    // storage, which keeps the image's layout: the PIC arithmetic on it then
+    // reaches the storage's bytes. Elsewhere the reload stays a load, and the
+    // address resolvers fold through it (foldAuthenticatedI386PicAddress).
+    if (TargetArch == Arch::X86 && Img && CurMedFunc &&
+        usesOriginalImageStorage() && !CurMedFunc->I386GetPcModels.empty() &&
+        Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        Op.MemoryOrdering == NdMemoryOrdering::None)
+      if (const auto Rooted = foldAuthenticatedI386PicAddress(Op.Output)) {
+        if (auto [Storage, Base] = originalImageStorage(*Rooted); Storage) {
+          Result = Builder.CreatePtrToInt(
+              llvm::ConstantExpr::getGetElementPtr(
+                  llvm::Type::getInt8Ty(*Ctx), Storage,
+                  llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx),
+                                         *Rooted - Base)),
+              ValTy, "pic");
+          break;
+        }
+      }
     llvm::Value *Ptr = nullptr;
     const MedVar &AddrVar = Op.Inputs[0];
     const bool IsSegmentRelative =
@@ -1070,10 +1089,7 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           Slot = Value->getZExtValue();
       if (!Slot && CurMedFunc && TargetArch == Arch::X86 &&
           (!Img->isELF() || !Img->IsRelocatable))
-        Slot =
-            foldI386PicAddress(*CurMedFunc, AddrVar, [&](const MedVar &Value) {
-              return lookupDef(Value);
-            });
+        Slot = foldAuthenticatedI386PicAddress(AddrVar);
       // ARM PIC forms the slot address from PC plus an immutable literal.
       // Use the same width-aware literal/address evaluator as table access;
       // SSA COPY tracing alone does not see that addition.
