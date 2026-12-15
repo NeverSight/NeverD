@@ -42,7 +42,7 @@ bool neverd::fast::hasRelocatedX86TableBase(const BinaryImage &Image,
       Shape.Entries != JumpTableShape::Entry::Address || Shape.EntryBytes != 4)
     return false;
   size_t Work = 0;
-  const auto Bytes = readRelocatedPE32CodeBytes(
+  const auto Bytes = readIndexedRelocatedPE32CodeBytes(
       Image, Insn.Address, Insn.Size, {Insn.Address + 3}, Work,
       fast::limits::kMaxTableEntryReadWork);
   return Bytes && (*Bytes)[0] == 0xff && (*Bytes)[1] == 0x24 &&

@@ -1492,8 +1492,14 @@ bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
     // A push after advancing ESP can overwrite the incoming return
     // address or an argument. Even a register copy is observable there.
     // A displacement from an unresolved call has no such origin.
-    if (Values.isStack(S.A) && Values.stackOffset(S.A) >= 0)
-      return true;
+    if (Values.isStack(S.A)) {
+      if (Values.stackOffset(S.A) >= 0)
+        return true;
+      // A push can be the only use of a load from outside the frame.
+      // The read precedes the disputed call and needs no cleanup fact.
+      if (Values.node(S.B).Kind == ValueKind::Load)
+        return isPreparedValue(Values, S.B);
+    }
     return IncludeStack && isPreparedValue(Values, S.B);
   });
 }
@@ -1510,6 +1516,14 @@ uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
   for (uint32_t Cell : Registers.IntegerArguments)
     if (Prepared(Cell))
       return Cell;
+  // A frame register can hold an incoming argument rather than a frame
+  // address. Require a complete load above the original return slot.
+  if (IncludeSaved && Registers.FramePointer < Registers.CellCount &&
+      Prepared(Registers.FramePointer)) {
+    const auto &N = Values.node(Cells[Registers.FramePointer].V);
+    if (N.Kind == ValueKind::Load && Values.isStack(N.A))
+      return Registers.FramePointer;
+  }
   // An unfinished PE32 path can also leave a computation in a saved
   // register. Exclude frame setup and copies of incoming values.
   if (IncludeSaved)

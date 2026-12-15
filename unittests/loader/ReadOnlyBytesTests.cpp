@@ -545,6 +545,10 @@ TEST(ImmutablePE32Code, IndexedAndOrdinaryReadersKeepEveryFixupBoundary) {
                                            ScopedWork, 10000),
                 Ordinary);
       EXPECT_EQ(ScopedWork, RelocatedWork);
+      ScopedWork = 0;
+      EXPECT_EQ(readIndexedRelocatedPE32CodeBytes(Image, ReadVA, 6, {OperandVA},
+                                                  ScopedWork, 10000),
+                Ordinary);
       for (unsigned Attempt = 0; Attempt != 2; ++Attempt) {
         ScopedWork = 0;
         IndexedPE32CodeBytes ScopedIndex(Image, ScopedWork, 10000);
@@ -558,6 +562,35 @@ TEST(ImmutablePE32Code, IndexedAndOrdinaryReadersKeepEveryFixupBoundary) {
                 (std::vector<uint8_t>{0xb8, 0x20, 0x20, 0x40, 0, 0xc3}));
     }
   }
+}
+
+TEST(ImmutablePE32Code, IndexedDispatchChargesTheActiveImageOnly) {
+  auto Image = codeImage();
+  constexpr size_t Limit = 10000;
+  Image.BaseRelocations.resize(Limit + 1, {ReadVA + 0x100, 3});
+  const auto Read = [&](size_t Budget, size_t &Work) {
+    return readIndexedRelocatedPE32CodeBytes(Image, ReadVA, 6, {OperandVA},
+                                             Work, Budget);
+  };
+  size_t Work = 0;
+  EXPECT_FALSE(Read(Limit, Work));
+  const auto Foreign = codeImage();
+  const ReadOnlyBytesIndex Prepared(Image);
+  ReadOnlyBytesScope Scope(Prepared);
+  size_t Required = 0;
+  ASSERT_TRUE(Read(Limit, Required));
+  ASSERT_GT(Required, 0u);
+  Work = 0;
+  EXPECT_FALSE(Read(Required - 1, Work));
+  EXPECT_EQ(Work, Required - 1);
+  {
+    ReadOnlyBytesScope Nested(Foreign);
+    Work = 0;
+    EXPECT_FALSE(Read(Limit, Work));
+  }
+  Work = 0;
+  EXPECT_TRUE(Read(Required, Work));
+  EXPECT_EQ(Work, Required);
 }
 
 TEST(ImmutablePE32Code, ScopedReadsKeepImageLifetimeAndExactBudgets) {
