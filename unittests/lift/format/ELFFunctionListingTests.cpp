@@ -630,6 +630,78 @@ TEST_F(ELFFunctionListingTest, ARetOffTheReturnAddressJumpsToTheWordItPops) {
   EXPECT_NE(Text.find(Jump), std::string::npos) << Text;
 }
 
+TEST_F(ELFFunctionListingTest, ACarrySaveSumReadsAsTheSumItIs) {
+  // (x ^ y) + 2 * (x & y) is x + y on both routes by default, also where the
+  // AND is a register doubled in place (add r8, r8) or one two identities
+  // share: (x & y) + (x | y) and (x ^ y) + (x & y) * 2 are both x + y.
+  const fs::path Source = tmpFile("carries.s");
+  std::ofstream(Source) << R"(.intel_syntax noprefix
+.text
+.globl carries32
+.type carries32,@function
+carries32:
+  mov edx, edi
+  xor edx, esi
+  mov r8d, edi
+  and r8d, esi
+  shl r8d, 1
+  lea eax, [rdx + r8]
+  ret
+.size carries32, .-carries32
+.globl carries64
+.type carries64,@function
+carries64:
+  mov rdx, rdi
+  xor rdx, rsi
+  mov r8, rdi
+  and r8, rsi
+  add r8, r8
+  add rdx, r8
+  mov rax, rdx
+  ret
+.size carries64, .-carries64
+.globl shared_and
+.type shared_and,@function
+shared_and:
+  mov rax, rdi
+  and rax, rsi
+  mov rcx, rdi
+  xor rcx, rsi
+  lea rdx, [rcx + rax*2]
+  mov rcx, rdi
+  or rcx, rsi
+  add rax, rcx
+  imul rax, rdx
+  ret
+.size shared_and, .-shared_and
+)";
+  const fs::path Library = tmpFile("carries.so");
+  const auto Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-fPIC", "-shared",
+                     "-nostdlib", "-o", Library.string(), Source.string()});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "carries-llvm.c" : "carries.c.out");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Library.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    for (const char *Name : {"carries32", "carries64", "shared_and"}) {
+      SCOPED_TRACE(Name);
+      const std::string Body = definitionBody(Text, Name);
+      ASSERT_FALSE(Body.empty()) << Text;
+      // Only sums and a product of them remain: no word of the pair.
+      EXPECT_EQ(Body.find_first_of("^&|"), std::string::npos) << Body;
+      EXPECT_NE(Body.find('+'), std::string::npos) << Body;
+    }
+  }
+}
+
 TEST_F(ELFFunctionListingTest, AnIndexedAccessTakesItsIndexAsAnInteger) {
   // `movzx eax, byte [rdi+rsi]` adds its index register to its base
   // register: the base is the pointer, and the index the integer it is, not

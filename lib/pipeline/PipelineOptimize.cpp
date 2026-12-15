@@ -34,6 +34,7 @@
 #include "neverd/pass/ir/simplify/ByteMemoryForwardingPass.h"
 #include "neverd/pass/ir/simplify/ControlFlowRecoveryPass.h"
 #include "neverd/pass/ir/simplify/SymSimplifyPass.h"
+#include "neverd/pass/ir/simplify/WordIdentityPass.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -216,6 +217,15 @@ runOptimizationPipeline(llvm::Module &Mod,
         });
   }
 
+  // The word identities InstCombine leaves follow each of its runs.
+  const bool WordIdentities =
+      !Options.Conservative && Options.SourceWordIdentities;
+  if (WordIdentities)
+    PB.registerPeepholeEPCallback(
+        [](llvm::FunctionPassManager &FPM, llvm::OptimizationLevel) {
+          FPM.addPass(WordIdentityPass());
+        });
+
   PB.registerModuleAnalyses(MAM);
   PB.registerCGSCCAnalyses(CGAM);
   PB.registerFunctionAnalyses(FAM);
@@ -272,8 +282,11 @@ runOptimizationPipeline(llvm::Module &Mod,
   if (!Options.Conservative) {
     if (Options.Strength == Pipeline::OptStrength::Source) {
       llvm::FunctionPassManager Source;
-      if (Options.SourcePasses & SourceViewOptions::InstCombine)
+      if (Options.SourcePasses & SourceViewOptions::InstCombine) {
         Source.addPass(llvm::InstCombinePass());
+        if (WordIdentities)
+          Source.addPass(WordIdentityPass());
+      }
       if (Options.SourcePasses & SourceViewOptions::EarlyCSE)
         Source.addPass(llvm::EarlyCSEPass(/*UseMemorySSA=*/true));
       if (Options.EnableSemantic)
@@ -474,6 +487,7 @@ sourceOptimizationOptions(LLVMSourceMap *Sources,
   Options.Semantic.SynthesisSolver = solver::SolverOptions::sourceView();
   Options.EnableControlFlowRecovery = View.RecoverControlFlow;
   Options.KeepFunctionBoundaries = true;
+  Options.SourceWordIdentities = true;
   switch (View.LLVM) {
   case SourceViewOptions::LLVMOptimization::Basic:
   case SourceViewOptions::LLVMOptimization::Custom:
