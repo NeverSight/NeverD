@@ -3,6 +3,32 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Shared returns and Win64 print calls after a local unwind (2026-12-15)
+
+At an ARM64 return owned by a parent exit and a handler, move the
+certified return word to their common entry. A normal predecessor or
+an independently named target disqualifies it. Windows ARM64 run
+49576839560 observed X0 on 128 real CRT transfers. In a separate test
+it ran 96 emitted variants 3,072 times. The generated transfer test
+intercepts the handler's CRT request and executes the parent's context
+restore. Selected LLVM C parents declare an external integer result for
+void cleanup bodies. The test supplied a nonzero unused result there.
+Adding a normal predecessor retained its original X0 on all 12 inputs.
+
+Win64 can reuse the first outgoing stack slot for a count. A handler
+can skip its last store. Both arms after the resume use the count
+reloaded into RDX, with a format consuming at most one anonymous word.
+Match both forwarding routines and the options lookup before dropping
+the speculative third argument. The store remains. Windows x64 run
+49575164459 passed 2,048 checks of emitted statements from the resume
+point, with MSVC and clang-cl. All 32 mutated outputs retained a stop.
+
+Against 94aabbde43 the 1,536-file sweep changed 40 definitions in 40
+files. The optimized outputs lost 16 diagnostics and the raw ones 20.
+Of the 1,017 tracked sites, 512 remain. Of 414 conditional checks, 390
+remain. The separate 48 ARM32 checks are unchanged. There were 12,090
+local passes and 62 skips, plus 36 i386 contract passes.
+
 ## ARM64 empty callback tables and split cleanups (2026-12-15)
 
 A BL after a void call can still have an unobserved register input.

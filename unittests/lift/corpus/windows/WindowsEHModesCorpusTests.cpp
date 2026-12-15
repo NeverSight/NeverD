@@ -1572,6 +1572,50 @@ TEST(WindowsEHModesCorpus, Arm64StandaloneUnwindRetainsItsFrameInput) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Arm64LocalUnwindSharesTheResumeValueOnlyWithExits) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/aarch64/native/gs/o0/"
+                     "windows-seh-tests/xcpt4-msvc-aarch64-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  auto Patched = (*File)->getBuffer().str();
+  // Replace the last store before the parent's _local_unwind with
+  // cbnz x0, epilogue. This additional predecessor returns the argument.
+  constexpr size_t Store = 0x400 + 0x4300 - 0x1000;
+  ASSERT_EQ(StringRef(Patched).substr(Store, 4),
+            StringRef("\x28\x01\x00\xb9", 4));
+  Patched.replace(Store, 4, "\x80\x01\x00\xb5", 4);
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-arm-resume", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Patched;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool LLVM : {false, true}) {
+    for (bool ExtraEdge : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(ExtraEdge);
+      auto Source =
+          decompileToSource(ExtraEdge ? Path.str().str() : Input.string(), 120,
+                            {"--func=0x1400042C8"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef Body =
+          StringRef(*Source).rsplit(" sub_1400042C8(").second;
+      ASSERT_FALSE(Body.empty());
+      EXPECT_EQ(Body.count("__finally {"), 2u);
+      EXPECT_FALSE(Body.contains("no recovered"));
+      EXPECT_EQ(Body.contains("return 0;"), !ExtraEdge);
+      if (ExtraEdge) {
+        EXPECT_TRUE(Body.contains(" = arg0;"));
+        EXPECT_TRUE(Body.contains(LLVM ? "return X0_" : "return v"));
+      }
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Arm64EmptyCallbackTableDiscardsOnlyUnusedInput) {
   const auto Input =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
@@ -1970,6 +2014,48 @@ TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
 
 // Neither literal asks vfprintf for an argument. R9 reaches the first
 // print only through a caller whose other parameters remain observable.
+TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2026/x86_64/fh3/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86_64-fh3-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  auto Patched = (*File)->getBuffer().str();
+  // The two branches of test43 print a fixed string or the reloaded count.
+  // A format that reaches the first stack slot invalidates that proof.
+  constexpr size_t Format = 0x5870;
+  ASSERT_EQ(StringRef(Patched).substr(Format, 19), "failed, count = %d\n");
+  Patched.replace(Format, 15, "%d %d %d %d %d\n\0", 15);
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-win64-print", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Patched;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool Extra : {false, true}) {
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(Extra);
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Extra ? Path.str().str() : Input.string(),
+                                      240, {}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const auto Before = StringRef(*Source).split("    test44...").first;
+      ASSERT_LT(Before.size(), Source->size());
+      const auto Print =
+          Before.rsplit(Extra ? "%d %d %d %d %d" : "failed, count = %d")
+              .second.split('\n')
+              .first;
+      ASSERT_FALSE(Print.empty());
+      EXPECT_EQ(Print.contains(", 0, 0);"), !Extra) << Print.str();
+      if (LLVM)
+        EXPECT_EQ(Print.contains("no recovered"), Extra) << Print.str();
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, Win64LiteralPrintHomes) {
   const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                     "corpus/windows-eh/clang-cl/x86_64/fh3/gs";
