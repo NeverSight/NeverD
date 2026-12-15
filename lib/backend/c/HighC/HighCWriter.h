@@ -1853,6 +1853,10 @@ public:
   std::set<std::string> MemoryTypes;
   std::map<std::tuple<unsigned, unsigned, bool>, std::string>
       FloatToIntegerHelpers;
+  /// The helper rounding a float of the bits it holds to the nearest
+  /// integral value, ties to even, whatever the rounding mode
+  /// (c_float::writeRoundEven), by those bits (16, 32 or 64).
+  std::map<unsigned, std::string> RoundEvenHelpers;
   /// The helper counting a zero's leading zeros as its width, by the bits it
   /// counts in (32 or 64).
   std::map<unsigned, std::string> LeadingZeroHelpers;

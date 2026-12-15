@@ -661,6 +661,7 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   std::set<std::string> Names;
   StackAllocationSizeHelper.clear();
   FloatToIntegerHelpers.clear();
+  RoundEvenHelpers.clear();
   LeadingZeroHelpers.clear();
   SaturatingLaneHelpers.clear();
   AArch64MemoryHelpers.clear();
@@ -775,6 +776,20 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       if (Inserted)
         It->second = GlobalIdentifierAllocator.allocate(
             x86SaturatingLaneHelperName(E.IntrinsicId, *Bits), "nd_saturate");
+    }
+    // A float rounded to the nearest integral value, ties to even, which
+    // x87's FRNDINT, rounding as its control word says, is not.
+    if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::FLOAT_ROUNDEVEN &&
+        E.Operands.size() == 1 && E.Operands[0] && E.Operands[0]->Type &&
+        E.Operands[0]->Type->Kind == NdTypeKind::Float && !x87HelperFor(E) &&
+        !isX87Value(*E.Operands[0])) {
+      const unsigned Bits = E.Operands[0]->Type->Size * 8;
+      if (Bits == 16 || Bits == 32 || Bits == 64) {
+        auto [It, Inserted] = RoundEvenHelpers.try_emplace(Bits);
+        if (Inserted)
+          It->second = GlobalIdentifierAllocator.allocate(
+              "neverd_roundeven_f" + std::to_string(Bits), "nd_roundeven");
+      }
     }
     if (auto Shape = floatToIntegerConversion(E)) {
       auto [It, Inserted] = FloatToIntegerHelpers.try_emplace(Shape->key());
@@ -955,6 +970,8 @@ void HighCWriter::writeMemoryHelpers() {
     c_float::writeConversion(
         OS, Name, {Bits, FloatBits, Signed, fpToIntegerPolicy(Opts.TheArch)});
   }
+  for (const auto &[Bits, Name] : RoundEvenHelpers)
+    c_float::writeRoundEven(OS, Name, Bits);
   // The machine counts a zero's leading zeros as its width; C's builtins
   // leave that count undefined.
   for (const auto &[Bits, Name] : LeadingZeroHelpers) {

@@ -1691,13 +1691,27 @@ std::string HighCWriter::renderUnaryOp(const HighExpr &E, int ParentPrec) {
     const bool Extended = isX87Value(*E.Operands[0]);
     if (const auto Helper = x87HelperFor(E))
       return useX87Helper(*Helper) + "(" + exprStr(*E.Operands[0]) + ")";
+    // Ties go to even whatever the rounding mode, as x87's FRNDINT, which
+    // rounds as its control word says, does not.
+    const bool Single = E.Operands[0]->Type &&
+                        E.Operands[0]->Type->Kind == NdTypeKind::Float &&
+                        E.Operands[0]->Type->Size == 4;
+    if (E.Op == NdOp::FLOAT_ROUNDEVEN && !Extended && E.Operands[0]->Type)
+      if (const auto It = RoundEvenHelpers.find(E.Operands[0]->Type->Size * 8);
+          It != RoundEvenHelpers.end())
+        return It->second + "(" + exprStr(*E.Operands[0]) + ")";
     const char *Name = E.Op == NdOp::FLOAT_ABS     ? "__builtin_fabs"
                        : E.Op == NdOp::FLOAT_SQRT  ? "__builtin_sqrt"
                        : E.Op == NdOp::FLOAT_CEIL  ? "__builtin_ceil"
                        : E.Op == NdOp::FLOAT_FLOOR ? "__builtin_floor"
                        : E.Op == NdOp::FLOAT_ROUND ? "__builtin_round"
                                                    : "__builtin_nearbyint";
-    return std::string(Name) + (Extended ? "l(" : "(") +
+    // A float's own: the double's would take the expression around it to
+    // double, rounding its result once more.
+    return std::string(Name) +
+           (Extended ? "l("
+            : Single ? "f("
+                     : "(") +
            exprStr(*E.Operands[0]) + ")";
   }
   case NdOp::FLOAT_ISNAN:

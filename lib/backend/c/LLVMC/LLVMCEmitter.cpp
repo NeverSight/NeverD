@@ -1840,21 +1840,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     c_memory::writeTypes(OS, Opts.ScalarPointers);
   for (const auto &[Name, Shape] : ScalarUnaries) {
     if (Shape.Kind == llvm::Intrinsic::roundeven) {
-      const char *Type = Shape.FloatBits == 16   ? "_Float16"
-                         : Shape.FloatBits == 32 ? "float"
-                                                 : "double";
-      // Without SSE4.1 Clang emits a roundeven libcall that the UCRT lacks.
-      // C99 remainder(x, 1) subtracts the nearest even-when-tied integer.
-      OS << "static inline " << Type << " " << Name << "(" << Type
-         << " value) {\n"
-         << "#if defined(_WIN32) && (defined(__i386__) || defined(__x86_64__)) "
-            "&& !defined(__SSE4_1__)\n"
-         << "    const double x = value;\n"
-         << "    if (!__builtin_isfinite(x)) return value + value;\n"
-         << "    return (" << Type
-         << ")__builtin_copysign(x - __builtin_remainder(x, 1.0), x);\n"
-         << "#else\n    return __builtin_elementwise_roundeven(value);\n"
-         << "#endif\n}\n\n";
+      c_float::writeRoundEven(OS.stream(), Name, Shape.FloatBits);
       continue;
     }
     const unsigned CarrierBits = Shape.carrierBits();
