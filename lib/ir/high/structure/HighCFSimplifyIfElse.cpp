@@ -1449,14 +1449,95 @@ static bool isZeroConst(const HighExpr *E) {
   return E && E->Kind == ExprKind::Const && E->ConstVal == 0;
 }
 
+/// Whether \p E is zero or one: a comparison or a Boolean operation.
+static bool isTruthValue(const HighExpr *E) {
+  if (!E)
+    return false;
+  if (E->Kind == ExprKind::UnaryOp)
+    return E->Op == NdOp::BOOL_NOT;
+  if (E->Kind != ExprKind::BinOp)
+    return false;
+  switch (E->Op) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESSEQUAL:
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SOVF:
+  case NdOp::INT_SBOR:
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+    return true;
+  default:
+    return false;
+  }
+}
+
+static bool integerLike(const TypeRef &Type) {
+  return Type &&
+         (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr);
+}
+
+/// Look through the conversions that keep zero apart from every other
+/// value: an extension, a same-width reinterpretation, a widening integer
+/// cast, a view of all of a value's bytes, and any narrowing of a value that
+/// is zero or one. Another truncation can make a nonzero value zero, and a
+/// conversion between an integer and a floating value can make a nonzero
+/// fraction zero, so a test of what they convert is a different test.
+static const HighExpr *peelTruth(const HighExpr *E) {
+  unsigned Depth = 0;
+  while (E &&
+         Depth++ <
+             ::neverd::limits::ir::kHighCFSimplifyIfElsePeelCondDepthLimit) {
+    if (E->Operands.empty() || !E->Operands[0] || !E->Type ||
+        !E->Operands[0]->Type)
+      break;
+    const HighExpr *In = E->Operands[0].get();
+    const unsigned Bytes = E->Type->Size;
+    const unsigned InBytes = In->Type->Size;
+    const bool Narrowing = Bytes < InBytes && Bytes && isTruthValue(In);
+    if (E->Kind == ExprKind::BitCast && Bytes == InBytes) {
+      E = In;
+      continue;
+    }
+    if (E->Kind == ExprKind::UnaryOp &&
+        (E->Op == NdOp::INT_ZEXT || E->Op == NdOp::INT_SEXT) &&
+        Bytes >= InBytes) {
+      E = In;
+      continue;
+    }
+    if (E->Kind == ExprKind::Cast && integerLike(E->Type) &&
+        integerLike(In->Type) && (Bytes >= InBytes || Narrowing)) {
+      E = In;
+      continue;
+    }
+    if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+        E->Operands.size() == 2 && E->Operands[1] &&
+        E->Operands[1]->Kind == ExprKind::Const &&
+        E->Operands[1]->ConstVal == 0 && (Bytes == InBytes || Narrowing)) {
+      E = In;
+      continue;
+    }
+    break;
+  }
+  return E;
+}
+
 static bool condAsZeroTest(const HighExpr *E, const HighExpr *&Val,
                            bool &NonZero) {
-  E = peelCond(E);
+  E = peelTruth(E);
   bool Neg = false;
   if (E && E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT &&
       !E->Operands.empty() && E->Operands[0]) {
     Neg = true;
-    E = peelCond(E->Operands[0].get());
+    E = peelTruth(E->Operands[0].get());
   }
   if (E && E->Kind == ExprKind::Call) {
     if (!Neg)
@@ -1470,9 +1551,9 @@ static bool condAsZeroTest(const HighExpr *E, const HighExpr *&Val,
   const HighExpr *Lhs = E->Operands[0].get();
   const HighExpr *Rhs = E->Operands[1].get();
   if (isZeroConst(Rhs))
-    Val = peelCond(Lhs);
+    Val = peelTruth(Lhs);
   else if (isZeroConst(Lhs))
-    Val = peelCond(Rhs);
+    Val = peelTruth(Rhs);
   else
     return false;
   if (E->Op == NdOp::INT_EQUAL)
@@ -1484,6 +1565,9 @@ static bool condAsZeroTest(const HighExpr *E, const HighExpr *&Val,
   return Val != nullptr;
 }
 
+/// A loose match: equal up to conversions, truncations included, and up to
+/// a field's position. It over-approximates what a write may reach, so a
+/// kill check can use it; it never proves two tests equal (sameTruth does).
 static bool condStructEq(const HighExpr *A, const HighExpr *B,
                          bool SameTempId = false) {
   A = peelCond(A);
@@ -1518,6 +1602,89 @@ static bool condStructEq(const HighExpr *A, const HighExpr *B,
     if (!condStructEq(A->Operands[I].get(), B->Operands[I].get(), SameTempId))
       return false;
   return true;
+}
+
+/// Whether two values, evaluated in the same state, are equal. Every
+/// attribute that selects a value counts: a field's position, a width, the
+/// type a cast or a reinterpretation gives and an intrinsic's identity. Two
+/// calls are two evaluations, and a read the source observes is one.
+static bool sameValue(const HighExpr *A, const HighExpr *B) {
+  if (A == B)
+    return A != nullptr;
+  if (!A || !B || A->Kind != B->Kind || A->Op != B->Op ||
+      static_cast<bool>(A->Type) != static_cast<bool>(B->Type) ||
+      (A->Type && A->Type->Size != B->Type->Size) || A->SourceObservedLoad ||
+      B->SourceObservedLoad || A->MemoryOrdering != B->MemoryOrdering ||
+      A->MemoryAddressSpace != B->MemoryAddressSpace ||
+      A->IntrinsicId != B->IntrinsicId ||
+      A->IntrinsicOutputs != B->IntrinsicOutputs ||
+      static_cast<bool>(A->IndirectTarget) !=
+          static_cast<bool>(B->IndirectTarget))
+    return false;
+  switch (A->Kind) {
+  case ExprKind::Var:
+  case ExprKind::Phi:
+    return sameMedVar(A->Var, B->Var);
+  case ExprKind::Const:
+    return A->ConstVal == B->ConstVal;
+  case ExprKind::Call:
+  case ExprKind::Store:
+    return false;
+  case ExprKind::Undef:
+  case ExprKind::EntryRegister:
+  case ExprKind::IncomingStack:
+    return A->structuralEq(*B);
+  case ExprKind::Field:
+    if (A->ConstVal != B->ConstVal)
+      return false;
+    break;
+  case ExprKind::Cast:
+    if (static_cast<bool>(A->CastTo) != static_cast<bool>(B->CastTo) ||
+        (A->CastTo && A->CastTo->str() != B->CastTo->str()))
+      return false;
+    break;
+  case ExprKind::BitCast:
+  case ExprKind::Record:
+    if (!A->Type || A->Type->str() != B->Type->str())
+      return false;
+    break;
+  default:
+    break;
+  }
+  if (A->Operands.size() != B->Operands.size())
+    return false;
+  for (size_t I = 0; I < A->Operands.size(); ++I)
+    if (!sameValue(A->Operands[I].get(), B->Operands[I].get()))
+      return false;
+  return true;
+}
+
+/// Whether two tests, evaluated in the same state, agree: equal values
+/// tested alike, read through only the conversions that keep zero apart.
+/// `&&`, `||` and `!` read their operands' truth alone.
+static bool sameTruth(const HighExpr *A, const HighExpr *B) {
+  A = peelTruth(A);
+  B = peelTruth(B);
+  if (A == B)
+    return A != nullptr;
+  const HighExpr *VA = nullptr;
+  const HighExpr *VB = nullptr;
+  bool NonZeroA = false;
+  bool NonZeroB = false;
+  if (condAsZeroTest(A, VA, NonZeroA) && condAsZeroTest(B, VB, NonZeroB))
+    return NonZeroA == NonZeroB && sameTruth(VA, VB);
+  if (!A || !B || A->Kind != B->Kind || A->Op != B->Op)
+    return false;
+  if ((A->Kind == ExprKind::BinOp || A->Kind == ExprKind::UnaryOp) &&
+      (A->Op == NdOp::BOOL_AND || A->Op == NdOp::BOOL_OR ||
+       A->Op == NdOp::BOOL_XOR || A->Op == NdOp::BOOL_NOT) &&
+      A->Operands.size() == B->Operands.size()) {
+    for (size_t I = 0; I < A->Operands.size(); ++I)
+      if (!sameTruth(A->Operands[I].get(), B->Operands[I].get()))
+        return false;
+    return true;
+  }
+  return sameValue(A, B);
 }
 
 static const HighExpr *firstCallInExpr(const HighExpr *E) {
@@ -1639,6 +1806,60 @@ static bool sameFieldPath(const HighExpr *A, const HighExpr *B) {
          BA->Var.Id == BB->Var.Id;
 }
 
+/// The base of a field read and its path: each load's width and each
+/// constant displacement, outermost first. Only same-width conversions are
+/// looked through along an address; an extension may change it.
+static const HighExpr *
+peelFieldRead(const HighExpr *E, std::vector<std::pair<bool, uint64_t>> &Path) {
+  unsigned Depth = 0;
+  E = peelTruth(E);
+  while (
+      E &&
+      Depth++ <
+          ::neverd::limits::ir::kHighCFSimplifyIfElsePeelFieldPathDepthLimit) {
+    if (E->SourceObservedLoad)
+      return nullptr;
+    if (E->Kind == ExprKind::Load && !E->Operands.empty() && E->Operands[0] &&
+        E->Type) {
+      Path.emplace_back(true, E->Type->Size);
+      E = E->Operands[0].get();
+    } else if (E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_ADD &&
+               E->Operands.size() == 2 && E->Operands[0] && E->Operands[1] &&
+               (E->Operands[0]->Kind == ExprKind::Const) !=
+                   (E->Operands[1]->Kind == ExprKind::Const)) {
+      const bool ConstFirst = E->Operands[0]->Kind == ExprKind::Const;
+      Path.emplace_back(false, E->Operands[ConstFirst ? 0 : 1]->ConstVal);
+      E = E->Operands[ConstFirst ? 1 : 0].get();
+    } else if ((E->Kind == ExprKind::Cast || E->Kind == ExprKind::BitCast) &&
+               !E->Operands.empty() && E->Operands[0] && E->Type &&
+               E->Operands[0]->Type &&
+               E->Type->Size == E->Operands[0]->Type->Size) {
+      E = E->Operands[0].get();
+    } else {
+      break;
+    }
+  }
+  return E;
+}
+
+/// Whether two reads load the same bytes: loads of equal widths along equal
+/// displacements from one base. Whether memory changed between them is the
+/// caller's question.
+static bool sameFieldRead(const HighExpr *A, const HighExpr *B) {
+  std::vector<std::pair<bool, uint64_t>> PA;
+  std::vector<std::pair<bool, uint64_t>> PB;
+  const HighExpr *BA = peelFieldRead(A, PA);
+  const HighExpr *BB = peelFieldRead(B, PB);
+  if (!BA || !BB || PA.empty() || !PA.front().first || PA != PB)
+    return false;
+  if (sameValue(BA, BB))
+    return true;
+  return (BA->Kind == ExprKind::Var || BA->Kind == ExprKind::Phi) &&
+         (BB->Kind == ExprKind::Var || BB->Kind == ExprKind::Phi) &&
+         BA->Var.Kind == MedVar::Param && BB->Var.Kind == MedVar::Param &&
+         BA->Var.Id == BB->Var.Id;
+}
+
 using FieldLoadDefs = VarKeyMap<const HighExpr *>;
 
 static void collectFieldLoadDefs(const std::vector<HighStmt> &Body,
@@ -1660,7 +1881,7 @@ static void collectFieldLoadDefs(const std::vector<HighStmt> &Body,
 
 static const HighExpr *asFieldLoad(const HighExpr *E,
                                    const FieldLoadDefs *Defs) {
-  E = peelCond(E);
+  E = peelTruth(E);
   if (!E || !Defs)
     return E;
   if (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi)
@@ -2216,7 +2437,8 @@ static bool impliedCondMatch(const HighExpr *Conjunct, const HighExpr *Outer,
   if (!Conjunct || !Outer || exprHasObservableEffect(Conjunct) ||
       exprHasObservableEffect(Outer))
     return false;
-  if (condStructEq(Conjunct, Outer, SameTempId))
+  (void)SameTempId;
+  if (sameTruth(Conjunct, Outer))
     return true;
   const HighExpr *VA = nullptr;
   const HighExpr *VB = nullptr;
@@ -2227,7 +2449,7 @@ static bool impliedCondMatch(const HighExpr *Conjunct, const HighExpr *Outer,
   // comparisons.
   return condAsZeroTest(Conjunct, VA, NA) && condAsZeroTest(Outer, VB, NB) &&
          NA == NB &&
-         (sameFieldPath(VA, VB) || sameFieldPath(asFieldLoad(VA, FieldLoads),
+         (sameFieldRead(VA, VB) || sameFieldRead(asFieldLoad(VA, FieldLoads),
                                                  asFieldLoad(VB, FieldLoads)));
 }
 
@@ -2630,11 +2852,11 @@ static bool retargetParentThisTo(HighExpr *C, const HighExpr *P) {
   // recover a child receiver for a dispatch through that child's vtable:
   // child = parent->field; target = *(*child + slot).
   const auto *Parent = dispatchLoadBase(P, /*Field=*/true);
-  if (!Parent || !condStructEq(Parent, C->Operands[0].get()))
+  if (!Parent || !sameValue(Parent, peelTruth(C->Operands[0].get())))
     return false;
   const auto *Table = dispatchLoadBase(C->IndirectTarget.get(), /*Field=*/true);
   const auto *Child = dispatchLoadBase(Table, /*Field=*/false);
-  if (!Child || !condStructEq(Child, P))
+  if (!Child || !sameValue(Child, peelTruth(P)))
     return false;
   C->Operands[0] = std::make_shared<HighExpr>(*P);
   return true;
@@ -4405,8 +4627,7 @@ static bool dropDuplicateSkipGotos(std::vector<HighStmt> &Body,
       continue;
     auto NextCond = composePrefixesIntoCond(Body, static_cast<size_t>(I) + 1, J,
                                             Body[J].Cond);
-    const bool Same =
-        NextCond && condStructEq(Stmt.Cond.get(), NextCond->get());
+    const bool Same = NextCond && sameTruth(Stmt.Cond.get(), NextCond->get());
     if (Same) {
       Readers.forget(erased());
       Body.erase(Body.begin() + static_cast<long>(I) + 1,
@@ -5723,7 +5944,7 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
               FoldPrefix = false;
             else {
               Inner.Cond = std::move(*Folded);
-              DidCompose = !condStructEq(Before.get(), Inner.Cond.get());
+              DidCompose = !sameTruth(Before.get(), Inner.Cond.get());
             }
           }
           // Calls of the prefix values that composition moved into the test.

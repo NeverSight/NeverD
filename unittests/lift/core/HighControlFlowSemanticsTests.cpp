@@ -264,6 +264,15 @@ std::optional<uint64_t> execute(const HighFunc &F, uint64_t Condition,
     }
     if (E->Kind == ExprKind::Load)
       return Memory.at(Value(E->Operands.at(0)));
+    // A record of up to eight bytes holds its fields in its value's bytes.
+    if (E->Kind == ExprKind::Field) {
+      const auto &Record = E->Operands.at(0);
+      const auto &Layout = Record->Type;
+      return llvm::APInt(Layout->Size * 8, Value(Record))
+          .lshr(Layout->FieldOffsets.at(E->ConstVal) * 8)
+          .zextOrTrunc(E->Type->Size * 8)
+          .getZExtValue();
+    }
     if (E->Kind == ExprKind::Cast)
       return Value(E->Operands.at(0));
     if (E->Kind == ExprKind::Call && E->CallTarget == "observe")
@@ -4451,6 +4460,82 @@ TEST(HighControlFlowSemantics, EarlyReturnKeepsTransferPastOtherBranchEntries) {
     for (uint64_t Input : {0U, 1U, 2U, 3U})
       EXPECT_EQ(execute(Structured, Input), execute(F, Input)) << Passes;
   }
+}
+
+TEST(HighControlFlowSemantics, ATestOfOneFieldDoesNotDecideATestOfAnother) {
+  // A call returns {ok, err} in one record. `err == 0` says nothing about
+  // ok's low byte, so the inner test keeps both of its arms.
+  auto Layout = NdType::makeStruct(
+      {NdType::makeInt(4, false), NdType::makeInt(4, false)});
+  MedVar V;
+  V.Kind = MedVar::Temp;
+  V.Id = 0;
+  V.Size = 8;
+  auto Record = HighExpr::makeVar(V, Layout);
+  auto Ok = HighExpr::makeRecordField(Record, 0, 4);
+  auto Err = HighExpr::makeRecordField(Record, 4, 4);
+  ASSERT_EQ(Ok->Kind, ExprKind::Field);
+  ASSERT_EQ(Err->Kind, ExprKind::Field);
+  auto OkByte =
+      HighExpr::makeBinop(NdOp::SUBBYTES, Ok, HighExpr::makeConst(0, 4));
+  OkByte->Type = NdType::makeInt(1, false);
+
+  HighStmt Inner;
+  Inner.Kind = StmtKind::IfElse;
+  Inner.Addr = 0x1004;
+  Inner.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, OkByte,
+                                   HighExpr::makeConst(0, 1));
+  Inner.Body = {result(0x1008, HighExpr::makeConst(1, 8))};
+  Inner.ElseBody = {result(0x1010, HighExpr::makeConst(2, 8))};
+  HighStmt Outer;
+  Outer.Kind = StmtKind::IfElse;
+  Outer.Addr = 0x1000;
+  Outer.Cond =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, Err, HighExpr::makeConst(0, 4));
+  Outer.Body = {Inner};
+  Outer.ElseBody = {result(0x1020, HighExpr::makeConst(3, 8))};
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Body = {Outer};
+
+  const std::array<std::pair<uint64_t, uint64_t>, 4> Cases{
+      {{1, 1}, {0, 2}, {0x100, 2}, {UINT64_C(0x100000001), 3}}};
+  for (const auto &[Input, Expected] : Cases)
+    ASSERT_EQ(execute(F, Input, true), Expected) << Input;
+  invertSkipGotos(F);
+  for (const auto &[Input, Expected] : Cases)
+    EXPECT_EQ(execute(F, Input, true), Expected) << Input;
+}
+
+TEST(HighControlFlowSemantics, ATestOfAWordDoesNotDecideATestOfItsLowByte) {
+  // A nonzero word can have a zero low byte, so `x != 0` does not make
+  // `(uint8_t)x != 0` hold. The reverse implication is sound but unneeded.
+  auto LowByte =
+      HighExpr::makeBinop(NdOp::SUBBYTES, local(0), HighExpr::makeConst(0, 4));
+  LowByte->Type = NdType::makeInt(1, false);
+  HighStmt Inner;
+  Inner.Kind = StmtKind::If;
+  Inner.Addr = 0x1004;
+  Inner.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, LowByte,
+                                   HighExpr::makeConst(0, 1));
+  Inner.Body = {result(0x1008, HighExpr::makeConst(1, 8))};
+  HighStmt Outer;
+  Outer.Kind = StmtKind::If;
+  Outer.Addr = 0x1000;
+  Outer.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, local(0),
+                                   HighExpr::makeConst(0, 8));
+  Outer.Body = {Inner};
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Body = {Outer, result(0x1020, HighExpr::makeConst(3, 8))};
+
+  const std::array<std::pair<uint64_t, uint64_t>, 3> Cases{
+      {{0, 3}, {1, 1}, {0x100, 3}}};
+  for (const auto &[Input, Expected] : Cases)
+    ASSERT_EQ(execute(F, Input, true), Expected) << Input;
+  invertSkipGotos(F);
+  for (const auto &[Input, Expected] : Cases)
+    EXPECT_EQ(execute(F, Input, true), Expected) << Input;
 }
 
 TEST(HighControlFlowSemantics, NearbyNestedFallthroughKeepsExactGotoTarget) {
