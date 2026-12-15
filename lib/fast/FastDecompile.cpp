@@ -440,6 +440,22 @@ public:
   void walk(std::string &Text) const;
 
   const ExploredFunction &function() const { return Function; }
+  /// Keep the largest arrays for a second walk of the same entry.
+  /// Exchange only scratch space. No decoded instruction, register value,
+  /// call assumption or decoder state crosses the pass boundary.
+  struct WalkBuffers {
+    std::vector<ExploredInstruction> Instructions;
+    std::vector<Statement> Statements;
+    std::vector<Value> Operands;
+  };
+  void exchangeBuffers(WalkBuffers &SpareWalkBuffers) {
+    Function.Instructions.clear();
+    Function.Instructions.swap(SpareWalkBuffers.Instructions);
+    Body.Statements.clear();
+    Body.Statements.swap(SpareWalkBuffers.Statements);
+    Body.Operands.clear();
+    Body.Operands.swap(SpareWalkBuffers.Operands);
+  }
   /// Flow and the printer read the evaluated body and instruction starts.
   /// Release the much larger operation buffers before building the text.
   void finishWalk() { Function.Ops.clear(); }
@@ -3216,6 +3232,10 @@ llvm::Error run(const BinaryImage &Image,
       Work(Next, Total);
     });
   };
+  // Both passes start the longest walks first. Keep one outlier's
+  // arrays for its own listing, even if a different worker claims it.
+  std::atomic<size_t> LargeEntry{NoFunction};
+  Worker::WalkBuffers SpareWalkBuffers;
   bool Independent = false;
   std::vector<std::pair<va_t, int>> RejectedPops;
   for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
@@ -3228,6 +3248,14 @@ llvm::Error run(const BinaryImage &Image,
           const size_t I = Todo[Slot];
           const bool Read = W.readSummary(Entries[I], Facts, Summaries[I]);
           NotHeld[I] = W.refused();
+          if (!Only && !Walk &&
+              W.function().Instructions.size() >=
+                  fast::limits::kLargeListingInstructions) {
+            size_t Empty = NoFunction;
+            if (LargeEntry.compare_exchange_strong(Empty, I,
+                                                   std::memory_order_relaxed))
+              W.exchangeBuffers(SpareWalkBuffers);
+          }
           if (Read && IndependentOnly) {
             // A visible leaf or one with an explicit scalar result on every
             // return cannot be inferred void from callers. Exclude
@@ -4298,6 +4326,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<uint8_t>().swap(SavesAll);
   std::vector<uint8_t>().swap(Implied);
 
+  const size_t BufferedWalkIndex = LargeEntry.load(std::memory_order_relaxed);
   // The second pass: the text.
   Facts.Later = nullptr;
   std::vector<std::string> Text(Apart ? 0 : Count);
@@ -4375,6 +4404,8 @@ llvm::Error run(const BinaryImage &Image,
                                            Registers, Names, NeverReturns,
                                            Budget, &Walks);
         Worker &W = Reuse ? *Saved : *Local;
+        if (First && I == BufferedWalkIndex)
+          W.exchangeBuffers(SpareWalkBuffers);
         if (!Reuse &&
             !W.read(Entries[I], Facts,
                     Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,

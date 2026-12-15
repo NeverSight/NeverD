@@ -276,6 +276,36 @@ TEST(FastDecompile, SharedReturnAnswersKeepInferencesLocalToThePass) {
   }
 }
 
+TEST(FastDecompile, LargeCallerRecomputesReachabilityBeforeListing) {
+  constexpr va_t Entry = 0x401000;
+  constexpr size_t Span = fast::limits::kLargeListingInstructions;
+  std::vector<uint8_t> Code(Span, 0x90);
+  // Call a function that only traps. The first walk can reach the MOV
+  // and RET. Neither belongs in the listing once the callee is known.
+  Code.insert(Code.end(),
+              {0xe8, 6, 0, 0, 0, 0xb8, 7, 0, 0, 0, 0xc3, 0x0f, 0x0b});
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Entry, "nd_fixture_112"}, {Entry + Span + 11, "nd_fixture_113"}},
+      View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Caller = View.Functions.front();
+  ASSERT_TRUE(Caller.LeftOut.empty()) << Caller.LeftOut;
+  ASSERT_EQ(Caller.Instructions.size(), Span + 1);
+  EXPECT_EQ(Caller.Instructions.back().first, Entry + Span);
+  EXPECT_NE(Caller.Text.find("nd_fixture_113("), std::string::npos);
+  EXPECT_EQ(Caller.Text.find("return 7;"), std::string::npos);
+}
+
 TEST(FastDecompile, DenseWalkKeepsInstructionPositionsAcrossExtensions) {
   fast::ExploredFunction F;
   F.Entry = 0x401000;
