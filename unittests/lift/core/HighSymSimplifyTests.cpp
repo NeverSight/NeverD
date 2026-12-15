@@ -3764,6 +3764,33 @@ TEST(HighExprSimplify, SharedObservableSeedsDoNotSpendBudgetPerRoot) {
   }
 }
 
+TEST(HighExprSimplify, ADefinitionKeepsTheNumberItWrites) {
+  // Go's `bitSize = 64` is read only as the shift count `bitSize & 63`.
+  // Projecting the number by what its readers read would print 0, though
+  // it reads nothing and the program wrote 64. A view of the number is
+  // taken, which leaves the number the definition writes.
+  for (const bool Viewed : {false, true}) {
+    SCOPED_TRACE(Viewed);
+    ExprPtr Value = HighExpr::makeConst(64, Viewed ? 8 : 4);
+    if (Viewed) {
+      Value =
+          HighExpr::makeBinop(NdOp::SUBBYTES, Value, HighExpr::makeConst(0, 4));
+      Value->Type = NdType::makeInt(4, false);
+    }
+    auto Count = HighExpr::makeVar(tempOfSize(1, 4));
+    HighFunc F;
+    F.ReturnType = NdType::makeInt(4, false);
+    F.Body = {assignValue(Count, Value),
+              returnValue(HighExpr::makeBinop(NdOp::INT_AND, Count,
+                                              HighExpr::makeConst(0x3F, 4)))};
+    zeroUndemandedUnknownBytes(F, Arch::X64);
+    ASSERT_EQ(F.Body.front().Val->Kind, ExprKind::Const)
+        << F.Body.front().str();
+    EXPECT_EQ(F.Body.front().Val->ConstVal, 64U);
+    EXPECT_EQ(F.Body.front().Val->Type->Size, 4U);
+  }
+}
+
 TEST(HighExprSimplify, VoidReturnDiscardsOnlyUnobservedResultBits) {
   for (const bool DeclaresValue : {false, true}) {
     auto Unknown = HighExpr::makeUndef(8);
