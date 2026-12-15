@@ -78,6 +78,8 @@ public:
   QJsonArray evidenceIds() const {
     return QJsonArray::fromStringList(ObservedEvidence.values());
   }
+  // Records read in this task as label and evidence ID, the latest first.
+  QList<std::pair<QString, QString>> records() const { return Notes.records(); }
 signals:
   void changed();
   void textDelta(const QString &text);

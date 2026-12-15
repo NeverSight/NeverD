@@ -38,7 +38,7 @@ set(NEVERD_HARNESS_SOURCES
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelContextLookup.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
-  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
+  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
   app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.

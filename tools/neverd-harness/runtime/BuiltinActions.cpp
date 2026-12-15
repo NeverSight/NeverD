@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "BuiltinTools.h"
 #include "Config.h"
+#include "LiteralCheck.h"
 #include "ResearchRuntime.h"
 #include "common/binary/ResourceLimits.h"
 #include "common/binary/Tools.h"
@@ -1117,6 +1118,43 @@ QString checkScriptOutput(const QJsonObject &check, const QJsonObject &sources,
 }
 } // namespace
 
+QString ResearchRuntime::literalIssue(const HarnessLoop &loop,
+                                      const QString &code) {
+  QList<LiteralRecord> records;
+  qsizetype characters = 0;
+  for (const auto &[label, id] : loop.records()) {
+    if (characters >= kLiteralRecordCharacters)
+      break;
+    QJsonObject record;
+    QString error;
+    if (!EvidenceStore::read(ProjectValue, id, record, error))
+      continue;
+    records.append({label, record["text"].toString()});
+    characters += records.last().Text.size();
+  }
+  // Every difference found is raised by this refusal, also one the text has
+  // no room to name: the same code sent again must run.
+  QStringList fresh;
+  qsizetype unnamed = 0;
+  for (const auto &slip : miscopiedLiterals(code, records)) {
+    const QString key = slip.Typed + '\n' + slip.Expected;
+    if (ReportedSlips.contains(key))
+      continue;
+    ReportedSlips.insert(key);
+    if (fresh.size() < kLiteralReportedSlips)
+      fresh.append(slip.describe());
+    else
+      ++unnamed;
+  }
+  if (fresh.isEmpty())
+    return {};
+  return "Not run: a value in the code is one byte away from a record. " +
+         fresh.join("; ") +
+         (unnamed ? QString("; and %1 more").arg(unnamed) : QString{}) +
+         ". Correct it, or load the record through sources. Send the same "
+         "code again if the difference is intended.";
+}
+
 void ResearchRuntime::runScript(const HarnessLoop &loop, const QString &bound,
                                 Call call) {
   auto args = NphTools::object(call->request().Parameters);
@@ -1147,6 +1185,12 @@ void ResearchRuntime::runScript(const HarnessLoop &loop, const QString &bound,
       return;
     }
     target = *object;
+  }
+  // A script with a miscopied value would save a wrong result as evidence.
+  if (const auto issue = literalIssue(loop, args["code"].toString());
+      !issue.isEmpty()) {
+    reply(call, {{"error_code", "python_literal"}, {"error", issue}});
+    return;
   }
   call->onCancel(builtin::runPython(
       this, args["code"].toString(), args["inputs"].toObject(), input.Evidence,

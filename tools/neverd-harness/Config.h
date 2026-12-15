@@ -34,6 +34,30 @@ inline constexpr int kProjectSearchExcerpt = 320;
 inline constexpr int kScriptSeconds = 10;
 inline constexpr int kScriptMemoryMiB = 64;
 inline constexpr int kScriptOutputBytes = 48 * 1024;
+// Copy check of a script's literals against the records of its task. An
+// integer literal counts as data from four bytes, a leading zero digit aside,
+// and a typed table from eight bytes.
+inline constexpr qsizetype kLiteralMinHexDigits = 7;
+inline constexpr qsizetype kLiteralMinRunBytes = 8;
+// A compared value holds at least this many different bytes, and at least
+// half its length: padding, masks and counters resemble each other.
+inline constexpr qsizetype kLiteralMinDistinctBytes = 3;
+// Equal bytes required on each side of a differing byte, and around it in
+// all, before a typed run counts as a copy of a recorded one.
+inline constexpr qsizetype kLiteralSideBytes = 3;
+inline constexpr qsizetype kLiteralMatchBytes = 7;
+// Bytes shown on each side of a differing byte.
+inline constexpr qsizetype kLiteralShownSideBytes = 4;
+// Alignments tried for one three-byte sequence that a record repeats.
+inline constexpr qsizetype kLiteralAnchorPlaces = 64;
+// Work bounds: record text and typed data compared for one script.
+inline constexpr qsizetype kLiteralRecordCharacters = 256 * 1024;
+inline constexpr qsizetype kLiteralScriptBytes = 16 * 1024;
+inline constexpr qsizetype kLiteralScriptIntegers = 256;
+// An integer this close to an address a record names is itself an address.
+inline constexpr quint64 kLiteralAddressSlack = 1024 * 1024;
+// Differences named in one refusal.
+inline constexpr qsizetype kLiteralReportedSlips = 4;
 inline constexpr int kDraftSaveDelayMs = 500;
 // Windows caption drag starts after one logical pixel of click jitter.
 inline constexpr int kTitleDragThresholdPx = 2;

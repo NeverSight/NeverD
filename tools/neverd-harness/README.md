@@ -179,6 +179,15 @@ Each call has a fresh interpreter, a ten-second wall limit, a 64 MiB
 guest-memory budget and a 48 KiB combined output limit. Host paths, network,
 external commands and installed Python packages are unavailable in the guest.
 Timeouts, memory failures and oversized output have distinct error codes.
+A traceback names the script as `analysis.py` with the line numbers of the
+submitted code. It never carries the temporary folder the script ran in.
+Before a script runs, the values its code spells out are compared with the
+records read in the task. A byte table, or an integer of four bytes or more,
+that differs in exactly one byte from recorded data is a copying slip: the
+call is refused once with both values and the record's label, and no result
+is saved as evidence. The same code sent again runs as written. Exact copies
+in either byte order, addresses and unrelated values pass. Loading a record
+through `sources` or `evidence_id` avoids retyping it.
 After repeated script failures, the receipt includes cumulative calls, errors,
 timeouts and elapsed milliseconds for this direction. The next tool call
 remains available. A new user direction starts a fresh tally.

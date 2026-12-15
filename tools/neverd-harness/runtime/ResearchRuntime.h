@@ -93,6 +93,9 @@ private:
   void configureBuiltins(HarnessLoop *loop, const QString &bound,
                          QString &error);
   void runScript(const HarnessLoop &loop, const QString &bound, Call call);
+  // What to tell the model when the code spells out a value one byte away
+  // from a record of its task, else nothing. Each difference is raised once.
+  QString literalIssue(const HarnessLoop &loop, const QString &code);
   const AnalysisObject *objectForTool(const QString &bound,
                                       const QString &requested,
                                       QString &error) const;
@@ -146,6 +149,7 @@ private:
   QHash<QString, QList<std::function<void(AnalysisSession *)>>> EngineWaiters;
   QHash<QString, QList<Call>> EngineCalls;
   QSet<QString> DependencyObjects;
+  QSet<QString> ReportedSlips;
   struct Subtask {
     std::optional<AnalysisObject> Object;
     QString Task;

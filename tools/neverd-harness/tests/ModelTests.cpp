@@ -17,6 +17,7 @@
 #include "runtime/BuiltinTools.h"
 #include "runtime/EvidenceReview.h"
 #include "runtime/HarnessLoop.h"
+#include "runtime/LiteralCheck.h"
 #include "runtime/ResearchRuntime.h"
 
 #include <QCryptographicHash>
@@ -2998,6 +2999,186 @@ private slots:
     QVERIFY2(done[0][1].toString().isEmpty(),
              qPrintable(done[0][1].toString()));
   }
+  // Each row is a script against one record. The slips are from recorded
+  // conversations: a byte changed while a constant, a key word or a table
+  // was retyped. The rows without one are copies and near values that are
+  // not copies at all.
+  void literalsAreComparedWithRecords_data() {
+    QTest::addColumn<QString>("record");
+    QTest::addColumn<QString>("code");
+    QTest::addColumn<QString>("slip");
+    const QString compare =
+        "if (s198 == 0x7F3CEAAF9C031684 && s1A0 == 0x64700769C624688C) {";
+    QTest::newRow("integer retyped as bytes")
+        << compare
+        << "ct = bytes([0x8C,0x68,0x24,0xC6,0x69,0x07,0x70,0x64,\n"
+           "            0x84,0x16,0x03,0x9C,0xAF,0xAA,0x3C,0x7F, 0xD3])"
+        << "84 16 03 9c af aa 3c 7f here, 84 16 03 9c af ea 3c 7f in R1 "
+           "(0x7F3CEAAF9C031684)";
+    QTest::newRow("integer retyped")
+        << compare << "want = [0x7F3CEAAF9C031684, 0x64700769C624688D]"
+        << "0x64700769C624688D here, 0x64700769C624688C in R1";
+    QTest::newRow("integer copied in either order")
+        << compare
+        << "a = 0x7f3ceaaf9c031684\nb = 0x8c6824c669077064\n"
+           "c = bytes.fromhex('8416039cafea3c7f 8c6824c669077064')"
+        << QString();
+    const QString key = "{\"address\":\"0x2060\",\"bytes_read\":16,"
+                        "\"data\":\"ca2ffcd624a88c239cbb3fcd5dfa25fe\"}";
+    QTest::newRow("word read from bytes")
+        << key << "keyw = [0xd6fc2fca, 0x238ca824, 0xcd3fbb9c, 0xfe25fc5d]"
+        << "0xfe25fc5d here, 0xfe25fa5d in R1 (5d fa 25 fe)";
+    QTest::newRow("words copied from bytes")
+        << key << "keyw = [0xd6fc2fca, 0x238ca824, 0xcd3fbb9c, 0xfe25fa5d]"
+        << QString();
+    const QString table =
+        "{\"address\":\"0x2040\",\"data\":\"8c6824c6690770648416039cafea3c7f"
+        "574e9355874bdf0184c9566506f6a78ad3000000\"}";
+    const QString slipped =
+        "df 01 84 c9 57 65 06 f6 a7 here, df 01 84 c9 56 65 06 f6 a7 in R1";
+    QTest::newRow("table retyped")
+        << table
+        << "t = bytes.fromhex('8c6824c6690770648416039cafea3c7f"
+           "574e9355874bdf0184c9576506f6a78ad3')"
+        << slipped;
+    QTest::newRow("table retyped with escapes")
+        << table
+        << "t = b'\\x87\\x4b\\xdf\\x01\\x84\\xc9\\x57\\x65\\x06\\xf6\\xa7"
+           "\\x8a\\xd3'"
+        << slipped;
+    QTest::newRow("table copied")
+        << table
+        << "t = bytes.fromhex('8c6824c6690770648416039cafea3c7f"
+           "574e9355874bdf0184c9566506f6a78ad3')\n"
+           "u = [0x57, 0x4e, 0x93, 0x55, 0x87, 0x4b, 0xdf, 0x01, 0x84]\n"
+           "v = b'\\x87\\x4b\\xdf\\x01\\x84\\xc9\\x56\\x65\\x06'"
+        << QString();
+    // A compiler stores a 26-byte array as two overlapping 16-byte loads.
+    // The array joined from both has one side in common with either.
+    QTest::newRow("table joined from overlapping reads")
+        << "{\"data\":\"9134390236a1146de38213ac5d03c6b0"
+           "13ac5d03c6b0f82ed4e448fda99107a4011b033b\"}"
+        << "c = bytes.fromhex("
+           "'9134390236a1146de38213ac5d03c6b0f82ed4e448fda99107a4')"
+        << QString();
+    QTest::newRow("neighbouring address")
+        << "{\"address\":\"0x1400085bb\"}\n0x1400085bb  call 0x140008a10\n"
+        << "site = 0x1400085a9\ntarget = 0x140008a18" << QString();
+    QTest::newRow("mask beside a mask")
+        << "v = x & 0xFFFFFFFF00000000;" << "low = 0xFFFFFFFF00000001"
+        << QString();
+    QTest::newRow("unrelated values")
+        << compare
+        << "delta = 0x9E3779B9\nseed = 0x0123456789ABCDEF\n"
+           "sbox = [0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30]"
+        << QString();
+  }
+  void literalsAreComparedWithRecords() {
+    QFETCH(QString, record);
+    QFETCH(QString, code);
+    QFETCH(QString, slip);
+    const auto slips = miscopiedLiterals(code, {{"R1", record}});
+    QStringList described;
+    for (const auto &found : slips)
+      described.append(found.describe());
+    QCOMPARE(described, slip.isEmpty() ? QStringList{} : QStringList{slip});
+  }
+
+  // The refusal comes before the run, so no result of the miscopied value
+  // becomes evidence. The same code sent again is the model's decision.
+  void scriptsWithMiscopiedValuesAreRefusedOnce() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Data", error);
+    QVERIFY2(project, qPrintable(error));
+    QFile file(directory.filePath("sample.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("hello");
+    file.close();
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(file.fileName()), error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Recover the input",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    int step = 0;
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[step]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto script = [](const QString &id, const QString &code) {
+      return toolCall("run_python", id, {{"code", code}});
+    };
+    server.respond(
+        step++,
+        response({script("read", "print('s198 == 0x7F3CEAAF9C031684')")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto label = output("read")["research_source"].toString();
+    QVERIFY(!label.isEmpty());
+    const QString wrong =
+        "print(bytes([0x84,0x16,0x03,0x9C,0xAF,0xAA,0x3C,0x7F]).hex())";
+    const QString right =
+        "print(bytes([0x84,0x16,0x03,0x9C,0xAF,0xEA,0x3C,0x7F]).hex())";
+    server.respond(step++,
+                   response({script("slip", wrong), script("copy", right)}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto slip = output("slip");
+    QCOMPARE(slip["error_code"].toString(), "python_literal");
+    QVERIFY2(slip["error"].toString().contains(
+                 "84 16 03 9c af aa 3c 7f here, 84 16 03 9c af ea 3c 7f in " +
+                 label + " (0x7F3CEAAF9C031684)"),
+             qPrintable(slip["error"].toString()));
+    QVERIFY(!slip.contains("evidence_id"));
+    QCOMPARE(output("copy")["stdout"].toString(), "8416039cafea3c7f\n");
+    server.respond(step++, response({script("again", wrong)}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto again = output("again");
+    QVERIFY2(!again.contains("error"), qPrintable(again["error"].toString()));
+    QCOMPARE(again["stdout"].toString(), "8416039cafaa3c7f\n");
+    // More differences than one refusal names are still raised by it: the
+    // same code sent again runs.
+    QString table = "print('table ";
+    QString copied = "print(len([";
+    for (int i = 0; i < kLiteralReportedSlips + 2; ++i) {
+      const auto word = QString("0x9%1A7C3E5B1D2F461").arg(i);
+      table += word + ' ';
+      copied += QString("0x9%1A7C3E5B1D2F462, ").arg(i);
+    }
+    server.respond(step++, response({script("many", table + "')")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    QVERIFY(!output("many").contains("error"));
+    server.respond(step++, response({script("slips", copied + "]))")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto slips = output("slips")["error"].toString();
+    QCOMPARE(slips.count(" here, "), int(kLiteralReportedSlips));
+    QVERIFY2(slips.contains("; and 2 more."), qPrintable(slips));
+    server.respond(step++, response({script("resent", copied + "]))")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    QCOMPARE(output("resent")["stdout"].toString(),
+             QString::number(kLiteralReportedSlips + 2) + "\n");
+    server.respond(
+        step++,
+        response({submission(
+            "ok", "Recovered",
+            QJsonArray{QJsonObject{{"claim", "The compared constant"},
+                                   {"evidence_ids", QJsonArray{label}}}})}));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+  }
+
   void scriptByteOperations() {
     const QString code = QStringLiteral(
         "raw = bytes([0, 128, 255])\n"

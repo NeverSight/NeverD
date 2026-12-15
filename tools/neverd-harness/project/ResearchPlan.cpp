@@ -106,6 +106,18 @@ QString InvestigationNotes::singleEvidenceId(const QString &source) const {
   return ids.size() == 1 ? ids.first() : QString{};
 }
 
+QList<std::pair<QString, QString>> InvestigationNotes::records() const {
+  QList<std::pair<QString, QString>> records;
+  for (auto number = Sources.size(); number > 0; --number) {
+    const QString ref = "R" + QString::number(number);
+    const auto ids = sourceEvidence(Sources[ref].toObject());
+    for (qsizetype i = 0; i < ids.size(); ++i)
+      records.append(
+          {ids.size() == 1 ? ref : ref + '.' + QString::number(i + 1), ids[i]});
+  }
+  return records;
+}
+
 QJsonObject InvestigationNotes::inputSchema() {
   const QJsonObject text{{"type", "string"}, {"minLength", 1}};
   const QJsonObject list{{"type", "array"}, {"items", text}};

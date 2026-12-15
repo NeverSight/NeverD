@@ -23,6 +23,8 @@ public:
                     const QJsonArray &evidenceIds = {});
   QString singleEvidenceId(const QString &source) const;
   QJsonObject evidenceRefs(const QString &source) const;
+  // Each record read so far as its label and evidence ID, the latest first.
+  QList<std::pair<QString, QString>> records() const;
   bool update(const QJsonObject &changes, QString &error);
   Submission linkSubmission(QJsonArray findings) const;
   QJsonObject snapshot() const;
