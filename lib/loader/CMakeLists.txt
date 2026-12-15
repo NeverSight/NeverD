@@ -50,6 +50,9 @@ add_neverd_component_library(NeverDLoader
   LinuxKernelTypes.cpp
   X86LinuxPatchSites.cpp
   ItaniumVTable.cpp
+  Cxx/CxxClasses.cpp
+  Cxx/ItaniumRTTI.cpp
+  Cxx/MicrosoftRTTI.cpp
   COFF/COFFLoader.cpp
   COFF/ControlFlowEntries.cpp
   COFF/COFFLoaderUtils.cpp

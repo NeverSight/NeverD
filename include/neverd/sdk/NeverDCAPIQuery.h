@@ -225,6 +225,23 @@ NEVERD_API const char *neverd_xrefs_from_json(neverd_session_t Sess,
 /// decompiled, in address order; "complete" says whether that was all of
 /// them.  Returns NULL with a session error for no image or a count out of
 /// range.  Free with neverd_free_string.
+/// The classes the image's C++ run-time type information describes, read
+/// from the loaded image, so a stripped image keeps them: {"classes":
+/// [{"name","mangled_name","abi","typeinfo","bases":[{"name","typeinfo"?,
+/// "offset","virtual","public"}],"vtables":[{"address","offset","slots":
+/// [{"function"?,"name"?,"symbol"?}]}]}]}, by typeinfo address. "abi" is
+/// "itanium" or "microsoft" (Windows images). A vtable's "address" is what
+/// a virtual table pointer holds, its first slot, and its "offset" where
+/// the subobject that points to it lies in the complete object; a slot names
+/// its function, and the symbol a relocation binds it to where one does, as
+/// a pure virtual function's. Itanium lists a class's direct bases, and
+/// also classes without virtual functions whose typeinfo the image holds;
+/// Microsoft lists every base, and only classes with virtual functions. A
+/// table's slots end at the first word that is no function or where another
+/// object starts, as a data symbol or, once analysis has run, the code's
+/// references show. Returns NULL with a session error when no image is
+/// loaded. Free with neverd_free_string.
+NEVERD_API const char *neverd_cxx_classes_json(neverd_session_t Sess);
 NEVERD_API const char *neverd_call_arguments_json(neverd_session_t Sess,
                                                   neverd_va_t Callee,
                                                   int MaxCallers);

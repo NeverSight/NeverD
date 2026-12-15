@@ -217,6 +217,16 @@ inline constexpr uint64_t kMachODyldRebaseMaxRebases = 1u << 22;
 inline constexpr size_t kMachOLocalFunctionIsMachOLocalFunctionRangeBudget =
     1024 * 1024;
 
+// lib/loader/Cxx/CxxClasses.cpp, ItaniumRTTI.cpp and MicrosoftRTTI.cpp
+/// The function slots read from one virtual table.
+inline constexpr size_t kMaxCxxVirtualSlots = 4096;
+/// The bytes of a type's mangled or decorated name.
+inline constexpr size_t kMaxCxxTypeNameBytes = 4096;
+/// The bases one class's type information may list.
+inline constexpr uint64_t kMaxCxxBaseClasses = 4096;
+/// How far into its complete object a subobject with a virtual table lies.
+inline constexpr int64_t kMaxCxxObjectOffset = int64_t(1) << 24;
+
 // lib/loader/ObjC/ObjCBlockCallHints.cpp
 inline constexpr size_t kObjCBlockCallHintsDiscardedResultAcrossCFGBudget =
     4096;

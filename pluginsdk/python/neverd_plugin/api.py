@@ -1153,6 +1153,9 @@ class Session:
             _unsigned("address", address, 64),
         )
 
+    def cxx_classes(self) -> object:
+        return self._json("neverd_cxx_classes_json", "C++ classes")
+
     def call_arguments(self, address: int, max_callers: int = 8) -> object:
         return self._json(
             "neverd_call_arguments_json",

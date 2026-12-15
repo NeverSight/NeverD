@@ -591,6 +591,7 @@ if(TARGET neverd_shared)
   add_neverd_unittest(NeverDSearchCAPITests
     SearchCAPITests.cpp
     CallArgumentsCAPITests.cpp
+    CxxClassesCAPITests.cpp
     LINK_LIBS neverd_shared LLVMSupport
   )
   target_include_directories(NeverDSearchCAPITests PRIVATE
