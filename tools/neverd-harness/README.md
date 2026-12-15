@@ -162,13 +162,19 @@ subset with loops, functions and modules including `json` and `hashlib`.
 Use `bytes([0, 128, 255])` for immutable bytes and `bytearray(data)` for a
 mutable buffer. `int.from_bytes(data, "little", signed=True)` decodes a
 signed little-endian integer. The defaults are big-endian and unsigned.
+`value.to_bytes(length, "little", signed=True)` writes one back with the same
+defaults, and a value that does not fit raises `OverflowError`.
+`pow(value, -1, modulus)` returns a modular inverse, and raises `ValueError`
+when the two share a factor.
 Latin-1 supports round trips for all 256 byte values. The sandbox exposes
 the ASCII constants from Python's `string` module. Its `struct` subset
-supports positional `calcsize`, `unpack` and `unpack_from`, with explicit
-standard layout prefixes `<`, `>`, `!` or `=`. Supported codes are
+supports positional `calcsize`, `pack`, `unpack` and `unpack_from`, with
+explicit standard layout prefixes `<`, `>`, `!` or `=`. Supported codes are
 `x ? b B h H i I l L q Q f d`, including repeat counts. Offsets can be
 negative. Unsupported layouts, invalid lengths and out-of-range offsets
-produce an error. Native alignment and packing are outside this subset.
+produce an error. `pack` takes one value per field and reports a number
+outside its field as `ValueError`; no field wraps or truncates. Native
+alignment is outside this subset.
 Each call has a fresh interpreter, a ten-second wall limit, a 64 MiB
 guest-memory budget and a 48 KiB combined output limit. Host paths, network,
 external commands and installed Python packages are unavailable in the guest.

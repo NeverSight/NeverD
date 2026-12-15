@@ -3087,6 +3087,83 @@ private slots:
     QCOMPARE(result["stdout"].toString(), QString("ok\n"));
   }
 
+  // Building bytes is as common in a decoder as reading them: a key or a
+  // table is written back with int.to_bytes or struct.pack. Values match
+  // CPython; a number outside its field is an error, never a truncation.
+  void scriptPacksIntegersAndStructs() {
+    const QString code = QStringLiteral(
+        "import struct\n"
+        "assert (1).to_bytes(2, 'little') == b'\\x01\\x00'\n"
+        "assert (0x1234).to_bytes(2) == b'\\x12\\x34'\n"
+        "assert (255).to_bytes() == b'\\xff' and (0).to_bytes(0, 'big') == "
+        "b''\n"
+        "assert (-2).to_bytes(2, 'little', signed=True) == b'\\xfe\\xff'\n"
+        "assert (-128).to_bytes(1, 'big', signed=True) == b'\\x80'\n"
+        "assert (2**64 - 1).to_bytes(8, 'little') == b'\\xff' * 8\n"
+        "word = 0x64700769C624688C\n"
+        "assert word.to_bytes(8, 'little').hex() == '8c6824c669077064'\n"
+        "assert int.from_bytes(word.to_bytes(8, 'big'), 'big') == word\n"
+        "assert (2**70).to_bytes(9, 'big')[0] == 64\n"
+        "assert (-(2**70)).to_bytes(10, 'little', signed=True)[-1] == 255\n"
+        "for value, length, signed in [(256, 1, False), (-1, 1, False), "
+        "(128, 1, True), (-129, 1, True), (1, 0, False)]:\n"
+        " try:\n  value.to_bytes(length, 'big', signed=signed)\n"
+        " except OverflowError:\n  pass\n"
+        " else:\n  raise AssertionError('overflow')\n"
+        "try:\n (1).to_bytes(-1, 'big')\nexcept ValueError:\n pass\n"
+        "else:\n raise AssertionError('length')\n"
+        "assert struct.pack('<I', 0xdeadbeef) == b'\\xef\\xbe\\xad\\xde'\n"
+        "assert struct.pack('>hB?', -2, 255, True) == b'\\xff\\xfe\\xff\\x01'\n"
+        "assert struct.pack('<QQQQB', word, 0x8AA7F6066556C984, "
+        "0x01DF4B8755934E57, 0x7F3CEAAF9C031684, 0xD3).hex() == "
+        "'8c6824c66907706484c9566506f6a78a574e9355874bdf018416039cafea3c7fd3'\n"
+        "assert struct.pack('<2xH', 1) == b'\\x00\\x00\\x01\\x00'\n"
+        "assert struct.pack('<f', 1.0) == b'\\x00\\x00\\x80\\x3f'\n"
+        "assert struct.pack('>d', -2.5) == b'\\xc0\\x04' + bytes(6)\n"
+        "assert struct.unpack('<iq', struct.pack('<iq', -5, -2**63)) == "
+        "(-5, -2**63)\n"
+        "for fmt, args in [('<B', (256,)), ('<b', (-129,)), ('<I', (-1,)), "
+        "('<H', (1, 2)), ('<Q', (2**64,)), ('<H', ())]:\n"
+        " try:\n  struct.pack(fmt, *args)\n except ValueError:\n  pass\n"
+        " else:\n  raise AssertionError('range or count')\n"
+        "print('ok')");
+    QJsonObject result;
+    builtin::runPython(this, code, {}, QJsonValue::Null,
+                       [&](auto value) { result = value; });
+    QTRY_VERIFY_WITH_TIMEOUT(!result.isEmpty(), 15000);
+    QVERIFY2(!result.contains("error"), qPrintable(result["error"].toString()));
+    QCOMPARE(result["stdout"].toString(), QString("ok\n"));
+  }
+
+  // A checker's affine step or generator is undone with an inverse. The
+  // interpreter used to refuse the negative exponent that asks for one.
+  void scriptInvertsModulo() {
+    const QString code = QStringLiteral(
+        "assert pow(7, -1, 256) == 183 and 7 * pow(7, -1, 256) % 256 == 1\n"
+        "m = 1 << 64\n"
+        "a = 0x3cc6c7b7\n"
+        "assert pow(a, -1, m) * a % m == 1\n"
+        "assert pow(3, -1, -7) == -2 and pow(3, -2, 7) == 4\n"
+        "p = 2**255 - 19\n"
+        "assert pow(2**200 + 1, -1, p) * (2**200 + 1) % p == 1\n"
+        "state = 0x1234ABCD\n"
+        "step = (1664525 * state + 1013904223) % 2**32\n"
+        "assert (step - 1013904223) * pow(1664525, -1, 2**32) % 2**32 == "
+        "state\n"
+        "try:\n pow(2, -1, 4)\n"
+        "except ValueError as error:\n"
+        " assert str(error) == 'base is not invertible for the given "
+        "modulus'\n"
+        "else:\n raise AssertionError('inverse')\n"
+        "print('ok')");
+    QJsonObject result;
+    builtin::runPython(this, code, {}, QJsonValue::Null,
+                       [&](auto value) { result = value; });
+    QTRY_VERIFY_WITH_TIMEOUT(!result.isEmpty(), 15000);
+    QVERIFY2(!result.contains("error"), qPrintable(result["error"].toString()));
+    QCOMPARE(result["stdout"].toString(), QString("ok\n"));
+  }
+
   void scriptFailureAndCancellation() {
     QTemporaryDir directory;
     QFile privateFile(directory.filePath("private.txt"));
