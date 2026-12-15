@@ -15,6 +15,8 @@
 #include "ARMModes.h"
 #include "ResourceLimits.h"
 
+#include "neverd/sdk/Limits.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -263,6 +265,14 @@ std::vector<Tool> catalog() {
             {"data_refs", Flag},
             {"exclude", nodes()}},
            {}, {"address", "function"}),
+      tool(
+          "list_call_arguments", "call_arguments",
+          "What each caller passes a function: the C line of every "
+          "reference to it and, for a call, its arguments, as the callers' "
+          "decompiled C spells them.",
+          {{"address", address()},
+           {"max_callers", integer(1, ::neverd::sdk::kMaxCallArgumentCallers)}},
+          {"address"}),
       tool("search", "search",
            "Find hex bytes (\"48 89 e5\"; ?? matches any byte and 4? "
            "any of 0x40-0x4F), text or an immediate operand "
@@ -464,6 +474,29 @@ Ordered table(const Json &Payload, Ordered Out,
 
 Ordered column(const Json &Item, const char *Key) {
   return Ordered(member(Item, Key));
+}
+
+// What each caller passes: one row a reference, with the call it makes
+// where it makes one, else its line or why the caller has no C.
+Ordered callArguments(const Json &Payload, Ordered Out) {
+  copy(Payload, Out, {"callee", "callers", "complete"});
+  Out["columns"] = Ordered::array({"caller", "site", "call", "arguments"});
+  Ordered Rows = Ordered::array();
+  if (const auto &Calls = member(Payload, "calls"); Calls.is_array())
+    for (const auto &Call : Calls) {
+      if (!Call.is_object())
+        continue;
+      const char *Spelled = truthy(member(Call, "call"))   ? "call"
+                            : truthy(member(Call, "line")) ? "line"
+                                                           : "error";
+      Rows.push_back(Ordered::array(
+          {truthy(member(Call, "caller_name")) ? column(Call, "caller_name")
+                                               : column(Call, "caller"),
+           column(Call, "site"), column(Call, Spelled),
+           column(Call, "arguments")}));
+    }
+  Out["rows"] = std::move(Rows);
+  return Out;
 }
 
 // Project bookkeeping of the workbench in a metadata payload.
@@ -881,6 +914,8 @@ compactResult(const std::string &Operation, const Json &Arguments,
     return {encode(imports(Payload, std::move(Out))), false};
   if (Operation == "string_references")
     return {encode(stringReferences(Payload, std::move(Out))), false};
+  if (Operation == "call_arguments")
+    return {encode(callArguments(Payload, std::move(Out))), false};
   if (Operation == "xrefs") {
     const auto &Direction = member(Arguments, "direction");
     return {encode(xrefs(Payload, std::move(Out),

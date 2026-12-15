@@ -723,6 +723,52 @@ MCP_TEST(NamesResolveToAddressesFirst) {
           "an unknown name is an error");
 }
 
+MCP_TEST(CallArgumentsReadOneRowAReference) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "3"},
+      {"payload",
+       {{"callee", "0x10"},
+        {"callers", 2},
+        {"complete", true},
+        {"calls", Json::array({{{"caller", "0x40"},
+                                {"caller_name", "first"},
+                                {"site", "0x48"},
+                                {"line", "v0 = pick(arg0, 3);"},
+                                {"call", "pick(arg0, 3)"},
+                                {"arguments", Json::array({"arg0", "3"})}},
+                               {{"caller", "0x60"},
+                                {"site", "0x66"},
+                                {"line", "keep = pick;"}}})}}}};
+  const auto Page = transport::parseJson(
+      text(call(Service, "list_call_arguments",
+                {{"address", "0x10"}, {"max_callers", 4}})));
+  require(Session.Calls.back().Operation == "call_arguments" &&
+              Session.Calls.back().Payload ==
+                  Json{{"address", "0x10"}, {"max_callers", 4}},
+          "the worker gets the callee and the count");
+  require(Page["columns"] ==
+              Json::array({"caller", "site", "call", "arguments"}),
+          "columns: " + Page.dump());
+  require(Page["rows"][0] == Json::array({"first", "0x48", "pick(arg0, 3)",
+                                          Json::array({"arg0", "3"})}),
+          "a call reads its arguments: " + Page.dump());
+  require(Page["rows"][1] ==
+              Json::array({"0x60", "0x66", "keep = pick;", nullptr}),
+          "a reference that is no call keeps its line: " + Page.dump());
+  require(Page["callers"] == 2 && Page["complete"] == true,
+          "the count of callers: " + Page.dump());
+  require(rpcError(Service,
+                   request("tools/call", {{"name", "list_call_arguments"},
+                                          {"arguments",
+                                           {{"address", "0x10"},
+                                            {"max_callers", 0}}}})) == -32602,
+          "a count of no callers is refused");
+}
+
 MCP_TEST(GraphToolsTakeNamesAndWaypoints) {
   FakeBackend Session;
   Server Service(Session);

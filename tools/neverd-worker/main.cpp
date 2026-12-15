@@ -422,6 +422,7 @@ Json hello() {
                 "cfg_summary",
                 "cfg_viewport",
                 "xrefs",
+                "call_arguments",
                 "strings",
                 "analyze",
                 "resolve",
@@ -807,9 +808,9 @@ void executeLoop(State &state, Transport &transport) {
                             request->cancelled)
             : scriptOperation(op) ? recoverScript(op, input, request->cancelled)
             : webRequest          ? Engine::Reply{web.execute(op, input), {}}
-                                  : ToolQueries::handles(op)
-                                      ? Engine::Reply{tools.execute(engine, op, input), {}}
-                                      : engine.executeResponse(op, input);
+            : ToolQueries::handles(op)
+                ? Engine::Reply{tools.execute(engine, op, input), {}}
+                : engine.executeResponse(op, input);
         encodedPayload = std::move(reply.encoded);
         result = response(value, revision(), project(), "ok",
                           std::move(reply.value));

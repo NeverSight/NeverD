@@ -78,7 +78,11 @@ Other tools: `project_metadata`, `list_functions`, `read_disassembly`,
 to matching strings), `find_call_paths` (call
 paths between functions or imports through waypoints, shortest first, as a
 path finder shows them), `list_call_tree` (what a function calls, or what
-calls it, to a depth) and `search` (hexadecimal bytes, text, or an
+calls it, to a depth), `list_call_arguments` (each reference to a function,
+with the C line it maps to in the decompiled caller and, for a call, its
+arguments as that C spells them; `max_callers` callers, 8 unless asked
+otherwise, are decompiled) and `search` (hexadecimal bytes, where `?` stands for
+any digit, so `48 8B ?? 24` and `4?` match any byte there; text; or an
 instruction's immediate value, in address order: 64 matches unless `limit`
 says otherwise, continued from `next_address`; a match in code names its
 function, and an immediate its instruction). `list_strings` and `list_imports` take a `filter`;

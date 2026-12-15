@@ -464,6 +464,14 @@ IRViewFunction irViewFunction() {
       engineSymbol<IRViewFunction>("neverd_ir_view_json");
   return function;
 }
+/// neverd_call_arguments_json, which an older matching engine lacks.
+using CallArgumentsFunction = const char *(*)(neverd_session_t, neverd_va_t,
+                                              int);
+CallArgumentsFunction callArgumentsFunction() {
+  static const auto function =
+      engineSymbol<CallArgumentsFunction>("neverd_call_arguments_json");
+  return function;
+}
 using IRViewExFunction = const char *(*)(neverd_session_t, neverd_va_t,
                                          const char *, size_t, size_t,
                                          const char *);
@@ -491,6 +499,19 @@ GraphQueryFunction callTreeFunction() {
   return function;
 }
 /// Every "0x..." string in \p value spelled as the protocol spells addresses.
+/// Field \p key of \p object in lowercase hex, where it is an address.
+void lowercaseAddressField(Json &object, const char *key) {
+  if (!object.is_object())
+    return;
+  const auto field = object.find(key);
+  if (field == object.end() || !field->is_string())
+    return;
+  const auto &text = field->get_ref<const std::string &>();
+  if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') &&
+      std::all_of(text.begin() + 2, text.end(),
+                  [](unsigned char c) { return std::isxdigit(c); }))
+    *field = hexAddress(parseAddress(text));
+}
 void lowercaseAddresses(Json &value) {
   if (value.is_string()) {
     auto text = value.get<std::string>();
@@ -7971,7 +7992,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       operation != "operand_format" && operation != "decompile" &&
       operation != "cfg" && operation != "cfg_summary" &&
       operation != "cfg_viewport" && operation != "xrefs" &&
-      operation != "prepare_function")
+      operation != "call_arguments" && operation != "prepare_function")
     throw Error("unsupported", "Unknown worker operation: " + operation);
   const auto address = parseAddress(stringField(p, "address"));
   if (operation == "disasm") {
@@ -9166,6 +9187,28 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         edge["to"] = edge["to"].dump();
     }
     result["complete"] = true;
+    return result;
+  }
+  if (operation == "call_arguments") {
+    const auto query = callArgumentsFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine does not show what callers pass a function");
+    const auto callers =
+        sizeField(p, "max_callers",
+                  ::neverd::limits::worker::kEngineCallArgumentsDefaultCallers,
+                  ::neverd::sdk::kMaxCallArgumentCallers);
+    if (!callers)
+      throw Error("invalid_request", "max_callers must be at least 1");
+    analyze();
+    auto result =
+        backendJson(query(session_, address, static_cast<int>(callers)), true);
+    // Addresses in the protocol's lowercase hex; the C stays as it is.
+    lowercaseAddressField(result, "callee");
+    for (auto &call : result["calls"]) {
+      lowercaseAddressField(call, "caller");
+      lowercaseAddressField(call, "site");
+    }
     return result;
   }
   if (operation == "xrefs") {
