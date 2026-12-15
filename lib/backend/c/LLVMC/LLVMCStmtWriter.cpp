@@ -10011,6 +10011,14 @@ void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
         RetExpr =
             Address ? "(" + PointerReturnType + ")" + *Address
                     : "(" + PointerReturnType + ")(uintptr_t)(" + RetExpr + ")";
+        // The hidden result parameter is declared as the pointer returned.
+        const llvm::Value *Held = RV;
+        if (const auto *Address = llvm::dyn_cast<llvm::PtrToIntOperator>(RV))
+          Held = Address->getPointerOperand();
+        if (IndirectResultParam && Held == IndirectResultParam)
+          if (auto Name = ValNames.find(IndirectResultParam);
+              Name != ValNames.end())
+            RetExpr = Name->second;
       }
       if (const auto Complex = readLLVMSourceComplexResult(
               FnRetTy, Ret.getFunction()->getAttributes()))

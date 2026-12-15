@@ -3262,6 +3262,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   AvailabilityPoints.clear();
   PointerParams.clear();
   PointerReturnType.clear();
+  IndirectResultParam = nullptr;
   UseScalarExpressionTypes = false;
   RawMemoryUpdates.clear();
   RawMemoryUpdateInputs.clear();
@@ -11809,9 +11810,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     auto *FuncTy = Fn.getFunctionType();
     const SourcePointerType *ReturnPointer = nullptr;
     std::string RetStr = InferredVoid ? "void" : sourceFunctionResultType(Fn);
-    if (std::string Ty = IndirectReturnTypeStr(); !Ty.empty())
-      RetStr = std::move(Ty);
-    else if (!InferredVoid && DefinitionTypes.Result.Type) {
+    if (std::string Ty = IndirectReturnTypeStr(); !Ty.empty()) {
+      // The function returns the address its hidden parameter gave it,
+      // which the code may hold as an integer.
+      RetStr = PointerReturnType = std::move(Ty);
+      if (static_cast<unsigned>(SretParamIdx) < Fn.arg_size())
+        IndirectResultParam = Fn.getArg(SretParamIdx);
+    } else if (!InferredVoid && DefinitionTypes.Result.Type) {
       ReturnPointer = &DefinitionTypes.Result;
       RetStr = PointerReturnType = DefinitionTypes.Result.declaration();
     } else if (!InferredVoid && DebugFn) {

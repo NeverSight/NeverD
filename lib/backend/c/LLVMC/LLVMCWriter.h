@@ -360,6 +360,9 @@ public:
   /// The pointer type the signature returns, where the code returns it as
   /// an integer; empty otherwise.
   std::string PointerReturnType;
+  /// The hidden parameter a function returning a record by value takes the
+  /// record's address in, which it returns, declared as that pointer.
+  const llvm::Argument *IndirectResultParam = nullptr;
   TypeRef typeOfValue(const llvm::Value *V) const;
   std::string indirectCalleeStr(const llvm::Value *Callee,
                                 bool MarkChain = false);
