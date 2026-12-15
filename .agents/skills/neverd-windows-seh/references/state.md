@@ -3,6 +3,40 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 catch paths and ARM64 register leaves (2026-12-15)
+
+340a674774 recovers the Win32 nested reference, rethrow and cleanup
+paths and the UCRT diagnostic arguments. Standalone analysis of a
+frameless printf wrapper also needs the lifted argument list and the
+stdout provider. Otherwise the diagnostic call acquires spurious
+parameters and six Win32 /O2 objects fail register allocation. Use
+plain C to test the original EBP slots. The structured C++ tests
+exercise the emitted exceptions, including destructor order.
+
+[Windows x86 run 49548828504](https://github.com/gmh5225/test_mac_intel/actions/runs/49548828504)
+checked 42 functions under both writers, both selections and both
+engine modes with cl and clang-cl at /Od and /O2. All 1,344 function
+cases passed. The diagnostic drivers checked 384 normal outcomes and
+1,536 failures across 16 builds. For the 67 former IR failures all
+536 compile cases now produce verified IR and objects. The six priority
+sites retain the same 24 bodies exercised in
+[run 49485641254](https://github.com/gmh5225/test_mac_intel/actions/runs/49485641254).
+
+Three ARM64 leaves use X25 or X27 without a scope owner. Require the
+entire body, its unwind data and absence of a referring scope before
+emitting their original ABI. Both source writers require Windows ARM64
+Clang for these leaves.
+[Windows ARM64 run 49555210534](https://github.com/gmh5225/test_mac_intel/actions/runs/49555210534)
+checked 48 builds, 384 register and memory cases and 288 virtual unwinds.
+The text and unwind bytes match. The parent driver also ran 24 filter
+and 112 cleanup sequences per build in eight builds.
+
+Against 9bf30bffc4, 112 of 1,536 files and 288 definitions changed.
+Optimized output lost 153 diagnostics and raw output lost 156.
+The cumulative 1,017-site ledger now has 646 entries left, including
+102 at paired ARM64 cookie calls. Keep the failure edge. Only eight of
+414 guards were proven redundant. The 48 ARM32 guards are separate.
+
 ## Win32 onexit initialization and breakpoint resumption (2026-12-15)
 
 In six clang-cl probes the initializer continues into a filter wrapper

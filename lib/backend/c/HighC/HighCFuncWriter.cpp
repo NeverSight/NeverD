@@ -13,6 +13,7 @@
 
 #include "../CDeferredValue.h"
 #include "../CExceptionSupport.h"
+#include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
@@ -1691,6 +1692,21 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
     if (EmitContext())
       return;
   }
+  if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
+      Opts.PrecallMemory == Win64PrecallMemory::None &&
+      Opts.TheArch == Arch::AArch64 && Opts.Format == BinaryFormat::COFF &&
+      !Func.AnalysisOnly && !Func.DoesNotReturn && !Func.SourceTypeHint &&
+      !Func.IsVariadic && Func.Params.empty() && !Func.ReturnProtection &&
+      !Func.HasUnresolvedSEHFrame && !debugFunction(Func) &&
+      Func.ExceptionMetadata && Func.ExceptionMetadata->describesUnwindOnly() &&
+      (Func.ReturnsNoValue ||
+       (Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Void)))
+    if (auto Leaf = c_stub::coffArm64RegisterLeaf(*Opts.Image, Func.Entry)) {
+      OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+      writeExceptionAnnotation(Func);
+      Leaf->write(OS, functionIdentifier(Func));
+      return;
+    }
   if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
       Opts.PrecallMemory == Win64PrecallMemory::None &&
       Opts.Format == BinaryFormat::COFF && Func.Body.size() == 2)

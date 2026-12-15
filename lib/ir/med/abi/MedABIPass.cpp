@@ -15,6 +15,7 @@
 #include "../X86/I386RegisterSetup.h"
 #include "MedABIPassDetail.h"
 #include "MedStackDeltaCache.h"
+#include "MedVariadicDetail.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
@@ -2695,12 +2696,21 @@ void recoverCallAbi(
           IsDirectImport && Img && Convention &&
           !(Convention->ImportsMayTakeRegisterArguments &&
             Convention->ImportsMayTakeRegisterArguments(*Img));
+      // With the caller selected alone, the local print wrapper has no
+      // inferred arity. The checked stack list still excludes ECX and EDX.
+      const bool LocalPrint =
+          TheArch == Arch::X86 && Img && CalleeRegArgs < 0 && !CI.IsIndirect &&
+          !IsDirectImport && !IsRelocExtern && !Op.SourceCallHint &&
+          !IntegerSummary && !PrototypeArguments && !Registration &&
+          !SEHStackCall && !HeaderVariadic && !ExternalArity &&
+          med_variadic_detail::win32PrintForwarder(*Img, CI.TargetAddr);
       const bool StackOnlyCall = CheckedStackCall || GoStackCall ||
+                                 LocalPrint ||
                                  (RegparmOnly && !CI.IsIndirect &&
                                   ((CalleeRegArgs == 0 && CalleeArgs > 0) ||
                                    IsRelocExtern || StackOnlyImport));
       const bool RegArgsApply =
-          !CheckedStackCall && !(RegparmOnly && CI.IsIndirect);
+          !CheckedStackCall && !LocalPrint && !(RegparmOnly && CI.IsIndirect);
       // A stack-only call takes no integer register argument; its floating
       // arguments are another question (an internal function taking only
       // XMM arguments has no integer register argument).

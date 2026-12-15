@@ -39341,7 +39341,8 @@ static std::string windowsEHCorpusFunction(const char *Probe, va_t Entry) {
 
 /// The whole HighC unit of a windows-eh corpus image, where each `__finally`
 /// clause takes its handler's body; empty when the corpus is unavailable.
-static std::string windowsEHCorpusUnit(const char *Probe) {
+static std::string windowsEHCorpusUnit(const char *Probe,
+                                       bool Structured = true) {
   if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
     return {};
   const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
@@ -39365,12 +39366,19 @@ static std::string windowsEHCorpusUnit(const char *Probe) {
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
   Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = Structured;
   Options.TheArch = Img->Arch;
   Options.Format = Img->Format;
   Options.Image = &*Img;
   EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
   OS.flush();
   return Source;
+}
+
+// These tests inspect the original EBP slots, labels and catch continuations
+// exposed by plain C. The Windows EH corpus also runs the typed C++ view.
+static std::string windowsEHFrameUnit(const char *Probe) {
+  return windowsEHCorpusUnit(Probe, /*Structured=*/false);
 }
 
 TEST(HighCPointerAddresses, AHomeOnlyAFinallyClauseReadsStays) {
@@ -39411,7 +39419,7 @@ TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
                   "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
                   "L_401252:"}}) {
     SCOPED_TRACE(Probe);
-    const std::string Unit = windowsEHCorpusUnit(Probe);
+    const std::string Unit = windowsEHFrameUnit(Probe);
     if (Unit.empty())
       GTEST_SKIP() << "windows-eh corpus is not available";
     const size_t Start = Unit.find("/* neverd.entry: 0x4011B0 */");
@@ -39436,8 +39444,8 @@ TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
   // too, and its catch reads the buffer index and the thrown pointer from
   // the function's slots.
   const std::string Unit =
-      windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
-                          "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
+      windowsEHFrameUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                         "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
   const size_t Start = Unit.find("/* neverd.entry: 0x4013F0 */");
   ASSERT_NE(Start, std::string::npos);
   const std::string F =
@@ -39481,8 +39489,8 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
     return true;
   };
   const std::string Unit =
-      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
-                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+      windowsEHFrameUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                         "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
   if (Unit.empty())
     GTEST_SKIP() << "windows-eh corpus is not available";
   const std::string F = FunctionAt(Unit, "/* neverd.entry: 0x4011B0 */");
@@ -39520,16 +39528,16 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
   // The /GS build reserves the saved stack pointer's slot with `push ecx`
   // before its prologue saves the stack pointer there.
   const std::string Guarded =
-      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
-                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+      FunctionAt(windowsEHFrameUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                    "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
                  "/* neverd.entry: 0x4011B0 */");
   ASSERT_FALSE(Guarded.empty());
   EXPECT_EQ(Guarded.find("return 0x"), std::string::npos) << Guarded;
   // At /O2 the outer catch's return block is `mov eax, 0x401241; ret` alone,
   // which a jump to it folded back into `return 0x401241;`.
   const std::string Optimized =
-      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o2/abi-probe/"
-                                     "cxx_eh_probe-msvc-x86-native-gs-o2.exe"),
+      FunctionAt(windowsEHFrameUnit("msvc/vs2019/x86/native/gs/o2/abi-probe/"
+                                    "cxx_eh_probe-msvc-x86-native-gs-o2.exe"),
                  "/* neverd.entry: 0x401190 */");
   ASSERT_FALSE(Optimized.empty());
   EXPECT_EQ(Optimized.find("return 0x"), std::string::npos) << Optimized;
@@ -39628,7 +39636,7 @@ TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
                   "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
                   "sub_4015F0("}}) {
     SCOPED_TRACE(Probe);
-    const std::string Unit = windowsEHCorpusUnit(Probe);
+    const std::string Unit = windowsEHFrameUnit(Probe);
     if (Unit.empty())
       GTEST_SKIP() << "windows-eh corpus is not available";
     // `sub_4013F0` returns the sum its catch stored at [ebp-0x60] after its

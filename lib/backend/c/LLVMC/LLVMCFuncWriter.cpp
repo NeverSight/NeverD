@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
 #include "../COFFSEHTransfer.h"
 #include "../COFFWin32ContextReport.h"
@@ -10835,6 +10836,27 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
         isOriginalImageStorageBase(Img->Base) &&
         writeWin32ContextReport(Fn, *Entry))
       return;
+    if (Entry && EmitFunctionWrapper && Opts.Format == BinaryFormat::COFF &&
+        Opts.PrecallMemory == Win64PrecallMemory::None &&
+        Opts.TheArch == Arch::AArch64 && Fn.arg_empty() && !Fn.isVarArg() &&
+        !Fn.doesNotReturn() && !Fn.hasPersonalityFn() &&
+        Fn.getCallingConv() == llvm::CallingConv::C &&
+        (Fn.getReturnType()->isVoidTy() ||
+         (!Opts.PreserveLLVMFunctionTypes &&
+          llvm_value_provenance::returnsNoValue(Fn))))
+      if (auto Leaf = c_stub::coffArm64RegisterLeaf(*Img, *Entry);
+          Leaf && !debugFunction(Fn) && !isLocalSourceDefinition(Fn) &&
+          !getLLVMAArch64ReturnProtection(Fn) &&
+          !definitionSourceTypes(Fn).Result.Type &&
+          !Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) &&
+          !Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal) &&
+          !carriesSEHScopeTable(Fn) &&
+          !userDeclaresRoutine(functionIdentifier(Fn))) {
+        writeExceptionAnnotation(Fn);
+        DefinitionDeclarations[&Fn] =
+            Leaf->write(OS.stream(), functionIdentifier(Fn));
+        return;
+      }
     if (Entry && EmitFunctionWrapper && Opts.Format == BinaryFormat::COFF &&
         Opts.PrecallMemory == Win64PrecallMemory::None &&
         isRegisterTailTransfer(Fn, Opts.TheArch))

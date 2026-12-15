@@ -35,6 +35,8 @@
 namespace neverd {
 struct BinaryImage;
 namespace med_variadic_detail {
+/// The frameless PE32 cdecl wrapper passing a stack va_list to UCRT.
+bool win32PrintForwarder(const BinaryImage &Image, va_t Entry);
 
 /// The minimum number of saved parameter registers that distinguishes a
 /// variadic register save area from an ordinary function spilling a few of

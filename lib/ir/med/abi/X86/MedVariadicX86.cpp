@@ -312,7 +312,8 @@ std::optional<X64VaStartGeometry> x64VaStartGeometry(VariadicScan &S,
 // outgoing fourth argument. Prove its use at the UCRT consumer before
 // treating it as a va_list. An address passed to an arbitrary helper
 // could just as well point to a fixed parameter.
-static bool forwardsWin32List(const BinaryImage &Image, va_t Entry) {
+static bool forwardsWin32List(const BinaryImage &Image, va_t Entry,
+                              bool Stdout) {
   if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
       Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
       !Image.BytePatchRanges.empty() || Entry > UINT32_MAX)
@@ -330,14 +331,33 @@ static bool forwardsWin32List(const BinaryImage &Image, va_t Entry) {
   auto Matches = [](const uint8_t *P, llvm::ArrayRef<uint8_t> Pattern) {
     return llvm::ArrayRef(P, Pattern.size()) == Pattern;
   };
-  // lea eax,[esp+12] / push eax / push 0 / push format / push stream
-  const auto *W = Code(Entry, 24);
-  if (!W ||
-      !Matches(W, {0x8d, 0x44, 0x24, 12, 0x50, 0x6a, 0, 0xff, 0x74, 0x24, 16,
-                   0xff, 0x74, 0x24, 16, 0xe8}) ||
-      !Matches(W + 20, {0x83, 0xc4, 16, 0xc3}))
-    return false;
-  const uint32_t Target = uint32_t(Entry) + 20 + Word(W + 16);
+  uint32_t Target;
+  if (Stdout) {
+    // &arg1, locale, format, then the result of __acrt_iob_func(1).
+    const auto *W = Code(Entry, 32);
+    if (!W ||
+        !Matches(W, {0x8d, 0x44, 0x24, 8, 0x50, 0x6a, 0, 0xff, 0x74, 0x24, 12,
+                     0x6a, 1, 0xff, 0x15}) ||
+        !Matches(W + 19, {0x83, 0xc4, 4, 0x50, 0xe8}) ||
+        !Matches(W + 28, {0x83, 0xc4, 16, 0xc3}))
+      return false;
+    const auto Slot = Word(W + 15);
+    const auto *I = Image.findImportAt(Slot);
+    if (!Slot || !I || I->IATAddr != Slot || I->IsDelayImport ||
+        I->Name != "__acrt_iob_func" ||
+        !coff_loader::isUCRTStdioProvider(I->Module))
+      return false;
+    Target = uint32_t(Entry) + 28 + Word(W + 24);
+  } else {
+    // lea eax,[esp+12] / push eax / push 0 / push format / push stream
+    const auto *W = Code(Entry, 24);
+    if (!W ||
+        !Matches(W, {0x8d, 0x44, 0x24, 12, 0x50, 0x6a, 0, 0xff, 0x74, 0x24, 16,
+                     0xff, 0x74, 0x24, 16, 0xe8}) ||
+        !Matches(W + 20, {0x83, 0xc4, 16, 0xc3}))
+      return false;
+    Target = uint32_t(Entry) + 20 + Word(W + 16);
+  }
   // Forward the four words unchanged after the two option words.
   const auto *H = Code(Target, 36);
   if (!H ||
@@ -359,6 +379,10 @@ static bool forwardsWin32List(const BinaryImage &Image, va_t Entry) {
   return Slot && Import && Import->IATAddr == Slot && !Import->IsDelayImport &&
          Import->Name == "__stdio_common_vfprintf" &&
          coff_loader::isUCRTStdioProvider(Import->Module);
+}
+
+bool win32PrintForwarder(const BinaryImage &Image, va_t Entry) {
+  return forwardsWin32List(Image, Entry, /*Stdout=*/true);
 }
 
 /// The i386 stack va_list, homed and then reloaded, walked or forwarded.
@@ -403,7 +427,7 @@ bool hasI386VariadicPrologue(VariadicScan &S, const BinaryImage *Image) {
 
   if (Image && S.Format == BinaryFormat::COFF &&
       HomeSlots.count(-TRI.PointerSize) &&
-      forwardsWin32List(*Image, Func.Entry))
+      forwardsWin32List(*Image, Func.Entry, /*Stdout=*/false))
     return true;
 
   // At -O2 the va_list pointer can remain live in registers after its

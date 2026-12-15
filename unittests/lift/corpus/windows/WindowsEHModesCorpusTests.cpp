@@ -528,10 +528,14 @@ TEST(WindowsEHModesCorpus, Win32CxxStderrForwardsAllWords) {
       auto Tail = Text.split("__acrt_iob_func(2)").second;
       auto Call = Tail.split("sub_4013A0(").second.split(");").first;
       ASSERT_FALSE(Call.empty());
-      EXPECT_EQ(Call.count(','), Offset ? 1u : 5u);
+      // Changing the LEA leaves two fixed parameters. Redirecting the
+      // format load to [esp+20] reads a third fixed word, but neither
+      // change proves a va_list for the remaining three arguments.
+      const unsigned Words = Offset == 0 ? 6 : Offset == 3 ? 2 : 3;
+      EXPECT_EQ(Call.count(',') + 1, Words);
+      EXPECT_EQ(Text.contains(".var_18 = arg5;"), Offset == 0);
       if (!Offset) {
         EXPECT_FALSE(Call.contains("no recovered"));
-        EXPECT_TRUE(Text.contains(".var_18 = arg5;"));
         if (LLVM)
           EXPECT_TRUE(Text.contains("frame0.var_m24 = 2;"));
       }
@@ -1565,6 +1569,86 @@ TEST(WindowsEHModesCorpus, Arm64StandaloneUnwindRetainsItsFrameInput) {
     EXPECT_TRUE(Text.contains("_local_unwind("));
     if (LLVMC)
       EXPECT_TRUE(Text.contains("uint64_t parent_X27"));
+  }
+}
+
+TEST(WindowsEHModesCorpus, Arm64UnownedLeafKeepsItsRegisterAndUnwind) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2026/aarch64/native/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-aarch64-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Pattern("\xfd\x7b\xbf\xa9\x28\x03\x40\xb9\x08\x09\x00\x11"
+                          "\x28\x03\x00\xb9\xfd\x7b\xc1\xa8\xc0\x03\x5f\xd6"
+                          "\x61\x00\x00\xd4",
+                          28);
+  // Eight scope-owned siblings have the same bytes. Select just the
+  // separate entry at RVA 0x59fc in the fixture's .text section.
+  constexpr size_t Pos = 0x400 + (0x59fc - 0x1000);
+  ASSERT_EQ((*File)->getBuffer().substr(Pos, Pattern.size()), Pattern);
+  for (unsigned Offset : {0u, 9u, 12u, 24u}) {
+    SCOPED_TRACE(Offset);
+    std::string Bytes = (*File)->getBuffer().str();
+    if (Offset)
+      Bytes[Pos + Offset] ^= Offset == 12 ? 0x40 : 0x04;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-leaf", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x1400059FC"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      StringRef Text(*Source);
+      EXPECT_EQ(Text.contains(".seh_proc sub_1400059FC"), Offset == 0);
+      if (!Offset) {
+        EXPECT_EQ(Text.count(".seh_save_fplr_x 16"), 2u);
+        EXPECT_TRUE(Text.contains("ldr w8, [x25]"));
+        EXPECT_TRUE(Text.contains("str w8, [x25]"));
+        EXPECT_FALSE(Text.contains("__builtin_trap"));
+      }
+    }
+  }
+}
+
+TEST(WindowsEHModesCorpus, Win32StandalonePrintKeepsOnlyStackWords) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Pattern("\x8D\x44\x24\x08\x50\x6A\0\xFF\x74\x24\x0C"
+                          "\x6A\x01\xFF\x15",
+                          15);
+  const auto Pos = (*File)->getBuffer().find(Pattern);
+  ASSERT_NE(Pos, StringRef::npos);
+  ASSERT_EQ(Pos, (*File)->getBuffer().rfind(Pattern));
+  for (unsigned Offset : {0u, 3u, 12u, 15u, 24u}) {
+    SCOPED_TRACE(Offset);
+    std::string Bytes = (*File)->getBuffer().str();
+    if (Offset)
+      Bytes[Pos + Offset] ^= 4;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-print", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    auto Source =
+        decompileToSource(Path.str().str(), 120, {"--func=0x401530"}, false);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    StringRef Text(*Source);
+    EXPECT_EQ(Text.contains("no recovered semantics at 0x401645"), Offset != 0);
+    if (!Offset) {
+      EXPECT_TRUE(Text.contains("sub_403DA0(\"failed, count = %d\\n\","));
+      EXPECT_TRUE(Text.contains("__asm { fwait }"));
+    }
   }
 }
 

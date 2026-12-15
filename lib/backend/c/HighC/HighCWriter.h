@@ -1694,8 +1694,9 @@ public:
   /// The local types' definitions of the records the unit names.
   CRecordDefinitions RecordDefinitions;
   std::map<const HighFunc *, std::string> FunctionIdentifiers;
-  /// Pure jumps to the XMM0 imports admitted by writeForwardDecls.
+  /// Checked typed handlers shared by declarations and definitions.
   std::map<const HighFunc *, c_stub::Win32CxxBody> Win32CxxBodies;
+  /// Pure jumps to the XMM0 imports admitted by writeForwardDecls.
   std::map<const HighFunc *, c_stub::Win32SSE2Math> Win32MathThunks;
   /// The definitions whose own names are a C library routine's, which they
   /// step aside from (copiesHeaderRoutine, libraryDeclaresDefinition).
