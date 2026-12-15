@@ -711,6 +711,9 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
     if (qobject_cast<const QDialog *>(widget))
       return ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
     break;
+  // Fusion gives lists larger icons than trees. Keep command and file
+  // rows on the same grid as Functions unless the view asks for a size.
+  case PM_ListViewIconSize:
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
   // A tab's padding is its room (CT_TabBarTab), and its label stays put when

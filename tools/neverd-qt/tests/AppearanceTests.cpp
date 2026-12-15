@@ -1681,6 +1681,34 @@ private slots:
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
   }
 
+  void listRowsUseSmallIconsByDefault() {
+    // The command palette and file completions leave iconSize() unset.
+    // Check the size the view actually passes to the row delegate.
+    struct List : QListView {
+      using QListView::initViewItemOption;
+    };
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      theme.apply();
+      List list;
+      list.ensurePolished();
+      const int side =
+          ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+      QStyleOptionViewItem row;
+      list.initViewItemOption(&row);
+      QCOMPARE(row.decorationSize, QSize(side, side));
+
+      list.setIconSize(QSize(2 * side, 2 * side));
+      list.initViewItemOption(&row);
+      QCOMPARE(row.decorationSize, list.iconSize());
+    }
+  }
+
   void subviewsShareOneQuietSelection_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;

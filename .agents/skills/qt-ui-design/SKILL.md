@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.32"
+  version: "1.33"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Fit keyboard choosers to narrow windows, show progress instead of repeated help, and refresh dialog glyphs on a theme switch."
+  changelog: "Keep default list icons on the workbench grid in the command palette, file chooser and completion popups. Check the size passed to the row delegate."
 ---
 # Qt UI Design
 

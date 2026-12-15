@@ -1625,10 +1625,16 @@ navigation band's cursor.
   check box marks at 14, toolbar grips at 6 by 16). A whole-number multiple
   keeps a snapped icon crisp, so message box icons, drawn at 32, stay crisp
   even where a 16-pixel source line is not. A size that is no whole multiple
-  blurs any grid: Qt's file dialog drew its places pane at 24, so
-  `WorkbenchStyle` draws it at 16 like the file list. Sizes that cannot be
-  snapped, such as the 40-pixel drop glyph or a 150% scale, only need to stay
-  no worse.
+  blurs any grid. Sizes that cannot be snapped, such as the 40-pixel drop
+  glyph or a 150% scale, only need to stay no worse.
+- Check the command palette beside Functions, then compare the file dialog's
+  list, details, places, folder dropdown and filename completions. Fusion
+  can give a plain list a 24-pixel icon where a tree uses 16. The workbench
+  sets `PM_ListViewIconSize` to `kWorkbenchStyleSmallIconSize` in all four
+  themes. Let ordinary lists inherit it. Honor explicit sizes and leave
+  icon grids and Quick Start artwork alone. When `iconSize()` is unset, read
+  the delegate's `decorationSize` and check the rendered rows. Do not force a
+  fixed row height: larger fonts and other scripts still need room.
 - A symmetric shape with a 1-pixel line on its axis cannot be both centered and
   crisp. Move it half a pixel off center, or give the axis line 2 pixels, in an
   icon drawn for NeverD. Codicons are kept as Microsoft publishes them, and the

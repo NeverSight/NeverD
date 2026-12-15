@@ -7520,6 +7520,10 @@ must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
 The shared frame tests separately exercise native edge gestures.
+`listRowsUseSmallIconsByDefault` checks the icon size passed to a list's
+delegate in all four themes, including when a view requests its own size.
+Compare the command palette and filename completions with the file dialog's
+list and details modes: switching modes should not enlarge the glyphs.
 `fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
 and both kinds of combo across all four palettes. It checks that hover and
 focus change the edge, not the fill. Ordinary themes distinguish typing from

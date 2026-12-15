@@ -1080,7 +1080,9 @@ Down move through matches while you keep typing. The footer describes the
 selected command and shows its position in the results. Enter runs that
 command; with no match it leaves the search open. Escape dismisses it.
 The current result uses the same highlight as a selected list row. Its
-shortcut matches the command text and its icon keeps its color.
+shortcut matches the command text and its icon keeps its color. Command
+icons use the same small size as the icons in **Functions** and the file
+chooser's list and details views.
 
 ## Links
 
