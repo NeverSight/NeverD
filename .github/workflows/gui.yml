@@ -91,6 +91,14 @@ jobs:
             -DNEVERD_GUI_CI_DIAGNOSTICS=${{ runner.os != 'Linux' && 'ON' || 'OFF' }} \
             -DNEVERD_BUILD_HARNESS=ON \
             -DNEVERD_WORKER_REAL_ENGINE_TESTS=OFF
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Git Bash puts its own link.exe before the MSVC linker Cargo needs.
+            compiler=$(command -v cl.exe)
+            linker="${compiler%/*}/link.exe"
+            test -x "$linker"
+            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$(cygpath -m "$linker")
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+          fi
           python scripts/build.py build-gui --parallel 3
           cp "build-fixture/bin/${{ matrix.library }}" build-gui/bin/
       - name: Verify native appearance and window gestures before controller regressions
