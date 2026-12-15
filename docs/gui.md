@@ -1445,7 +1445,10 @@ pointer over it. It then takes a rose tint, distinct from the other controls.
 Dialogs draw a title bar of their own: the dialog's title
 in the middle, Close, and Maximize for a dialog that offers it, such as the
 quick start. A dialog, a message box included, is wide enough to show its whole
-title.
+title. When you narrow Export data, Shortcuts or the plugin manager, the
+window leaves room for fields and commands that move to a second line.
+Widening it again lets you make it shorter. The logo in **Help → About**
+sits beside both version lines; a message icon fits one line.
 
 Menu commands keep their icons when switched on. A check mark appears at the
 end of the row, after any shortcut, on the right in left-to-right languages

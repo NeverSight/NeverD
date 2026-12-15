@@ -147,6 +147,14 @@ void addControlThemes() {
   QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
 }
 
+/// A dock only as wide as the function name, before its icon and scroll bar.
+int nameOnlyWidth(const ChooserView &list) {
+  const auto *table = list.table();
+  return std::max(table->header()->sectionSizeHint(0),
+                  ::neverd::limits::gui_config::kChooserViewFunctionNameDigits *
+                      table->fontMetrics().horizontalAdvance('0'));
+}
+
 /// \p count rows of a list of functions.
 QJsonArray functionRows(int count) {
   QJsonArray rows;
@@ -296,6 +304,22 @@ private slots:
       QVERIFY(artifact != labels.cend());
       QCOMPARE((*artifact)->buddy(), path);
     }
+  }
+
+  void quickStartTextContrast_data() { addControlThemes(); }
+
+  void quickStartTextContrast() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    theme.setMode(Theme::Mode(mode));
+    const auto side = theme.chrome("QuickStartSide");
+    QVERIFY(contrast(theme.chrome("QuickStartMetadataText"), side) >= 4.5);
+    const auto key = theme.chrome("QuickStartKeyText");
+    QVERIFY(contrast(key, side) >= 4.5);
+    // Keycaps have an outline, but the action shows through the middle.
+    for (const char *role : {"QuickStartDefaultAction", "QuickStartActionHover",
+                             "QuickStartPressed"})
+      QVERIFY2(contrast(key, over(theme.chrome(role), side)) >= 4.5, role);
   }
 
   void dialogsUseOwnedChrome_data() {
@@ -2540,6 +2564,39 @@ private slots:
     QVERIFY(dialog.changedAttributes().isEmpty());
   }
 
+  void exportKeepsItsFieldsAndActionsAtMinimumSize_data() {
+    addControlThemes();
+  }
+
+  void exportKeepsItsFieldsAndActionsAtMinimumSize() {
+    QFETCH(int, mode);
+    Theme::instance().setMode(Theme::Mode(mode));
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 1, 0);
+    auto *format = dialog.findChild<QComboBox *>("exportFormat");
+    auto *start = dialog.findChild<QLineEdit *>("exportStart");
+    auto *end = dialog.findChild<QLineEdit *>("exportEnd");
+    auto *save = dialog.findChild<QPushButton *>("exportSave");
+    QVERIFY(format && start && end && save);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    // The form can wrap a label above its field. A translated command can
+    // be wider than the standard button even after that row has wrapped.
+    save->setText("Save to another file...");
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      // Exercise the actual resize limit, not only the layout's hint.
+      dialog.resize(1, 1);
+      QTRY_VERIFY(save->width() >= save->sizeHint().width());
+      const QWidget *fields[] = {start, end, format};
+      for (const auto *field : fields)
+        QVERIFY(field->height() >= field->minimumSizeHint().height());
+      QVERIFY(dialog.contentsRect().contains(
+          save->mapTo(&dialog, save->rect().bottomRight())));
+    }
+  }
+
   void exportAccentFollowsTheFormatEvenWithoutAPreview() {
     Session session(QStringLiteral("unused-worker"));
     ExportDataDialog dialog(session, 1, 0);
@@ -3038,9 +3095,9 @@ private slots:
       widest = name;
     }
     QCOMPARE(shownBefore, 3);
-    // The default dock, 302 pixels with its scroll bar, shows the name and as
-    // much else as there is room for, never less than the name.
-    list.resize(240, 400);
+    // Even the start must stand aside when the name needs all the room.
+    // At a small font a 240-pixel dock can legitimately fit both columns.
+    list.resize(nameOnlyWidth(list), 400);
     QCoreApplication::processEvents();
     QVERIFY(header->isSectionHidden(Start));
     QVERIFY(header->isSectionHidden(Length));
@@ -3114,7 +3171,7 @@ private slots:
       return list.selectedText();
     };
     const QString wide = copied(1200);
-    const QString narrow = copied(240);
+    const QString narrow = copied(nameOnlyWidth(list));
     QVERIFY(list.table()->header()->isSectionHidden(2));
     QCOMPARE(narrow, wide);
     const QStringList fields = narrow.split(QLatin1Char('\t'));

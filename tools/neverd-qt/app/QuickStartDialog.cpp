@@ -820,6 +820,10 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
     recent_->setFocus();
   }
 
+  // Take the workbench frame before the native window is created.
+  // If the minimum fills the screen, centering need not move the window
+  // again to discard the original frame's margins.
+  ensurePolished();
   QSize preferred =
       QSettings()
           .value(settings::QuickStartSize,

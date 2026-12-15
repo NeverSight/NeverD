@@ -406,6 +406,19 @@ raise SystemExit(run(handler))
     QCOMPARE(accented, QStringList{QStringLiteral("pluginManagerImport")});
   }
 
+  void managerKeepsThePluginHeadingWhenNarrow() {
+    Session session(QStringLiteral(TEST_WORKER));
+    PluginManagerDialog manager(session.pluginServices());
+    manager.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&manager));
+    auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
+    QVERIFY(list);
+    manager.resize(1, 1);
+    auto *header = list->header();
+    QTRY_VERIFY(header->sectionSize(0) >= header->sectionSizeHint(0));
+    QVERIFY(header->length() <= list->viewport()->width());
+  }
+
   void managerUsesWideSpaceWithoutLosingTheSelectedText() {
     QTemporaryDir directory;
     Session session(QStringLiteral(TEST_WORKER));

@@ -104,7 +104,7 @@ In logical pixels, which Qt scales for the screen.
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
-| Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24 | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
+| Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24; About's brand mark matches the height of the two build lines | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
 | Qt's file and font dialogs | At least 860 by 540 and 600 by 460 | `kWorkbenchStyleFileDialogSize`, `kWorkbenchStyleFontDialogSize` |
 
 ### Rules every window keeps
@@ -1306,6 +1306,18 @@ replacement and deletion with Cancel as the default.
 
 ### Quick Start and About
 
+- Treat the logo as artwork, not a status icon. In About, measure the
+  version and runtime together, including their spacing, and request the
+  pixmap at that logical size and the dialog's pixel ratio. Changing
+  the size of message-box symbols should have no effect here.
+- Check the Quick Start version against the side pane and the shortcut
+  letters against every enabled action state. The keycap has an outline,
+  not a fill. Composite the default, hover and pressed colors over the
+  side pane first. Require 4.5:1 for the text in all four themes.
+- Polish Quick Start before the desktop places its first native window.
+  Check a screen smaller than the minimum dialog at 175% and 200% as
+  well as a wide screen. The frame stays single even if the platform
+  cannot recenter the window. Minimize and restore without size drift.
 - A missing path is not a disabled row. Keep the filename and folder legible,
   use the themed question-mark badge and a written **Missing** status, and
   offer **Choose file…** only for that selection. Reserve its header space so
@@ -1490,6 +1502,35 @@ replacement and deletion with Cancel as the default.
   match a fresh window. Check the focused button and what Return activates,
   not just the fill. Restyling a button box must not change the answer,
   including when the user has moved focus away from the initial default.
+
+### Resizable forms and translated actions
+
+- Use `WrappingDialog` when the layout owns the dialog's minimum height
+  and a form, explanation or command row can wrap. Measure after Qt
+  handles show, resize and layout requests. Compare the total layout
+  minimum with the minimum height for the current width. Both include
+  the custom frame. Never retain a previous narrow height as the floor
+  for a wider window. Keep the extra space in the list or preview.
+- Try Export data at its minimum with a long format name. Filter
+  Shortcuts to zero results and keep the count and Close fully inside
+  the footer. In the plugin manager check every command row and its
+  status. In plugin menu settings check Restore Defaults, Cancel and OK.
+  Use the translated button box's natural width rather than adding up
+  the style sheet minima. Do not change the default or Return behavior.
+- Drag past the reported minimum size. An explicit minimum width on a
+  framed dialog can defeat layout constraints, even for a correctly
+  measured button box. Keep room for a line of empty feedback below
+  a tree header with a horizontal scroll bar visible. Check both an
+  empty filter result and a populated list. Also wait for the first
+  destination in a location chooser: the address may arrive after the
+  initial layout. On a narrow window it belongs above the action row.
+- In the plugin manager measure the empty, polished header before loading
+  the catalog. Give long names an ellipsis, not a missing column title.
+- At a narrow width, give variable data a scrollbar rather than clipping
+  the labels or collapsing the controls. In a function list, reserve the
+  name in measured digits. A fixed pixel width is not evidence that an
+  address should be hidden. Check the actual headers and copy the same
+  row before and after its address column disappears.
 
 ### Confirmation dialogs and their child windows
 

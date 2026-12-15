@@ -74,6 +74,7 @@
 #include "WindowActivation.h"
 #include "WindowFrame.h"
 #include "WorkbenchStyle.h"
+#include "WrappingDialog.h"
 #include "X87CapabilitiesDialog.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -4859,8 +4860,7 @@ void MainWindow::showAbout() {
   auto *header = new QHBoxLayout;
   header->setSpacing(12);
   auto *logo = new QLabel(dialog);
-  logo->setPixmap(
-      windowIcon().pixmap(style()->pixelMetric(QStyle::PM_MessageBoxIconSize)));
+  logo->setObjectName(QStringLiteral("aboutLogo"));
   header->addWidget(logo);
   const QString version =
       QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
@@ -4905,6 +4905,10 @@ void MainWindow::showAbout() {
   header->addWidget(copied);
   header->addWidget(copy);
   layout->addLayout(header);
+  // The brand sits beside both version lines, not a one-line status glyph.
+  const int side = build->sizeHint().height();
+  logo->setPixmap(
+      windowIcon().pixmap(QSize(side, side), dialog->devicePixelRatioF()));
 
   auto *description = new QLabel(dialog);
   description->setWordWrap(true);
@@ -5229,7 +5233,7 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   const QPointer<DisassemblyView> assembly = disassembly_;
   const QPointer<CodeView> code = lastCodeView_;
   const bool hex = hexActive_;
-  auto *dialog = new QDialog(commandView());
+  auto *dialog = new WrappingDialog(commandView());
   dialog->setObjectName(QStringLiteral("locationChooser"));
   dialog->setWindowTitle(commandTitle(actions_.action(command)->text()));
   dialog->resize(::neverd::limits::gui_config::kLocationChooserDialogSize);
@@ -5239,17 +5243,19 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   view->setObjectName(QStringLiteral("locationChooserView"));
   view->table()->setSelectionMode(QAbstractItemView::SingleSelection);
   layout->addWidget(view);
-  auto *footer = new QHBoxLayout;
+  // A destination can appear after the chooser first opens. Give it a
+  // row above the commands if it no longer fits beside them.
+  auto *footer = new FlowLayout;
   auto *target = new JumpTarget(actions_.action(command)->icon(),
                                 session_.bitness(), dialog);
   footer->addWidget(target);
-  footer->addStretch();
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   auto *ok = buttons->button(QDialogButtonBox::Ok);
   ok->setText(JumpDialog::tr("Jump"));
   ok->setEnabled(false);
   footer->addWidget(buttons);
+  footer->setAlignment(buttons, Qt::AlignTrailing);
   layout->addLayout(footer);
   // The old row is still painted during the filter delay. Retire its
   // destination immediately, including for a double-click or Return.
@@ -5315,7 +5321,7 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
 }
 
 void MainWindow::showShortcuts() {
-  auto *dialog = new QDialog(commandView());
+  auto *dialog = new WrappingDialog(commandView());
   dialog->setObjectName(QStringLiteral("shortcutsDialog"));
   dialog->setWindowTitle(tr("Shortcuts"));
   dialog->resize(::neverd::limits::gui_config::kShortcutsDialogSize);

@@ -14,12 +14,11 @@
 #include <QKeyEvent>
 #include <QPushButton>
 #include <QVBoxLayout>
-#include <algorithm>
 
 namespace neverd::gui {
 
 ReportDialog::ReportDialog(QWidget *Parent)
-    : QDialog(Parent), Layout(new QVBoxLayout(this)) {
+    : WrappingDialog(Parent), Layout(new QVBoxLayout(this)) {
   // The frame fits the title; also leave room for the widest command group.
   Layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
 }
@@ -49,19 +48,7 @@ bool ReportDialog::event(QEvent *Event) {
       return true;
     }
   }
-  // Other events, notably DeferredDelete, can destroy this dialog.
-  if (Event->type() != QEvent::Show && Event->type() != QEvent::Resize &&
-      Event->type() != QEvent::LayoutRequest)
-    return QDialog::event(Event);
-  const bool Handled = QDialog::event(Event);
-  if (isVisible()) {
-    // A one-row minimum lets a wrapped footer squeeze the input fields.
-    const int Needed = std::max(minimumSizeHint().height(),
-                                layout()->totalMinimumHeightForWidth(width()));
-    if (minimumHeight() != Needed)
-      setMinimumHeight(Needed);
-  }
-  return Handled;
+  return WrappingDialog::event(Event);
 }
 
 } // namespace neverd::gui

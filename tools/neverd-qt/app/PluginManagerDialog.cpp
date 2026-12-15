@@ -34,6 +34,7 @@
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStyle>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTreeWidget>
@@ -94,7 +95,7 @@ void styleMetadata(QPlainTextEdit &Details,
 
 PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
                                          QWidget *Parent)
-    : QDialog(Parent), Services(Services) {
+    : WrappingDialog(Parent), Services(Services) {
   setObjectName(QStringLiteral("pluginManagerDialog"));
   setWindowTitle(tr("Plugin manager"));
   setWindowIcon(icon(QStringLiteral("extensions")));
@@ -142,11 +143,20 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Plugins->setRootIsDecorated(false);
   Plugins->setSelectionMode(QAbstractItemView::SingleSelection);
   Plugins->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  Plugins->header()->setStretchLastSection(false);
-  Plugins->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+  // Measure the translated headings before loading the catalog. A long
+  // plugin name may elide, but the first column must not disappear.
+  Plugins->ensurePolished();
+  auto *Header = Plugins->header();
+  Header->ensurePolished();
+  Header->setStretchLastSection(false);
+  Header->setMinimumSectionSize(Header->sectionSizeHint(0));
+  Header->resizeSections(QHeaderView::ResizeToContents);
+  Plugins->setMinimumWidth(Header->length() + 2 * Plugins->frameWidth() +
+                           Plugins->style()->pixelMetric(
+                               QStyle::PM_ScrollBarExtent, nullptr, Plugins));
+  Header->setSectionResizeMode(0, QHeaderView::Stretch);
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
-    Plugins->header()->setSectionResizeMode(Column,
-                                            QHeaderView::ResizeToContents);
+    Header->setSectionResizeMode(Column, QHeaderView::ResizeToContents);
   Empty = emptyStateLabel(*Plugins, {});
   Details = new QPlainTextEdit(Splitter);
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));

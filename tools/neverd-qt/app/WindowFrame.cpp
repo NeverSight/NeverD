@@ -145,7 +145,12 @@ void WindowFrame::fitTitle(QDialog &dialog, int width) {
   auto *text = box ? box->findChild<QLabel *>(QStringLiteral("qt_msgbox_label"))
                    : nullptr;
   if (!text || !dialog.layout()) {
-    dialog.setMinimumWidth(std::max(dialog.minimumWidth(), width));
+    // An explicit minimum width overrides Qt's layout minimum, even if
+    // the buttons later need more room. Let the layout track its contents
+    // when it already accommodates the title.
+    if (width > dialog.minimumWidth() &&
+        width > dialog.minimumSizeHint().width())
+      dialog.setMinimumWidth(width);
     return;
   }
   // Measure the text unwrapped, as the box does.  A rich text wraps from the

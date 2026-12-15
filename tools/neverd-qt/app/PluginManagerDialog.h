@@ -10,7 +10,8 @@
 #ifndef NEVERD_TOOLS_NEVERD_GUI_APP_PLUGINMANAGERDIALOG_H
 #define NEVERD_TOOLS_NEVERD_GUI_APP_PLUGINMANAGERDIALOG_H
 
-#include <QDialog>
+#include "WrappingDialog.h"
+
 #include <QString>
 
 class QLabel;
@@ -22,7 +23,7 @@ class QTreeWidget;
 namespace neverd::gui {
 class PluginServices;
 
-class PluginManagerDialog final : public QDialog {
+class PluginManagerDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   explicit PluginManagerDialog(PluginServices &Services,

@@ -10,14 +10,14 @@
 #ifndef NEVERD_GUI_APP_REPORTDIALOG_H
 #define NEVERD_GUI_APP_REPORTDIALOG_H
 
-#include <QDialog>
+#include "WrappingDialog.h"
 
 class QPushButton;
 class QVBoxLayout;
 
 namespace neverd::gui {
 
-class ReportDialog : public QDialog {
+class ReportDialog : public WrappingDialog {
 protected:
   explicit ReportDialog(QWidget *Parent);
 

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.35"
+  version: "1.36"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep standard message icons small, preserve the question under live theme changes and fit translated detail toggles. Use a quiet undo action for font reset."
+  changelog: "Measure wrapped rows and translated actions at the usable minimum size. Size the About logo to its two text lines, and check Quick Start keys against every action state."
 ---
 # Qt UI Design
 
@@ -310,6 +310,7 @@ A polished main screen says little about the rest. Defects collect in the window
 
 **Take the inventory from the code.**
 - List every dialog class, every dialog built inline in a function, every pane, every menu and context menu, and every prompt that only a file or a state can raise. A walk through the menus misses the windows a button inside another window opens, those a selection enables, and those shown while a file loads.
+- Exercise both size axes together: narrow the window, reduce the height, widen it again, then repeat with a larger font, a long translation and RTL. Inspect the visible text and actual button rectangles, not just the dialog's size hint. A row that wraps consumes more height even when its individual controls still fit.
 - Keep one table of window against capture. An empty cell is a window nobody looked at; the report says so.
 - Capture each window as it first opens and again holding content. Complaints are about first sight as often as about a busy state, and some commands only appear with content.
 - A search cue is not a command. Paint it inside the leading margin of a list filter, with the same ink as the placeholder. A click there should focus the editor. Leave the opposite end for Clear and check both ends after switching layout direction. Do not add a lens to every field with a clear button.

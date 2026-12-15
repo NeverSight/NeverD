@@ -3685,6 +3685,14 @@ private slots:
       QVERIFY(qAbs(center(count) - center(button)) <= 1);
       filter->setText("no-such-shortcut");
       QTRY_VERIFY(count->text().startsWith("0 / "));
+      dialog->resize(1, 1);
+      auto *empty = tree->viewport()->findChild<QLabel *>();
+      QVERIFY(empty && empty->property("emptyState").toBool());
+      QTRY_VERIFY(empty->isVisible() &&
+                  empty->height() >= empty->heightForWidth(empty->width()));
+      QVERIFY(dialog->contentsRect().contains(
+          button->mapTo(dialog, button->rect().bottomRight())));
+      QVERIFY(note->height() >= note->heightForWidth(note->width()));
       dialog->resize(780, 400);
       QTRY_VERIFY(qAbs(center(note) - center(button)) <= 1);
       QVERIFY(qAbs(center(count) - center(button)) <= 1);
@@ -15275,6 +15283,10 @@ private slots:
     auto *copy =
         dialog->findChild<QToolButton *>(QStringLiteral("aboutCopyVersion"));
     QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
+    auto *logo = dialog->findChild<QLabel *>("aboutLogo");
+    QVERIFY(logo && !logo->pixmap().isNull());
+    QVERIFY(logo->pixmap().deviceIndependentSize().width() >
+            dialog->fontMetrics().height());
     QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
     QString links;
     for (auto *label : dialog->findChildren<QLabel *>())

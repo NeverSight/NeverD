@@ -1333,10 +1333,12 @@ void WorkbenchStyle::polish(QWidget *widget) {
     widget->setAttribute(Qt::WA_Hover);
     widget->setMouseTracking(true);
   }
-  // A message box uses its layout's minimum width. The style sheet's
-  // minimum fits OK but not every translation of Cancel or Show / Hide Details.
+  // A button box's minimum counts the style sheet's floor for each
+  // button, not its translated caption. Keep the row's natural width,
+  // including when Qt changes Show Details to Hide Details.
   if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget);
-      buttons && qobject_cast<QMessageBox *>(buttons->parentWidget())) {
+      buttons && buttons->orientation() == Qt::Horizontal &&
+      buttons->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding) {
     auto policy = buttons->sizePolicy();
     policy.setHorizontalPolicy(QSizePolicy::MinimumExpanding);
     buttons->setSizePolicy(policy);

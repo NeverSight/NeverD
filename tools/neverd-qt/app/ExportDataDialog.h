@@ -11,9 +11,9 @@
 #define NEVERD_TOOLS_NEVERD_GUI_APP_EXPORTDATADIALOG_H
 
 #include "Address.h"
+#include "WrappingDialog.h"
 
 #include <QByteArray>
-#include <QDialog>
 #include <QTimer>
 
 class QComboBox;
@@ -26,7 +26,7 @@ namespace neverd::gui {
 class IconLabel;
 class Session;
 
-class ExportDataDialog final : public QDialog {
+class ExportDataDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   ExportDataDialog(Session &session, Address first, Address last,

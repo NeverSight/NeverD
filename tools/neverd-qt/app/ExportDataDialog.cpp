@@ -40,7 +40,7 @@ enum Format { Hex, SpacedHex, String, HexArray, DecimalArray, Raw };
 
 ExportDataDialog::ExportDataDialog(Session &session, Address first,
                                    Address last, QWidget *parent)
-    : QDialog(parent), SessionRef(session) {
+    : WrappingDialog(parent), SessionRef(session) {
   setObjectName(QStringLiteral("exportDataDialog"));
   setWindowTitle(tr("Export data"));
   setWindowIcon(icon(QStringLiteral("file_produce")));

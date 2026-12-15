@@ -7519,7 +7519,18 @@ the bundled fallback families for CoreText shaping; unchanged script lists
 must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
+Try a small offscreen desktop at 175% and 200% as well as a large one:
+the native frame margins must be zero even when Quick Start cannot move
+to the center. `quickStartTextContrast` checks the version and shortcut
+letters on their actual backgrounds in all four themes.
 The shared frame tests separately exercise native edge gestures.
+`exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
+a long action at the minimum size in both reading directions. For
+`shortcutsKeepTheCountAndCloseTogether`, shrink both dimensions with
+an empty filter result, then widen the dialog. Check the About logo beside
+both version lines separately from message-box icons. In a narrow function
+list, measure the name-only width with the current font before checking
+hidden columns and copied text.
 `listRowsUseSmallIconsByDefault` checks the icon size passed to a list's
 delegate in all four themes, including when a view requests its own size.
 Compare the command palette and filename completions with the file dialog's

@@ -70,7 +70,7 @@ QString sourceText(const QJsonValue &Value) {
 
 UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
                                    QWidget *Parent)
-    : QDialog(Parent), Queries(&Service), QueryPC(PC),
+    : WrappingDialog(Parent), Queries(&Service), QueryPC(PC),
       Epoch(Service.sessionEpoch()), Project(Service.projectId()),
       Revision(Service.revision()), Intro(new QLabel(translated(kIntro), this)),
       Status(new QLabel(this)), Sources(new QWidget(this)),

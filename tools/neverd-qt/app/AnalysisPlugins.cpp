@@ -23,6 +23,7 @@
 #include "ShrinkableRow.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
+#include "WrappingDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -488,7 +489,7 @@ void AnalysisPlugins::populateContextMenu(QMenu &menu) {
 }
 
 void AnalysisPlugins::configureMenus() {
-  QDialog dialog(this);
+  WrappingDialog dialog(this);
   dialog.setObjectName(QStringLiteral("pluginMenuSettingsDialog"));
   dialog.setWindowTitle(tr("Plugin context menus"));
   dialog.resize(kMenuSettingsWidth, kMenuSettingsHeight);

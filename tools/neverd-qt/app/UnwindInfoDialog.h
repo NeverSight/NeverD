@@ -11,8 +11,8 @@
 #define NEVERD_GUI_APP_UNWINDINFODIALOG_H
 
 #include "Address.h"
+#include "WrappingDialog.h"
 
-#include <QDialog>
 #include <QPointer>
 
 class QLabel;
@@ -21,7 +21,7 @@ class QPushButton;
 class QueryService;
 
 namespace neverd::gui {
-class UnwindInfoDialog final : public QDialog {
+class UnwindInfoDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   UnwindInfoDialog(QueryService &Service, Address PC,
