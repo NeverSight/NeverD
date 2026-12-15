@@ -2198,6 +2198,9 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     bool PendingIsParam = false;
     bool PendingPlaced = false;
     bool Wanted = false;
+    // The inline sites open at this record. Their variables are their
+    // callees', where each was inlined, not this procedure's.
+    unsigned InlineSites = 0;
     // Names only during the CU walk. Resolving TPI per S_LOCAL IsParameter
     // was the `--func` LowIR cost of a moderately sized helper (200+
     // records). `place()` already stores TypeId; finish() applies LF_PROCEDURE
@@ -2357,6 +2360,23 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
       continue;
 
     OpenProc &Proc = Open.back();
+    // A callee's parameters inlined here are no parameters of this
+    // procedure: the register an inlined constructor takes its argument in
+    // may hold this procedure's own hidden return address at entry.
+    if (Kind == llvm::codeview::SymbolKind::S_INLINESITE ||
+        Kind == llvm::codeview::SymbolKind::S_INLINESITE2) {
+      ++Proc.InlineSites;
+      Proc.PendingName.reset();
+      continue;
+    }
+    if (Kind == llvm::codeview::SymbolKind::S_INLINESITE_END) {
+      if (Proc.InlineSites)
+        --Proc.InlineSites;
+      Proc.PendingName.reset();
+      continue;
+    }
+    if (Proc.InlineSites)
+      continue;
     if (Kind == llvm::codeview::SymbolKind::S_FRAMEPROC) {
       auto FrameOr = llvm::codeview::SymbolDeserializer::deserializeAs<
           llvm::codeview::FrameProcSym>(*It);
