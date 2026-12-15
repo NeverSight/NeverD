@@ -2038,6 +2038,35 @@ TEST(TypeParse, AnEnumerationOfNoValuesReadsBackWithItsType) {
   }
 }
 
+TEST(TypeParse, FreshHeaderSharesOnlyUnqualifiedLeavesWithinTheLibrary) {
+  constexpr auto Source =
+      "typedef unsigned long Count; int first(Count n, const Count *p);"
+      "int second(volatile Count *p, Count n);";
+  TypeLibrary First, Other;
+  ASSERT_FALSE(readFreshHeader(Source, First));
+  ASSERT_FALSE(
+      readFreshHeader("typedef float Price; int price(Price p);", Other));
+  const auto *A = First.findPrototype("first");
+  const auto *B = First.findPrototype("second");
+  const auto *C = Other.findPrototype("price");
+  ASSERT_TRUE(A && B && C);
+  ASSERT_EQ(A->Params.size(), 2u);
+  ASSERT_EQ(B->Params.size(), 2u);
+  ASSERT_EQ(C->Params.size(), 1u);
+  EXPECT_EQ(A->Return, B->Return);
+  EXPECT_EQ(A->Params[0].Type, B->Params[1].Type);
+  EXPECT_EQ(A->Params[0].Type->Name, "Count");
+  EXPECT_FALSE(A->Params[0].Type->Const);
+  EXPECT_FALSE(A->Params[0].Type->Volatile);
+  EXPECT_EQ(C->Params[0].Type->Name, "Price");
+  ASSERT_TRUE(A->Params[1].Type->Element);
+  ASSERT_TRUE(B->Params[0].Type->Element);
+  EXPECT_TRUE(A->Params[1].Type->Element->Const);
+  EXPECT_FALSE(A->Params[1].Type->Element->Volatile);
+  EXPECT_TRUE(B->Params[0].Type->Element->Volatile);
+  EXPECT_FALSE(B->Params[0].Type->Element->Const);
+}
+
 TEST(TypeParse, FreshHeaderBatchesKeepMacrosPackingAndDiagnostics) {
   constexpr auto Batch = neverd::limits::types::kFreshHeaderBatchTokens;
   std::string Source = "#define COUNT 7\n#pragma pack(push, 1)\n"

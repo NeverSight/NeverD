@@ -780,13 +780,20 @@ bool declspecWord(llvm::StringRef Word) {
   return Word == "__declspec" || Word == "_declspec";
 }
 
+// Bundled declarations repeat a small set of immutable scalar and named
+// types. Share only the unqualified references, for the lifetime of one
+// header parse. The published library owns the references it actually uses.
+struct HeaderReferences {
+  std::vector<TypeExprRef> Builtins;
+  std::vector<TypeExprRef> Named;
+};
+
 class Parser {
 public:
   Parser(const TokenList &Tokens, const TokenValues &Values,
          TypeLibrary &Library, const ParseOptions &Options, ParseResult &Result,
-         bool ReportNames = true)
-      : Parser(Tokens, Values, Library, &Library, Options, Result,
-               ReportNames) {}
+         HeaderReferences *Refs = nullptr)
+      : Parser(Tokens, Values, Library, &Library, Options, Result, Refs) {}
   struct ReadOnly {};
   /// A parse that reads \p Library and changes nothing in it: the prototypes
   /// the text declares are the parse's own (readPrototypes()), and one that
@@ -794,7 +801,7 @@ public:
   Parser(const TokenList &Tokens, const TokenValues &Values,
          const TypeLibrary &Library, ReadOnly, const ParseOptions &Options,
          ParseResult &Result)
-      : Parser(Tokens, Values, Library, nullptr, Options, Result, true) {}
+      : Parser(Tokens, Values, Library, nullptr, Options, Result, nullptr) {}
 
   const llvm::StringMap<std::shared_ptr<const FunctionDef>> &
   readPrototypes() const {
@@ -830,9 +837,10 @@ public:
 private:
   Parser(const TokenList &Tokens, const TokenValues &Values,
          const TypeLibrary &Library, TypeLibrary *Writes,
-         const ParseOptions &Options, ParseResult &Result, bool ReportNames)
+         const ParseOptions &Options, ParseResult &Result,
+         HeaderReferences *Refs)
       : Tokens(Tokens), Values(Values), Library(Library), Writes(Writes),
-        Options(Options), Result(Result), ReportNames(ReportNames),
+        Options(Options), Result(Result), Refs(Refs),
         Cpp(Options.Lang == Language::Cpp) {}
 
   void defineType(LocalType Type) {
@@ -1099,7 +1107,7 @@ private:
   };
 
   void noteType(const std::string &Name) {
-    if (ReportNames && NotedTypes.insert(Name).second)
+    if (!Refs && NotedTypes.insert(Name).second)
       Result.Types.push_back(Name);
   }
 
@@ -1129,7 +1137,7 @@ private:
     if (!Alias)
       Entry->second = true;
     declarePrototype(Name, std::move(Function));
-    if (ReportNames && First)
+    if (!Refs && First)
       Result.Prototypes.push_back(Name);
     return true;
   }
@@ -1417,6 +1425,31 @@ private:
     noteType(Name);
   }
 
+  TypeExprRef builtinReference(Builtin Kind) {
+    if (!Refs)
+      return makeBuiltin(Kind);
+    const size_t Index = static_cast<size_t>(Kind);
+    if (Refs->Builtins.size() <= Index)
+      Refs->Builtins.resize(Index + 1);
+    auto &Ref = Refs->Builtins[Index];
+    if (!Ref)
+      Ref = makeBuiltin(Kind);
+    return Ref;
+  }
+
+  TypeExprRef namedReference(const LocalType &Type) {
+    if (!Refs || !Type.Ordinal || Type.Ordinal > Library.size())
+      return makeNamed(Type.Name, Type.Kind);
+    if (Refs->Named.size() < Type.Ordinal)
+      Refs->Named.resize(Type.Ordinal);
+    // Replacing a forward declaration retains the ordinal. Only reuse
+    // an expression that would spell and classify this declaration alike.
+    auto &Ref = Refs->Named[Type.Ordinal - 1];
+    if (!Ref || Ref->NamedKind != Type.Kind || Ref->Name != Type.Name)
+      Ref = makeNamed(Type.Name, Type.Kind);
+    return Ref;
+  }
+
   /// Reads a declaration's specifiers into \p Spec; false when none name a
   /// type.
   bool specifiers(Specifiers &Spec) {
@@ -1445,7 +1478,7 @@ private:
           fail(T, "'" + Name + "' names no unambiguous catalog type");
           return false;
         }
-        Spec.Type = makeNamed(Found->Name, Found->Kind);
+        Spec.Type = namedReference(*Found);
         Spec.TypeName = true;
         continue;
       }
@@ -1579,7 +1612,7 @@ private:
         // Resolve the word and its kind together; ordinary typedefs need
         // only one lookup in the library.
         if (auto Found = builtinWords().find(W); Found != builtinWords().end())
-          Spec.Type = makeBuiltin(Found->second);
+          Spec.Type = builtinReference(Found->second);
         else if (const std::optional<unsigned> Bytes =
                      exactLongDoubleBytes(W)) {
           // The long double C's prelude declares exactly so large, which
@@ -1594,11 +1627,11 @@ private:
                         std::to_string(Own));
             return false;
           }
-          Spec.Type = makeBuiltin(Builtin::LongDouble);
+          Spec.Type = builtinReference(Builtin::LongDouble);
         } else if (const LocalType *Named = findTypeName(W)) {
           // A typedef the declarations made, such as glibc's size_t, keeps
           // its name, including va_list when the header defines it.
-          Spec.Type = makeNamed(Named->Name, Named->Kind);
+          Spec.Type = namedReference(*Named);
           Spec.TypeName = true;
         } else if (vaListWord(W)) {
           // Windows and i386 pass the variable arguments' address; other
@@ -1611,13 +1644,14 @@ private:
                     "types do not know");
             return false;
           }
-          Spec.Type = makePointer(makeBuiltin(Builtin::Char), pointerSize());
+          Spec.Type =
+              makePointer(builtinReference(Builtin::Char), pointerSize());
         } else if (W == "size_t" || W == "uintptr_t")
-          Spec.Type = makeBuiltin(pointerSize() == 8 ? Builtin::ULongLong
-                                                     : Builtin::UInt);
+          Spec.Type = builtinReference(pointerSize() == 8 ? Builtin::ULongLong
+                                                          : Builtin::UInt);
         else if (W == "ptrdiff_t" || W == "intptr_t" || W == "ssize_t")
-          Spec.Type = makeBuiltin(pointerSize() == 8 ? Builtin::LongLong
-                                                     : Builtin::Int);
+          Spec.Type = builtinReference(pointerSize() == 8 ? Builtin::LongLong
+                                                          : Builtin::Int);
         else
           break;
         take();
@@ -1669,7 +1703,7 @@ private:
         }
         Type = Words.Float ? Builtin::ComplexFloat : Builtin::ComplexDouble;
       }
-      Spec.Type = makeBuiltin(Type);
+      Spec.Type = builtinReference(Type);
     }
     if (!Spec.Type) {
       // The word that ended the specifiers is the one no type has.
@@ -2919,7 +2953,7 @@ private:
   bool DefinesTypes = false;
   const ParseOptions &Options;
   ParseResult &Result;
-  const bool ReportNames;
+  HeaderReferences *const Refs;
   llvm::StringSet<> NotedTypes;
   /// Each routine seen in this source, and whether it has its own declaration.
   llvm::StringMap<bool> RoutineNames;
@@ -3011,22 +3045,21 @@ ParseResult parseTypes(llvm::StringRef Source, TypeLibrary &Library,
 
 static ParseResult readCDeclarations(llvm::StringRef Source,
                                      TypeLibrary &Library,
-                                     const ParseOptions &Options,
-                                     bool ReportNames) {
+                                     const ParseOptions &Options) {
   ParseResult Result;
   llvm::BumpPtrAllocator Storage;
   llvm::StringSaver Spellings(Storage);
   TokenValues Values;
   TokenList Tokens = Lexer(Source, Result.Problems, Spellings, Values).run();
   if (Result.Problems.empty())
-    Parser(Tokens, Values, Library, Options, Result, ReportNames).run();
+    Parser(Tokens, Values, Library, Options, Result).run();
   return Result;
 }
 
 ParseResult parseCTypes(llvm::StringRef Source, TypeLibrary &Library,
                         const ParseOptions &Options) {
   TypeLibrary::Trial Trial(Library);
-  ParseResult Result = readCDeclarations(Source, Library, Options, true);
+  ParseResult Result = readCDeclarations(Source, Library, Options);
   if (Result.ok() || Options.KeepGoing)
     Trial.keep();
   return Result;
@@ -3053,7 +3086,8 @@ std::optional<SourceProblem> readFreshHeader(llvm::StringRef Source,
       1);
   std::vector<SourceProblem> Lexical;
   Lexer Input(Source, Lexical, Spellings, Values);
-  Parser Reader(Tokens, Values, Library, Options, Result, false);
+  HeaderReferences Refs;
+  Parser Reader(Tokens, Values, Library, Options, Result, &Refs);
   for (;;) {
     const bool Final = Input.readBatch(Tokens, Batch);
     if (!Lexical.empty())
