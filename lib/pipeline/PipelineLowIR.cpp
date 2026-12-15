@@ -4022,9 +4022,35 @@ void appendGoBoundsCallReads(
         }
 }
 
+// A PVOP_VCALL can be the first operation of a forwarding wrapper.
+// Waiting for MedIR to bind its arguments loses the wrapper's live-ins.
+// A fixed call has ordinary clobbers; PVOP_*CALLEE must instead keep
+// its preserved-register summary in summarizeRecoveredCallRegisters.
+void appendParavirtCallReads(
+    const X86LinuxCalls *Calls, llvm::ArrayRef<LowBlock> Blocks,
+    std::vector<std::pair<va_t, GPRReadWidths>> &Reads) {
+  if (!Calls || Calls->ParavirtSites.empty())
+    return;
+  for (const auto &Block : Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst())
+        continue;
+      const auto It = Calls->ParavirtSites.find(Op.Addr);
+      if (It == Calls->ParavirtSites.end() || It->second.calleeSave() ||
+          It->second.Slot != Op.Inputs[0].Offset)
+        continue;
+      GPRReadWidths Widths{};
+      for (uint64_t Reg : It->second.argumentRegisters())
+        Widths[Reg / 8] = 8;
+      Reads.emplace_back(Op.Addr, Widths);
+    }
+}
+
 std::vector<std::pair<va_t, GPRReadWidths>>
 formattedCallReads(const BinaryImage &Img, const CallRegisterBodyView &Body,
-                   std::map<va_t, FormattedCall> *Converted) {
+                   std::map<va_t, FormattedCall> *Converted,
+                   const X86LinuxCalls *LinuxCalls) {
   std::map<va_t, FormattedCall> Calls;
   pipeline_detail::collectFormattedCalls(Img, Body.Blocks, Calls,
                                          Body.HasIndependentRoots);
@@ -4033,6 +4059,7 @@ formattedCallReads(const BinaryImage &Img, const CallRegisterBodyView &Body,
     for (auto &[Address, Call] : Calls)
       Converted->emplace(Address, std::move(Call));
   appendGoBoundsCallReads(Img, Body.Blocks, Reads);
+  appendParavirtCallReads(LinuxCalls, Body.Blocks, Reads);
   return Reads;
 }
 
@@ -5319,7 +5346,8 @@ bool computeCallRegisterEffects(
   auto CollectFormattedCalls = [&](const CallRegisterBodyView &Body,
                                    bool Converted) {
     auto Reads = pipeline_detail::formattedCallReads(
-        Img, Body, Converted ? &Result.FormattedCalls : nullptr);
+        Img, Body, Converted ? &Result.FormattedCalls : nullptr,
+        LinuxCalls.get());
     pipeline_detail::mergeFixedCallReads(FixedCallReads, Reads);
     return Reads;
   };
@@ -5352,6 +5380,8 @@ bool computeCallRegisterEffects(
       // (formattedCallReads), where every function of a whole image is the
       // run's own.
       pipeline_detail::appendGoBoundsCallReads(Img, Body.Blocks, OwnReads[I]);
+      pipeline_detail::appendParavirtCallReads(LinuxCalls.get(), Body.Blocks,
+                                               OwnReads[I]);
     }
   });
   // Each site's reads by function, in order, and the last function whose
@@ -5846,6 +5876,24 @@ bool computeCallRegisterEffects(
     Result.CallEntryVariadicArguments = std::move(Prototyped.VariadicArguments);
     VariadicStackArgs = std::move(Prototyped.VariadicStackArgs);
   }
+  // The verified preemption trampoline has no C arguments and restores
+  // every GPR. Propagating the pushes invents arguments; just suppressing
+  // them loses a caller input first used after the call. Give the solve
+  // the net contract, not a body-write proof. Keep vector clobbers.
+  std::optional<LocalRegisterEffect> Preempt;
+  if (LinuxCalls)
+    for (const auto &[Target, Call] : LinuxCalls->Direct) {
+      if (Call.Preserved != 0xffffu || !Call.Arguments.Parameters.empty() ||
+          Call.Result)
+        continue;
+      auto It = Effects.find(Target);
+      if (It == Effects.end() || FixedEntryReads.count(Target))
+        continue;
+      if (!Preempt)
+        Preempt.emplace().Writes = Volatile & ~Call.Preserved;
+      It->second = &*Preempt;
+      FixedEntryReads.try_emplace(Target, GPRReadWidths{});
+    }
   // A System V function that only passes the arguments it is entered with
   // on to a routine it loads through one of them reads what its callers set
   // (forwarderEntryReads), where no prototype says what it reads.  Call
@@ -6320,8 +6368,8 @@ void warmCalleeFacts(
                                           ? CallRegisterBodyView(*Cached[I])
                                           : CallRegisterBodyView(Built[I]);
     auto Callee = std::make_shared<pipeline_detail::CalleeFacts>();
-    Callee->FormattedReads =
-        pipeline_detail::formattedCallReads(Img, Body, nullptr);
+    Callee->FormattedReads = pipeline_detail::formattedCallReads(
+        Img, Body, nullptr, LinuxCalls.get());
     std::map<va_t, GPRReadWidths> FixedCallReads;
     pipeline_detail::mergeFixedCallReads(FixedCallReads,
                                          Callee->FormattedReads);

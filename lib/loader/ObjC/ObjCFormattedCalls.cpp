@@ -1,5 +1,6 @@
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 
+#include "neverd/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Limits.h"
@@ -117,14 +118,76 @@ predicateConversions(llvm::ArrayRef<uint16_t> Format) {
 }
 } // namespace
 
+// lib/vsprintf.c:vsscanf. Only the carriers are needed here. The width
+// and qualifier never turn a destination pointer into multiple arguments.
+static std::optional<std::vector<TypeRef>>
+linuxScanArguments(llvm::ArrayRef<uint16_t> Format) {
+  unsigned Count = 0;
+  size_t I = 0;
+  auto Peek = [&] { return I < Format.size() ? Format[I] : 0; };
+  while (I < Format.size()) {
+    if (Format[I++] != '%')
+      continue;
+    if (Peek() == '%') {
+      ++I;
+      continue;
+    }
+    const bool Suppressed = Peek() == '*';
+    I += Suppressed;
+    const size_t WidthStart = I;
+    unsigned Width = 0;
+    while (Peek() >= '0' && Peek() <= '9') {
+      Width = 10 * Width + (Format[I++] - '0');
+      if (Width > INT16_MAX)
+        return std::nullopt;
+    }
+    if (I != WidthStart && !Width)
+      return std::nullopt;
+    const auto Length = Peek();
+    const bool Qualified =
+        Length == 'h' || Length == 'l' || Length == 'L' || Length == 'z';
+    if (Qualified) {
+      ++I;
+      if ((Length == 'h' || Length == 'l') && Peek() == Length)
+        ++I;
+    }
+    const auto Conversion = Peek();
+    if (!Conversion || Conversion > 127)
+      return std::nullopt;
+    ++I;
+    if (Conversion == '[') {
+      // Linux requires an explicit field width and a nonempty set.
+      if (!Width || Qualified || Suppressed)
+        return std::nullopt;
+      I += Peek() == '^';
+      const size_t Begin = I;
+      while (Peek() && Peek() != ']')
+        ++I;
+      if (I == Begin || !Peek())
+        return std::nullopt;
+      ++I;
+    } else if (!llvm::StringRef("diouxX").contains(char(Conversion)) &&
+               (Qualified ||
+                !llvm::StringRef("scn").contains(char(Conversion)))) {
+      return std::nullopt;
+    }
+    if (!Suppressed && ++Count > limits::kMaxBoundSourceCallArgs)
+      return std::nullopt;
+  }
+  return std::vector<TypeRef>(Count, NdType::makePtr(NdType::makeVoid()));
+}
+
 static std::optional<std::vector<TypeRef>>
 formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
-                    SourceCallTypeHint::FormatSyntax Syntax, bool Linux) {
+                    SourceCallTypeHint::FormatSyntax Syntax,
+                    unsigned LinuxWordBytes = 0, bool Scan = false) {
   if (Format.size() >
           ::neverd::limits::loader::
               kObjCFormattedCallsObjcFormatArgumentTypesFormatSizeLimit ||
       llvm::is_contained(Format, uint16_t(0)))
     return std::nullopt;
+  if (Scan)
+    return linuxScanArguments(Format);
   if (Syntax == SourceCallTypeHint::FormatSyntax::Predicate) {
     auto Tokens = predicateConversions(Format);
     return Tokens ? objcFormatArgumentTypes(*Tokens) : std::nullopt;
@@ -152,7 +215,7 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
       return 0;
     }
     ++Cursor;
-    return N && N <= 64 ? std::optional(N) : std::nullopt;
+    return !LinuxWordBytes && N && N <= 64 ? std::optional(N) : std::nullopt;
   };
   auto Argument = [&](unsigned Position, TypeRef Type) {
     Positional |= Position != 0;
@@ -209,14 +272,18 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
     ++Cursor;
     TypeRef Type;
     if (llvm::StringRef("diouxX").contains(char(Conversion))) {
-      if (Length == "L" && !Linux)
+      if (LinuxWordBytes ? (Length == "j" || Length == "q") : Length == "L")
         return std::nullopt;
       const bool Narrow = Length.empty() || Length == "h" || Length == "hh";
-      Type = NdType::makeInt(Narrow ? 4 : 8,
+      const bool Native =
+          LinuxWordBytes && (Length == "l" || Length == "z" || Length == "t");
+      Type = NdType::makeInt(Narrow   ? 4
+                             : Native ? LinuxWordBytes
+                                      : 8,
                              Conversion == 'd' || Conversion == 'i' ||
                                  Length == "h" || Length == "hh");
     } else if (llvm::StringRef("aAeEfFgG").contains(char(Conversion))) {
-      if (!Length.empty() && Length != "l")
+      if (LinuxWordBytes || (!Length.empty() && Length != "l"))
         return std::nullopt;
       Type = NdType::makeFloat(8);
     } else if (Conversion == 'c' || (!Printf && Conversion == 'C')) {
@@ -252,13 +319,21 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
 std::optional<std::vector<TypeRef>>
 objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
                         SourceCallTypeHint::FormatSyntax Syntax) {
-  return formatArgumentTypes(Format, Syntax, false);
+  return formatArgumentTypes(Format, Syntax);
 }
 
 std::optional<std::vector<TypeRef>>
 linuxPrintfArgumentTypes(llvm::ArrayRef<uint16_t> Format) {
+  return linuxFormatArgumentTypes(Format, 8, false);
+}
+
+std::optional<std::vector<TypeRef>>
+linuxFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format, unsigned WordBytes,
+                         bool Scan) {
+  if (WordBytes != 4 && WordBytes != 8)
+    return std::nullopt;
   return formatArgumentTypes(Format, SourceCallTypeHint::FormatSyntax::Printf,
-                             true);
+                             WordBytes, Scan);
 }
 
 std::optional<SourceCallTypeHint>

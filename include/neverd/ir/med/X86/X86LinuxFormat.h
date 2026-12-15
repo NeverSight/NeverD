@@ -29,12 +29,22 @@ x86LinuxLogger(const BinaryImage *Image, va_t Target) {
              : nullptr;
 }
 
+/// BTF detail loggers still log the type, member or section without a
+/// message. An explicit null format bypasses va_start, unlike an unknown one.
+inline bool x86LinuxNullMessage(const X86LinuxPatchSites::Logger *Logger,
+                                va_t Format) {
+  using Prefix = X86LinuxPatchSites::Logger::Prefix;
+  return !Format && Logger &&
+         (Logger->Form == Prefix::TypeDetail ||
+          Logger->Form == Prefix::MemberDetail);
+}
+
 /// The carrier planner and both C routes use the same fixed parameter
 /// types. Do not classify a status word as a pointer based on its value.
 inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
                                        unsigned Index, unsigned PointerBytes) {
   using Prefix = X86LinuxPatchSites::Logger::Prefix;
-  if (Index + 1 == Logger.FixedCount ||
+  if (Index == Logger.formatIndex() ||
       (Logger.Form == Prefix::ModuleLine && !Index))
     return NdType::makePtr(NdType::makeInt(1, true));
   switch (Logger.Form) {
@@ -46,6 +56,30 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
     break;
   case Prefix::WaitFlag:
     return NdType::makeInt(1, false);
+  case Prefix::Workqueue:
+    return NdType::makeInt(4, Index == 2);
+  case Prefix::Thread:
+    if (Index == 2)
+      return NdType::makeInt(4, true);
+    break;
+  case Prefix::LogLevel:
+  case Prefix::TypeDetail:
+    if (Index == 2)
+      return NdType::makeInt(1, Logger.Form == Prefix::LogLevel);
+    break;
+  case Prefix::LeadingWord:
+    // struct xenbus_transaction contains only an unsigned 32-bit id.
+    if (!Index)
+      return NdType::makeInt(4, false);
+    break;
+  case Prefix::ContextOffset:
+    if (Index == 1)
+      return NdType::makeInt(4, false);
+    break;
+  case Prefix::Device:
+    if (Index == 2)
+      return NdType::makeInt(4, false);
+    break;
   case Prefix::Bounded:
     if (Index == 1)
       return NdType::makeInt(PointerBytes, false);
@@ -54,6 +88,7 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
     if (Index + 2 == Logger.FixedCount)
       return NdType::makeInt(4, false);
     break;
+  case Prefix::MemberDetail:
   case Prefix::Context:
     break;
   }
@@ -61,7 +96,11 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
 }
 
 inline TypeRef x86LinuxLoggerResult(const X86LinuxPatchSites::Logger &Logger) {
-  if (Logger.Form == X86LinuxPatchSites::Logger::Prefix::Allocating)
+  using Prefix = X86LinuxPatchSites::Logger::Prefix;
+  if (Logger.Form == Prefix::Thread || Logger.Form == Prefix::Workqueue ||
+      Logger.Form == Prefix::Device)
+    return NdType::makePtr(NdType::makeVoid());
+  if (Logger.Form == Prefix::Allocating)
     return NdType::makePtr(NdType::makeInt(1, true));
   return Logger.ReturnsValue ? NdType::makeInt(4, true) : NdType::makeVoid();
 }

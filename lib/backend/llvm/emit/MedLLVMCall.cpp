@@ -2160,12 +2160,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     auto *CalleeTy = Callee->getFunctionType();
     // A formatted call's recovered arguments are the inputs its format
     // names, in the source's order (MedOp::ExactArguments).
-    const auto ExactFloatingInput = [&](int Index) {
+    const auto ExactInput = [&](int Index, uint64_t Mask) {
       return Op.ExactArguments && CI && Index >= 0 && Index < 64 &&
              static_cast<size_t>(Index) < CI->Args.size() &&
              static_cast<unsigned>(Index) + 1 < Op.NumInputs &&
-             ((Op.ExactFloatInputs >> Index) & 1) &&
-             CI->Args[Index] == Op.Inputs[Index + 1];
+             ((Mask >> Index) & 1) && CI->Args[Index] == Op.Inputs[Index + 1];
     };
     std::vector<llvm::Value *> CoercedArgs;
     for (size_t AI = 0; AI < Args.size(); ++AI) {
@@ -2264,7 +2263,18 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           }
         }
       } else if (CalleeTy->isVarArg() &&
-                 ExactFloatingInput(ArgumentIndices[AI]) &&
+                 ExactInput(ArgumentIndices[AI], Op.ExactPointerInputs) &&
+                 AV->getType()->isIntegerTy(
+                     getTargetRegInfo(TargetArch).PointerSize * 8)) {
+        // Unlike a fixed parameter, an ellipsis has no LLVM type to
+        // force pointer materialization. An integer spelling of a high
+        // linked string address may even be an int in C. Preserve the
+        // image identity and pointer width only for proven pointer inputs.
+        auto *Pointer = tryResolvePointerArg(CI->Args[ArgumentIndices[AI]],
+                                             /*FailClosed=*/true, Builder);
+        AV = Pointer ? Pointer : Builder.CreateIntToPtr(AV, PtrTy);
+      } else if (CalleeTy->isVarArg() &&
+                 ExactInput(ArgumentIndices[AI], Op.ExactFloatInputs) &&
                  AV->getType()->isIntegerTy(64)) {
         // A variadic argument keeps its own type.  A formatted call's
         // floating one is the scalar its routine's conversion reads

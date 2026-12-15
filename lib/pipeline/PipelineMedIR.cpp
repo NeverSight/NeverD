@@ -59,6 +59,7 @@
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -2394,6 +2395,40 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           if (const auto Site = sourceCallOccurrenceKey(Op);
               Site && Site->Opcode == NdOp::CALL && Site->StaticTarget)
             CallTargets[I].emplace(*Site, *Site->StaticTarget);
+    }
+    // A separately selected cold continuation inherits the parent's
+    // registers. If a co-selected logger still has a physical register
+    // save area rather than va_start, retain those words before SSA.
+    // Ordinary C callers have no such inherited bank: a spill in the
+    // logger is not evidence of more arguments at a literal format.
+    if (Img.Arch == Arch::X64 && Img.X86LinuxSites &&
+        !Result.FormattedCalls.empty()) {
+      llvm::DenseMap<va_t, bool> Variadic;
+      llvm::SmallDenseSet<va_t, 8> PhysicalSites;
+      for (size_t I = 0; I < Total; ++I) {
+        if (!Img.X86LinuxSites->ColdParts.contains(Result.LowFuncs[I].Entry))
+          continue;
+        for (const auto &[Site, Target] : CallTargets[I]) {
+          if (!Img.X86LinuxSites->Loggers.contains(Target) ||
+              !Result.FormattedCalls.contains(Site.Instruction))
+            continue;
+          const auto Body = SourceCalleeFunctions.find(Target);
+          if (Body == SourceCalleeFunctions.end())
+            continue;
+          auto [It, First] = Variadic.try_emplace(Target);
+          if (First) {
+            auto Probe = Result.MedFuncs[Body->second - Result.LowFuncs.data()];
+            recoverX64LinuxVaList(Probe, Img);
+            It->second = Probe.IsVariadic;
+          }
+          if (!It->second) {
+            PhysicalSites.insert(Site.Instruction);
+            Affected.insert(I);
+          }
+        }
+      }
+      for (va_t Site : PhysicalSites)
+        Result.FormattedCalls.erase(Site);
     }
     std::set<va_t> OmittedTargets;
     for (const auto &Calls : CallTargets)

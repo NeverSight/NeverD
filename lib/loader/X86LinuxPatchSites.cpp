@@ -327,6 +327,33 @@ static void localGroups(const llvm::object::ELFObjectFileBase &File,
   }
 }
 
+struct LogDataBounds {
+  va_t Start = 0, Mutable = 0, MutableEnd = 0, End = 0;
+  bool Invalid = false;
+
+  void observe(const Symbol &S) {
+    if (S.IsFunc || S.IsSection || S.Origin != NameOrigin::Stated)
+      return;
+    va_t *Bound = llvm::StringSwitch<va_t *>(S.Name)
+                      .Case("__start_rodata", &Start)
+                      .Case("__start_ro_after_init", &Mutable)
+                      .Case("__end_ro_after_init", &MutableEnd)
+                      .Case("__end_rodata", &End)
+                      .Default(nullptr);
+    if (Bound) {
+      Invalid |= *Bound != 0 || !S.Addr;
+      *Bound = S.Addr;
+    }
+  }
+
+  std::pair<va_t, va_t> prefix() const {
+    if (!Invalid && Start && Start < Mutable && Mutable <= MutableEnd &&
+        MutableEnd <= End)
+      return {Start, Mutable};
+    return {};
+  }
+};
+
 // A linked kernel generally lacks user-space .eh_frame ownership.
 // Index only unambiguous stated hot/cold pairs. Do not delete either
 // symbol or infer an edge here; the CFG still needs a real direct jump.
@@ -336,11 +363,13 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
   llvm::DenseMap<llvm::StringRef, llvm::SmallVector<const Symbol *, 1>> Parents;
   llvm::SmallVector<std::pair<const Symbol *, llvm::StringRef>, 16> Parts;
   llvm::SmallVector<va_t, 1> VerifierLogs;
+  LogDataBounds Bounds;
   auto Stated = [](const Symbol &S) {
     return S.IsFunc && !S.IsSection && !S.IsBoundaryGuess && S.Size &&
            S.Origin == NameOrigin::Stated;
   };
   for (const auto &S : Image.Symbols) {
+    Bounds.observe(S);
     if (!Stated(S))
       continue;
     llvm::StringRef Name = S.Name;
@@ -352,10 +381,30 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     const auto Contract =
         llvm::StringSwitch<Logger>(Name)
             .Cases({"_printk", "_printk_deferred"}, {1, true})
+            .Case("sscanf", {2, true, Logger::Prefix::Context, true})
+            .Case("xenbus_scanf", {4, true, Logger::Prefix::LeadingWord, true})
+            .Case("xenbus_printf", {4, true, Logger::Prefix::LeadingWord})
+            .Case("alloc_workqueue", {3, true, Logger::Prefix::Workqueue})
+            .Case("kthread_create_on_node", {4, true, Logger::Prefix::Thread})
+            .Case("logfc", {4, false, Logger::Prefix::LogLevel})
+            .Case("__btf_verifier_log_type",
+                  {4, false, Logger::Prefix::TypeDetail})
+            .Case("warn_alloc", {3, false, Logger::Prefix::LeadingWord})
+            .Case("verbose_linfo", {3, false, Logger::Prefix::ContextOffset})
+            .Case("tomoyo_addprintf", {3, false, Logger::Prefix::ContextInt})
+            .Case("device_create", {5, true, Logger::Prefix::Device})
+            .Case("xen_raw_printk", {1, false})
+            .Cases({"slab_bug", "slab_fix", "tomoyo_write_log"}, {2, false})
+            .Cases({"fscrypt_msg", "fsverity_msg", "slab_err", "umip_printk"},
+                   {3, false})
+            .Cases({"btf_verifier_log_member", "btf_verifier_log_vsi"},
+                   {4, false, Logger::Prefix::MemberDetail})
+            .Cases({"seq_buf_printf", "tomoyo_supervisor"}, {2, true})
             .Cases({"sysfs_emit", "dev_set_name", "sprintf", "add_uevent_var",
-                    "kobject_set_name", "cn_printf", "cn_esc_printf"},
+                    "kobject_set_name", "cn_printf", "cn_esc_printf",
+                    "pnp_printf"},
                    {2, true})
-            .Case("kobject_add", {3, true})
+            .Cases({"kobject_add", "sysctl_err"}, {3, true})
             .Cases({"snprintf", "scnprintf"},
                    {3, true, Logger::Prefix::Bounded})
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
@@ -370,8 +419,9 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
                     "acpi_bios_warning"},
                    {3, false, Logger::Prefix::ModuleLine})
             .Case("acpi_exception", {4, false, Logger::Prefix::ModuleLine})
-            .Cases({"__warn_printk", "vmcoreinfo_append_str", "acpi_os_printf",
-                    "acpi_info", "early_printk", "rdt_last_cmd_printf"},
+            .Cases({"panic", "__warn_printk", "vmcoreinfo_append_str",
+                    "acpi_os_printf", "acpi_info", "early_printk",
+                    "rdt_last_cmd_printf"},
                    {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},
@@ -400,6 +450,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     Parents.try_emplace(Name);
     Parts.emplace_back(&S, Name);
   }
+  Sites.LogData = Bounds.prefix();
   for (const auto &S : Image.Symbols) {
     if (!Stated(S))
       continue;
@@ -457,6 +508,47 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
 }
 
 } // namespace
+
+std::pair<va_t, va_t> x86LinuxLogData(const BinaryImage &Image) {
+  if (Image.X86LinuxSites)
+    return Image.X86LinuxSites->LogData;
+  LogDataBounds Bounds;
+  for (const auto &S : Image.Symbols)
+    Bounds.observe(S);
+  return Bounds.prefix();
+}
+
+bool isX86LinuxLogData(const BinaryImage &Image, va_t Addr, uint64_t Size) {
+  if (!Image.X86LinuxSites || !Size || Size > InvalidVA - Addr ||
+      Image.hasBytePatchIn(Addr, Size))
+    return false;
+  if (Image.readOnlyAfterRelocations(Addr, Size))
+    return true;
+  const auto [Start, End] = Image.X86LinuxSites->LogData;
+  if (Addr < Start || Addr + Size > End)
+    return false;
+  const auto *Sec = Image.getSectionFor(Addr);
+  const auto *Seg = Image.getSegmentFor(Addr);
+  return Sec && Sec->Name == ".rodata" && !Sec->isExecutable() &&
+         Start == Sec->VA && End - Start <= Sec->Size && Seg &&
+         Seg->isReadable() && !Seg->isWritable() &&
+         Seg->contains(Addr + Size - 1);
+}
+
+bool isX86LinuxPathArgument(const BinaryImage &Image, va_t Target,
+                            unsigned Arity, unsigned Index) {
+  // Both invoke the AML method named by the second argument. Neither
+  // retains the string. The third and fourth arguments are not strings.
+  if (!Image.X86LinuxSites || Arity != 4 || Index != 1)
+    return false;
+  const auto *S = Image.findSymbolAt(Target);
+  return S && S->IsFunc && !S->IsBoundaryGuess && !S->IsSection &&
+         S->Origin == NameOrigin::Stated && S->Size &&
+         (S->Name == "acpi_evaluate_integer" ||
+          S->Name == "acpi_evaluate_object") &&
+         Image.isCodeRange(Target, S->Size) &&
+         !Image.functionHasBytePatch(Target);
+}
 
 void readX86LinuxPatchSites(BinaryImage &Image,
                             const llvm::object::ELFObjectFileBase *File) {

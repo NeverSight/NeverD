@@ -4711,10 +4711,19 @@ The API's `btf` origin distinguishes these records from header defaults.
 The x86-64 kernel call solver also uses this table index, without building
 the local type library. Only a unique BTF definition with one unambiguous
 ELF function binding can supply a fixed, register-only scalar signature.
+For a SysV AMD64 parameter, an unpadded struct with a single integer,
+enum or pointer occupying the entire object has the member's carrier.
+This does not classify aggregate results, bitfields or unions.
 Legacy producers may mark every definition static. Reject external
-declarations, aggregates, variadic tails, patched images and conflicting
+declarations, other aggregates, variadic tails, patched images and conflicting
 names. An empty parameter list can be an assembly placeholder, not a
 zero-arity proof. A BTF ellipsis is not an imported variadic header.
+For an indirect call, trace the dispatch value back through full-width
+copies and pointer loads. All reaching definitions must agree on the
+incoming register and the path of byte offsets. Resolve each field by
+BTF type ID, not by struct tag or offset alone. A complete scalar
+callback prototype binds the argument registers without fixing a
+target: the program still reads and calls the current function pointer.
 A kernel log call needs a complete constant format to bound its operands.
 For mixed-permission read-only data, the terminating byte must precede
 the linker-proved start of the boot-writable interval.
@@ -18082,8 +18091,10 @@ republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
 A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
-and R11. A known selector loaded immediately before the call can establish
+and R11. The exact value of RAX at the original LowIR call can establish
 the number of payload words: two for multicall, three for a vCPU operation.
+Register copies and unrelated scheduled stores need not be adjacent to
+the call. A clobber or an unknown byte invalidates the selector proof.
 Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
 payload registers can still be clobbered. `__stack_chk_fail` and
 `kernel_fpu_end` consume no arguments. Two constant formats selected
@@ -18175,6 +18186,27 @@ diagnostics take a module string and a 32-bit line number, with an extra
 32-bit status for `acpi_exception`; `acpi_info` takes the format first.
 Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
+ELF local, untyped absolute equates do not name image storage. A number
+that falls within a zero-based per-CPU template remains a number.
+For ordered LLVM pointer comparisons (including kernel error pointers),
+LLVMC compares full-width address bits as `uintptr_t` or `intptr_t`,
+not as C `unsigned int` or as pointers into unrelated objects.
+
+The format position need not be the last fixed argument:
+`alloc_workqueue` has a format, unsigned flags and a signed worker limit;
+`kthread_create_on_node` has a signed node before its format. Both
+return pointers. For `sscanf` and `xenbus_scanf`, each conversion takes
+one destination pointer, independent of the destination width. A
+suppressed conversion or literal percent takes none. Invalid conversions
+and incomplete or unbounded scansets do not establish an argument count.
+On i386 a printed long or size_t occupies one word; a long long does not.
+A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
+only if the format alternatives agree on that argument, and resolve it
+like a fixed pointer rather than printing a linked address as an int.
+For an LLVM register slot initialized with unknown entry state, a full
+integer write can also define a narrower read at the same address. It
+must dominate every read; a partial write, escaping slot, volatile access
+or bypass edge cannot discharge the incoming value.
 The ACPICA table operations `acpi_tb_resize_root_table_list`,
 `acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
 status without reading arguments, even after a logging call.
@@ -18225,6 +18257,40 @@ every unnamed register, the GP offset and both pointers must agree before
 using native `va_start` and `va_end`. A guarded list needs one consumer on the
 initialization path. End the list there, not after the paths merge. A
 merge of saved inputs and call clobbers is removable only if unused.
+Accesses to a fixed field of the incoming context remain in place. A
+read there can interleave the initializer stores, but a pointer escaping
+the register save area cannot. For a literal format, bind those operands
+before inferring forwarded parameters. A separately selected cold part
+inherits its parent's register bank when the selected definition still
+uses a physical save area. For `logfc`, an indexed access to the message
+array needs a pointer-sized stride and an index proved below eight on
+every path. A stack clear cannot overwrite an initialized list field.
+When emitting a recovered logger alongside its caller, keep the format
+parameter pointer-typed even if the wrapper merely forwards it. Otherwise
+optimizing the call can turn a relocatable string into an integer literal
+from the original image.
+An independent cleanup call may follow a guarded consumer. Keep it
+after `va_end`, and reject a second use of the list address, including
+a low-word view. Check all incoming definitions of a guarded address or
+message index; a dead register view is not an escape. Only the BTF
+detail loggers accept an explicitly null message instead of a format.
+An entry-block initializer can save `&args` in a separate frame word
+for `struct va_format` before the last field is set. Keep that store.
+An unused join of the save-area base and a call clobber does not
+expose the base; a use of the joined value still blocks recovery.
+The linker bounds used for format recovery also limit x86 printk
+level literals, including their NUL. In LLVMC a scalar PHI or select can spell
+an incoming address as a string only for an exclusive full-width
+pointer conversion to a verified `%s` argument, not `%p` or a scan
+destination. Do not change unrelated scalar uses of the same bits.
+The second word of a verified four-argument ACPI object or integer
+evaluation is a pathname, even when the declaration carries integers.
+The two trailing storage arguments are not strings.
+
+LLVMC can merge consecutive tests that skip to the same destination
+only if each false edge falls through in the printed order and no
+edge copies are lost. Check this before consuming the test: a late
+block can jump back to earlier code on the last false edge.
 
 An i386 dispatch thunk can otherwise lose the EAX setup before argument
 recovery. Keep local writes until the register prefix, the pointer into
@@ -18238,6 +18304,9 @@ uses its own image object. A linked kernel may also initialize a per-CPU
 cursor with LEA before a loop. After SSA construction, follow the uses
 through PHIs, low-word views and constant strides. Only an exclusively
 segmented offset into writable `.data..percpu` keeps the raw displacement.
+A template linked at zero is not a flat image object: matching a field
+displacement or a stored size to one of its offsets does not make it an
+address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
 
@@ -18291,8 +18360,21 @@ preserve those registers. A verified void call with no result register
 uses a void declaration on both C routes. Its clobber can reach a return
 through a join; an intervening EAX write establishes a new result. An
 unused call result alone does not prove void.
-For a callee-save vCPU predicate the thunk must
-save and restore the complete register set around the named native call.
+For a callee-save vCPU predicate or queued spin unlock, the thunk must
+save and restore the complete register set around the matching native
+call. Unlock consumes DI and keeps DX live across the call. AX is scratch,
+not a result. On i386 the third PCI configuration argument in ECX is a
+pointer for reads and a byte, word or dword for writes, including when
+that input was set before the frame pointer.
+For a page-table conversion, verify the patch record, slot, linked
+`_paravirt_ident_64` body and return. The call takes DI and writes AX;
+the slot remains mutable, so never fold the call to its input.
+For a page-table setter with a verified word store from SI to [DI] and
+return, the slot takes two words and returns void. Unlike the conversion,
+it has ordinary call clobbers. A helper name alone proves neither contract.
+For static preemption calls, only a verified save, call and restore
+sequence can keep register saves out of the caller's C parameter list.
+The trampoline still reads and writes those physical registers.
 The i386 APIC ICR callback
 uses the linked table initializer to prove its field and EDX:EAX result;
 both mutable pointer loads remain. Stack argument joins require every

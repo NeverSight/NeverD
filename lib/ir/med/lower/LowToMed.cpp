@@ -98,6 +98,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/MachO/SourceRegisterCopy.h"
@@ -1803,6 +1804,7 @@ MedFunc LowToMedConverter::convertFunction(
   }
   size_t LowBlockIndex = 0;
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
+  size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
 
   const auto CachedImports =
       Image && Image->Arch == TheArch && Image->abiFormat() == Fmt &&
@@ -1916,6 +1918,7 @@ MedFunc LowToMedConverter::convertFunction(
     }
   }
   llvm::SmallVector<va_t, 2> LinuxWideSites;
+  std::optional<std::map<const LowOp *, uint64_t>> XenSelectors;
   auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
     uint8_t DispatchDefined =
@@ -2257,6 +2260,17 @@ MedFunc LowToMedConverter::convertFunction(
         for (uint8_t I = 0; I < LOp.NumInputs; ++I)
           MOp.addInput(ndVarToMedVar(LOp.Inputs[I]));
       }
+      // A store of a buffer size can coincide with a per-CPU symbol
+      // just like a field displacement. Do not rebase the payload.
+      if (MOp.Opcode == NdOp::STORE && LinuxCalls && Image &&
+          SourceReturnProjectionEnabled) {
+        auto &Value = MOp.Inputs[1];
+        if (Value.isConst() &&
+            Value.Provenance == ConstantAddressProvenance::Unknown &&
+            Value.ConstVal >= limits::kMinGlobalDataAddr &&
+            isLinkedPerCpuOffset(*Image, Value.ConstVal))
+          Value.Provenance = ConstantAddressProvenance::Scalar;
+      }
       if (&Physical == IRQ.SaveSP) {
         MedOp Read;
         Read.Addr = LOp.Addr;
@@ -2587,6 +2601,27 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
+      if (LinuxCalls && LinuxCalls->Callbacks && Image &&
+          SourceReturnProjectionEnabled && !CachedTarget &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
+          !MOp.SourceCallHint && !X87Arguments &&
+          (!SourceEntryTypeHints ||
+           !SourceEntryTypeHints->contains(Func.Entry)) &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry))) {
+        if (auto ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex,
+                                            LOp.Inputs[0], CallbackWork);
+            ABI && (!TailCall || ABI->Result)) {
+          // A sibling transfer still feeds the physical return. As for
+          // direct integer signatures, keep the full AX carrier for the
+          // existing return-use analysis, including narrower reads.
+          bindIntegerCall(MB, MOp, LOp, ABI->Arguments, TailCall);
+          if (!ABI->Result) {
+            MOp.Output = MedVar{};
+            MOp.Output.Id = -1;
+          }
+        }
+      }
       if (LinuxCalls && TheArch == Arch::X86 && !TailCall &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
@@ -2660,7 +2695,23 @@ MedFunc LowToMedConverter::convertFunction(
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
           } else if (!TailCall && Image && TheArch == Arch::X64) {
-            if (auto ABI = LinuxCalls->siteCall(*Image, Func, MB, MOp))
+            // The selector can be copied or scheduled before unrelated
+            // stores. Prove the complete AX value at the original occurrence
+            // once per function, not from the bytes adjacent to each call.
+            std::optional<uint64_t> Selector;
+            if (Target == LinuxCalls->XenTrampoline &&
+                Image->BytePatchRanges.empty()) {
+              if (!XenSelectors)
+                XenSelectors = lowIntrinsicRegisterConstants(
+                    Low, NdVar::reg(x86reg::RAX, 8), [Target](const LowOp &Op) {
+                      return Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                             Op.Inputs[0].isConst() &&
+                             Op.Inputs[0].Offset == Target;
+                    });
+              if (auto It = XenSelectors->find(&LOp); It != XenSelectors->end())
+                Selector = It->second;
+            }
+            if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector))
               BindKernel(*ABI);
           }
         } else if (!TailCall && TheArch == Arch::X64 &&
@@ -2675,9 +2726,9 @@ MedFunc LowToMedConverter::convertFunction(
             MOp.Inputs[0].Provenance = ConstantAddressProvenance::DataAddress;
             MOp.Inputs[0].AddressOwnerVA = Target;
             FixedIntegerCallArguments Args;
-            if (ABI == Contract::VcpuPreempted || ABI == Contract::VoidDI)
+            for (uint64_t Reg : It->second.argumentRegisters())
               Args.Parameters.push_back(
-                  {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
+                  {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, Args, false);
             // PVOP_*CALLEE preserves GPRs, not the flags or vector file.

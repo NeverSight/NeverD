@@ -65,6 +65,7 @@
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
@@ -101,6 +102,8 @@
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ObjC/ObjCFormattedCalls.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -3358,8 +3361,6 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           OrSkips.insert(Next);
           Pred = Next;
           Next = NextBr->getSuccessor(1);
-          if (!joinPrintsNext(Pred, Next) || edgePrintsPhiCopy(Pred, Next))
-            break;
         }
         SelectHead = Next;
       }
@@ -3449,9 +3450,6 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               ReleaseRegion.begin(), ReleaseRegion.end());
           emitIndent(Indent);
           OS << "if (" << Shown << ") {\n";
-          llvm::SaveAndRestore<
-              const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-              InRelease(BracedRegion, &ReleaseSet);
           for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
             if (!ReleaseSet.count(&RegionBB) ||
                 InlinedFallthroughBlocks.count(&RegionBB) ||
@@ -3466,6 +3464,12 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                 TermBr &&
                 printBranchTarget(TermBr->getSuccessor(0)) == ReleaseJoin;
             if (!ExitsToJoin) {
+              // Only nested block emission uses the inner layout. Once
+              // the braces close, the join must be tested against the
+              // enclosing region, which can still have a late side arm.
+              llvm::SaveAndRestore<
+                  const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
+                  InRelease(BracedRegion, &ReleaseSet);
               writeBasicBlock(RegionBB, Indent + 1);
               continue;
             }
@@ -8420,6 +8424,122 @@ std::string LLVMCWriter::comparedOperandText(const llvm::Value *V,
   return Text;
 }
 
+namespace {
+std::optional<va_t> linkedCalleeAddress(const llvm::CallBase &Call) {
+  const auto *Callee = Call.getCalledFunction();
+  if (!Callee)
+    return std::nullopt;
+  auto Entry = rewrite_source::getOriginalVA(*Callee);
+  if (!Entry) {
+    llvm::consumeError(Entry.takeError());
+    return std::nullopt;
+  }
+  return *Entry;
+}
+
+const X86LinuxPatchSites::Logger *linkedLogger(const BinaryImage &Img,
+                                               const llvm::CallBase &Call) {
+  if (!Call.getFunctionType()->isVarArg())
+    return nullptr;
+  const auto Entry = linkedCalleeAddress(Call);
+  if (!Entry)
+    return nullptr;
+  const auto &Loggers = Img.X86LinuxSites->Loggers;
+  auto It = Loggers.find(*Entry);
+  if (It == Loggers.end() || !It->second.FixedCount ||
+      It->second.FixedCount != Call.getFunctionType()->getNumParams())
+    return nullptr;
+  return &It->second;
+}
+
+// The narrow literal check proves the terminator within the mapped bytes,
+// symbol extent and relocation constraints. Parse the original bytes, not
+// the escaped spelling (which could include an octal printk prefix).
+std::optional<std::string>
+kernelLogLiteral(const BinaryImage &Img, va_t Address,
+                 const RelocationProvenanceIndex *Relocations,
+                 llvm::StringRef *Bytes = nullptr) {
+  auto Literal = imageStringLiteral(&Img, Address, /*AllowEmpty=*/true,
+                                    /*Narrow=*/true, Relocations);
+  if (!Literal)
+    return std::nullopt;
+  const auto *Seg = Img.getSegmentFor(Address);
+  if (!Seg || Address - Seg->VA >= Seg->Data.size())
+    return std::nullopt;
+  // An escaped literal is at least as long as the original byte string.
+  const auto Tail = llvm::ArrayRef(Seg->Data)
+                        .drop_front(Address - Seg->VA)
+                        .take_front(Literal->size());
+  const auto End = llvm::find(Tail, 0);
+  if (End == Tail.end() ||
+      !isX86LinuxLogData(Img, Address, End - Tail.begin() + 1))
+    return std::nullopt;
+  if (Bytes)
+    *Bytes = llvm::StringRef(reinterpret_cast<const char *>(Tail.data()),
+                             End - Tail.begin());
+  return Literal;
+}
+
+// A scalar PHI or select has no inherent pointer identity. Only a full-width
+// conversion feeding a verified %s can replace a linked address on its
+// incoming edge. %p observes the address; a scanner writes through it.
+std::optional<std::string> mergedStringLiteral(
+    const BinaryImage &Img, const llvm::Instruction &Merge,
+    const llvm::ConstantInt &Incoming,
+    const RelocationProvenanceIndex *Relocations,
+    llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
+  if (!Merge.hasOneUse() || Incoming.getBitWidth() != Img.getPointerSize() * 8)
+    return std::nullopt;
+  const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(*Merge.user_begin());
+  if (!Cast || !Cast->hasOneUse() || Cast->getAddressSpace() != 0)
+    return std::nullopt;
+  const auto &Use = *Cast->use_begin();
+  const auto *Call = llvm::dyn_cast<llvm::CallBase>(Use.getUser());
+  if (!Call || !Call->isArgOperand(&Use))
+    return std::nullopt;
+  const auto *Log = linkedLogger(Img, *Call);
+  const unsigned Index = Call->getArgOperandNo(&Use);
+  if (!Log || Log->Scan || Index < Log->FixedCount)
+    return std::nullopt;
+  const auto Format = AddressOf(Call->getArgOperand(Log->formatIndex()));
+  llvm::StringRef Text;
+  if (!Format || !kernelLogLiteral(Img, *Format, Relocations, &Text))
+    return std::nullopt;
+  llvm::SmallVector<uint16_t, 64> Units(Text.bytes_begin(), Text.bytes_end());
+  const auto Types =
+      linuxFormatArgumentTypes(Units, Img.getPointerSize(), false);
+  if (!Types || Types->size() != Call->arg_size() - Log->FixedCount)
+    return std::nullopt;
+  const auto &Type = (*Types)[Index - Log->FixedCount];
+  if (Type->Kind != NdTypeKind::Ptr || !Type->Pointee ||
+      Type->Pointee->Kind != NdTypeKind::Int || Type->Pointee->Size != 1)
+    return std::nullopt;
+  return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
+}
+
+bool kernelStringSlot(const BinaryImage &Img, const llvm::CallBase &Call,
+                      unsigned Index) {
+  if (Call.getFunctionType()->isVarArg()) {
+    const auto *Log = linkedLogger(Img, Call);
+    return Log && Index == Log->formatIndex();
+  }
+  const auto Entry = linkedCalleeAddress(Call);
+  return Entry && isX86LinuxPathArgument(Img, *Entry, Call.arg_size(), Index);
+}
+} // namespace
+
+std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
+                                         const llvm::Value *Operand) {
+  if (Img && Img->X86LinuxSites)
+    if (const auto *Number = llvm::dyn_cast<llvm::ConstantInt>(Operand))
+      if (auto Literal = mergedStringLiteral(
+              *Img, Merge, *Number, Relocations,
+              [&](const llvm::Value *V) { return imageDataVA(V); }))
+        return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
+               ")";
+  return integerPointerOperandStr(Operand);
+}
+
 std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
                                     const llvm::CallBase &Call, unsigned ArgIdx,
                                     bool *PointerSpelling) {
@@ -8430,6 +8550,22 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
       *PointerSpelling = true;
     return "\"" + escapeCString(String->getAsCString()) + "\"";
   }
+  // A shared image mirror may also carry a short format inside a much
+  // larger object. Only this exact call slot is known to read text.
+  if (Img && Img->X86LinuxSites && llvm::isa<llvm::Constant>(Arg) &&
+      ArgIdx < Call.getFunctionType()->getNumParams() &&
+      (Arg->getType()->isPointerTy() ||
+       Arg->getType()->isIntegerTy(Img->getPointerSize() * 8)) &&
+      kernelStringSlot(*Img, Call, ArgIdx))
+    if (const auto Address = imageDataVA(Arg))
+      if (auto Literal = kernelLogLiteral(*Img, *Address, Relocations)) {
+        if (Arg->getType()->isIntegerTy())
+          return "(" + typeToCLLVM(Arg->getType()) + ")(uintptr_t)(" +
+                 *Literal + ")";
+        if (PointerSpelling)
+          *PointerSpelling = true;
+        return *Literal;
+      }
   // A declared C string parameter fixes the byte width, including a short
   // literal whose following bytes would fail a generic wide-string probe.
   if (const llvm::Function *Callee = Call.getCalledFunction();
@@ -9530,7 +9666,7 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
                           {}});
         continue;
       }
-      const std::string RHS = integerPointerOperandStr(Incoming);
+      const std::string RHS = mergeOperandStr(*Phi, Incoming);
       if (!ForceMaterialized || RHS != Destination)
         Copies.push_back({Phi, Incoming, Phi->getType(), RHS, Destination, {}});
     }

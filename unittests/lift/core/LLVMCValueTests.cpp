@@ -35,6 +35,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/IRBuilder.h"
@@ -1208,6 +1209,118 @@ int main(void) {
     compileAndRun(Source, Opt);
 }
 
+TEST(LLVMCValues, OrderedPointerComparisonsUseAllAddressBits) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+define i32 @compare_words(ptr %p, ptr %q) {
+  %a = icmp ugt ptr %p, inttoptr (i64 -4096 to ptr)
+  %b = icmp ult ptr %p, %q
+  %c = icmp sge ptr %p, %q
+  %x = zext i1 %a to i32
+  %y = select i1 %b, i32 2, i32 0
+  %z = select i1 %c, i32 4, i32 0
+  %xy = or i32 %x, %y
+  %r = or i32 %xy, %z
+  ret i32 %r
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"c(
+int main(void) {
+  const uintptr_t values[] = {0, 1, 0xffffffffULL, (uintptr_t)0x100000000ULL,
+                              UINTPTR_MAX - 4095, UINTPTR_MAX - 4094, UINTPTR_MAX};
+  for (unsigned i = 0; i < 7; ++i)
+    for (unsigned j = 0; j < 7; ++j) {
+      uintptr_t a = values[i], b = values[j];
+      unsigned wanted = (a > UINTPTR_MAX - 4095) | ((a < b) << 1) |
+                        (((intptr_t)a >= (intptr_t)b) << 2);
+      if (compare_words((void *)a, (void *)b) != wanted) return 1;
+    }
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
+}
+
+TEST(LLVMCValues, NestedReleaseUsesTheOuterPrintedContinuation) {
+  // Only the read block defines local. The cold arm is physically after
+  // exit in LLVM, but printed *inside* the outer conditional in C.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+declare void @probe(i32)
+define void @update(i32 %key, i32 %flags, ptr %out, i32 %enable) {
+entry:
+  %skip = icmp eq i32 %enable, 0
+  br i1 %skip, label %exit, label %work
+work:
+  %hot = icmp ne i32 %flags, 0
+  br i1 %hot, label %common, label %read
+read:
+  %local = load volatile i32, ptr %out
+  %test = icmp eq i32 %key, 1
+  br i1 %test, label %cold, label %check
+check:
+  %stop = icmp eq i32 %local, 0
+  br i1 %stop, label %exit, label %common
+common:
+  %bits = phi i32 [ %flags, %work ], [ %local, %check ], [ %local, %cold ]
+  %bit = and i32 %bits, 64
+  %clear = icmp eq i32 %bit, 0
+  br i1 %clear, label %exit, label %set
+set:
+  store volatile i32 88, ptr %out
+  br label %exit
+exit:
+  call void @probe(i32 50)
+  ret void
+cold:
+  call void @probe(i32 %local)
+  %more = icmp ne i32 %local, 0
+  br i1 %more, label %common, label %exit
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"c(
+static unsigned visits;
+static uint32_t observed[2];
+void probe(uint32_t value) {
+  if (visits == 2) __builtin_trap();
+  observed[visits++] = value;
+}
+int main(void) {
+  for (unsigned enable = 0; enable < 2; ++enable)
+    for (unsigned key = 0; key < 2; ++key)
+      for (unsigned flags = 0; flags < 66; flags += 32)
+        for (unsigned value = 0; value < 66; value += 32) {
+          uint32_t out = value;
+          visits = 0;
+          update(key, flags, &out, enable);
+          unsigned cold = enable && !flags && key;
+          if (visits != 1 + cold || observed[cold] != 50) return 1;
+          if (cold && observed[0] != value) return 2;
+          if (out != ((enable && ((flags ? flags : value) & 64)) ? 88 : value))
+            return 3;
+        }
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
+}
+
 TEST(LLVMCValues, RejoiningConditionKeepsStoresAndOutgoingLoads) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
@@ -1241,6 +1354,59 @@ int main(void) {
   if (checked(0, 0, data) || data[1] != 17) return 2;
   data[1] = 2;
   if (checked(0, 1, data) != 77 || data[1] != 17) return 3;
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
+}
+
+TEST(LLVMCValues, SameTargetSkipsKeepTheLastFalseEdge) {
+  // Both guards branch to done. Only the first false edge falls
+  // through: the second must jump back to work, not into unrelated.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+define i32 @skip_pair(i32 %route, i32 %a, i32 %b, ptr %out) {
+entry:
+  %direct = icmp eq i32 %route, 0
+  br i1 %direct, label %work, label %check
+work:
+  store volatile i32 17, ptr %out
+  br label %done
+done:
+  %value = load volatile i32, ptr %out
+  ret i32 %value
+check:
+  %other = icmp eq i32 %route, 1
+  br i1 %other, label %unrelated, label %first
+first:
+  %left = icmp ne i32 %a, 0
+  br i1 %left, label %done, label %second
+second:
+  %right = icmp ne i32 %b, 0
+  br i1 %right, label %done, label %work
+unrelated:
+  store volatile i32 99, ptr %out
+  ret i32 99
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"c(
+int main(void) {
+  for (int r = 0; r < 3; ++r)
+    for (int a = 0; a < 2; ++a)
+      for (int b = 0; b < 2; ++b) {
+        int value = 7;
+        int expect = r == 1 ? 99 : (r == 0 || !(a || b)) ? 17 : 7;
+        if (skip_pair(r, a, b, &value) != expect || value != expect)
+          return 1;
+      }
   return 0;
 }
 )c";
@@ -7643,6 +7809,123 @@ TEST(LLVMCValues, ImageStringsInACodeSegmentFollowTheirSection) {
   EXPECT_EQ(neverd::imageStringLiteral(&Image, 0x1028),
             std::optional<std::string>("\"hello\""));
   EXPECT_FALSE(neverd::imageStringLiteral(&Image, 0x1008));
+}
+
+TEST(LLVMCValues, KernelLevelIsLiteralOnlyInAnImmutableKernelImage) {
+  using namespace neverd;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data = {1, '6', 0, 1, '9', 0};
+  Data.Size = Data.FileSz = Data.Data.size();
+  Image.Segments.push_back(std::move(Data));
+  EXPECT_FALSE(imageStringLiteral(&Image, 0x2000));
+  Image.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+  EXPECT_EQ(imageStringLiteral(&Image, 0x2000),
+            std::optional<std::string>("\"\\0016\""));
+  EXPECT_FALSE(imageStringLiteral(&Image, 0x2003));
+  Image.CodePtrRelocSlots = {0x2002};
+  EXPECT_FALSE(imageStringLiteral(&Image, 0x2000));
+}
+
+TEST(LLVMCValues, KernelStringArgumentsRequireAnExclusiveStringConsumer) {
+  using namespace neverd;
+  constexpr auto IR = R"ir(
+declare i32 @_printk(ptr, ...)
+declare i64 @acpi_evaluate_integer(i64, i64, i64, i64)
+define i64 @path(i64 %handle, i64 %out) {
+  %value = call i64 @acpi_evaluate_integer(i64 %handle, i64 8201, i64 0, i64 %out)
+  ret i64 %value
+}
+define i32 @pick(i1 %test) {
+  %bits = select i1 %test, i64 8206, i64 8210
+  %s = inttoptr i64 %bits to ptr
+  %r = call i32 (ptr, ...) @_printk(ptr inttoptr (i64 8192 to ptr), ptr %s)
+  ret i32 %r
+}
+define i64 @also_return_bits(i1 %test, i64 %other) {
+  %bits = select i1 %test, i64 8214, i64 %other
+  %s = inttoptr i64 %bits to ptr
+  %r = call i32 (ptr, ...) @_printk(ptr inttoptr (i64 8192 to ptr), ptr %s)
+  ret i64 %bits
+}
+define i32 @show(ptr %address, i1 %test) {
+entry:
+  br i1 %test, label %path, label %fallback
+path:
+  %v = load i64, ptr %address
+  br label %join
+fallback:
+  br label %join
+join:
+  %merged = phi i64 [ %v, %path ], [ 8195, %fallback ]
+  %s = inttoptr i64 %merged to ptr
+  %r = call i32 (ptr, ...) @_printk(ptr inttoptr (i64 8192 to ptr), ptr %s)
+  ret i32 %r
+}
+)ir";
+  for (char Conversion : {'s', 'p'}) {
+    SCOPED_TRACE(Conversion);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data = {'%', uint8_t(Conversion),
+                 0,   '<',
+                 'n', '/',
+                 'a', '>',
+                 0,   '_',
+                 'D', 'C',
+                 'K', 0,
+                 'o', 'n',
+                 'e', 0,
+                 't', 'w',
+                 'o', 0,
+                 'b', 'i',
+                 't', 's',
+                 0};
+    Data.Size = Data.FileSz = Data.Data.size();
+    Segment Code;
+    Code.VA = 0x1000;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data = {0xc3, 0xc3};
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Segments.push_back(std::move(Code));
+    Image.Segments.push_back(std::move(Data));
+    Image.addSymbol("acpi_evaluate_integer", 0x1001, 1, true).Origin =
+        Conversion == 's' ? NameOrigin::Stated : NameOrigin::Analysis;
+    auto Sites = std::make_shared<X86LinuxPatchSites>();
+    Sites->Loggers.try_emplace(0x1000, X86LinuxPatchSites::Logger{1, true});
+    Image.X86LinuxSites = std::move(Sites);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto M = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(M) << Diagnostic.getMessage().str();
+    rewrite_source::setOriginalVA(*M->getFunction("_printk"), 0x1000);
+    rewrite_source::setOriginalVA(*M->getFunction("acpi_evaluate_integer"),
+                                  0x1001);
+    ASSERT_FALSE(llvm::verifyModule(*M));
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
+    EXPECT_EQ(Source.find("\"<n/a>\"") != std::string::npos, Conversion == 's')
+        << Source;
+    for (const auto *Text : {"\"one\"", "\"two\"", "\"_DCK\""})
+      EXPECT_EQ(Source.find(Text) != std::string::npos, Conversion == 's')
+          << Text << Source;
+    EXPECT_EQ(Source.find("\"bits\""), std::string::npos) << Source;
+  }
 }
 
 TEST(LLVMCValues, ImageStringsRejectOverlappingRelocationStorage) {

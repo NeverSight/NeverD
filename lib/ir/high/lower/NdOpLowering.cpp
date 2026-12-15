@@ -307,6 +307,11 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
                            : nullptr;
   if (Image && (Image->LoadsAtLinkAddress || Logger) && !CurOp.SourceCallHint)
     for (size_t K = 0; K < Args.size(); ++K) {
+      // A variadic pointer can be a zero-extended immediate too. Only
+      // use the carrier mask when all reaching formats agreed on it.
+      const bool PointerTail = Logger && K >= Logger->FixedCount &&
+                               CurOp.ExactArguments && K < 64 &&
+                               ((CurOp.ExactPointerInputs >> K) & 1);
       ExprPtr &Arg = Args[K];
       HighExpr *Constant = Arg.get();
       while (Constant && Constant->Operands.size() == 1 &&
@@ -318,7 +323,7 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           (Constant->ConstProvenance != ConstantAddressProvenance::Scalar &&
            Constant->ConstProvenance != ConstantAddressProvenance::Unknown) ||
           !(Logger
-                ? K + 1 == Logger->FixedCount
+                ? K == Logger->formatIndex() || PointerTail
                 : libc::isCStringParameter(Callee, static_cast<unsigned>(K))))
         continue;
       const Segment *Seg = Image->getSegmentFor(Constant->ConstVal);

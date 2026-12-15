@@ -3775,7 +3775,10 @@ bool HighCWriter::incrementBaseMatchesAddr(const HighExpr &Base,
   auto Assigned = AssignedValuesByName.find(Name);
   if (Assigned == AssignedValuesByName.end())
     return false;
-  return llvm::any_of(Assigned->second, MatchesLoad);
+  // A later reload (or a different arm of a join) can reuse the same
+  // printed name. That does not establish a read of the destination
+  // before this store. Keep the actual base when definitions disagree.
+  return Assigned->second.size() == 1 && MatchesLoad(Assigned->second.front());
 }
 
 const HighExpr *HighCWriter::asAndWithConst(const HighExpr &Val,

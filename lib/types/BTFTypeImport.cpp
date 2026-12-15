@@ -142,7 +142,7 @@ std::optional<Builtin> integer(unsigned Size, bool Signed,
 
 class TableIndex {
 protected:
-  const Table &Input;
+  const Table Input;
   // BTF IDs are dense; zero denotes void. Only named declarations need a
   // name index. Anonymous records and function types are shared by ID.
   std::vector<Entry> Types{{}};
@@ -236,7 +236,9 @@ protected:
     }
   }
 
-  uint8_t scalarBytes(uint32_t ID, unsigned PointerBytes) const {
+  uint8_t scalarBytes(uint32_t ID, unsigned PointerBytes,
+                      bool Parameter = false) const {
+    uint32_t Wrapper = 0;
     for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
       const Entry &T = Types[ID];
       switch (T.Kind) {
@@ -247,12 +249,27 @@ protected:
       case BTF_KIND_TYPE_TAG:
         ID = T.Value;
         continue;
+      case BTF_KIND_STRUCT:
+        // SysV AMD64 passes a one-field integer wrapper (e.g. pte_t)
+        // in the same carrier as the member. Require an exact fit, not
+        // just a record small enough to occupy an eightbyte. Never use
+        // this parameter rule to rule out a hidden result pointer.
+        if (!Parameter || PointerBytes != 8 || Wrapper || T.Flag ||
+            T.Count != 1 || !T.Value || T.Value > PointerBytes || T.word(8))
+          return 0;
+        Wrapper = T.Value;
+        ID = T.word(4);
+        continue;
       case BTF_KIND_PTR:
-        return PointerBytes;
+        return !Wrapper || Wrapper == PointerBytes ? PointerBytes : 0;
       case BTF_KIND_INT:
+        if (Wrapper &&
+            ((T.word(0) & 255) != T.Value * 8 || ((T.word(0) >> 16) & 255)))
+          return 0;
+        [[fallthrough]];
       case BTF_KIND_ENUM:
       case BTF_KIND_ENUM64:
-        return T.Value <= 8 ? T.Value : 0;
+        return T.Value <= 8 && (!Wrapper || Wrapper == T.Value) ? T.Value : 0;
       default:
         return 0;
       }
@@ -263,11 +280,10 @@ protected:
 public:
   explicit TableIndex(const Table &Input) : Input(Input) {}
 
-  llvm::Error visitIntegerFunctions(unsigned PointerBytes,
-                                    BTFIntegerFunctionVisitor Visit) {
+  llvm::Error
+  indexFunctions(llvm::DenseMap<llvm::StringRef, const Entry *> &Functions) {
     if (!index())
       return llvm::createStringError("invalid or oversized BTF type stream");
-    llvm::DenseMap<llvm::StringRef, const Entry *> Functions;
     for (uint32_t I = 1; I < Types.size(); ++I) {
       const Entry &T = Types[I];
       if (!valid(T))
@@ -279,35 +295,124 @@ public:
           It->second = nullptr;
       }
     }
-    llvm::SmallVector<uint16_t, 8> Widths;
-    for (const auto &[Name, F] : Functions) {
-      // Older producers encode all definitions as FUNC_STATIC. The ELF
-      // owner must also require a unique binding before using a signature.
-      if (!F || (F->Count != FUNC_GLOBAL && F->Count != FUNC_STATIC) || F->Flag)
-        continue;
-      const auto &Proto = Types[F->Value];
-      // A returned record could insert an implicit result pointer.
-      if (Proto.Flag ||
-          (Proto.Value && !scalarBytes(Proto.Value, PointerBytes)))
-        continue;
-      Widths.clear();
-      const bool Variadic =
-          Proto.Count && !Proto.word((Proto.Count - 1) * BTFParamSize + 4);
-      const unsigned Fixed = Proto.Count - unsigned(Variadic);
-      for (unsigned I = 0; I < Fixed; ++I) {
-        const auto Bytes =
-            scalarBytes(Proto.word(I * BTFParamSize + 4), PointerBytes);
-        if (!Bytes)
-          break;
-        Widths.push_back(Bytes);
-      }
-      if (Widths.size() == Fixed && (!Variadic || Fixed))
-        Visit(Name, Widths, Variadic);
-    }
     return llvm::Error::success();
   }
 };
 
+} // namespace
+
+class BTFIntegerCallIndex final : private TableIndex {
+  unsigned PointerBytes;
+  llvm::DenseMap<llvm::StringRef, const Entry *> Functions;
+
+  // Older producers encode all definitions as FUNC_STATIC. The ELF
+  // owner must also require a unique binding before using a signature.
+  const Entry *prototype(const Entry *F) const {
+    if (!F || (F->Count != FUNC_GLOBAL && F->Count != FUNC_STATIC) || F->Flag)
+      return nullptr;
+    return &Types[F->Value];
+  }
+
+  const Entry *unqualified(uint32_t ID) const {
+    for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
+      const auto &T = Types[ID];
+      switch (T.Kind) {
+      case BTF_KIND_CONST:
+      case BTF_KIND_VOLATILE:
+      case BTF_KIND_RESTRICT:
+      case BTF_KIND_TYPEDEF:
+      case BTF_KIND_TYPE_TAG:
+        ID = T.Value;
+        break;
+      default:
+        return &T;
+      }
+    }
+    return nullptr;
+  }
+
+  bool signature(const Entry &Proto, llvm::SmallVectorImpl<uint16_t> &Widths,
+                 bool &Variadic) const {
+    // A returned record could insert an implicit result pointer.
+    if (Proto.Flag || (Proto.Value && !scalarBytes(Proto.Value, PointerBytes)))
+      return false;
+    Widths.clear();
+    Variadic = Proto.Count && !Proto.word((Proto.Count - 1) * BTFParamSize + 4);
+    const unsigned Fixed = Proto.Count - unsigned(Variadic);
+    for (unsigned I = 0; I < Fixed; ++I) {
+      const auto Bytes =
+          scalarBytes(Proto.word(I * BTFParamSize + 4), PointerBytes,
+                      /*Parameter=*/true);
+      if (!Bytes)
+        return false;
+      Widths.push_back(Bytes);
+    }
+    return !Variadic || Fixed;
+  }
+
+public:
+  BTFIntegerCallIndex(const Table &Input, unsigned PointerBytes)
+      : TableIndex(Input), PointerBytes(PointerBytes) {}
+
+  llvm::Error build() { return indexFunctions(Functions); }
+
+  void visit(BTFIntegerFunctionVisitor Visit) const {
+    llvm::SmallVector<uint16_t, 8> Widths;
+    bool Variadic;
+    for (const auto &[Name, F] : Functions)
+      if (const auto *Proto = prototype(F);
+          Proto && signature(*Proto, Widths, Variadic))
+        Visit(Name, Widths, Variadic);
+  }
+
+  std::optional<BTFIntegerCallback> callback(llvm::StringRef Caller,
+                                             unsigned Parameter,
+                                             llvm::ArrayRef<uint32_t> Offsets,
+                                             unsigned RegisterCount) const {
+    const Entry *P = prototype(Functions.lookup(Caller));
+    BTFIntegerCallback Out;
+    bool Variadic;
+    if (!P || P->Count > RegisterCount || Parameter >= P->Count ||
+        !signature(*P, Out.Widths, Variadic) || Variadic)
+      return std::nullopt;
+    const Entry *T = unqualified(P->word(Parameter * BTFParamSize + 4));
+    for (uint32_t Offset : Offsets) {
+      if (!T || T->Kind != BTF_KIND_PTR)
+        return std::nullopt;
+      const Entry *Record = unqualified(T->Value);
+      if (!Record || Record->Kind != BTF_KIND_STRUCT ||
+          uint64_t(Offset) + PointerBytes > Record->Value)
+        return std::nullopt;
+      // A union, bit field, interior byte or overlapping member supplies
+      // no unique pointer type. Resolve by type ID, never by tag spelling.
+      uint32_t Field = 0;
+      for (unsigned I = 0; I < Record->Count; ++I) {
+        const unsigned At = I * BTFMemberSize;
+        const uint32_t Raw = Record->word(At + 8);
+        const uint32_t Bits = Record->Flag ? Raw & 0xffffff : Raw;
+        if (Bits < uint64_t(Offset) * 8 ||
+            Bits >= (uint64_t(Offset) + PointerBytes) * 8)
+          continue;
+        if (Field || Bits != uint64_t(Offset) * 8 ||
+            (Record->Flag && (Raw >> 24)))
+          return std::nullopt;
+        Field = Record->word(At + 4);
+      }
+      T = unqualified(Field);
+    }
+    if (!T || T->Kind != BTF_KIND_PTR)
+      return std::nullopt;
+    P = unqualified(T->Value);
+    if (!P || P->Kind != BTF_KIND_FUNC_PROTO || !P->Count ||
+        P->Count > RegisterCount || !signature(*P, Out.Widths, Variadic) ||
+        Variadic)
+      return std::nullopt;
+    Out.ResultBytes = scalarBytes(P->Value, PointerBytes);
+    return Out;
+  }
+};
+
+namespace {
 class Reader : private TableIndex {
   TypeLibrary &Library;
   BTFTypeImportStats Stats;
@@ -603,10 +708,29 @@ public:
 
 llvm::Error visitBTFIntegerFunctions(Bytes Data, unsigned PointerBytes,
                                      BTFIntegerFunctionVisitor Visit) {
+  auto Index = indexBTFIntegerCalls(Data, PointerBytes);
+  if (!Index)
+    return Index.takeError();
+  (*Index)->visit(Visit);
+  return llvm::Error::success();
+}
+
+llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
+indexBTFIntegerCalls(Bytes Data, unsigned PointerBytes) {
   const auto Input = tableAt(Data);
   if (!Input || (PointerBytes != 4 && PointerBytes != 8))
     return llvm::createStringError("invalid .BTF header or pointer width");
-  return TableIndex(*Input).visitIntegerFunctions(PointerBytes, Visit);
+  auto Index = std::make_shared<BTFIntegerCallIndex>(*Input, PointerBytes);
+  if (auto Error = Index->build())
+    return Error;
+  return Index;
+}
+
+std::optional<BTFIntegerCallback>
+btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
+                   unsigned Parameter, llvm::ArrayRef<uint32_t> Offsets,
+                   unsigned RegisterCount) {
+  return Index.callback(Caller, Parameter, Offsets, RegisterCount);
 }
 
 llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,
