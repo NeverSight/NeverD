@@ -185,6 +185,9 @@ external commands and installed Python packages are unavailable in the guest.
 Timeouts, memory failures and oversized output have distinct error codes.
 A traceback names the script as `analysis.py` with the line numbers of the
 submitted code. It never carries the temporary folder the script ran in.
+An evidence ID that names no record is answered with that ID and, for a
+script's sources, with the label a record of the task also goes by. The
+answer does not say where the project is stored.
 Before a script runs, the values its code spells out are compared with the
 records read in the task. A byte table, or an integer of four bytes or more,
 that differs in exactly one byte from recorded data is a copying slip: the

@@ -3136,8 +3136,20 @@ private slots:
              script("count", merge, "joined", rows, {{"count", 4}}),
              script("overwrite", "print('[]')", "a"),
              script("compare", "print('[4]')", "small", {{"x", "@a"}},
-                    {{"equals", "x"}})}));
+                    {{"equals", "x"}}),
+             script("unknown", "print(0)", {},
+                    {{"x", "0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    // An ID that names no record comes back as that ID and a way out. The
+    // project's place on this machine is not the model's to know.
+    const auto unknown = output("unknown")["error"].toString();
+    QCOMPARE(output("unknown")["error_code"].toString(), "python_sources");
+    QVERIFY2(unknown.contains("No evidence has the ID "
+                              "0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"),
+             qPrintable(unknown));
+    QVERIFY2(unknown.contains("label, such as R"), qPrintable(unknown));
+    QVERIFY2(!unknown.contains(directory.path()) && !unknown.contains('/'),
+             qPrintable(unknown));
     for (const auto *id :
          {"miss", "dup", "bad", "count", "overwrite", "compare"}) {
       QVERIFY2(output(id).contains("error"), id);

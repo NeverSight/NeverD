@@ -1030,8 +1030,16 @@ struct ScriptInputs {
       QString error;
       const auto id = loop.resolveEvidence(ref.toString(), error);
       QJsonObject source;
-      if (!error.isEmpty() || !EvidenceStore::read(project, id, source, error))
+      if (!error.isEmpty())
         return error;
+      // An ID is long to copy and a label is not. Say so where an ID failed.
+      if (!EvidenceStore::read(project, id, source, error))
+        return ref.toString() == id && !loop.records().isEmpty()
+                   ? error +
+                         " A record read in this task also goes by its "
+                         "label, such as " +
+                         loop.records().first().first + "."
+                   : error;
       if ((!Object.isEmpty() && Object != source["objectId"]) ||
           !source["successful"].toBool() || !source["complete"].toBool() ||
           source["nextOffset"].toInteger() != -1)
