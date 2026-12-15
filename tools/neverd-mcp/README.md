@@ -81,7 +81,11 @@ path finder shows them), `list_call_tree` (what a function calls, or what
 calls it, to a depth), `list_call_arguments` (each reference to a function,
 with the C line it maps to in the decompiled caller and, for a call, its
 arguments as that C spells them; `max_callers` callers, 8 unless asked
-otherwise, are decompiled) and `search` (hexadecimal bytes, where `?` stands for
+otherwise, are decompiled), `list_classes` (the C++ classes the binary's
+run-time type information describes, Itanium or Microsoft, found without
+symbols: each class's bases and virtual tables, every slot by its function's
+name, address, or the symbol bound to it; `filter` matches the class name)
+and `search` (hexadecimal bytes, where `?` stands for
 any digit, so `48 8B ?? 24` and `4?` match any byte there; text; or an
 instruction's immediate value, in address order: 64 matches unless `limit`
 says otherwise, continued from `next_address`; a match in code names its

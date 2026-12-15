@@ -265,6 +265,11 @@ std::vector<Tool> catalog() {
             {"data_refs", Flag},
             {"exclude", nodes()}},
            {}, {"address", "function"}),
+      tool("list_classes", "classes",
+           "C++ classes the binary's run-time type information describes, "
+           "found without symbols: each class's bases and virtual tables, "
+           "with the function in each slot. Filter matches the class name.",
+           page({{"filter", Filter}})),
       tool(
           "list_call_arguments", "call_arguments",
           "What each caller passes a function: the C line of every "
@@ -474,6 +479,42 @@ Ordered table(const Json &Payload, Ordered Out,
 
 Ordered column(const Json &Item, const char *Key) {
   return Ordered(member(Item, Key));
+}
+
+// One row a class: its bases, then its virtual tables, each slot as the
+// name of its function where the function list has one.
+Ordered classes(const Json &Payload, Ordered Out) {
+  return table(
+      Payload, std::move(Out), {"name", "abi", "typeinfo", "bases", "vtables"},
+      [](const Json &Item) {
+        Ordered Bases = Ordered::array();
+        if (const auto &List = member(Item, "bases"); List.is_array())
+          for (const auto &Base : List) {
+            const auto &Name = member(Base, "name");
+            std::string Text = Name.is_string() ? Name.get<std::string>() : "";
+            if (truthy(member(Base, "virtual")))
+              Text = "virtual " + Text;
+            Bases.push_back(std::move(Text));
+          }
+        Ordered Tables = Ordered::array();
+        if (const auto &List = member(Item, "vtables"); List.is_array())
+          for (const auto &Table : List) {
+            Ordered Slots = Ordered::array();
+            if (const auto &Each = member(Table, "slots"); Each.is_array())
+              for (const auto &Slot : Each)
+                Slots.push_back(Ordered(truthy(member(Slot, "name"))
+                                            ? member(Slot, "name")
+                                        : truthy(member(Slot, "function"))
+                                            ? member(Slot, "function")
+                                            : member(Slot, "symbol")));
+            Tables.push_back(Ordered{{"address", column(Table, "address")},
+                                     {"offset", column(Table, "offset")},
+                                     {"slots", std::move(Slots)}});
+          }
+        return Ordered::array({column(Item, "name"), column(Item, "abi"),
+                               column(Item, "typeinfo"), std::move(Bases),
+                               std::move(Tables)});
+      });
 }
 
 // What each caller passes: one row a reference, with the call it makes
@@ -916,6 +957,8 @@ compactResult(const std::string &Operation, const Json &Arguments,
     return {encode(stringReferences(Payload, std::move(Out))), false};
   if (Operation == "call_arguments")
     return {encode(callArguments(Payload, std::move(Out))), false};
+  if (Operation == "classes")
+    return {encode(classes(Payload, std::move(Out))), false};
   if (Operation == "xrefs") {
     const auto &Direction = member(Arguments, "direction");
     return {encode(xrefs(Payload, std::move(Out),

@@ -464,6 +464,13 @@ IRViewFunction irViewFunction() {
       engineSymbol<IRViewFunction>("neverd_ir_view_json");
   return function;
 }
+/// neverd_cxx_classes_json, which an older matching engine lacks.
+using CxxClassesFunction = const char *(*)(neverd_session_t);
+CxxClassesFunction cxxClassesFunction() {
+  static const auto function =
+      engineSymbol<CxxClassesFunction>("neverd_cxx_classes_json");
+  return function;
+}
 /// neverd_call_arguments_json, which an older matching engine lacks.
 using CallArgumentsFunction = const char *(*)(neverd_session_t, neverd_va_t,
                                               int);
@@ -7976,6 +7983,30 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               alias != aliases.end())
             node["name"] = alias->second;
     return result;
+  }
+  if (operation == "classes") {
+    const auto query = cxxClassesFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine does not read C++ run-time type information");
+    // The code's references end each virtual table where another object
+    // starts.
+    analyze();
+    Json items =
+        backendJson(query(session_), true).value("classes", Json::array());
+    // Addresses in the protocol's lowercase hex; names stay as they are.
+    for (auto &item : items) {
+      lowercaseAddressField(item, "typeinfo");
+      item["address"] = item.value("typeinfo", std::string());
+      for (auto &base : item["bases"])
+        lowercaseAddressField(base, "typeinfo");
+      for (auto &table : item["vtables"]) {
+        lowercaseAddressField(table, "address");
+        for (auto &slot : table["slots"])
+          lowercaseAddressField(slot, "function");
+      }
+    }
+    return page(items, p, {"name"});
   }
   if (operation == "source_patch" || operation == "source_patch_context" ||
       operation == "patch_source_target" ||

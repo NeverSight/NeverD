@@ -423,6 +423,7 @@ Json hello() {
                 "cfg_viewport",
                 "xrefs",
                 "call_arguments",
+                "classes",
                 "strings",
                 "analyze",
                 "resolve",

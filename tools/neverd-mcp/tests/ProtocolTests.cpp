@@ -723,6 +723,57 @@ MCP_TEST(NamesResolveToAddressesFirst) {
           "an unknown name is an error");
 }
 
+MCP_TEST(ClassesReadOneRowAClass) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "4"},
+      {"payload",
+       {{"total", 1},
+        {"offset", 0},
+        {"complete", true},
+        {"items",
+         Json::array(
+             {{{"address", "0x2000"},
+               {"name", "Tile"},
+               {"abi", "itanium"},
+               {"typeinfo", "0x2000"},
+               {"bases",
+                Json::array(
+                    {{{"name", "Square"}, {"offset", 0}, {"virtual", false}},
+                     {{"name", "Named"}, {"offset", 16}, {"virtual", true}}})},
+               {"vtables",
+                Json::array(
+                    {{{"address", "0x3010"},
+                      {"offset", 0},
+                      {"slots",
+                       Json::array(
+                           {{{"function", "0x1000"},
+                             {"name", "Tile::area() const"}},
+                            {{"function", "0x1010"}},
+                            {{"symbol", "__cxa_pure_virtual"}}})}}})}}})}}}};
+  const auto Page = transport::parseJson(
+      text(call(Service, "list_classes", {{"filter", "Tile"}})));
+  require(Session.Calls.back().Operation == "classes" &&
+              Session.Calls.back().Payload == Json{{"filter", "Tile"}},
+          "the worker gets the filter");
+  require(Page["columns"] ==
+              Json::array({"name", "abi", "typeinfo", "bases", "vtables"}),
+          "columns: " + Page.dump());
+  const auto &Row = Page["rows"][0];
+  require(Row[0] == "Tile" &&
+              Row[3] == Json::array({"Square", "virtual Named"}),
+          "a class and its bases: " + Page.dump());
+  require(Row[4] == Json::array(
+                        {{{"address", "0x3010"},
+                          {"offset", 0},
+                          {"slots", Json::array({"Tile::area() const", "0x1010",
+                                                 "__cxa_pure_virtual"})}}}),
+          "each slot by name, else address, else symbol: " + Page.dump());
+}
+
 MCP_TEST(CallArgumentsReadOneRowAReference) {
   FakeBackend Session;
   Server Service(Session);
