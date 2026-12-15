@@ -179,6 +179,11 @@ negative. Unsupported layouts, invalid lengths and out-of-range offsets
 produce an error. `pack` takes one value per field and reports a number
 outside its field as `ValueError`; no field wraps or truncates. Native
 alignment is outside this subset.
+`re.sub` and `Pattern.sub` accept a function as the replacement. A generator
+expression is an iterator, so `next(x for x in items if test(x))` works; its
+items are computed when it is evaluated. `random.randrange` and
+`random.randint` take bounds of any size. A script that fails reports
+CPython's traceback.
 Each call has a fresh interpreter, a ten-second wall limit, a 64 MiB
 guest-memory budget and a 48 KiB combined output limit. Host paths, network,
 external commands and installed Python packages are unavailable in the guest.
