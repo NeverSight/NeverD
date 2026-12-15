@@ -2075,11 +2075,47 @@ TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
                             .second.split(" {\n")
                             .second.split("\n}")
                             .first;
-      ASSERT_TRUE(Body.contains("__debugbreak()"));
-      ASSERT_EQ(Body.count("__builtin_trap()"), 1u);
-      const auto Before = Body.split("__builtin_trap()").first;
-      EXPECT_TRUE(Before.contains(LLVM ? "arg0 <" : "arg0 != 1"));
-      EXPECT_TRUE(Body.contains("_seh_filter_dll(arg1,"));
+      ASSERT_FALSE(Body.contains("__builtin_trap()"));
+      ASSERT_TRUE(Body.contains("pushl %esi"));
+      const auto Resume = Body.split("int3").second;
+      EXPECT_TRUE(Resume.contains("pushl 8(%ebp)"));
+      EXPECT_TRUE(Resume.contains("calll *___guard_check_icall_fptr"));
+      EXPECT_TRUE(Resume.contains("calll *20(%ebp)"));
+      EXPECT_TRUE(Resume.contains("calll __seh_filter_dll"));
+    }
+  }
+
+  // A different saved input or filter import invalidates the resumed
+  // path even if both successful paths and the breakpoint still match.
+  for (StringRef Needle :
+       {StringRef("\x50\xff\x75\x08\xff\x15"), StringRef("_seh_filter_dll")}) {
+    const bool ChangedImport = Needle == "_seh_filter_dll";
+    SCOPED_TRACE(ChangedImport ? "filter import" : "saved slot");
+    auto File = MemoryBuffer::getFile(Input.string());
+    ASSERT_TRUE(File);
+    auto Bytes = (*File)->getBuffer().str();
+    const auto At = StringRef(Bytes).find(Needle);
+    ASSERT_NE(At, StringRef::npos);
+    Bytes[At + 3] ^= 4;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-onexit-resume", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      auto Source =
+          decompileToSource(Path.str().str(), 120, {"--func=0x401fc1"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      EXPECT_FALSE(
+          StringRef(*Source).contains("calll *___guard_check_icall_fptr"));
+      EXPECT_TRUE(StringRef(*Source).contains("__debugbreak()"));
+      // Reading the caller EBP instead of the incoming ESI no longer
+      // needs the missing register. Only the import mutation still does.
+      EXPECT_EQ(StringRef(*Source).contains("__builtin_trap()"), ChangedImport);
     }
   }
 

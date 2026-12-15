@@ -3,6 +3,27 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 onexit breakpoint continuation (2026-12-15)
+
+Six initializers save the incoming ESI. If report(5) returns and INT3
+continues, a second frame exposes that save, the original EBP and the
+caller's return PC. Match both frames, all 187 bytes including resolved
+calls, the guard pointer, the data storage and both UCRT imports. Keep
+the three-argument entry, the original guard and the filter. The proof
+for normal callers remains independent of this longer match.
+
+Across 384 images only 24 outputs changed. Both writers, whole and
+selected, optimized and raw, rebuilt at O0 and O2 matched all 65
+instructions after relocation and 13,824 machine comparisons. This
+includes 2,304 continuations and 1,152 table failures. All 216 changed
+inputs declined the native form. Windows run 49593759386 passed 1,440
+normal calls, 288 breakpoint continuations and 72 guarded callbacks
+across 24 builds. The test query and report are controlled. The test
+filter records its inputs and raises a private exception before the
+invalid final return. Only the emulator checks its stack up to RET.
+The optimized ledger has 486 sites left, including 484 startup uses
+and two ARM64 object throws. The 378 open guards are unchanged.
+
 ## ARM64 frame loads at the end of a protected range (2026-12-15)
 
 The xcpt4 handler reads two pointers at X29 minus 16 and minus 8.

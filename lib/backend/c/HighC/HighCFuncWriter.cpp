@@ -20,6 +20,7 @@
 #include "../COFFWin32StackReport.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
+#include "../X86/Win32Onexit.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
@@ -1538,6 +1539,44 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
                !userDeclaresCallee(functionIdentifier(F)) &&
                !Opts.Image->functionHasBytePatch(F.Entry);
       };
+      if (Func.Params.size() == 3 && Plain(Func) &&
+          typeToC(Func.ReturnType) == "int8_t" &&
+          typeToC(Func.Params[0].Type) == "void*" &&
+          typeToC(Func.Params[1].Type) == "int32_t" &&
+          typeToC(Func.Params[2].Type) == "int32_t") {
+        if (auto Init = c_stub::Win32Onexit::read(*Opts.Image, Func.Entry)) {
+          const auto Binds = [&](va_t PC, llvm::StringRef Name, size_t Args) {
+            if (userDeclaresCallee(Name))
+              return false;
+            if (auto *Target = Get(PC))
+              return Plain(*Target) && Target->Params.size() == Args &&
+                     functionIdentifier(*Target) == Name;
+            return DefinedFunctionsByAddress.size() == 1 &&
+                   imageFunctionSymbol(PC).empty();
+          };
+          const auto &I = Init->Code;
+          if (Func.OriginalSize != I.End - Func.Entry ||
+              !Binds(I.Query, Init->Query, 0) ||
+              !Binds(I.Report, Init->Report, 1) ||
+              userDeclaresCallee("_initialize_onexit_table") ||
+              userDeclaresCallee("_seh_filter_dll"))
+            return false;
+          for (const auto &B : ImageBackings) {
+            if (I.Flag < B.Base || I.Flag >= B.End || I.Table < B.Base ||
+                I.Table + 24 > B.End || B.Header || B.External ||
+                B.UsesOriginalAddress)
+              continue;
+            OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
+               << " */\n";
+            const auto Decl = "int8_t " + functionIdentifier(Func) +
+                              "(void* arg0, int32_t arg1, int32_t arg2)";
+            Init->write(OS, Decl, B.Words.empty() ? B.Name : B.Words, B.Base,
+                        B.Pad);
+            return true;
+          }
+          return false;
+        }
+      }
       if (Func.Params.size() == 1) {
         if (auto R = c_stub::Win32StackReport::read(*Opts.Image, Func.Entry)) {
           const auto Type = typeToC(Func.ReturnType);

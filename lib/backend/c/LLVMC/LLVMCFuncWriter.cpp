@@ -23,6 +23,7 @@
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Cxx.h"
+#include "../X86/Win32Onexit.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../pass/LLVMC/LLVMCItaniumExceptions.h"
@@ -11962,6 +11963,53 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     if (RecordEntry) {
       DefinitionDeclarations[&Fn] = RecordEntry->Declaration;
       OS << RecordEntry->Declaration << ";\nstatic ";
+    }
+    if (Img && Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+        Opts.PrecallMemory == Win64PrecallMemory::None && !RecordEntry &&
+        !Fn.isVarArg() && Fn.arg_size() == 3 && !Fn.hasPersonalityFn() &&
+        Fn.getCallingConv() == llvm::CallingConv::C && !debugFunction(Fn) &&
+        !isLocalSourceDefinition(Fn) && !userDeclaresRoutine(FName) &&
+        isOriginalImageStorageBase(Img->Base) &&
+        Signature ==
+            "uint8_t " + FName + "(void* arg0, uint32_t arg1, uint32_t arg2)") {
+      auto Entry = rewrite_source::getOriginalVA(Fn);
+      if (!Entry) {
+        llvm::consumeError(Entry.takeError());
+      } else if (auto Init = *Entry ? c_stub::Win32Onexit::read(*Img, **Entry)
+                                    : std::nullopt) {
+        const auto Binds = [&](va_t PC, llvm::StringRef Name, unsigned Count) {
+          if (userDeclaresRoutine(Name))
+            return false;
+          auto *F = Fn.getParent()->getFunction(Name);
+          // An omitted no-argument query may have an unprototyped
+          // declaration. The checked leaf reads only its own global.
+          if (!F || F->arg_size() != Count ||
+              (F->isVarArg() && (Count || !F->isDeclaration())) ||
+              F->getCallingConv() != llvm::CallingConv::C ||
+              !F->getReturnType()->isIntegerTy(32) ||
+              isLocalSourceDefinition(*F) || debugFunction(*F) ||
+              functionIdentifier(*F) != Name)
+            return false;
+          auto Address = rewrite_source::getOriginalVA(*F);
+          if (!Address) {
+            llvm::consumeError(Address.takeError());
+            return false;
+          }
+          return *Address ? **Address == PC : F->isDeclaration();
+        };
+        if (!userDeclaresRoutine("_initialize_onexit_table") &&
+            !userDeclaresRoutine("_seh_filter_dll") &&
+            Binds(Init->Code.Query, Init->Query, 0) &&
+            Binds(Init->Code.Report, Init->Report, 1)) {
+          Init->write(OS.stream(), Signature, namedImageObject(Img->Base),
+                      Img->Base);
+          BufOS.flush();
+          Guard.Armed = false;
+          OS.retarget(Guard.Primary);
+          OS << Buffered;
+          return;
+        }
+      }
     }
     auto NativeBody = x86UD0EntryBody(Opts.TheArch, Fn);
     if (ContextRestore) {

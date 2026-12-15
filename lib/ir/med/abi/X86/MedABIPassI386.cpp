@@ -20,6 +20,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/X86/I386Onexit.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
@@ -330,6 +331,43 @@ bool callsOnexitWithOne(const BinaryImage &Image, const MedFunc &F,
 }
 
 } // namespace
+
+std::optional<I386Onexit> readI386Onexit(const BinaryImage &Image, va_t Entry) {
+  constexpr unsigned Size = 187;
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.Bits != Bitness::Bits32 || Image.IsRelocatable || !Image.Base ||
+      !checkedOnexitInitializer(Image, Entry) ||
+      !checkedOnexitCode(Image, Entry, Size))
+    return std::nullopt;
+  const auto *Code = Image.readVA(Entry, Size);
+  if (!Code)
+    return std::nullopt;
+  const auto Word = [&](unsigned At) {
+    return llvm::support::endian::read32le(Code + At);
+  };
+  const auto Target = [&](unsigned At) {
+    return Entry + At + 5 + static_cast<int32_t>(Word(At + 1));
+  };
+  // The new EBP is four words below the original return PC. In particular
+  // [ebp + 8] is the *incoming* ESI, not the argument now in ESI.
+  const auto Match = [&](unsigned Off, llvm::ArrayRef<uint8_t> Bytes) {
+    return llvm::ArrayRef(Code + Off, Bytes.size()) == Bytes;
+  };
+  if (!Match(135, {0x55, 0x8b, 0xec, 0xe8}) || Target(138) != Target(29) ||
+      !Match(143, {0x85, 0xc0, 0x75, 0x19, 0x83, 0x7d, 0x0c, 1,
+                   0x75, 0x13, 0xff, 0x75, 0x10, 0x8b, 0x4d, 0x14,
+                   0x50, 0xff, 0x75, 8,    0xff, 0x15}) ||
+      !Image.hasRuntimeCallablePointerSlotAt(
+          Word(165), RuntimeCallablePointerSlotKind::GuardCFCheck) ||
+      Image.hasBytePatchIn(Word(165), sizeof(uint32_t)) ||
+      !Match(169,
+             {0xff, 0x55, 0x14, 0xff, 0x75, 0x1c, 0xff, 0x75, 0x18, 0xe8}) ||
+      !onexitImport(Image, Target(178), "_seh_filter_dll",
+                    coff_loader::isUCRTRuntimeProvider) ||
+      !Match(183, {0x59, 0x59, 0x5d, 0xc3}))
+    return std::nullopt;
+  return I386Onexit{Entry + Size, Word(5), Word(43), Target(29), Target(129)};
+}
 
 void med_calling_conv_detail::settleI386OnexitInputs(
     const BinaryImage &Image, std::vector<MedFunc> &Funcs) {
