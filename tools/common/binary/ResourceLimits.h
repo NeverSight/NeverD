@@ -52,6 +52,9 @@ inline constexpr int kToolsAddressMaxLength = 512;
 inline constexpr int kToolsPagePageLimitIntegerMaximum = 512;
 inline constexpr int kToolsFilterMaxLength = 256;
 inline constexpr int kToolsNodeMaxLength = 512;
+/// A register name trace_register takes, as the worker's register_flow
+/// accepts it.
+inline constexpr int kToolsRegisterMaxLength = 32;
 inline constexpr int kToolsNodesMaxItems = 32;
 inline constexpr int kToolsCatalogDepthIntegerMaximum = 64;
 inline constexpr int kToolsCatalogReadDisassemblyLimitIntegerMaximum = 512;

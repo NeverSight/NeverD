@@ -265,6 +265,23 @@ std::vector<Tool> catalog() {
             {"data_refs", Flag},
             {"exclude", nodes()}},
            {}, {"address", "function"}),
+      tool("trace_register", "register_flow",
+           "Follow a register at one instruction of a function, over its "
+           "original instructions: where the value it reads there comes "
+           "from (definitions), what reads the value it leaves (uses), the "
+           "one static value it holds (value), or which registers the "
+           "instruction reads and writes (registers, the default).",
+           {{"address", address()},
+            {"instruction", address()},
+            {"register",
+             {{"type", "string"},
+              {"minLength", 1},
+              {"maxLength",
+               ::neverd::limits::binary_tools::kToolsRegisterMaxLength}}},
+            {"kind",
+             {{"type", "string"},
+              {"enum", {"registers", "definitions", "uses", "value"}}}}},
+           {"address", "instruction"}),
       tool("list_classes", "classes",
            "C++ classes the binary's run-time type information describes, "
            "found without symbols: each class's bases and virtual tables, "

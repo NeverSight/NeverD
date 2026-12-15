@@ -723,6 +723,46 @@ MCP_TEST(NamesResolveToAddressesFirst) {
           "an unknown name is an error");
 }
 
+MCP_TEST(RegisterTracesNameTheInstructionAndKind) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "5"},
+      {"payload",
+       {{"register", "rdi"},
+        {"instruction", "0x1010"},
+        {"kind", "definitions"},
+        {"unknown", false},
+        {"value", nullptr},
+        {"items", Json::array({{{"address", "0x1004"},
+                                {"kind", "write"},
+                                {"name", ""},
+                                {"context", "mov rdi, rax"}}})}}}};
+  const auto Result = call(Service, "trace_register",
+                           {{"address", "0x1000"},
+                            {"instruction", "0x1010"},
+                            {"register", "rdi"},
+                            {"kind", "definitions"}});
+  require(Result["isError"] == false, "the trace succeeds");
+  require(Session.Calls.back().Operation == "register_flow" &&
+              Session.Calls.back().Payload == Json{{"address", "0x1000"},
+                                                   {"instruction", "0x1010"},
+                                                   {"register", "rdi"},
+                                                   {"kind", "definitions"}},
+          "the worker gets the function, instruction, register and kind");
+  require(text(Result).find("mov rdi, rax") != std::string::npos,
+          "the definition's instruction is shown: " + text(Result));
+  require(rpcError(Service,
+                   request("tools/call", {{"name", "trace_register"},
+                                          {"arguments",
+                                           {{"address", "0x1000"},
+                                            {"instruction", "0x1010"},
+                                            {"kind", "reaching"}}}})) == -32602,
+          "an unknown kind is refused");
+}
+
 MCP_TEST(ClassesReadOneRowAClass) {
   FakeBackend Session;
   Server Service(Session);

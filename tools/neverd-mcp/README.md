@@ -81,7 +81,10 @@ path finder shows them), `list_call_tree` (what a function calls, or what
 calls it, to a depth), `list_call_arguments` (each reference to a function,
 with the C line it maps to in the decompiled caller and, for a call, its
 arguments as that C spells them; `max_callers` callers, 8 unless asked
-otherwise, are decompiled), `list_classes` (the C++ classes the binary's
+otherwise, are decompiled), `trace_register` (at one instruction of a
+function, where the value a register reads comes from, what reads the value it
+leaves, its one static value, or the registers the instruction reads and
+writes), `list_classes` (the C++ classes the binary's
 run-time type information describes, Itanium or Microsoft, found without
 symbols: each class's bases and virtual tables, every slot by its function's
 name, address, or the symbol bound to it; `filter` matches the class name)
