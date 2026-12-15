@@ -2128,6 +2128,10 @@ public:
   /// The function only stores the frame pointer it was entered with: its
   /// caller's frame (collectCapturedEntryRegisters), on x86-64 and AArch64.
   bool CapturedCallerFrame = false;
+  /// The x86 function saves the frame pointer it was entered with where its
+  /// code reads it back: that register is its caller's frame, which
+  /// __builtin_frame_address(1) reads (collectCapturedEntryRegisters).
+  bool SavesCallerFrame = false;
   /// Each action address of the image's direct MSVC x86 C++ frames' unwind
   /// maps, with the entry of the one frame that names it (InvalidVA where
   /// more than one does).  Built once per unit, before definitions.

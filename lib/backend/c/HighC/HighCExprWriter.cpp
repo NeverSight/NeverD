@@ -4578,6 +4578,24 @@ static std::string aarch64MachineVectorText(const HighExpr &E) {
 void HighCWriter::collectCapturedEntryRegisters(const HighFunc &Func) {
   CapturedEntryRegisters.clear();
   CapturedCallerFrame = false;
+  SavesCallerFrame = false;
+  // An observable save of the x86 frame pointer the function was entered
+  // with keeps its caller's frame link, as LLVM C reads it: a prologue save
+  // the code never reads back is left out before this, and keeps none.
+  if (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) {
+    const auto &Registers = getTargetRegInfo(Opts.TheArch);
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      const HighExpr *Saved = S.Kind == StmtKind::Store && S.StoreVal
+                                  ? unwrapIntegerView(S.StoreVal.get())
+                                  : nullptr;
+      if (Saved && Saved->Kind == ExprKind::Var &&
+          Saved->Var.Kind == MedVar::Reg && Saved->Var.SSAVer == 0 &&
+          Saved->Var.RenameTag < 0 &&
+          Saved->Var.Size == Registers.PointerSize &&
+          Registers.isFramePointer(Saved->Var.RegOff))
+        SavesCallerFrame = true;
+    });
+  }
   const bool X64 = Opts.TheArch == Arch::X64;
   if ((Opts.TheArch != Arch::AArch64 && !X64) || Func.IsVariadic)
     return;
@@ -7685,7 +7703,7 @@ bool HighCWriter::isCallerFrameEntry(const HighExpr &E) const {
          E.Var.SSAVer == 0 && E.Var.RenameTag < 0 &&
          E.Var.Size == TRI.PointerSize && TRI.FramePointer &&
          TRI.isFramePointer(E.Var.RegOff) &&
-         (CapturedCallerFrame ||
+         (CapturedCallerFrame || SavesCallerFrame ||
           (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF) ||
           (Opts.TheArch == Arch::X64 &&
            CapturedEntryRegisters.count(E.Var.RegOff)));
