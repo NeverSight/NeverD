@@ -397,6 +397,30 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
       Expr->Kind = ExprKind::BinOp;
       Expr->Op = NdOp::SELECT;
       Expr->Operands.push_back(medvarToExpr(Op.Inputs[0]));
+      // A choice between the two values its test compares as floats, as
+      // x86's MINSD and MAXSD make it, is a float: it reads its arms as
+      // floats, and carries its result as a floating operation's bits.
+      if (const MedOp *Test = uniqueMedDefinition(Op.Inputs[0]);
+          Test && Test->NumInputs == 2 &&
+          (Test->Opcode == NdOp::FLOAT_LESS ||
+           Test->Opcode == NdOp::FLOAT_LESSEQUAL ||
+           Test->Opcode == NdOp::FLOAT_EQUAL ||
+           Test->Opcode == NdOp::FLOAT_NOTEQUAL) &&
+          ((Test->Inputs[0] == Op.Inputs[1] &&
+            Test->Inputs[1] == Op.Inputs[2]) ||
+           (Test->Inputs[0] == Op.Inputs[2] &&
+            Test->Inputs[1] == Op.Inputs[1])) &&
+          (Op.Output.Size == 4 || Op.Output.Size == 8) &&
+          Op.Inputs[1].Size == Op.Output.Size &&
+          Op.Inputs[2].Size == Op.Output.Size) {
+        Expr->Operands.push_back(
+            sourceFloatValue(Op.Inputs[1], Op.Inputs[1].Size));
+        Expr->Operands.push_back(
+            sourceFloatValue(Op.Inputs[2], Op.Inputs[2].Size));
+        Expr->Type = NdType::makeFloat(Op.Output.Size);
+        return HighExpr::makeBitCast(Expr,
+                                     NdType::makeInt(Op.Output.Size, false));
+      }
       Expr->Operands.push_back(medvarToExpr(Op.Inputs[1]));
       Expr->Operands.push_back(medvarToExpr(Op.Inputs[2]));
       Expr->Type = NdType::makeInt(Op.Output.Size);

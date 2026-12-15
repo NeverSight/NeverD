@@ -36,6 +36,7 @@
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/X86/X86FloatingEnvironment.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
@@ -3007,6 +3008,12 @@ llvm::Error run(const BinaryImage &Image,
         else
           Facts.SlotStackResults.insert(Address);
       }
+  for (const auto &[Address, Name] : Names.Imports)
+    if (isFloatingEnvironmentRoutine(Name))
+      Facts.FloatingEnvironment.insert(Address);
+  for (const auto &[Address, Name] : Names.Functions)
+    if (Name && isFloatingEnvironmentRoutine(*Name))
+      Facts.FloatingEnvironment.insert(Address);
   for (const auto &[Address, Name] : Names.Imports)
     if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
       Facts.Slots.try_emplace(Address, *Known);

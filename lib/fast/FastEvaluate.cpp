@@ -2696,6 +2696,22 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
     for (const ExploredInstruction &Insn : F.Instructions)
       if (Insn.Intrinsic)
         FloatingTouched |= Registers.TouchesFloatingEnvironment(F.Ops[Insn]);
+  // So does one that calls a routine of the environment, directly or
+  // through the slot of its import.
+  if (Known && !Known->FloatingEnvironment.empty())
+    for (const ExploredInstruction &Insn : F.Instructions) {
+      if (!Insn.Calls || FloatingTouched == UINT8_MAX)
+        continue;
+      const auto Environment = [&](va_t Address) {
+        return Known->FloatingEnvironment.contains(Address);
+      };
+      if ((Insn.Target != InvalidVA && Environment(Insn.Target)) ||
+          llvm::any_of(F.Ops[Insn], [&](const WalkOp &Op) {
+            return Op.Opcode == NdOp::LOAD && Op.NumInputs &&
+                   Op.Inputs[0].isConst() && Environment(Op.Inputs[0].Offset);
+          }))
+        FloatingTouched = UINT8_MAX;
+    }
   // The constant is of the register stack's environment, which only a
   // function that names a register of that stack reads: every block of
   // another would carry it for nothing.

@@ -15,6 +15,7 @@
 
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/X86FloatingEnvironment.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"

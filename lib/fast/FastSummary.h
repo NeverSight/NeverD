@@ -140,6 +140,10 @@ struct CallFacts {
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
   llvm::DenseMap<va_t, CalleeFacts> Slots;
+  /// The entries, import stubs and import slots of the routines that read
+  /// or set the floating environment (isFloatingEnvironmentRoutine). A
+  /// function that calls one keeps its floating operations as they are.
+  llvm::DenseSet<va_t> FloatingEnvironment;
   /// Where the convention passes arguments on the stack: by function
   /// entry, the bytes a function takes off the stack as it returns, beside
   /// the address it returns to, for the functions that take any; UnknownPops

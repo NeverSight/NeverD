@@ -757,6 +757,160 @@ shared_and:
   }
 }
 
+TEST_F(ELFFunctionListingTest,
+       ScalarSSEReadsAsCWhereTheEnvironmentIsLeftAlone) {
+  // A function that neither reads nor sets the floating environment computes
+  // as C does in whatever environment it runs in: its SSE instructions are
+  // C's operations, with no MXCSR load or store of their own. x86's minimum
+  // is its choice, a truncation keeps x86's indefinite integer, a number the
+  // image keeps is a literal, and the flags a comparison leaves are the
+  // comparison. A function that stores MXCSR, or calls fetestexcept, sees
+  // its operations' flags in their order: it keeps the exact helpers, on
+  // FAST's route too.
+  const fs::path Source = tmpFile("plain-sse.s");
+  std::ofstream(Source) << R"(.intel_syntax noprefix
+.text
+.globl fmadd
+.type fmadd,@function
+fmadd:
+  mulsd xmm0, xmm1
+  addsd xmm0, xmm2
+  ret
+.size fmadd, .-fmadd
+.globl less
+.type less,@function
+less:
+  xor eax, eax
+  ucomisd xmm1, xmm0
+  seta al
+  ret
+.size less, .-less
+.globl lesser
+.type lesser,@function
+lesser:
+  minsd xmm0, xmm1
+  ret
+.size lesser, .-lesser
+.globl truncated
+.type truncated,@function
+truncated:
+  cvttsd2si rax, xmm0
+  ret
+.size truncated, .-truncated
+.globl third
+.type third,@function
+third:
+  cvtsi2sd xmm0, rdi
+  divsd xmm0, qword ptr [rip + three]
+  ret
+.size third, .-third
+.globl stored
+.type stored,@function
+stored:
+  stmxcsr dword ptr [rsp - 4]
+  mulsd xmm0, xmm1
+  ret
+.size stored, .-stored
+.globl tested
+.type tested,@function
+tested:
+  sub rsp, 24
+  mulsd xmm0, xmm1
+  movsd qword ptr [rsp], xmm0
+  mov edi, 61
+  call fetestexcept@PLT
+  movsd xmm0, qword ptr [rsp]
+  add rsp, 24
+  ret
+.size tested, .-tested
+.globl evened
+.type evened,@function
+evened:
+  roundsd xmm0, xmm0, 8
+  ret
+.size evened, .-evened
+.globl root_plus
+.type root_plus,@function
+root_plus:
+  sqrtss xmm0, xmm0
+  addss xmm0, xmm1
+  ret
+.size root_plus, .-root_plus
+.section .rodata
+.p2align 3
+three:
+  .double 3.0
+)";
+  const fs::path Library = tmpFile("plain-sse.so");
+  const auto Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-fPIC", "-shared",
+                     "-nostdlib", "-o", Library.string(), Source.string()});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  const auto Read = [&](const fs::path &Path) {
+    std::ifstream Input(Path);
+    return std::string((std::istreambuf_iterator<char>(Input)), {});
+  };
+  const auto Lower = [](std::string Text) {
+    for (char &C : Text)
+      C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+    return Text;
+  };
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "plain-sse-llvm.c" : "plain-sse.c.out");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Library.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    const std::string Text = Read(C);
+    for (const char *Name : {"fmadd", "less", "lesser", "truncated", "third",
+                             "evened", "root_plus"}) {
+      SCOPED_TRACE(Name);
+      const std::string Body = definitionBody(Text, Name);
+      ASSERT_FALSE(Body.empty()) << Text;
+      EXPECT_EQ(Lower(Body).find("mxcsr"), std::string::npos) << Body;
+    }
+    for (const char *Name : {"stored", "tested"}) {
+      SCOPED_TRACE(Name);
+      const std::string Body = definitionBody(Text, Name);
+      ASSERT_FALSE(Body.empty()) << Text;
+      EXPECT_NE(Lower(Body).find("mxcsr"), std::string::npos) << Body;
+    }
+    if (LLVM)
+      continue;
+    const std::pair<const char *, const char *> Expected[] = {
+        {"fmadd", "return arg0 * arg1 + arg2;"},
+        {"less", "arg0 < arg1"},
+        {"lesser", "return (arg0 < arg1 ? arg0 : arg1);"},
+        {"truncated", "neverd_fp_to_i64_f64(arg0)"},
+        {"third", "return (double)arg0 / 3.0;"},
+        {"evened", "neverd_roundeven_f64(arg0)"},
+        {"root_plus", "return __builtin_sqrtf(arg0) + arg1;"}};
+    for (const auto &[Name, Line] : Expected)
+      EXPECT_NE(definitionBody(Text, Name).find(Line), std::string::npos)
+          << Name << "\n"
+          << definitionBody(Text, Name);
+  }
+  const fs::path Pseudo = tmpFile("plain-sse.fast.c");
+  const auto Fast = exec(
+      ndBin(), {"fast-decompile", "-o", Pseudo.string(), Library.string()});
+  ASSERT_EQ(Fast.exitCode, 0) << Fast.err;
+  const std::string Text = Read(Pseudo);
+  const auto FastBody = [&](llvm::StringRef Name) {
+    const size_t At = Text.find("\n" + Name.str() + "(");
+    const size_t End = At == std::string::npos ? At : Text.find("\n}\n", At);
+    return End == std::string::npos ? std::string() : Text.substr(At, End - At);
+  };
+  EXPECT_NE(FastBody("fmadd").find("return xmm0_0 * xmm1_0 + xmm2_0;"),
+            std::string::npos)
+      << FastBody("fmadd");
+  EXPECT_NE(FastBody("tested").find("__neverd_x86_fp_mul_state("),
+            std::string::npos)
+      << FastBody("tested");
+}
+
 TEST_F(ELFFunctionListingTest, AnIndexedAccessTakesItsIndexAsAnInteger) {
   // `movzx eax, byte [rdi+rsi]` adds its index register to its base
   // register: the base is the pointer, and the index the integer it is, not

@@ -48744,15 +48744,17 @@ TEST(HighCPointerAddresses, MergedXmm0ResultIsTheDoubleReturnValue) {
   EXPECT_NE(HighC.find("double sub_140001000("), std::string::npos) << HighC;
   EXPECT_NE(HighC.find("__builtin_bit_cast(double, "), std::string::npos)
       << HighC;
-  // Both conversions complete MXCSR state, so the rounding path prints as
-  // the state helpers rather than as a bare C cast.
+  // The conversion that rounds as MXCSR says completes MXCSR state, so it
+  // prints as its state helper rather than as a bare C cast. The conversion
+  // back, in a function that leaves the floating environment alone, is C's.
   // The double parameter's bits (AVectorRegisterParameterIsAFloat).
   const auto ToInteger = HighC.find(
       "neverd_x86_fp_cvt_to_int_state_f64_i64(__builtin_bit_cast(uint64_t, "
       "(double)(arg0)), ");
   ASSERT_NE(ToInteger, std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("neverd_x86_cvtsi2sd_source64(", ToInteger),
-            std::string::npos)
+  EXPECT_NE(HighC.find("(double)((int64_t)", ToInteger), std::string::npos)
+      << HighC;
+  EXPECT_EQ(HighC.find("neverd_x86_cvtsi2sd_source64("), std::string::npos)
       << HighC;
   EXPECT_NE(HighC.find("neverd_x86_write_mxcsr(", ToInteger), std::string::npos)
       << HighC;

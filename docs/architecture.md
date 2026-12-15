@@ -16848,7 +16848,8 @@ intrinsics, since it sees the flags they raise in their order: on RISC-V by
 `fflags`, `frm` or `fcsr`, on MIPS by `CFC1` or `CTC1` of anything but the
 condition codes a branch reads, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
 of the whole floating state, or a read or write of MXCSR outside such an
-instruction. x87's environment is apart: a function that leaves it alone
+instruction, and on any of them by a call of a routine of the environment,
+`<fenv.h>`'s among them. x87's environment is apart: a function that leaves it alone
 starts with x87's control word as C's environment has it, `0x037F`, its
 waits for pending exceptions are nothing and `FLD1` and `FLDZ` are their
 constants; one with `FLDCW`, `FNSTCW`, `FNINIT`, `FLDENV`, `FNSTENV`,
@@ -19443,6 +19444,27 @@ active lane, and an unknown stepped-over call invalidates imported MXCSR
 evidence. Its configured reset environment remains the concrete starting
 profile. Generic external FLOAT operations and remaining x87 control/TOP/tag
 semantics retain their separate contracts.
+
+`ir/X86/X86FloatingEnvironment.h` decides which instructions read or set the
+floating environment for the program and which routines do. The
+instructions are `LDMXCSR`, `STMXCSR`, a read or write of MXCSR outside a
+floating instruction's own effect, the x87 control-word writes and
+environment loads, saves and resets, and the saves and restores of the whole
+floating state. The routines are `<fenv.h>`'s, MSVC's `<float.h>` control and
+status routines, and `<ieeefp.h>`'s. A source view reads the scalar SSE
+instructions of a function that does neither as C's operations
+(`readX86FloatingAsC`, which LowToMed runs for both C routes). That covers
+arithmetic, square root, x86's minimum and maximum as selections, conversions,
+truncation through the x86-indefinite conversion, rounding to an integral
+value, and comparisons, whose flags become the comparisons they hold for.
+Such an operation rounds as the environment the function runs in says and
+raises the same flags there, as the C the function was compiled from did.
+The instruction's MXCSR read and write go with it. Lifting, patching and
+analysis keep the completion scope above, and so does every function that
+touches the environment itself. HighIR folds a boolean combination of
+comparisons of one floating pair into the fewest comparisons that hold for
+the same orderings (`foldFloatRelation`). FAST reads the instructions by the
+same rules.
 
 Legacy/VEX ADD/SUB/MUL/DIV/SQRT/MIN/MAX scalar and packed forms, plus packed
 HADD/HSUB and ADDSUB, extend this

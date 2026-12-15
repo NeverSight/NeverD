@@ -5024,6 +5024,37 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     OS << "}\n";
     return true;
   }
+  // An integer converted to a float of C's as the rounding mode the program
+  // runs in says: C's own conversion, which rounds as the current mode does.
+  // x86's CVTSI2SD of a function that leaves its environment alone is one.
+  if ((IID == llvm::Intrinsic::experimental_constrained_sitofp ||
+       IID == llvm::Intrinsic::experimental_constrained_uitofp) &&
+      (Call.getType()->isFloatTy() || Call.getType()->isDoubleTy())) {
+    const auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
+      const auto *Value =
+          llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
+      const auto *String =
+          Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata())
+                : nullptr;
+      return String ? String->getString() : llvm::StringRef();
+    };
+    const auto *Input = Call.arg_size() == 3 ? Call.getArgOperand(0) : nullptr;
+    if (!Input || !Input->getType()->isIntegerTy() ||
+        (Input->getType()->getIntegerBitWidth() != 32 &&
+         Input->getType()->getIntegerBitWidth() != 64) ||
+        MetadataText(1) != "round.dynamic" ||
+        (MetadataText(2) != "fpexcept.strict" &&
+         MetadataText(2) != "fpexcept.ignore"))
+      throw std::runtime_error("unsupported constrained integer conversion");
+    const bool Signed = IID == llvm::Intrinsic::experimental_constrained_sitofp;
+    emitIndent(Indent);
+    if (!Call.use_empty())
+      OS << getName(&Call) << " = ";
+    OS << "(" << (Call.getType()->isFloatTy() ? "float" : "double") << ")("
+       << (Signed ? "int" : "uint") << Input->getType()->getIntegerBitWidth()
+       << "_t)(" << valueStr(Input) << ");\n";
+    return true;
+  }
   if (IID == llvm::Intrinsic::sqrt && Call.getType()->isX86_FP80Ty()) {
     if (Opts.TheArch != Arch::X86 && Opts.TheArch != Arch::X64)
       throw std::runtime_error("x87 square root requires an x86 C projection");

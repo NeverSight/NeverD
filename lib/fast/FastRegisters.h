@@ -583,8 +583,8 @@ IntrinsicMeaning readRISCV64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
-/// x86's floating environments: MXCSR, SSE's, and x87's control word.
-enum : uint8_t { X86SSEEnvironment = 1, X87Environment = 2 };
+/// The environments of x86FloatingEnvironmentUse (X86SSEEnvironment,
+/// X87Environment) the function's instructions \p Ops read or set.
 uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
                     const CallFacts *Facts, bool CanTakeInput, bool Listing,

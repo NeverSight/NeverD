@@ -82,6 +82,7 @@
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
+#include "neverd/ir/med/X86/X86PlainFloating.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
@@ -3728,6 +3729,14 @@ MedFunc LowToMedConverter::convertFunction(
         recoverConstantDivisions(Func, [this] { return allocVarId(); })) {
       runDce(Func);
       debugVerifyMedFunc(Func, "recoverConstantDivisions");
+    }
+    // So does a scalar SSE instruction of a function that leaves the
+    // floating environment alone: C's operation.
+    if (PlainX86Floating &&
+        readX86FloatingAsC(Func, TheArch, Fmt, Image,
+                           [this] { return allocVarId(); })) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "readX86FloatingAsC");
     }
     // A RET that pops a slot straddling the caller's return address jumps to
     // the word it pops.

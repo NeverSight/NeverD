@@ -150,6 +150,11 @@ public:
   void setConstantDivisionRecovery(bool Enabled) {
     ConstantDivisionRecovery = Enabled;
   }
+  /// Read the scalar SSE instructions of a function that leaves the
+  /// floating environment alone as C's operations (readX86FloatingAsC), for
+  /// either C route's source view.  Lifting, patching and analysis keep each
+  /// instruction's MXCSR effect.
+  void setPlainX86Floating(bool Enabled) { PlainX86Floating = Enabled; }
   void setObjCBlockCaptureCallFields(
       const std::map<va_t, ObjCBlockCaptureCallFields> *Fields) {
     ObjCBlockCaptureFields = Fields;
@@ -658,6 +663,8 @@ private:
   std::optional<RegistrationFrameFacts> KnownRegistrationFrameFacts;
   /// See setConstantDivisionRecovery.
   bool ConstantDivisionRecovery = false;
+  /// See setPlainX86Floating.
+  bool PlainX86Floating = false;
 };
 
 /// Model a 32-bit target's 64-bit integer call return (i386 EDX:EAX, ARM32
