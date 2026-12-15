@@ -2171,6 +2171,10 @@ Notes, scripts and reports appear here.</source>
         <translation>الأسئلة المفتوحة</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>ملاحظات</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>توقفت المراجعة. حُفظت النتائج الجزئية.</translation>
     </message>

@@ -2171,6 +2171,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Questions en suspens</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>Remarques</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Vérification interrompue. Résultats partiels enregistrés.</translation>
     </message>

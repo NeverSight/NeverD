@@ -2171,6 +2171,10 @@ Notes, scripts and reports appear here.</source>
         <translation>待确认</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>说明</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>复核已中断，已保存部分结果。</translation>
     </message>

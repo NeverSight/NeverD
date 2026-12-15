@@ -2171,6 +2171,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Offene Fragen</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>Hinweise</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Überprüfung unterbrochen. Teilergebnisse gespeichert.</translation>
     </message>

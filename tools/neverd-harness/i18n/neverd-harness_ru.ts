@@ -2171,6 +2171,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Открытые вопросы</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>Примечания</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Проверка прервана. Промежуточные результаты сохранены.</translation>
     </message>

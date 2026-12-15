@@ -457,11 +457,23 @@ copy. The hint reminds the model of the search scope. Evidence validation still
 requires a complete scoped search before accepting a claim of no matches.
 
 For chat, the submission tool asks for `answer`, `findings` and `unresolved`.
+`unresolved` lists requested facts that remain unknown, and any entry makes
+the delivery partial. A limit of method or confidence, such as a result
+derived without running the sample, goes in the optional `caveats` list. The
+chat shows caveats under **Notes** and the delivery stays complete. A model
+given only one list files such limits as unknowns, and a solved task then
+reads as partly done. `blocker` is omitted unless work stopped at an obstacle
+that `unresolved` names, and one sent without an obstacle is refused with
+that instruction. Project files and project-level calculations leave no
+evidence record, so their results belong in the answer. When a task has read
+no record at all, a submission that cites something is rejected once with
+that instruction. The same answer with empty `findings` is then delivered as
+complete.
 `--output-schema` adds a local JSON Schema draft 7 document to the same task.
 The submission then requires `value`, `findings` and `unresolved`.
 The public tool takes a single `result` object. If a structured call supplies
-exactly those three properties at the top level, the Harness wraps them for
-dispatch. The original request stays in the audit and conversation history.
+exactly those three properties at the top level, with or without `caveats`,
+the Harness wraps them for dispatch. The original request stays in the audit and conversation history.
 This normalization adds no fields to the answer and all evidence checks still
 apply. Mixed or extra top-level properties do not qualify.
 

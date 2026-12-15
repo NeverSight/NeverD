@@ -2171,6 +2171,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Questioni aperte</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>Note</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Verifica interrotta. Risultati parziali salvati.</translation>
     </message>

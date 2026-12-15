@@ -458,11 +458,32 @@ void HarnessLoop::describeResearchTools() {
     const QJsonObject blocker{
         {"type", "string"},
         {"enum", blockerKinds()},
-        {"description", "Only if blocked. Explain why in unresolved."}};
-    QJsonObject draft{
-        {"blocker", blocker},
-        {"findings", QJsonObject{{"type", "array"}, {"items", finding}}},
-        {"unresolved", textList}};
+        {"description",
+         "Omit unless work stopped at an obstacle named in unresolved."}};
+    // Project files and project-level calculations leave no record. Say where
+    // such a result belongs before the model invents a citation for it.
+    const QJsonObject findingList{
+        {"type", "array"},
+        {"description",
+         QStringLiteral("Claims with records to cite. A result without "
+                        "research_source goes in %1 only.")
+             .arg(OutputSchema ? "value" : "answer")},
+        {"items", finding}};
+    // Any unresolved entry makes the delivery partial. A limit of method is
+    // not a missing fact, and a model that has only one list to put doubts in
+    // files it there. Caveats are that other list.
+    auto gaps = textList;
+    gaps["description"] =
+        "Requested facts that remain unknown. Not having run the sample, or "
+        "any other limit of method, belongs in caveats.";
+    auto caveats = textList;
+    caveats["description"] =
+        "Limits of method or confidence that leave the answer complete, such "
+        "as a result derived without running the sample.";
+    QJsonObject draft{{"blocker", blocker},
+                      {"caveats", caveats},
+                      {"findings", findingList},
+                      {"unresolved", gaps}};
     QJsonArray required{"findings", "unresolved"};
     if (OutputSchema) {
       // Schemas with local references keep their original root in the prompt.
@@ -593,11 +614,31 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
       return "Each unresolved item must describe a specific missing fact.";
     gaps.append(gap.toString().trimmed());
   }
+  // Caveats travel with the delivery and never change its status.
+  QStringList caveats;
+  if (receipt.contains("caveats")) {
+    if (!receipt["caveats"].isArray())
+      return "Supply caveats as a list of short statements, or omit it.";
+    for (const auto &caveat : receipt["caveats"].toArray()) {
+      if (!caveat.isString())
+        return "Each caveat must be a short statement.";
+      if (const auto text = caveat.toString().trimmed(); !text.isEmpty())
+        caveats.append(text);
+    }
+    caveats.removeDuplicates();
+    if (caveats.isEmpty())
+      receipt.remove("caveats");
+    else
+      receipt["caveats"] = QJsonArray::fromStringList(caveats);
+  }
   const auto blocker = receipt.value("blocker");
-  if (!blocker.isUndefined() &&
-      (!blockerKinds().contains(blocker) || gaps.isEmpty()))
-    return "Use a declared blocker category and explain the obstacle in "
-           "unresolved.";
+  if (!blocker.isUndefined() && !blockerKinds().contains(blocker))
+    return "Use a declared blocker category, or omit blocker.";
+  // A model that reads blocker as a required choice sends one with nothing
+  // unresolved. Name the way out that fits a finished task.
+  if (!blocker.isUndefined() && gaps.isEmpty())
+    return "A blocker needs its obstacle in unresolved. Omit blocker when "
+           "nothing stopped the work.";
   const bool blocked = !blocker.isUndefined() ||
                        (PendingWork.isEmpty() && !BlockedWork.isEmpty());
   gaps.append(PendingWork);
@@ -607,6 +648,19 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   auto value = declaredValue ? *declaredValue : plugin::Json{};
   if (OutputSchema && !declaredValue)
     return "Supply result.value using the caller's JSON schema.";
+  // Every finding cites a record read in this task. With none there is
+  // nothing to resolve: explain the delivery once instead of rejecting each
+  // reference the model made up for a project file or a calculation.
+  if (ObservedEvidence.isEmpty() && !findings.isEmpty())
+    return QStringLiteral(
+               "Nothing read in this task has a research_source, so findings "
+               "have nothing to cite. Analysis tools on an object return "
+               "citable records, and read_evidence reopens one from an "
+               "earlier answer. For results from project files or "
+               "project-level calculations, resubmit with findings: [] and "
+               "state them in %1. Keep unresolved for requested facts that "
+               "remain unknown.")
+        .arg(OutputSchema ? "value" : "answer");
 
   QHash<QString, QJsonObject> records;
   const auto evidence = [&](const QString &id) -> QJsonObject {
@@ -669,7 +723,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
       const auto id = item.toString();
       const auto record = evidence(id);
       if (record.isEmpty())
-        return path + " references evidence unavailable in this task: " + id;
+        return path + " references evidence unavailable in this task: " + id +
+               ". read_evidence reopens a saved record.";
       if (status == "not_observed" && isEmptySearch(record))
         covered = true;
       if (nullValue && !witnessedNull) {
@@ -881,6 +936,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   if (!renderedFindings.isEmpty())
     rendered +=
         "\n\n" + tr("Evidence") + "\n- " + renderedFindings.join("\n- ");
+  if (!caveats.isEmpty())
+    rendered += "\n\n" + tr("Notes") + "\n- " + caveats.join("\n- ");
   if (!gaps.isEmpty())
     rendered += "\n\n" + tr("Open questions") + "\n- " + gaps.join("\n- ");
   if (OutputSchema)
@@ -1706,7 +1763,8 @@ void HarnessLoop::invokeNext() {
     // Preserve the exact request in history and the audit. An unwrapped
     // structured draft goes through the same registry and evidence checks.
     if (OutputSchema && ReadResultEvidence && call.Name == "submit_result" &&
-        call.Arguments.size() == 3 && call.Arguments.contains("value") &&
+        call.Arguments.size() == (call.Arguments.contains("caveats") ? 4 : 3) &&
+        call.Arguments.contains("value") &&
         call.Arguments.contains("findings") &&
         call.Arguments.contains("unresolved"))
       call.Arguments = QJsonObject{{"result", call.Arguments}};

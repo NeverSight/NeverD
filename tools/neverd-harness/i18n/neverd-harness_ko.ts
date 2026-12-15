@@ -2171,6 +2171,10 @@ Notes, scripts and reports appear here.</source>
         <translation>미해결 질문</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>참고</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>검토가 중단되었습니다. 일부 결과를 저장했습니다.</translation>
     </message>

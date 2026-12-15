@@ -2171,6 +2171,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Preguntas abiertas</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>Notas</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Revisión interrumpida. Se han guardado los resultados parciales.</translation>
     </message>

@@ -2531,12 +2531,13 @@ private slots:
         send(toolCall("submit_result", "unsupported-stop",
                       {{"result", insufficient}}));
         QVERIFY(server.waitForRequest(step));
-        QCOMPARE(runtime.execution()
-                     .last()
-                     .toMap()["result"]
-                     .toMap()["error_code"]
-                     .toString(),
-                 "invalid_result");
+        const auto refusal =
+            runtime.execution().last().toMap()["result"].toMap();
+        QCOMPARE(refusal["error_code"].toString(), "invalid_result");
+        // The refusal names both ways out: the obstacle, or no blocker.
+        QVERIFY2(refusal["error"].toString().contains(
+                     "Omit blocker when nothing stopped the work"),
+                 qPrintable(refusal["error"].toString()));
       }
       proposal["unresolved"] =
           QJsonArray{"The user excluded the other report."};
@@ -3908,6 +3909,163 @@ private slots:
 #endif
     server.respond(1, response(answer("Read the notes.")));
     QTRY_COMPARE(done.size(), 1);
+  }
+  // A project file and a project-level calculation leave no evidence record.
+  // The delivery tool says where their results belong, and a model that cites
+  // them anyway is told once how to deliver instead of looping on citations.
+  void resultsWithoutRecordsAreDeliveredInTheAnswer() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Files", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile notes(QDir(project->Directory).filePath("notes.md"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("The service listens on port 8443.\n");
+    notes.close();
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(
+        runtime.start(*project, profile, "", "", "Which port?", "", {}, error),
+        qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(
+        !server.Requests[0]["instructions"].toString().contains("Objects:"));
+    QJsonObject draft;
+    for (const auto &entry : server.Requests[0]["tools"].toArray())
+      if (entry.toObject()["name"] == "submit_result")
+        draft = entry.toObject()["parameters"]
+                    .toObject()["properties"]
+                    .toObject()["result"]
+                    .toObject()["properties"]
+                    .toObject();
+    QVERIFY(draft["findings"].toObject()["description"].toString().contains(
+        "without research_source goes in answer"));
+    QVERIFY(draft["unresolved"].toObject()["description"].toString().contains(
+        "limit of method, belongs in caveats"));
+    server.respond(0, response({toolCall("read_project_file", "notes",
+                                         {{"path", "notes.md"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 10000);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        const auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    QVERIFY(!output(1, "notes").contains("research_source"));
+    // Neither an invented label nor a description of the read can resolve.
+    server.respond(
+        1, response({submission(
+               "cited", "The port is 8443.",
+               {QJsonObject{{"claim", "notes.md names port 8443"},
+                            {"evidence_ids", QJsonArray{"R1"}}},
+                QJsonObject{{"claim", "The file is in the project root"},
+                            {"evidence_ids", QJsonArray{"notes.md"}}}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 10000);
+    const auto rejected = output(2, "cited");
+    QCOMPARE(rejected["error_code"].toString(), "invalid_result");
+    const auto guidance = rejected["error"].toString();
+    QVERIFY2(guidance.contains("findings: []") && guidance.contains("answer"),
+             qPrintable(guidance));
+    QVERIFY2(!guidance.contains("findings[0]") && guidance.count('\n') == 0,
+             qPrintable(guidance));
+    QCOMPARE(done.size(), 0);
+    server.respond(2, response({submission("plain", "The port is 8443.", {})}));
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(server.Requests.size(), 3);
+    QCOMPARE(done[0][0].toString(), "The port is 8443.");
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+    QCOMPARE(runtime.resultStatus(), "succeeded");
+  }
+  // A limit of method is not a missing fact. Filed as a caveat it is shown
+  // with a complete delivery; the same sentence under unresolved makes the
+  // delivery partial, as any unknown does.
+  void caveatsLeaveADeliveryComplete_data() {
+    QTest::addColumn<bool>("caveat");
+    QTest::newRow("caveat") << true;
+    QTest::newRow("unresolved") << false;
+  }
+  void caveatsLeaveADeliveryComplete() {
+    QFETCH(bool, caveat);
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Review", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile notes(QDir(project->Directory).filePath("notes.txt"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("Log\nobserved A\n");
+    notes.close();
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(notes.fileName()), error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Read the signature",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QJsonObject draft;
+    for (const auto &entry : server.Requests[0]["tools"].toArray())
+      if (entry.toObject()["name"] == "submit_result")
+        draft = entry.toObject()["parameters"]
+                    .toObject()["properties"]
+                    .toObject()["result"]
+                    .toObject()["properties"]
+                    .toObject();
+    QVERIFY(draft["caveats"].toObject()["description"].toString().contains(
+        "leave the answer complete"));
+    QVERIFY(draft["blocker"].toObject()["description"].toString().startsWith(
+        "Omit unless"));
+    server.respond(0,
+                   response({toolCall("read_file_bytes", "r", {{"size", 4}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    QString label;
+    for (const auto &entry : server.Requests[1]["input"].toArray()) {
+      const auto row = entry.toObject();
+      if (row["type"] == "function_call_output" && row["call_id"] == "r")
+        label = QJsonDocument::fromJson(row["output"].toString().toUtf8())
+                    .object()["research_source"]
+                    .toString();
+    }
+    QVERIFY(!label.isEmpty());
+    const QString limit = "Derived without running the sample.";
+    // A blank or repeated caveat adds nothing to the delivery.
+    const QJsonArray stated{limit, "  ", limit};
+    QJsonObject result{
+        {"answer", "The file begins with Log."},
+        {"findings",
+         QJsonArray{QJsonObject{{"claim", "Read the first bytes"},
+                                {"evidence_ids", QJsonArray{label}}}}},
+        {"unresolved", caveat ? QJsonArray{} : QJsonArray{limit}}};
+    if (caveat)
+      result["caveats"] = stated;
+    server.respond(1, response({toolCall("submit_result", "final",
+                                         {{"result", result}})}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+    const auto text = finished[0][0].toString();
+    QCOMPARE(text.count(limit), 1);
+    QCOMPARE(text.contains("Notes\n- " + limit), caveat);
+    QCOMPARE(text.contains("Open questions\n- " + limit), !caveat);
+    QCOMPARE(runtime.resultStatus(), caveat ? "succeeded" : "partial");
   }
   void subtasksQueueWithoutStarvingTheCaller() {
     QFETCH(bool, cancel);

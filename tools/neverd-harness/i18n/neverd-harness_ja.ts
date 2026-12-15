@@ -2171,6 +2171,10 @@ Notes, scripts and reports appear here.</source>
         <translation>未解決の問題</translation>
     </message>
     <message>
+        <source>Notes</source>
+        <translation>補足</translation>
+    </message>
+    <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>確認を中断しました。途中までの結果を保存しました。</translation>
     </message>
