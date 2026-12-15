@@ -219,7 +219,7 @@ bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
          !Img.findImportAt(Func.Entry);
 }
 
-/// Win32 can push the outer arguments, call __acrt_iob_func(1), pop its
+/// Win32 can push the outer arguments, look up stdout or stderr, pop its
 /// index, then push the returned stream over that same word. The CRT getter
 /// receives no pointer into the caller's argument area. Require both stores
 /// at the final call SP and verify the owner of the resolved import.
@@ -242,11 +242,13 @@ static bool reusesWin32StreamSlot(const AbiCallContext &C,
       Call.BlockId != C.Blk.Id || Call.OpIdx != static_cast<int>(Index) ||
       !Call.IsIndirect || Call.SourceCallHint ||
       Call.TargetAddr != Op.Inputs[0].ConstVal || Call.Args.size() != 1 ||
-      !Call.Args.front().isConst() || Call.Args.front().ConstVal != 1 ||
+      !Call.Args.front().isConst() ||
+      (Call.Args.front().ConstVal != 1 && Call.Args.front().ConstVal != 2) ||
       Call.Args.front().Size != C.TRI.PointerSize)
     return false;
   const auto *Import = Image.findImportAt(Call.TargetAddr);
-  if (!Import || !coff_loader::isUCRTStdioProvider(Import->Module) ||
+  if (!Import || Import->IATAddr != Call.TargetAddr || Import->IsDelayImport ||
+      !coff_loader::isUCRTStdioProvider(Import->Module) ||
       Import->Name != "__acrt_iob_func" ||
       Image.hasBytePatchIn(Call.TargetAddr, C.TRI.PointerSize))
     return false;
@@ -254,7 +256,8 @@ static bool reusesWin32StreamSlot(const AbiCallContext &C,
   return Push.Opcode == NdOp::STORE && Push.NumInputs == 2 &&
          Push.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
          Push.MemoryOrdering == NdMemoryOrdering::None &&
-         Push.Inputs[1].isConst() && Push.Inputs[1].ConstVal == 1 &&
+         Push.Inputs[1].isConst() &&
+         Push.Inputs[1].ConstVal == Call.Args.front().ConstVal &&
          Push.Inputs[1].Size == C.TRI.PointerSize &&
          C.CallStackOffset(Push.Inputs[0]) == 0;
 }
@@ -281,7 +284,9 @@ std::map<int64_t, MedVar>
 callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                      size_t *SharedWork, bool *Incomplete,
                      std::map<int64_t, CallSetupStackLane> *WideSlots,
-                     const BinaryImage *FrameImage) {
+                     const BinaryImage *FrameImage, bool *ReusedStreamSlot) {
+  if (ReusedStreamSlot)
+    *ReusedStreamSlot = false;
   using Stores = std::map<int64_t, CallSetupStackValue>;
   if (Joins)
     *Joins = {};
@@ -414,6 +419,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
           Op.MemoryOrdering == NdMemoryOrdering::None && Local.size() == 1 &&
           Local.begin()->first == Base &&
           reusesWin32StreamSlot(C, *FrameImage, I - 1, Local.begin()->second)) {
+        if (ReusedStreamSlot)
+          *ReusedStreamSlot = true;
         // Earlier arguments must be present in this very block. Never
         // propagate the exception to a predecessor or an earlier call.
         Inherit = false;

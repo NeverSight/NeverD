@@ -4734,6 +4734,7 @@ TEST(MedABIPass, CallStackOffsetArithmeticRejectsOverflow) {
 TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
   enum class Lookup {
     Stdio,
+    Stderr,
     OtherModule,
     OtherImport,
     OtherSlot,
@@ -4741,9 +4742,9 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
     OtherResult,
     Aliased
   };
-  for (auto Kind : {Lookup::Stdio, Lookup::OtherModule, Lookup::OtherImport,
-                    Lookup::OtherSlot, Lookup::OtherIndex, Lookup::OtherResult,
-                    Lookup::Aliased}) {
+  for (auto Kind : {Lookup::Stdio, Lookup::Stderr, Lookup::OtherModule,
+                    Lookup::OtherImport, Lookup::OtherSlot, Lookup::OtherIndex,
+                    Lookup::OtherResult, Lookup::Aliased}) {
     SCOPED_TRACE(static_cast<int>(Kind));
     CallStackProofCase C;
     BinaryImage Image;
@@ -4768,7 +4769,9 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
     Push(C.constant(44));
     Push(C.constant(0));
     Push(C.constant(22));
-    Push(C.constant(Kind == Lookup::OtherIndex ? 9 : 1));
+    Push(C.constant(Kind == Lookup::OtherIndex ? 9
+                    : Kind == Lookup::Stderr   ? 2
+                                               : 1));
     const auto Result = reg(40, 1, C.TRI.PointerSize, C.TRI.IntReturnReg, C.A);
     MedOp Getter;
     Getter.Opcode = NdOp::INDIR_CALL;
@@ -4796,8 +4799,11 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
     ASSERT_EQ(C.F.CallInfos.size(), 2U);
     const auto &Args = C.F.CallInfos.back().Args;
     ASSERT_EQ(Args.size(), 4U);
+    const bool Preserved = Kind == Lookup::Stdio || Kind == Lookup::Stderr;
+    if (Preserved)
+      EXPECT_GE(C.F.FrameSize, 4 * C.TRI.PointerSize);
     for (size_t K = 1; K < Args.size(); ++K) {
-      if (Kind == Lookup::Stdio) {
+      if (Preserved) {
         ASSERT_TRUE(Args[K].isConst());
         EXPECT_EQ(Args[K].ConstVal, K == 1 ? 22U : K == 2 ? 0U : 44U);
       } else {

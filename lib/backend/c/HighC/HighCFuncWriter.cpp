@@ -7483,6 +7483,28 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     if (ResultRegister)
       OS << "static __attribute__((used)) ";
     OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
+    if (auto It = Win32CxxBodies.find(&Func);
+        It != Win32CxxBodies.end() &&
+        (typeToC(ReturnType) == "int32_t" ||
+         typeToC(ReturnType) == "uint32_t") &&
+        DeclaredParameters.size() == Func.Params.size() &&
+        (DeclaredParameters.empty() ||
+         (DeclaredParameters.front() == "arg0" &&
+          (typeToC(emittedParamType(Func, 0)) == "int32_t" ||
+           typeToC(emittedParamType(Func, 0)) == "uint32_t")))) {
+      const auto &Body = It->second;
+      std::optional<std::string> Address;
+      if (Body.Word) {
+        Address = imageBackingAddress(Body.Word);
+        if (!Address)
+          if (auto Name = imageObjectName(Body.Word))
+            Address = "&" + *Name;
+      }
+      if (!Body.Word || Address) {
+        OS << Body.render(Address.value_or(""));
+        return;
+      }
+    }
     if (Func.AArch64SVEContextRestore) {
       writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
       OS << "}\n";

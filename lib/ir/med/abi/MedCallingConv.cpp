@@ -78,7 +78,7 @@ void detectSummaryVectorParams(MedFunc &Func, const TargetRegInfo &TRI,
 
 // ---- variadic (...) prologue detection (MedVariadic.cpp) ----
 void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
-                    BinaryFormat Fmt);
+                    BinaryFormat Fmt, const BinaryImage *Image);
 void bindX64VariadicVectorCount(MedFunc &Func, const TargetRegInfo &TRI,
                                 uint8_t VectorRegisters);
 
@@ -2062,7 +2062,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     // register files looks like one: arm64's `runtime.asyncPreempt` keeps
     // X0 to X7 and V0 to V7 for the code it interrupts.
     if (!BoundRegisters && !(Image && isGoCode(*Image, Func.Entry)))
-      detectVariadic(Func, TRI, TargetArch, Fmt);
+      detectVariadic(Func, TRI, TargetArch, Fmt, Image);
 
     // Recover floating/vector parameters in their target's register bank.
     // A variadic function's FP register save area is not its parameter list,

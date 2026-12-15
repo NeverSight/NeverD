@@ -308,8 +308,61 @@ std::optional<X64VaStartGeometry> x64VaStartGeometry(VariadicScan &S,
   return Found;
 }
 
-/// The i386 stack va_list, homed and then reloaded or walked.
-bool hasI386VariadicPrologue(VariadicScan &S) {
+// In the frameless MSVC wrapper the only home for &arg2 is the
+// outgoing fourth argument. Prove its use at the UCRT consumer before
+// treating it as a va_list. An address passed to an arbitrary helper
+// could just as well point to a fixed parameter.
+static bool forwardsWin32List(const BinaryImage &Image, va_t Entry) {
+  if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
+      Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
+      !Image.BytePatchRanges.empty() || Entry > UINT32_MAX)
+    return false;
+  auto Code = [&](va_t PC, unsigned Size) -> const uint8_t * {
+    if (PC < Image.Base || PC > UINT32_MAX - Size ||
+        !Image.hasExecutableCodeOwnerRange(PC, Size))
+      return nullptr;
+    auto *Owner = Image.getSegmentFor(PC);
+    return Owner && !Owner->isWritable() ? Image.readVA(PC, Size) : nullptr;
+  };
+  auto Word = [](const uint8_t *P) {
+    return llvm::support::endian::read32le(P);
+  };
+  auto Matches = [](const uint8_t *P, llvm::ArrayRef<uint8_t> Pattern) {
+    return llvm::ArrayRef(P, Pattern.size()) == Pattern;
+  };
+  // lea eax,[esp+12] / push eax / push 0 / push format / push stream
+  const auto *W = Code(Entry, 24);
+  if (!W ||
+      !Matches(W, {0x8d, 0x44, 0x24, 12, 0x50, 0x6a, 0, 0xff, 0x74, 0x24, 16,
+                   0xff, 0x74, 0x24, 16, 0xe8}) ||
+      !Matches(W + 20, {0x83, 0xc4, 16, 0xc3}))
+    return false;
+  const uint32_t Target = uint32_t(Entry) + 20 + Word(W + 16);
+  // Forward the four words unchanged after the two option words.
+  const auto *H = Code(Target, 36);
+  if (!H ||
+      !Matches(H, {0xff, 0x74, 0x24, 16, 0xff, 0x74, 0x24, 16, 0xff, 0x74, 0x24,
+                   16, 0xff, 0x74, 0x24, 16, 0xe8}) ||
+      !Matches(H + 21, {0xff, 0x70, 4, 0xff, 0x30, 0xff, 0x15}) ||
+      !Matches(H + 32, {0x83, 0xc4, 24, 0xc3}))
+    return false;
+  const auto *Get = Code(Target + 21 + Word(H + 17), 6);
+  if (!Get || Get[0] != 0xb8 || Get[5] != 0xc3)
+    return false;
+  const auto Options = Word(Get + 1);
+  const auto *Storage = Image.getSegmentFor(Options);
+  if (!Options || !Storage || !Storage->isReadable() ||
+      Storage->isExecutable() || Options - Storage->VA + 8 > Storage->Size)
+    return false;
+  const auto Slot = Word(H + 28);
+  const auto *Import = Image.findImportAt(Slot);
+  return Slot && Import && Import->IATAddr == Slot && !Import->IsDelayImport &&
+         Import->Name == "__stdio_common_vfprintf" &&
+         coff_loader::isUCRTStdioProvider(Import->Module);
+}
+
+/// The i386 stack va_list, homed and then reloaded, walked or forwarded.
+bool hasI386VariadicPrologue(VariadicScan &S, const BinaryImage *Image) {
   const MedFunc &Func = S.Func;
   const TargetRegInfo &TRI = S.TRI;
   // i386 cdecl passes every argument (named and variadic) on the stack, so a
@@ -347,6 +400,11 @@ bool hasI386VariadicPrologue(VariadicScan &S) {
         if (auto AD = entrySpDelta(S, Op.Inputs[0], 0))
           if (HomeSlots.count(*AD))
             return true;
+
+  if (Image && S.Format == BinaryFormat::COFF &&
+      HomeSlots.count(-TRI.PointerSize) &&
+      forwardsWin32List(*Image, Func.Entry))
+    return true;
 
   // At -O2 the va_list pointer can remain live in registers after its
   // mandatory home store, so va_arg walks it directly and never reloads the

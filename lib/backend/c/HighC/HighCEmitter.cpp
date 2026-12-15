@@ -3187,6 +3187,25 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   collectMsvcExceptionReferences(Funcs);
   if (!Opts.Image)
     return;
+  // A selected parent need not include the destructor that names its
+  // counter. Register that access before choosing shared image storage.
+  Win32CxxBodies.clear();
+  if (Opts.StructuredExceptionSyntax && Opts.TheArch == Arch::X86 &&
+      Opts.Format == BinaryFormat::COFF && EmitFunctionWrapper &&
+      Opts.PrecallMemory == Win64PrecallMemory::None)
+    for (const auto &F : Funcs) {
+      if (!F.ExceptionMetadata || !F.ExceptionMetadata->Cxx ||
+          F.SourceTypeHint || F.IsVariadic || F.Params.size() > 1 ||
+          F.ReturnsNoValue || F.DoesNotReturn || debugFunction(F) ||
+          sourceBodyOrigin(F) || userDeclaresCallee(functionIdentifier(F)))
+        continue;
+      if (auto Body =
+              c_stub::win32CxxBody(*Opts.Image, F.Entry, F.Params.size())) {
+        if (Body->Word)
+          noteImageObject(Body->Word, NdType::makeInt(4, false), true, true);
+        Win32CxxBodies.emplace(&F, std::move(*Body));
+      }
+    }
   /// An image load an expression is, through integer views and the locals
   /// assigned one: its address and the bytes it reads.
   struct ImageLoad {

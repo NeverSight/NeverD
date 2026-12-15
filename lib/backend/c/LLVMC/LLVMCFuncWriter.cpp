@@ -21,6 +21,7 @@
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../VariadicImportStub.h"
+#include "../X86/Win32Cxx.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../pass/LLVMC/LLVMCItaniumExceptions.h"
@@ -12010,6 +12011,29 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       c_stub::writeDispatchFrameBody(
           Stream,
           Fn.getFnAttribute("neverd.x64_dispatch_frame").getValueAsString());
+    }
+    // Only replace the body after preserving the ordinary declaration,
+    // linkage and analysis annotation. The C-only bridge stays independent.
+    if (!NativeBody && Img && FunctionEntry && Opts.StructuredExceptionSyntax &&
+        Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+        Opts.PrecallMemory == Win64PrecallMemory::None && !DebugFn &&
+        !Fn.isVarArg() && !DefinitionTypes.Result.Type &&
+        Fn.getCallingConv() == llvm::CallingConv::C &&
+        !userDeclaresRoutine(FName) && !isLocalSourceDefinition(Fn) &&
+        !Fn.hasFnAttribute(windows_eh_md::MsvcSourceRefusal) &&
+        !Fn.hasFnAttribute(windows_eh_md::MsvcSourceBridgeRefusal) &&
+        (RetStr == "int32_t" || RetStr == "uint32_t") &&
+        (Fn.arg_empty() ||
+         (Fn.arg_size() == 1 && (Declarator == FName + "(uint32_t arg0)" ||
+                                 Declarator == FName + "(int32_t arg0)")))) {
+      if (auto Body =
+              c_stub::win32CxxBody(*Img, *FunctionEntry, Fn.arg_size())) {
+        if (!Body->Word)
+          NativeBody = Body->render({});
+        else if (isOriginalImageStorageBase(Img->Base))
+          NativeBody = Body->render(namedImageObject(Img->Base) + " + " +
+                                    std::to_string(Body->Word - Img->Base));
+      }
     }
     if (NativeBody) {
       OS << *NativeBody;

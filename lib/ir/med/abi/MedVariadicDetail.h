@@ -33,6 +33,7 @@
 #include <vector>
 
 namespace neverd {
+struct BinaryImage;
 namespace med_variadic_detail {
 
 /// The minimum number of saved parameter registers that distinguishes a
@@ -203,7 +204,7 @@ std::optional<int> aapcs32FirstVariadicRegister(VariadicScan &S);
 /// passes on as its va_list.  Nothing where no such address is passed on.
 std::optional<int> windowsAArch64FirstVariadicRegister(VariadicScan &S);
 
-bool hasI386VariadicPrologue(VariadicScan &S);
+bool hasI386VariadicPrologue(VariadicScan &S, const BinaryImage *Image);
 bool hasAAPCS64VariadicPrologue(VariadicScan &S);
 bool hasDarwinVariadicPrologue(VariadicScan &S);
 bool hasAAPCS32VariadicPrologue(VariadicScan &S);

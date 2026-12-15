@@ -415,6 +415,13 @@ inline constexpr unsigned kCTypeFormatDeclarationToCRemaining = 4096;
 // lib/backend/c/render/X86/LLVMCIntrinsicRenderX86.cpp
 inline constexpr int kLLVMCIntrinsicRenderX86SegmentedLoadDepthLimit = 4;
 
+// Shared HighC and LLVM C PE32 C++ projection. All forks, including
+// exceptional continuations, charge the same per-function instruction budget.
+inline constexpr unsigned kMaxWin32CxxSourceInstructions = 1024;
+inline constexpr unsigned kMaxWin32CxxSourceDepth = 12;
+inline constexpr unsigned kMaxWin32CxxSourceStates = 32;
+inline constexpr unsigned kMaxWin32CxxSourceExpressionBytes = 512;
+
 // lib/backend/codegen/COFF/COFFRegistrationCxx.cpp
 inline constexpr int
     kCOFFRegistrationCxxGetCheckedCOFFRegistrationCxxTableReceiptMaxStateLimit =

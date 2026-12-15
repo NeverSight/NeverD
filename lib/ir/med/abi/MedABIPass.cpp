@@ -3069,6 +3069,7 @@ void recoverCallAbi(
         StackContext->MaxArgs =
             std::min(CalleeArgs, MaxArgs) - int(IntParamRegs.size());
       }
+      bool ReusedStreamSlot = false;
       const auto ReachingStackStores = callSetupStackStores(
           StackContext ? *StackContext : Ctx,
           RecoverStackJoins ? &StackJoins : nullptr, nullptr,
@@ -3078,7 +3079,14 @@ void recoverCallAbi(
                   HaveCallSpDelta && CallSpDelta < 0 && !CI.IsIndirect &&
                   CalleeArgs > 0
               ? Img
-              : nullptr);
+              : nullptr,
+          &ReusedStreamSlot);
+      // The two pushes share the outer call's SP. The local slot scan
+      // can miss the deeper word across the nested call. Reserve it only
+      // with an absolute entry-SP proof, never a relative argument index.
+      if (ReusedStreamSlot && HaveCallSpDelta && CallSpDelta < 0 &&
+          CallSpDelta >= -limits::kMaxFrameSize)
+        Func.FrameSize = std::max(Func.FrameSize, -CallSpDelta);
       // A literal can prove anonymous cdecl slots before the scan drops
       // incoming registers as alignment saves or discards predecessor
       // joins. The declaration's fixed prefix does not change. Only use

@@ -22,6 +22,7 @@
 #include "../FloatConversion.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../StdcallImportPops.h"
+#include "../X86/Win32Cxx.h"
 #include "../X86/Win32SSE2Math.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
@@ -1694,6 +1695,7 @@ public:
   CRecordDefinitions RecordDefinitions;
   std::map<const HighFunc *, std::string> FunctionIdentifiers;
   /// Pure jumps to the XMM0 imports admitted by writeForwardDecls.
+  std::map<const HighFunc *, c_stub::Win32CxxBody> Win32CxxBodies;
   std::map<const HighFunc *, c_stub::Win32SSE2Math> Win32MathThunks;
   /// The definitions whose own names are a C library routine's, which they
   /// step aside from (copiesHeaderRoutine, libraryDeclaresDefinition).

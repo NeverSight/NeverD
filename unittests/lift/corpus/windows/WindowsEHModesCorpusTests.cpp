@@ -412,6 +412,133 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationIsNotAnECXArgument) {
   }
 }
 
+// Both frontends must close the whole parent, including the second
+// continuation of the inner catch and the unwind-only destructor.
+TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
+  const auto Root =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
+  for (bool Clang : {false, true}) {
+    const auto Input =
+        Root / (Clang ? "clang-cl/x86/native/gs/o2/abi-probe/"
+                        "cxx_eh_probe-clang-cl-x86-native-gs-o2.exe"
+                      : "msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                        "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
+    SCOPED_TRACE(Input.string());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      auto Source = decompileToSource(Input, 120, {}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      StringRef Text(*Source);
+      auto Body = [&](StringRef Name) {
+        auto S = Text.split(Name).second;
+        while (!S.empty() && !S.split('\n').first.ends_with(" {"))
+          S = S.split(Name).second;
+        return S.split("\n}\n").first;
+      };
+      auto Nested = Body(Clang ? " sub_401080(" : " sub_4011B0(");
+      auto Rethrow = Body(Clang ? " sub_401210(" : " sub_401340(");
+      auto Buffered = Body(Clang ? " sub_4012C0(" : " sub_4013F0(");
+      for (auto B : {Nested, Rethrow, Buffered}) {
+        EXPECT_FALSE(B.contains("no recovered"));
+        EXPECT_FALSE(B.contains("__builtin_trap"));
+        EXPECT_FALSE(B.contains("/* unwind cleanup */"));
+        EXPECT_TRUE(B.contains("throw eh_type_"));
+      }
+      EXPECT_EQ(Nested.count("catch (const eh_type_"), 2u);
+      EXPECT_TRUE(Nested.contains("catch (...)"));
+      EXPECT_TRUE(Nested.contains("eh_cleanup eh_local_"));
+      EXPECT_TRUE(Nested.contains(" : eh_type_"));
+      EXPECT_EQ(Rethrow.count("catch (const eh_type_"), 2u);
+      EXPECT_TRUE(Rethrow.contains("throw;"));
+      EXPECT_TRUE(Buffered.contains("eh_cleanup eh_local_"));
+      EXPECT_TRUE(Buffered.contains("volatile uint8_t"));
+      EXPECT_TRUE(Buffered.contains("const uint8_t eh_read_"));
+    }
+  }
+}
+
+// Vary the constructor input, then the unwind helper's operation. A changed
+// value is data. A new side effect needs its own proof.
+TEST(WindowsEHModesCorpus, Win32CxxRejectsChangedCleanup) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  for (bool ChangedCleanup : {false, true}) {
+    std::string Bytes = (*File)->getBuffer().str();
+    const StringRef Pattern = ChangedCleanup
+                                  ? StringRef("\x8B\x4D\xFC\x03\x01\xA3")
+                                  : StringRef("\x6A\x1F\x8D\x4D\xE8");
+    const size_t Pos = StringRef(Bytes).find(Pattern);
+    ASSERT_NE(Pos, StringRef::npos);
+    ASSERT_EQ(StringRef(Bytes).rfind(Pattern), Pos);
+    Bytes[Pos + (ChangedCleanup ? 3 : 1)] = ChangedCleanup ? '\x2B' : '\x17';
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-cxx-unwind", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      auto Source =
+          decompileToSource(Path.str().str(), 120, {"--func=0x4011B0"}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef Text(*Source);
+      EXPECT_EQ(Text.contains("eh_cleanup eh_local_"), !ChangedCleanup);
+      EXPECT_EQ(Text.contains("{23u};"), !ChangedCleanup);
+    }
+  }
+}
+
+// The optimized cdecl wrapper passes &arg2 directly to a helper.
+// Changing either the address or its destination invalidates the list.
+TEST(WindowsEHModesCorpus, Win32CxxStderrForwardsAllWords) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-x86-native-gs-o2.exe";
+  auto File = MemoryBuffer::getFile(Input.string());
+  ASSERT_TRUE(File);
+  const StringRef Pattern("\x8D\x44\x24\x0C\x50\x6A\0\xFF\x74\x24\x10"
+                          "\xFF\x74\x24\x10\xE8",
+                          16);
+  const auto Pos = (*File)->getBuffer().find(Pattern);
+  ASSERT_NE(Pos, StringRef::npos);
+  ASSERT_EQ(Pos, (*File)->getBuffer().rfind(Pattern));
+  for (unsigned Offset : {0u, 3u, 10u}) {
+    SCOPED_TRACE(Offset);
+    std::string Bytes = (*File)->getBuffer().str();
+    if (Offset)
+      Bytes[Pos + Offset] ^= 4;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(sys::fs::createTemporaryFile("neverd-list", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      auto Source = decompileToSource(Path.str().str(), 120, {}, LLVM);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      StringRef Text(*Source);
+      auto Tail = Text.split("__acrt_iob_func(2)").second;
+      auto Call = Tail.split("sub_4013A0(").second.split(");").first;
+      ASSERT_FALSE(Call.empty());
+      EXPECT_EQ(Call.count(','), Offset ? 1u : 5u);
+      if (!Offset) {
+        EXPECT_FALSE(Call.contains("no recovered"));
+        EXPECT_TRUE(Text.contains(".var_18 = arg5;"));
+        if (LLVM)
+          EXPECT_TRUE(Text.contains("frame0.var_m24 = 2;"));
+      }
+    }
+  }
+}
+
 TEST(WindowsEHModesCorpus, DirectCxxReservationNeedsTheEntirePrefix) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/x86/native/gs/o0/abi-probe/"
