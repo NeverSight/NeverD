@@ -48,6 +48,9 @@ inline constexpr int kCTypeParserPassingDepthLimit = 16;
 /// system headers average about eight; reserving a little more keeps their
 /// token stream from being copied as it grows. Only a capacity hint.
 inline constexpr size_t kCTypeParserSourceBytesPerToken = 6;
+/// Reuse storage at the next declaration boundary of a bundled header.
+/// A longer declaration grows the buffer without limiting the input.
+inline constexpr size_t kFreshHeaderBatchTokens = 8192;
 
 // lib/types/TypeImport.cpp
 /// Nesting of inline type expressions. Named recursion uses a worklist.

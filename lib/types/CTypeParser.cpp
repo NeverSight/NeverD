@@ -127,7 +127,18 @@ public:
     TokenList Tokens;
     Tokens.reserve(Source.size() /
                    ::neverd::limits::types::kCTypeParserSourceBytesPerToken);
-    bool LineStart = true;
+    readBatch(Tokens, 0);
+    return Tokens;
+  }
+
+  // Stop at a complete declaration. Scan delimiters in the expanded
+  // stream, including any tokens supplied by macros. Never split a record
+  // or a prototype, even when one declaration exceeds the capacity hint.
+  bool readBatch(TokenList &Tokens, size_t Limit) {
+    Tokens.clear();
+    bool LineStart = At == 0;
+    size_t Scanned = 0;
+    int64_t Depth = 0;
     while (At < Source.size()) {
       const char C = Source[At];
       if (C == '\n') {
@@ -178,12 +189,34 @@ public:
         }
       if (Next.Kind == TokenKind::End)
         Tokens.pop_back();
+      else if (Limit && Tokens.size() >= Limit &&
+               Next.Kind == TokenKind::Punct && Next.Text == ";") {
+        for (; Scanned < Tokens.size(); ++Scanned) {
+          const Token &T = Tokens[Scanned];
+          if (T.Kind != TokenKind::Punct || T.Text.size() != 1)
+            continue;
+          switch (T.Text.front()) {
+          case '(':
+          case '[':
+          case '{':
+            ++Depth;
+            break;
+          case ')':
+          case ']':
+          case '}':
+            --Depth;
+            break;
+          }
+        }
+        if (!Depth)
+          break;
+      }
     }
     Token End;
     End.Line = Line;
     End.Column = Column;
     Tokens.push_back(End);
-    return Tokens;
+    return At >= Source.size();
   }
 
 private:
@@ -769,7 +802,10 @@ public:
   }
   bool definesTypes() const { return DefinesTypes; }
 
-  void run() {
+  // Position is local to this batch. Packing, macros, overloads and name
+  // resolution persist until the end of the source.
+  void run(bool Final = true) {
+    Pos = 0;
     while (peek().Kind != TokenKind::End) {
       const size_t Start = Pos;
       Failed = false;
@@ -777,6 +813,8 @@ public:
       if (Failed)
         recover(Start);
     }
+    if (!Final)
+      return;
     // A record a typedef of its name names, wherever it is defined.
     for (const auto &Entry : SameNamed)
       if (const LocalType *Named = Library.find(Entry.getKey());
@@ -2999,7 +3037,32 @@ std::optional<SourceProblem> readFreshHeader(llvm::StringRef Source,
   assert(!Library.size() && Library.prototypes().empty());
   ParseOptions Options;
   Options.Origin = TypeOrigin::Header;
-  ParseResult Result = readCDeclarations(Source, Library, Options, false);
+  // Retain the parser and preprocessor state, but reuse token storage
+  // after the last declaration in each batch. Lexical errors retain their
+  // original priority over errors from parsing an earlier declaration.
+  constexpr auto Batch = ::neverd::limits::types::kFreshHeaderBatchTokens;
+  ParseResult Result;
+  llvm::BumpPtrAllocator Storage;
+  llvm::StringSaver Spellings(Storage);
+  TokenValues Values;
+  TokenList Tokens;
+  Tokens.reserve(
+      std::min<size_t>(
+          Batch, Source.size() /
+                     ::neverd::limits::types::kCTypeParserSourceBytesPerToken) +
+      1);
+  std::vector<SourceProblem> Lexical;
+  Lexer Input(Source, Lexical, Spellings, Values);
+  Parser Reader(Tokens, Values, Library, Options, Result, false);
+  for (;;) {
+    const bool Final = Input.readBatch(Tokens, Batch);
+    if (!Lexical.empty())
+      return std::move(Lexical.front());
+    if (Result.ok())
+      Reader.run(Final);
+    if (Final)
+      break;
+  }
   if (!Result.ok())
     return std::move(Result.Problems.front());
   return std::nullopt;

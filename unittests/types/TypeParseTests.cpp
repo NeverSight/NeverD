@@ -2038,6 +2038,44 @@ TEST(TypeParse, AnEnumerationOfNoValuesReadsBackWithItsType) {
   }
 }
 
+TEST(TypeParse, FreshHeaderBatchesKeepMacrosPackingAndDiagnostics) {
+  constexpr auto Batch = neverd::limits::types::kFreshHeaderBatchTokens;
+  std::string Source = "#define COUNT 7\n#pragma pack(push, 1)\n"
+                       "typedef struct Packet Packet;\n";
+  for (size_t I = 0; I < Batch / 2; ++I)
+    Source += "int op" + std::to_string(I) + "(Packet *p);\n";
+  Source += "struct Packet { char tag; int values[COUNT]; };\n"
+            "#pragma pack(pop)\n"
+            "struct Huge {\n";
+  // The declaration itself spans a batch, and has many semicolons.
+  for (size_t I = 0; I < Batch / 2; ++I)
+    Source += "  int f" + std::to_string(I) + ";\n";
+  Source += "};\nstruct Last { char c; int n; };\n";
+  TypeLibrary Fresh, Whole;
+  ParseOptions Options;
+  Options.Origin = TypeOrigin::Header;
+  ASSERT_TRUE(parseCTypes(Source, Whole, Options).ok());
+  ASSERT_FALSE(readFreshHeader(Source, Fresh));
+  RenderOptions Show;
+  Show.Prototypes = true;
+  EXPECT_EQ(renderTypes(Fresh, {}, Show), renderTypes(Whole, {}, Show));
+  // A late lexical error still takes precedence over an earlier parse
+  // error. The original line and column must survive a buffer reset.
+  for (bool Lexical : {false, true}) {
+    auto Bad = "int invalid(int a); double invalid(double a);\n" + Source;
+    if (Lexical)
+      Bad += "  /*";
+    TypeLibrary Rejected, Private;
+    const auto Errors = parseCTypes(Bad, Rejected, Options).Problems;
+    ASSERT_FALSE(Errors.empty());
+    const auto Error = readFreshHeader(Bad, Private);
+    ASSERT_TRUE(Error);
+    EXPECT_EQ(Error->Line, Errors.front().Line);
+    EXPECT_EQ(Error->Column, Errors.front().Column);
+    EXPECT_EQ(Error->Message, Errors.front().Message);
+  }
+}
+
 TEST(TypeParse, FreshHeaderKeepsAliasPrecedenceAndDuplicateDiagnostics) {
   const llvm::StringRef Source = "typedef int result;\n"
                                  "result first(int a) __asm__(\"second\");\n"
