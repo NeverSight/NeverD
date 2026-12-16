@@ -2642,6 +2642,13 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      // SCAS and CMPS both read memory and define a cursor. When copied to
+      // the ABI result register, that cursor can reach a shared exit alongside
+      // the original pointer (zero count) or an adjusted pointer (match).
+      if (Id == Intrinsic::X86RepScasState || Id == Intrinsic::X86RepCmpsState)
+        return Record(x86RepShapeIsValid(Id, x86RepMedShape(Op, Img.Arch))
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       // A real system-instruction completion remains a value even when the
       // instruction also owns memory or processor effects. Use the same
       // shape contracts as lowering; an invented output on a void effect

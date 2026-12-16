@@ -41,6 +41,7 @@
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -8406,6 +8407,96 @@ TEST(X86LinuxKernelSource, PreserveDiscardedReadbackBeforeUnlock) {
         }
       });
     }
+}
+
+TEST(X86LinuxKernelSource, NonemptyScanDoesNotReadIncomingArithmeticFlags) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Guard : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(Guard);
+      // Scan a string for zero, as in strlen or a guarded memchr. XOR and
+      // TEST leave AF undefined. SCAS always executes here and defines it.
+      std::vector<uint8_t> Code;
+      if (A == Arch::X86)
+        Code.insert(Code.end(), {0x57, 0x89, 0xc7}); // save DI; DI = AX
+      else if (Guard)
+        Code.insert(Code.end(), {0x48, 0x89, 0xf1}); // RCX = RSI
+      Code.insert(Code.end(), {0x31, 0xc0});         // xor eax, eax
+      if (Guard) {
+        if (A == Arch::X64)
+          Code.push_back(0x48);
+        Code.insert(Code.end(), {0x85, 0xc9, 0x74, 5}); // test count; jz done
+      } else {
+        Code.insert(Code.end(), {0xb9, 0xff, 0xff, 0xff, 0xff});
+      }
+      Code.insert(Code.end(),
+                  {0xf2, 0xae, 0x0f, 0x94, 0xc0}); // repne scasb; sete al
+      if (A == Arch::X86)
+        Code.push_back(0x5f);
+      Code.push_back(0xc3);
+      auto I = image(A, BinaryFormat::ELF, std::move(Code));
+      checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_TRUE(C.contains("scas")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+}
+
+TEST(X86LinuxKernelSource, CompareKeepsZeroCountFlagsAndDirection) {
+  for (uint64_t Count : {0ull, 1ull, 1ull << 32}) {
+    SCOPED_TRACE(Count);
+    std::vector<uint8_t> Code;
+    if (Count > UINT32_MAX) {
+      // RCX = 1 << 32, but addr32 uses the zero in ECX.
+      Code = {0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0};
+    } else {
+      Code = {0xb9, static_cast<uint8_t>(Count), 0, 0, 0};
+    }
+    Code.insert(Code.end(), {0x39, 0xd6, 0xfd}); // cmp esi, edx; std
+    if (Count > UINT32_MAX)
+      Code.push_back(0x67);
+    // repe cmpsb; cld; sete al; movzx eax, al; ret
+    Code.insert(Code.end(),
+                {0xf3, 0xa6, 0xfc, 0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    checkKernelProjection(I, [Count](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_TRUE(C.contains("cmps")) << C.str();
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 6 &&
+              Op.Inputs[0].isConst() &&
+              Op.Inputs[0].ConstVal == unsigned(Intrinsic::X86RepCmpsState)) {
+            const auto &Status = Op.Inputs[4];
+            if (Count == 1) {
+              ASSERT_TRUE(Status.isConst()) << C.str();
+              EXPECT_NE(Status.ConstVal & (1u << X86RepDirectionShift), 0u);
+            } else {
+              EXPECT_FALSE(Status.isConst()) << C.str();
+            }
+            return;
+          }
+      FAIL() << "missing CMPS state";
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ReturnScanCursorThroughSharedExit) {
+  // Return the initial address for zero count, the matching byte on a hit,
+  // or the advanced cursor on a miss. Neither the old EAX nor the result
+  // of the side-effecting scan is an undefined return.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x57, 0x89, 0xc7,       // push edi; mov edi,eax
+                  0x85, 0xc9, 0x74, 9,    // test ecx,ecx; jz done
+                  0x89, 0xd0, 0xf2, 0xae, // mov eax,edx; repne scasb
+                  0x75, 1, 0x4f,          // jnz miss; dec edi
+                  0x89, 0xf8,             // miss: mov eax,edi
+                  0x5f, 0xc3});           // done: pop edi; ret
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    EXPECT_FALSE(F.ReturnsNoValue) << C.str();
+    EXPECT_TRUE(C.contains("scas")) << C.str();
+    EXPECT_FALSE(C.contains("return;")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, RegisterSetupCrossesLockedMemoryUpdate) {

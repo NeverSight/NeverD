@@ -18457,6 +18457,18 @@ module-wide call recovery: direct-only amd64 HighC can skip that pass.
 HighC and LLVMC retain the access without synthesizing a read or an
 atomic ordering. This does not identify a device from an address.
 
+For source views, a nonempty REP SCAS or CMPS defines all arithmetic flags
+on normal completion. MedIR drops their contribution to the input status
+pack only for a full-width nonzero constant or the nonzero successor of
+an exact test of the same SSA count. The direction bit still selects the
+memory traversal. A possible zero count, reduced address size or exceptional
+exit keeps the original status, including the flags a zero count forwards.
+Normalizing a flag with `flag != 0` is not a signed comparison. Only the
+target's sign/overflow flag pair represents that comparison, also inside
+compound conditions. A validated SCAS or CMPS cursor transferred to the
+return register is a value, even when it joins the original pointer on
+a zero-count path.
+
 For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
 patch record, absolute memory operand, slot, initializer, save/restore
 sequence and native target together. A callee-save call with the i386
