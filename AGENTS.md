@@ -24,6 +24,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Choose tests, targets, labels, or fixtures | [Test layout](docs/testing.md#test-layout) and [incremental CTest workflow](docs/testing.md#incremental-ctest-workflow) |
 | Change C/C++ code, headers, limits, or defaults | [Code style](CONTRIBUTING.md#code-style), including header layout and policy ownership |
 | Change a hot path, container, index, parallel loop, cache or threshold; claim or review a speedup | [Performance skill](.agents/skills/neverd-performance/SKILL.md) |
+| Diagnose normal/F5 vs Fast failures, rejected-incomplete functions, or instruction-local inline assembly recovery | [Instruction recovery skill](.agents/skills/neverd-instruction-recovery/SKILL.md) |
 | Diagnose or change AArch64 SVE register state, predicate counts, or BRK immediates and continuation in HighC or LLVMC | [AArch64 SVE and BRK skill](.agents/skills/neverd-aarch64-sve-brk/SKILL.md) |
 | Diagnose arm64 Linux alternatives, shared cache-helper entries, or an invented cache-cursor return | [Linux alternatives skill](.agents/skills/neverd-arm64-linux-alternatives/SKILL.md) |
 | Change integer return recovery across shared exits, register views, variable shifts or MIPS stack-saved return addresses | [Return recovery skill](.agents/skills/neverd-return-recovery/SKILL.md) |
