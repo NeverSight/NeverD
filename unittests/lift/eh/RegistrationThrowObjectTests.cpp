@@ -96,6 +96,19 @@ TEST(RegistrationThrowObject, PreservesBoundedDestructorEffects) {
   EXPECT_EQ(Proof->Destructor->CodeRanges[0].Begin, 0x1000u);
 }
 
+TEST(RegistrationThrowObject, DirectCallCanShareTheFinalReturn) {
+  // The callee and the continuation both start at the same checked RET.
+  const auto Image = objectImage({0xe8, 0, 0, 0, 0, 0xc3});
+  const auto Proof = getCheckedX86RegistrationThrowObjectABI(Image, 0x2000);
+  ASSERT_TRUE(Proof);
+  ASSERT_TRUE(Proof->Destructor);
+  EXPECT_TRUE(Proof->PreservesDispatchBindings);
+  EXPECT_TRUE(
+      llvm::any_of(Proof->Destructor->CodeRanges, [](const auto &Range) {
+        return Range.Begin <= 0x1005 && Range.End > 0x1005;
+      }));
+}
+
 TEST(RegistrationThrowObject, RejectsUnprovedRuntimeCallbacks) {
   const std::pair<const char *, std::vector<uint8_t>> Cases[] = {
       {"out-of-bounds read", {0x8b, 0x41, 0x08, 0xc3}},
@@ -106,7 +119,7 @@ TEST(RegistrationThrowObject, RejectsUnprovedRuntimeCallbacks) {
       {"caller stack read", {0x8b, 0x44, 0x24, 0x04, 0xc3}},
       {"FS chain read", {0x64, 0xa1, 0, 0, 0, 0, 0xc3}},
       {"indirect call", {0xff, 0xd0, 0xc3}},
-      {"unchecked call", {0xe8, 0, 0, 0, 0, 0xc3}},
+      {"call beyond code", {0xe8, 1, 0, 0, 0, 0xc3}},
       {"callee cleanup", {0xc2, 0x04, 0}},
       {"changed nonvolatile register", {0x31, 0xdb, 0xc3}},
       {"ThrowInfo mutation", {0xc7, 0x05, 0, 0x20, 0, 0, 0, 0, 0, 0, 0xc3}},
