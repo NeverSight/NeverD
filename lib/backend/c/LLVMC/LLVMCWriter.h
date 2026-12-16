@@ -427,6 +427,8 @@ public:
   bool allocaStoreIsHidden(const llvm::AllocaInst *Slot,
                            const llvm::Value *Stored);
   bool instructionIsPrinted(const llvm::Instruction &Inst);
+  bool precedesInLayout(const llvm::BasicBlock *Earlier,
+                        const llvm::BasicBlock *Later) const;
   bool isPrintPassthrough(const llvm::BasicBlock *BB);
   const llvm::BasicBlock *printBranchTarget(const llvm::BasicBlock *To);
   /// A block that only computes one store and branches to \p Join. Null when
